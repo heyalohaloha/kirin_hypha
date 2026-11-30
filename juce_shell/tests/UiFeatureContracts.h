@@ -36,6 +36,7 @@
 #include "HyphaInformationContractTest.h"
 #include "ChainTimingTextContract.h"
 #include "HybridVuContractTest.h"
+#include "MeterMaterialPreferenceContract.h"
 #include "LocalBlindUiContractTest.h"
 #include "LocalBlindNamedUiContractTest.h"
 #include "LiveBlindUiContractTest.h"
@@ -188,6 +189,7 @@ inline bool verifyUiFeatureContracts (int argc, char** argv)
     if (hybridVuOnly)
     {
         verifyHybridVuContract();
+        verifyMeterMaterialPreferenceContract();
         return true;
     }
     if (focusOnly)
@@ -235,6 +237,7 @@ inline bool verifyUiFeatureContracts (int argc, char** argv)
     verifyAbsoluteSpectrumContract();
     verifyPerceptualRenderingContract();
     verifyHybridVuContract();
+    verifyMeterMaterialPreferenceContract();
     verifyLuNeedleContract();
     verifyObservatoryViewContract();
     verifyCaptureHistoryContract();

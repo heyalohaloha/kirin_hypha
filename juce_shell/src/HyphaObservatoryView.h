@@ -225,7 +225,8 @@ public:
     bool recordDisplayShowingForTest() const noexcept { return recordBodyActive(); }
     void setCompactMaximum (bool);
     bool compactMaximum() const noexcept { return compactShowsMaximum; }
-    void setMeterContext (meter_context::MeterContext);
+    void setMeterContext (meter_context::MeterContext); void setMeterMaterial (meter_material::Material);
+    meter_material::Material meterMaterial() const noexcept { return meterFinish; }
     meter_context::MeterContext meterContext() const noexcept { return selectedMeterContext; }
     void setScaleMode (meter_context::ScaleMode);
     meter_context::ScaleMode scaleMode() const noexcept { return selectedScaleMode; }
@@ -284,7 +285,7 @@ public:
         uint8_t resolution = KIRIN_METER_HISTORY_10_HZ;
         size_t maxEntries = 300;
         size_t maxOutputEntries = 300;
-        const char* label = "30 S";
+        const char* label = "30 s";
     };
     HistoryRequest historyRequest() const noexcept;
     juce::Image createCaptureImage (int pixelWidth, int pixelHeight,
@@ -406,7 +407,7 @@ private:
     bool hostRecording = false;
     bool hybridVuOnRecordEnabled = true;
     bool hybridVuDismissedForCurrentRecording = false;
-    bool manualHybridVuSelected = false, vuFrameTestMode = false; float vuRepaintPositions[2] {};
+    bool manualHybridVuSelected = false, vuFrameTestMode = false; float vuRepaintPositions[2] {}; meter_material::Material vuPaintMaterial = meter_material::Material::glass;
     std::unique_ptr<hybrid_vu::NeedleAnimator> vuAnimator;
     hybrid_vu::LayerCache vuLayerCache;
     bool compactShowsMaximum = false;
@@ -433,7 +434,7 @@ private:
     juce::String guideDetail;
     bool guideEmphasized = false;
     bool captureFrame = false;
-    bool jungleAppearance = false;
+    bool jungleAppearance = false; meter_material::Material meterFinish = meter_material::Material::glass;
     presentation::OutputTarget presentationOutput = presentation::OutputTarget::editor;
     juce::String captureTimestamp;
     juce::String captureVersion;
@@ -459,7 +460,6 @@ private:
     observatory_world::Backdrop background;
     int displayedEditorWidth = 0;
     juce::String displayedSizeLabel;
-
     Button levelButton { "LEVEL", true };
     Button timeButton { "TIME", true };
     Button frequencyButton { "FREQ", true };
