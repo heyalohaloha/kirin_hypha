@@ -1,6 +1,5 @@
 mod editor;
 mod vst3_identity;
-
 use kirin_measure::{
     add_watch_ring_cursor_samples, daw_session_id, delete_broadcast, delete_stop_broadcast,
     ensure_legacy_cleanup_done, identity_instance_attach, identity_instance_detach, live_window,
@@ -874,9 +873,9 @@ impl Plugin for HyphaPost {
             Arc::clone(&self.latched_pre), // B-108: display/keep 共有ラッチ
             None,
             None,
+            None,                             // Local Watch display is JUCE-shell-only.
             Arc::new(AtomicBool::new(false)), // JUCE-only analysis/REF gates.
         );
-
         // ── Watchdog Thread 起動 ──────────────────────────────────────
         let restart_io = {
             let instance_id_arc = Arc::clone(&instance_id_arc);
@@ -953,6 +952,7 @@ impl Plugin for HyphaPost {
                     Arc::clone(&latched_pre), // B-108: display/keep 共有ラッチ
                     None,
                     None,
+                    None,                             // Local Watch display is JUCE-shell-only.
                     Arc::new(AtomicBool::new(false)), // JUCE-only analysis/REF gates.
                 )
             }

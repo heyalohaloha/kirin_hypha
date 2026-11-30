@@ -32,6 +32,13 @@ node scripts/build_hypha.mjs --release --help
 別checkoutのscriptを絶対pathで呼ぶと、その別sourceをbuildする。古いcheckoutの代用として実行しない。
 個別機器の所在は存在する場合だけ`release_state/aax_signing_local_handoff.md`を参照し、秘密値を転載しない。
 
+
+### 版を上げた時の一覧
+
+- 直前に公開済みの Windows EXE を、固定 GitHub Release の asset 名・bytes・SHA-256 と製造の引渡し記録で照合する。前版 fixture の `installers`、`scenarios`、`required_for_release` にその行を追加し、旧行は残す。最新必須の検査は、直前版欠落、失敗、旧fixture SHAの全てを拒否する。
+- PRE/POST Cargo の版、Cargo.lock の該当2件、xtask の版検査を合わせる。CMake／配布 metadata は決められた Cargo 版を読む。更新サービスを有効にせず、署名鍵や公開manifestには触らない。READMEの配布・更新案内は公開済み Latest のページを指し、候補の番号を利用可能と書かない。復旧ZIPは同梱 INSTALL.txt の版と当該Releaseの証跡で照合する。
+- 統合後は同じ source で package/更新設定、macOS/Windows、前版upgradeと旧fixture SHA拒否をそれぞれ確認する。採用候補と公開物の読み戻しは別で、未実施の値を合格記録にしない。
+
 ## 完了の範囲
 
 `--until hp`が既定。HPアップはファイルのuploadだけではなく、次を含む。
