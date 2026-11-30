@@ -34,6 +34,17 @@ constexpr std::uint8_t stateValue (ScaleMode value) noexcept
     return static_cast<std::uint8_t> (value);
 }
 
+// Watch codes are independent of the existing project state encoding.
+constexpr std::uint8_t watchContextCode (MeterContext value) noexcept
+{
+    switch (value)
+    {
+        case MeterContext::trackStem: return 1;
+        case MeterContext::twoMix: return 2;
+    }
+    return 0;
+}
+
 constexpr MeterContext contextFromState (std::uint8_t value) noexcept
 {
     return value == stateValue (MeterContext::trackStem)

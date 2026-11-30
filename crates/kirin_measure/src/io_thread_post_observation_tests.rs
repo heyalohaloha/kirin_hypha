@@ -95,6 +95,7 @@ fn confirmed_self_check_release_is_published_in_the_same_observation_tick() {
             signal_state,
             is_playing,
             comparison_audition_active: Arc::new(AtomicBool::new(false)),
+            watch_display: None,
         },
         PostPairObservationDeps {
             paired_pre_target,

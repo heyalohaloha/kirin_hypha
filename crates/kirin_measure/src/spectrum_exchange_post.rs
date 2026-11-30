@@ -13,6 +13,8 @@ use super::*;
 #[path = "spectrum_exchange_post/post_session.rs"]
 mod post_session;
 use post_session::PreparedPostSession;
+#[path = "spectrum_exchange_post/unpaired.rs"]
+mod unpaired;
 
 #[cfg(test)]
 #[path = "spectrum_exchange_epoch_transaction_tests.rs"]
@@ -21,7 +23,7 @@ mod epoch_tests;
 mod post_join;
 
 /// The name a POST without a pair holds an analysis slot under: what its own name field shows when no
-/// name is given (the first 8 characters of its instance id), so a waiting third view can say who
+/// name is given (the first 8 characters of its instance id), so a waiting analysis view can say who
 /// uses the slots. Never empty.
 pub(crate) fn unpaired_post_owner_label(post_instance_id: &str) -> String {
     let id: String = post_instance_id.chars().take(8).collect();
@@ -39,10 +41,10 @@ impl SpectrumCoordinator {
         target: Option<SpectrumTarget>,
         owner_name: &str,
     ) -> bool {
-        if !self.post_visible() {
+        let Some(generation) = self.visible_post_generation() else {
             self.retire_hidden_post_session();
             return false;
-        }
+        };
         let unpaired;
         let owner_name = if owner_name.trim().is_empty() {
             unpaired = unpaired_post_owner_label(post_instance_id);
@@ -50,43 +52,54 @@ impl SpectrumCoordinator {
         } else {
             owner_name
         };
-        match self.ensure_analysis_lease(owner_name) {
-            Ok(true) => {}
-            Ok(false) => {
-                self.disable_analysis_runtimes();
-                self.store_analysis_in_use(self.observed_analysis_owner_names());
+        match self.admit_visible_analysis_lease(generation, owner_name) {
+            Ok(Some(true)) => {}
+            Ok(Some(false)) => {
+                self.with_visible_post_session(generation, |_| {
+                    self.disable_analysis_runtimes();
+                    let (names, occupied) = self.observed_analysis_slots();
+                    self.store_analysis_in_use(names, occupied);
+                });
                 return false;
             }
+            Ok(None) => return false,
             Err(_) => {
-                self.disable_analysis_runtimes();
-                self.store_view(SpectrumViewStatus::Unavailable, None, None);
+                self.with_visible_post_session(generation, |_| {
+                    self.disable_analysis_runtimes();
+                    self.store_view(SpectrumViewStatus::Unavailable, None, None);
+                });
                 return false;
             }
         }
         if self.runtime.mid_side_enabled() {
-            return self.post_mid_side_tick();
+            return self.post_mid_side_tick(generation);
         }
         if self.runtime.analysis_mode() == AnalysisViewMode::Absolute {
-            return self.post_absolute_tick();
+            return self.post_absolute_tick(generation);
         }
         let analysis_mode = self.runtime.analysis_mode();
         if analysis_mode == AnalysisViewMode::Spectrum && target.is_none() {
-            return self.post_unpaired_spectrum_tick();
+            return self.post_unpaired_spectrum_tick(generation);
         }
         if analysis_mode == AnalysisViewMode::Attack && target.is_none() {
-            return self.post_unpaired_attack_tick();
+            return self.post_unpaired_attack_tick(generation);
         }
         let Some(target) = target else {
-            self.retire_unpaired_post_session();
+            self.retire_unpaired_post_session(generation);
             return false;
         };
 
         let channel_mode = self.runtime.channel_mode();
         let spectrum_scope = self.runtime.spectrum_scope();
         let now = self.clock_now();
-        let Some(prepared) =
-            self.prepare_post_session(&target, analysis_mode, channel_mode, spectrum_scope, now)
-        else {
+        let Some(prepared) = self.prepare_post_session(
+            generation,
+            &target,
+            analysis_mode,
+            channel_mode,
+            spectrum_scope,
+            now,
+        ) else {
             return false;
         };
         let PreparedPostSession {
@@ -128,102 +141,62 @@ impl SpectrumCoordinator {
         self.join_post_view(&session, &target, now)
     }
 
-    fn post_absolute_tick(&self) -> bool {
-        let retired = self.try_post_session().map(|mut slot| {
-            let replace = slot
-                .as_ref()
-                .is_none_or(|session| session.analysis_mode != AnalysisViewMode::Absolute);
-            if !replace {
-                return None;
+    fn post_absolute_tick(&self, generation: u64) -> bool {
+        let Some((enabled, retired)) = self.with_visible_post_session(generation, |slot| {
+            if self.runtime.analysis_mode() != AnalysisViewMode::Absolute {
+                return (false, None);
             }
-            let retired = slot
-                .take()
-                .map(|session| (session.target, session.request_id));
-            let mut session = self.new_post_session();
-            session.analysis_mode = AnalysisViewMode::Absolute;
-            *slot = Some(session);
-            retired
-        });
-        if let Some(Some((target, request_id))) = retired {
+            let retired = if slot
+                .as_ref()
+                .is_none_or(|session| session.analysis_mode != AnalysisViewMode::Absolute)
+            {
+                let retired = slot
+                    .take()
+                    .map(|session| (session.target, session.request_id));
+                let mut session = self.new_post_session();
+                session.analysis_mode = AnalysisViewMode::Absolute;
+                *slot = Some(session);
+                retired
+            } else {
+                None
+            };
+            let enabled = self.runtime.set_enabled(true);
+            if !enabled {
+                self.store_absolute_view(SpectrumViewStatus::Unavailable, Default::default());
+            }
+            (enabled, retired)
+        }) else {
+            return false;
+        };
+        if let Some((target, request_id)) = retired {
             cleanup_owned_request(target.as_ref(), request_id);
         }
-        if !self.runtime.set_enabled(true) {
-            self.store_absolute_view(SpectrumViewStatus::Unavailable, Default::default());
+        if !enabled {
             return false;
         }
         let token = self.runtime.analysis_clock_token();
         let Some(history) = self.runtime.try_absolute_history() else {
             return true;
         };
-        let status = if history.newest().is_some() {
-            SpectrumViewStatus::Active
-        } else {
-            SpectrumViewStatus::WarmingUp
-        };
-        self.store_absolute_view(status, history);
-        self.stamp_stateful_clock(token);
-        true
-    }
-
-    fn post_unpaired_spectrum_tick(&self) -> bool {
-        let retired = self.try_post_session().map(|mut slot| {
-            slot.take()
-                .map(|session| (session.target, session.request_id))
-        });
-        if let Some(Some((target, request_id))) = retired {
-            cleanup_owned_request(target.as_ref(), request_id);
-        }
-        if !self.set_active_runtime_enabled(AnalysisViewMode::Spectrum, true) {
-            self.store_spectrum_view(SpectrumViewStatus::Unavailable, None, None);
-            return false;
-        }
-        let Some(history) = self.runtime.try_history() else {
-            return true;
-        };
-        if history.newest().is_some() {
-            self.store_spectrum_view(SpectrumViewStatus::NoPair, None, Some(&history));
-        } else {
-            self.store_spectrum_view(SpectrumViewStatus::WarmingUp, None, None);
-        }
-        true
-    }
-
-    fn post_unpaired_attack_tick(&self) -> bool {
-        let retired = self.try_post_session().map(|mut slot| {
-            slot.take()
-                .map(|session| (session.target, session.request_id))
-        });
-        if let Some(Some((target, request_id))) = retired {
-            cleanup_owned_request(target.as_ref(), request_id);
-        }
-        if !self.set_active_runtime_enabled(AnalysisViewMode::Attack, true) {
-            self.store_attack_view(AttackPairViewSnapshot {
-                status: SpectrumViewStatus::Unavailable,
-                ..Default::default()
-            });
-            return false;
-        }
-        let post = self
-            .attack_runtime
-            .as_ref()
-            .and_then(|runtime| runtime.try_history());
-        // Without a PRE there is no PRE onset to measure at.
-        let band = self.attack_runtime.as_ref().and_then(|runtime| {
-            runtime.request_band_anchors(runtime.band(), Vec::new());
-            runtime.band()
-        });
-        self.store_attack_view(AttackPairViewSnapshot {
-            status: SpectrumViewStatus::NoPair,
-            pre: None,
-            post,
-            band,
-            ..Default::default()
-        });
-        true
+        self.with_visible_post_session(generation, |_| {
+            if self.runtime.analysis_mode() != AnalysisViewMode::Absolute {
+                return false;
+            }
+            let status = if history.newest().is_some() {
+                SpectrumViewStatus::Active
+            } else {
+                SpectrumViewStatus::WarmingUp
+            };
+            self.store_absolute_view(status, history);
+            self.stamp_stateful_clock(token);
+            true
+        })
+        .unwrap_or(false)
     }
 
     fn prepare_post_session(
         &self,
+        generation: u64,
         target: &SpectrumTarget,
         analysis_mode: AnalysisViewMode,
         channel_mode: SpectrumChannelMode,
@@ -231,7 +204,8 @@ impl SpectrumCoordinator {
         now: Instant,
     ) -> Option<PreparedPostSession> {
         let mut slot = self.try_post_session()?;
-        if self.runtime.analysis_mode() != analysis_mode
+        if self.visible_post_generation() != Some(generation)
+            || self.runtime.analysis_mode() != analysis_mode
             || self.runtime.channel_mode() != channel_mode
             || self.runtime.spectrum_scope() != spectrum_scope
         {
@@ -419,22 +393,13 @@ impl SpectrumCoordinator {
         }
     }
 
-    fn retire_unpaired_post_session(&self) {
-        let retired = self.try_post_session().map(|mut slot| {
-            self.disable_analysis_runtimes();
-            let session = slot.get_or_insert_with(|| self.new_post_session());
-            let retired = (session.target.take(), session.request_id);
-            session.last_renewed = None;
-            session.last_renewal_attempt = None;
-            session.started_at = None;
-            session.last_presented_at = None;
-            session.last_presented_end_samples = None;
-            retired
-        });
-        if let Some((target, request_id)) = retired {
-            cleanup_owned_request(target.as_ref(), request_id);
-        }
-        self.store_view(SpectrumViewStatus::NoPair, None, None);
+    pub(super) fn with_visible_post_session<T>(
+        &self,
+        generation: u64,
+        action: impl FnOnce(&mut Option<PostSession>) -> T,
+    ) -> Option<T> {
+        let mut slot = self.try_post_session()?;
+        (self.visible_post_generation() == Some(generation)).then(|| action(&mut slot))
     }
 
     fn try_post_session(&self) -> Option<MutexGuard<'_, Option<PostSession>>> {

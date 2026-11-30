@@ -111,9 +111,7 @@ fn publication_exposes_only_complete_replacements_and_never_waits_for_writer() {
     assert_eq!(active.state, MeterSessionState::Active);
     assert_eq!(active.observed_frames, SR as u64 / 10);
 
-    let writer = publication.latest.write().unwrap();
-    assert!(publication.try_snapshot().is_none());
-    drop(writer);
+    publication.while_busy_for_test(|| assert!(publication.try_snapshot().is_none()));
     assert_eq!(
         publication.try_snapshot().unwrap().observed_frames,
         SR as u64 / 10
@@ -145,12 +143,12 @@ fn an_active_meter_that_stops_advancing_is_stalled_not_live() {
     session.pause();
     publication.publish_at(session.snapshot(), later);
     assert!(!publication.stalled_at(later + METER_STALL_AFTER * 10));
-    let writer = publication.latest.write().unwrap();
-    assert!(
-        !publication.stalled_at(later + METER_STALL_AFTER * 10),
-        "busy is no evidence"
-    );
-    drop(writer);
+    publication.while_busy_for_test(|| {
+        assert!(
+            !publication.stalled_at(later + METER_STALL_AFTER * 10),
+            "busy is no evidence"
+        );
+    });
 }
 
 #[test]

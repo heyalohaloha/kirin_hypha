@@ -114,6 +114,7 @@ pub(super) fn feed_meter_session(
     publication: Option<&Arc<MeterSessionPublication>>,
     direct_active_samples: &[f64],
     clock: MeterClockStart,
+    watch_realtime: bool,
 ) -> bool {
     if direct_active_samples.is_empty() {
         return false;
@@ -126,7 +127,7 @@ pub(super) fn feed_meter_session(
         if let Some(publication) = publication {
             // Publish while the session mutation is still serialized. Otherwise an explicit
             // CLEAR can publish its cleared holds and then be overwritten by this older frame.
-            publication.publish(session.snapshot());
+            publication.publish_meter_feed(session.snapshot(), watch_realtime && accepted);
         }
         accepted
     } else {
@@ -183,6 +184,7 @@ impl MeterFeed<'_> {
                     self.publication,
                     &samples[first..last],
                     plan.meter_clock_start((first / channels) as u64),
+                    plan.watch_realtime && !self.tracker.watch_block_is_offline(),
                 );
             } else {
                 pause_meter_session(self.session, self.publication);

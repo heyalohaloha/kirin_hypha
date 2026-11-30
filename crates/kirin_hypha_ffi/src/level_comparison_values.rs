@@ -12,6 +12,7 @@ pub(crate) type LevelValues = ([Option<f64>; 6], Option<f64>);
 pub(crate) struct PairedBoundary {
     /// End of the comparison lifetime, counted from the boundary's original completion.
     pub(crate) until: Instant,
+    pub(crate) reference_window_pending: bool,
     pub(crate) own: LevelValues,
     pub(crate) difference: LevelValues,
 }
@@ -155,6 +156,11 @@ pub(super) fn paired_boundary_for_current(
     }
     Some(PairedBoundary {
         until: now + point.comparison_remaining(now),
+        reference_window_pending: view.reference_window_pending
+            && tail
+                .last()
+                .is_some_and(|latest| latest.wire.observed == point.wire.observed)
+            && !own.remaining(now).is_zero(),
         own: (own.wire.values, own.wire.crest),
         difference,
     })

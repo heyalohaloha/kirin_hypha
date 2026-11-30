@@ -254,12 +254,12 @@ bool KirinHyphaEditor::refreshAnalysisViews (
     }
 
     juce::String ownerNames;
-    const bool haveOwners = processorRef.pollAnalysisOwnerNames (ownerNames);
+    processorRef.pollAnalysisSlotLabel (ownerNames);
     if (analysisPage == AnalysisPage::spectrum)
     {
         spectrumView.setGuideFrequencyOverlay (hypha::guide_frequency::fromGuidePresentation (
             processorRef.guidePresentationSnapshot()));
-        if (haveOwners) spectrumView.setAnalysisOwnerNames (ownerNames);
+        spectrumView.setAnalysisOwnerNames (ownerNames);
         spectrumView.setAverageChoice (processorRef.spectrumAverage.get());
         spectrumView.setDisplaySettings (processorRef.displaySettings.get());
         if (spectrumAuthorityTicket != processorRef.restoreOrPairTicket())
@@ -295,14 +295,14 @@ bool KirinHyphaEditor::refreshAnalysisViews (
         if (sharpnessUsesAbsolute)
         {
             absoluteView.setSignalActive (liveInput);
-            if (haveOwners) absoluteView.setAnalysisOwnerNames (ownerNames);
+            absoluteView.setAnalysisOwnerNames (ownerNames);
             KirinAbsoluteBatch batch {};
             if (processorRef.pollAbsoluteBatch (batch)) absoluteView.setBatch (batch);
         }
         else
         {
             perceptualView.setSignalActive (liveInput);
-            if (haveOwners) perceptualView.setAnalysisOwnerNames (ownerNames);
+            perceptualView.setAnalysisOwnerNames (ownerNames);
             perceptualView.setPairingLoopBlock (processorRef.analysisPairingLoopBlock());
             perceptualView.presentationTick();
             KirinPerceptualBatch batch {};
@@ -312,7 +312,7 @@ bool KirinHyphaEditor::refreshAnalysisViews (
     else if (analysisPage == AnalysisPage::absolute)
     {
         absoluteView.setSignalActive (liveInput);
-        if (haveOwners) absoluteView.setAnalysisOwnerNames (ownerNames);
+        absoluteView.setAnalysisOwnerNames (ownerNames);
         KirinAbsoluteBatch batch {};
         if (processorRef.pollAbsoluteBatch (batch)) absoluteView.setBatch (batch);
     }

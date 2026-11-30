@@ -51,6 +51,7 @@ impl SpectrumCoordinator {
             perceptual_timeline: Default::default(),
             absolute_timeline: Default::default(),
             analysis_owner_names: Default::default(),
+            analysis_occupied_slots: 0,
         };
     }
 
@@ -155,14 +156,16 @@ impl SpectrumCoordinator {
             .store(revision, Ordering::Release);
     }
 
-    pub fn try_analysis_owner_names(&self) -> Option<[String; crate::ANALYSIS_SLOT_COUNT]> {
-        match self.view.try_lock() {
-            Ok(view) => Some(view.analysis_owner_names.clone()),
-            Err(TryLockError::WouldBlock) => None,
-            Err(TryLockError::Poisoned(poisoned)) => {
-                Some(poisoned.into_inner().analysis_owner_names.clone())
-            }
-        }
+    pub fn try_analysis_slot_owners(&self) -> Option<([String; crate::ANALYSIS_SLOT_COUNT], u8)> {
+        let view = match self.view.try_lock() {
+            Ok(view) => view,
+            Err(TryLockError::WouldBlock) => return None,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        };
+        Some((
+            view.analysis_owner_names.clone(),
+            view.analysis_occupied_slots,
+        ))
     }
 
     pub(super) fn store_view(
@@ -268,6 +271,7 @@ impl SpectrumCoordinator {
             perceptual_timeline: PerceptualDifferenceTimeline::default(),
             absolute_timeline: Default::default(),
             analysis_owner_names: Default::default(),
+            analysis_occupied_slots: 0,
         };
     }
 
@@ -309,6 +313,7 @@ impl SpectrumCoordinator {
             perceptual_timeline: timeline,
             absolute_timeline: Default::default(),
             analysis_owner_names: Default::default(),
+            analysis_occupied_slots: 0,
         };
     }
 
@@ -334,12 +339,14 @@ impl SpectrumCoordinator {
             perceptual_timeline: Default::default(),
             absolute_timeline: timeline,
             analysis_owner_names: Default::default(),
+            analysis_occupied_slots: 0,
         };
     }
 
     pub(super) fn store_analysis_in_use(
         &self,
         analysis_owner_names: [String; crate::ANALYSIS_SLOT_COUNT],
+        analysis_occupied_slots: u8,
     ) {
         if self.runtime.analysis_mode() == crate::AnalysisViewMode::Attack {
             self.store_attack_view(crate::AttackPairViewSnapshot {
@@ -367,6 +374,7 @@ impl SpectrumCoordinator {
             perceptual_timeline: Default::default(),
             absolute_timeline: Default::default(),
             analysis_owner_names,
+            analysis_occupied_slots,
         };
     }
 }

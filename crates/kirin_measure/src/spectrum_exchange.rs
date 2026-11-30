@@ -4,7 +4,7 @@
 #[cfg(test)]
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -127,6 +127,7 @@ pub struct SpectrumViewSnapshot {
     pub perceptual_timeline: PerceptualDifferenceTimeline,
     pub absolute_timeline: AbsoluteTimeline,
     pub analysis_owner_names: [String; crate::ANALYSIS_SLOT_COUNT],
+    pub analysis_occupied_slots: u8,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -182,7 +183,8 @@ pub struct SpectrumCoordinator {
     sample_rate: u32,
     runtime: Arc<SpectrumRuntime>,
     attack_runtime: Option<Arc<AttackRuntime>>,
-    post_visible: AtomicBool,
+    // Odd generations are visible. Each open/close invalidates old control work.
+    post_visibility: AtomicU64,
     /// The DRUM band POST shows, 0 for none, and the band the request last carried to PRE: a
     /// difference renews the request at once.
     post_attack_band: AtomicU8,
@@ -268,7 +270,7 @@ impl SpectrumCoordinator {
             sample_rate,
             runtime,
             attack_runtime,
-            post_visible: AtomicBool::new(false),
+            post_visibility: AtomicU64::new(0),
             post_attack_band: AtomicU8::new(0),
             sent_attack_band: AtomicU8::new(0),
             attack_band_sent_at: Mutex::new(None),
@@ -306,7 +308,21 @@ impl SpectrumCoordinator {
     }
 
     pub fn post_visible(&self) -> bool {
-        self.post_visible.load(Ordering::Acquire)
+        self.visible_post_generation().is_some()
+    }
+
+    fn visible_post_generation(&self) -> Option<u64> {
+        let generation = self.post_visibility.load(Ordering::Acquire);
+        (generation & 1 != 0).then_some(generation)
+    }
+
+    // Caller holds post_session. The generation and visibility are one publication.
+    fn update_post_visibility(&self, visible: bool) -> bool {
+        let previous = self.post_visible();
+        if previous != visible {
+            self.post_visibility.fetch_add(1, Ordering::AcqRel);
+        }
+        previous
     }
 
     pub(crate) fn has_valid_pre_request(&self, pre_instance_id: &str, instance_dir: &Path) -> bool {
@@ -319,6 +335,7 @@ impl SpectrumCoordinator {
         .is_some()
     }
 
+    #[cfg(test)]
     fn ensure_analysis_lease(&self, owner_name: &str) -> std::io::Result<bool> {
         match self.analysis_lease.lock() {
             Ok(mut lease) => lease.try_acquire_for(owner_name),
@@ -326,11 +343,38 @@ impl SpectrumCoordinator {
         }
     }
 
-    fn observed_analysis_owner_names(&self) -> [String; crate::ANALYSIS_SLOT_COUNT] {
-        match self.analysis_lease.lock() {
-            Ok(lease) => lease.observed_owner_names(),
-            Err(poisoned) => poisoned.into_inner().observed_owner_names(),
+    // The worker never takes post_session while it owns the lease lock. Close
+    // owns post_session until it has disabled the runtime and released the lease.
+    // A late acquisition can therefore release only its own retired generation.
+    fn admit_visible_analysis_lease(
+        &self,
+        generation: u64,
+        owner_name: &str,
+    ) -> std::io::Result<Option<bool>> {
+        let mut lease = self
+            .analysis_lease
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if self.visible_post_generation() != Some(generation) {
+            return Ok(None);
         }
+        let result = lease.try_acquire_for(owner_name);
+        if self.visible_post_generation() != Some(generation) {
+            lease.release();
+            return Ok(None);
+        }
+        result.map(Some)
+    }
+
+    fn observed_analysis_slots(&self) -> ([String; crate::ANALYSIS_SLOT_COUNT], u8) {
+        let lease = self
+            .analysis_lease
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        (
+            lease.observed_owner_names(),
+            lease.observed_occupied_slots(),
+        )
     }
 
     fn release_analysis_lease(&self) {
@@ -401,6 +445,9 @@ mod aax_clock_tests;
 #[cfg(test)]
 #[path = "attack_exchange_integration_tests.rs"]
 mod attack_integration_tests;
+#[cfg(all(test, target_os = "macos"))]
+#[path = "spectrum_exchange_capacity_bench.rs"]
+mod capacity_bench;
 #[cfg(test)]
 #[path = "spectrum_exchange_integration_tests.rs"]
 mod integration_tests;
@@ -425,6 +472,9 @@ mod tests;
 #[cfg(test)]
 #[path = "spectrum_exchange_view_tests.rs"]
 mod view_tests;
+#[cfg(test)]
+#[path = "spectrum_exchange_watch_capacity_tests.rs"]
+mod watch_capacity_tests;
 
 #[cfg(test)]
 #[path = "spectrum_exchange_scope_tests.rs"]

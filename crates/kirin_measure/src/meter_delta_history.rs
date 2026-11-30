@@ -110,6 +110,9 @@ impl MeterHistoryTarget {
     }
 }
 
+#[path = "meter_pair_heading_name.rs"]
+mod heading_name;
+
 pub struct MeterDeltaHistoryExchange {
     sample_rate: u32,
     layout: MeasurementLayout,
@@ -117,6 +120,7 @@ pub struct MeterDeltaHistoryExchange {
     meter_session: Arc<Mutex<MeterSession>>,
     delta: Mutex<DeltaHistoryState>,
     publisher: Mutex<publisher::HistoryPublisher>,
+    pair_heading: Mutex<Option<heading_name::PairHeading>>,
     time_authority: AtomicU64,
     time_post_span: Arc<AtomicU64>,
 }
@@ -136,6 +140,7 @@ impl MeterDeltaHistoryExchange {
             meter_session,
             delta: Mutex::new(DeltaHistoryState::default()),
             publisher: Mutex::new(publisher::HistoryPublisher::default()),
+            pair_heading: Mutex::default(),
         })
     }
 
@@ -178,6 +183,7 @@ impl MeterDeltaHistoryExchange {
 
     pub fn service_post_endpoint(&self, target: Option<MeterHistoryTarget>) {
         let Some(target) = target else {
+            self.observe_pair_heading(None);
             lock_recover(&self.delta).clear_pair();
             return;
         };
@@ -189,11 +195,13 @@ impl MeterDeltaHistoryExchange {
         }
         lock_recover(&self.delta).clear_if_different_target(&target);
         let Ok(identity) = read_pre_identity(&target.pre_json) else {
+            self.observe_pair_heading(None);
             lock_recover(&self.delta)
                 .time
                 .fail(TimeComparisonReason::Missing);
             return;
         };
+        self.observe_pair_heading(heading_name::PairHeading::from_read(&target, &identity));
         if identity.instance_id != target.pre_instance_id || identity.watch_owner_id.is_empty() {
             return;
         }
