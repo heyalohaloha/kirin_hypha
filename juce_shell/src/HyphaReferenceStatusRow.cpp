@@ -1,6 +1,9 @@
 #include "HyphaReferenceComponent.h"
+#include "HyphaReferenceBalance.h"
 
 #include "HyphaReferenceStatusModel.h"
+#include "HyphaReferenceCueSummary.h"
+#include "HyphaReferenceEmptySetNotice.h"
 #include "HyphaReferenceGainText.h"
 #include "HyphaTheme.h"
 #include "HyphaTextStyle.h"
@@ -36,10 +39,20 @@ juce::String fittedSegments (const juce::String& shown, const juce::Font& font, 
     }
     return fitted.isNotEmpty() ? fitted : shown;
 }
+juce::String oneLineCApproval (const State& state, const juce::String& original)
+{
+    if (state.action.kind != ActionKind::lowerAAndPlay
+        || (! original.startsWith ("C raised to its ") && ! original.startsWith ("C lowered to its ")
+            && ! original.startsWith ("C set to its "))) return {};
+    const auto gain = gainText (state.appliedGainDb), below = juce::String (state.peakShortfallDb, 1);
+    return i18n::tr ("C level at its %1 dB limit (%2 dB below A)").replace ("%1", gain).replace ("%2", below);
+}
+
 }
 
 int Component::statusRowHeight() const noexcept
 {
+    if (chartFirstB()) return presentationContext.logicalWidth >= 900 ? 24 : 21;
     if (! presentationContext.referenceCheck || ! actionButton.isVisible())
         return detailedLayout() ? 24 : 18;
     if (presentationContext.referenceCompact) return 36;
@@ -51,7 +64,10 @@ int Component::statusRowHeight() const noexcept
     const int limit = shortPanel() ? width : juce::jmax (minimum, width / 2);
     const auto actionWidth = juce::jlimit (minimum, juce::jmax (minimum, limit),
         juce::roundToInt (std::ceil (text_style::shownWidth (actionFont, actionButton.getButtonText()))) + 24);
-    const auto line = text_style::shownText (referenceStatusLine (current, false).text);
+    const auto original = referenceStatusLine (current, false).text;
+    const auto oneLine = detailedLayout() ? oneLineCApproval (current, original) : juce::String();
+    if (oneLine.isNotEmpty() && text_style::shownWidth (font, oneLine) <= width - actionWidth - 22) return 24;
+    const auto line = text_style::shownText (original);
     if (detailedLayout() && text_style::shownWidth (font, line) <= width - actionWidth - 22) return 24;
     const auto japaneseSplit = line.indexOfChar (juce::juce_wchar (0x3002));
     const auto englishSplit = line.indexOf (". ");
@@ -85,10 +101,10 @@ bool Component::statusRowHasControls() const noexcept
 // 案内が次の一手を言っているあいだは行を出さない。断り・アクション・待ちの超過のときは出す。
 bool Component::statusLineShown() const noexcept
 {
-    return (checkChangeNotice.isNotEmpty() && current.checkId == checkChangeTarget)
+    return (current.comparisonSlot == 2 && checkChangeNotice.shows (current.checkId, checkChangeClock()))
         || (current.comparisonSlot == 2 && current.song.chosen && ! songSupported (current))
         || (current.comparisonSlot == 3 && current.targetsEnabled && (current.targets.measuring || current.targets.issue.isNotEmpty()))
-        || ! guideShown || current.readiness == Readiness::rejected
+        || emptySongSetShown (current) || ! guideShown || current.readiness == Readiness::rejected
         || actionButton.isVisible() || current.preparationOverdue.isNotEmpty();
 }
 
@@ -116,14 +132,23 @@ Component::StatusTextLayout Component::statusTextLayout (juce::Rectangle<int> st
 {
     StatusTextLayout layout;
     auto line = referenceStatusLine (current, statusInFooter() && current.heldAttenuationDb < -0.05);
-    if (current.comparisonSlot == 2 && current.checkId == checkChangeTarget && checkChangeNotice.isNotEmpty())
+    if (presentationContext.referenceCheck && detailedLayout() && actionButton.isVisible() && statusRowHeight() == 24)
+        if (auto summary = oneLineCApproval (current, line.text); summary.isNotEmpty())
+            line.text = std::move (summary);
+    if (current.comparisonSlot == 2 && ! statusRowConcealed()
+        && checkChangeNotice.shows (current.checkId, checkChangeClock()))
     {
-        if (line.kind == StatusKind::ready && current.heldAttenuationDb >= -0.05
-            && current.action.kind == ActionKind::none && (! current.bSelected || current.peakShortfallDb <= 0.05)
+        const auto notice = checkChangeNotice.text();
+        const bool ordinary = line.kind == StatusKind::ready && current.heldAttenuationDb >= -0.05
+            && current.peakShortfallDb <= 0.05 && std::abs (current.rangeShortfallDb) <= 0.5
+            && current.action.kind == ActionKind::none && current.publicationIssue.isEmpty()
+            && current.preparationOverdue.isEmpty() && ! current.kirinOsRequest && ! current.pendingAudition.waiting()
             && current.status != "LOW DISK SPACE / REFERENCE AVAILABLE"
-            && current.status != "TEMPORARY STORAGE UNAVAILABLE / REFERENCE AVAILABLE")
-            line.text = current.bSelected ? checkChangeNotice + "  /  " + line.text : checkChangeNotice;
-        else line.text += "  /  " + checkChangeNotice;
+            && current.status != "TEMPORARY STORAGE UNAVAILABLE / REFERENCE AVAILABLE";
+        if (ordinary)
+            line.text = current.bSelected ? notice + "  /  " + line.text : notice;
+        else if (line.text.isNotEmpty()) line.text += "  /  " + notice;
+        else line.text = notice;
     }
     if (current.comparisonSlot == 3 && current.targetsEnabled && ! isBlindSession (current.blindPhase)
         && (current.targets.measuring || current.targets.issue.isNotEmpty()))
@@ -135,14 +160,18 @@ Component::StatusTextLayout Component::statusTextLayout (juce::Rectangle<int> st
             && current.action.kind == ActionKind::none && ! current.kirinOsRequest;
         if (idle) line = { current.targets.measuring ? StatusKind::waiting : StatusKind::unable, notice };
         // A temporary failure must survive fitting while the audition and its controls stay active.
-        else if (! current.targets.measuring) line.text = notice + " / " + line.text;
+        else if (! current.targets.measuring)
+        {
+            line.text = notice + " / " + line.text;
+            line.startsWithBPositionWait = false;
+        }
         else line.text += " / " + notice;
     }
     if (presentationContext.referenceCompact && current.comparisonSlot == 2
         && (line.text.startsWith ("C raised to its ") || line.text.startsWith ("C lowered to its ")
             || line.text.startsWith ("C set to its ")) && current.peakShortfallDb > 0.05)
-        line.text = "C LIMIT " + gainText (current.appliedGainDb) + " DB / "
-                  + juce::String (current.peakShortfallDb, 1) + " DB BELOW A";
+        line.text = "C LIMIT " + gainText (current.appliedGainDb) + " dB / "
+                  + juce::String (current.peakShortfallDb, 1) + " dB BELOW A";
     // In the smallest B view the playback mode belongs in DETAILS. Keep warnings and
     // attenuation intact; only shorten the ordinary playing description.
     if (presentationContext.referenceCompact && current.comparisonSlot == 3 && ! targetBar.isExpanded()
@@ -154,6 +183,20 @@ Component::StatusTextLayout Component::statusTextLayout (juce::Rectangle<int> st
         && current.status != "LOW DISK SPACE / REFERENCE AVAILABLE"
         && current.status != "TEMPORARY STORAGE UNAVAILABLE / REFERENCE AVAILABLE")
         line.text = "B PLAYING";
+    const auto emptySet = emptySongSetNotice (current);
+    if (emptySet.isNotEmpty() && ! statusRowConcealed())
+    {
+        // Keep any shortfall, attenuation, failure, or required action first.
+        const bool ordinary = (line.kind == StatusKind::ready || line.kind == StatusKind::waiting)
+            && current.heldAttenuationDb >= -0.05 && current.peakShortfallDb <= 0.05
+            && std::abs (current.rangeShortfallDb) <= 0.5 && current.publicationIssue.isEmpty()
+            && current.targets.issue.isEmpty() && ! current.targets.measuring && current.preparationOverdue.isEmpty()
+            && current.action.kind == ActionKind::none && ! current.kirinOsRequest
+            && ! current.pendingAudition.waiting()
+            && current.status != "LOW DISK SPACE / REFERENCE AVAILABLE"
+            && current.status != "TEMPORARY STORAGE UNAVAILABLE / REFERENCE AVAILABLE";
+        line.text = ordinary ? emptySet : line.text + " / " + emptySet;
+    }
     layout.line = line;
     auto available = statusArea;  // REF の中では 1・2・REVEAL を置いた残り（レイアウトが入れ物の大きさで決める）
     // 承認・VERSION BLIND のボタンの手前まで（ボタンの幅は文字に合わせて決まる、layoutStatusRow）。
@@ -164,18 +207,43 @@ Component::StatusTextLayout Component::statusTextLayout (juce::Rectangle<int> st
     // 鳴っている役の gain の読みは要るだけの幅（右）。残りを状態の文に渡す（C は MATCH の横に出す）。案内が出ている
     // あいだと Blind の間は出さない（Blind では gain がどちらが鳴っているかの手がかりになる）。
     const bool gainShown = detailedLayout() && current.bSelected && std::isfinite (current.appliedGainDb) && current.comparisonSlot != 2
-                        && ! guideShown && ! isBlindSession (current.blindPhase);
+                        && ! guideShown && ! isBlindSession (current.blindPhase)
+                        && ! (current.comparisonSlot == 3 && current.audibleComparisonSlot == 3 && actionButton.isVisible()
+                              && current.action.kind == ActionKind::lowerAAndPlay);
     const auto gainFont = labelFont (presentationContext, typography::TextRole::status, typography::Composition::information);
     layout.gain = gainShown ? gainReadout (current) : juce::String();
+    if (gainShown && chartFirstB() && current.audibleComparisonSlot == 3 && ! current.gainLimited && ! current.originalAudition)
+        layout.gain = "MATCH " + gainText (displayGainDb (current, current.appliedGainDb)) + " dB";
     layout.primary = available;
     layout.gainArea = gainShown ? layout.primary.removeFromRight (juce::jmin (available.getWidth() / 2,
                                       juce::roundToInt (std::ceil (text_style::shownWidth (gainFont, layout.gain))) + 12))
                                 : juce::Rectangle<int>();
     layout.textArea = layout.primary.reduced (4, 0).withTrimmedLeft (12);
     const auto font = labelFont (presentationContext, typography::TextRole::readout, typography::Composition::information);
-    const auto shown = text_style::shownText (line.text);
-    layout.text = fittedSegments (shown, font, static_cast<float> (layout.textArea.getWidth()));
-    layout.cut = layout.text != shown || text_style::shownWidth (font, layout.text) > static_cast<float> (layout.textArea.getWidth());
+    auto shown = text_style::shownText (line.text);
+    const auto width = static_cast<float> (layout.textArea.getWidth());
+    if (i18n::current() == i18n::Language::japanese && current.comparisonSlot == 2 && !actionButton.isVisible()
+        && line.text.endsWith (" / PRESS C"))
+    {
+        const auto shortAction = i18n::tr ("PRESS C");
+        if (shown.endsWith (shortAction))
+        {
+            const auto polite = shown.dropLastCharacters (shortAction.length()) + juce::String::fromUTF8 (u8"Cを押してください");
+            if (text_style::shownWidth (font, polite) <= width) shown = polite;
+        }
+    }
+    layout.text = fittedSegments (shown, font, width);
+    // If the full B position wait won't fit, keep its complete reason rather
+    // than trying to squeeze in part of the instruction. The hover keeps both.
+    if (current.comparisonSlot == 3 && line.kind == StatusKind::waiting && layout.text == shown
+        && line.startsWithBPositionWait
+        && text_style::shownWidth (font, shown) > width)
+    {
+        auto stop = shown.indexOfChar (juce::juce_wchar (0x3002)); // Japanese full stop
+        if (stop < 0) stop = shown.indexOf ("; ");
+        if (stop > 0) layout.text = shown.substring (0, stop);
+    }
+    layout.cut = layout.text != shown || text_style::shownWidth (font, layout.text) > width;
     return layout;
 }
 
@@ -187,6 +255,8 @@ juce::String Component::statusLineWhole() const
     const auto full = referenceStatusLine (current, statusInFooter() && current.heldAttenuationDb < -0.05).text;
     if (presentationContext.referenceCompact && current.comparisonSlot == 2
         && layout.line.text.startsWith ("C LIMIT ") && full != layout.line.text) return full;
+    if (presentationContext.referenceCheck && detailedLayout() && oneLineCApproval (current, full).isNotEmpty()
+        && full != layout.line.text) return full;
     return layout.cut ? layout.line.text : juce::String {};
 }
 
@@ -229,11 +299,82 @@ void Component::paintStatusRow (juce::Graphics& g, juce::Rectangle<int> statusAr
             auto textArea = statusArea.withTrimmedBottom (18).withTrimmedLeft (16);
             text_style::drawLines (g, full, textArea, juce::Justification::centredLeft, textArea.getHeight() / 18);
         }
-        else text_style::drawEllipsized (g, layout.text, layout.textArea, juce::Justification::centredLeft);
+        else
+        {
+            auto footerText = layout.text;
+            if (chartFirstB() && current.audibleComparisonSlot == 3 && kind == StatusKind::ready)
+            {
+                auto parts = juce::StringArray::fromTokens (layout.line.text.replace ("  /  ", "\n"), "\n", "");
+                const auto playing = playingSection (current);
+                const bool headerSpeaks = ! chartFirstAudibleB (current).isEmpty();
+                const auto offered = "B FOLLOWS A" + (std::abs (current.audibleFollowOffsetSeconds) < 0.005
+                                                      ? juce::String() : " " + followOffsetText (current.audibleFollowOffsetSeconds));
+                for (int i = parts.size(); --i >= 0;)
+                {
+                    if (headerSpeaks && (parts[i] == playing || (current.followA && parts[i] == offered)))
+                        parts.remove (i);
+                    else
+                    {
+                        const auto part = parts[i].startsWith ("B ") ? parts[i].substring (2) : parts[i];
+                        const auto unit = part.indexOf (" dB ");
+                        const auto relation = unit < 0 ? juce::String {} : part.substring (unit + 4);
+                        if (relation.startsWith ("UNDER A") || relation.startsWith ("OVER A"))
+                        {
+                            if (i18n::current() == i18n::Language::english) parts.set (i, "LEVEL " + part);
+                            else
+                            {
+                                const auto limit = relation.endsWith ("(LEVEL MATCH LIMIT)") ? u8"（調整上限）"
+                                    : relation.endsWith ("(FOLLOW LIMIT)") ? u8"（追従上限）"
+                                    : relation.endsWith ("(PEAK LIMIT)") ? u8"（Peak上限）" : u8"";
+                                parts.set (i, juce::String::fromUTF8 (u8"音量がAより") + part.substring (0, unit) + " dB"
+                                    + juce::String::fromUTF8 (relation.startsWith ("UNDER A") ? u8"小さい" : u8"大きい")
+                                    + juce::String::fromUTF8 (limit));
+                            }
+                        }
+                    }
+                }
+                const auto width = static_cast<float> (layout.textArea.getWidth());
+                const auto font = g.getCurrentFont();
+                const auto fit = [&]
+                {
+                    return fittedSegments (text_style::shownText (parts.joinIntoString ("  /  ")), font, width);
+                };
+                const auto showsIssue = [&] (const juce::String& issue)
+                {
+                    return footerText.contains (issue) && text_style::shownWidth (font, footerText) <= width;
+                };
+                footerText = fit();
+                // The peak action owns its place. If the full publication failure does not fit beside it,
+                // keep the failure visible in brief without changing the full status shown on hover.
+                if (current.comparisonSlot == 3 && current.action.kind == ActionKind::lowerAAndPlay
+                    && current.peakShortfallDb > 0.05
+                    && current.publicationIssue == "REFERENCE PUBLICATION INVALID / PUBLISH AGAIN IN KIRIN OS"
+                    && ! showsIssue (text_style::shownText (current.publicationIssue)))
+                    if (const auto issue = parts.indexOf (current.publicationIssue); issue >= 0)
+                    {
+                        const auto shortIssue = text_style::shownText ("B UPDATE FAILED");
+                        parts.set (issue, shortIssue);
+                        footerText = fit();
+                        if (! showsIssue (shortIssue))
+                        {
+                            // Keep the same level, direction and unit as the full peak-approval model.
+                            const auto shortfall = juce::jmax (current.peakShortfallDb, current.rangeShortfallDb);
+                            const auto amount = juce::String (shortfall, 1);
+                            const auto direct = i18n::tr (juce::String::fromUTF8 (u8"B update failed · level %1 dB below A")
+                                .replace ("%1", amount));
+                            footerText = i18n::current() == i18n::Language::japanese && text_style::shownWidth (font, direct) > width
+                                ? shortIssue + juce::String::fromUTF8 (u8"・音量 A") + gainText (-shortfall) + " dB"
+                                : direct;
+                        }
+                    }
+            }
+            text_style::drawEllipsized (g, footerText, layout.textArea, juce::Justification::centredLeft);
+        }
     }
     if (layout.gain.isNotEmpty())
     {
-        g.setColour ((current.gainLimited ? COL_FLORA_BR : COL_MUTED).withAlpha (0.9f));
+        const auto gainColour = current.gainLimited ? COL_FLORA_BR : chartFirstB() ? COL_NORMAL : COL_MUTED;
+        g.setColour (chartFirstB() ? gainColour : gainColour.withAlpha (0.9f));
         g.setFont (labelFont (presentationContext, typography::TextRole::status, typography::Composition::information));
         text_style::drawEllipsized (g, layout.gain, layout.gainArea.reduced (4, 0), juce::Justification::centredRight);
     }

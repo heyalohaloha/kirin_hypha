@@ -6,6 +6,8 @@
 #include "../src/HyphaReferenceGainText.h"
 #include "../src/HyphaReferenceNotices.h"
 
+#include <tuple>
+
 namespace hypha::tests::reference_text_repairs
 {
 using reference_guide_contract::require;
@@ -64,6 +66,12 @@ inline void requireWhole (const juce::StringArray& drawn, const juce::String& te
     require (drawn.contains (expected), "complete visible text: " + expected + "\n  drew: " + drawn.joinIntoString (" | "));
 }
 
+inline void requireChartFirstFrequencyAxis (const juce::StringArray& drawn)
+{
+    for (const auto* tick : { "50", "100", "200", "500", "1k", "2k", "5k", "10k" }) requireWhole (drawn, tick);
+    require (! drawn.contains (text_style::shownText ("20 Hz - 20 kHz")), "chart-first B has a real frequency axis");
+}
+
 inline void verifyApprovalPreview()
 {
     auto state = bState();
@@ -83,6 +91,115 @@ inline void verifyApprovalPreview()
     state.bSelected = true; state.audibleComparisonSlot = 3; state.appliedGainDb = 1.2; state.audibleSongId = state.songId;
     state.action.offer.slot = 3; panel.setState (state);
     require (std::abs (list->rows()[0].gainDb + 0.8) < 1.0e-9, "a playing source still shows its actual applied gain");
+
+    // LOWER A must not displace what is heard or duplicate the list's MATCH.
+    {
+        auto offer = bState();
+        offer.transportPlaying = offer.bSelected = offer.audibleHeard = true;
+        offer.audibleComparisonSlot = 3;
+        offer.tracking = reference_audition::TrackingState::following;
+        offer.appliedGainDb = 1.0;
+        offer.peakShortfallDb = 4.3;
+        offer.gainLimited = true;
+        offer.audibleSongId = offer.songId;
+        offer.referenceWraps = true;
+        offer.action = {reference_ui::ActionKind::lowerAAndPlay, {3, -4.3, "bound-source", 7, 9}};
+        offer.actionText = "LOWER A 4.3 dB";
+        observatory::View shell (observatory::Role::post);
+        shell.setSize (900, 600); shell.setDomain (observatory::Domain::reference);
+        const auto place = shell.statusStripBounds();
+        const juce::Rectangle<int> strip (0, 0, place.getWidth(), place.getHeight());
+        reference_ui::Component footerPanel;
+        sizePanel (footerPanel, 900, 600);
+        footerPanel.setStatusInFooter (true);
+        const juce::String amount ("4.3 dB UNDER A");
+        for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+        {
+            const i18n::ScopedLanguage scoped (language);
+            for (const bool follow : {false, true})
+            {
+                offer.followA = follow;
+                footerPanel.setState (offer);
+                footerPanel.footerStatusStrip().setBounds (strip);
+                footerPanel.footerStatusStrip().resized();
+                const juce::String detail = follow ? "B FOLLOWS A" : "B CHORUS 1:02-1:24 LOOP";
+                const auto readout = footerPanel.statusTextLayout (strip);
+                require (readout.line.text == amount + "  /  " + detail,
+                         "LOWER A says the shortfall first and the really audible B playback next: " + readout.line.text);
+                const auto localAmount = text_style::shownText (amount);
+                require (readout.text.startsWith (localAmount) && readout.gain.isEmpty(),
+                         "the footer keeps the whole shortfall and gives its duplicate gain width back");
+                require (footerPanel.statusTextLayout (strip.withWidth (180)).text == localAmount,
+                         "narrower space drops the second segment, never the shortfall");
+                if (follow && language == i18n::Language::japanese)
+                    require (text_style::shownText (detail) == juce::String::fromUTF8 (u8"B：Aの位置"),
+                             "the new English FOLLOW status has the exact Japanese reason");
+                observatory::View shell200 (observatory::Role::post);
+                shell200.setSize (600, 400); shell200.setDomain (observatory::Domain::reference);
+                shell200.setExternalAnalysisBodyActive (true);
+                reference_ui::Component panel200;
+                shell200.addAndMakeVisible (panel200);
+                panel200.setPresentationContext (presentation::forEditor (600, 400));
+                panel200.setBounds (shell200.analysisBodyBounds());
+                panel200.setState (offer);
+                auto& row200 = panel200.footerStatusStrip();
+                const auto text200 = panel200.statusTextLayout (row200.getLocalBounds());
+                require (row200.isVisible() && text200.gain.isEmpty()
+                    && text200.text == text_style::shownText (amount + "  /  " + detail),
+                         "at 200% LOWER A leaves space for the full playback/shortfall, no clipped MATCH readout: " + text200.text);
+                const auto visibleAmount = language == i18n::Language::japanese
+                    ? juce::String::fromUTF8 (u8"音量がAより4.3 dB小さい") : juce::String ("LEVEL 4.3 dB UNDER A");
+                const auto footerDrawn = a_direction::drawnTexts (row200);
+                require (footerDrawn.contains (visibleAmount)
+                     && ! footerDrawn.joinIntoString ("|").contains (u8"AよりLEVEL"),
+                         "visible chart-first footer labels the B-to-A loudness shortfall wholly in its own language");
+                auto ordinary200 = offer;
+                ordinary200.action = {}; ordinary200.actionText = {};
+                panel200.setState (ordinary200);
+                require (panel200.statusTextLayout (row200.getLocalBounds()).gain.isNotEmpty(),
+                         "without the button, 200% B retains the existing gain");
+            }
+            auto noButton = offer;
+            noButton.action = {}; noButton.actionText = {};
+            footerPanel.setState (noButton);
+            footerPanel.footerStatusStrip().setBounds (strip);
+            footerPanel.footerStatusStrip().resized();
+            require (footerPanel.statusTextLayout (strip).gain.isNotEmpty(), "B without LOWER A retains the current footer gain");
+        }
+        auto other = offer;
+        other.audibleHeard = false;
+        require (reference_ui::referenceStatusLine (other).text == amount, "no B playback claim while its pages are not heard");
+        other.audibleHeard = true;
+        other.comparisonSlot = other.audibleComparisonSlot = 1;
+        other.versionPlaying = "Synthetic v1"; other.versionPositioning = "Synthetic v2";
+        require (reference_ui::referenceStatusLine (other).text == amount + "  /  V plays Synthetic v1; positioning Synthetic v2",
+                 "LOWER A names the V that plays, not the V being positioned");
+        other.comparisonSlot = other.audibleComparisonSlot = 2;
+        require (reference_ui::referenceStatusLine (other).text == amount, "C does not get B/V's additional footer detail");
+    }
+
+    // The list's loudness window and the chart's spectral window are not the same.
+    for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+    {
+        const i18n::ScopedLanguage scoped (language);
+        if (language == i18n::Language::japanese)
+            require (i18n::translate ("A ALL 5:55", language) == juce::String::fromUTF8 (u8"Aのすべて 5:55"),
+                     "the follow-only list label has an actual Japanese translation");
+        auto window = bState();
+        window.aKirin = ::hypha::tests::kirinWindow (0.0f, { -20.0, -14.0, -18.0, -30.0 }, 100);
+        for (const auto& [follow, seconds, expected] : {
+                 std::tuple { false, 355, "A LAST 355 s" }, std::tuple { true, 355, "A ALL 5:55" },
+                 std::tuple { true, 60, "A ALL 1:00" }, std::tuple { true, 59, "A LAST 59 s" },
+                 std::tuple { true, 355, "A ALL 5:55" }, std::tuple { false, 355, "A LAST 355 s" } })
+        {
+            window.followA = follow;
+            window.aWindowBlocks = 10 * seconds;
+            panel.setState (window);
+            const auto drawn = a_direction::drawnTexts (panel);
+            requireWhole (drawn, expected);
+            requireWhole (drawn, "A LAST 10 s");
+        }
+    }
 }
 
 inline void verifyLegends (bool check)
@@ -109,7 +226,7 @@ inline void verifyLegends (bool check)
                 verifyHeaderLayouts (panel, state);
                 requireWhole (drawn, "SPECTRUM");
                 require (! drawn.contains (text_style::shownText ("LOW FREQUENCY")), "the second view starts closed");
-                for (const auto& text : {"A LAST 30 S", "C CHORUS", "LEVEL NOT MATCHED"}) requireWhole (drawn, text);
+                for (const auto& text : {"A LAST 30 s", "C CHORUS", "LEVEL NOT MATCHED"}) requireWhole (drawn, text);
                 auto* details = dynamic_cast<juce::Button*> (panel.findChildWithID ("reference-check-details"));
                 require (details && details->isVisible(), "C details opens its additional view");
                 details->onClick();
@@ -118,11 +235,11 @@ inline void verifyLegends (bool check)
             else
             {
                 requireWhole (drawn, "TARGET RANGE");
-                requireWhole (drawn, "B CHORUS 1:02-1:24");
+                requireWhole (drawn, "B CHORUS");
                 state.songFacts.front().part = reference_audition::CuePart::loudest;
                 panel.setState (state);
                 const auto longer = a_direction::drawnTexts (panel);
-                requireWhole (longer, "B LOUDEST 30 S 1:02-1:24");
+                requireWhole (longer, "B LOUDEST 30 s");
                 requireWhole (longer, "TARGET RANGE");
             }
         }
@@ -169,7 +286,7 @@ inline void verifyCLimitNoticeFits()
             state.tracking = reference_audition::TrackingState::fixed;
             state.appliedGainDb = 3.3; state.peakShortfallDb = 5.8;
             state.action = { reference_ui::ActionKind::lowerAAndPlay, { 2, -9.1, "source", 1, 1 } };
-            state.actionText = "LOWER A 9.1 DB";
+            state.actionText = "LOWER A 9.1 dB";
             panel.setState (state);
             const auto log = a_direction::drawnTexts (panel);
             const auto full = text_style::shownText (reference_ui::referenceStatusLine (state).text);
@@ -178,15 +295,24 @@ inline void verifyCLimitNoticeFits()
             const int end = split >= 0 ? split + 1 : englishSplit + 1;
             if (size.width == 300)
             {
-                const auto brief = text_style::shownText ("C LIMIT +3.3 DB / 5.8 DB BELOW A");
+                const auto brief = text_style::shownText ("C LIMIT +3.3 dB / 5.8 dB BELOW A");
                 require (log.contains (brief) && panel.statusLineWhole().isNotEmpty(),
                          "100% shows the limit and shortfall in one line with the full explanation on hover");
+            }
+            else if (size.width == 600 || size.width == 900)
+            {
+                const auto summary = language == i18n::Language::japanese
+                    ? juce::String::fromUTF8 (u8"Cの音量は+3.3 dBが上限（Aより5.8 dB小さい）")
+                    : juce::String ("C level at its +3.3 dB limit (5.8 dB below A)");
+                const auto* action = panel.footerStatusStrip().findChildWithID ("reference-action");
+                require (log.contains (summary) && action != nullptr && action->getHeight() >= (size.width == 600 ? 21 : 24),
+                         "C displays the complete one-row limit notice and full-height approval: " + log.joinIntoString (" | "));
             }
             else
                 require (log.contains (full) || (end > 0 && log.contains (full.substring (0, end))
                     && log.contains (full.substring (end).trimStart())),
                     "C's limit and shortfall are shown whole at " + juce::String (size.width) + ": " + log.joinIntoString (" | "));
-            requireWhole (log, "LOWER A 9.1 DB TO LISTEN");
+            requireWhole (log, "LOWER A 9.1 dB TO LISTEN");
             if (size.width == 600)
             {
                 const auto chartWithNotice = panel.observationWindowBounds().getHeight();

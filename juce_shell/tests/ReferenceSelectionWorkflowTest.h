@@ -23,11 +23,17 @@ inline void verifyReferenceSelectionWorkflow (reference_ui::State state)
         component.setSize (preset.width, preset.height);
         state.comparisonSlot = 1; component.setState (state);
         state.comparisonSlot = 2; component.setState (state);
-        if (preset.density == observatory::Density::inspection)
+        if (preset.density == observatory::Density::inspection || preset.density == observatory::Density::standard)
         {
             auto* choice = component.findChildWithID ("reference-check-choice");
-            require (choice && choice->isVisible() && component.getLocalBounds().contains (choice->getBounds())
-                         && ! version->isVisible(), "C's Check selector is reachable and V stays on its page");
+            auto* song = component.findChildWithID ("reference-check-song");
+            require (choice && choice->isVisible() && ! choice->getBounds().isEmpty()
+                         && song && song->isVisible() && ! song->getBounds().isEmpty()
+                         && component.getLocalBounds().contains (choice->getBounds())
+                         && component.getLocalBounds().contains (song->getBounds())
+                         && ! choice->getBounds().intersects (song->getBounds())
+                         && ! check->isVisible() && ! version->isVisible(),
+                     "150% and 300% keep independent Check and Song choices reachable; V stays on its page");
         }
         else
             require (check->isVisible() && component.getLocalBounds().contains (check->getBounds()),

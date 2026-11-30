@@ -1,15 +1,17 @@
 #include "HyphaReferenceNavigationModel.h"
 #include "HyphaReferenceCueSummary.h"
 #include "HyphaReferenceVersionPage.h"
+#include "HyphaMainFrame.h"
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaTheme.h"
 #include "HyphaTextStyle.h"
 #include "HyphaReferenceHelpText.h"
+#include "HyphaLanguage.h"
 
 #include <algorithm>
 
 // C（CHECK）は Check を一つ選び、主の比較と再生方法を出す。詳しい比較と時間軸は表示だけを開閉する。
-// V の選択は V の画面にだけ出す。C は100%でもそのまま使い、途中の大きさでは300%を開く。
+// V の選択は V の画面にだけ出す。C はいずれの大きさでもそのまま使う。
 namespace hypha::reference_ui
 {
 bool Component::versionPage() const noexcept
@@ -19,7 +21,12 @@ bool Component::versionPage() const noexcept
 
 bool Component::checkPage() const noexcept
 {
-    return rolePage() && current.comparisonSlot == 2;
+    if (current.comparisonSlot != 2) return false;
+    // The 150% C chart uses C's own selectors, not the legacy compact C/B selector.
+    // Do not widen rolePage(): B and V retain their established layouts.
+    return rolePage() || (current.separateComparisons
+        && presentationContext.density == observatory::Density::standard
+        && ! isBlindSession (current.blindPhase));
 }
 
 void Component::chooseTab (const juce::String& checkId)
@@ -30,10 +37,18 @@ void Component::chooseTab (const juce::String& checkId)
     if (versionPage()) { versionDetailsOpen = true; versionTab = checkId; setState (current); return; }
     // 同じ曲のまま Check を替える（その Check に同じ曲が無ければ最初の曲）。
     const auto song = current.checkId.fromFirstOccurrenceOf ("/", false, false);
-    juce::String source;
-    for (const auto& option : current.checks)
-        if (option.id == current.checkId) { source = option.sourceIdentityKey; break; }
-    for (const auto& group : checkGroups (current.checks))
+    const auto groups = checkGroups (current.checks);
+    juce::String source, previousSong;
+    if (const auto* previous = currentGroup (groups, current.checkId))
+        for (const auto& option : previous->songs)
+            if (option.id == current.checkId)
+            {
+                source = option.sourceIdentityKey;
+                if (song.isNotEmpty() && option.label != "NO SOURCE IN KIRIN OS") previousSong = option.label;
+                break;
+            }
+    checkChangeNotice.clear();
+    for (const auto& group : groups)
         if (group.checkId == checkId && ! group.songs.empty())
         {
             auto chosen = group.songs.front().id;
@@ -43,8 +58,10 @@ void Component::chooseTab (const juce::String& checkId)
                     || (source.isEmpty() && option.sourceIdentityKey.isEmpty() && song.isNotEmpty()
                         && option.id.fromFirstOccurrenceOf ("/", false, false) == song))
                 { chosen = option.id; found = true; break; }
-            checkChangeNotice = ! found && song.isNotEmpty() ? "SONG CHANGED: NOT IN THIS CHECK" : juce::String();
-            checkChangeTarget = checkChangeNotice.isNotEmpty() ? chosen : juce::String();
+            const auto& nextSong = group.songs.front().label;
+            if (! found && chosen != current.checkId && chosen.fromFirstOccurrenceOf ("/", false, false).isNotEmpty()
+                && nextSong.isNotEmpty() && nextSong != "NO SOURCE IN KIRIN OS")
+                checkChangeNotice = { previousSong, nextSong, chosen, checkChangeClock() };
             if (onSelectCheck) onSelectCheck (chosen);
             repaint();
         }
@@ -76,7 +93,17 @@ void Component::configureCheckPage()
     detailsButton.setComponentID ("reference-check-details");
     detailsButton.setTitle ("Details");
     detailsButton.setTooltip ("Show or hide details without changing the sound or comparison.");
-    detailsButton.onClick = [this] { if (versionPage()) versionDetailsOpen = ! versionDetailsOpen; else detailsOpen = ! detailsOpen; setState (State (current)); };
+    detailsButton.onClick = [this]
+    {
+        if (standardCheckChart() && detailsOpen && ! listeningCheck())
+        {
+            openCompactChartMenu();
+            return;
+        }
+        if (versionPage()) versionDetailsOpen = ! versionDetailsOpen;
+        else detailsOpen = ! detailsOpen;
+        setState (State (current));
+    };
     addChildComponent (detailsButton);
     checkSongBox.setLookAndFeel (&selectorLookAndFeel);
     checkSongBox.setComponentID ("reference-check-song");
@@ -93,7 +120,7 @@ void Component::configureCheckPage()
         const auto* group = currentGroup (groups, current.checkId);
         if (group == nullptr) return;
         const auto id = selectedOptionId (checkSongBox, group->songs);
-        checkChangeNotice.clear(); checkChangeTarget.clear();
+        checkChangeNotice.clear();
         if (id.isNotEmpty() && onSelectCheck) onSelectCheck (id);
     };
     addChildComponent (checkSongBox);
@@ -110,8 +137,22 @@ void Component::configureCheckPage()
 void Component::syncCheckPage (bool blindSession)
 {
     const bool page = checkPage();
-    const bool compact = presentationContext.referenceCheck && ! detailedLayout() && ! blindSession;
+    const bool compact = presentationContext.referenceCheck && ! page && ! blindSession
+        && (! detailedLayout() || presentationContext.density == observatory::Density::observatory);
     const bool vPage = versionPage();
+    const bool wide = detailedLayout();
+    const bool ja = i18n::current() == i18n::Language::japanese;
+    const auto prefix = [ja] (juce::ComboBox& box, bool show, const char* en, const char* jp) {
+        box.getProperties().set (ReferenceSelectorLookAndFeel::inlinePrefix,
+                                 show ? (ja ? juce::String::fromUTF8 (jp) : juce::String (en)) : juce::String());
+    };
+    const bool wideC = wide && current.separateComparisons && current.comparisonSlot == 2 && ! blindSession;
+    prefix (versionBox, wide && vPage, "VERSION", u8"Version");
+    versionBox.setTitle (i18n::tr ("V Version"));
+    prefix (checkChooser, wide && (vPage || page) && ! blindSession, "VIEW", u8"見方");
+    prefix (presetBox, wideC, "SET", u8"セット");
+    prefix (checkSongBox, wideC, "SONG", u8"曲");
+    prefix (checkBox, wideC && ! page, "SONG", u8"曲");
     const bool compactCheck = presentationContext.referenceCompact && presentationContext.referenceCheck && ! blindSession;
     const auto groups = checkGroups (current.checks);
     const auto* group = currentGroup (groups, current.checkId);
@@ -123,6 +164,11 @@ void Component::syncCheckPage (bool blindSession)
         for (const auto& item : groups) tabs.push_back ({ item.checkId, item.label });
     if (vPage && findVersionTab (versionTab) == nullptr) versionTab = "v-tone";
     checkChooser.setTooltip (vPage ? help_text::versionTabs : help_text::checkTabs);
+    // Where C's songs come from is told only once that is a fact.
+    checkSongBox.setTooltip (! vPage && current.comparisonSlot == 2 && current.libraryReceived && group != nullptr
+        ? "Choose the song C plays from the Kirin OS CHECK. A stays the current DAW input."
+        : "Choose the song C plays for this Check. A stays the current DAW input.");
+    checkSongBox.setDescription (checkSongBox.getTooltip());
     const auto* versionChoice = vPage ? findVersionTab (versionDetailsOpen ? versionTab : "v-tone") : nullptr;
     const auto sameSection = versionChoice != nullptr && versionChoice->id != "whole" ? versionChoice->label : juce::String {};
     checkTabs.setTabs (std::move (tabs), vPage ? versionTab : group != nullptr ? group->checkId : juce::String {}, presentationContext);
@@ -133,6 +179,19 @@ void Component::syncCheckPage (bool blindSession)
     syncSelectionControl (checkChooser, choices, vPage ? versionTab : group != nullptr ? group->checkId : juce::String {});
     unavailable::set (checkChooser, ! choices.empty(), "Nothing to choose yet");
     checkChooser.setVisible ((page && ! groups.empty()) || (vPage && versionDetailsOpen));
+    const bool chartEntry = standardCheckChart() && detailsOpen && ! listeningCheck();
+    detailsButton.setButtonText (chartEntry ? (i18n::tr ("Chart") + " " + juce::String::charToString (0x25be)) : "DETAILS");
+    juce::String chartTitle = i18n::tr ("Chart");
+    if (chartEntry && juce::isPositiveAndBelow (current.checkChartIndex, static_cast<int> (current.viewBindings.size())))
+        chartTitle += ": " + compactChartName (current.viewBindings[static_cast<size_t> (current.checkChartIndex)]);
+    if (compactChartOffset())
+    {
+        const auto shown = followOffsetText (current.followOffsetSeconds);
+        chartTitle += i18n::tr (". Adjust offset here: %1").replace ("%1", shown);
+        if (chartOffsetValue != nullptr) chartOffsetValue->setButtonText (shown);
+    }
+    detailsButton.setTitle (chartEntry ? chartTitle : juce::String ("Details"));
+    detailsButton.setTooltip (chartEntry ? chartTitle : juce::String ("Show or hide details without changing the sound or comparison."));
     detailsButton.setVisible (page || vPage || compactCheck);
     detailsButton.setToggleState (vPage ? versionDetailsOpen : detailsOpen, juce::dontSendNotification);
     // V を鳴らしていなくても、WHOLE と同じ位置合わせの gain（同じ区間の音量差）で合わせて比べる（鳴らしていれば実際の
@@ -141,9 +200,18 @@ void Component::syncCheckPage (bool blindSession)
     const auto sameSectionGain = current.bSelected && current.audibleComparisonSlot == 1 ? current.appliedGainDb
         : timeline != nullptr && timeline->binding.aligned && timeline->binding.matched ? timeline->binding.gainDb
         : std::numeric_limits<double>::quiet_NaN();
+    juce::String versionPlays;
+    using Stage = reference_audition::PendingAuditionView::Stage;
+    if (vPage && timeline != nullptr && timeline->binding.aligned && sameSectionReady (timeline)
+        && current.versionStep == SourceStep::ready
+        && (current.pendingAudition.stage == Stage::none || current.pendingAudition.stage == Stage::play))
+    {
+        for (const auto& version : current.versions)
+            if (version.id == current.versionId) { versionPlays = version.label; break; }
+    }
     comparisonView.setSameSection (sameSection, sameSectionGain,
                                    versionChoice != nullptr ? versionChoice->views : std::vector<juce::String> {}, false,
-                                   vPage && ! versionDetailsOpen);
+                                   vPage && ! versionDetailsOpen, versionPlays);
     syncSelectionControl (checkSongBox, group != nullptr ? group->songs : std::vector<SelectionOption> {}, current.checkId);
     checkSongBox.setVisible (page && group != nullptr);
     const bool matching = current.comparisonMode == "loudness_match";
@@ -154,8 +222,10 @@ void Component::syncCheckPage (bool blindSession)
         ? "Match C to the latest A over the Cue's length again, and keep it fixed."
         : "Play C matched to the latest A over the Cue's length.");
     const bool songAvailable = songSupported (current);  // 範囲の帯の Check は CUE のまま（押すと理由）
+    const auto fullCue = SongSwitch::cueText (current.cueStartSeconds, current.cueEndSeconds, current.followA);
     songSwitch.setChoice (current.song.chosen, songAvailable,
-                          compact ? juce::String ("CUE") : SongSwitch::cueText (current.cueStartSeconds, current.cueEndSeconds, current.followA), presentationContext);
+                          compact || standardCheckChart() ? juce::String ("CUE") : fullCue, presentationContext,
+                          standardCheckChart() ? fullCue : juce::String {});
     songSwitch.setVisible ((page || compact) && ! blindSession && group != nullptr && ! listeningCheck()
                            && (! compactCheck || detailsOpen));
     if (compactCheck) cueBox.setVisible (detailsOpen && current.cues.size() > 1);
@@ -165,7 +235,7 @@ void Component::syncCheckPage (bool blindSession)
         versionBox.setVisible (false);
         checkBox.setVisible (false);
     }
-    else if (current.separateComparisons && current.comparisonSlot == 2 && ! detailedLayout())
+    else if (compact)
         versionBox.setVisible (false);
     if (vPage)
     {
@@ -178,10 +248,8 @@ void Component::syncCheckPage (bool blindSession)
 
 void Component::layoutCheckPage (juce::Rectangle<int>& area, juce::Rectangle<int> selectors)
 {
+    const auto cSelectors = selectors;
     // 選択欄は A・B・C・V のボタンと同じ段（V：V / VERSION を全幅に。C：CHECK SET と C / SONG）。
-    const auto first = selectors.removeFromLeft ((selectors.getWidth() - 8) / 2).removeFromBottom (25);
-    selectors.removeFromLeft (8);
-    const auto second = selectors.removeFromBottom (25);
     area.removeFromTop (panelGap());
     auto row = area.removeFromTop (checkTabsHeight());
     if (versionPage())
@@ -207,57 +275,65 @@ void Component::layoutCheckPage (juce::Rectangle<int>& area, juce::Rectangle<int
         }
         else
         {
-            versionBox.setBounds (first.getUnion (second));
+            const auto controlHeight = presentationContext.density == observatory::Density::observatory ? 24 : 28;
+            versionBox.setBounds (cSelectors.withSizeKeepingCentre (cSelectors.getWidth(), controlHeight));
             if (blindButton.isVisible())
             {
                 if (blindButton.getParentComponent() != this) addChildComponent (blindButton);
                 blindButton.setBounds (row.removeFromRight (120).withSizeKeepingCentre (120, 24));
-                row.removeFromRight (8);
+                row.removeFromRight (6);
             }
-            detailsButton.setBounds (row.removeFromRight (110).withSizeKeepingCentre (110, 25));
-            row.removeFromRight (8);
-            if (versionDetailsOpen) checkChooser.setBounds (row.removeFromLeft (juce::jmin (300, row.getWidth())));
+            detailsButton.setBounds (row.removeFromRight (92));
+            if (versionDetailsOpen) checkChooser.setBounds (row.removeFromLeft (juce::jmin (154, row.getWidth())));
         }
         return;
     }
-    presetBox.setBounds (first);
-    checkSongBox.setBounds (second);
-    // Check を選ぶ欄と、表示だけを開閉する「詳しく」。MATCH は同じ段の右端に置く。
-    if (matchButton.isVisible())
-    {
-        matchButton.setBounds (row.removeFromRight (80).withSizeKeepingCentre (80, 24));
-        row.removeFromRight (6);
-    }
-    detailsButton.setBounds (row.removeFromRight (110).withSizeKeepingCentre (110, 25));
-    row.removeFromRight (8);
-    const auto choiceWidth = juce::jmin (300, row.getWidth());
-    checkChooser.setBounds (row.removeFromLeft (choiceWidth).withSizeKeepingCentre (choiceWidth, 25));
-    cueBox.setBounds (cueRowBounds().removeFromLeft (180).withSizeKeepingCentre (180, 22));  // CUE は時間軸の段の左
-    auto cueRow = cueRowBounds();  // その右に流し方とずらし、右の端に CUE／SONG、残りが時間軸
-    if (selectionVisible (cueBox) || cueBox.isVisible()) cueRow.removeFromLeft (188);
+    const bool standard = standardCheckChart();
+    auto top = cSelectors.withSizeKeepingCentre (cSelectors.getWidth(), standard ? 24 : 28);
+    const auto setWidth = standard ? juce::jmin (70, juce::jmax (0, (top.getWidth() - 12) / 3))
+                                   : juce::jmin (230, (top.getWidth() - 12) / 2);
+    presetBox.setBounds (top.removeFromLeft (setWidth));
+    top.removeFromLeft (6);
+    const auto viewWidth = standard ? juce::jmin (76, juce::jmax (0, (top.getWidth() - 6) / 2))
+                                    : (top.getWidth() - 6) / 2;
+    checkChooser.setBounds (top.removeFromRight (viewWidth));
+    top.removeFromRight (6);
+    checkSongBox.setBounds (top);
+
+    const auto match = row.removeFromRight (standard ? 58 : 74);
+    matchButton.setBounds (match);
+    row.removeFromRight (6);
+    detailsButton.setBounds (row.removeFromRight (standard ? 68 : 92));
+    row.removeFromRight (6);
     if (songSwitch.isVisible())
     {
-        const auto width = SongSwitch::widthFor (SongSwitch::cueText (current.cueStartSeconds, current.cueEndSeconds, current.followA), presentationContext);
-        songSwitch.setBounds (cueRow.removeFromRight (width).withSizeKeepingCentre (width, SongSwitch::height));
-        cueRow.removeFromRight (8);
+        const auto text = standard ? juce::String ("CUE") : SongSwitch::cueText (current.cueStartSeconds, current.cueEndSeconds, current.followA);
+        const auto width = SongSwitch::widthFor (text, presentationContext);
+        songSwitch.setBounds (row.removeFromRight (width).withSizeKeepingCentre (width, SongSwitch::height));
+        row.removeFromRight (6);
     }
-    layoutPlayback (cueRow);
+    if (selectionVisible (cueBox) || cueBox.isVisible())
+    {
+        cueBox.setBounds (row.removeFromLeft (juce::jmin (154, row.getWidth() / 3)));
+        row.removeFromLeft (6);
+    }
+    layoutPlayback (row);
 }
 
 // C と広い V の操作はそれぞれ一段。
 int Component::checkTabsHeight() const
 {
     if (versionPage() && ! detailedLayout()) return 0;
-    if (! checkPage()) return versionPageRows;
-    return checkPageRows;
+    if (! checkPage()) return versionSharedRail() ? 24 : versionPageRows;
+    return 24;
 }
 
-// C の画面の一番下の段（CUE の選択と Cue の時間軸）。状態の行は 300% では足元の段にある。
-juce::Rectangle<int> Component::cueRowBounds() const noexcept
+// The Details timeline overlays C's chart above the bands and ticks, not the old control rail.
+juce::Rectangle<int> Component::cueTimelineBounds() const noexcept
 {
-    auto area = panelArea();
-    if (! statusInFooter()) area.removeFromBottom (statusRowHeight());
-    return area.removeFromBottom (checkFooterRow);
+    if (! checkPage() || standardCheckChart() || ! detailsOpen || current.checks.empty()
+        || ! std::isfinite (current.sourceDurationSeconds)) return {};
+    return observationArea.withTrimmedBottom (48).removeFromBottom (checkFooterRow).reduced (6, 0);
 }
 
 bool Component::listeningCheck() const
@@ -293,36 +369,38 @@ void Component::paintCheckPageLabels (juce::Graphics& g) const
             text_style::drawEllipsized (g, text, item.getBounds().withY (item.getY() - 17).withHeight (15),
                                         juce::Justification::centredLeft);
     };
-    above (presetBox, "CHECK SET");
-    if (presetBox.isVisible() || selectionVisible (presetBox))  // 見出しを指すと C が何のためかを言う
-        help::note (presetBox.getBounds().withY (presetBox.getY() - 17).withHeight (15), help_text::checkPurpose);
-    if (versionPage()) above (versionBox, "V / VERSION");
-    above (checkSongBox, "C / SONG");
+    if (! detailedLayout()) above (presetBox, "CHECK SET");
+    if (presetBox.isVisible() || selectionVisible (presetBox))
+        help::note (detailedLayout() ? presetBox.getBounds()
+                                     : presetBox.getBounds().withY (presetBox.getY() - 17).withHeight (15),
+                    help_text::checkPurpose);
+    if (! detailedLayout()) above (checkSongBox, "C / SONG");
 }
 
 int Component::checkFooterHeight() const noexcept
 {
-    const bool cueRow = ! current.checks.empty();
-    const bool bands = ! listeningCheck() && ! current.viewBindings.empty() && current.viewBindings.front().startsWith ("spectrum_");
-    return (cueRow ? checkFooterRow : 0) + (bands ? checkFooterRow + 4 : 0);
+    const bool bands = ! listeningCheck() && ! current.viewBindings.empty()
+        && current.viewBindings.front().startsWith ("spectrum_") && current.viewBindings.front() != "spectrum_full";
+    return bands ? checkFooterRow + 4 : 0;
+}
+
+int Component::checkFooterHeightFor (juce::Rectangle<int> area) const noexcept
+{
+    const auto preferred = checkFooterHeight();
+    if (! standardCheckChart() || statusRowHeight() <= 24) return preferred;
+    const auto spare = area.getHeight() - 96 - 2 * main_frame::insetFor (presentationContext);
+    return preferred > 0 && spare >= 18 ? juce::jmin (preferred, spare) : 0;
 }
 
 juce::Rectangle<int> Component::paintCheckFooter (juce::Graphics& g, juce::Rectangle<int> area) const
 {
     if (! checkPage()) return area;
-    if (! current.checks.empty())
+    if (const auto timeline = cueTimelineBounds(); ! timeline.isEmpty())
+        paintCueBar (g, timeline, current, presentationContext);
+    if (const auto height = checkFooterHeightFor (area); height > 0)
     {
-        auto row = area.removeFromBottom (checkFooterRow);
-        if (selectionVisible (cueBox) || cueBox.isVisible()) row.removeFromLeft (cueBox.getWidth() + 8);  // CUE の選択
-        for (const auto& button : playbackButtons)  // 流し方とずらし
-            if (button.isVisible()) row.setLeft (juce::jmax (row.getX(), button.getRight() + 8));
-        if (songSwitch.isVisible()) row.setRight (juce::jmin (row.getRight(), songSwitch.getX() - 8));  // CUE／SONG
-        if (detailsOpen && std::isfinite (current.sourceDurationSeconds)) paintCueBar (g, row, current, presentationContext);
-    }
-    if (checkFooterHeight() > checkFooterRow)
-    {
-        area.removeFromBottom (4);
-        paintBandSummary (g, area.removeFromBottom (checkFooterRow), current, presentationContext);
+        auto band = area.removeFromBottom (height);
+        paintBandSummary (g, band.removeFromTop (juce::jmin (checkFooterRow, height)), current, presentationContext);
     }
     return area;
 }

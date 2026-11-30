@@ -31,6 +31,9 @@ void Component::SideButton::paintButton (juce::Graphics& g, bool highlighted, bo
                                           : separateTrial || attention ? COL_FLORA_BR : COL_NORMAL);
     g.setFont (labelFont (presentationContext, typography::TextRole::action,
                           typography::Composition::information));
-    text_style::drawText (g, getButtonText(), getLocalBounds(), juce::Justification::centred);
+    const bool tallCApproval = presentationContext.referenceCheck && presentationContext.logicalWidth >= 600
+        && getComponentID() == "reference-action" && getHeight() >= 24;
+    const auto textBounds = tallCApproval ? getLocalBounds().reduced (2, 3) : getLocalBounds();
+    text_style::drawText (g, getButtonText(), textBounds, juce::Justification::centred);
 }
 }

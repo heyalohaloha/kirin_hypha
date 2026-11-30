@@ -1,0 +1,68 @@
+#include "HyphaReferenceCueSummary.h"
+#include "HyphaReferenceComponent.h"
+
+#include <cmath>
+
+namespace hypha::reference_ui
+{
+bool songSupported (const State& state) noexcept
+{
+    if (state.viewBindings.empty() || state.listeningChecks.count (state.checkId.upToFirstOccurrenceOf ("/", false, false)) > 0)
+        return false;
+    for (const auto& binding : state.viewBindings)
+        if (binding != "spectrum_full" && binding != "spectrum_low") return false;
+    return true;
+}
+
+juce::String cuePartLegend (const char* side, reference_audition::CuePart part, double startSeconds, double endSeconds, bool range)
+{
+    using reference_audition::CuePart;
+    const auto clock = [] (double seconds)
+    {
+        const auto whole = juce::roundToInt (seconds);
+        return juce::String (whole / 60) + ":" + juce::String (whole % 60).paddedLeft ('0', 2);
+    };
+    const auto times = range && std::isfinite (startSeconds) && std::isfinite (endSeconds) && endSeconds > startSeconds
+        ? " " + clock (startSeconds) + "-" + clock (endSeconds) : juce::String();
+    const juce::String name { side };
+    switch (part)
+    {
+        case CuePart::whole: return name + " WHOLE";
+        case CuePart::chorus: return name + " CHORUS" + times;
+        case CuePart::loudest: return name + " LOUDEST 30 s" + times;
+        case CuePart::cue: case CuePart::unknown: break;
+    }
+    return name + " CUE" + times;
+}
+
+juce::String followOffsetText (double seconds)
+{
+    const auto value = std::abs (seconds) < 0.005 ? 0.0 : seconds;
+    return (value > 0.0 ? "+" : "") + juce::String (value, 2) + " s";
+}
+
+juce::String playingSection (const State& state)
+{
+    using reference_audition::CuePart;
+    if (state.followA && (state.audibleComparisonSlot == 2 || state.audibleComparisonSlot == 3))
+        return juce::String (roleLetter (state.audibleComparisonSlot)) + " FOLLOW A"
+            + (std::abs (state.audibleFollowOffsetSeconds) < 0.005 ? juce::String() : " " + followOffsetText (state.audibleFollowOffsetSeconds));
+    const auto section = [] (const char* side, CuePart part, double start, double end, bool wraps)
+    {
+        if (part == CuePart::unknown && ! (std::isfinite (start) && std::isfinite (end) && end > start)) return juce::String();
+        return cuePartLegend (side, part, start, end, true) + (wraps ? " LOOP" : "");
+    };
+    if (state.audibleComparisonSlot == 2)  // 曲全体の値で比べていても、鳴らしているのは Cue
+        return section ("C", state.cueSubstitute == CueSubstitute::wholeSong ? CuePart::cue : state.cuePart,
+                        state.cueStartSeconds, state.cueEndSeconds, state.cueLoops);
+    if (state.audibleComparisonSlot != 3) return {};
+    const auto& playing = state.audibleSongId.isNotEmpty() ? state.audibleSongId : state.songId;
+    for (size_t index = 0; index < state.songFacts.size() && index < state.songs.size(); ++index)
+        if (state.songs[index].id == playing)
+        {
+            const auto& fact = state.songFacts[index];
+            return section ("B", fact.part, fact.partStartSeconds, fact.partEndSeconds, state.referenceWraps);
+        }
+    return {};
+}
+}

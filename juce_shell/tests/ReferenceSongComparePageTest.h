@@ -3,7 +3,7 @@
 // C の画面の CUE／SONG（2026-11-12）。
 //  - Cue の段の右の端に CUE／SONG。押すと比べる値だけを頼む（鳴らし方・MATCH は変えない）。目標・耳で聴き比べる
 //    Check では出さない。300% と大きい画面のどちらでも、流し方とずらしの右で枠の中に収まる。
-//  - SONG：図と 4 帯域は A FROM START（DAW の頭から）と C の曲全体の値。凡例は「A FROM START 2:41 / C SONG 0:00-4:55」、
+//  - SONG：図と 4 帯域は A FROM START（DAW の頭から）と C の曲全体の値。凡例は「FROM START 2:41 / C SONG 0:00-4:55」、
 //    gain は両方の曲全体の音量をそろえる量（MATCH の読みは鳴らす gain のまま）。A の窓のリストは RESET だけ。
 //  - C の曲全体のスペクトルが使えない時は CUE の値のまま描き、状態の行でその事実を言う（版を原因と断定しない）。
 //    A が DAW の 30 分より後を鳴らした時も状態の行が言う。C を鳴らしている間も後ろの区切りで言う。どれも英日。
@@ -89,8 +89,8 @@ inline void verifyReferenceSongComparePage()
                  && std::abs (reference_ui::comparisonGainDb (song) + 3.0) < 1.0e-9
                  && reference_ui::matchReadout (song) == reference_ui::matchReadout (cue),
              "SONG compares both whole songs at the same loudness and leaves MATCH alone");
-    require (reference_ui::cueSpectrumLegend (song) == "A FROM START 2:41 / C SONG 0:00-4:55 / " + juce::String (reference_ui::targetRangeLegend)
-                 && japanese ("A FROM START 2:41 / C SONG 0:00-4:55") == u8 (u8"A頭から2:41 ／ C曲全体 0:00-4:55"),
+    require (reference_ui::cueSpectrumLegend (song) == "FROM START 2:41 / C SONG 0:00-4:55 / " + juce::String (reference_ui::targetRangeLegend)
+                 && japanese ("FROM START 2:41 / C SONG 0:00-4:55") == u8 (u8"最初から 2:41 ／ C曲全体 0:00-4:55"),
              "the SONG legend says how much of A it holds and C's whole span, in both languages: " + reference_ui::cueSpectrumLegend (song));
     {
         auto waiting = check;
@@ -122,8 +122,13 @@ inline void verifyReferenceSongComparePage()
         auto* ahead = panel.findChildWithID ("reference-offset-ahead");
         require (switcher != nullptr && cueHalf != nullptr && songHalf != nullptr && ahead != nullptr, "the CUE / SONG switch exists");
         auto* follow = panel.findChildWithID ("reference-follow-a");
+        const auto* checkChoice = panel.findChildWithID ("reference-check-choice");
         require (switcher->isVisible() && panel.getLocalBounds().contains (switcher->getBounds()) && follow != nullptr
-                     && follow->getRight() + 8 <= switcher->getX() && switcher->getBottom() > panel.getHeight() - 60
+                     && checkChoice != nullptr && switcher->getY() >= checkChoice->getBottom()
+                     && switcher->getBottom() <= checkChoice->getBottom() + 36
+                     && std::abs (switcher->getBounds().getCentreY() - details->getBounds().getCentreY()) <= 1
+                     && switcher->getRight() <= details->getX()
+                     && follow->getRight() + 8 <= switcher->getX()
                      && cueHalf->getToggleState() && ! songHalf->getToggleState() && cueHalf->getButtonText() == "CUE 1:02-1:32"
                      && switcher->getWidth() >= reference_ui::SongSwitch::widthFor ("CUE 1:02-1:32", presentation::forEditor (editorWidth, editorHeight)),
                  "in LOOP the switch sits at the right of the Cue row, past the playback controls, and reads CUE with the Cue's times at "
@@ -145,7 +150,7 @@ inline void verifyReferenceSongComparePage()
         cueHalf->onClick();
         require (asked && ! wanted, "CUE asks for the Cue values");
         const auto english = shownTexts (panel, i18n::Language::english);
-        require (english.contains ("FOLLOW A -0.50 S / 4:55") && ! english.contains ("1:02-1:32"),
+        require (english.contains ("FOLLOW A -0.50 s / 4:55") && ! english.contains ("1:02-1:32"),
                  "in FOLLOW A the Cue bar keeps its words beside the switch: " + english);
         // 枠で囲んだ 2 つの区切り：文字は 12 px 以上、どの地とも 4.5:1 以上（透明度で薄めない）。選んだ側は明るい地。
         const auto context = presentation::forEditor (editorWidth, editorHeight);
@@ -167,15 +172,19 @@ inline void verifyReferenceSongComparePage()
         require (songImage.getPixelAt (songLeft.x, songLeft.y).getPerceivedBrightness()
                      > cueImage.getPixelAt (songLeft.x, songLeft.y).getPerceivedBrightness() + 0.05f,
                  "the chosen side of the switch is filled");
-        const auto bar = juce::Rectangle<int>::leftTopRightBottom (follow->getRight() + 12, switcher->getY() + 2,
-                                                                   switcher->getX() - 12, switcher->getBottom() - 2);
+        const auto timeline = panel.cueTimelineBounds();
+        require (timeline.getHeight() >= 20 && panel.observationWindowBounds().contains (timeline)
+                     && ! timeline.intersects (switcher->getBounds())
+                     && panel.helpAt (timeline.getCentre()) == reference_ui::help_text::cueBarSong,
+                 "SONG exposes an independently drawn, help-addressable timeline wholly within the chart");
+        const auto bar = timeline.reduced (12, 2);
         require (warmth (songImage, bar) > warmth (cueImage, bar) + 8.0,
                  "in SONG the whole time bar is shaded in the Cue box's gold: " + juce::String (warmth (songImage, bar))
                      + " against " + juce::String (warmth (cueImage, bar)));
         for (const auto language : { i18n::Language::english, i18n::Language::japanese })
         {
             const auto joined = shownTexts (panel, language);
-            const auto aText = language == i18n::Language::english ? juce::String ("A FROM START 2:41") : u8 (u8"A頭から2:41");
+            const auto aText = language == i18n::Language::english ? juce::String ("FROM START 2:41") : u8 (u8"最初から 2:41");
             const auto cText = language == i18n::Language::english ? juce::String ("C SONG 0:00-4:55") : u8 (u8"C曲全体 0:00-4:55");
             require (joined.contains (aText) && joined.contains (cText) && ! joined.contains ("A LAST"),
                      "the SONG chart names A from the start and C's whole song: " + joined);
@@ -288,7 +297,7 @@ inline void verifyReferenceSongComparePage()
         late.beyondLimit = true;
         reference_ui::applySongComparison (beyond, &late, cSong, songLoudness);
         const auto limit = reference_ui::referenceStatusLine (beyond).text;
-        require (limit == "A FROM START HOLDS THE DAW'S FIRST 30 MIN" && japanese (limit) == u8 (u8"A頭からはDAWの最初の30分まで"),
+        require (limit == "A FROM START HOLDS THE DAW'S FIRST 30 MIN" && japanese (limit) == u8 (u8"「最初から」はDAWの最初の30分までです"),
                  "A past 30 minutes says what A FROM START holds: " + limit + " / " + japanese (limit));
         // C を鳴らしている間も、後ろの区切りで同じ理由を言う。
         for (auto* playing : { &missing, &beyond })
@@ -299,7 +308,7 @@ inline void verifyReferenceSongComparePage()
             const auto said = reference_ui::referenceStatusLine (*playing).text;
             const auto reason = playing == &missing ? juce::String ("C WHOLE-SONG SPECTRUM UNAVAILABLE / USING CUE")
                                                     : juce::String ("A FROM START HOLDS THE DAW'S FIRST 30 MIN");
-            const auto reasonJa = playing == &missing ? u8 (u8"Cの曲全体のスペクトルを使えないため、Cueで比べます") : u8 (u8"A頭からはDAWの最初の30分まで");
+            const auto reasonJa = playing == &missing ? u8 (u8"Cの曲全体のスペクトルを使えないため、Cueで比べます") : u8 (u8"「最初から」はDAWの最初の30分までです");
             require (said.startsWith ("C CUE 1:02-1:32 LOOP") && said.contains ("  /  " + reason) && japanese (said).contains (reasonJa),
                      "while C plays the page still says why SONG is not whole: " + said + " / " + japanese (said));
         }
@@ -309,7 +318,7 @@ inline void verifyReferenceSongComparePage()
     for (const auto* help : { reference_ui::help_text::songCompare, reference_ui::help_text::songSpectrum, reference_ui::help_text::songBands,
                               reference_ui::help_text::cueBarSong, reference_ui::songUnsupportedText })
         require (i18n::hasTranslation (help), "every SONG help has Japanese: " + juce::String (help));
-    require (japanese ("A FROM START") == u8 (u8"A頭から") && japanese ("C SONG") == u8 (u8"C曲全体"),
+    require (japanese ("FROM START") == u8 (u8"最初から") && japanese ("C SONG") == u8 (u8"C曲全体"),
              "the A list's heading and a bare C SONG read in Japanese");
 }
 }

@@ -22,7 +22,7 @@ inline MeasuredTarget targetFromA (const VisualTimeline& timeline)
     if (levels.blocks < 30) return {};
     MeasuredTarget result;
     result.id = "target-" + juce::Uuid().toString().removeCharacters ("-");
-    result.name = "A " + juce::String (timeline.aKirin->frames / 10.0, 1) + " S";
+    result.name = "A " + juce::String (timeline.aKirin->frames / 10.0, 1) + " s";
     result.channels = timeline.aTickChannels;
     result.duration = timeline.aKirin->frames / 10.0;
     result.spectrum = *timeline.aKirin;

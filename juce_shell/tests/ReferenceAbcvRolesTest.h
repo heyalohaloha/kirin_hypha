@@ -3,6 +3,7 @@
 // A／B／C／V の 4 つのボタン（左から A B C V）と、B（REF）の画面の REFERENCE SET・曲の選択。
 // B の画面には V・C の選択を出さない。B が鳴らせないときは押すと理由を言う。
 #include "ReferenceGuideContractTest.h"
+#include "ReferenceCPlaybackPresentationTest.h"
 #include "ReferenceStatusLineTest.h"
 #include "ReferenceStatusFitTest.h"
 #include "ReferenceCheckPageTest.h"
@@ -20,43 +21,7 @@ namespace hypha::tests
 inline void verifyReferenceAbcvRoles()
 {
     using namespace reference_guide_contract;
-    verifyReferenceStatusLine();
-    verifyReferenceStatusFits();
-    verifyReferenceCheckPage();
-    {
-        auto state = named ("ready");
-        state.separateComparisons = true; state.comparisonSlot = 2; state.blindLargeScreen = true;
-        state.checks = { { "one/a", "One  /  Song A" }, { "one/b", "One  /  Song B" },
-                         { "two/c", "Two  /  Song A" }, { "two/d", "Two  /  Song B" },
-                         { "three/e", "Three  /  Song A" } };
-        state.checks[0].sourceIdentityKey = state.checks[2].sourceIdentityKey = state.checks[4].sourceIdentityKey = "source-a";
-        state.checks[1].sourceIdentityKey = state.checks[3].sourceIdentityKey = "source-b";
-        state.checkId = "one/b"; state.song.chosen = true;
-        reference_ui::Component panel; panel.setVisible (true);
-        panel.setPresentationContext (presentation::forEditor (900, 600)); panel.setSize (888, 470); panel.setState (state);
-        auto* chooser = dynamic_cast<juce::ComboBox*> (panel.findChildWithID ("reference-check-choice"));
-        require (chooser != nullptr, "Check selector exists");
-        juce::String chosen; panel.onSelectCheck = [&] (const juce::String& id) { chosen = id; };
-        chooser->setSelectedId (2, juce::sendNotificationSync);
-        require (chosen == "two/d" && panel.state().song.chosen, "Check changes preserve source identity and SONG");
-        state.checkId = chosen; panel.setState (state);
-        chooser->setSelectedId (3, juce::sendNotificationSync);
-        state.checkId = chosen; panel.setState (state);
-        const auto notice = panel.statusTextLayout (juce::Rectangle<int> (0, 0, 800, 24)).line.text;
-        require (chosen == "three/e" && notice == "SONG CHANGED: NOT IN THIS CHECK"
-                     && i18n::translate (notice, i18n::Language::japanese) != notice,
-                 "missing source picks an available song and explains the change");
-        for (const auto language : { i18n::Language::english, i18n::Language::japanese })
-        for (const int width : { 300, 375, 450, 600, 900 })
-        {
-            const i18n::ScopedLanguage scoped (language);
-            panel.setPresentationContext (presentation::forEditor (width, width * 2 / 3));
-            panel.setSize (width - 12, width * 2 / 3 - 64);
-            const auto text = panel.statusTextLayout (panel.footerStatusStrip().getLocalBounds());
-            require (text.line.text.startsWith ("SONG CHANGED: NOT IN THIS CHECK") && ! text.cut,
-                     "song change reason remains visible and fits at every size in both languages");
-        }
-    }
+    verifyReferenceCPlaybackPresentation();
     verifyReferenceBlauertReadout();
     verifyReferenceAComparison();
     verifyReferenceADirection();
@@ -103,7 +68,7 @@ inline void verifyReferenceAbcvRoles()
         state.targetsEnabled = true;
         state.songSets = { { "set-1", "Mastering refs   1 / 2" }, { "set-2", "Loud   2 / 2" } };
         state.songSetId = "set-1";
-        state.songs = { { "e1/e1/song-1", "Song 1" }, { "e2/e2/song-2", "Song 2   PREPARING" } };
+        state.songs = { { "e1/e1/song-1", "Song 1" }, { "e2/e2/song-2", "Song 2" } };
         state.songId = "e1/e1/song-1";
         // 曲の Kirin OS の値（Cue の LUFS-I と 12 帯域のスペクトル）。
         for (const auto& [lufs, tilt, prepared] : { std::tuple { -9.4, 0.0f, true }, std::tuple { -12.1, -6.0f, false } })
@@ -162,9 +127,22 @@ inline void verifyReferenceAbcvRoles()
         auto* check = panel.findChildWithID ("reference-check");
         require (set && song && version && check, "the B and V/C selectors exist");
         require (set->getTitle() == "Reference Set" && song->getTitle() == "Reference Song"
-                     && set->getTooltip().contains ("Reference set") && song->getTooltip().contains ("Reference song")
                      && b->getTooltip().contains ("Reference song"),
-                 "the B controls name the Reference set and song");
+                 "the B controls keep their accessible Reference names");
+        if (size.width == 450)
+        {
+            const bool ja = language == i18n::Language::japanese;
+            const auto setHeading = ja ? juce::String::fromUTF8 (u8"セット") : juce::String ("SET");
+            const auto songHeading = ja ? juce::String::fromUTF8 (u8"曲") : juce::String ("SONG");
+            const auto setHelp = i18n::tr ("Choose a Reference set Kirin OS ranked for Hypha.");
+            const auto songHelp = i18n::tr ("Choose the Reference song B plays. A stays the current DAW input.");
+            require (set->getTooltip() == setHeading + ": Mastering refs   1 / 2\n" + setHelp
+                         && song->getTooltip() == songHeading + ": Song 1\n" + songHelp,
+                     "the 150% B hover preserves both exact localized headings, complete selected values and explanations");
+        }
+        else
+            require (set->getTooltip().contains ("Reference set") && song->getTooltip().contains ("Reference song"),
+                     "B's unchanged sizes keep their original picker descriptions");
         // B の曲と Reference のセットは、どの大きさでも選べる（2026-11-11）。
         require (set->isVisible() && song->isVisible() && ! version->isVisible() && ! check->isVisible()
                      && song->getText() == "Song 1" && set->getText() == "Mastering refs   1 / 2"
@@ -183,7 +161,7 @@ inline void verifyReferenceAbcvRoles()
             auto* offset = dynamic_cast<juce::TextButton*> (panel.findChildWithID ("reference-offset"));
             const auto font = labelFont (presentation::forEditor (size.width, size.height), typography::TextRole::action,
                                          typography::Composition::information);
-            require (loop && follow && offset && follow->isVisible() && loop->isVisible() == (large || size.width == 300) && ! offset->isVisible()
+            require (loop && follow && offset && follow->isVisible() && loop->isVisible() == (size.width == 300 || size.width >= 450) && ! offset->isVisible()
                          && ! follow->getToggleState() && panel.getLocalBounds().contains (follow->getBounds())
                          && ! follow->getBounds().intersects (song->getBounds()) && ! follow->getBounds().intersects (set->getBounds())
                          && text_style::shownWidth (font, "FOLLOW A") <= static_cast<float> (follow->getWidth()),
@@ -192,7 +170,7 @@ inline void verifyReferenceAbcvRoles()
             following.followA = true;
             panel.setState (following);
             require (follow->getToggleState() && offset->isVisible() == large
-                         && (! large || (panel.getLocalBounds().contains (offset->getBounds()) && offset->getButtonText() == "0.00 S")),
+                         && (! large || (panel.getLocalBounds().contains (offset->getBounds()) && offset->getButtonText() == "0.00 s")),
                      "FOLLOW A shows the song's offset on the large B page: " + juce::String (size.width));
             panel.setState (state);
             if (size.width == 300) details->onClick();
@@ -205,10 +183,12 @@ inline void verifyReferenceAbcvRoles()
             const auto shown = log.texts().joinIntoString ("|");
             require (!shown.containsIgnoreCase ("B set") && !shown.contains (juce::String::fromUTF8 (u8"Bセット")),
                      "the B page never exposes the internal set name");
-            if (observatory::isFullDensity (presentation::forEditor (size.width, size.height).density))
+            if (size.width >= 600)
                 require (log.texts().contains (language == i18n::Language::japanese
-                             ? juce::String::fromUTF8 (u8"Reference のセット") : juce::String ("REFERENCE SET")),
-                         "the Reference set heading fits whole in both languages at " + juce::String (size.width));
+                             ? juce::String::fromUTF8 (u8"セット") : juce::String ("SET"))
+                             && log.texts().contains (language == i18n::Language::japanese
+                             ? juce::String::fromUTF8 (u8"曲") : juce::String ("SONG")),
+                         "the two B picker captions fit inside their controls at " + juce::String (size.width));
             if (presentation::forEditor (size.width, size.height).density == observatory::Density::inspection)
                 require (log.texts().contains (language == i18n::Language::japanese
                              ? juce::String::fromUTF8 (u8"OS準備済") : juce::String ("OS READY")),
@@ -236,9 +216,29 @@ inline void verifyReferenceAbcvRoles()
         if (list->isVisible())
         {
             require (list->rows().size() == 2 && list->rows()[0].selected && list->rows()[0].title == "Song 1"
-                         && list->rows()[1].preparing && list->rows()[1].title == "Song 2" && list->rows()[1].preparation == "3 AHEAD"
+                         && list->rows()[1].preparing && list->rows()[1].title == "Song 2" && list->rows()[1].preparation == "3 AHEAD IN QUEUE"
                          && std::abs (list->rows()[0].lufsI + 9.4) < 1.0e-9,
                      "the B page lists the songs with their Kirin OS loudness and state");
+            // Exercise the existing list at the chart-first split without changing its layout.
+            // The panel's current branch gives 52% rounded, so the lower bound on its
+            // parent width produces a conservative 42% width (within one pixel).
+            if (language == i18n::Language::japanese)
+            {
+                const auto oldBounds = list->getBounds();
+                const auto chartWidth = (oldBounds.getWidth() * 100 - 50) / 52;
+                const auto narrowWidth = chartWidth * 42 / 100;
+                require (narrowWidth > 0 && narrowWidth < oldBounds.getWidth(), "42% B song list width");
+                list->setBounds (oldBounds.withWidth (narrowWidth));
+                juce::Image narrow (juce::Image::ARGB, narrowWidth, list->getHeight(), true);
+                juce::Graphics g (narrow);
+                text_style::ShownTextLog stateLog;
+                list->paintEntireComponent (g, true);
+                list->setBounds (oldBounds);
+                const auto actual = stateLog.texts().joinIntoString ("|");
+                require (stateLog.texts().contains (juce::String::fromUTF8 (u8"OS準備済"))
+                            && stateLog.texts().contains (juce::String::fromUTF8 (u8"3曲待ち")),
+                         "42% B STATE displays readiness and the entire numerical queue label: " + actual);
+            }
             juce::String listed;
             list->onChoose = [&] (const juce::String& id) { listed = id; };
             list->mouseDown (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { 20.0f, 6.0f + 18.0f + 30.0f + 4.0f },
@@ -286,8 +286,11 @@ inline void verifyReferenceAbcvRoles()
                 };
                 const auto word = [&] (const char* english, const char* japanese)
                 { return language == i18n::Language::japanese ? juce::String::fromUTF8 (japanese) : juce::String (english); };
-                require (rowTexts().contains (word ("SWITCHING", u8"切替中")) && rowTexts().contains (word ("PLAYING", u8"再生中")),
-                         "the switching row fits whole in both languages");
+                const auto switchingTexts = rowTexts();
+                require (switchingTexts.contains (word ("SWITCHING", u8"切替中"))
+                             && switchingTexts.contains (word ("PLAYING", u8"再生中")),
+                         "the switching row fits whole in both languages: "
+                         + juce::String (list->getWidth()) + "px " + switchingTexts.joinIntoString (" | "));
                 switching.audibleSongId = "e2/e2/song-2";
                 switching.songFacts[0].loaded = true;
                 panel.setState (switching);
@@ -359,30 +362,34 @@ inline void verifyReferenceAbcvRoles()
         require (! set->isVisible() && ! song->isVisible() && version->isVisible(),
                  "the V page keeps its own selectors");
 
-        // C は100%ではそのまま試聴し、125–200%では広げる。V はどの大きさでも試聴する。
+        // One C press must first select the visual slot and then audition it, at every size.
         auto sized = state;
         sized.blindLargeScreen = size.width >= 900;
-        sized.versionReady = sized.checkReady = true;  // 鳴らせる C と V
+        sized.versionReady = sized.checkReady = true;
         sized.versionStep = sized.checkStep = reference_ui::SourceStep::ready;
         panel.setState (sized);
-        int opened = 0, visual = 0;
-        bool heardV = false, heardC = false;
-        panel.onOpenLarge = [&] (int slot) { opened = slot; };
-        panel.onSelectVisualSlot = [&] (int slot) { visual = slot; };
+        const auto fixedBounds = panel.getBounds();
+        juce::StringArray presses;
+        bool heardV = false;
+        panel.onSelectVisualSlot = [&] (int slot) { presses.add ("visual " + juce::String (slot)); };
         panel.onSelectB = [&] { heardV = true; };
-        panel.onSelectC = [&] { heardC = true; };
+        panel.onSelectC = [&] { presses.add ("audition C"); };
         c->onClick();
-        const auto openedC = opened, visualC = visual;
-        opened = visual = 0;
+        require (presses == juce::StringArray { "visual 2", "audition C" } && panel.getBounds() == fixedBounds,
+                 "one C press selects and auditions C without resizing at every supported size");
         v->onClick();
-        if (sized.blindLargeScreen || size.width == 300)
-            require (opened == 0 && openedC == 0 && heardC && heardV && c->getTooltip() != "Open C at 300%"
-                         && v->getTooltip() != "Open V at 300%",
-                     "at 100% and 300% pressing C and V plays them");
-        else
-            require (openedC == 2 && visualC == 2 && opened == 0 && ! heardC && heardV
-                         && c->getTooltip() == "Open C at 300%" && v->getTooltip() != "Open V at 300%",
-                     "at 125-200% C opens its page and V plays at the selected size");
+        require (heardV, "V keeps its direct audition at every supported size");
+        auto notReady = sized;
+        notReady.checkReady = notReady.checkArmable = false;
+        notReady.libraryReceived = false;
+        panel.setState (notReady);
+        presses.clear();
+        juce::String reason;
+        panel.onExplain = [&] (const juce::String& text) { reason = text; };
+        c->onClick();
+        require (presses == juce::StringArray { "visual 2" } && reason.isNotEmpty() && panel.getBounds() == fixedBounds,
+                 "unprepared C explains why instead of auditioning or resizing");
+        panel.setState (sized);
         if (sized.blindLargeScreen)
         {
             sized.transportPlaying = true; sized.versionReady = sized.versionArmable = false;
@@ -392,7 +399,7 @@ inline void verifyReferenceAbcvRoles()
             v->onClick();
             require (! heardV, "pressing V with no matching passage remains refused");
         }
-        panel.onOpenLarge = {}; panel.onSelectVisualSlot = {}; panel.onSelectB = {}; panel.onSelectC = {};
+        panel.onSelectVisualSlot = {}; panel.onSelectB = {}; panel.onSelectC = {};
         panel.onSelectRef = {}; panel.onSelectSong = {}; panel.onSelectSongSet = {}; panel.onExplain = {};
     }
 }
