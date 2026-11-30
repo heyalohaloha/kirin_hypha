@@ -1,0 +1,38 @@
+#ifndef KIRIN_HYPHA_WATCH_METADATA_H
+#define KIRIN_HYPHA_WATCH_METADATA_H
+#include "kirin_hypha_ffi.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Message thread only. The caller serializes the live handle against retirement. */
+void kirin_hypha_watch_set_track(KirinHypha* handle, const uint8_t* bytes, size_t len);
+/* Local non-audio preference. 0 (or unknown)=absent, 1=track, 2=2mix. */
+void kirin_hypha_watch_set_measurement(KirinHypha* handle, uint8_t code);
+void kirin_hypha_watch_set_view(KirinHypha* handle, uint64_t opened_ms,
+                               uint8_t domain, uint8_t page, uint8_t target, uint8_t range);
+/* Cause 0=host, 1=local user, 2=restore. Request cause is never accepted here. */
+void kirin_hypha_watch_set_link_window(KirinHypha* handle, uint64_t opened_ms, uint64_t touched_ms,
+                                     uint8_t domain, uint8_t page, uint8_t target, uint8_t range,
+                                     uint8_t cause, uint8_t blind);
+#define KIRIN_HYPHA_WATCH_REQUEST_V1 1
+#define KIRIN_HYPHA_WATCH_SHARED_PERMISSION_READER 1
+/* Callback reads the existing shared preference on the non-audio writer. It must outlive the handle.
+ * Only 1 confirms explicit ON. Binding alone does not enable reverse requests. */
+void kirin_hypha_watch_bind_shared_permission(KirinHypha* handle, uint8_t (*read)(void));
+typedef struct KirinWatchRequest {
+    uint64_t ticket;
+    uint8_t domain, page, target, time_range;
+    uint8_t reserved[4];
+} KirinWatchRequest;
+/* Engine-local, default off. An opened time of 0 retires only the exact window ID. */
+void kirin_hypha_watch_set_accepts(KirinHypha* handle, uint8_t on);
+void kirin_hypha_watch_bind_request_window(KirinHypha* handle, uint64_t window_id, uint64_t opened_ms);
+uint8_t kirin_hypha_watch_take_request(KirinHypha* handle, uint64_t window_id, KirinWatchRequest* out);
+uint8_t kirin_hypha_watch_ack_request(KirinHypha* handle, uint64_t window_id, uint64_t ticket, uint8_t code);
+uint8_t kirin_hypha_watch_applied_request(KirinHypha* handle, uint64_t window_id, uint64_t ticket,
+                                         uint64_t opened_ms, uint64_t touched_ms,
+                                         uint8_t domain, uint8_t page, uint8_t target, uint8_t range);
+#ifdef __cplusplus
+}
+#endif
+#endif

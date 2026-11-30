@@ -25,7 +25,7 @@ void KirinHyphaEditor::refreshDrumSnapshots (bool liveInput)
         if (processorRef.pollAttackPairEvents (availability) && availability.status == KIRIN_SPECTRUM_IN_USE)
         {
             juce::String owners;
-            processorRef.pollAnalysisOwnerNames (owners);
+            processorRef.pollAnalysisSlotLabel (owners);
             attackView.setAnalysisUnavailable (hypha::analysis_ui::slotsInUseStatus (owners));
             observatoryView.setAttackPaired (false);
             return;

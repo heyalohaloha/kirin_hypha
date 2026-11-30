@@ -15,6 +15,19 @@ fn preflight_accepts_crlf_checkout() {
 }
 
 #[test]
+fn preflight_rejects_au_hook_outside_the_positive_apple_branch() {
+    let hook = "hypha_au_resource_usage(${TARGET})";
+    for bad in [
+        format!("if(APPLE)\nendif()\n{hook}"),
+        format!("if(APPLE)\nelse()\n{hook}\nendif()"),
+        format!("if(APPLE)\n# {hook}\nendif()"),
+        format!("if(APPLE)\n{hook}\nendif()\n{hook}"),
+    ] {
+        assert!(verify_apple_au_resource_usage(&bad).is_err());
+    }
+}
+
+#[test]
 fn preflight_rejects_hardcoded_au_vst3_formats() {
     let bad = JUCE_CMAKE.replace("FORMATS ${KIRIN_PLUGIN_FORMATS}", "FORMATS AU VST3");
     let err = verify_cmake_platform_split(&bad).unwrap_err();

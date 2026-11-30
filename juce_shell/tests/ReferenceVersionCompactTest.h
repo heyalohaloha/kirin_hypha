@@ -75,10 +75,72 @@ inline void verifyRangeLabelSpacing()
     }
 }
 
+inline void verifyVersionPickerCopy()
+{
+    using reference_guide_contract::require;
+    const auto selected = juce::String::fromUTF8 (u8"Demo Flow · v4");
+    for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+    for (const auto size : observatory::sizePresets)
+    {
+        if (size.width != 300 && size.width != 600 && size.width != 900) continue;
+        const i18n::ScopedLanguage scoped (language);
+        const bool japanese = language == i18n::Language::japanese;
+        const auto context = presentation::forEditor (size.width, size.height);
+        const auto tag = juce::String (size.label) + (japanese ? " JA" : " EN");
+        observatory::View shell (observatory::Role::post);
+        shell.setSize (size.width, size.height);
+        shell.setDomain (observatory::Domain::reference);
+        reference_ui::Component panel;
+        panel.setPresentationContext (context);
+        panel.setSize (shell.analysisBodyBounds().getWidth(), shell.analysisBodyBounds().getHeight());
+        auto state = reference_guide_contract::named ("ready");
+        state.comparisonSlot = 1;
+        state.versionId = "v4";
+        state.versions = { { "v4", selected }, { "v3", "Demo Flow earlier" } };
+        panel.setState (state);
+        auto* picker = dynamic_cast<juce::ComboBox*> (panel.findChildWithID ("reference-version"));
+        require (picker && picker->isVisible() && picker->getText() == selected,
+                 "V keeps the exact selected name and version suffix at " + tag);
+        require (picker->getTitle() == "V Version",
+                 "V picker has a localized title at " + tag);
+        auto& look = picker->getLookAndFeel();
+        auto* selector = dynamic_cast<reference_ui::ReferenceSelectorLookAndFeel*> (&look);
+        juce::Label* value = nullptr;
+        for (auto* child : picker->getChildren())
+            if (auto* label = dynamic_cast<juce::Label*> (child); label && label->getText() == selected)
+                value = label;
+        require (selector && value && value->isVisible(), "V exposes its actual text label at " + tag);
+        const auto valueArea = look.getLabelBorderSize (*value).subtractedFrom (value->getBounds()).toFloat();
+        require (!valueArea.isEmpty() && picker->getLocalBounds().toFloat().contains (valueArea)
+                     && text_style::shownWidth (look.getLabelFont (*value), selected, text_style::LabelPolicy::fixed)
+                         <= valueArea.getWidth(),
+                 "V's whole selected name fits in the actual value area at " + tag);
+        if (size.width == 300)
+        {
+            require (selector->prefixWidth (*picker) == 0, "100% keeps the existing compact V without an inline caption");
+            continue;
+        }
+        const auto caption = japanese ? juce::String ("Version") : juce::String ("VERSION");
+        juce::Image image (juce::Image::ARGB, picker->getWidth(), picker->getHeight(), true);
+        juce::Graphics graphics (image);
+        text_style::ShownTextLog log;
+        picker->paintEntireComponent (graphics, true);
+        const auto painted = log.texts().indexOf (caption);
+        require (painted >= 0, "V paints the exact whole inline caption at " + tag);
+        const auto captionArea = log.areas()[static_cast<size_t> (painted)];
+        const auto font = displayTextFont (caption, context, typography::TextRole::unit, typography::Composition::information);
+        require (!captionArea.isEmpty() && picker->getLocalBounds().toFloat().contains (captionArea)
+                     && font.getStringWidthFloat (caption) <= captionArea.getWidth()
+                     && captionArea.getRight() <= valueArea.getX(),
+                 "V caption cannot clip or cover the selected name at " + tag);
+    }
+}
+
 inline void verifyVersionCompact()
 {
     using reference_guide_contract::require;
     verifyRangeLabelSpacing();
+    verifyVersionPickerCopy();
     require (! reference_ui::rangeStripBinding ("version_movement"),
              "V-only detail choices do not extend Kirin OS Check bindings");
     for (const auto language : { i18n::Language::english, i18n::Language::japanese })
@@ -110,9 +172,9 @@ inline void verifyVersionCompact()
             require (panel.getLocalBounds().contains (chooser->getBounds())
                          && panel.getLocalBounds().contains (details->getBounds())
                          && ! chooser->getBounds().intersects (details->getBounds()), "V controls fit without overlap");
-            int played = 0, expanded = 0;
+            int played = 0;
+            const auto originalBounds = panel.getBounds();
             panel.onSelectB = [&] { ++played; };
-            panel.onOpenLarge = [&] (int) { ++expanded; };
             const auto checkText = [&]
             {
                 const auto font = labelFont (panel.state().separateComparisons
@@ -135,10 +197,10 @@ inline void verifyVersionCompact()
             };
             checkText();
             version->onClick();
-            require (played == 1 && expanded == 0, "V plays directly at the chosen size");
+            require (played == 1 && panel.getBounds() == originalBounds, "V plays directly at the chosen size");
             details->onClick();
             checkText();
-            require (details->getToggleState() && played == 1 && expanded == 0,
+            require (details->getToggleState() && played == 1 && panel.getBounds() == originalBounds,
                      "details opens without playing or resizing");
             auto* viewChoice = dynamic_cast<juce::ComboBox*> (panel.findChildWithID ("reference-check-choice"));
             require (viewChoice && viewChoice->isVisible() && viewChoice->getNumItems() == 9
@@ -150,13 +212,13 @@ inline void verifyVersionCompact()
                 require (text_style::shownWidth (choiceFont, viewChoice->getText()) <= float (viewChoice->getWidth() - 24),
                          "the selected V view name fits beside its arrow at " + juce::String (size.width));
                 checkText();
-                require (played == 1 && expanded == 0, "changing a V view does not change audition or size");
+                require (played == 1 && panel.getBounds() == originalBounds, "changing a V view does not change audition or size");
             }
             details->onClick();
             require (! details->getToggleState() && played == 1, "details closes without changing audition");
             require (panel.stepTab (-1).isEmpty() && details->getToggleState() && viewChoice->isVisible(),
                      "choosing a V view by keyboard opens details without changing the sound");
-            require (played == 1 && expanded == 0, "keyboard view selection preserves audition and size");
+            require (played == 1 && panel.getBounds() == originalBounds, "keyboard view selection preserves audition and size");
         }
     }
     // Compact detail views report paired facts in both languages instead of an empty pane.

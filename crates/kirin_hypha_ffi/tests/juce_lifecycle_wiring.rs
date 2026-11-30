@@ -388,7 +388,8 @@ fn vst3_component_activation_is_distinct_from_release_resources() {
         "void KirinHyphaProcessorBase::hostComponentActivationChanged",
     );
     assert!(
-        !release.contains("kirin_hypha_set_host_component_active"),
+        !release.contains("kirin_hypha_set_host_component_active")
+            && !release.contains("hostComponentActivation."),
         "generic releaseResources must not fabricate a user OFF state"
     );
     let activation = slice_between(
@@ -396,8 +397,9 @@ fn vst3_component_activation_is_distinct_from_release_resources() {
         "void KirinHyphaProcessorBase::hostComponentActivationChanged",
         "bool KirinHyphaProcessorBase::isBusesLayoutSupported",
     );
-    assert!(activation.contains("hostComponentActive = active"));
-    assert!(activation.contains("kirin_hypha_set_host_component_active"));
+    assert!(activation.contains("const juce::ScopedLock sl (handleLock)"));
+    assert!(activation.contains("hostComponentActivation.observe (active)"));
+    assert!(activation.contains("hostComponentActivation.publish (hyphaHandle, false)"));
 
     let format_unit = read_repo("juce_shell/src/PluginProcessorFormat.cpp");
     let prepare = slice_between(
@@ -406,12 +408,13 @@ fn vst3_component_activation_is_distinct_from_release_resources() {
         "void KirinHyphaProcessorBase::applyHeldFormatIfRecordReleased",
     );
     assert!(
-        prepare
-            .contains("kirin_hypha_set_host_component_active (hyphaHandle, hostComponentActive)"),
-        "a host OFF delivered before engine creation must be applied to the fresh handle"
+        prepare.contains("hostComponentActivation.publish (hyphaHandle, true)"),
+        "the same host OFF age and generation must be applied to the fresh handle"
     );
-
-    assert!(processor_header.contains("bool hostComponentActive = true"));
+    assert!(processor_header.contains("HostComponentActivation hostComponentActivation"));
+    let contract = read_repo("juce_shell/src/HyphaSignalStateContract.h");
+    assert!(contract.contains("value.offAgeNanos, restoring"));
+    assert!(!header.contains("kirin_hypha_set_host_component_activation_stamp"));
 
     let juce_patch = read_repo("juce_shell/patches/0007-vst3-host-component-activation.patch");
     assert!(juce_patch.contains("hostComponentActivationChanged (willBeActive)"));

@@ -8,9 +8,138 @@ namespace hypha::reference_audition
 #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
 void observeReferenceSwitchVerification (const RuntimeV2Controller*, std::uint64_t, const RuntimeSource&, bool);
 #endif
+void RuntimeV2Controller::serviceVersionReattachObservation (const Configuration& configuration,
+    const RequestedSelection& selection, const RuntimeWorkspaceLoadResult& loaded)
+{
+    versionPublicationFresh = loaded.workspace && loaded.rejectionCode.isEmpty()
+        && (loaded.state == RuntimeWorkspaceLoadState::updated || loaded.state == RuntimeWorkspaceLoadState::unchanged);
+    {
+        const juce::ScopedLock lock (stateLock);
+        freshVersionPublicationHash = versionPublicationFresh ? loaded.workspace->publicationHash : juce::String {};
+        const auto& held = heldSelection.facts;
+        if (held.reattachAudibleBaseline && bSelected.load (std::memory_order_acquire)
+            && bAudibleConfirmations.load (std::memory_order_acquire) == *held.reattachAudibleBaseline
+            && (!versionPublicationFresh || held.reattachPublicationHash != freshVersionPublicationHash))
+        {
+            auto first = firstReattachBlock.load (std::memory_order_acquire);
+            if (first != 0 && first != withdrawnFirstReattach
+                && firstReattachBlock.compare_exchange_strong (first, withdrawnFirstReattach, std::memory_order_acq_rel))
+                selectA (false); // Withdraw an unheard block; retain the bounded held choice.
+        }
+    }
+    noteVersionPublicationForReattach (configuration, selection, loaded);
+    observeVersionMountAbsence (configuration, selection);
+}
+
+bool RuntimeV2Controller::endReattachForManualSelectionLocked (std::uint64_t generation)
+{
+    if (generation != requestedSelection.generation || !versionReattachIntent) return false;
+    reattachNeedsManualGeneration = generation;
+    if (reattachCopyCancelled) reattachCopyCancelled->store (true, std::memory_order_release);
+    reattachCopyCheck = {};
+    if (versionReattachIntent->wasBlind) invalidateBlind();
+    versionReattachIntent.reset();
+    heldSelection = {};
+    heldWithdrawn.store (true, std::memory_order_release);
+    return true;
+}
+
+std::optional<juce::String> RuntimeV2Controller::servicePrivateReattach (
+    const RuntimeCandidate& candidate, const RuntimeSource& source, std::uint64_t generation,
+    const juce::String& proofKey)
+{
+    if (!revision_detail::reattachNeedsPrivateCopy() || !versionComparison) return {};
+    const juce::ScopedLock lock (stateLock);
+    if (!versionReattachIntent) return {};
+    const auto& intent = versionReattachIntent->intent;
+    const auto matching = versionReattachIntent->configurationGeneration == requestedConfiguration.generation
+        && requestedSelection.generation == generation
+        && intent.source.sameAudio (ReferenceVersionReattachIntent::Identity::capture (requestedSelection.presetId, candidate, source));
+    if (!matching) return {};
+    if (!versionPublicationFresh || !workspace || workspace->manifest.revision <= intent.omissionRevision)
+        return juce::String ("reference_source_revalidating");
+   #if JUCE_WINDOWS
+    juce::ignoreUnused (proofKey);
+    // Do not enter a synchronous open or path probe during automatic device reattachment.
+    endReattachForManualSelectionLocked (generation);
+    return juce::String ("reference_reattach_choose_source");
+   #else
+    const auto copy = revision_detail::snapshotCache().prepared (source);
+    const auto now = ReferenceVersionReattachIntent::Clock::now();
+    if (!intent.waiting (generation, now)
+        || (copy && !copy->hasPrivateCopy() && source.absolutePath == versionReattachIntent->formerPath))
+    {
+        endReattachForManualSelectionLocked (generation);
+        return juce::String ("reference_reattach_choose_source");
+    }
+    if (reattachAdoptedStamp && reattachProofKey == proofKey && reattachProofDeadline == intent.expiry
+        && !reattachCopyCancelled->load (std::memory_order_acquire))
+    {
+        using Proof = revision_detail::Service::PrivateProof;
+        const auto proof = revision_detail::service().privateReattachProof (source, reattachAdoptedStamp);
+        if (proof == Proof::current) return juce::String {};
+        if (proof == Proof::monitoring) return juce::String ("reference_source_revalidating");
+        reattachAdoptedStamp = 0; // Never resurrect an earlier verification result.
+    }
+    if (!reattachCopyCheck.valid() || reattachProofKey != proofKey || reattachProofDeadline != intent.expiry
+        || (reattachCopyCancelled && reattachCopyCancelled->load (std::memory_order_acquire)))
+    {
+        if (reattachCopyCancelled) reattachCopyCancelled->store (true, std::memory_order_release);
+        auto cancelled = std::make_shared<std::atomic<bool>> (false);
+        auto task = std::make_shared<std::packaged_task<PrivateReattachCopy()>> (
+            [receipt = source, cancelled, expiry = intent.expiry]
+            {
+                if (cancelled->load (std::memory_order_acquire) || ReferenceVersionReattachIntent::Clock::now() >= expiry)
+                    return PrivateReattachCopy {};
+                return RuntimeV2SourceRepository::preparePrivateReattachCopy (receipt, expiry, *cancelled);
+            });
+        reattachStartStamp = revision_detail::service().capturePrivateReattach (source);
+        if (!revision_detail::service().enqueuePrivateReattach ([task] { (*task)(); }))
+            return juce::String ("reference_source_revalidating");
+        reattachCopyCheck = task->get_future().share();
+        reattachCopyCancelled = std::move (cancelled);
+        reattachAdoptedStamp = 0;
+        reattachProofKey = proofKey;
+        reattachProofDeadline = intent.expiry;
+    }
+    if (reattachCopyCheck.wait_for (std::chrono::seconds (0)) != std::future_status::ready)
+        return juce::String ("reference_source_revalidating");
+    try
+    {
+        const auto result = reattachCopyCheck.get(); // Own the error and copy before releasing the future.
+        if (reattachCopyCancelled->load (std::memory_order_acquire)
+            || ReferenceVersionReattachIntent::Clock::now() >= intent.expiry)
+            return juce::String ("reference_source_revalidating");
+        reattachCopyCheck = {}; // A verification result is consumed at most once.
+        if (result.reason == "reference_reattach_choose_source")
+        { endReattachForManualSelectionLocked (generation); return result.reason; }
+        if (result.reason.isNotEmpty()) return result.reason;
+        if (!result.snapshot || !result.snapshot->hasPrivateCopy())
+        {
+            endReattachForManualSelectionLocked (generation);
+            return juce::String ("reference_reattach_choose_source");
+        }
+        reattachAdoptedStamp = RuntimeV2SourceRepository::adoptPrivateReattachCopy (
+            source, result, reattachStartStamp);
+        return reattachAdoptedStamp ? juce::String {} : juce::String ("reference_source_revalidating");
+    }
+    catch (...) { reattachCopyCheck = {}; return juce::String ("reference_source_revalidating"); }
+   #endif
+}
+
 std::shared_ptr<const RuntimeSource> RuntimeV2Controller::loadVerifiedSelectionSource (
     const RuntimeCandidate& candidate, const RequestedSelection& selection, Snapshot& next, std::int64_t nowMs)
 {
+        if ([&] {
+            const juce::ScopedLock lock (stateLock);
+            return reattachNeedsManualGeneration && reattachNeedsManualGeneration == selection.generation;
+        }())
+        {
+            next.state = RuntimeState::rejected;
+            next.rejectionCode = "reference_reattach_choose_source";
+            publish (std::move (next));
+            return {};
+        }
         const auto sourceLoad = sourceRepository.load (candidate);
         if (! sourceLoad.accepted())
         {
@@ -33,10 +162,27 @@ std::shared_ptr<const RuntimeSource> RuntimeV2Controller::loadVerifiedSelectionS
         const bool freshSelection = sourceRetryKey != retryKey;
         if (freshSelection)
         { sourceRetryKey = retryKey; sourceRetryFailure.clear(); sourceRetryAtMs = 0; sourceRetryCount = 0; }
-        const bool previouslyVerified = selectedSource != nullptr && ! freshSelection;
+        if (freshSelection) sourceVerifiedSelectionKey.clear();
         if (selectedSource == nullptr)
             selectedSource = sourceLoad.source;
-        const bool rejectedPageSource = currentPages().sourceInvalidated() && workerSource
+        const auto& revision = selectedSource->revision;
+        const auto proofKey = retryKey + "\n" + selectedSource->absolutePath + "\n"
+            + revision.deviceId + ":" + revision.fileId + ":" + revision.sizeBytes + ":"
+            + revision.modifiedTimeNs + ":" + revision.changedTimeNs + ":"
+            + juce::String (selectedSource->audio.sampleRateHz) + ":" + juce::String (selectedSource->audio.channels)
+            + ":" + juce::String (selectedSource->audio.totalSampleFrames);
+        const auto privateProof = nowMs >= sourceRetryAtMs
+            ? servicePrivateReattach (candidate, *selectedSource, selection.generation, proofKey)
+            : std::optional<juce::String> {};
+        if (privateProof && *privateProof == "reference_reattach_choose_source")
+        {
+            next.state = RuntimeState::rejected;
+            next.rejectionCode = *privateProof;
+            publish (std::move (next));
+            return {};
+        }
+        const bool rejectedPageSource = !versionReattachWaiting()
+            && currentPages().sourceInvalidated() && workerSource
             && workerSourceGeneration == selection.generation
             && workerSource->absolutePath == selectedSource->absolutePath
             && workerSource->sourceFileSha256 == selectedSource->sourceFileSha256;
@@ -50,16 +196,31 @@ std::shared_ptr<const RuntimeSource> RuntimeV2Controller::loadVerifiedSelectionS
        #endif
         const bool retryCopy = revision_detail::sourceCopyFailure (sourceRetryFailure);
         if (freshAttempt) { sourceRetryFailure.clear(); sourceRetryAtMs = 0; }
-        if (sourceVerification.key != retryKey) retireSourceVerification();
-        const auto sourceFailure = rejectedPageSource ? juce::String ("reference_source_changed")
-            : nowMs < sourceRetryAtMs ? sourceRetryFailure : previouslyVerified && !sourceVerification.check.valid()
+        if (sourceVerification.key != proofKey) retireSourceVerification();
+        // A retained preload identifies a source, but cannot prove this selected path is readable.
+        const bool monitorOnly = !rejectedPageSource && !freshAttempt && sourceRetryFailure.isEmpty()
+            && sourceVerifiedSelectionKey == proofKey && !sourceVerification.check.valid();
+        const auto sourceFailure = privateProof ? *privateProof : rejectedPageSource ? juce::String ("reference_source_changed")
+            : nowMs < sourceRetryAtMs ? sourceRetryFailure : monitorOnly
             ? sourceRepository.verifySourceRevision (*selectedSource)
-            : verifySourceBehindWorker (selectedSource, retryKey, selection.generation, freshAttempt && !retryCopy);
+            : verifySourceBehindWorker (selectedSource, proofKey, selection.generation, freshAttempt && !retryCopy);
+        if (sourceFailure.isEmpty())
+            sourceVerifiedSelectionKey = proofKey;
+        else if (sourceFailure != "reference_source_revalidating")
+            sourceVerifiedSelectionKey.clear();
         if (sourceFailure == "reference_source_revalidating")
         {
             // 共有の見張りと重なっただけなら、定期の見回りを待たず間隔を広げながら確かめ直す。
             sourceRecheckSoon = !sourceVerification.check.valid();
-            const auto reason = sourceFailureCode (revision_detail::service().watch (*selectedSource)->unavailable.load (std::memory_order_acquire));
+            const auto status = revision_detail::service().watch (*selectedSource)->unavailable.load (std::memory_order_acquire);
+            const auto reason = sourceFailureCode (status);
+            // Keep only the history of the exact reader already published for
+            // this selection. The monitor still blocks its output and must
+            // verify the source again before it clears a confirmed refusal.
+            const bool publishedReader = ready.load (std::memory_order_acquire)
+                && workerSourceGeneration == selection.generation && workerSource == selectedSource;
+            if (monitorOnly && !publishedReader && status != 0 && reason != "reference_source_revalidating")
+                sourceVerifiedSelectionKey.clear();
             if (!holdSelectionForSourceRetry (reason.isNotEmpty() ? reason : sourceFailure, reason.isNotEmpty())
                 && !ready.load (std::memory_order_acquire))
             {
@@ -81,7 +242,14 @@ std::shared_ptr<const RuntimeSource> RuntimeV2Controller::loadVerifiedSelectionS
             if (sourceFailure == "reference_source_cache_full" && sourceCache.releaseUnused())
             { sourceRetryAtMs = nowMs; sourceRetryCount = 0; }
             if (keepsSelection) return {};
-            failClosedToA();
+            bool transientReattach = false;
+            if (sourceFailure == "reference_source_read_failed" && versionReattachWaiting())
+            {
+                const juce::ScopedLock lock (stateLock);
+                const auto identity = ReferenceVersionReattachIntent::Identity::capture (selection.presetId, candidate, *selectedSource);
+                transientReattach = versionReattachIntent && versionReattachIntent->intent.source.sameAudio (identity);
+            }
+            failClosedToA (transientReattach);
             next.state = sourceFailure == "reference_source_read_failed" || revision_detail::sourceCopyFailure (sourceFailure)
                 ? RuntimeState::waiting : RuntimeState::rejected;
             next.rejectionCode = sourceFailure;

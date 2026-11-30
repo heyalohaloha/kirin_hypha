@@ -1,0 +1,86 @@
+#include "HyphaReferenceCheckNow.h"
+#include "HyphaLanguage.h"
+#include "HyphaReferenceComponent.h"
+#include "HyphaReferenceCueSummary.h"
+#include "HyphaReferenceNavigationModel.h"
+
+namespace hypha::reference_ui
+{
+namespace
+{
+juce::String sectionName (reference_audition::CuePart part)
+{
+    using Part = reference_audition::CuePart;
+    switch (part)
+    {
+        case Part::chorus: return i18n::tr ("chorus");
+        case Part::whole: return i18n::tr ("the whole song");
+        case Part::loudest: return i18n::tr ("loudest 30 s");
+        case Part::cue: case Part::unknown: break;
+    }
+    return "Cue";
+}
+
+juce::String configuredSong (const State& state)
+{
+    if (state.candidateName.isNotEmpty()) return state.candidateName;
+    const auto groups = checkGroups (state.checks);
+    if (const auto* group = currentGroup (groups, state.checkId))
+        for (const auto& option : group->songs)
+            if (option.id == state.checkId && option.label != "NO SOURCE IN KIRIN OS"
+                && option.id.fromFirstOccurrenceOf ("/", false, false).isNotEmpty()) return option.label;
+    return {};
+}
+
+juce::String compareText (const State& state)
+{
+    if (state.listeningChecks.count (state.checkId.upToFirstOccurrenceOf ("/", false, false)) > 0
+        || ! cueComparisonWindowReady (state)) return {};
+    const auto englishWindow = state.song.shown ? songALegend (state.song.aSlots) : aWindowLegend (state.aKirin->frames);
+    if (state.song.shown && state.song.aSlots <= 0) return {};
+    const auto part = state.song.shown ? i18n::tr ("the whole song") : sectionName (state.cuePart);
+    const auto time = state.song.shown ? englishWindow.fromLastOccurrenceOf (" ", false, false) : englishWindow.substring (7);
+    const auto a = state.song.shown ? i18n::tr ("A from the start %1").replace ("%1", time)
+        : i18n::tr ("A's last %1").replace ("%1", time.replace (" s", i18n::tr (" s")));
+    const auto c = state.song.shown ? i18n::tr ("C's whole song") : i18n::tr ("C's %1").replace ("%1", part);
+    const auto prefix = i18n::current() == i18n::Language::japanese ? juce::String (" ") : juce::String ("  /  ");
+    return prefix + i18n::tr ("Compared: %1 and %2").replace ("%2", a).replace ("%1", c);
+}
+}
+
+juce::StringArray checkNowLines (const State& state)
+{
+    if (! state.separateComparisons || state.comparisonSlot != 2 || isBlindSession (state.blindPhase)) return {};
+    const auto song = configuredSong (state);
+    const auto lead = i18n::tr ("C plays %1");
+    juce::String full, shortLine;
+    if (state.followA)
+    {
+        const auto whole = i18n::tr ("the whole song from A's position");
+        const auto offset = std::isfinite (state.followOffsetSeconds) && std::abs (state.followOffsetSeconds) >= 0.005
+            ? " " + followOffsetText (state.followOffsetSeconds) : juce::String();
+        shortLine = lead.replace ("%1", whole + offset);
+        if (song.isNotEmpty()) full = i18n::tr ("C plays %1, %2").replace ("%2", whole + offset).replace ("%1", song);
+    }
+    else if (std::isfinite (state.cueStartSeconds) && std::isfinite (state.cueEndSeconds)
+             && state.cueStartSeconds >= 0.0 && state.cueEndSeconds > state.cueStartSeconds
+             && state.cueEndSeconds <= static_cast<double> (std::numeric_limits<int>::max()))
+    {
+        const auto part = state.cueSubstitute == CueSubstitute::wholeSong ? reference_audition::CuePart::cue : state.cuePart;
+        const auto section = sectionName (part) + " " + referenceCueClock (state.cueStartSeconds)
+                           + "-" + referenceCueClock (state.cueEndSeconds);
+        const auto running = state.cueLoops ? i18n::tr ("%1, looped").replace ("%1", section) : section;
+        shortLine = lead.replace ("%1", running);
+        if (song.isNotEmpty()) full = i18n::tr ("C plays %1, %2").replace ("%2", running).replace ("%1", song);
+    }
+    else if (song.isNotEmpty()) full = lead.replace ("%1", song);
+
+    juce::StringArray choices;
+    const auto compare = compareText (state);
+    if (compare.isNotEmpty() && (full.isNotEmpty() || shortLine.isNotEmpty()))
+        choices.add ((full.isNotEmpty() ? full : shortLine) + compare);
+    if (full.isNotEmpty()) choices.add (full);
+    if (shortLine.isNotEmpty()) choices.add (shortLine);
+    return choices;
+}
+}

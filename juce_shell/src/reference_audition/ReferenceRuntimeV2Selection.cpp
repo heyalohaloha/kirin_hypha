@@ -75,7 +75,15 @@ namespace hypha::reference_audition
     { setContentObservationDemand (1, enabled); }
 
     void RuntimeV2Controller::setQueuedContentObservationEnabled (bool enabled) noexcept
-    { setContentObservationDemand (2, enabled); }
+    {
+        if (!enabled)
+        {
+            const juce::ScopedLock lock (stateLock);
+            pressGeneration = 0;
+            pressRestoresHeld = false;
+        }
+        setContentObservationDemand (2, enabled);
+    }
 
     void RuntimeV2Controller::setContentObservationDemand (unsigned bit, bool enabled) noexcept
     {
@@ -106,6 +114,7 @@ namespace hypha::reference_audition
             aAudibleConfirmations.fetch_add (1, std::memory_order_release);
         if (versionComparison)
         {
+            versionBlockFrames.store (input.getNumSamples(), std::memory_order_relaxed);
             rtObservationPending = false;
             if (latestPositionValid.load (std::memory_order_relaxed) == positionValid
                 && latestPlaying.load (std::memory_order_relaxed) == playing
@@ -256,6 +265,17 @@ namespace hypha::reference_audition
         if (gateToken != 0) normalReturnToken.store (0, std::memory_order_release);
         if (gateToken == 0)
             return false;
+        if (versionComparison)
+        {
+            auto& bank = currentPages();
+            const auto opened = bank.tryOpenedPinnedSource();
+            if (opened && !opened->owner->hasPrivateCopy() && opened->owner->openedDevice())
+            {
+                const auto& prior = *opened->owner->openedDevice();
+                if (prior.authority->verifiedGeneration.load() > prior.generation)
+                    bank.noteReplacement (opened->openGeneration);
+            }
+        }
         if (! ready.load (std::memory_order_acquire)
             || auditionEpoch.load (std::memory_order_acquire) != epoch
             || ! currentProof()
@@ -325,12 +345,12 @@ namespace hypha::reference_audition
 
     bool RuntimeV2Controller::answerBlind (int stimulus) noexcept
     {
-        return blind.answer (stimulus);
+        return !versionBlindWaiting.load (std::memory_order_acquire) && blind.answer (stimulus);
     }
 
     bool RuntimeV2Controller::revealBlind() noexcept
     {
-        if (! blind.reveal()) return false;
+        if (versionBlindWaiting.load (std::memory_order_acquire) || !blind.reveal()) return false;
         const auto facts = blind.snapshot();
         if (facts.answeredStimulus != 0) completeBlindEventSession (facts);
         return true;
@@ -340,6 +360,9 @@ namespace hypha::reference_audition
     {
         // Blind が無ければ何もしない。REF を離れる・窓を閉じるときにも呼ばれ、聴いている V を止めてはいけない。
         if (! blind.engaged()) return;
+        const juce::ScopedLock lock (stateLock);
+        cancelBlindReattachLocked();
+        versionBlindWaiting.store (false, std::memory_order_release);
         ReferenceSessionRetirement cancelled;
         if (blind.cancelUnheardStart (cancelled))
             releaseOutputGate (cancelled.outputGateToken);
@@ -365,6 +388,7 @@ namespace hypha::reference_audition
     {
         const bool wasOngoing = blind.ongoing();
         blind.invalidate();
+        versionBlindWaiting.store (false, std::memory_order_release);
         bSelected.store (false, std::memory_order_release);
         ReferenceSessionRetirement retirement;
         if (wasOngoing && blind.cancelUnheardStart (retirement))
@@ -375,13 +399,25 @@ namespace hypha::reference_audition
 
     // 作業スレッドの A へ切る道（ライブラリが公開を引っ込めた・選択が使えない・音源が確かめられない）。戻す控えも消す：
     // 同じ音が公開し直されても勝手に鳴り直さない（受け取り・読み直しでは役を始めない）。
-    void RuntimeV2Controller::failClosedToA() noexcept
+    void RuntimeV2Controller::failClosedToA (bool libraryVersionOmitted) noexcept
     {
         {
             const juce::ScopedLock lock (stateLock);
-            if (heldSelection.valid) { heldSelection = {}; heldWithdrawn.store (true, std::memory_order_release); }
+            if (heldSelection.valid)
+            {
+                heldSelection = {};
+                if (! versionReattachIntent || ! versionReattachIntent->intent.waiting (
+                        requestedSelection.generation, ReferenceVersionReattachIntent::Clock::now()))
+                    heldWithdrawn.store (true, std::memory_order_release);
+            }
         }
         revokeAuditionPublication();
+        if (libraryVersionOmitted && versionBlindWaiting.load (std::memory_order_acquire)
+            && blind.auditioning())
+        {
+            bSelected.store (false, std::memory_order_release);
+            return; // The callback can output only the uniformly paused live A.
+        }
         if (blind.ongoing())
             invalidateBlind();
         else
@@ -392,6 +428,7 @@ namespace hypha::reference_audition
     {
         const bool wasOngoing = blind.ongoing();
         blind.invalidate();
+        versionBlindWaiting.store (false, std::memory_order_release);
         bSelected.store (false, std::memory_order_release);
         if (wasOngoing && ! blind.ongoing())
         {

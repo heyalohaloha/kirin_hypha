@@ -15,7 +15,7 @@ bool ReferenceComparisonController::selectB (double loudness, double peak) noexc
     normalOutputSlot.store (selected ? 1 : 0, std::memory_order_release);
     return selected;
 }
-bool ReferenceComparisonController::selectC (double loudness, double peak) noexcept
+bool ReferenceComparisonController::selectC (double loudness, double peak, const juce::String& expectedPlayback) noexcept
 {
     const juce::ScopedLock transaction (targetChoiceLock);
     // The audible C still belongs to the old selection while its replacement prepares.
@@ -23,7 +23,7 @@ bool ReferenceComparisonController::selectC (double loudness, double peak) noexc
     clearPendingAudition(); switchSlot.store (0, std::memory_order_release);
     if (trialActive() || ! snapshot().checkReady) return false;
     reference.selectA(); version.selectA();
-    const bool selected = check.selectB (loudness, peak);
+    const bool selected = check.selectB (loudness, peak, 0, expectedPlayback);
     normalOutputSlot.store (selected ? 2 : 0, std::memory_order_release);
     return selected;
 }
@@ -133,13 +133,15 @@ void ReferenceComparisonController::returnAToNormalLevel()
 }
 bool ReferenceComparisonController::startBlind (double loudness, double peak) noexcept
 {
-    if (trialActive() || ! snapshot().versionReady || !beginBlindGuard()) return false;
+    const auto state = snapshot();
+    if (trialActive() || !(state.versionReady || state.blindEligible) || !beginBlindGuard()) return false;
     dropResume(); check.suspendAudition(); reference.suspendAudition(); version.selectA(); viewedSlot.store (1, std::memory_order_release);
     const bool started=version.startBlind(loudness,peak); if(!started) finishVersionBlindSession(); return started;
 }
 bool ReferenceComparisonController::approveBlindLowerAAndStart (double loudness, double peak) noexcept
 {
-    if (trialActive() || !snapshot().versionReady || !beginBlindGuard()) return false;
+    const auto state = snapshot();
+    if (trialActive() || !(state.versionReady || state.blindEligible) || !beginBlindGuard()) return false;
     dropResume(); check.suspendAudition(); reference.suspendAudition(); version.selectA(); viewedSlot.store (1, std::memory_order_release);
     const bool started=version.approveBlindLowerAAndStart(loudness,peak); if(!started) finishVersionBlindSession(); return started;
 }

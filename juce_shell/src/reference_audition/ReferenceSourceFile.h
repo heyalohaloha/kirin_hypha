@@ -1,5 +1,6 @@
 #pragma once
 #include "ReferenceRuntimeV2Source.h"
+#include "ReferenceDeviceIO.h"
 #include <atomic>
 #include <condition_variable>
 #include <chrono>
@@ -37,6 +38,22 @@ inline bool equal (const RuntimeFileRevision& a, const RuntimeFileRevision& b)
 }
 inline bool sameObject (const RuntimeFileRevision& a, const RuntimeFileRevision& b)
 { return a.deviceId == b.deviceId && a.fileId == b.fileId && a.sizeBytes == b.sizeBytes; }
+// Admission to fresh verification only; never an object or same-volume equality.
+inline bool mayRevalidateDeviceChange (const RuntimeFileRevision& receipt, const RuntimeFileRevision& current)
+{
+#if JUCE_MAC
+    return receipt.deviceId.isNotEmpty() && current.deviceId.isNotEmpty() && receipt.deviceId != current.deviceId
+        && receipt.fileId.isNotEmpty() && receipt.fileId == current.fileId
+        && receipt.sizeBytes.isNotEmpty() && receipt.sizeBytes == current.sizeBytes
+        && receipt.modifiedTimeNs.isNotEmpty() && receipt.modifiedTimeNs == current.modifiedTimeNs
+        && receipt.changedTimeNs.isNotEmpty() && receipt.changedTimeNs == current.changedTimeNs;
+#else
+    juce::ignoreUnused (receipt, current);
+    return false;
+#endif
+}
+// A no-follow, five-field observation of the current registered path.
+using PathRevision = bool (*) (const juce::File&, RuntimeFileRevision&);
 inline juce::String number (std::uint64_t n) { return juce::String (std::to_string (n)); }
 
 #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
@@ -79,7 +96,11 @@ public:
 #if JUCE_WINDOWS
         handle = windows_detail::open (file);
 #else
-        handle = ::open (file.getFullPathName().toRawUTF8(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+       #if JUCE_MAC
+        deviceIO = DeviceIO::forPath (file);
+        if (!deviceIO)
+       #endif
+            handle = ::open (file.getFullPathName().toRawUTF8(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
 #endif
         RuntimeFileRevision r;
         if (revision (r)) length = r.sizeBytes.getLargeIntValue();
@@ -98,7 +119,12 @@ public:
         if (! windows_detail::revision (handle, r)) return false;
 #else
         struct stat i {};
-        if (handle < 0 || ::fstat (handle, &i) != 0 || !S_ISREG (i.st_mode) || i.st_size < 0) return false;
+       #if JUCE_MAC
+        if (deviceIO) { if (!deviceIO->stat (false, i)) return false; }
+        else
+       #endif
+        if (handle < 0 || ::fstat (handle, &i) != 0) return false;
+        if (!S_ISREG (i.st_mode) || i.st_size < 0) return false;
         r.deviceId = number (std::uint64_t (i.st_dev)); r.fileId = number (std::uint64_t (i.st_ino));
         r.sizeBytes = number (std::uint64_t (i.st_size));
 #if JUCE_MAC
@@ -120,8 +146,12 @@ public:
     bool setPosition (juce::int64 p) override
     {
 #if JUCE_WINDOWS
-        if (! windows_detail::seek (handle, p)) return false;
+        if (!windows_detail::seek (handle, p)) return false;
 #else
+       #if JUCE_MAC
+        if (deviceIO) { if (p < 0) return false; }
+        else
+       #endif
         if (handle < 0 || ::lseek (handle, p, SEEK_SET) < 0) return false;
 #endif
         position = p; return true;
@@ -138,7 +168,11 @@ public:
         const auto result = windows_detail::read (handle, data, n);
         if (result < 0) { failed = true; return 0; }
 #else
-        const auto got = handle < 0 ? -1 : ::read (handle, data, size_t (n));
+        const auto got =
+           #if JUCE_MAC
+            deviceIO ? deviceIO->read (data, n, position) :
+           #endif
+            handle < 0 ? -1 : ::read (handle, data, size_t (n));
         if (got < 0) { failed = true; return 0; } const auto result = int (got);
 #endif
         if (n > 0 && result == 0 && position < length) failed = true;
@@ -164,6 +198,9 @@ private:
 #if JUCE_WINDOWS
     void* handle = nullptr;
 #else
+   #if JUCE_MAC
+    DeviceIO* deviceIO = nullptr;
+   #endif
     int handle = -1;
 #endif
     juce::int64 length = -1, position = 0;

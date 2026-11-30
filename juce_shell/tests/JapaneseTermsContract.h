@@ -11,17 +11,20 @@ inline bool keptEnglishFactsLabel (const juce::String& text)
 {
     for (const auto* allowed : { "Max age ", u8"Facts — frozen / ESC close / End LIVE", " / presentation ",
         "Whole interval ", "Exact median ", "Raw interval ", " / Whole within", "Source generation ",
-        "Pair authority ", "Scroll / Up Down for further facts", "Processing change to the same hit: POST - PRE.",
-        "Output hit shape and level.", "ATT / REL measure the envelope, not compressor settings.",
-        "First 30 ms RMS minus body RMS.", "First 30 ms RMS level.", "Peak minus RMS in the first 30 ms.",
-        "Perceptual sharpness over the first 100 ms.", "POST arrival minus PRE arrival in this band.",
-        "Envelope rise time: 10 to 90 percent.", "Decay time: peak to -20 dB.", "Peak of the band RMS envelope." })
+        "Pair authority ", "FREQ" })
         if (text == juce::String::fromUTF8 (allowed)) return true;
     return false;
 }
 
 inline void verifyJapaneseTerms()
 {
+    // Feature names must be exact, even when the Japanese catalog contains them.
+    if (i18n::translate ("FREQ", i18n::Language::japanese) != "FREQ"
+        || i18n::translate ("FREQ", i18n::Language::english) != "FREQ")
+    {
+        std::cerr << "FREQ must retain its literal feature name in both languages\n";
+        std::exit (EXIT_FAILURE);
+    }
     // Technical terms keep their familiar English spelling within Japanese sentences.
     const char* const cases[][2] {
         { "POST Spectrum: current magnitude, six-second field, and rolling peak hold.", "Peak Hold" },
@@ -43,9 +46,9 @@ inline void verifyJapaneseTerms()
         { "Switch Momentary / Short-term loudness", "Momentary" },
         { "Switch Momentary / Short-term loudness", "Short-term" },
         { "Drum Attack", "Attack" },
-        { "Set change: gap", u8"組が変わる所で線を切る" },
+        { "Set change: gap", u8"打音の組が替わる所は線を切ります" },
         { "Correlation: how alike left and right move. +1 the same, 0 unrelated, -1 opposite.", "Correlation" },
-        { "Within RES", u8"RES内" },
+        { "Within RES", u8"測れる細かさの範囲内" },
         { "DAW timing cannot identify this loop occurrence", u8"ループの何周目か" },
         { "Crest factor (CREST): peak minus RMS in this window, the dynamics of the moment. Compare PRE and POST to see how much transients were reduced.", u8"CREST：Peak − RMS" },
         { "Integrated loudness of A's recent window and of C, and how A compares with C.", "LUFS-I" },
@@ -53,11 +56,11 @@ inline void verifyJapaneseTerms()
         { "Audio block exceeded prepared size", "Buffer size" },
         { "ONSET (RISE PER HOP)", u8"ONSET（立ち上がり）" },
         { "Max age ", "Max age " },
-        { "First 30 ms RMS minus body RMS.", "body RMS" },
+        { "First 30 ms RMS minus body RMS.", u8"その後のRMS" },
         { "Width: side against mid, up to 150%. Shows how wide the stereo image is.", "Width" },
         { "LR specific-loudness share", u8"帯域ごとの Loudness" },
         { "Show perceptual spectral balance", u8"聴こえ方の帯域バランス（PSB）" },
-        { "Perceptual sharpness over the first 100 ms.", "sharpness" },
+        { "Perceptual sharpness over the first 100 ms.", u8"最初の100 msのSharpness" },
         { "BLIND NEEDS HEADROOM", "Headroom" },
         { "Loudness range (LRA): how far the loudness moves within the song since the reset. Compare PRE and POST to see how much compression narrowed it.", "LRA" },
     };

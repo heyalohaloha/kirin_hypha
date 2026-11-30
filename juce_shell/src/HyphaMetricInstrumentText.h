@@ -3,6 +3,7 @@
 #include "HyphaMeterGlass.h"
 #include "HyphaPreSingleDialPreview.h"
 #include "HyphaMetricNeedle.h"
+#include "HyphaMetricReferenceText.h"
 #include "HyphaTextStyle.h"
 #include <cmath>
 
@@ -90,13 +91,14 @@ inline CandidateWords candidateWords (juce::Rectangle<int> chassis, const metric
     const auto font = instrumentFont (context);
     const auto line = instrumentLine (context);
     const auto ready = candidateReady (frame);
+    const auto referenceWait = frame.liveWindowPending && ! ready;
     const auto shownWidth = [&font] (const juce::String& text) {
         return static_cast<int> (std::ceil (text_style::shownWidth (font, text, text_style::LabelPolicy::fixed))) + 3;
     };
     // One row of glass, as wide as its lower edge allows.
     const auto rim = [&chassis] (int lowerPixel) { return glass::inset (glass::row (chassis, static_cast<float> (lowerPixel))); };
 
-    words.headline.text = frame.status == metric_needle::Status::measuring ? juce::String ("PREPARING")
+    words.headline.text = referenceWait || frame.status == metric_needle::Status::measuring ? juce::String ("PREPARING")
         : ! ready ? juce::String ("UNAVAILABLE") : juce::String (metric_needle::label (frame.face));
     words.headline.box = candidateHeadlineBounds (chassis, one, ready, context);
 
@@ -110,9 +112,15 @@ inline CandidateWords candidateWords (juce::Rectangle<int> chassis, const metric
         word.box = juce::Rectangle<int> (juce::roundToInt (static_cast<float> (chassis.getWidth()) * 0.24f), line)
             .withCentre ({chassis.getX() + juce::roundToInt (static_cast<float> (chassis.getWidth()) * centre), 0}).withY (top);
     };
+    const auto live = [&] (const char* side, double value) {
+        const auto ordinary = juce::String (side) + " " + candidateSignedNumber (value);
+        return liveValueText (frame, side, value, ordinary, font,
+            static_cast<float> (juce::roundToInt (static_cast<float> (chassis.getWidth()) * 0.24f)));
+    };
     const auto song = juce::String::fromUTF8 (frame.song.c_str());
     const auto zero = ready ? "0 = " + juce::String (frame.median, 2) + " " + metric_needle::unit (frame.face) : juce::String();
-    const auto reason = ! ready && frame.status != metric_needle::Status::measuring && ! frame.reason.empty()
+    const auto reason = referenceWait ? text_style::shownText (comparisonWaitDetail)
+        : ! ready && frame.status != metric_needle::Status::measuring && ! frame.reason.empty()
         ? text_style::shownText (metric_needle::reasonText (frame.reason)) : juce::String();
     const auto cut = [&font] (const juce::String& text, int width) {
         return text_style::ellipsizedKeepingVersion (text, requiresNativeTextFont (text) ? nativeTextFontLike (font) : font,
@@ -125,7 +133,7 @@ inline CandidateWords candidateWords (juce::Rectangle<int> chassis, const metric
 
     if (one)
     {
-        figure (words.pre, "PRE " + candidateSignedNumber (facts.own), 0.145f, raised);
+        figure (words.pre, live ("PRE", facts.own), 0.145f, raised);
         figure (words.reference, "REF " + candidateSignedNumber (facts.reference), 0.855f, raised);
         if (ready)
         {
@@ -140,8 +148,8 @@ inline CandidateWords candidateWords (juce::Rectangle<int> chassis, const metric
         return words;
     }
 
-    figure (words.pre, "PRE " + candidateSignedNumber (facts.pre), 0.145f, usual);
-    figure (words.post, "POST " + candidateSignedNumber (facts.own), 0.855f, usual);
+    figure (words.pre, live ("PRE", facts.pre), 0.145f, usual);
+    figure (words.post, live ("POST", facts.own), 0.855f, usual);
     const auto column = glass::band (chassis, glass::pairedHubs[0] + glass::hubRadius,
                                      glass::pairedHubs[1] - glass::hubRadius, lowest, floorPixel);
     // Between the hubs: the zero and its song share the lowest row where it is wide enough, else take one each.

@@ -1,4 +1,6 @@
 #include "PluginEditor.h"
+#include "HyphaMeterMaterialPreference.h"
+#include "HyphaMeterMaterialMenu.h"
 
 namespace
 {
@@ -41,9 +43,11 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
         else
         {
             menu.addItem (4, osOwned ? "Keep selected pair" : "Keep selected pair: Kirin OS required", osOwned);
+            addOsTrialMenuItem (menu, osOwned, OsTrialMenuPlace::selectedKeep);
             menu.addItem (1, osOwned ? allKeepMenuLabel (nReady)
                                      : "All Keep: Kirin OS required",
                           osOwned && nReady >= 1);
+            addOsTrialMenuItem (menu, osOwned, OsTrialMenuPlace::allKeep);
         }
         menu.addSeparator();
     }
@@ -58,7 +62,10 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
     if (isPost)
     {
         if (recording && stereoWorkflows)
+        {
             menu.addItem (22, osOwned ? "Add NOTE at current position" : "Add NOTE: Kirin OS required", osOwned);
+            addOsTrialMenuItem (menu, osOwned, OsTrialMenuPlace::note);
+        }
         if (observatoryDomain != hypha::observatory::Domain::reference)
             menu.addItem (21, "Save measurement image");
         else
@@ -69,6 +76,7 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
     }
     menu.addSeparator();
     menu.addSectionHeader ("Display");
+    hypha::meter_material::addMenu (menu, hypha::MeterMaterialPreference::shared().material());
     hypha::display_settings::addMenu (menu, processorRef.displaySettings.get(), isPost);
     if (stereoWorkflows)
     {
@@ -93,7 +101,15 @@ void KirinHyphaEditor::handleOperationsMenu (int result)
     if (liveBlindOpen || localBlindOpen) return;
     if (handleLiveCompareMenu (result)) return;
    #endif
+    if (handleOsTrialMenu (result)) return;
     if (handleLanguageMenu (result)) return;
+    if (const auto material = hypha::meter_material::menuChoice (result))
+    {
+        const auto persisted = hypha::MeterMaterialPreference::shared().setMaterial (*material);
+        observatoryView.setMeterMaterial (*material);
+        if (! persisted) showToast ("Meter finish changed for this session only");
+        return;
+    }
     auto display = processorRef.displaySettings.get();
     if (hypha::display_settings::choose (display, result))
     { processorRef.setDisplaySettingsPreference (display); refreshWatchSnapshot();

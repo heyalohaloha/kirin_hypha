@@ -63,7 +63,7 @@ extern "C" {
 #define KIRIN_SPECTRUM_CHANNEL_LR 0u
 #define KIRIN_SPECTRUM_CHANNEL_MID 1u
 #define KIRIN_SPECTRUM_CHANNEL_SIDE 2u
-#define KIRIN_ANALYSIS_SLOT_COUNT 2u
+#define KIRIN_ANALYSIS_SLOT_COUNT 8u
 #define KIRIN_ANALYSIS_OWNER_NAME_CAPACITY 65u
 
 #define KIRIN_RECORD_DISPLAY_WATCH 0u
@@ -246,10 +246,10 @@ typedef struct {
   KirinAbsoluteView frames[KIRIN_ABSOLUTE_BATCH_CAPACITY];
 } KirinAbsoluteBatch;
 
-/* 2枠が使用中のとき、そのkernel leaseを保持するpair名。UTF-8 null終端、slot順。 */
+/* Occupied kernel slots are counted separately from available UTF-8 names. */
 typedef struct {
-  uint8_t count;
-  uint8_t reserved[7];
+  uint8_t count, occupied;
+  uint8_t reserved[6];
   char names[KIRIN_ANALYSIS_SLOT_COUNT][KIRIN_ANALYSIS_OWNER_NAME_CAPACITY];
 } KirinAnalysisOwners;
 

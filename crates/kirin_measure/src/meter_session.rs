@@ -15,15 +15,14 @@ use crate::{
     MeterHistoryResolution, SessionSummary, StereoMeter, StereoMeterSnapshot,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock, TryLockError};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
 #[path = "meter_session_coverage.rs"]
 mod coverage;
 pub use coverage::{MeterSessionSnapshotV2, MeterSessionSummaryStatus};
 #[path = "time_observation.rs"]
 pub mod time_observation;
 use time_observation::TimeObservations;
-pub use time_observation::{TimeRawPoint, TimeSourceSpan, TimeWirePoint};
+pub use time_observation::{TimeAuxiliaryClock, TimeRawPoint, TimeSourceSpan, TimeWirePoint};
 #[path = "time_session_access.rs"]
 mod time_access;
 
@@ -82,60 +81,10 @@ impl MeterSessionSnapshot {
     }
 }
 
-/// A completed MeterSession observation published independently from the live calculation lock.
-///
-/// Writers replace this small immutable value before releasing the `MeterSession` mutation lock,
-/// so an older observation cannot overtake a later user CLEAR or RESET. UI readers use only this
-/// independent lock and never contend with EBU processing; a rare publication handoff collision
-/// is a silent skipped poll and the shell keeps displaying its last complete frame.
-pub struct MeterSessionPublication {
-    /// The observation and when the meter last advanced (new frames, state or generation).
-    latest: RwLock<(MeterSessionSnapshot, Instant)>,
-}
-
-/// An ACTIVE meter that has not advanced for this long is not LIVE.
-pub const METER_STALL_AFTER: Duration = Duration::from_secs(1);
-
-impl MeterSessionPublication {
-    pub fn new(initial: MeterSessionSnapshot) -> Self {
-        Self {
-            latest: RwLock::new((initial, Instant::now())),
-        }
-    }
-
-    pub fn publish(&self, snapshot: MeterSessionSnapshot) {
-        self.publish_at(snapshot, Instant::now());
-    }
-
-    pub(crate) fn publish_at(&self, snapshot: MeterSessionSnapshot, now: Instant) {
-        let mut latest = self
-            .latest
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let advanced = snapshot.active_frames != latest.0.active_frames
-            || snapshot.state != latest.0.state
-            || snapshot.generation != latest.0.generation;
-        let progressed_at = if advanced { now } else { latest.1 };
-        *latest = (snapshot, progressed_at);
-    }
-
-    pub fn try_snapshot(&self) -> Option<MeterSessionSnapshot> {
-        match self.latest.try_read() {
-            Ok(latest) => Some(latest.0.clone()),
-            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner().0.clone()),
-            Err(TryLockError::WouldBlock) => None,
-        }
-    }
-
-    /// The published meter is ACTIVE but has not advanced for [`METER_STALL_AFTER`]. A busy
-    /// publication is not evidence of a stall.
-    pub fn stalled_at(&self, now: Instant) -> bool {
-        self.latest.try_read().is_ok_and(|latest| {
-            latest.0.state == MeterSessionState::Active
-                && now.saturating_duration_since(latest.1) >= METER_STALL_AFTER
-        })
-    }
-}
+#[path = "meter_session_publication.rs"]
+mod publication;
+pub use publication::{MeterSessionPublication, METER_STALL_AFTER};
+pub(crate) use publication::{WatchObservation, WatchRead};
 
 pub struct MeterSession {
     engine: MeasureEngine,
@@ -317,6 +266,9 @@ impl MeterSession {
                         endpoint: clock.timeline_endpoint_samples,
                         clock: clock.timeline_source as u8,
                         usable: clock.usable_for_history,
+                        auxiliary: clock.auxiliary_endpoint_samples.and_then(|endpoint| {
+                            TimeAuxiliaryClock::new(clock.auxiliary_source, endpoint)
+                        }),
                         continuous_frames: clock.continuous_frames,
                         latency_known: clock.presentation_latency.source
                             != crate::PresentationLatencySource::Unknown

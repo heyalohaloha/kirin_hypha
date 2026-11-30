@@ -4,12 +4,12 @@ crates/hypha_post/tests/gui_wiring_test.rs	1001
 crates/hypha_pre/src/editor.rs	661
 crates/hypha_pre/src/lib.rs	1198
 crates/kirin_hypha_ffi/include/kirin_hypha_ffi.h	581
-crates/kirin_hypha_ffi/src/lib.rs	3248
-crates/kirin_hypha_ffi/tests/parity.rs	2981
+crates/kirin_hypha_ffi/src/lib.rs	3226
+crates/kirin_hypha_ffi/tests/parity.rs	2926
 crates/kirin_measure/src/capture_generation_tx_tests.rs	710
 crates/kirin_measure/src/io_thread_pre.rs	4636
 crates/kirin_measure/src/lib.rs	720
-crates/kirin_measure/src/measure_thread.rs	2510
+crates/kirin_measure/src/measure_thread.rs	2490
 crates/kirin_measure/src/pairing_scope.rs	1013
 crates/kirin_measure/src/pairing_scope/tests.rs	1573
 crates/kirin_measure/src/plugin_data.rs	8828

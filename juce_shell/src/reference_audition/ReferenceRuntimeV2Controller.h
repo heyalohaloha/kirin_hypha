@@ -2,6 +2,7 @@
 #include "ReferenceMetricLeaseEpoch.h"
 
 #include <atomic>
+#include <chrono>
 #include <deque>
 #include <functional>
 #include <future>
@@ -21,6 +22,7 @@
 #include "ReferenceRuntimeV2Presentation.h"
 #include "ReferenceComparisonSettings.h"
 #include "ReferenceRuntimeV2Repository.h"
+#include "ReferenceVersionReattachIntent.h"
 #include "ReferenceRuntimeEventTransport.h"
 #include "ReferenceRuntimeABinding.h"
 #include "ReferenceRuntimeACapture.h"
@@ -32,11 +34,14 @@
 #include "ReferenceContentAlignment.h"
 #include "ReferenceDeferredControl.h"
 #include "ReferenceNormalPath.h"
+#include "ReferencePageRetirementObservation.h"
+#include "ReferenceDevicePagePreparation.h"
 #include "ReferenceVisualTimeline.h"
 
 namespace hypha::reference_audition
 {
     namespace metrics { class Runtime; class SetRuntime; class SeriesCache; }
+    struct RuntimeDevicePageProbe;
     class RuntimeV2Controller final : private juce::Thread
     {
     public:
@@ -63,7 +68,7 @@ namespace hypha::reference_audition
         bool selectCheck (const juce::String&);
         bool selectCandidate (const juce::String&);
         bool selectCue (const juce::String&);
-        bool selectLibraryVersion (const juce::String&);
+        bool selectLibraryVersion (const juce::String&, bool automatic = false);
         bool selectLibrarySong (const juce::String&);
         bool selectLibraryCheck (const juce::String&);
         bool retryPresetSelection();
@@ -139,6 +144,8 @@ namespace hypha::reference_audition
         std::uint64_t requestedGeneration() const; // 今の選択の世代（状態の selectionGeneration と比べる）
         juce::String heldPlaybackIdentity() const;
         void forgetHeldSelection();
+        bool versionReattachWaiting() const;
+        bool cancelVersionReattach() noexcept;
         // A へ切る道（ライブラリが公開を引っ込めた・音源が確かめられない）で戻す控えを消した。比べる制御が一度だけ読み、
         // 鳴っていた役を「音源が変わった」で止める（同じ音が戻っても勝手に鳴り直さない）。
         bool takeHeldWithdrawn() noexcept { return heldWithdrawn.exchange (false, std::memory_order_acq_rel); }
@@ -186,8 +193,41 @@ namespace hypha::reference_audition
 
         AudioPages& currentPages() const noexcept { return *activePages.load (std::memory_order_acquire); }
         AudioPages& nextPages() noexcept { return &currentPages() == &pages ? preparedPages : pages; }
+        void activatePageBank (AudioPages&) noexcept; // Working thread, existing publication only.
+        PageRetirementObservation::Ticket requestBankRetirementObservation (const AudioPages&) noexcept;
+        bool sawBankRetirementObservation (const PageRetirementObservation::Ticket&) const noexcept;
+        friend class ReferenceComparisonController;
+        void observeBankRetirementAtComparisonExit() noexcept;
+        struct VersionBankBinding
+        {
+            AudioPages* bank = nullptr;
+            std::uint64_t open = 0, activation = 0, mapping = 0;
+        };
+        VersionBankBinding readVersionBankBinding() const noexcept;
+        bool versionBankStillCurrent (const VersionBankBinding&) const noexcept;
 
         void run() override;
+        struct DeviceStandbyStage
+        {
+            std::uint64_t slot, open, activation;
+            std::uint64_t configuration, selection, audition, normalSelection, mapping, outputGate, previousOpen;
+            juce::String playback;
+            std::chrono::steady_clock::time_point deadline;
+        };
+        #include "ReferenceVReaderSwapMembers.h"
+        struct DeviceControlObservation
+        {
+            VersionBankBinding current;
+            NormalPath path;
+            std::uint64_t input;
+            std::int64_t sourcePosition;
+        };
+        bool deviceControlStillCurrent (const RuntimeDevicePageProbe&, const DeviceControlObservation&) const noexcept;
+        std::optional<DeviceControlObservation> readDeviceControlLocked (const RuntimeDevicePageProbe&) const;
+        // Working-thread preparation/readback only. Neither operation changes the active bank.
+        std::optional<DeviceStandbyStage> stageDevicePagePreparation (
+            const RuntimeDevicePageProbe&, const PageRetirementObservation::Ticket&);
+        bool probeStagedDevicePagePreparation (const RuntimeDevicePageProbe&, const DeviceStandbyStage&) const;
         void serviceACapture (const Configuration&);
         void applyConfiguration (const Configuration&);
         void refreshWorkspace (const Configuration&, std::int64_t nowMs);
@@ -235,7 +275,7 @@ namespace hypha::reference_audition
         // stateLock を持って呼ぶ。待つのは最長 revokeFadeLimitMs。
         void revokeAfterFadeLocked() noexcept;
         bool deferredRevokeWaiting() noexcept; // 作業スレッド：フェードの終わりを待っているあいだ true
-        void failClosedToA() noexcept;
+        void failClosedToA (bool libraryVersionOmitted = false) noexcept;
         void invalidateBlind() noexcept;
         void failClosedToAFromAudioThread() noexcept;
         void invalidateBlindFromAudioThread() noexcept;
@@ -260,7 +300,7 @@ namespace hypha::reference_audition
         PresetAdoptionTransport presetAdoptionTransport;
         RuntimeEventTransport eventTransport;
         LibraryReceivedWriter libraryReceivedWriter; // 作業スレッドだけが触る
-        juce::String sourceRetryKey, sourceRetryFailure;
+        juce::String sourceRetryKey, sourceRetryFailure, sourceVerifiedSelectionKey;
         std::int64_t sourceRetryAtMs = 0;
         std::int64_t pendingSourceFailureSinceMs = 0; // stateLock; no saved or RT state.
         juce::String pendingSourceFailureReason;
@@ -268,6 +308,7 @@ namespace hypha::reference_audition
         AudioPages pages;
         AudioPages preparedPages;
         std::atomic<AudioPages*> activePages { &pages };
+        PageRetirementObservation bankRetirement;
         std::atomic<bool> prepareBeforeReturn { false }, reportsLibraryReceived { false };
         std::optional<WorkspaceSelection> preparedWorkspace; // Worker-owned; never read by the callback.
         std::launch stagedSearchLaunch = std::launch::async;
@@ -367,6 +408,13 @@ namespace hypha::reference_audition
         std::atomic<bool> ready { false };
         std::atomic<bool> bSelected { false };
         std::atomic<std::uint64_t> normalReturnToken { 0 };
+        // Unique output token binds a once-only deadline to this actual grant.
+        // Zero = ordinary/consumed; max = withdrawn before the first valid block.
+        static constexpr std::uint64_t withdrawnFirstReattach = UINT64_MAX;
+        std::atomic<std::uint64_t> firstReattachBlock { 0 };
+        std::atomic<std::int64_t> firstReattachDeadlineNs { 0 };
+        static_assert (std::atomic<std::int64_t>::is_always_lock_free
+            && std::atomic<std::uint64_t>::is_always_lock_free);
         std::atomic<bool> normalAudible { false };
         std::atomic<bool> normalPageWaiting { false };
         std::atomic<float> normalFadeStep { 1.0f / 240.0f };

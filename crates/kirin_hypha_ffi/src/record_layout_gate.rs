@@ -9,6 +9,9 @@ impl KirinHyphaEngine {
     pub fn set_license(&self, abi: u8) {
         self.license
             .store(license_from_abi(self.record_license_code(abi)));
+        if self.record_license_code(abi) != LICENSE_OS {
+            self.watch_share.set_reverse_accepts(false);
+        }
     }
 
     pub(super) fn supports_record_workflow(&self) -> bool {

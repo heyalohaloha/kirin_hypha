@@ -139,7 +139,7 @@ void sharedRing (juce::AudioProcessor::WrapperType format, int channels)
     if (format == juce::AudioProcessor::wrapperType_AAX) clock.source = 3;
     auto pre = prepare (Processor::Role::Pre, format, channels, clock);
     require (LiveTimingFixtureAccess::timingRingPublished (*pre), "actual PRE prepare/enable must create OS shared memory");
-    const auto* owner = LiveTimingFixtureAccess::publishedRing (*pre);
+    auto owner = LiveTimingFixtureAccess::publishedRing (*pre);
     const auto key = pairKeyForPreInstance (pre->instanceId().toStdString());
     require (owner != nullptr && owner->ring() != nullptr && owner->ring()->matches (key, 48000),
              "PRE key/rate/version matches its identity");
@@ -177,19 +177,58 @@ void sharedRing (juce::AudioProcessor::WrapperType format, int channels)
     selectPair (*pre, *post, clock, channels);
     require (post->startLiveCompare() == StartResult::started, "the next press starts on the enabled engine");
     post->stopLiveCompare(); post->serviceLiveCompare();
+    if (channels == 2)
+    {
+        bool changedLayout = false;
+        static bool* hookChangedLayout = nullptr;
+        hookChangedLayout = &changedLayout;
+        beforeListenPublicationForTest = +[]
+        {
+            auto layout = reprepared->getBusesLayout();
+            layout.inputBuses.set (0, juce::AudioChannelSet::mono());
+            layout.outputBuses.set (0, juce::AudioChannelSet::mono());
+            *hookChangedLayout = reprepared->setBusesLayout (layout);
+            reprepared->prepareToPlay (48000, frames);
+        };
+        const auto finalLayoutChanged = post->startLiveCompare();
+        beforeListenPublicationForTest = nullptr;
+        hookChangedLayout = nullptr;
+        require (changedLayout && finalLayoutChanged == StartResult::formatChanged
+            && ! hypha::live_compare_ui::startNeedsPreChoice (finalLayoutChanged)
+            && ! post->liveCompareStatus().active && ! LiveTimingFixtureAccess::timingRingPublished (*post)
+            && owner->ring()->header.demand.load() == 0,
+                 "same-rate POST mono re-prepare after open asks for another press without retaining demand");
+        auto layout = post->getBusesLayout();
+        layout.inputBuses.set (0, juce::AudioChannelSet::stereo());
+        layout.outputBuses.set (0, juce::AudioChannelSet::stereo());
+        require (post->setBusesLayout (layout), "POST returns to stereo for a fresh press");
+        post->prepareToPlay (48000, frames);
+        LiveTimingFixtureAccess::enableFixtureWrites (*post);
+        selectPair (*pre, *post, clock, channels);
+        require (post->startLiveCompare() == StartResult::started, "stable layout starts on retry");
+        post->stopLiveCompare(); post->serviceLiveCompare();
+    }
     SharedRingMapping wrongRate;
-    require (! wrongRate.open (key, 96000), "wrong-rate POST is rejected");
+    require (wrongRate.openForListen (key, 96000) == SharedRingMapping::OpenResult::rateMismatch
+        && wrongRate.ring() == nullptr && owner->ring()->header.demand.load() == 0,
+             "a live wrong-rate PRE does not open or acquire PCM demand");
+    owner.reset(); // allow the real PRE format writer to retire and collect.
+    pre->prepareToPlay (96000, frames); LiveTimingFixtureAccess::enableFixtureWrites (*pre);
+    require (LiveTimingFixtureAccess::timingRingPublished (*pre), "the same PRE publishes at 96 kHz before POST changes");
+    auto preOnlyChanged = post->startLiveCompare();
+    require (preOnlyChanged == StartResult::formatChanged && ! hypha::live_compare_ui::startNeedsPreChoice (preOnlyChanged)
+        && ! post->liveCompareStatus().active, "PRE-only rate mismatch asks for another press without replacing PRE");
     LiveTimingFixtureAccess::retirePreparedFormatRing (*pre);
     require (! LiveTimingFixtureAccess::timingRingPublished (*pre), "format change retires PRE owner");
     require (post->startLiveCompare() == StartResult::preUnavailable, "retired PRE cannot start another session");
-    // PRE and POST move to another rate during the press: PRE runs, its ring only refuses the old rate.
+    // PRE and POST move to a third rate during the press: PRE runs, its ring only refuses the old rate.
     // That is a format change to press again for, not a stopped PRE to pick again.
     static Processor* movedPre = nullptr;
     movedPre = pre.get();
     beforeRendererLeaseForTest = +[]
     {
-        movedPre->prepareToPlay (96000, frames); LiveTimingFixtureAccess::enableFixtureWrites (*movedPre);
-        reprepared->prepareToPlay (96000, frames);
+        movedPre->prepareToPlay (88200, frames); LiveTimingFixtureAccess::enableFixtureWrites (*movedPre);
+        reprepared->prepareToPlay (88200, frames);
     };
     const auto changed = post->startLiveCompare();
     beforeRendererLeaseForTest = nullptr;

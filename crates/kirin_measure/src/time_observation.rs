@@ -1,5 +1,6 @@
 //! Original, unaggregated TIME facts. Owned only by the non-RT Meter Session.
 use std::collections::VecDeque;
+use std::num::NonZeroU8;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -34,6 +35,47 @@ impl TimeSourceSpan {
     }
 }
 
+/// Optional continuous endpoint in the internal TIME exchange, not Watch v2/link.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TimeAuxiliaryClock {
+    endpoint: i64,
+    source: NonZeroU8,
+}
+
+const _: () = assert!(std::mem::size_of::<Option<TimeAuxiliaryClock>>() <= 16);
+
+impl TimeAuxiliaryClock {
+    pub(crate) fn new(source: crate::AuxiliaryClockSource, endpoint: i64) -> Option<Self> {
+        Some(Self {
+            endpoint,
+            source: NonZeroU8::new(source as u8)?,
+        })
+    }
+
+    fn offset_from(self, pre: Self) -> Option<i128> {
+        (self.source == pre.source).then_some(i128::from(self.endpoint) - i128::from(pre.endpoint))
+    }
+}
+
+fn decode_time_auxiliary<'de, D>(input: D) -> Result<Option<TimeAuxiliaryClock>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    // Treat a missing or unrecognized source as absent, not as authority for a join.
+    #[derive(Deserialize)]
+    struct Wire {
+        endpoint: i64,
+        source: u8,
+    }
+    let raw = Option::<Wire>::deserialize(input)?;
+    Ok(raw.and_then(|raw| {
+        TimeAuxiliaryClock::new(
+            crate::AuxiliaryClockSource::from_abi(raw.source),
+            raw.endpoint,
+        )
+    }))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TimeWirePoint {
     pub span: TimeSourceSpan,
@@ -42,6 +84,12 @@ pub struct TimeWirePoint {
     pub endpoint: Option<i64>,
     pub clock: u8,
     pub usable: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "decode_time_auxiliary"
+    )]
+    pub auxiliary: Option<TimeAuxiliaryClock>,
     /// Complete input coverage in this clock run; absent older publications cannot prove windows.
     #[serde(default)]
     pub continuous_frames: u64,
@@ -86,6 +134,16 @@ impl TimeWirePoint {
 
     pub fn exact_key(self) -> Option<(u8, i64)> {
         (self.usable && matches!(self.clock, 1 | 2)).then_some((self.clock, self.endpoint?))
+    }
+
+    pub(crate) fn auxiliary_source(self) -> Option<u8> {
+        self.auxiliary.map(|clock| clock.source.get())
+    }
+
+    pub(crate) fn auxiliary_offset_from(self, pre: Self) -> Option<i128> {
+        self.auxiliary
+            .zip(pre.auxiliary)
+            .and_then(|(post, pre)| post.offset_from(pre))
     }
 
     pub(crate) fn comparison_clock_proven(self, other: Self) -> bool {

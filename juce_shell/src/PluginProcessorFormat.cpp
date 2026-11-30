@@ -139,7 +139,7 @@ void KirinHyphaProcessorBase::prepareToPlay (double sampleRate, int samplesPerBl
         // A recalled Studio Pro session may deliver setActive(false) before prepareToPlay creates
         // the Rust engine. Apply the retained host fact to every fresh handle so an insert that
         // was already OFF at project-open reaches the same ABS state as an explicit live click.
-        kirin_hypha_set_host_component_active (hyphaHandle, hostComponentActive);
+        hostComponentActivation.publish (hyphaHandle, true);
         // Logic stopped-state fix: re-prepare needs a fresh enable, but Logic may not call processBlock until
         // playback. Start a message-thread fallback so Inactive presence/candidates are published
         // even while stopped. If setStateInformation already arrived for this instance, skip the

@@ -64,6 +64,7 @@ struct Frame
     Face face = Face::psr;
     Status status = Status::unavailable;
     bool ownIsPre = false;
+    bool liveWindowPending = false; // Only the same freshly qualified PRE/POST comparison.
     // All values must have this face's definition. PRE/own are an exact pair;
     // REF is admitted by the caller's FOLLOW/source/position authority checks.
     double own = missing, pre = missing, reference = missing;
@@ -81,6 +82,7 @@ inline bool sameDisplayNumber (double left, double right) noexcept
 inline bool sameFrameForPaint (const Frame& a, const Frame& b) noexcept
 {
     return a.face == b.face && a.status == b.status && a.ownIsPre == b.ownIsPre
+        && a.liveWindowPending == b.liveWindowPending
         && a.reason == b.reason && a.song == b.song
         && a.context.referenceIdentity == b.context.referenceIdentity
         && a.context.referenceRevision == b.context.referenceRevision

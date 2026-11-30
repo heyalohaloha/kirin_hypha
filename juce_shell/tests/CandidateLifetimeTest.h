@@ -1,6 +1,7 @@
 #pragma once
 #include "CandidateProductHost.h"
 #include "CandidateChainHost.h"
+#include "CandidateOtherPair.h"
 #include <functional>
 #include <future>
 #include <thread>
@@ -65,6 +66,33 @@ template<class Require> void verifyCandidateTimerLifetime (Require require)
     }
 }
 
+// Deterministically model the ownership handoff without a worker that could hang.
+template<class Require> void verifyCandidateStartAcrossPostPrepare (Require require)
+{
+    using namespace live_compare;
+    ValidationStorageSandbox isolated;
+    ProductTestClock wall;
+    CandidateHost<Require> host (wall, require, 2, 512);
+    host.pair();
+    auto& post = host.post();
+    bool entered = false;
+    candidateServiceOverlap = [&]
+    {
+        entered = true;
+        // Only POST is reset; PRE2 keeps the old request's receiver and ring.
+        prepareFixtureProcessor (post, 44100, host.block);
+    };
+    afterCandidateTokenForTest = [] { if (auto run = std::exchange (candidateServiceOverlap, nullptr)) run(); };
+    const auto allowed = post.startCandidateCompare (host.pre2().instanceId(), true);
+    afterCandidateTokenForTest = nullptr;
+    require (entered, "the POST reprepare crosses the actual token publication");
+    require (allowed == StartResult::notReady, "a candidate from the old LISTEN cannot begin");
+    require (!post.candidateCompareActive(), "the retired request is not active");
+    host.postEnabled = false; // keep synthetic PREs at 48 kHz for the pass-through oracle
+    host.render (24, false, false);
+    require (host.replacementBlocks == 0, "PRE2 preserved input for all rendered blocks");
+}
+
 // Bypassing need not destroy a PRE. Its stale mapping cannot keep normal POST measurement,
 // Keep and the next explicit comparison waiting forever after a seek and END.
 template<class Require> void verifyCandidateStoppedSourceReturn (Require require)
@@ -84,7 +112,7 @@ template<class Require> void verifyCandidateStoppedSourceReturn (Require require
     post.finishLiveCompare();
     host.render (300, false, false);
     const auto& state = LiveTimingFixtureAccess::candidateStateForTest (post);
-    const auto* source = LiveTimingFixtureAccess::publishedRing (host.pre1());
+    const auto source = LiveTimingFixtureAccess::publishedRing (host.pre1());
     require (source && source->ring()->matches (source->key(), 48000), "bypassed PRE1 keeps its original shared mapping");
     require (post.candidateMeasurementIsolated() && !post.keepPair(), "END still excludes capture before the drain bound");
     require (state.returnSettling.withdrawnFrames > 0, "a stale PRE1 mapping does not prevent return-only drainage");
@@ -149,46 +177,6 @@ template<class Require> void verifyCandidateReceiverLifetime (Require require)
     require (!post.candidateMeasurementIsolated(), "the serialized re-prepare still completes the return");
 }
 
-// Another pair of the same project: a real second POST with its own PRE. Its POST runs after the
-// first POST; its PRE does too, unless it reads the same input as PRE1 to use the same PRE2.
-struct CandidateOtherPair
-{
-    using P = KirinHyphaProcessorBase;
-    std::unique_ptr<P> pre = std::make_unique<P> (P::Role::Pre), post = std::make_unique<P> (P::Role::Post);
-    template<class Host, class Require> CandidateOtherPair (Host& host, Require require, bool beforePre2 = false)
-    {
-        for (auto* processor : { pre.get(), post.get() })
-        {
-            auto layout = processor->getBusesLayout();
-            const auto set = host.channels == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo();
-            layout.inputBuses.set (0, set); layout.outputBuses.set (0, set);
-            require (processor->setBusesLayout (layout), "the other pair negotiates the host layout");
-            const bool beforeChain = beforePre2 && processor == pre.get();
-            processor->setPlayHead (&host.clocks[beforeChain ? 0 : 2]);
-            prepareFixtureProcessor (*processor, host.sampleRate, host.block);
-            LiveTimingFixtureAccess::enableFixtureWrites (*processor);
-            (beforeChain ? host.sourcePassengers : host.passengers).push_back (processor);
-        }
-        host.render (40, false, false);
-        for (auto* processor : { pre.get(), post.get() })
-        { awaitAnalysisInput (*processor); awaitAnalysisExchange (*processor, true); }
-        // PRE announces itself from its IO worker, on that thread's own schedule.
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (30);
-        bool paired = false;
-        while (!paired && std::chrono::steady_clock::now() < deadline)
-        {
-            paired = post->setPairCandidate (pre->instanceId(), "Other");
-            if (!paired)
-            {
-                host.render (1, false, false);
-                std::this_thread::sleep_for (std::chrono::milliseconds (100));
-            }
-        }
-        require (paired, "the other POST pairs");
-    }
-    ~CandidateOtherPair() { for (auto* processor : { pre.get(), post.get() }) processor->releaseResources(); }
-};
-
 template<class Require> void verifyAllKeepWaitsForOtherTail (Require require)
 {
     using namespace live_compare;
@@ -230,6 +218,12 @@ template<class Require> void verifyAllKeepWaitsForOtherTail (Require require)
     host.changeFormat (post); host.render (10, false, false, false);
     require (post.candidateTailPending() && post.allKeepTailPending(), "the local tail and its roster survive a rebuild");
     post.editorBeingDeleted (editor.get()); editor.reset();
+    // The rebuilt pair announces itself again from its IO worker, on that thread's own schedule.
+    const auto rebuiltDeadline = std::chrono::steady_clock::now() + std::chrono::seconds (10);
+    while (other.post->keepReadyCount() < 2 && std::chrono::steady_clock::now() < rebuiltDeadline)
+    { host.render (1, false, false, false); std::this_thread::sleep_for (std::chrono::milliseconds (100)); }
+    require (other.post->keepReadyCount() >= 2 && post.candidateTailPending(),
+             "the rebuilt pair is ready again while its tail is pending");
     require (! other.post->keepAll(), "All Keep from the other POST waits for the tail");
     require (other.post->allKeepTailPending(), "the waiting origin can see the other POST's tail");
     require (! post.isRecording() && ! other.post->isRecording(), "no member begins to record the tail");
@@ -317,7 +311,7 @@ template<class Require> void verifyCandidateSharedPre2 (Require require)
     require (post.candidateReturning(), "the first POST is still draining");
     require (other.post->startCandidateCompare (host.pre2().instanceId(), true) == StartResult::comparisonBusy,
              "the project exclusion holds a second POST until the return completes");
-    auto* mapping = const_cast<SharedRingMapping*> (LiveTimingFixtureAccess::publishedRing (host.pre2()));
+    auto mapping = LiveTimingFixtureAccess::publishedRing (host.pre2());
     auto& transfer = mapping->ring()->header.candidate;
     require (transfer.begin (0x1235, transfer.source.load(), transfer.sourceOwnerA.load(), transfer.sourceOwnerB.load(), wall.nanos()),
              "the PRE2 slot itself is free once the first request has withdrawn");

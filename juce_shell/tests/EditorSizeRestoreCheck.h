@@ -56,31 +56,6 @@ struct EditorToast
     friend Type privateMember (EditorToast);
 };
 template struct PrivateAccess<EditorToast, &KirinHyphaEditor::toastText>;
-struct ReferenceOpenedAt
-{
-    using Type = double KirinHyphaEditor::*;
-    friend Type privateMember (ReferenceOpenedAt);
-};
-template struct PrivateAccess<ReferenceOpenedAt, &KirinHyphaEditor::referenceOpenedAt>;
-struct ReferenceOpenedTick  // what each REF refresh of the timer runs first
-{
-    using Type = void (KirinHyphaEditor::*)();
-    friend Type privateMember (ReferenceOpenedTick);
-};
-template struct PrivateAccess<ReferenceOpenedTick, &KirinHyphaEditor::serviceReferenceOpenedNotice>;
-struct ReferenceLaterNotice
-{
-    using Type = void (KirinHyphaEditor::*) (const juce::String&);
-    friend Type privateMember (ReferenceLaterNotice);
-};
-template struct PrivateAccess<ReferenceLaterNotice, &KirinHyphaEditor::showToast>;
-struct ReferenceEditorTimer { using Type = void (KirinHyphaEditor::*)(); friend Type privateMember (ReferenceEditorTimer); };
-template struct PrivateAccess<ReferenceEditorTimer, &KirinHyphaEditor::timerCallback>;
-struct ReferenceRoomLicense { using Type = std::atomic<int> Processor::*; friend Type privateMember (ReferenceRoomLicense); };
-template struct PrivateAccess<ReferenceRoomLicense, &Processor::cachedLicenseCode>;
-struct ReferenceRoomController { using Type = void (Processor::*)(); friend Type privateMember (ReferenceRoomController); };
-template struct PrivateAccess<ReferenceRoomController, &Processor::createReferenceAuditionController>;
-
 inline juce::MemoryBlock editorSizeState (int version, observatory::Domain domain, int preset,
                                           int width, int height)
 {
@@ -110,7 +85,7 @@ inline bool savesEditorSize (Processor& processor, int width, int height)
         && xml->getIntAttribute ("observatory_height") == height;
 }
 
-// The REF page widens a small editor to 900 x 600 for C, V and VERSION BLIND. That size is the
+// VERSION BLIND may widen a small editor to 900 x 600. That size is the
 // page's, not the user's: it is not saved, leaving the page returns to the size before, and a
 // larger editor is never shrunk to 900 x 600. VERSION BLIND starts on the same press that widens.
 inline void verifyReferenceRoomSize()
@@ -123,7 +98,7 @@ inline void verifyReferenceRoomSize()
     auto& domain = editor.get()->*privateMember (EditorDomain {});
     domain = observatory::Domain::reference;
     require ((editor.get()->*privateMember (EnsureReferenceRoom {})) ()
-                 && editor->getWidth() == 900 && editor->getHeight() == 600, "C / V widen a small editor to 900 x 600");
+                 && editor->getWidth() == 900 && editor->getHeight() == 600, "the BLIND-specific room helper widens to 900 x 600");
     require (savesEditorSize (processor, 600, 400), "the size the REF page widened to is not saved as the user's");
     (editor.get()->*privateMember (LayoutLocalBlind {})) ();
     require (editor->getWidth() == 900, "the widened size stays while the REF page is shown");
@@ -138,71 +113,31 @@ inline void verifyReferenceRoomSize()
     require ((editor.get()->*privateMember (EnsureReferenceRoom {})) () && editor->getWidth() == 1350,
              "a larger editor is not shrunk to 900 x 600");
 
-    // C from a small window: "opened at 300%" waits for a tick 0.2 s later. A host that puts the window
-    // back (REAPER's FX chain) gets the fact instead; a window that stayed wide gets "opened at 300%".
+    // These roles must not request a resize even on a host which keeps its original bounds.
     editor->setSize (600, 400);
     auto& pane = editor.get()->*privateMember (ReferencePane {});
-    auto& opened = editor.get()->*privateMember (EditorToast {});
-    auto& openedAt = editor.get()->*privateMember (ReferenceOpenedAt {});
-    require (static_cast<bool> (pane.onOpenLarge), "C has an open-at-300% action");
-    opened = {};
-    pane.onOpenLarge (2);
-    (editor.get()->*privateMember (ReferenceOpenedTick {})) ();
-    require (editor->getWidth() == 900 && ! opened.contains ("opened at 300%"),
-             "the page-opened notice waits until the host has had time to put the window back");
-    editor->setSize (600, 400);  // the host restores its own size
-    openedAt -= 0.2;              // 0.2 s later
-    (editor.get()->*privateMember (ReferenceOpenedTick {})) ();
-    require (opened == "C opens at 300%. Choose 300% from the size menu.",
-             "a window back at its size (the host or a drag) says what C needs, not that C opened or why");
-    opened = {};
-    pane.onOpenLarge (2);
-    openedAt -= 0.2;
-    (editor.get()->*privateMember (ReferenceOpenedTick {})) ();
-    require (editor->getWidth() == 900 && opened.startsWith ("C opened at 300%")
-                 && (opened.endsWith ("Press C to listen.") || opened.contains ("opened at 300%. C: ")),
-             ("a window that stayed wide says C opened at 300%, and why C cannot play yet: " + opened).toRawUTF8());
-    // The wait belongs to its press. The user's own size, another role, a later notice, another page
-    // or a hidden window drops it without a word; a size the host may not have chosen gets no cause.
-    auto& sizeView = *component<observatory::View> (*editor);
-    const auto pressC = [&]
-    {
-        editor->setSize (600, 400); opened = {};
-        pane.onOpenLarge (2);
+    auto ready = pane.state();
+    ready.separateComparisons = ready.checkReady = ready.versionReady = true;
+    ready.aAvailable = ready.libraryReceived = true;
+    ready.osAccess = os_access::State::ready;
+    ready.checkStep = ready.versionStep = reference_ui::SourceStep::ready;
+    ready.blindLargeScreen = false;
+    pane.setState (ready);
+    pane.setVisible (true);
+    const auto bounds = editor->getBounds();
+    const auto press = [&] (const char* id) {
+        auto* button = dynamic_cast<juce::Button*> (pane.findChildWithID (id));
+        require (button != nullptr, "the real role control exists");
+        button->onClick();
+        require (editor->getBounds() == bounds && savesEditorSize (processor, 600, 400),
+                 "ordinary Reference role presses keep the host and saved size");
     };
-    const auto tickLater = [&] (double seconds)
-    {
-        openedAt -= seconds;
-        (editor.get()->*privateMember (ReferenceOpenedTick {})) ();
-    };
-    pressC(); sizeView.onSizeChange (observatory::sizePresets[3]); tickLater (0.2);  // 200%, the size before
-    require (opened.isEmpty(), "the user's own size after C says neither C opened nor the window did not widen");
-    pressC(); editor->setSize (750, 500); tickLater (0.2);
-    require (opened.isEmpty(), "a size neither widened nor the size before says no cause");
-    auto& license = processor.*privateMember (ReferenceRoomLicense {});
-    const auto previousLicense = license.exchange (0);  // fixture entitlement, no account or device
-    (processor.*privateMember (ReferenceRoomController {})) ();  // ReferenceValidationStorageSandbox owns the fixture root
-    require (processor.selectReferenceVisualSlot (2), "fixture selects the C page");
-    pressC(); require (processor.selectReferenceVisualSlot (1), "fixture selects the V page"); tickLater (0.2);
-    require (! opened.startsWith ("C "), "another role drops the notice for C");
-    require (processor.selectReferenceVisualSlot (2), "fixture returns to the C page");
-    license.store (previousLicense);
-    pressC(); (editor.get()->*privateMember (ReferenceLaterNotice {})) ("Reference is not ready"); tickLater (0.2);
-    require (opened == "Reference is not ready", "a later operation's notice is not overwritten by the wait for C");
-    pressC(); domain = observatory::Domain::level; tickLater (0.2); domain = observatory::Domain::reference;
-    require (opened.isEmpty(), "leaving the REF page drops the notice for C");
-    pressC(); editor->setVisible (false); tickLater (2.0); editor->setVisible (true);
-    require (opened.isEmpty(), "a window hidden past the wait drops the notice for C");
-    pressC(); editor->setVisible (false); (editor.get()->*privateMember (ReferenceEditorTimer {})) ();
-    editor->setVisible (true); tickLater (0.2);
-    require (opened.isEmpty(), "a briefly hidden window drops the notice for C");
-    // Even a stale request for the old V expansion cannot resize or show a 300% instruction.
-    editor->setSize (600, 400); opened = {};
-    processor.selectReferenceVisualSlot (1);
-    pane.onOpenLarge (1); tickLater (0.2);
-    require (editor->getWidth() == 600 && opened.isEmpty(), "V never expands the window or asks for 300%");
-    processor.selectReferenceVisualSlot (2);
-    editor->setSize (600, 400);
+    int cPresses = 0, vPresses = 0;
+    pane.onSelectVisualSlot = [] (int) {}; // real controller and PCM are covered by ReferenceListenProduct.
+    pane.onSelectC = [&] { ++cPresses; };
+    pane.onSelectB = [&] { ++vPresses; };
+    press ("reference-c"); press ("reference-b");
+    require (cPresses == 1 && vPresses == 1, "each role dispatches a single audition");
     require (static_cast<bool> (pane.onStartBlind), "VERSION BLIND has a start action");
     pane.onStartBlind();
     const auto toast = editor.get()->*privateMember (EditorToast {});

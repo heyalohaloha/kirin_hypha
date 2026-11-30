@@ -607,12 +607,11 @@ pub fn spawn_io_thread_pre(
     // B-125: 累積 oversized_drop（JUCE 殻のみ計上 / egui は常に 0）。overflow とは別カウンタ。
     // run_record_tick が同位相で snapshot/差分し、合算を dropped_samples へ焼く。
     oversized_drop: Arc<std::sync::atomic::AtomicU64>,
-    // JUCE measurement shell supplies the optional on-demand Spectrum coordinator. The legacy
-    // egui shell passes None so its IO cadence, filesystem surface, and worker lifecycle remain
-    // exactly as before B-494.
+    // JUCE shells supply these existing non-RT endpoints. Legacy shells pass None, which keeps
+    // their IO cadence, filesystem surface and worker lifecycle exactly as before B-494.
     spectrum: Option<Arc<crate::SpectrumCoordinator>>,
-    // JUCE Observatory only. Legacy shells pass None and keep their filesystem surface intact.
     meter_history: Option<Arc<crate::MeterDeltaHistoryExchange>>,
+    watch_display: Option<Arc<crate::watch_link::LocalWatchDisplay>>,
 ) -> JoinHandle<()> {
     let license = license.into();
     thread::spawn(move || {
@@ -673,9 +672,10 @@ pub fn spawn_io_thread_pre(
             let name_owned_for_write = read_instance_id_arc(&name);
             let dir = io_dir(&project_hash, instance_id_ref);
             let file_path = dir.join("pre.json");
-            if let Err(e) = watch_lease.bind(&dir) {
-                log::warn!("[IOThread PRE] watch lease bind error: {}", e);
-            }
+            let watch_bound = watch_lease
+                .bind(&dir)
+                .map_err(|e| log::warn!("[IOThread PRE] watch lease bind error: {}", e))
+                .is_ok();
 
             // POST-only Spectrum UI requests one exact PRE through this dedicated namespace.
             // The normal IO work remains 10 Hz; an active exact Spectrum pair advances on its own
@@ -686,11 +686,9 @@ pub fn spawn_io_thread_pre(
             }
 
             // ① pre.json（Watch 値）書き込み
-            // path は PRE 自身の `project_hash` で構築する。POST 側 io_thread
-            // の B-021 filesystem-discovery (`pre_discovery::discover_active_pre_dir`)
-            // が `$TMPDIR/kirin/` 配下を全 project_uuid 横断で scan するため、
-            // PRE/POST の project_hash が乖離していても POST はこの pre.json を
-            // 拾える。本 path は B-022 では変更しない。
+            // path は PRE 自身の `project_hash` で構築する。POST の B-021 filesystem-discovery
+            // (`pre_discovery::discover_active_pre_dir`) は `$TMPDIR/kirin/` 配下を全 project_uuid
+            // 横断で scan するため、PRE/POST の project_hash が乖離していてもこの pre.json を拾える。
             if let Err(e) = write_json(
                 &file_path,
                 instance_id_ref,
@@ -700,6 +698,7 @@ pub fn spawn_io_thread_pre(
                 &result,
                 &signal_state,
                 layout,
+                watch_display.as_deref().filter(|_| watch_bound),
             ) {
                 log::warn!("[IOThread PRE] write error: {}", e);
             }
@@ -3943,6 +3942,7 @@ mod tests {
             &result,
             &signal_state,
             crate::channel_layout::ChannelLayout::stereo(),
+            None,
         )
         .expect("poisoned result must not stop Watch JSON");
 

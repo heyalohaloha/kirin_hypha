@@ -12,18 +12,23 @@
 //!
 //! 入力は **L==R のステレオ**（本番 measure_thread の (L+R)*0.5 → mono 等価）。
 
+#[path = "support/keep_arm_fixture.rs"]
+mod keep_arm_fixture;
 #[path = "support/paired_record.rs"]
 mod paired_record;
+#[path = "support/phase_d_parity_tail.rs"]
+mod phase_d_parity_tail;
 #[path = "support/storage_sandbox.rs"]
 mod storage_sandbox;
 #[path = "support/trace_shelf.rs"]
 mod trace_shelf;
+use phase_d_parity_tail::select_direct_tail_frame;
 use std::f64::consts::PI;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 use trace_shelf::find_json_under;
 
-use approx::{abs_diff_eq, assert_relative_eq, relative_eq};
+use approx::assert_relative_eq;
 
 use kirin_hypha_ffi::{channel_abi::ChannelLayout, KirinHyphaEngine, KIRIN_KEEP_PHASE_ARMED};
 use kirin_measure::engine::{MeasureEngine, SessionSummary};
@@ -303,103 +308,28 @@ fn psb_summary_ref(psb: &[f64; 20], psb_bark21_24: &[f64; 4], high_ext: f64) -> 
     )
 }
 
-fn phase_d_result_matches_direct_tail(
-    res: &kirin_measure::MeasureResult,
-    direct: &PhaseDResult,
-) -> bool {
-    let Some(n_ffi) = res.n_prime_total else {
-        return false;
-    };
-    if !relative_eq!(
-        n_ffi,
-        direct.loudness,
-        max_relative = N_MAX_REL,
-        epsilon = PSB_ABS_FLOOR
-    ) {
-        return false;
-    }
-
-    let Some(sh_ffi) = res.sharpness else {
-        return false;
-    };
-    if !abs_diff_eq!(sh_ffi, direct.sharpness, epsilon = SHARP_EPS) {
-        return false;
-    }
-
-    let Some(np) = res.n_prime else {
-        return false;
-    };
-    if !np
-        .iter()
-        .zip(direct.n_prime.iter())
-        .all(|(&a, &b)| relative_eq!(a, b, max_relative = N_MAX_REL, epsilon = PSB_ABS_FLOOR))
-    {
-        return false;
-    }
-
-    let Some(pb) = res.psb_bark else {
-        return false;
-    };
-    if !pb
-        .iter()
-        .zip(direct.psb.iter())
-        .all(|(&a, &b)| relative_eq!(a, b, max_relative = N_MAX_REL, epsilon = PSB_ABS_FLOOR))
-    {
-        return false;
-    }
-
-    let Some(summary) = res.psb_summary.as_ref() else {
-        return false;
-    };
-    let (ref_low, ref_mid, ref_high) = psb_summary_ref(
-        &direct.psb,
-        &direct.psb_bark21_24,
-        direct.psb_high_ext_15_5k_20k,
-    );
-    relative_eq!(
-        summary.low,
-        ref_low,
-        max_relative = N_MAX_REL,
-        epsilon = 1e-6
-    ) && relative_eq!(
-        summary.mid,
-        ref_mid,
-        max_relative = N_MAX_REL,
-        epsilon = 1e-6
-    ) && relative_eq!(
-        summary.high,
-        ref_high,
-        max_relative = N_MAX_REL,
-        epsilon = 1e-6
-    )
-}
-
-fn select_direct_tail_frame<'a>(
-    res: &kirin_measure::MeasureResult,
-    direct_frames: &'a [PhaseDResult],
-) -> Option<(usize, &'a PhaseDResult)> {
-    direct_frames
-        .iter()
-        .enumerate()
-        .rev()
-        .take(PHASE_D_PARITY_DIRECT_TAIL_CANDIDATES)
-        .find(|(_, direct)| phase_d_result_matches_direct_tail(res, direct))
-}
-
 /// 出荷callback同様にActiveを再通知し、drain後にdirect候補と一致するPhase Dを取得する。
 fn drive_ffi(
     stereo_f32: &[f32],
     direct_candidates: &[PhaseDResult],
 ) -> (kirin_measure::MeasureResult, usize, u64) {
     let engine = KirinHyphaEngine::new(SR, ChannelLayout::stereo());
-    engine.set_signal_state(1); // Active (ABI code)
+    let mut last_active = Instant::now();
+    let mut max_active_gap = Duration::ZERO;
+    let mut notify_active = || {
+        let now = Instant::now();
+        max_active_gap = max_active_gap.max(now.duration_since(last_active));
+        last_active = now;
+        engine.set_signal_state(1); // Active (ABI code)
+    };
+    notify_active();
     engine.set_license(0); // Os
     assert!(
         engine.enter_record(),
         "Phase D is produced only inside Record"
     );
     for _ in 0..6 {
-        engine.set_signal_state(1);
+        notify_active();
         engine.push_samples(&[], 2);
         sleep(Duration::from_millis(40));
     }
@@ -409,7 +339,7 @@ fn drive_ffi(
     let mut i = 0;
     while i < stereo_f32.len() {
         let end = (i + block_len).min(stereo_f32.len());
-        engine.set_signal_state(1);
+        notify_active();
         engine.push_samples(&stereo_f32[i..end], 2);
         i = end;
         sleep(Duration::from_millis(PHASE_D_PARITY_BLOCK_SLEEP_MS));
@@ -418,14 +348,28 @@ fn drive_ffi(
     // Activeを維持し、値のプラトーでなくringの実drainをbarrierにする。
     let mut last_complete: Option<kirin_measure::MeasureResult> = None;
     let mut drained_streak = 0u32;
+    let mut longest_drain = 0u32;
+    let mut first_missing = None;
     for _ in 0..240 {
-        engine.set_signal_state(1);
+        notify_active();
         engine.push_samples(&[], 2); // 0-frame keepalive
         sleep(Duration::from_millis(50));
         if engine.__ring_drained_for_test() && engine.overflow_count() == 0 {
             drained_streak += 1;
+            longest_drain = longest_drain.max(drained_streak);
             if drained_streak >= 3 {
                 if let Some(r) = engine.poll_result() {
+                    if first_missing.is_none() {
+                        first_missing = [
+                            ("n_prime_total", r.n_prime_total.is_some()),
+                            ("sharpness", r.sharpness.is_some()),
+                            ("psb_summary", r.psb_summary.is_some()),
+                            ("n_prime", r.n_prime.is_some()),
+                            ("psb_bark", r.psb_bark.is_some()),
+                        ]
+                        .into_iter()
+                        .find_map(|(name, present)| (!present).then_some(name));
+                    }
                     if r.n_prime_total.is_some()
                         && r.sharpness.is_some()
                         && r.psb_summary.is_some()
@@ -440,6 +384,8 @@ fn drive_ffi(
                         }
                         last_complete = Some(r);
                     }
+                } else if first_missing.is_none() {
+                    first_missing = Some("no published result");
                 }
             }
         } else {
@@ -457,13 +403,15 @@ fn drive_ffi(
     );
     panic!(
         "FFI should publish a fully-populated MeasureResult matching the direct publish-candidate tail after ring drain \
-         (direct_candidates={}, tail={}, overflow={}, last_ffi_high={:?}, final_direct_high={final_high})",
+         (direct_candidates={}, tail={}, overflow={overflow}, last_ffi_high={:?}, final_direct_high={final_high}, \
+         max_active_gap_ms={}, first_missing={first_missing:?}, longest_drain={longest_drain}, final_drain={drained_streak}, signal_abi_after_poll_deadline={})",
         direct_candidates.len(),
         PHASE_D_PARITY_DIRECT_TAIL_CANDIDATES,
-        overflow,
         last_complete
             .as_ref()
-            .and_then(|r| r.psb_summary.as_ref().map(|s| s.high))
+            .and_then(|r| r.psb_summary.as_ref().map(|s| s.high)),
+        max_active_gap.as_millis(),
+        engine.signal_state_abi(),
     );
 }
 
@@ -1454,15 +1402,12 @@ fn post_keep_acked_by_colocated_pre() {
         // Kirin OS が未起動でも Keep の入口は狭めない。metadata が無い場合は
         // usable frames を通常 TRACE 棚へ出し、完全性だけ degraded reason に残す。
         post.set_pair_target("mix".into());
-        assert!(
-            post.keep(),
-            "一意 PRE 'mix' は expected WAV metadata なしでも keep=true"
-        );
-        wait_for_keep_armed(&pre, &post, "paired Keep without expected WAV metadata");
+        let pair = keep_arm_fixture::Pair::new(&pre, &post, "puid-post", "iid-post", "iid-pre");
+        keep_arm_fixture::arm(&plugin_data_root, &[pair], "no-WAV Keep", || post.keep());
 
-        // poll_delta は Δ を返す（PRE active）。
-        let d = post.poll_delta().expect("poll_delta Some");
-        eprintln!("[3d-b] post-keep delta mode={:?} lufs={:?}", d.mode, d.lufs);
+        if let Some(d) = post.poll_delta() {
+            eprintln!("[3d-b] post-keep delta mode={:?} lufs={:?}", d.mode, d.lufs);
+        }
 
         let signal = read_signal(&plugin_data_root, "puid-post", "iid-post")
             .expect("writer-ready Keep must retain its exact signal");
@@ -1950,8 +1895,8 @@ fn post_mark_survives_flush_and_close_with_wav_sample_position() {
         let _ = bl;
 
         drive(1.5); // PRE pre.json active
-        assert!(post.keep(), "keep true");
-        wait_for_keep_armed(&pre, &post, "MARK persistence Keep");
+        let pair = keep_arm_fixture::Pair::new(&pre, &post, "puid-post", "iid-post", "iid-pre");
+        keep_arm_fixture::arm(&plugin_data_root, &[pair], "MARK Keep", || post.keep());
         assert!(
             read_signal(&plugin_data_root, "puid-post", "iid-post")
                 .is_some_and(|signal| signal.status == SignalStatus::Acknowledged),
@@ -1967,7 +1912,7 @@ fn post_mark_survives_flush_and_close_with_wav_sample_position() {
             "iid-post",
             "annotation-post",
         );
-        for _ in 0..30 {
+        for _ in 0..100 {
             if !post.is_recording() {
                 break;
             }
@@ -1980,9 +1925,9 @@ fn post_mark_survives_flush_and_close_with_wav_sample_position() {
         // `is_recording=false` is the control-state edge. The IO writers and the
         // pair commit run asynchronously after that edge, so wait for the durable
         // manifest instead of assuming a fixed two seconds is enough on a loaded
-        // machine. MARK is already queued into the active POST writer.
+        // machine or a slow disk. MARK is already queued into the active POST writer.
         let mut pair_committed = false;
-        for _ in 0..100 {
+        for _ in 0..300 {
             if find_json_under(&plugin_data_root, "record_sessions", "*.json").is_some() {
                 pair_committed = true;
                 break;

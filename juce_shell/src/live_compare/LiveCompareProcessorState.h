@@ -1,4 +1,5 @@
 #pragma once
+#include "../local_blind/CountedPublicationSlot.h"
 
 #include <mutex>
 
@@ -174,7 +175,7 @@ struct ProcessorState
     std::atomic<std::uint64_t> timelineGeneration { 0 };
     std::atomic<std::uint64_t> matchGeneration { 0 };
     std::uint64_t blindApprovalTimeline = 0;
-    local_blind::RtPublicationSlot<SharedRingMapping> ring;
+    local_blind::CountedPublicationSlot<SharedRingMapping> ring;
     PreFeeder feeder;
     PairedAnalysisClock analysisClock;
     CertifiedProjectAnalysisClock projectAnalysisClock;
@@ -235,7 +236,7 @@ struct ProcessorState
     AlignContext alignServiced;                  // message thread: the monitor's pair and format
     std::uint64_t alignPreferenceSeen = 0;
     AlignContext alignContext() const noexcept
-    { const auto* mapping = ring.control(); return alignContext (mapping != nullptr ? mapping->ring() : nullptr); }
+    { const auto mapping = ring.borrowControl(); return alignContext (mapping != nullptr ? mapping->ring() : nullptr); }
     AlignContext alignContext (const Ring* source) const noexcept
     {
         const AlignContext context { authority.ticket(), alignFormat.load (std::memory_order_acquire) };

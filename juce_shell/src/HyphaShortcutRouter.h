@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <bitset>
 #include <utility>
 #include <vector>
 
@@ -156,10 +157,117 @@ public:
                 && ! juce::KeyPress::isKeyCurrentlyDown (entry.raw);
         }), held.end());
     }
-    void clear() noexcept { held.clear(); }
+    // A Windows pre-character callback reports a snapshot, not a native event identity.
+    // Only a press we claimed on its down edge can own repeats within the sampled keys.
+    // Actual KeyPress repeats still deduplicate via press() above.
+    template <typename Down>
+    bool claimWindowsKeyDown (bool isKeyDown, bool listening, const Context& context,
+                              juce::ModifierKeys modifiers, Down&& down, bool escapeLayer = false,
+                              bool winKeyDown = false)
+    {
+        if (! listening) { clearWindowsKeys(); return false; }
+        decltype(windowsDown) current, sampled;
+        const auto sample = [&] (int slot, int nativeKey)
+        {
+            const auto index = static_cast<std::size_t> (slot);
+            if (index >= sampled.size() || sampled.test (index)) return;
+            sampled.set (index);
+            current.set (index, down (nativeKey));
+        };
+        constexpr auto space = ' ';
+        sample (space, juce::KeyPress::spaceKey);
+        sample (escapeCode, juce::KeyPress::escapeKey);
+        for (const auto& binding : table::bindings)
+            sample (binding.key, binding.key);
+
+        const auto downEdges = current & ~windowsDown;
+        const auto upEdges = windowsDown & ~current;
+        windowsDown = current;
+        windowsClaimed &= ~upEdges;
+        if (current.none()) { windowsNeedNeutral = false; return false; }
+        if (windowsNeedNeutral) return false;
+        const bool previouslyClaimed = (current & windowsClaimed).any();
+        if (! isKeyDown)
+        {
+            if (previouslyClaimed) retireWindowsRepeat();
+            return false;
+        }
+        if (current.count() != 1 || upEdges.any())
+        {
+            retireWindowsRepeat();
+            return false;
+        }
+        if (current.test (space)) return false;
+        const bool repeat = downEdges.none() && previouslyClaimed;
+        if (! repeat && downEdges.count() != 1) return false;
+        const auto modifierFlags = modifiers.getRawFlags() & juce::ModifierKeys::allKeyboardModifiers;
+        const auto keySet = repeat ? current : downEdges;
+        if (repeat && (modifierFlags != windowsClaimedModifiers || winKeyDown != windowsClaimedWin
+                       || otherWindowsKeysDown (sampled, down)))
+        {
+            retireWindowsRepeat();
+            return false;
+        }
+        const auto assigned = [&] (int code)
+        {
+            return resolve (normalise (juce::KeyPress (code, modifiers, 0)), context).assigned;
+        };
+        bool used = false;
+        if (keySet.test (escapeCode))
+            used = escapeLayer || assigned (juce::KeyPress::escapeKey);
+        else
+            for (const auto& binding : table::bindings)
+                if (keySet.test (static_cast<std::size_t> (binding.key)))
+                {
+                    used = assigned (binding.key);
+                    break;
+                }
+        if (repeat && ! used) retireWindowsRepeat();
+        if (! repeat && used)
+        {
+            // Preserve the initial route, but never authorise repeats from a mixed snapshot.
+            if (otherWindowsKeysDown (sampled, down)) retireWindowsRepeat();
+            else
+            {
+                windowsClaimed = keySet;
+                windowsClaimedModifiers = modifierFlags;
+                windowsClaimedWin = winKeyDown;
+            }
+        }
+        return used;
+    }
+    void clear() noexcept { held.clear(); clearWindowsKeys(); }
     bool empty() const noexcept { return held.empty(); }
 
 private:
+    template <typename Down>
+    static bool otherWindowsKeysDown (const std::bitset<128>& sampled, Down& down)
+    {
+        const auto unsampledDown = [&] (int key)
+        {
+            const auto index = static_cast<std::size_t> (key);
+            return (index >= sampled.size() || ! sampled.test (index)) && down (key);
+        };
+        for (int key = 'A'; key <= 'Z'; ++key) if (unsampledDown (key)) return true;
+        for (int key = '0'; key <= '9'; ++key) if (unsampledDown (key)) return true;
+        using juce::KeyPress;
+        const int others[] {
+            KeyPress::F1Key, KeyPress::F2Key, KeyPress::F3Key, KeyPress::F4Key, KeyPress::F5Key,
+            KeyPress::F6Key, KeyPress::F7Key, KeyPress::F8Key, KeyPress::F9Key, KeyPress::F10Key,
+            KeyPress::F11Key, KeyPress::F12Key, KeyPress::leftKey, KeyPress::rightKey,
+            KeyPress::upKey, KeyPress::downKey, KeyPress::returnKey, KeyPress::tabKey,
+            KeyPress::backspaceKey, KeyPress::deleteKey, KeyPress::homeKey, KeyPress::endKey,
+            KeyPress::pageUpKey, KeyPress::pageDownKey, '-', '=', '[', ']', '\\', ';', '\'', ',', '.', '/', 0x60
+        };
+        for (const auto key : others) if (unsampledDown (key)) return true;
+        return false;
+    }
+    void retireWindowsRepeat() noexcept { windowsClaimed.reset(); windowsNeedNeutral = true; }
+    void clearWindowsKeys() noexcept { windowsDown.reset(); retireWindowsRepeat(); }
+    std::bitset<128> windowsDown, windowsClaimed;
+    int windowsClaimedModifiers = 0;
+    bool windowsClaimedWin = false;
+    bool windowsNeedNeutral = false;
     struct Held { int key, raw; };
     std::vector<Held> held;
 };

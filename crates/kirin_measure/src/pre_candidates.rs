@@ -5,7 +5,6 @@
 //! paths.
 
 use serde::Deserialize;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -90,7 +89,7 @@ fn scan_pre_pair_choices_in(project_dir: &Path) -> Vec<PreCandidate> {
 }
 
 fn scan_pre_candidates_in_mode(project_dir: &Path, include_bypassed: bool) -> Vec<PreCandidate> {
-    let entries = match fs::read_dir(project_dir) {
+    let entries = match crate::pair_commit_budget::read_dir(project_dir) {
         Ok(e) => e,
         Err(_) => return Vec::new(),
     };
@@ -105,7 +104,7 @@ fn scan_pre_candidates_in_mode(project_dir: &Path, include_bypassed: bool) -> Ve
             continue;
         }
         let pre_file = path.join("pre.json");
-        let Ok(bytes) = fs::read(&pre_file) else {
+        let Ok(bytes) = crate::pair_commit_budget::read(&pre_file) else {
             continue;
         };
         // B-077: serde 失敗（破損 / 旧形式 pre.json）を無言 skip せずログに残す（沈黙をやめる）。
@@ -219,7 +218,7 @@ pub fn enumerate_active_pre_pair_candidates(kirin_root: &Path) -> Vec<PreCandida
 /// listed while their unique writer lease exists. Legacy snapshots, which have no lease, remain
 /// bounded by the historical freshness interval.
 pub fn enumerate_live_pre_pair_choices(kirin_root: &Path) -> Vec<PreCandidate> {
-    let entries = match fs::read_dir(kirin_root) {
+    let entries = match crate::pair_commit_budget::read_dir(kirin_root) {
         Ok(entries) => entries,
         Err(_) => return Vec::new(),
     };

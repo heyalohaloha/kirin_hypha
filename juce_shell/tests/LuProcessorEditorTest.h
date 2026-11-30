@@ -97,7 +97,9 @@ inline void verifyLuProcessorEditor (const juce::File& sandbox)
     require (view != nullptr, "actual PRE view");
     const auto refresh = [&] { (preEditor.get()->*privateMember (LuEditorTick {}))(); };
     const auto wait = [&] (auto condition, const char* message) {
-        for (int n = 0; n < 80 && !condition(); ++n) { rig.advance (0.1); refresh(); }
+        // The library is read by real workers: a slow disk may need longer than the audio's own time.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (30);
+        for (int n = 0; ! condition() && (n < 80 || std::chrono::steady_clock::now() < deadline); ++n) { rig.advance (0.1); refresh(); }
         if (!condition()) {
             const auto runtime = rig.post->referenceAuditionSnapshot();
             const auto f = view->lu().facts();

@@ -21,7 +21,7 @@
 //  - 上限：DAW の頭から 30 分（18,000 区切り）。その後は持たず、鳴らしたことだけを覚える（画面が理由を言う）。
 //  - 集計：値のある区切りで、帯域ごとに p10・中央値・p90（nearest-rank）、Balance は power の平均、音量は同じ再生の
 //    続いた 4 区切り（400 ms）ごとの LUFS-M をゲートつきで積算（BS.1770。途切れや別の再生の区切りをまたがない）。
-//  - 消すのは RESET A WINDOW と、サンプルレート・ch 数の変化だけ。C の曲を替えても残す（A は DAW の曲のまま）。
+//  - 消すのは RESET A SPAN と、サンプルレート・ch 数の変化だけ。C の曲を替えても残す（A は DAW の曲のまま）。
 //    保存はしない（プロジェクトを開き直したら空から）。
 // 観測スレッドだけで使う（Audio Thread は触らない。区切りの記憶は観測スレッドが必要な分だけ広げる）。
 namespace hypha::reference_audition
@@ -51,7 +51,7 @@ public:
         frameLength = meter.configure (sampleRate, channels, 1) ? sampleRate / 10 : 0;
         weighting.configure (sampleRate);
     }
-    // 覚えた区切りを全部捨て、測りも新しくする（RESET A WINDOW・形式の変化）。
+    // 覚えた区切りを全部捨て、測りも新しくする（RESET A SPAN・形式の変化）。
     void clear() noexcept
     {
         std::fill (filled.begin(), filled.end(), std::uint8_t { 0 });

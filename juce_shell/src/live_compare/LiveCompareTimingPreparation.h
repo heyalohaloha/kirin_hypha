@@ -1,5 +1,5 @@
 #pragma once
-#include "../local_blind/RtPublicationSlot.h"
+#include "../local_blind/CountedPublicationSlot.h"
 #include "LiveCompareChainTiming.h"
 #include "LiveCompareSharedRing.h"
 #include "PairedAnalysisClock.h"
@@ -25,8 +25,7 @@ public:
     void service (std::uint64_t pairKey, std::uint32_t rate, std::uint64_t authority)
     {
         const std::lock_guard<std::mutex> owner (control);
-        const auto* current = peers.control();
-        if (current != nullptr && current->authority == authority && current->mapping.key() == pairKey
+        if (const auto current = peers.borrowControl(); current != nullptr && current->authority == authority && current->mapping.key() == pairKey
             && current->mapping.rate() == rate && current->mapping.ring() != nullptr
             && current->mapping.ring()->header.ownerClosed.load (std::memory_order_acquire) == 0) return;
         peers.retire();
@@ -38,7 +37,7 @@ public:
         peers.publish (std::move (peer));
     }
 
-    bool hasPeer() const { const std::lock_guard<std::mutex> owner (control); return peers.control() != nullptr; }
+    bool hasPeer() const noexcept { return peers.hasPublishedRealtime(); }
 
     void retire()
     {
@@ -95,6 +94,6 @@ public:
     std::atomic<bool> initialRequested { false };
 private:
     mutable std::mutex control; // non-RT only: service, retire and hasPeer
-    local_blind::RtPublicationSlot<Peer> peers;
+    local_blind::CountedPublicationSlot<Peer> peers;
 };
 }

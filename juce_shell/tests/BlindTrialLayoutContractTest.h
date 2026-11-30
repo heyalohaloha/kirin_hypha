@@ -95,7 +95,7 @@ void verifyBlindTrialLayout (Require check, ListenLayoutShard shard = {})
             priority.add (guide);
         }
         if (delay == Delay::changed) priority.add (live_compare_ui::unappliedNotice());
-        if (repeating) priority.add ("Repeated audio: checked per block");
+        if (repeating) priority.add ("Repeated audio: position checked each time");
         if (delay == Delay::unmeasured)
             priority.add (juce::String (live_compare_ui::unmeasuredNotice()) + " / " + live_compare_ui::chainDelayNotice());
         if (delay == Delay::notRemeasured) priority.add (live_compare_ui::notRemeasuredNotice());

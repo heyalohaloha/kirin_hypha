@@ -194,9 +194,9 @@ juce::String laneReason (const Lane& lane)
 {
     if (lane.count == 0 && lane.reason != 0) return reasonText (lane.reason);
     if (lane.scope == Scope::single) return lane.number.valid ? juce::String {} : reasonText (lane.reason);
-    if (lane.unbounded) return words ("Unbounded", u8"Unbounded");
+    if (lane.unbounded) return words ("Unbounded", u8"範囲なし");
     if (lane.scope == Scope::wholePoint || lane.scope == Scope::wholeInterval)
-        return lane.withinResolution ? words ("Within RES", u8"RES内") : juce::String {};
+        return lane.withinResolution ? words ("Within RES", u8"測れる細かさの範囲内") : juce::String {};
     for (const auto code : { KIRIN_SCALAR_NOT_APPLICABLE, KIRIN_SCALAR_UNKNOWN, KIRIN_SCALAR_PENDING })
         if (lane.counts[code] > 0) return words (code == KIRIN_SCALAR_NOT_APPLICABLE ? "N/A "
             : code == KIRIN_SCALAR_UNKNOWN ? "Unknown " : "Pending ",

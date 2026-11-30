@@ -23,7 +23,6 @@
 //! ## heartbeat（必須配線）
 //! Measure Threadはheartbeatが約3秒止まるとInactiveへ移して結果をclearする。本FFIでは
 //! **`push_samples` が heartbeat を進める**。
-
 use std::ffi::CStr;
 use std::os::raw::{c_char, c_void};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -329,7 +328,7 @@ pub struct KirinHyphaEngine {
     session_summary: Arc<Mutex<Option<SessionSummary>>>,
     /// Record/Keep・Watch pass・pairing・editorから独立した常設メーターセッション。worker再起動でも残す。
     meter_session: Option<Arc<Mutex<MeterSession>>>,
-    /// UI polling shelf for completed observations. It is never held while EBU processing runs.
+    watch_share: Arc<kirin_measure::watch_link::WatchMetadata>,
     meter_session_publication: Option<Arc<MeterSessionPublication>>,
     /// Exact sample-time POST−PRE TIME join. Filesystem work stays on the existing IO worker.
     meter_delta_history: Option<Arc<MeterDeltaHistoryExchange>>,
@@ -745,6 +744,7 @@ impl KirinHyphaEngine {
             session_summary,
             meter_session,
             meter_session_publication,
+            watch_share: Arc::default(),
             reference_pair_hold: Default::default(),
             meter_delta_history,
             record_trace_queue,
@@ -1146,12 +1146,6 @@ impl KirinHyphaEngine {
         self.spectrum.try_view()
     }
 
-    pub fn poll_analysis_owner_names(
-        &self,
-    ) -> Option<[String; kirin_measure::ANALYSIS_SLOT_COUNT]> {
-        self.spectrum.try_analysis_owner_names()
-    }
-
     /// Read-only performance counters used by regression tests and validation builds.
     pub fn spectrum_stats(&self) -> SpectrumRuntimeStats {
         self.spectrum_runtime.stats()
@@ -1549,7 +1543,8 @@ pub const KIRIN_ANALYSIS_OWNER_NAME_CAPACITY: usize =
 #[repr(C)]
 pub struct KirinAnalysisOwners {
     pub count: u8,
-    pub reserved: [u8; 7],
+    pub occupied: u8,
+    pub reserved: [u8; 6],
     pub names: [[u8; KIRIN_ANALYSIS_OWNER_NAME_CAPACITY]; KIRIN_ANALYSIS_SLOT_COUNT],
 }
 
@@ -1724,28 +1719,9 @@ mod spectrum_status_abi;
 use spectrum_status_abi::spectrum_status_to_abi;
 pub use spectrum_status_abi::KIRIN_SPECTRUM_OUTPUT_LATENCY_UNAVAILABLE;
 
-fn to_c_analysis_owners(
-    owner_names: [String; kirin_measure::ANALYSIS_SLOT_COUNT],
-) -> KirinAnalysisOwners {
-    let mut out = KirinAnalysisOwners {
-        count: 0,
-        reserved: [0; 7],
-        names: [[0; KIRIN_ANALYSIS_OWNER_NAME_CAPACITY]; KIRIN_ANALYSIS_SLOT_COUNT],
-    };
-    for owner_name in owner_names.into_iter().filter(|name| !name.is_empty()) {
-        if out.count as usize >= KIRIN_ANALYSIS_SLOT_COUNT {
-            break;
-        }
-        let bytes = owner_name.as_bytes();
-        if bytes.len() >= KIRIN_ANALYSIS_OWNER_NAME_CAPACITY {
-            continue;
-        }
-        let index = out.count as usize;
-        out.names[index][..bytes.len()].copy_from_slice(bytes);
-        out.count += 1;
-    }
-    out
-}
+#[path = "analysis_slot_owners_abi.rs"]
+mod analysis_slot_owners_abi;
+use analysis_slot_owners_abi::to_c_analysis_owners;
 
 fn to_c_spectrum(snapshot: SpectrumViewSnapshot) -> KirinSpectrumView {
     let status = spectrum_status_to_abi(snapshot.status);
@@ -2752,7 +2728,7 @@ pub unsafe extern "C" fn kirin_hypha_poll_absolute_batch(
     .unwrap_or(false)
 }
 
-/// Poll the factual pair names that currently own the two optional Analysis kernel leases.
+/// Poll observed Analysis kernel occupancy and the available names, independently.
 ///
 /// # Safety
 /// `handle` and `out` must be live writable pointers. UI Thread only.
@@ -2765,10 +2741,12 @@ pub unsafe extern "C" fn kirin_hypha_poll_analysis_owners(
         if handle.is_null() || out.is_null() {
             return false;
         }
-        let Some(owner_names) = (unsafe { &*handle }).poll_analysis_owner_names() else {
+        let Some((owner_names, occupied)) =
+            (unsafe { &*handle }).spectrum.try_analysis_slot_owners()
+        else {
             return false;
         };
-        unsafe { *out = to_c_analysis_owners(owner_names) };
+        unsafe { *out = to_c_analysis_owners(owner_names, occupied) };
         true
     }))
     .unwrap_or(false)

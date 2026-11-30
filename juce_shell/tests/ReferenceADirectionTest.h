@@ -268,7 +268,7 @@ inline void verifyReferenceLoweredAReadings()
         check.cueLoudness = -14.0;
         check.bSelected = false;
         check.audibleComparisonSlot = 0;
-        require (reference_ui::matchReadout (check) == "ON PLAY / C " + expected + " dB", "C reads the same gain before it plays" + where);
+        require (reference_ui::matchReadout (check) == "ON PLAY: C " + expected + " dB", "C reads the same gain before it plays" + where);
         check.bSelected = true;
         check.audibleComparisonSlot = 2;
         require (reference_ui::matchReadout (check) == "C " + expected + " dB" && reference_ui::gainReadout (check) == "C " + expected + " dB",
@@ -328,7 +328,7 @@ inline void verifyReferenceMonoReadings()
     check.cueLoudness = -16.0;
     check.cueLoudnessOffsetLu = dualMono;
     require (std::abs (reference_ui::comparisonGainDb (check) - (-14.0 + 16.0 - dualMono)) < 1.0e-9
-                 && reference_ui::matchReadout (check) == "ON PLAY / C " + juce::String (juce::CharPointer_UTF8 ("\xe2\x88\x92" "1.0")) + " dB",
+                 && reference_ui::matchReadout (check) == "ON PLAY: C " + juce::String (juce::CharPointer_UTF8 ("\xe2\x88\x92" "1.0")) + " dB",
              "C reads the gain a mono Cue plays at before it plays");
 }
 
@@ -353,7 +353,14 @@ inline void verifyReferenceADirection()
         reference_ui::Component panel;
         panelAt (panel, 900, 600);
         panel.setState (state);
-        requireSmallerA (drawnTexts (panel), { { "LOWER", 1 }, { "LESS", 4 } }, "C spectrum and bands");
+        const auto drawn = drawnTexts (panel);
+        requireSmallerA (drawn, { { "LOWER", 1 } }, "C spectrum");
+        // The four signed in-plot values replace four separate LESS labels. A minus C is −3.0 in every fixture band.
+        require (drawn.contains ("Band level difference  A - C (dB, level-matched)")
+                     && drawn.contains (juce::String::fromUTF8 (u8"LOW −3.0")) && drawn.contains (juce::String::fromUTF8 (u8"LOW-MID −3.0"))
+                     && drawn.contains (juce::String::fromUTF8 (u8"MID −3.0")) && drawn.contains (juce::String::fromUTF8 (u8"HIGH −3.0"))
+                     && ! std::any_of (drawn.begin(), drawn.end(), [] (const auto& text) { return text.endsWith ("+3.0"); }),
+                 "C spectrum labels the subtraction and draws all four negative values when A is smaller");
     }
     // C（300%）：範囲の帯（A の直近 30 秒と、C の Cue の同じ定義の値）。
     {
@@ -406,7 +413,14 @@ inline void verifyReferenceADirection()
         reference_ui::Component panel;
         panelAt (panel, 900, 600);
         panel.setState (state);
-        requireSmallerA (drawnTexts (panel), { { "LOWER", 1 } }, "B balance");
+        const auto drawn = drawnTexts (panel);
+        const auto comparison = std::find_if (drawn.begin(), drawn.end(), [] (const juce::String& line) {
+            return line.startsWith ("1 kHz level") && line.contains (": A ") && line.endsWith (" dB below B")
+                && line.fromFirstOccurrenceOf (": A ", false, false).getDoubleValue() > 0.0;
+        });
+        requireSmallerA (drawn, {}, "B balance");
+        require (comparison != drawn.end(), "B balance identifies the measured 1 kHz level, A below B and dB");
+
     }
     // V（300%）：WHOLE の時間の線の読み、TONE（スペクトルと 4 帯域）、同じ区間の範囲の帯。
     {
@@ -430,7 +444,13 @@ inline void verifyReferenceADirection()
         choice->setSelectedId (1, juce::sendNotificationSync);
         requireSmallerA (drawnTexts (panel), { { "QUIETER", 1 } }, "V timeline");
         choice->setSelectedId (2, juce::sendNotificationSync);
-        requireSmallerA (drawnTexts (panel), { { "LOWER", 1 }, { "LESS", 4 } }, "V tone");
+        const auto tone = drawnTexts (panel);
+        requireSmallerA (tone, { { "LOWER", 1 } }, "V tone");
+        require (tone.contains ("Band level difference  A - V (dB)")
+                     && tone.contains ("LOW 20-250") && tone.contains ("LOW-MID 250-2k")
+                     && tone.contains ("MID 2k-8k") && tone.contains ("HIGH 8k-20k")
+                     && std::count (tone.begin(), tone.end(), juce::String ("-2.1")) == 4,
+                 "all four V tone bands retain the observed negative A - V direction and units");
         choice->setSelectedId (3, juce::sendNotificationSync);
         requireSmallerA (drawnTexts (panel), { { "SMALLER", 2 } }, "V dynamics");
         choice->setSelectedId (4, juce::sendNotificationSync);

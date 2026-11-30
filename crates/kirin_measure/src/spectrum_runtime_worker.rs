@@ -306,8 +306,9 @@ impl SpectrumRuntime {
                 if history.identity != identity {
                     history.value = super::SpectrumHistory::with_capacity();
                 }
-                history.value.push(frame);
+                let published = history.value.push(frame);
                 history.identity = identity;
+                history.spectrum_written_at = published.then(std::time::Instant::now);
             }
         }
     }
@@ -326,6 +327,7 @@ impl SpectrumRuntime {
         if let Ok(mut latest) = self.latest_mid_side.lock() {
             if self.mid_side_frame_is_current(&frame, stream_generation) {
                 latest.value = Some(frame);
+                latest.spectrum_written_at = Some(std::time::Instant::now());
                 latest.identity = super::state::SnapshotIdentity {
                     stream_generation,
                     selection,

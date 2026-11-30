@@ -50,11 +50,17 @@ if(KIRIN_HYPHA_BUILD_LIVE_COMPARE_TESTS OR KIRIN_HYPHA_BUILD_LOCAL_BLIND_TESTS
     target_include_directories(KirinAaxAnalysisProductTests PRIVATE "$<TARGET_PROPERTY:KirinHyphaPOST,INCLUDE_DIRECTORIES>")
     target_link_libraries(KirinAaxAnalysisProductTests PRIVATE KirinHyphaPOST juce::juce_recommended_warning_flags)
     foreach(layout stereo mono)
-        foreach(scenario alignment_restart alignment_publication alignment_recovery alignment_chain alignment_outboard alignment_blind_repeat alignment_blind_fallback alignment_blind_bypass)
+        foreach(scenario alignment_restart alignment_publication alignment_recovery alignment_chain alignment_outboard alignment_blind_repeat alignment_blind_fallback alignment_blind_bypass alignment_blind_clock_credit)
             set(name kirin_aax_${layout}_${scenario}_product)
             add_test(NAME ${name} COMMAND KirinAaxAnalysisProductTests ${layout} ${scenario})
             set_tests_properties(${name} PROPERTIES TIMEOUT 120)
         endforeach()
+    endforeach()
+    # Five separate aggregate receipts; one failure never hides the rows after it.
+    foreach(row RANGE 1 5)
+        set(name kirin_aax_stereo_alignment_blind_answerability_${row}_product)
+        add_test(NAME ${name} COMMAND KirinAaxAnalysisProductTests stereo alignment_blind_answerability_${row})
+        set_tests_properties(${name} PROPERTIES TIMEOUT 120)
     endforeach()
     # Each condition supplies up to twelve seconds of input; one real watchdog bounds the
     # entire scenario. Every audio/clock assertion still runs, regardless of callback cadence.

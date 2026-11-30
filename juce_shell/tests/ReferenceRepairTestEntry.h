@@ -7,6 +7,8 @@
 #include "ReferenceVersionPositionTest.h"
 #include "ReferenceVersionLoopTest.h"
 #include "ReferenceVersionSwitchTest.h"
+#include "ReferenceVersionReattachIntentTest.h"
+#include "ReferenceVReaderSwapTest.h"
 #include "ReferencePageStartDiagnostic.h"
 #include "ReferenceWorkingMixTest.h"
 #include "ReferenceShiftedMixAlignmentTest.h"
@@ -24,6 +26,9 @@ inline bool runReferenceRepairTests (int argc, char** argv, const juce::File& sa
     else if (mode == "--source-cache-recovery-only") testReferenceCachedSnapshotRecovery (sandbox);
     else if (mode == "--initial-copy-audition-only") testReferenceInitialCopyAudition (sandbox);
     else if (mode == "--pending-audition-only") testReferencePendingAudition (sandbox);
+   #if JUCE_MAC
+    else if (mode.startsWith ("--v-direct-")) runVReaderSwapTest (sandbox, mode);
+   #endif
     else if (mode == "--source-ctime-only") testReferenceSourceCtime (sandbox);
     else if (mode == "--source-authority-only") testReferenceSourceAuthorityPerObject();
     else if (mode == "--source-observed-swap-only") testReferenceSourceCtime (sandbox, SourceChange::observedSwap);
@@ -56,6 +61,8 @@ inline bool runReferenceRepairTests (int argc, char** argv, const juce::File& sa
     { for (bool switching : { false, true }) for (auto change : { PageWaitChange::slowPages, PageWaitChange::readFailure, PageWaitChange::sourceGone }) testReferencePageStart (sandbox, switching, false, false, false, change); }
     else if (mode == "--page-switch-only") { testReferencePageStart (sandbox, true); testReferencePageStart (sandbox, true, false, true); testReferencePageStart (sandbox, true, false, false, true); testReferencePageStart (sandbox, true, false, false, false, PageWaitChange::transportStop); testReferencePageStart (sandbox, true, false, false, false, PageWaitChange::newSelection); }
     else if (mode == "--page-first-only") { testReferencePageStart (sandbox, false); testReferencePageStart (sandbox, false, false, true); testReferencePageStart (sandbox, false, false, false, true); testReferencePageStart (sandbox, false, false, false, false, PageWaitChange::transportStop); testReferencePageStart (sandbox, false, false, false, false, PageWaitChange::newSelection); }
+    else if (mode == "--version-reattach-intent-only")
+        testReferenceVersionReattachIntent();
     else if (mode == "--version-switch-only") testReferenceVersionSwitch (sandbox);
     else if (mode == "--version-read-retry-only") testReferenceVersionSwitch (sandbox, false, true);
     else if (mode == "--version-edited-switch-only") testReferenceVersionSwitch (sandbox, true);

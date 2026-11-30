@@ -1,6 +1,7 @@
 #include "ReferenceAuditionComponentContractTest.h"
 #include "ReferenceDisplayRegressionTest.h"
 #include "ReferenceJapaneseNamesTest.h"
+#include "ReferenceBChartFirstTest.h"
 #include "ReferenceVisualComparisonTest.h"
 #include "ReferenceSelectionWorkflowTest.h"
 #include "MetricPresentationWorkflowTest.h"
@@ -120,6 +121,7 @@ void verifyReferenceAuditionComponentContract()
     verifyReferenceLightContract();
     verifyReferenceVisualComparison();
     if (juce::SystemStats::getEnvironmentVariable ("KIRIN_REFERENCE_VISUAL_ONLY", {}) == "1") return;
+    verifyReferenceBChartFirst();
     verifyReferenceDisplayRegression();
     verifyReferenceJapaneseNames();
     constexpr auto presentationContext = presentation::forEditor (450, 300);
@@ -242,6 +244,16 @@ void verifyReferenceAuditionComponentContract()
     startBlind->onClick();
     KIRIN_REF_REQUIRE (requestedA && requestedB && requestedBlind);
 
+    auto swapping = readyState();
+    swapping.separateComparisons = swapping.libraryReceived = swapping.transportPlaying = swapping.blindLargeScreen = true;
+    swapping.comparisonSlot = 1; swapping.versionId = "version";
+    swapping.versionReady = swapping.auditionBuffered = requestedBlind = false;
+    component.setPresentationContext (presentation::forEditor (900, 600));
+    component.setState (swapping);
+    startBlind->onClick();
+    KIRIN_REF_REQUIRE (startBlind->isVisible() && startBlind->isEnabled() && requestedBlind);
+    component.setPresentationContext (presentation::forEditor (300, 200));
+
     auto startingState = readyState();
     startingState.blindPhase = reference_ui::BlindPhase::starting;
     startingState.status = "BLIND / WAITING FOR FIRST AUDIBLE BLOCK";
@@ -278,7 +290,7 @@ void verifyReferenceAuditionComponentContract()
     auto invalidated = blindState;
     invalidated.blindPhase = reference_ui::BlindPhase::invalidated;
     invalidated.blindRequiredAAttenuationDb = 4.2;
-    invalidated.status = "BLIND STOPPED / A HELD -4.2 dB / RETURN A EXPLICITLY";
+    invalidated.status = "BLIND STOPPED / A STAYS AT -4.2 dB / PRESS RETURN TO RESTORE A";
     component.setState (invalidated);
     const auto invalidatedA = render (component);
     invalidated.title = "Must remain concealed after invalidation";
@@ -404,16 +416,19 @@ void verifyReferenceAuditionComponentContract()
         component.setState (abc);
         KIRIN_REF_REQUIRE (a->isVisible() && b->isVisible() && c->isVisible()
             && c->getToggleState() && ! b->getToggleState() && ! a->getToggleState());
-        // 300% の C は CHECK SET・Check の選択欄・曲で選ぶ（V は V の画面）。
+        // C はどの寸法でも V の選択欄を出さない。150% と 300% は Check と曲を別に選ぶ。
         auto* tabs = component.findChildWithID ("reference-check-tabs");
         auto* choice = component.findChildWithID ("reference-check-choice");
         auto* song = component.findChildWithID ("reference-check-song");
-        KIRIN_REF_REQUIRE (preset->isVisible() && (width == 900
-            ? ! version->isVisible() && ! check->isVisible() && tabs != nullptr && ! tabs->isVisible() && choice != nullptr
-                && choice->isVisible() && song != nullptr && song->isVisible() && component.getLocalBounds().contains (choice->getBounds())
-            : ! component.detailedLayout() ? ! version->isVisible() && check->isVisible() && component.getLocalBounds().contains (check->getBounds())
-            : version->isVisible() && check->isVisible() && ! version->getBounds().intersects (check->getBounds())
-                && component.getLocalBounds().contains (version->getBounds())
+        KIRIN_REF_REQUIRE (preset->isVisible() && ! preset->getBounds().isEmpty() && ! version->isVisible() && ((width == 450 || width == 900)
+            ? ! check->isVisible() && tabs != nullptr && ! tabs->isVisible() && choice != nullptr
+                && choice->isVisible() && song != nullptr && song->isVisible()
+                && component.getLocalBounds().contains (choice->getBounds())
+                && component.getLocalBounds().contains (song->getBounds())
+                && ! preset->getBounds().intersects (song->getBounds())
+                && ! song->getBounds().intersects (choice->getBounds())
+            : check->isVisible() && ! check->getBounds().isEmpty()
+                && ! preset->getBounds().intersects (check->getBounds())
                 && component.getLocalBounds().contains (check->getBounds())));
         if (width == 300) writeImageIfRequested (render (component), "KIRIN_REFERENCE_UI_ABC_COMPACT_OUTPUT");
         if (width == 900) writeImageIfRequested (render (component), "KIRIN_REFERENCE_UI_ABC_OUTPUT");

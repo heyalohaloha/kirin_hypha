@@ -265,7 +265,7 @@ void paint (juce::Graphics& g,
     g.setColour (COL_TEXT_TERTIARY);
     g.setFont (monoFont (presentation, typography::TextRole::legend,
                          typography::Composition::visualization));
-    text_style::drawText (g, live ? "80 ms" : "3 S",
+    text_style::drawText (g, live ? "80 ms" : "3 s",
                 title, juce::Justification::centredLeft);
     const bool fieldAvailable = available && meter.channels == 2
                              && meter.field_size == KIRIN_STEREO_FIELD_SIZE
@@ -319,7 +319,7 @@ void paint (juce::Graphics& g,
                 balanceText (meter, available), "dB L/R", compact, presentation);
     const auto correlation = available && std::isfinite (meter.correlation)
         ? juce::String (meter.correlation, 2) : juce::String ("---");
-    drawMetric (g, correlationBox, compact ? "CORR" : "CORRELATION", correlation, "3 S",
+    drawMetric (g, correlationBox, compact ? "CORR" : "CORRELATION", correlation, "3 s",
                 compact, presentation);
 }
 }

@@ -94,7 +94,7 @@ private:
     HyphaTextButton startButton { "START BLIND", true, text_style::LabelPolicy::fixed };
     HyphaTextButton namedButton { "NAMED A/B", true, text_style::LabelPolicy::fixed };
     HyphaTextButton revealButton { "REVEAL", true, text_style::LabelPolicy::fixed };
-    HyphaTextButton captureButton { "CAPTURE 4 S", true, text_style::LabelPolicy::fixed };
+    HyphaTextButton captureButton { "CAPTURE 4 s", true, text_style::LabelPolicy::fixed };
     HyphaTextButton repairButton { "SELECT PRE", true, text_style::LabelPolicy::fixed };
     reference_ui::ReferenceSelectorLookAndFeel contextLookAndFeel; // Shared shell styling only.
     juce::ComboBox contextChoice;

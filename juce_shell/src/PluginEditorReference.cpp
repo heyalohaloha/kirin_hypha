@@ -11,6 +11,7 @@
 #include "HyphaReferenceRuntimeStatus.h"
 #include "HyphaReferenceNotices.h"
 #include "PluginEditorLu.h"
+#include "HyphaLuReferenceFacts.h"
 #include "HyphaVersionBlindScreen.h"
 using namespace hypha::reference_ui::runtime_view;
 void KirinHyphaEditor::configureReferenceAudition()
@@ -28,9 +29,9 @@ void KirinHyphaEditor::configureReferenceAudition()
     referenceView.onSelectVisualSlot = [this] (int slot) { processorRef.selectReferenceVisualSlot (slot); };
     // 開いている間に役や状態が替わったリストの回答は断られる（何も変えず、変わっていないと言う）。
     referenceView.onSelectAWindow = [this] (auto target, auto choice, int seconds)
-    { if (! processorRef.selectReferenceAWindow (target, choice, seconds)) showToast ("A window was not changed"); };
+    { if (! processorRef.selectReferenceAWindow (target, choice, seconds)) showToast ("A span was not changed"); };
     referenceView.onResetAWindow = [this] (auto target)
-    { if (! processorRef.resetReferenceAWindow (target)) showToast ("A window was not changed"); };
+    { if (! processorRef.resetReferenceAWindow (target)) showToast ("A span was not changed"); };
     referenceView.onExplain = [this] (const juce::String& reason) { showToast (reason); };
     referenceView.onOverlayChange = [this] (const auto& overlay) { processorRef.setReferenceOverlay (overlay); };
     referenceView.onSetCheckSong = [this] (bool song) { processorRef.setReferenceCheckSong (song); };  // C の CUE／SONG
@@ -60,7 +61,7 @@ void KirinHyphaEditor::configureReferenceAudition()
         {
             const auto latest = processorRef.referenceAuditionSnapshot();
             const auto& slot = latest.checkSelection ? *latest.checkSelection : latest;
-            showToast (hypha::reference_ui::notice::roleUnavailable (2, slotStep (slot, latest.transportPlaying), slot.matchFailure, rejectionCodeOf (slot)));
+            showToast (hypha::reference_ui::notice::roleUnavailable (2, slotStep (slot, latest.transportPlaying, &latest), slot.matchFailure, rejectionCodeOf (slot)));
         }
     };
     referenceView.onSelectVersion = [this](const juce::String& id){if(!processorRef.selectReferenceVersion(id))showToast("Version selection was not changed");};
@@ -68,7 +69,7 @@ void KirinHyphaEditor::configureReferenceAudition()
     {
         referenceRematchUntil = 0.0;
         if (! processorRef.selectReferencePreset (id))
-            showToast ("Check Preset selection was not changed");
+            showToast ("CHECK SET selection was not changed");
     };
     referenceView.onSelectCheck = [this] (const juce::String& id)
     {
@@ -225,6 +226,8 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
     state.comparisonSlot = runtime.comparisonSlot;
     state.audibleComparisonSlot = runtime.audibleComparisonSlot;
     state.transportPlaying = runtime.transportPlaying;
+    state.playbackWait = hypha::reference_ui::playbackWaitFor (
+        callbackLive, runtime.transportPositionValid, runtime.transportPlaying, processorRef.signalStateLive());
     state.versionArmable = runtime.versionArmable;
     state.checkArmable = runtime.checkArmable;
     state.pendingAudition = runtime.pendingAudition;
@@ -245,6 +248,8 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
     state.audibleHeard = callbackLive && runtime.transportPlaying && runtime.transportPositionValid
         && heardRole != nullptr && heardRole->bSelected && heardRole->auditionBuffered;
     state.title = runtime.title;
+    if (connected && processorRef.stereoWorkflowsSupported() && processorRef.licenseIsOs())
+        if (const auto* role = hypha::lu_needle::zeroRole (runtime)) state.meterReferenceSong = role->candidateName;
     state.sourceLabel = sourceLabel (runtime.sourceKind);
     state.alignmentLabel = runtime.separateComparisons && runtime.comparisonSlot == 1
         ? (runtime.versionReady ? "CONTENT ALIGNED" : "ALIGNING") : runtime.alignmentMode
@@ -263,6 +268,7 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
     state.blindRequiredAAttenuationDb = runtime.blindRequiredAAttenuationDb;
     state.blindReveal = runtime.blindReveal;
     state.blindOneIsComparison = runtime.blindStimulusOneIsComparison;
+    state.versionMediaWaiting = runtime.versionSelection && runtime.versionSelection->versionMediaWaiting;
     state.blindPaused = runtime.blindPhase == hypha::reference_audition::BlindPhase::active && !runtime.transportPlaying;
     state.blindOutsideSong = runtime.blindPhase == hypha::reference_audition::BlindPhase::active && runtime.transportPlaying && runtime.activeBlindStimulus == 0;
     const bool liveA = frameAvailable
@@ -281,7 +287,8 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
         ? audible.aMaximumTruePeakDbtp
         : liveA ? frame.meter.max_true_peak : hypha::reference_ui::unavailableValue();
     const bool blindAvailable = callbackLive && runtime.blindEligible
-        && (runtime.separateComparisons ? hypha::reference_ui::canHearVersion (state)
+        && (runtime.separateComparisons ? connected && runtime.transportPlaying && runtime.transportPositionValid
+                                           && processorRef.licenseIsOs() && state.aAvailable
                                        : hypha::reference_ui::canSelectB (state));
     state.blindPhase = referenceBlindPhase (runtime.blindPhase, blindAvailable);
     state.presetId = hypha::reference_audition::runtimePresetDisplaySelection (checkSelection);
@@ -357,7 +364,6 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
         state.status = pending;  // 見ている役に上限超えの承認を出していれば、承認の文を残す
     hypha::reference_ui::applyMeasuredTarget (state, processorRef.referenceTargetSnapshot(), processorRef.licenseIsOs());
     referenceView.setState (std::move (state));
-    serviceReferenceOpenedNotice();  // C・V を開いて 0.2 秒後、今の状態で窓と押下を確かめて言う
     if (juce::Time::getMillisecondCounter() > versionBlindNoticeUntil) versionBlindNotice = {};
     versionBlindView.setScreen (hypha::reference_ui::versionBlindScreen (referenceView.state(), versionBlindNotice));
     referenceAccessView.setOwned (processorRef.licenseIsOs());

@@ -85,6 +85,8 @@ void KirinHyphaProcessorBase::updateTrackProperties (const TrackProperties& prop
     hostTrackDisplayName = properties.name;
     liveCompare.candidate.trackHash.store (properties.name.isNotEmpty()
         ? hypha::live_compare::pairKeyForPreInstance (properties.name.toStdString()) : 0, std::memory_order_release);
+    const juce::ScopedLock sl (handleLock);
+    publishWatchTrackUnderHandleLock();
 }
 
 void KirinHyphaProcessorBase::hostComponentActivationChanged (bool active)
@@ -94,13 +96,13 @@ void KirinHyphaProcessorBase::hostComponentActivationChanged (bool active)
     // (sample-rate reconfigure / offline render / teardown). Rust applies the shared heartbeat
     // grace before publishing Bypassed, so transient host reconfiguration remains Inactive.
     const juce::ScopedLock sl (handleLock);
-    hostComponentActive = active;
+    hostComponentActivation.observe (active);
     liveCompare.candidate.hostActive.store (active, std::memory_order_release);
     if (role == Role::Pre)
-        if (const auto* mapping = liveCompare.ring.control(); mapping && mapping->ring())
+        if (const auto mapping = liveCompare.ring.borrowControl(); mapping && mapping->ring())
             mapping->ring()->header.candidate.hostInactive.store (!active, std::memory_order_release);
     if (hyphaHandle != nullptr)
-        kirin_hypha_set_host_component_active (hyphaHandle, active);
+        hostComponentActivation.publish (hyphaHandle, false);
 }
 
 bool KirinHyphaProcessorBase::isBusesLayoutSupported (const BusesLayout& layouts) const

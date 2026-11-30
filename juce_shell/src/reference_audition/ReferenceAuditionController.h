@@ -140,6 +140,7 @@ namespace hypha::reference_audition
         bool auditionBuffered = false;
         bool auditionOutsideCue = false;
         bool blindEligible = false;
+        bool versionMediaWaiting = false;
         BlindPhase blindPhase = BlindPhase::inactive;
         int activeBlindStimulus = 0;
         int pendingBlindStimulus = 0;

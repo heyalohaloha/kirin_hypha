@@ -40,7 +40,7 @@ struct AComparison
 // `unit` は数字の後ろ（" dB"、" LU"、" pt"、無ければ ""）。どちらかの値が無ければ空。
 AComparison compareA (AVersus, int decimals, const juce::String& unit, AWords, char other);
 
-// 4 帯域の欄（見出し「A VS C (dB)」が主語の A と単位を言う）：「3.7 LESS」（「3.7少ない」）、0 なら「SAME」（「差なし」）。
+// 4 帯域の欄（見出し「A - C (dB)」が主語の A と単位を言う）：「3.7 LESS」（「3.7少ない」）、0 なら「SAME」（「差なし」）。
 // 日本語で 1 段に「Aが…」まで収まらない（2026-10-04、300% の C で 37 px 超えた）ので、主語は見出しに 1 度だけ置く。
 AComparison compareBand (AVersus);
 

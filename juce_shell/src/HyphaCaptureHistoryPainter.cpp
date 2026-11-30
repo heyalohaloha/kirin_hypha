@@ -5,6 +5,7 @@
 
 #include "HyphaChainActionPainter.h"
 #include "HyphaChannelClipText.h"
+#include "HyphaDisplayNumber.h"
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaTextStyle.h"
 #include "HyphaTheme.h"
@@ -80,7 +81,7 @@ void paintCurrentLoudness (juce::Graphics& g,
 
 juce::String relativeTimeText (double seconds)
 {
-    return seconds < 0.05 ? "NOW" : "-" + juce::String (seconds, 1) + " S";
+    return seconds < 0.05 ? "NOW" : display_number::withMinus ("-" + juce::String (seconds, 1)) + " s";
 }
 
 juce::String measuredText (double value, bool delta = false)
@@ -320,7 +321,7 @@ void paint (juce::Graphics& g,
     auto loudnessLegend = meanings.removeFromLeft (delta ? meanings.getWidth() : meanings.getWidth() / 2);
     const auto axisEnd = history.empty() ? 0u : history.back().last_observed_frames;
     const auto chainView = chain_action::View { chain, chainPoints, axisEnd };
-    text_style::drawText (g, delta ? "M / POST - PRE / 60 S"
+    text_style::drawText (g, delta ? "M / POST - PRE / 60 s"
                       : chainView.visible() ? "CHAIN ACTION / PRE TO POST M"
                                             : "M / momentary LUFS",
                 loudnessLegend, juce::Justification::centredLeft);
@@ -352,12 +353,12 @@ void paint (juce::Graphics& g,
         detail = chainDetail (*selectedChain, layout.legend.getWidth() >= 700);
     else if (peakSummary.available && ! peakSummary.eventIndices.empty())
     {
-        detail = "60 S MAX TP " + history_inspection::peakText (peakSummary.windowMaximumDbtp) + " dBTP"
+        detail = "60 s MAX TP " + history_inspection::peakText (peakSummary.windowMaximumDbtp) + " dBTP"
                + " @ " + relativeTimeText (peakSummary.secondsBeforeEnd);
     }
     else
-        detail = delta ? juce::String ("M / 60 S AUDIO")
-                       : juce::String ("TP ") + emDash() + " / 60 S AUDIO";
+        detail = delta ? juce::String ("M / 60 s AUDIO")
+                       : juce::String ("TP ") + emDash() + " / 60 s AUDIO";
     if (contextFact.isNotEmpty())
         detail = contextFact + "   |   " + detail;
     text_style::drawText (g, detail, legend, juce::Justification::centredLeft);

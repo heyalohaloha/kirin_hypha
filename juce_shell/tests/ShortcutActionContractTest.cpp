@@ -188,7 +188,7 @@ void verifyShortcutEditorActions()
         throw std::runtime_error ("Domain menu choice after BLIND began was not refused on the BLIND screen");
    #endif
     if (i18n::translate ("Reset Meter Session?", i18n::Language::japanese)
-        != juce::String::fromUTF8 (u8"Meter Sessionをリセットしますか"))
+        != juce::String::fromUTF8 (u8"メーターの集計をリセットしますか"))
         throw std::runtime_error ("RESET Japanese lookup failed");
     if (i18n::translate ("Press Return to choose a PRE", i18n::Language::japanese)
         != juce::String::fromUTF8 (u8"Returnを押してPREを選びます"))

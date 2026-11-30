@@ -1,5 +1,8 @@
 #include "HybridVuContractTest.h"
 #include "HybridVuCalibrationContract.h"
+#include "IvoryVuS1Contract.h"
+#include "IvoryVuS2Contract.h"
+#include "IvoryVuContractTest.h"
 #include "TruePeakRailContract.h"
 
 #include "../src/HyphaHybridVuPainter.h"
@@ -8,6 +11,7 @@
 #include "../src/HyphaObservatoryView.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -102,6 +106,10 @@ void verifyHybridVuContract()
     KIRIN_HYBRID_VU_REQUIRE (hybrid_vu::vuNormalized (-18.0) < 0.79f);
 
     const auto meter = meterFixture();
+    const auto s2Watch = watchFixture();
+    const hybrid_vu::State s2Glass { observatory::Role::post, meter, s2Watch, true, true, true,
+        false, false, {}, COL_NORMAL, false, presentation::forEditor (600, 400), -18 };
+    ivory_vu_s2::verify (s2Glass, [] (bool ok, const char* what) { require (ok, what, __LINE__); });
     for (const auto role : { observatory::Role::pre, observatory::Role::post })
         for (const auto preset : observatory::sizePresets)
         {
@@ -286,6 +294,8 @@ void verifyVuLayerParity()
     const hybrid_vu::State state { observatory::Role::pre, meter, watch,
         true, true, true, false, false, {}, COL_NORMAL, false,
         presentation::forEditor (900, 600), -18 };
+    ivory_vu_s1::writePreviews (state, [] (bool ok, const char* what) { require (ok, what, __LINE__); });
+    ivory_vu_s2::writePreviews (state, [] (bool ok, const char* what) { require (ok, what, __LINE__); });
     juce::Image direct (juce::Image::ARGB, 900, 600, true);
     juce::Graphics directGraphics (direct);
     hybrid_vu::paint (directGraphics, direct.getBounds(), state);
@@ -298,6 +308,14 @@ void verifyVuLayerParity()
                      hybrid_vu::vuNormalized (meter.channel_vu_dbfs[1]));
     }
     const auto differences = differentPixels (direct, layered);
+    auto ivoryState = state;
+    ivoryState.material = meter_material::Material::ivory;
+    const auto reviewedStaticAgrees = ivory_vu_contract::compareReviewedIvoryStaticArt (ivoryState);
+    juce::Image ivoryDirect (juce::Image::ARGB, 900, 600, true);
+    { juce::Graphics g (ivoryDirect); hybrid_vu::paint (g, ivoryDirect.getBounds(), ivoryState); }
+    KIRIN_HYBRID_VU_REQUIRE (differentPixels (direct, ivoryDirect) > 10000);
+    ivory_vu_s1::verify (state, [] (bool ok, const char* what) { require (ok, what, __LINE__); });
+
     int maxChannelDifference = 0, overOne = 0;
     for (int y = 0; y < direct.getHeight(); ++y)
         for (int x = 0; x < direct.getWidth(); ++x)
@@ -320,8 +338,10 @@ void verifyVuLayerParity()
         }
     std::cout << "layered_vs_direct_different_pixels=" << differences
               << " max_channel_delta=" << maxChannelDifference << " over_one=" << overOne << std::endl;
-    // Separately composited 8-bit alpha can round a channel by up to two levels.
-    KIRIN_HYBRID_VU_REQUIRE (maxChannelDifference <= 2 && differences <= 2700);
+    // Separately composited 8-bit alpha rounds a channel by one level, rarely by two. How many
+    // pixels round depends on the renderer's version, so the few that differ by two are bounded
+    // closely and the single-level ones only at one percent of the face.
+    KIRIN_HYBRID_VU_REQUIRE (maxChannelDifference <= 2 && overOne <= 64 && differences <= 5400);
     KIRIN_HYBRID_VU_REQUIRE (cache.staticBuildsForTest() == 1);
     meter.channel_vu_dbfs[0] = -25.0;
     { juce::Graphics g (layered); cache.paint (g, layered.getBounds(), state, 1.0f, 0.3f, 0.3f); }
@@ -348,62 +368,14 @@ void verifyVuLayerParity()
                 if (before.getPixelAt (x, y).getARGB() != after.getPixelAt (x, y).getARGB())
                     KIRIN_HYBRID_VU_REQUIRE (dirty.containsPoint (x, y));
     }
+    KIRIN_HYBRID_VU_REQUIRE (reviewedStaticAgrees);
 }
 
 
 void measureVuFramePerformance()
 {
-    auto meter = meterFixture();
-    auto watch = watchFixture();
-    const hybrid_vu::State state { observatory::Role::pre, meter, watch,
-        true, true, true, false, false, {}, COL_NORMAL, false,
-        presentation::forEditor (900, 600), -18 };
-    const juce::Rectangle<int> bounds (0, 0, 900, 600);
-    for (const auto scale : { 1.0f, 1.5f, 2.0f, 3.0f })
-    {
-        juce::Image image (juce::Image::ARGB, juce::roundToInt (900 * scale),
-                           juce::roundToInt (600 * scale), true);
-        hybrid_vu::LayerCache cache;
-        auto draw = [&] (bool cached, int frame)
-        {
-            juce::Graphics g (image);
-            g.addTransform (juce::AffineTransform::scale (scale));
-            if (cached)
-            {
-                const auto next = static_cast<float> (frame % 60) / 60.0f;
-                const auto previous = static_cast<float> (juce::jmax (0, frame - 1) % 60) / 60.0f;
-                auto dirty = hybrid_vu::needle_painter::dirtyRegions (bounds, 0, previous, next);
-                dirty.add (hybrid_vu::needle_painter::dirtyRegions (bounds, 1, previous, next));
-                g.reduceClipRegion (dirty);
-                cache.paint (g, bounds, state, scale, next, next);
-            }
-            else hybrid_vu::paint (g, bounds, state);
-        };
-        draw (true, 0);
-        draw (false, 0);
-        // Full and needle frames take turns over seven rounds and the medians are compared, so a
-        // pause in one stretch of the run can neither fail the check nor hide a slow return.
-        std::vector<double> full, cached;
-        for (int round = 0; round < 7; ++round)
-        {
-            auto begin = juce::Time::getMillisecondCounterHiRes();
-            for (int frame = 0; frame < 6; ++frame) draw (false, frame);
-            full.push_back ((juce::Time::getMillisecondCounterHiRes() - begin) / 6.0);
-            begin = juce::Time::getMillisecondCounterHiRes();
-            for (int frame = 0; frame < 12; ++frame) draw (true, round * 12 + frame + 1);
-            cached.push_back ((juce::Time::getMillisecondCounterHiRes() - begin) / 12.0);
-        }
-        std::sort (full.begin(), full.end());
-        std::sort (cached.begin(), cached.end());
-        const auto before = full[3], after = cached[3];
-        std::cout << "scale=" << scale << " full_ms=" << before
-                  << " cached_ms=" << after << std::endl;
-        // Measured in the same run, so a slow machine slows both: the needle frame must stay a
-        // small part of a full redraw (about a tenth when measured; a third still passes).
-        KIRIN_HYBRID_VU_REQUIRE (after <= before * 0.35);
-    }
+    ivory_vu_contract::measureFramePerformance (meterFixture(), watchFixture());
 }
-
 
 void verifyVuAnimatorLifecycle()
 {

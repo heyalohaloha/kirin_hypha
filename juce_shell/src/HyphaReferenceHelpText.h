@@ -6,7 +6,7 @@
 namespace hypha::reference_ui::help_text
 {
 // 範囲の帯（HyphaReferenceRangeStrips.cpp）。
-inline constexpr const char* strips = "Bars: p10 to p90 of each window, the mark is the median. A gold, the compared side cyan.";
+inline constexpr const char* strips = "Bars: each window without its lowest and highest 10%, the mark is the median. A gold, the compared side cyan.";
 inline constexpr const char* crest = "Crest: how far peaks rise above the average (sample peak over RMS), moment by moment.";
 inline constexpr const char* movement = "Loudness movement: how far the 3-second loudness swings around its median.";
 inline constexpr const char* momentary = "Momentary loudness every 0.4 s, with the compared side at the level it plays at.";
@@ -51,7 +51,7 @@ inline constexpr const char* songs = "Reference songs: the LUFS-I of each Cue an
 inline constexpr const char* loop = "LOOP: B and C repeat their Cue, the section chosen in Kirin OS.";
 inline constexpr const char* followA = "FOLLOW A: B and C play the whole song from A's position in the DAW.";
 inline constexpr const char* earlier = "Move the song 0.1 s back against A (Shift: 0.01 s).";
-inline constexpr const char* offset = "How far the song plays ahead of A. Click for 0. A new song or role starts at 0.";
+inline constexpr const char* offset = "How far the song plays ahead of A. Click for 0. Changing the song or B/C also sets 0.";
 inline constexpr const char* later = "Move the song 0.1 s ahead of A (Shift: 0.01 s).";
 
 // B の Balance の重ね比べ（HyphaReferenceOverlay.h）：ALL の図、ONE／ALL の切り替え、一覧の番号。

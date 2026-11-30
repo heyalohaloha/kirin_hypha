@@ -12,7 +12,7 @@
 namespace
 {
 using hypha::live_compare::SharedRingMapping;
-using Slot = hypha::local_blind::RtPublicationSlot<SharedRingMapping>;
+using Slot = hypha::local_blind::CountedPublicationSlot<SharedRingMapping>;
 
 // Non-RT: an Audio Thread reader leaves the slot within one callback; wait for it briefly.
 bool collectWithin (Slot& slot)
@@ -130,8 +130,9 @@ hypha::live_compare::StartResult KirinHyphaProcessorBase::startLiveCompare (std:
         return StartResult::notReady;
     auto mapping = std::make_unique<SharedRingMapping>();
     const auto key = hypha::live_compare::pairKeyForPreInstance (pre.toStdString());
-    if (! mapping->open (key, rate, false)) // a ring refused for a rate the host just changed is not a stopped PRE
-        return std::get<2> (format()) != std::get<2> (started) ? StartResult::formatChanged : StartResult::preUnavailable;
+    if (const auto opened = mapping->openForListen (key, rate); opened != SharedRingMapping::OpenResult::opened)
+        return opened == SharedRingMapping::OpenResult::rateMismatch
+            || std::get<2> (format()) != std::get<2> (started) ? StartResult::formatChanged : StartResult::preUnavailable;
     if ((mapping->ring()->header.source.load (std::memory_order_acquire) & hypha::live_compare::ringSourceMultiMono) != 0)
         return StartResult::preMultiMono;
     liveCompare.preparation.initialRequested.store (true, std::memory_order_release);
@@ -151,10 +152,11 @@ hypha::live_compare::StartResult KirinHyphaProcessorBase::startLiveCompare (std:
             liveCompare.alignFormat.fetch_add (1, std::memory_order_acq_rel);
         liveCompare.contentHold.stopped();
     }
-    { // The ring opens only for the prepare, the enabled engine and the PRE this start read; a later
-      // prepare finds the session open and ends it.
+    if (hypha::live_compare::beforeListenPublicationForTest) hypha::live_compare::beforeListenPublicationForTest();
+    { // The ring opens only for the prepare, engine and PRE this start read; a later prepare finds it open and ends it.
         const juce::ScopedLock formatLock (handleLock);
-        if (format() != started) { stopLiveCompare(); return StartResult::notReady; }
+        if (const auto current = format(); current != started)
+        { stopLiveCompare(); return hypha::live_compare::changedListenHostLayout (started, current) ? StartResult::formatChanged : StartResult::notReady; }
         if (! publishMapping (liveCompare.ring, std::move (mapping))) return StartResult::notReady;
         if (! liveCompare.authority.arm (permission)) { stopLiveCompare(); return StartResult::notReady; }
         liveCompare.waitNotice.begin (hypha::live_compare::callbackWallNanos());
@@ -479,8 +481,8 @@ bool KirinHyphaProcessorBase::serviceLiveCompare()
         }
         return restored;
     }
-    const auto* mapping = liveCompare.ring.control();
     const auto pre = liveComparePreInstance();
+    auto mapping = liveCompare.ring.borrowControl();
     const bool current = mapping != nullptr && mapping->ring() != nullptr && pre.isNotEmpty()
         && hypha::live_compare::pairKeyForPreInstance (pre.toStdString()) == mapping->key()
         && mapping->ring()->header.ownerClosed.load (std::memory_order_acquire) == 0;
@@ -488,6 +490,7 @@ bool KirinHyphaProcessorBase::serviceLiveCompare()
         return false;
     const bool pairChanged = mapping != nullptr && (pre.isEmpty()
         || hypha::live_compare::pairKeyForPreInstance (pre.toStdString()) != mapping->key());
+    mapping.reset();
     stopLiveCompare (pairChanged ? hypha::live_compare::RecoveryReason::pairChanged
                                 : hypha::live_compare::RecoveryReason::preUnavailable);
     return true;

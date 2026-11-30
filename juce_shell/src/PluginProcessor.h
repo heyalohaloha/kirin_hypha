@@ -1,5 +1,6 @@
 #pragma once
 #include "PreparedFormat.h"
+#include "HyphaWatchWindows.h"
 #include "HyphaMetricNeedle.h"
 #include "HyphaMetricSharedZero.h"
 #include "HyphaMetricChainDemand.h"
@@ -137,6 +138,7 @@ public:
     void clearPairCandidate();
     int pairStatus() const;                            // 0=Unpaired 1=Waiting 2=Paired
     juce::String pairedPreInstanceId() const;
+    juce::String livePairHeadingName() const;
     struct PairWaitSnapshot { juce::String key; std::uint64_t ticket = 0; bool paired = false, stable = false; };
     PairWaitSnapshot pairWaitSnapshot() const;
     bool pairedPreLocator (juce::String& projectHash, juce::String& instanceId) const;
@@ -224,7 +226,7 @@ public:
     bool pollPerceptualBatch (KirinPerceptualBatch& out) const;
     bool pollAbsoluteBatch (KirinAbsoluteBatch& out) const;
     bool pollPsb (KirinPsbView& out) const;
-    bool pollAnalysisOwnerNames (juce::String& out) const;
+    bool pollAnalysisSlotLabel (juce::String& out) const;
     bool spectrumStats (KirinSpectrumStats& out) const; // read-only validation counters
     bool pollAttackBatch (KirinAttackBatch& out) const;
     bool pollAttackEvents (KirinAttackEventBatch& out) const;
@@ -306,12 +308,13 @@ public:
         return hostProcessHeartbeat.load (std::memory_order_acquire);
     }
 
-    // --- B-054: PRE live name + LED pollers (egui parity) --------------------------------
     juce::String preName() const   { return persistName; }       // PRE self name (= identity.name)
     juce::String hostTrackName() const { return hostTrackDisplayName; }
+    void setWatchWindow (std::uint64_t&, bool, hypha::watch::ViewCodes, hypha::watch::Cause, bool);
+    void touchWatchWindow (std::uint64_t id); // message thread only
     juce::String instanceId() const { return persistInstanceId; } // for the empty-name 8-char fallback
     void setPreName (const juce::String& name);                   // persist + kirin_hypha_set_pre_name (live, sanitized in FFI)
-    // (isRecording() is declared in the B-072 block above; record_sm reflects PRE autonomous record too.)
+    #include "WatchRequestProcessorApi.h"
     bool measureAlive() const;      // FFI kirin_hypha_measure_alive (LED Error state)
     bool heartbeatLive() const;     // B-115: FFI kirin_hypha_heartbeat_live (processBlock liveness / POST pair lock)
     bool recordAcknowledged() const;// FFI kirin_hypha_record_acknowledged (PRE Keeping banner / RecordActive LED)
@@ -364,12 +367,8 @@ private:
     static bool bufferIsSilent (const juce::AudioBuffer<float>& buffer); // B-107: peak < -140 dBFS (parity)
     std::atomic<bool> liveInputPresent { false }; // Display only; follows Watch's musical rests.
 
-    // B-070/B-126 + Logic stopped-state fix: enable plugin_data writes exactly once, on the message thread, after
-    // prepareToPlay (create + set_license). processBlock only sets lock-free flags; it no longer
-    // short-circuits the state-restore grace window, because enable_*_writes snapshots the path
-    // identity into the io_thread. Hosts such as Logic may not call processBlock while stopped, so
-    // the Timer publishes Inactive PRE/POST presence after either setStateInformation arrives or the
-    // restore grace expires. enable_*_writes spawns an io_thread (not RT-safe), hence the deferral.
+    // B-070/B-126: message-thread one-shot after restore or its grace deadline, even without
+    // processBlock. Identity and existing Watch IO are bound together while stopped too.
     void requestServiceTimer();
     void handleAsyncUpdate() override;
     void timerCallback() override;        // B-126: one-shot non-RT enable barrier
@@ -383,7 +382,8 @@ private:
     hypha::reference_audition::LiveALevel referenceLiveALevel (bool windowOnly = false, int windowBlocks = 100, int minimumBlocks = 0) const;
     bool requestReferenceAudition (int slot);
     void applyHeldFormatIfRecordReleased(); // B-961: re-prepare held during Record, applied after
-    void enableWritesNow();               // B-070 enable body (set_identity -> enable_*_writes -> readback)
+    void enableWritesNow();               // B-070 set_identity -> enable_*_writes -> readback
+    void publishWatchTrackUnderHandleLock(); void publishWatchWindowUnderHandleLock();
     void restorePersistedPairUnderHandleLock();
     bool serviceRequestedAnalysisUnderHandleLock();
     void normalizeSpectrumSelectionForInputChannels (int channels) noexcept;
@@ -424,7 +424,7 @@ private:
 
     juce::CriticalSection handleLock;                  // guards hyphaHandle vs editor poll / create / destroy
     KirinHypha* hyphaHandle = nullptr;                 // owned; reused across same-format prepareToPlay; destroyed on incompatible reprepare/dtor
-    bool hostComponentActive = true;                   // guarded by handleLock; retains VST3 setActive before engine creation
+    hypha::signal_state_contract::HostComponentActivation hostComponentActivation; // guarded by handleLock; spans prepares
     kirin::PreparedFormat preparedFormat;              // rate + channel roles bound to hyphaHandle
     std::atomic<uint8_t> preparedProductMode {
         static_cast<uint8_t> (kirin::PreparedProductMode::none) };
@@ -443,8 +443,8 @@ private:
     // (B-070/B-072 enableWritesNow). Empty until restored or generated.
     juce::String persistInstanceId, persistProjectUuid, persistDawSessionUuid, persistName;
     juce::String persistPairName;                      // POST pair target (B-072)
-    // Message-thread-only host display metadata. Never persisted and never replaced by IDs.
-    juce::String hostTrackDisplayName;
+    juce::String hostTrackDisplayName;                 // message-thread only; never persisted
+    hypha::watch::Windows watchWindows;
     juce::String persistPairInstanceId;                // exact PRE target; survives DAW restart
     juce::String persistPairProjectHash;               // exact PRE shelf; no cross-format guess
     std::atomic<bool> persistShortTermLoudness { false }; // display-only M/S choice; legacy default M

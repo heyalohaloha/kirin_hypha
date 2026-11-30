@@ -86,6 +86,7 @@ void KirinHyphaEditor::updatePost()
     observatoryView.setNoteAvailability (processorRef.licenseIsOs(), recording);
     observatoryView.setKeepActive (keepActive);
     nameField.setModelName (processorRef.pairDisplayName());
+    nameField.setDisplayName (processorRef.livePairHeadingName());
     // The same lock as the PRE menu: a connected pair is not changed during playback.
     nameField.setEditingEnabled (! (processorRef.isPlaying() && processorRef.heartbeatLive()
                                     && processorRef.pairStatus() != KIRIN_PAIR_STATUS_UNPAIRED));
@@ -229,6 +230,5 @@ void KirinHyphaEditor::dropWaitingRequests()
     liveCompareStartAfterReturnUntil = 0.0;
     afterTail = {};
     referenceRematchUntil = 0.0;
-    referenceOpenedSlot = 0;  // the page-opened notice of a C or V press
    #endif
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <tuple>
 #include <vector>
 
@@ -130,10 +131,16 @@ inline juce::String noteWithNames (const Facts& facts)
 {
     const auto note = i18n::tr (facts.note);
     if (facts.candidate)
-        return note.startsWith ("Audio estimate: A may")
-            ? note.replace ("Audio estimate: A may", "Audio estimate: " + facts.nameA + " may")
-            : note.replace (juce::String::fromUTF8 (u8"音の推定：Aが"),
-                            juce::String::fromUTF8 (u8"音の推定：") + facts.nameA + juce::String::fromUTF8 (u8"が"));
+    {
+        // Only the existing estimate for source A carries its display name. Match the original
+        // estimate first; the localized prose and neighboring notices are not role identifiers.
+        const juce::String estimate ("Audio estimate: A may have been ");
+        if (! facts.note.contains (estimate)) return note;
+        if (i18n::current() == i18n::Language::english)
+            return note.replace (estimate, "Audio estimate: " + facts.nameA + " may have been ");
+        const auto role = juce::String::fromUTF8 (u8"が約");
+        return note.replace ("A" + role, facts.nameA + role);
+    }
     juce::String named;
     for (int i = 0; i < note.length();)
     {
@@ -213,9 +220,35 @@ inline Layout layoutFor (const Facts& facts)
              juce::Justification::centred, 0.10f);
     y += 38.0f + 16.0f;
 
+    // Reserve the closing and measure the complete caption at its actual minimum font.
+    // A longer localized note may consume spare vertical space in the cards, never its text.
+    const auto foot = layout.panel.getBottom() - 20.0f;
+    layout.rule = foot - 62.0f;
+    const auto noteFont = imageFont (ImageText::caption);
+    juce::StringArray noteLines;
+    const auto appendNote = [&] (const juce::String& note)
+    {
+        noteLines.addArray (wrap (note, shownFont (note, noteFont), body.getWidth()));
+    };
+    if (facts.loweredDb > 0.05) appendNote (i18n::tr ("Lowered " + juce::String (facts.loweredDb, 1) + " dB to avoid clipping"));
+    if (facts.note.isNotEmpty()) appendNote (noteWithNames (facts));
+    std::array<juce::StringArray, 2> preferenceLines;
+    float preferenceHeight = 0.0f;
+    if (facts.preference.total() > 0)
+    {
+        const std::array<juce::String, 2> preference {
+            blind_preference::summaryLine (facts.preference, facts.candidate, facts.nameA, facts.nameB, true),
+            blind_preference::probabilityLine (facts.preference)
+        };
+        for (std::size_t i = 0; i < preference.size(); ++i)
+            if (preference[i].isNotEmpty())
+            {
+                preferenceLines[i] = wrap (preference[i], shownFont (preference[i], noteFont), body.getWidth());
+                preferenceHeight += 21.0f * (float) preferenceLines[i].size() + 4.0f;
+            }
+    }
+    const bool showGuess = facts.preference.total() == 0 && (facts.guess == 1 || facts.guess == 2);
     const auto cardWidth = (body.getWidth() - 16.0f) * 0.5f;
-    layout.cardOne = { body.getX(), y, cardWidth, 124.0f };
-    layout.cardTwo = layout.cardOne.withX (body.getRight() - cardWidth);
     const auto one = facts.firstPre ? facts.nameA : facts.nameB, two = facts.firstPre ? facts.nameB : facts.nameA;
     float heightOne = 0.0f, heightTwo = 0.0f;
     const auto inner = cardWidth - 24.0f;
@@ -223,6 +256,13 @@ inline Layout layoutFor (const Facts& facts)
     const auto linesTwo = nameLines (displayableText (two), inner, heightTwo);
     // Both names at one size, so neither source looks favoured.
     const auto nameHeight = juce::jmin (heightOne, heightTwo);
+    const auto nameLineHeight = std::ceil (nameHeight * 1.18f);
+    const auto minimumCardHeight = 36.0f + 12.0f + nameLineHeight * (float) juce::jmax (linesOne.size(), linesTwo.size());
+    const auto captionHeight = 19.0f * (float) noteLines.size();
+    const auto afterCard = 18.0f + (showGuess ? 70.0f : preferenceHeight) + captionHeight;
+    const auto cardHeight = juce::jmax (minimumCardHeight, juce::jmin (124.0f, layout.rule - y - afterCard));
+    layout.cardOne = { body.getX(), y, cardWidth, cardHeight };
+    layout.cardTwo = layout.cardOne.withX (body.getRight() - cardWidth);
     for (auto [card, label, lines, source] : { std::tuple { layout.cardOne, "SOURCE 1", linesOne, 1 }, std::tuple { layout.cardTwo, "SOURCE 2", linesTwo, 2 } })
     {
         const auto selected = facts.selected == source;
@@ -244,7 +284,7 @@ inline Layout layoutFor (const Facts& facts)
             addLine (layout, i18n::tr (label) + (selected ? juce::String (" / ") + selectedText : juce::String()),
                      { card.getX(), card.getY() + 14.0f, card.getWidth(), 20.0f }, ImageText::caption, secondary,
                      juce::Justification::centred, 0.14f);
-        const auto lineHeight = std::ceil (nameHeight * 1.18f);
+        const auto lineHeight = nameLineHeight;
         auto top = card.getY() + 36.0f + (card.getHeight() - 36.0f - 12.0f - lineHeight * (float) lines.size()) * 0.5f;
         for (const auto& line : lines)
         {
@@ -257,11 +297,10 @@ inline Layout layoutFor (const Facts& facts)
 
     if (facts.preference.total() > 0)
     {
-        for (const auto& text : { blind_preference::summaryLine (facts.preference, facts.candidate, facts.nameA, facts.nameB, true),
-                                  blind_preference::probabilityLine (facts.preference) })
+        for (const auto& lines : preferenceLines)
         {
-            if (text.isEmpty()) continue;
-            for (const auto& line : wrap (text, shownFont (text, imageFont (ImageText::caption)), body.getWidth()))
+            if (lines.isEmpty()) continue;
+            for (const auto& line : lines)
             {
                 addLine (layout, line, { body.getX(), y, body.getWidth(), 21.0f }, ImageText::caption, COL_NORMAL);
                 y += 21.0f;
@@ -269,7 +308,7 @@ inline Layout layoutFor (const Facts& facts)
             y += 4.0f;
         }
     }
-    else if (facts.guess == 1 || facts.guess == 2)
+    else if (showGuess)
     {
         const auto b = facts.nameB;
         addLine (layout, around ("Which one is %1?", b), { body.getX(), y, body.getWidth(), 24.0f }, ImageText::question, COL_NORMAL);
@@ -289,20 +328,13 @@ inline Layout layoutFor (const Facts& facts)
         y += 30.0f + 12.0f;
     }
 
-    juce::StringArray notes;
-    if (facts.loweredDb > 0.05) notes.add (i18n::tr ("Lowered " + juce::String (facts.loweredDb, 1) + " dB to avoid clipping"));
-    if (facts.note.isNotEmpty()) notes.add (noteWithNames (facts));
-    const auto noteFont = imageFont (ImageText::caption);
-    for (const auto& note : notes)
-        for (const auto& line : wrap (note, shownFont (note, noteFont), body.getWidth()))
-        {
-            addLine (layout, line, { body.getX(), y, body.getWidth(), 19.0f }, ImageText::caption, secondary);
-            y += 19.0f;
-        }
+    for (const auto& line : noteLines)
+    {
+        addLine (layout, line, { body.getX(), y, body.getWidth(), 19.0f }, ImageText::caption, secondary);
+        y += 19.0f;
+    }
 
     // The closing: one sentence, then the address, at the foot of the panel.
-    const auto foot = layout.panel.getBottom() - 20.0f;
-    layout.rule = foot - 62.0f;
     const auto closing = facts.preference.total() >= 2
         ? i18n::tr ("%1 blind rounds at matched level.").replace ("%1", juce::String (facts.preference.total()))
         : i18n::tr (closingSentence);

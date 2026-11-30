@@ -1,6 +1,7 @@
 #pragma once
 
 #include "HyphaPreSingleDialPreview.h"
+#include "HyphaIvoryAltFace.h"
 #include "HyphaMetricInstrumentText.h"
 
 namespace hypha::metric_face
@@ -114,6 +115,20 @@ inline float endTickReach (const hybrid_vu::needle_painter::DialGeometry& dial, 
                            const presentation::Context& context)
 { return juce::jmin (endTickLimit (dial, face, false, context), endTickLimit (dial, face, true, context)); }
 
+// Equal scale factors are not equal ink lengths when PRE's photographed hub is offset.
+inline float prePsrEndReach (const hybrid_vu::needle_painter::DialGeometry& dial,
+    bool upper, const presentation::Context& context)
+{
+    const auto radius = [&] (bool end) {
+        return (candidatePoint (dial, end ? 1.0f : 0.0f) - dial.pivot).getDistanceFromOrigin();
+    };
+    const auto face = metric_needle::Face::psr;
+    const auto length = juce::jmin (radius (false) * (endTickLimit (dial, face, false, context) - 1.0f),
+                                   radius (true) * (endTickLimit (dial, face, true, context) - 1.0f));
+    const auto side = radius (upper);
+    return side > 0.0f ? 1.0f + length / side : 1.0f;
+}
+
 inline void paintCandidateDial (juce::Graphics& g, juce::Rectangle<int> chassis,
     const hybrid_vu::needle_painter::DialGeometry& dial, const metric_needle::Frame& frame,
     std::optional<float> needle, double difference, bool isPre, bool ownsReference,
@@ -150,7 +165,9 @@ inline void paintCandidateDial (juce::Graphics& g, juce::Rectangle<int> chassis,
         const auto t = static_cast<float> (step) / static_cast<float> (groups*sub);
         const auto zero = step*2 == groups*sub, major = step%sub == 0, end = step == 0 || step == groups*sub;
         const auto p = point (t);
-        const auto reach = zero ? 1.16f : end ? endReach : major ? 1.13f : 1.06f;
+        const auto limit = end && isPre && frame.ownIsPre && frame.face == metric_needle::Face::psr
+            ? prePsrEndReach (dial, step == groups*sub, context) : endReach;
+        const auto reach = zero ? 1.16f : end ? limit : major ? 1.13f : 1.06f;
         g.setColour (zero && ready ? COL_FLORA_BR : ivory.withAlpha (major ? 0.96f : 0.40f));
         g.drawLine ({ p, dial.pivot + (p-dial.pivot)*reach }, size (zero ? 3.6f : major ? 2.6f : 1.2f, major ? 0.9f : 0.5f));
         if (zero || end)
@@ -210,10 +227,220 @@ inline void paintCandidateWords (juce::Graphics& g, const CandidateWords& words,
     drawCandidateText (g, words.headline.text, words.headline.box, context, typography::TextRole::legend, COL_NORMAL);
 }
 
+inline bool paintIvoryMetric (juce::Graphics& g, juce::Rectangle<int> outer,
+                             const hybrid_vu::State& state, const metric_needle::Frame& frame)
+{
+    if (state.material != meter_material::Material::ivory || outer.isEmpty() || !metric_needle::metric (frame.face))
+        return false;
+    namespace alt = hybrid_vu::ivory_alt;
+    namespace ivory = hybrid_vu::ivory;
+    const auto single = state.role == observatory::Role::pre;
+    const auto context = state.presentation;
+    const auto line = static_cast<float> (instrumentLine (context));
+    const auto layout = alt::layout (outer, state.role, line);
+    hybrid_vu::paintVuStatic (g, outer, state);
+    const auto name = juce::String (metric_needle::label (frame.face));
+    const auto precise = frame.face == metric_needle::Face::sharp;
+    const std::array<double, 4> fractions { -0.5, -0.25, 0.25, 0.5 };
+    std::array<std::pair<float, juce::String>, 7> numbers {{
+        { 0.5f, "0" }, { 0.0f, endFigure (frame.face, false) }, { 1.0f, endFigure (frame.face, true) }
+    }};
+    if (outer.getWidth() >= 600)
+        for (size_t i = 0; i < fractions.size(); ++i)
+        {
+            const auto n = metric_needle::extent (frame.face) * fractions[i];
+            numbers[i + 3] = { static_cast<float> (0.5 + 0.5 * fractions[i]),
+                (n > 0.0 ? "+" : "") + (precise ? juce::String (n, 2) : juce::String (static_cast<int> (n))) };
+        }
+    for (int slot = 0; slot < layout.count; ++slot)
+    {
+        const auto plate = layout.plates[static_cast<size_t> (slot)];
+        alt::paintBody (g, plate);
+        alt::paintTicks (g, plate, 0.5f, numbers, context);
+    }
+    hybrid_vu::paintVuDynamic (g, outer, state);
+    const auto facts = metric_needle::reading (frame);
+    for (int slot = 0; slot < layout.count; ++slot)
+    {
+        const auto plate = layout.plates[static_cast<size_t> (slot)];
+        const auto own = single || slot == 1;
+        const auto value = own ? facts.own : facts.pre;
+        const auto needle = own ? facts.ownPosition : facts.prePosition;
+        if (own && facts.relativeBand && (!single || frame.face == metric_needle::Face::psr
+                                                   || frame.face == metric_needle::Face::crest))
+        {
+            const auto lo = metric_needle::normalized (frame.face, facts.relativeBand->low);
+            const auto hi = metric_needle::normalized (frame.face, facts.relativeBand->high);
+            if (lo && hi) alt::paintBand (g, plate, *lo, *hi);
+        }
+        if (!single && own && facts.referencePosition)
+            alt::paintCompanion (g, plate, *facts.referencePosition, juce::Colour (alt::companionRef));
+        if (needle)
+        {
+            if (own) ivory::paintNeedle (g, plate, *needle, true);
+            else alt::paintCompanion (g, plate, *needle, juce::Colour (alt::companionPre));
+        }
+        alt::paintTop (g, plate);
+        const auto markLimit = [&] (double reading, juce::Colour colour) {
+            const auto edge = metric_needle::rangeEdge (frame.face, reading);
+            if (edge != 0)
+            {
+                g.setColour (colour);
+                g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre (
+                    plate.map (ivory::radial (edge < 0 ? -44.0f : 44.0f, 148.0f))));
+            }
+        };
+        markLimit (value, juce::Colour (ivory::ink));
+        if (!single && own && facts.referencePosition) markLimit (facts.reference, juce::Colour (alt::companionRef));
+        alt::dialCaption (g, plate, context, name, { 150.0f, 127.0f }, 26.0f);
+        if (!alt::small (outer))
+            alt::dialCaption (g, plate, context, single || slot == 0 ? "PRE" : "POST", { 43.0f, 153.0f }, 14.0f, false, true);
+    }
+    const auto oldWords = candidateWords (pre_preview::chassisBounds (outer), frame, facts, single, context);
+    const auto draw = [&] (const juce::String& text, juce::Rectangle<int> box, juce::Colour colour, bool songName = false) {
+        if (text.isEmpty() || box.getWidth() <= 2 || box.isEmpty()) return;
+        const auto font = instrumentFont (context);
+        const auto textFont = songName ? alt::songNameFont (font, text)
+            : requiresNativeTextFont (text) ? nativeTextFontLike (font).withStyle (juce::Font::bold) : font;
+        const auto shown = text_style::ellipsizedKeepingVersion (text, textFont, static_cast<float> (box.getWidth() - 2));
+        if (songName)
+        {
+            g.setColour (colour);
+            if (requiresNativeTextFont (shown)) text_style::drawMeasured (g, shown, box, textFont, juce::Justification::centred);
+            else
+            {
+                g.setFont (minimumLabelFont (textFont, textFont.getHeight()));
+                text_style::drawText (g, shown, box.toFloat(), juce::Justification::centred, false,
+                                     text_style::LabelPolicy::fixed);
+            }
+        }
+        else
+            drawCandidateText (g, shown, box, context, typography::TextRole::legend, colour,
+                               text_style::LabelPolicy::fixedNativeBold);
+    };
+    const auto darkPre = COL_NORMAL;
+    const auto refColour = COL_SPECTRUM_DELTA;
+    auto footer = layout.footer.toNearestInt();
+    const bool small = alt::small (outer);
+    const bool ready = candidateReady (frame);
+    const auto song = displayableText (juce::String::fromUTF8 (frame.song.c_str()));
+    const auto unit = juce::String (metric_needle::unit (frame.face));
+    const auto zero = ready ? alt::metricZeroLabel (name, juce::String (frame.median, 2), unit) : oldWords.headline.text;
+    const auto notice = oldWords.notice.text + (oldWords.noticeEnd.text.isNotEmpty() ? " " + oldWords.noticeEnd.text : "");
+    const auto font = instrumentFont (context);
+    const auto valueFont = [&] (const juce::String& value) {
+        return requiresNativeTextFont (value) ? nativeTextFontLike (font).withStyle (juce::Font::bold) : font;
+    };
+    const auto liveText = [&] (const char* side, double value, const juce::String& ordinary, juce::Rectangle<int> cell) {
+        const auto chosen = liveValueText (frame, side, value, ordinary, font, static_cast<float> (cell.getWidth()));
+        return valueFont (chosen).getStringWidthFloat (chosen) + 3.0f <= cell.getWidth() ? chosen : ordinary;
+    };
+    const auto preText = "PRE " + candidateSignedNumber (single ? facts.own : facts.pre);
+    const auto postText = "POST " + candidateSignedNumber (facts.own);
+    const auto refText = oldWords.reference.text;
+    const bool psrStatus = !ready && frame.face == metric_needle::Face::psr;
+    const auto status = psrStatus ? text_style::shownText (oldWords.headline.text) : juce::String();
+    const auto detail = oldWords.noticeIsSong ? song : notice;
+    if (single && !small)
+    {
+        const auto left = layout.sideLeft.toNearestInt(), right = layout.sideRight.toNearestInt();
+        const auto refCell = left.withSizeKeepingCentre (left.getWidth(), juce::roundToInt (line));
+        const auto value = right.withSizeKeepingCentre (right.getWidth(), juce::roundToInt (line));
+        const auto zeroInCell = ready && frame.face == metric_needle::Face::psr &&
+            font.getStringWidthFloat (zero) + 2.0f > refCell.getWidth()
+            ? juce::String ("0 = ") + juce::String (frame.median, 2) + " " + unit : zero;
+        if (psrStatus)
+        {
+            draw (status, refCell.translated (0, -juce::roundToInt (line)), COL_NORMAL);
+            draw (detail, refCell, COL_NORMAL, oldWords.noticeIsSong);
+        }
+        else
+            draw (ready ? zeroInCell : notice, refCell, COL_NORMAL);
+        if (ready && song.isNotEmpty()) draw (("0 = " + song), refCell.translated (0, -juce::roundToInt (line)), COL_NORMAL, true);
+        if (ready) draw (liveText ("PRE", facts.own, preText + " " + unit, value), value, darkPre);
+    }
+    else if (ready)
+    {
+        const auto widthOf = [&] (const juce::String& text, bool songName = false) {
+            const auto width = songName ? alt::songNameFont (font, text).getStringWidthFloat (text)
+                : text_style::shownWidth (font, text, text_style::LabelPolicy::fixed);
+            return static_cast<int> (std::ceil (width)) + 6; };
+        if (!single && !small)
+        {
+            const auto withUnit = [&unit] (const juce::String& value) { return value.isEmpty() ? value : value + " " + unit; };
+            const auto pre = withUnit (preText), post = withUnit (postText), ref = withUnit (refText);
+            // Use the same cells before, during and after a wait. Only reserve the
+            // longer words on sizes with room; smaller values keep their usual text.
+            const auto liveWidth = [&] (const char* side, double live, const juce::String& ordinary) {
+                if (frame.face != metric_needle::Face::psr || outer.getWidth() < 600 || std::isfinite (live))
+                    return widthOf (ordinary);
+                const auto waiting = juce::String (side) + " " + text_style::shownText ("PREPARING");
+                return juce::jmax (widthOf (ordinary),
+                    static_cast<int> (std::ceil (valueFont (waiting).getStringWidthFloat (waiting))) + 6);
+            };
+            const auto postWidth = liveWidth ("POST", facts.own, post);
+            const auto left = alt::footerCell (layout.footer, layout.plates[0],
+                static_cast<float> (liveWidth ("PRE", facts.pre, pre))).toNearestInt();
+            const auto right = alt::footerCell (layout.footer, layout.plates[1],
+                static_cast<float> (postWidth + widthOf (ref))).toNearestInt();
+            auto headline = footer.withRight (left.getX() - 4);
+            const auto namedZero = zero + "  " + song;
+            const bool psrNameFits = frame.face != metric_needle::Face::psr || song.isEmpty()
+                || widthOf (namedZero, true) <= headline.getWidth();
+            if (! left.isEmpty() && ! right.isEmpty() && left.getRight() + 4 <= right.getX()
+                && widthOf (zero) <= headline.getWidth() && psrNameFits)
+            {
+                const auto showSong = song.isNotEmpty() && widthOf (namedZero, true) <= headline.getWidth();
+                const auto title = showSong ? namedZero : zero;
+                draw (title, headline.removeFromLeft (widthOf (title, showSong)), COL_NORMAL, showSong);
+                const auto postCell = right.withWidth (postWidth);
+                draw (liveText ("PRE", facts.pre, pre, left), left, darkPre);
+                draw (liveText ("POST", facts.own, post, postCell), postCell, COL_FLORA_BR);
+                draw (ref, right.withTrimmedLeft (postWidth), refColour);
+                hybrid_vu::paintIvoryPeakLabels (g, outer, state);
+                return true;
+            }
+        }
+        // Keep the measure + zero reference + unit readable; song is the only optional part.
+        const auto needed = widthOf (preText) + (!single ? widthOf (postText) + widthOf (refText) : 0);
+        const auto namedZero = zero + "  " + song;
+        const auto fits = footer.getWidth() - needed;
+        const auto caption = frame.face == metric_needle::Face::psr && song.isNotEmpty() && fits > widthOf (zero)
+            ? text_style::ellipsizedKeepingVersion (namedZero, alt::songNameFont (font, namedZero), static_cast<float> (fits - 6))
+            : namedZero;
+        const auto showSong = (!small || frame.face == metric_needle::Face::psr) &&
+            song.isNotEmpty() && (caption == namedZero || (caption.startsWith (zero + "  ") && caption.length() > zero.length() + 3))
+            && widthOf (caption, true) <= fits;
+        const auto visibleZero = showSong ? caption : zero;
+        draw (visibleZero, footer.removeFromLeft (juce::jmin (widthOf (visibleZero, showSong), footer.getWidth())), COL_NORMAL, showSong);
+        const auto preCell = footer.removeFromLeft (juce::jmin (widthOf (preText), footer.getWidth()));
+        draw (liveText ("PRE", single ? facts.own : facts.pre, preText, preCell), preCell, darkPre);
+        if (!single)
+        {
+            const auto postCell = footer.removeFromLeft (juce::jmin (widthOf (postText), footer.getWidth()));
+            draw (liveText ("POST", facts.own, postText, postCell), postCell, COL_FLORA_BR);
+            draw (refText, footer, refColour);
+        }
+    }
+    else if (psrStatus)
+    {
+        const auto rawWidth = juce::roundToInt (std::ceil (valueFont (status).getStringWidthFloat (status))) + 8;
+        const auto heading = footer.removeFromLeft (juce::jmin (rawWidth, footer.getWidth()));
+        draw (status, heading, COL_NORMAL);
+        draw (detail, footer, COL_NORMAL, oldWords.noticeIsSong);
+    }
+    else
+        draw (zero + (notice.isNotEmpty() ? "  " + notice : ""), footer, COL_NORMAL);
+    hybrid_vu::paintIvoryPeakLabels (g, outer, state);
+    return true;
+}
+
 inline bool paintMetricCandidate (juce::Graphics& g, juce::Rectangle<int> outer,
     const hybrid_vu::State& state, const metric_needle::Frame& frame,
     const MetricChassisPair* mid, MeterBackdrop& backdrop)
 {
+    if (state.material == meter_material::Material::ivory)
+        return paintIvoryMetric (g, outer, state, frame);
     if (mid == nullptr || ! mid->isValid() || ! metric_needle::metric (frame.face))
         return false; // not chosen yet: do not draw or change the existing VU/old PRE or POST.
     const auto chassis = pre_preview::chassisBounds (outer);

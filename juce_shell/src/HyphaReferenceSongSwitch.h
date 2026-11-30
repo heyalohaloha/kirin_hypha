@@ -78,11 +78,15 @@ public:
         return part (cueWords) + part ("SONG") + 4;
     }
     // `songLit`：SONG で比べている。`songAvailable`：この Check で SONG を選べる（だめなら理由を持たせる）。
-    void setChoice (bool songLit, bool songAvailable, const juce::String& cueWords, presentation::Context next)
+    void setChoice (bool songLit, bool songAvailable, const juce::String& cueWords, presentation::Context next,
+                    const juce::String& fullCueWords = {})
     {
         context = cue.context = song.context = next;
         cue.setButtonText (cueWords);
-        cue.setName (cueWords);
+        const auto fullName = fullCueWords.isNotEmpty() ? fullCueWords : cueWords;
+        cue.setName (fullName);
+        cue.setTitle (fullName);
+        cue.setTooltip (fullName != cueWords ? fullName + "\n" + help_text::songCompare : juce::String (help_text::songCompare));
         cue.setToggleState (! songLit, juce::dontSendNotification);
         song.setToggleState (songLit, juce::dontSendNotification);
         unavailable::set (song, songAvailable, songUnsupportedText);
@@ -101,7 +105,7 @@ public:
     void resized() override
     {
         auto area = getLocalBounds().reduced (2);
-        const auto cueWidth = juce::roundToInt (std::ceil (text_style::shownWidth (font (context), cue.getName()))) + 20;
+        const auto cueWidth = juce::roundToInt (std::ceil (text_style::shownWidth (font (context), cue.getButtonText()))) + 20;
         cue.setBounds (area.removeFromLeft (juce::jmin (cueWidth, area.getWidth() / 2 + area.getWidth() / 4)));
         song.setBounds (area);
     }

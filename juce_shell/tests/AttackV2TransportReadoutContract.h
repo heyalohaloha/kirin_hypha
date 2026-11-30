@@ -101,9 +101,45 @@ inline bool preview (juce::Component& component, int width, std::uint8_t band,
         && png.writeImageToStream (image, output);
 }
 
+inline bool verifyPastStrikeCaption()
+{
+    State state;
+    state.target = KIRIN_TARGET_DELTA;
+    state.selection.live = false;
+    state.selection.selected = key (2'080'800, 1); // Absolute sample-derived stamp 43.35 s.
+    for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+        for (const int width : { 300, 600, 900 })
+        {
+            const i18n::ScopedLanguage languageScope (language);
+            const auto height = std::max (80, width * 2 / 3 - 125);
+            const auto context = presentation::forEditor (width, width * 2 / 3);
+            const auto shape = geometry (width, height, context, true);
+            juce::Image image (juce::Image::ARGB, width, height, true);
+            juce::Graphics g (image);
+            text_style::ShownTextLog shown;
+            state.adopted.viewport = 48'000 * 60;
+            paintV2 (g, state, shape, context);
+            const auto exact = language == i18n::Language::japanese
+                ? juce::String::fromUTF8 (u8"全帯域 Δ 43.35秒（過去の打音）")
+                : juce::String::fromUTF8 (u8"ALL Δ 43.35s Past");
+            auto font = monoFont (context, typography::TextRole::readout, typography::Composition::visualization);
+            if (font.getHeight() > static_cast<float> (shape.caption.getHeight()))
+                font = monoFont (context, typography::TextRole::axis, typography::Composition::visualization);
+            TRANSPORT_Q (shownIn (shown, exact, shape.caption)
+                         && text_style::shownWidth (font, exact) <= static_cast<float> (shape.caption.getWidth()));
+            shown.clear();
+            state.adopted.viewport = 48'000 * 45;
+            paintV2 (g, state, shape, context);
+            TRANSPORT_Q (!shownIn (shown, exact, shape.caption));
+            TRANSPORT_Q (shownIn (shown, juce::String::fromUTF8 (u8"ALL Δ 43.35s"), shape.caption));
+        }
+    return true;
+}
+
 template <typename Rig>
 bool verify()
 {
+    TRANSPORT_Q (verifyPastStrikeCaption());
     for (const auto language : { i18n::Language::english, i18n::Language::japanese })
     for (const int width : {300, 600, 900})
     for (const auto band : std::array<std::uint8_t, 2> {0, 5})

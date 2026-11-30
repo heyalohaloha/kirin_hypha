@@ -21,9 +21,8 @@ use crate::record_writer::{
 };
 use crate::resampler::ResamplerTo48k;
 use crate::{
-    channel_layout::ChannelLayout, engine::SessionSummary, load_signal_state, store_signal_state,
-    MeasureEngine, MeasureResult, MeterClockStart, MeterSession, MeterSessionPublication,
-    PsbSummary, SignalState,
+    channel_layout::ChannelLayout, engine::SessionSummary, load_signal_state, MeasureEngine,
+    MeasureResult, MeterClockStart, MeterSession, MeterSessionPublication, PsbSummary, SignalState,
 };
 
 #[path = "record_summary_publication.rs"]
@@ -121,11 +120,7 @@ pub struct LivenessEvaluator {
     last_change_nanos: AtomicU64,
     /// live ウィンドウ（ns）。製品 = `live_window()`、テスト = 注入値。
     window_nanos: u64,
-    /// VST3 component が host から active と宣言されているか。
-    ///
-    /// transport停止や無音では変化しない。host の component activation callback だけが
-    /// 更新するため、heartbeat停止を利用者の明示OFFと取り違えない。
-    host_component_active: AtomicBool,
+    host_component: Mutex<worker_idle::HostComponentClock>, // non-RT only; not part of callback freshness
     /// 単調時計の基点（生成時刻）。`is_live` は `epoch.elapsed()` で now を取る。
     epoch: Instant,
 }
@@ -141,20 +136,9 @@ impl LivenessEvaluator {
             last_seen: AtomicU32::new(last_seen),
             last_change_nanos: AtomicU64::new(0),
             window_nanos: window.as_nanos() as u64,
-            host_component_active: AtomicBool::new(true),
+            host_component: Mutex::new(worker_idle::HostComponentClock::default()),
             epoch: Instant::now(),
         }
-    }
-
-    /// VST3 component activation の host 通知を保持する。
-    /// Audio callback の有無とは独立した単一ビットで、alloc/lock/IO を行わない。
-    pub fn set_host_component_active(&self, active: bool) {
-        self.host_component_active.store(active, Ordering::Release);
-    }
-
-    /// host が component を active と宣言しているか。
-    pub fn host_component_active(&self) -> bool {
-        self.host_component_active.load(Ordering::Acquire)
     }
 
     /// 製品 reader 用: 内部 `epoch` で now を取り、heartbeat を観測して鮮度を返す。
@@ -463,16 +447,17 @@ pub fn spawn_measure_thread(
             // callback停止後も受理済みWatch末尾は有限ringから計測し、空になってからInactiveへ
             // 移る。Pair lockは共有evaluatorを直接読むため400msで独立して解除される。
             let live = evaluator.is_live() || (!is_recording && consumer.slots() > 0);
-            if !live {
-                let stalled_state = stalled_signal_state(evaluator.host_component_active());
-                if prev_live {
+            if !live
+                || (!is_recording && evaluator.before_first_callback() && consumer.slots() == 0)
+            {
+                let stalled_state = evaluator.publish_stalled_signal_state(&signal_state, live);
+                if !live && prev_live {
                     log::info!(
                         "[MeasureThread] heartbeat stale (>{}s) — process() stopped, overriding to {}",
                         live_window().as_secs(),
                         stalled_state.as_str()
                     );
                 }
-                store_signal_state(&signal_state, stalled_state);
             } else if !prev_live {
                 log::info!("[MeasureThread] heartbeat resumed — process() restarted");
             }
@@ -2336,28 +2321,23 @@ pub mod tests {
             "ordinary heartbeat stall remains Inactive"
         );
 
-        ev.set_host_component_active(false);
+        let off = 3_000_000_000;
+        assert!(ev.is_live_at(off - 1));
+        assert!(!ev.is_live_at(off));
+        let state = |dt| ev.stalled_state_at(off + dt);
+        ev.set_host_component_active_at(false, off);
         assert!(!ev.host_component_active());
-        assert!(
-            ev.is_live_at(2_999_999_999),
-            "component OFF remains inside the shared three-second heartbeat grace"
-        );
-        assert!(
-            !ev.is_live_at(3_000_000_000),
-            "component OFF becomes publishable only after heartbeat freshness expires"
-        );
-        assert_eq!(
-            super::stalled_signal_state(ev.host_component_active()),
-            crate::SignalState::Bypassed,
-            "only host component deactivation becomes Bypassed"
-        );
+        assert_eq!(state(199_999_999), crate::SignalState::Inactive);
+        ev.set_host_component_active_at(true, off + 199_999_999);
+        assert_eq!(state(200_000_000), crate::SignalState::Inactive);
 
-        ev.set_host_component_active(true);
-        assert_eq!(
-            super::stalled_signal_state(ev.host_component_active()),
-            crate::SignalState::Inactive,
-            "reactivation returns stalled presentation to Inactive"
-        );
+        // Persistent OFF becomes Bypassed; redundant OFF does not restart the grace.
+        ev.set_host_component_active_at(false, off + 400_000_000);
+        ev.set_host_component_active_at(false, off + 550_000_000);
+        assert_eq!(state(599_999_999), crate::SignalState::Inactive);
+        assert_eq!(state(600_000_000), crate::SignalState::Bypassed);
+        ev.set_host_component_active_at(true, off + 610_000_000);
+        assert_eq!(state(610_000_000), crate::SignalState::Inactive);
     }
 
     // (ii) B-115 回帰: 注入window未満のギャップでpair lockがfalse-releaseしない。

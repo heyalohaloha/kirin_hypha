@@ -25,8 +25,10 @@ void KirinHyphaEditor::requestObservatoryDomain (hypha::observatory::Domain doma
         showToast ("Mono / stereo only");
         return;
     }
+    clearWatchTransient (true);
     if (observatoryView.dismissHybridVuForCurrentRecording()) resized();
     setObservatoryDomain (domain);
+    publishUserWatchView();
 }
 
 void KirinHyphaEditor::requestObservationTarget (hypha::observatory::ObservationTarget target)
@@ -43,6 +45,7 @@ void KirinHyphaEditor::requestObservationTarget (hypha::observatory::Observation
         return;
     }
    #endif
+    clearWatchTransient (true);
     nextTimeSnapshotMs = 0.0;
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     attackView.retireV2();
@@ -61,6 +64,7 @@ void KirinHyphaEditor::requestObservationTarget (hypha::observatory::Observation
         target == hypha::observatory::ObservationTarget::absolute);
     if (analysisPage == AnalysisPage::spectrum) configureSpectrumAnalysis();
    #endif
+    publishUserWatchView();
 }
 
 #if ! KIRIN_HYPHA_PRE_DISPLAY
@@ -73,7 +77,10 @@ void KirinHyphaEditor::requestTimePage (AnalysisPage page)
         showActionNotice ("DRUM: choose TRACK");
         return;
     }
+    clearWatchTransient (true);
+    if (observatoryDomain != hypha::observatory::Domain::time) setObservatoryDomain (hypha::observatory::Domain::time);
     setAnalysisPage (page);
+    publishUserWatchView();
 }
 
 // The pages of TIME in their order, round and round. DRUM only where it can be read.

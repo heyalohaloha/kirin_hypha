@@ -85,8 +85,8 @@ inline void verifyReferenceRejectionReasons()
              "the whole-reference status names the reason and shows the code");
 }
 
-// 2026-10-18：音源が見つからない B の曲。選択欄は「PREPARING」と言わず「NOT FOUND」と言い（日本語の画面では状態の語だけ
-// 訳し、曲名は訳さない）、状態の行は一覧と同じく見つからないことと Kirin OS での直し方を言う。
+// 2026-10-18：音源が見つかりません B の曲。選択欄は「PREPARING」と言わず「NOT FOUND」と言い（日本語の画面では状態の語だけ
+// 訳し、曲名は訳さない）、状態の行は一覧と同じく見つかりませんことと Kirin OS での直し方を言う。
 inline void verifyReferenceSongChoice()
 {
     using namespace reference_guide_contract;
@@ -127,7 +127,7 @@ inline void verifyUnsentCheckSet()
              "the chosen CHECK set stays chosen and says Kirin OS no longer sends it");
     reference_ui::prepareDisplayNames (sets, i18n::Language::japanese);
     require (i18n::translate (sets.presets[1].label, i18n::Language::japanese)
-                 == juce::String::fromUTF8 (u8"録音｜音色・演奏   Hyphaに出していない"),
+                 == juce::String::fromUTF8 (u8"録音｜音色・演奏   Kirin OSから未送信"),
              "in Japanese the set reads as Kirin OS names it and says it is not sent");
 }
 

@@ -12,7 +12,7 @@ const Entry entries[] = {
     { "Checking for updates...", u8"更新を確認中…" },
     { "This Hypha version is up to date", u8"このHyphaは最新版です" },
     { "Latest official version: v%1", u8"公式の最新版：v%1" },
-    { "New official version available: v%1", u8"公式の新版があります：v%1" },
+    { "New official version available: v%1", u8"公式の新しいバージョンがあります：v%1" },
     { "Development build; official version: v%1", u8"開発版です。公式の最新版：v%1" },
     { "Update check failed; use the official downloads page", u8"更新確認に失敗。公式のダウンロードページを確認してください" },
     { "Update check failed", u8"更新確認に失敗しました" },

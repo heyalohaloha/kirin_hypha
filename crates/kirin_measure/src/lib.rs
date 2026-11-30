@@ -43,6 +43,7 @@ mod meter_history_decimation;
 pub mod meter_session;
 pub mod mono_sum;
 pub mod pair_claim_index;
+pub mod pair_commit_budget;
 pub mod pair_operation_group;
 mod pair_ownership_lease;
 mod pair_ownership_marker;
@@ -96,6 +97,7 @@ mod transient_layout;
 mod transient_odf;
 mod transient_superflux;
 mod transient_superflux_reference;
+pub mod watch_link;
 pub mod watch_max;
 pub mod watch_playback_pass;
 mod watch_snapshot_lease;
@@ -446,7 +448,6 @@ pub fn process_project_hash() -> String {
         current
     }
 }
-
 /// プロセス単位 `project_uuid` セルを上書きする（chunk-persist 値の反映用）。
 ///
 /// Plugin の `initialize()` が `params.project_uuid`（`#[persist = "project_uuid"]`）
@@ -714,7 +715,6 @@ pub struct PsbSummary {
 
 mod measure_result;
 pub use measure_result::MeasureResult;
-
 #[cfg(test)]
 #[path = "identity_reset_tests.rs"]
 mod b110_identity_reset_tests;

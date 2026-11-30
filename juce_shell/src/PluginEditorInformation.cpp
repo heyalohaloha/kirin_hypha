@@ -14,6 +14,7 @@
 namespace
 {
 namespace update = hypha::update_information;
+constexpr int osTrialMenuFirst = 51073;
 #if JUCE_DEBUG
 constexpr int pdcValidationAction = 900;
 #endif
@@ -51,6 +52,27 @@ bool KirinHyphaEditor::informationBlockedByBlind() const
         != hypha::reference_audition::BlindPhase::inactive
         || (processorRef.localBlindProductSupported()
             && hypha::local_blind_ui::blocksDisclosure (processorRef.localBlindProductView())));
+}
+
+void KirinHyphaEditor::addOsTrialMenuItem (juce::PopupMenu& menu, bool osOwned,
+                                              OsTrialMenuPlace place) const
+{
+    if (update::osTrialMenuAvailable (osOwned, informationBlockedByBlind()))
+        menu.addItem (osTrialMenuFirst + static_cast<int> (place),
+                      toString (update::osTrialMenuLabel (hypha::i18n::current() == hypha::i18n::Language::japanese)));
+}
+
+bool KirinHyphaEditor::handleOsTrialMenu (int result)
+{
+    if (result < osTrialMenuFirst || result >= osTrialMenuFirst + static_cast<int> (OsTrialMenuPlace::count))
+        return false;
+    // The menu may have been open when Blind started or entitlement changed.
+    if (informationBlockedByBlind()) return true;
+    processorRef.refreshLicenseForUserAction();
+    if (update::osTrialMenuAvailable (processorRef.licenseIsOs(), informationBlockedByBlind()))
+        handleInformationMenu (static_cast<int> (update::osTrialAction (
+            hypha::i18n::current() == hypha::i18n::Language::japanese)));
+    return true;
 }
 
 void KirinHyphaEditor::showInformationMenu()
@@ -98,6 +120,7 @@ juce::PopupMenu KirinHyphaEditor::informationMenu()
                       hypha::ChainTimingFooterPreference::shared().isEnabled());
     }
     addUpdateCheckMenu (menu);
+    addWatchRequestMenu (menu);
    #if JUCE_DEBUG
     juce::PopupMenu validation;
     int diagnosticId = 1000;
@@ -133,7 +156,7 @@ juce::PopupMenu KirinHyphaEditor::informationMenu()
 void KirinHyphaEditor::handleInformationMenu (int result)
 {
     if (result == 0) return;
-    if (handleUpdateCheckMenu (result)) return;
+    if (handleUpdateCheckMenu (result) || handleWatchRequestMenu (result)) return;
     if (result == 11)
     {
         const bool enabled = ! processorRef.hybridVuOnRecordPreference();

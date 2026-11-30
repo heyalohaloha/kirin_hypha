@@ -16,6 +16,7 @@ void require (bool ok, const char* why)
 }
 }
 #include "LiveCompareOwnerLifetimeTest.h"
+#include "CountedPublicationLifetimeTest.h"
 #include "LiveCompareVst3NativeClampTest.h"
 #include "LiveCompareChainTimingTest.h"
 namespace
@@ -473,6 +474,7 @@ void extremeHostClocksFailClosed()
 
 int main (int argc, char** argv)
 {
+    countedPublicationLifetime (require);
     if (argc == 3 && std::strcmp (argv[1], "--abandon-pre") == 0)
         return abandonPreOwner (std::strtoull (argv[2], nullptr, 16));
     require (argc == 1, "standalone timing contract arguments");

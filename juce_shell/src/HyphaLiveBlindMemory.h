@@ -20,7 +20,7 @@ struct TrialMemory
     std::uint32_t epoch = 0;
     bool awaitingEpoch = false;
     std::uint32_t expectedEpoch = 0;
-    bool preferenceFallback = false, preferenceTimingFallback = false, preferenceCeilingFallback = false;
+    bool preferenceFallback = false, preferenceTimingFallback = false, preferenceCeilingFallback = false, preferenceTimingNotRelistened = false;
     double preferenceContentNoticeMs = 0;
     bool approvedGainsValid = false;
     std::optional<live_compare::GainSnapshot> approvedGainAtStart;

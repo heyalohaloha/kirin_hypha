@@ -88,7 +88,7 @@ inline const char* autoReadinessNotice (AutoReadiness readiness) noexcept
     {
         case AutoReadiness::timing: return "AUTO not started: PRE timing pending";
         case AutoReadiness::match: return "AUTO not started: MATCH pending";
-        case AutoReadiness::limited: return "AUTO needs a MATCH without TP LIMIT";
+        case AutoReadiness::limited: return "AUTO is off after a MATCH that reached the TP limit";
         case AutoReadiness::ready: case AutoReadiness::stale: case AutoReadiness::blocked: return "";
     }
     return "";

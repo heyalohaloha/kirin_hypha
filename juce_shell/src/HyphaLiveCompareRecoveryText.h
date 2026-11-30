@@ -145,17 +145,18 @@ inline const char* candidateRecoveryText (bool hostInactive, bool bypassed) noex
                    : "A/B: timing unavailable; check PRE1 and PRE2";
 }
 
-inline RecoveryPresentation blindRecovery (const live_compare::LiveBlindStatus& state, bool stopped) noexcept
+inline RecoveryPresentation blindRecovery (const live_compare::LiveBlindStatus& state, bool stopped,
+                                          bool resultPlaybackStopped = false) noexcept
 {
     const auto reason = state.reason == Reason::none ? state.observation : state.reason;
+    if (!stopped && state.prolongedWait && (resultPlaybackStopped || reason == Reason::stopped))
+        return { Reason::stopped, RecoveryAction::play, "DAW stopped: play to resume (POST)" };
     if (!stopped && state.prolongedWait && state.candidate
         && (state.candidateHostInactive || state.candidateBypassed))
         return { reason, RecoveryAction::checkPre, candidateRecoveryText (state.candidateHostInactive, state.candidateBypassed) };
     if (!stopped && state.signalWait)
         return { Reason::none, RecoveryAction::none, "MATCH waits for more signal" };
     if (!stopped && !state.prolongedWait) return {};
-    if (!stopped && reason == Reason::stopped)
-        return { reason, RecoveryAction::play, "DAW stopped: play to resume (POST)" };
     if (!stopped && (reason == Reason::ceiling || reason == Reason::nonFinite))
         return { reason, RecoveryAction::checkLevels, "Check chain levels; resumes automatically (POST)" };
     if (!stopped && state.observation == Reason::contentAmbiguous)

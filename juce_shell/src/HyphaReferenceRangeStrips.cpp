@@ -386,7 +386,7 @@ bool paintCueRangeStrips (juce::Graphics& g, juce::Rectangle<float> bounds, cons
     surface_material::paintPanel (g, bounds, 0.72f);
     window_material::paintInterior (g, frame, bounds);
     help::note (bounds.withHeight (28.0f), help_text::strips);
-    const auto aLegend = sides.aReady ? "A LAST " + juce::String (juce::roundToInt (used / 10.0)) + " S" : juce::String ("A WAITING");
+    const auto aLegend = sides.aReady ? "A LAST " + juce::String (juce::roundToInt (used / 10.0)) + " s" : juce::String ("A WAITING");
     paintReferenceHeader (g, bounds, binding.toUpperCase(),
         aLegend + " / " + cuePartLegend ("C", state.cuePart, nan, nan, false)
                 + (anyHeard && ! matched ? " / LEVEL NOT MATCHED" : ""), context);

@@ -96,6 +96,8 @@ struct KirinHyphaEditor {
     KirinWatchDisplay observatoryWatchDisplay {}; bool haveObservatoryWatchDisplay = false;
     Domain observatoryDomain = Domain::level; bool isPost = !KIRIN_HYPHA_PRE_DISPLAY;
     bool localBlindOpen = false, liveBlindOpen = false;
+    bool watchRestoredView = false; uint8_t watchUserTimeRange = 255; void publishUserWatchView() {}
+    struct { const void* base = nullptr; bool ownsLocalTime = false; } watchTransient;  // No remote view request is shown here.
     double localBlindPresentationAt = 0, observedHostProcessHeartbeatAt = 0;
     uint64_t observedHostProcessHeartbeat = 0; size_t observatorySizeIndex = 0;
     enum class AnalysisPage { spectrum, attack, meters }; AnalysisPage analysisPage = AnalysisPage::meters;

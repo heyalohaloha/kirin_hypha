@@ -70,6 +70,26 @@ inline void verifyLiveBlindUiContract()
     for (auto language : { i18n::Language::english, i18n::Language::japanese })
     {
         i18n::ScopedLanguage scoped (language);
+        {
+            live_compare::LiveBlindStatus result;
+            result.stage = Stage::active; result.candidate = true; result.trial.revealed = true;
+            result.prolongedWait = true; result.candidateHostInactive = true;
+            result.observation = live_compare::RecoveryReason::notWritten; // lagging PRE2 status behind host stop
+            view.setState (result, false, 1.0f);
+            const auto halted = view.screen();
+            require (halted.guidanceShown && halted.cause == "DAW playback stopped"
+                && halted.recovery == "DAW stopped: play to resume (POST)"
+                && text_style::shownText (halted.cause) == (language == i18n::Language::japanese
+                    ? juce::String::fromUTF8 (u8"DAWの再生が停止しました") : juce::String ("DAW playback stopped")),
+                "stopped A/B RESULT prioritizes transport in English and Japanese");
+            view.setState (result, true, 1.0f);
+            require (view.screen().recovery == "A/B: enable PRE2 in the DAW",
+                "playback restores the existing PRE2 guidance when it is still relevant");
+            result.candidateHostInactive = false; result.prolongedWait = false;
+            view.setState (result, true, 1.0f);
+            require (!view.screen().guidanceShown && view.screen().title == "BLIND RESULT",
+                "a recovered A/B returns to the same RESULT");
+        }
         require (text_style::shownText ("END") == (language == i18n::Language::japanese
             ? juce::String::fromUTF8 (u8"終了") : juce::String ("END")),
             "other END controls retain their default localization");

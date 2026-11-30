@@ -13,17 +13,6 @@ namespace hypha::live_compare
 // two facts: a Blind trial moves PRE's read position only while the listener is away from PRE, so a
 // correction settled during the trial is told as not applied yet, for both sources alike, until
 // each source has been heard (BlindHeardBoth below) or the Audio Thread holds PRE back for it.
-struct PreAlignHost
-{
-    bool candidate = false; // A/B, which keeps a correction only for the same candidate and conditions
-    std::uint64_t peer = 0, conditions = 0, compensation = 0;
-    bool operator== (const PreAlignHost& other) const noexcept
-    {
-        return candidate == other.candidate
-            && (! candidate || (peer == other.peer && conditions == other.conditions && compensation == other.compensation));
-    }
-};
-
 enum class PreAlignEvent : std::uint8_t
 {
     contextChanged, // a new pair, format, PRE owner or automatic-alignment choice: nothing is told yet
@@ -65,6 +54,7 @@ struct PreAlignOutput
     AlignValue value;
     std::uint64_t revision = 0;
     bool resend = false;
+    HearingAnswer hearing = HearingAnswer::checked;
 };
 
 class PreAlignState
@@ -73,6 +63,7 @@ public:
     PreAlignOutput transition (const PreAlignInput& in) noexcept
     {
         PreAlignOutput out;
+        bool replacesCheckedAddress = false;
         // Acquire completion before consuming receipts; otherwise a just-arrived hit could be missed.
         const bool checked = in.clock == nullptr || in.clock->takeoverCheckedFor (in.revision);
         observeClock (in);
@@ -99,11 +90,13 @@ public:
                     // The Audio Thread watches for this amount too before the mapping is read again. Had
                     // K moved on since the snapshot, this estimate proves nothing: it is not kept and not
                     // published, and what was kept before stays, watched all the while.
-                    in.clock->watchNext (in.value.frames, in.agreement);
+                    in.clock->watchNext (in.value.frames, in.agreement, {in.context, in.host}, in.measuredRevision);
                     if (in.clock->generation() != in.revision) { in.clock->watchNext (0, in.agreement); out = {}; break; }
                 }
+                replacesCheckedAddress = keptMeasured != 0 && usable (in) && kept.value != in.value;
                 kept = { in.value, in.measuredK, in.context, in.host }; keptMeasured = in.measuredRevision;
-                if (in.clock != nullptr) in.clock->watchKept (watched = kept.value.frames, in.agreement);
+                keptClock = in.clock;
+                if (in.clock != nullptr) in.clock->watchKept (watched = kept.value.frames, in.agreement, {in.context, in.host}, in.measuredRevision);
                 break;
             case PreAlignEvent::tick:
             {
@@ -115,14 +108,12 @@ public:
                     if ((in.pending && in.spent && reread) || handing) in.clock->retryClockFor (in.revision);
                     else in.clock->provisionalClockFor (0);
                 }
-                if (checked && usable (in) && in.releasedAt != consumedRelease)
+                if (checked && usable (in) && in.releasedAt != 0 && in.clock != nullptr
+                    && in.clock->takeReleased ({in.context, in.host}))
                 {
-                    consumedRelease = in.releasedAt;
-                    if (usable (in) && keptMeasured < in.releasedAt)
-                    {
-                        kept = { {}, in.k, in.context, in.host }; missSince = 0;
-                        out = { true, {}, in.revision }; tell (!in.host.candidate, false); break;
-                    }
+                    kept = { {}, in.k, in.context, in.host }; missSince = 0;
+                    out = { true, {}, in.revision, false, in.pending && in.spent ? HearingAnswer::bounded : HearingAnswer::unverified };
+                    tell (!in.host.candidate, false); break;
                 }
                 const bool known = in.reach != std::numeric_limits<std::int64_t>::max();
                 if (! (in.pending && in.spent))
@@ -150,20 +141,20 @@ public:
                 // A new run that has not written that far yet ends nothing: the correction stays kept and
                 // requested. The Audio Thread plays PRE at K until the run serves it, told as unmeasured.
                 const bool waits = use.frames != 0 && in.reach < use.frames;
-                kept = { use, in.k, in.context, in.host }; // played under this K from here on
-                out = { true, use, in.revision, use.frames != 0 };
+                if (usable (in)) kept = { use, in.k, in.context, in.host }; // never retire a different scope
+                out = { true, use, in.revision, use.frames != 0, HearingAnswer::bounded };
                 tell (waits || (use.frames == 0 && ! in.host.candidate), use.frames != 0 && ! waits);
                 awaited = waits;
                 break;
             }
         }
-        // BLIND: while the one budget still holds PRE back for this check, both sources are POST and
-        // the Audio Thread takes the new address at once. Any later change of the request waits for the
-        // listener to leave PRE, which only the hidden assignment knows: told for both sources.
+        // BLIND: a first, unspent hold takes an address while both sources are POST. A changed,
+        // previously proved correction may still be audible at its old address even with time left.
+        // Tell both assignments alike; neither the selected source nor applied PRE decides the notice.
         if (in.event == PreAlignEvent::estimate && out.request && in.blind)
         {
-            if (in.pending && ! in.spent) unapplied.store (false, std::memory_order_release);
-            else if (out.value != in.requested) unapplied.store (true, std::memory_order_release);
+            if (in.pending && ! in.spent && ! replacesCheckedAddress) unapplied.store (false, std::memory_order_release);
+            else if (replacesCheckedAddress || out.value != in.requested) unapplied.store (true, std::memory_order_release);
         }
         watch (in);
         return out;
@@ -172,7 +163,12 @@ public:
     void candidateRestarted (std::uint64_t formatBefore, std::uint64_t authority, std::uint64_t peer) noexcept
     {
         if (kept.host.candidate && kept.context.format == formatBefore && kept.context.authority == authority
-            && kept.host.peer == peer) kept.context.format = formatBefore + 1;
+            && kept.host.peer == peer)
+        {
+            const AlignScope before {kept.context, kept.host};
+            kept.context.format = formatBefore + 1;
+            if (keptClock != nullptr) keptClock->moveKeptScope (before, {kept.context, kept.host});
+        }
     }
     AlignNotice notice (bool unserved) const noexcept
     {
@@ -193,14 +189,14 @@ private:
     // K). Nothing else is compared: a sum of other changes of K is no takeover.
     void observeClock (const PreAlignInput& in) noexcept
     {
-        const auto taken = in.clock != nullptr ? in.clock->takenOver() : 0;
-        if (taken != 0 && taken == kept.value.frames && usable (in)) kept.value = {};
+        if (in.clock != nullptr && usable (in)
+            && in.clock->takenOver ({in.context, in.host}) == kept.value.frames) kept.value = {};
     }
     // The Audio Thread watches for the amount that is kept now.
     void watch (const PreAlignInput& in) noexcept
     {
         if (in.clock == nullptr || kept.value.frames == watched) return;
-        in.clock->watchKept (watched = kept.value.frames, in.agreement);
+        in.clock->watchKept (watched = kept.value.frames, in.agreement, {kept.context, kept.host});
     }
     void tell (bool unmeasuredNow, bool notRemeasuredNow) noexcept
     {
@@ -209,7 +205,8 @@ private:
         awaited = false;
     }
     Kept kept;
-    std::uint64_t keptMeasured = 0, consumedRelease = 0;
+    std::uint64_t keptMeasured = 0; // the clock mapping the kept correction was measured at
+    const AlignReadiness* keptClock = nullptr; // same processor lifetime; non-RT owner only
     std::int64_t watched = 0; // the amount handed to the Audio Thread
     std::uint64_t missSince = 0; // the first read of the kept position that missed
     bool awaited = false; // the kept correction is requested and waits for PRE's new run to reach it
@@ -222,6 +219,8 @@ private:
 // them is not PRE, and PRE's read position moved while it played (the fade is 5 ms).
 struct BlindHeardBoth
 {
+    // The same continuous listening interval also bounds fallback answer credit.
+    static constexpr double minimumSeconds = 0.5;
     void restart() noexcept { heard[0] = heard[1] = 0; }
     bool observe (std::uint64_t first, std::uint64_t second, std::uint64_t needed) noexcept
     {

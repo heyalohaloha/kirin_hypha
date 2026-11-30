@@ -1,0 +1,48 @@
+{
+  "base_fixture": "contract-examples.json",
+  "precedence": "04:55 decision supersedes only the named expectations",
+  "case_overrides": {
+    "03-already-current": {
+      "context": {
+        "visible_page_seq": 5
+      },
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "applied",
+            "seq": 5
+          }
+        ],
+        "view_cause": null,
+        "logical_page_action_calls": 0,
+        "decision": "already_current"
+      }
+    },
+    "08-exact-replay": {
+      "expected": {
+        "replay_decision": "silent",
+        "new_link_ack_on_replay": false
+      }
+    }
+  },
+  "isolated_addenda": [
+    {
+      "case": "same-page-with-no-proven-sequence",
+      "logical_page_action_calls": 0,
+      "link_ack": [],
+      "view_cause": null
+    },
+    {
+      "case": "interleaved-recent-replay-ack-still-in-tail",
+      "new_ack": false,
+      "logical_page_action_calls": 0
+    },
+    {
+      "case": "interleaved-recent-replay-first-ack-aged-out",
+      "new_ack": "duplicate",
+      "at_most_once_per_retained_id": true,
+      "logical_page_action_calls": 0
+    }
+  ]
+}
