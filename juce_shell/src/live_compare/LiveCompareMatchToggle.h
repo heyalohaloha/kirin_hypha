@@ -15,11 +15,12 @@ hypha::live_compare::MatchToggle KirinHyphaProcessorBase::setLiveCompareMatchOn 
         || liveCompare.blind.command().active() || liveCompare.blindStage != BlindStage::idle
         || on != liveCompare.matchOff.load (std::memory_order_acquire))
         return {};
-    const auto* mapping = liveCompare.ring.control();
+    auto mapping = liveCompare.ring.borrowControl();
     if (mapping == nullptr || mapping->ring() == nullptr
         || mapping->ring()->header.ownerClosed.load (std::memory_order_acquire) != 0)
         return {};
     const auto identity = gainIdentity (*mapping->ring(), liveCompare.authority.ticket());
+    mapping.reset(); // the identity is a value; do not hold a borrow across measureLiveCompare().
     auto& memory = liveCompare.matchMemory;
     const auto decibels = [] (float linear) { return 20.0 * std::log10 (static_cast<double> (linear)); };
     MatchToggle result;

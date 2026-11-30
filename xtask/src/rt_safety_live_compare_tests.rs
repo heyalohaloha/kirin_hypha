@@ -41,6 +41,8 @@ mod live_compare_timing_tests;
 #[path = "source_contract_body.rs"]
 mod source_contract_body;
 use source_contract_body::function_body;
+#[path = "rt_safety_reference_ownership.rs"]
+mod reference_ownership;
 fn without_line_comments(source: &str) -> String {
     source
         .lines()
@@ -292,8 +294,7 @@ fn live_compare_post_attenuation_is_approved_held_and_never_offline() {
     assert!(render.contains("guardFailure (block.frames, preLevel.peak (preGain), ceilingLinear)"));
     assert!(render.contains("report.guardTripped = true;"));
     // Every entry asks the one output ownership table first (Blind; Reference B, C, V and VERSION
-    // BLIND; the controller's pressed and waiting auditions); its liveHeld column refuses them until
-    // RETURN (output_ownership_test.cpp holds the table itself).
+    // BLIND and controller presses/waits); the liveHeld column refuses them until RETURN.
     let blind = function_body(
         EDITOR_LOCAL_BLIND_CPP,
         "void KirinHyphaEditor::openLocalBlindProduct",
@@ -301,8 +302,7 @@ fn live_compare_post_attenuation_is_approved_held_and_never_offline() {
     assert!(blind.contains("outputDecision (hypha::output_owner::Activity::localBlind)"));
     assert!(blind.contains("owner.cause == State::liveHeld"));
     let refused = |source: &str, gate: &str| source.matches(gate).count();
-    let audition = "Activity::audition)) return;";
-    assert_eq!(refused(EDITOR_REFERENCE_CPP, audition), 3, "B, C and V");
+    reference_ownership::assert_editor_routes(EDITOR_REFERENCE_CPP);
     let version = "Activity::versionBlind)) return;";
     assert_eq!(refused(EDITOR_REFERENCE_CPP, version), 1, "VERSION BLIND");
     let controller = "Activity::audition).refused()";

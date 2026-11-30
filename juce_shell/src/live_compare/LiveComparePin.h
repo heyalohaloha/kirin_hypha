@@ -7,6 +7,10 @@
 
 namespace hypha::live_compare
 {
+#ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
+inline thread_local void (*afterPinCopyForTest)() = nullptr;
+#endif
+
 enum class PinFailure : std::uint8_t
 {
     none,

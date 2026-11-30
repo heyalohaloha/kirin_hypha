@@ -126,6 +126,9 @@ impl KirinHyphaEngine {
             }
             return false;
         }
+        if !kirin_measure::pair_commit_budget::allowed() {
+            return false;
+        }
         let (project_hash, post_iid) = self.begin_pair_reselection();
         let transition = self.pair_binding.replace_exact(name, latch);
         self.finish_pair_reselection(transition, &project_hash, &post_iid, epoch_secs_now());

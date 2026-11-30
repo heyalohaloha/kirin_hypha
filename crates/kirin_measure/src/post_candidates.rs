@@ -104,7 +104,7 @@ fn scan_post_candidates_in_mode(project_dir: &Path, include_bypassed: bool) -> V
         .and_then(|n| n.to_str())
         .unwrap_or("")
         .to_string();
-    let entries = match fs::read_dir(project_dir) {
+    let entries = match crate::pair_commit_budget::read_dir(project_dir) {
         Ok(e) => e,
         Err(_) => return Vec::new(),
     };
@@ -118,7 +118,7 @@ fn scan_post_candidates_in_mode(project_dir: &Path, include_bypassed: bool) -> V
             continue;
         }
         let post_file = path.join("post.json");
-        let Ok(bytes) = fs::read(&post_file) else {
+        let Ok(bytes) = crate::pair_commit_budget::read(&post_file) else {
             continue;
         };
         let parsed: PostTmpJson = match serde_json::from_slice(&bytes) {
@@ -190,7 +190,7 @@ fn scan_live_post_pair_candidates_in(project_dir: &Path) -> Vec<PostCandidate> {
 /// A current owner lease is stronger evidence of plugin presence than snapshot mtime. Legacy
 /// snapshots retain the bounded freshness rule because they cannot prove a live producer.
 pub fn enumerate_live_post_pair_candidates(kirin_root: &Path) -> Vec<PostCandidate> {
-    let project_entries = match fs::read_dir(kirin_root) {
+    let project_entries = match crate::pair_commit_budget::read_dir(kirin_root) {
         Ok(entries) => entries,
         Err(_) => return Vec::new(),
     };
@@ -211,7 +211,7 @@ pub(crate) fn discover_active_post_dirs(kirin_root: &Path) -> Vec<PathBuf> {
     let now = SystemTime::now();
     let stale_threshold = Duration::from_secs(DISCOVERY_STALE_SECS);
 
-    let project_entries = match fs::read_dir(kirin_root) {
+    let project_entries = match crate::pair_commit_budget::read_dir(kirin_root) {
         Ok(e) => e,
         Err(_) => return Vec::new(),
     };
@@ -224,7 +224,7 @@ pub(crate) fn discover_active_post_dirs(kirin_root: &Path) -> Vec<PathBuf> {
             continue;
         }
 
-        let instance_entries = match fs::read_dir(&project_dir) {
+        let instance_entries = match crate::pair_commit_budget::read_dir(&project_dir) {
             Ok(e) => e,
             Err(_) => continue,
         };

@@ -33,7 +33,10 @@ public:
     SharedRingMapping& operator= (const SharedRingMapping&) = delete;
 
     bool create (std::uint64_t pairKey, std::uint32_t sampleRate, std::uint32_t source = 0); // PRE
-    bool open (std::uint64_t pairKey, std::uint32_t sampleRate, bool ownsDemand = true); // POST
+    enum class OpenResult { opened, unavailable, rateMismatch };
+    OpenResult openForListen (std::uint64_t pairKey, std::uint32_t sampleRate, bool ownsDemand = false);
+    bool open (std::uint64_t pairKey, std::uint32_t sampleRate, bool ownsDemand = true) // POST
+    { return openForListen (pairKey, sampleRate, ownsDemand) == OpenResult::opened; }
     void close() noexcept;
     void requestPcm() noexcept
     {

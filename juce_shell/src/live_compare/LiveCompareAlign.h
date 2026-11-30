@@ -31,14 +31,6 @@ inline AlignValue alignValue (std::int64_t lagFrames) noexcept
 inline bool alignedReadStart (std::int64_t clock, std::int64_t k, AlignValue value, std::int64_t& start) noexcept
 { return checkedClockSubtract (clock, k, start) && checkedClockSubtract (start, value.frames, start); }
 
-struct AlignContext
-{
-    std::uint64_t authority = 0, format = 0, ownerA = 0, ownerB = 0;
-    bool operator== (const AlignContext& other) const noexcept
-    { return authority == other.authority && format == other.format && ownerA == other.ownerA && ownerB == other.ownerB; }
-    bool operator!= (const AlignContext& other) const noexcept { return ! (*this == other); }
-};
-
 inline AlignContext alignOwner (AlignContext context, const Ring& ring) noexcept
 {
     context.ownerA = ring.header.timing.ownerA.load (std::memory_order_acquire);
@@ -74,6 +66,7 @@ struct AlignPlayback
 {
     AlignContext context;
     bool enabled = true, outputAllowed = true, verify = false;
+    PreAlignHost host {};
 };
 
 #ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
@@ -82,38 +75,44 @@ inline void (*duringAlignPublicationForTest) (std::int64_t) = nullptr;
 
 // One non-RT writer publishes a complete value and the context captured BEFORE measuring.
 // RT takes one bounded snapshot, retaining its current value only on publication contention.
+enum class HearingAnswer : std::uint8_t { checked, bounded, unverified };
 class AlignRequest
 {
 public:
-    void publish (AlignValue value, AlignContext context, std::uint64_t measuredRevision = 0, bool resend = false) noexcept
+    void publish (AlignValue value, AlignContext context, std::uint64_t measuredRevision = 0, bool resend = false, HearingAnswer hearing = HearingAnswer::checked) noexcept
     {
         sequence.fetch_add (1);
        #ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
         if (duringAlignPublicationForTest != nullptr) duringAlignPublicationForTest (value.frames);
        #endif
-        store (value, context, measuredRevision, resend);
+        store (value, context, measuredRevision, resend, hearing);
         sequence.fetch_add (1);
     }
     // The Audio Thread's display copy: the same snapshot, without the non-RT publication window.
     void publishDisplay (AlignValue value, AlignContext context) noexcept
     {
         sequence.fetch_add (1);
-        store (value, context, 0, false);
+        store (value, context, 0, false, HearingAnswer::checked);
         sequence.fetch_add (1);
     }
     AlignValue read (AlignContext context, AlignValue unchanged = AlignValue(),
                      std::uint64_t expectedRevision = 0, bool* current = nullptr,
-                     bool retainedCurrent = false, bool* resentOut = nullptr, AlignValue* mirrored = nullptr) const noexcept
+                     bool retainedCurrent = false, bool* resentOut = nullptr, AlignValue* mirrored = nullptr,
+                     bool* whole = nullptr, HearingAnswer* hearing = nullptr) const noexcept
     {
         if (current != nullptr) *current = retainedCurrent;
+        if (whole != nullptr) *whole = false;
+        if (hearing != nullptr) *hearing = HearingAnswer::unverified;
         const auto before = sequence.load();
         if ((before & 1u) != 0) return unchanged;
         const AlignValue value { frames.load(), verifySamples.load() };
-        const bool again = resent.load();
+        const auto receipt = flags.load();
         const auto measuredRevision = revision.load();
         const AlignContext measured { authority.load(), format.load(), ownerA.load(), ownerB.load() };
         if (before != sequence.load()) return unchanged;
-        if (resentOut != nullptr) *resentOut = again;
+        if (whole != nullptr) *whole = true;
+        if (resentOut != nullptr) *resentOut = (receipt & 1u) != 0;
+        if (hearing != nullptr && measured == context && measuredRevision == expectedRevision) *hearing = static_cast<HearingAnswer> (receipt >> 1);
         if (current != nullptr) *current = measured == context && measuredRevision == expectedRevision;
         if (measured == context && measuredRevision != expectedRevision) return unchanged;
         const auto accepted = measured == context ? value : AlignValue {};
@@ -121,17 +120,17 @@ public:
         return accepted;
     }
 private:
-    void store (AlignValue value, AlignContext context, std::uint64_t measuredRevision, bool resend) noexcept
+    void store (AlignValue value, AlignContext context, std::uint64_t measuredRevision, bool resend, HearingAnswer hearing) noexcept
     {
-        resent.store (resend); frames.store (value.frames); verifySamples.store (value.verifySamples); revision.store (measuredRevision);
+        flags.store (static_cast<std::uint8_t> ((resend ? 1u : 0u) | (static_cast<unsigned> (hearing) << 1))); frames.store (value.frames); verifySamples.store (value.verifySamples); revision.store (measuredRevision);
         authority.store (context.authority); format.store (context.format);
         ownerA.store (context.ownerA); ownerB.store (context.ownerB);
     }
     std::atomic<std::uint64_t> sequence { 0 }, revision { 0 }, authority { 0 }, format { 0 }, ownerA { 0 }, ownerB { 0 };
     std::atomic<std::int64_t> frames { 0 };
-    std::atomic<bool> verifySamples { false }, resent { false };
+    std::atomic<bool> verifySamples { false };
+    std::atomic<std::uint8_t> flags { 0 }; // resend and spent-service answer in the same snapshot
 };
-
 // A repeated pattern can be compared without claiming its absolute position. The same
 // block that would sound must match POST, with one positive scale across both channels.
 // A changed pattern fails before any fade/output; clocks, PCM bounds and ceiling still gate it.
@@ -203,11 +202,11 @@ public:
                 if (afterAlignWatchReadForTest) afterAlignWatchReadForTest (*this);
                #endif
                 const auto agreement = keptAgreement.load();
-                if (hostTookOver ({ AlignWatch::frames (amounts.kept) }, previousK, k, agreement)) watch.record (amounts.kept);
+                if (hostTookOver ({ AlignWatch::frames (amounts.kept) }, previousK, k, agreement)) watch.notify (amounts.kept, watchScope, AlignWatch::takeover);
                #ifdef KIRIN_ALIGN_WATCH_TEST
                 if (afterAlignWatchKeptForTest) afterAlignWatchKeptForTest (*this);
                #endif
-                if (amounts.next != amounts.kept && hostTookOver ({ AlignWatch::frames (amounts.next) }, previousK, k, agreement)) watch.record (amounts.next);
+                if (amounts.next != amounts.kept && hostTookOver ({ AlignWatch::frames (amounts.next) }, previousK, k, agreement)) watch.notify (amounts.next, watchScope, AlignWatch::takeover);
             }
             previousK = k;
             haveK = everK = true;
@@ -227,7 +226,7 @@ public:
     bool provisionalClockIs (std::uint64_t target) const noexcept
     { return target != 0 && provisionalRevision.load (std::memory_order_acquire) == target; }
     bool takeoverCheckedFor (std::uint64_t target) const noexcept
-    { return takeoverChecked.load (std::memory_order_acquire) == target; }
+    { return takeoverChecked.load (std::memory_order_acquire) == target && ! watch.takeoverInFlight(); }
     std::uint64_t moves() const noexcept { return clockMoves; }
     bool movesTo (std::int64_t k) const noexcept { return haveK && k != previousK; }
     std::int64_t clockK() const noexcept { return observedK.load(); }
@@ -238,11 +237,15 @@ public:
     // delay over, whatever K did afterwards. Nothing is logged and nothing waits. watchNext: an
     // estimate about to be kept is watched as well, before the owner reads the revision again, so no
     // step falls between the two; the amount kept so far stays watched throughout.
-    void watchNext (std::int64_t frames, std::int64_t agreement) const noexcept { keptAgreement.store (agreement); watch.watchNext (frames); }
-    void watchKept (std::int64_t frames, std::int64_t agreement) const noexcept
-    { keptAgreement.store (agreement); watch.watchKept (frames); }
-    // The watched amount K stepped by since the last call; 0 when it did not.
-    std::int64_t takenOver() const noexcept { return watch.takenOver(); }
+    void watchNext (std::int64_t frames, std::int64_t agreement, AlignScope scope = {}, std::uint64_t measured = 0) const noexcept
+    { keptAgreement.store (agreement); watch.watchNext (frames, scope, measured); }
+    void watchKept (std::int64_t frames, std::int64_t agreement, AlignScope scope = {}, std::uint64_t measured = 0) const noexcept
+    { keptAgreement.store (agreement); watch.watchKept (frames, scope, measured); }
+    void moveKeptScope (AlignScope before, AlignScope after) const noexcept { watch.moveKeptScope (before, after); }
+    std::int64_t takenOver (AlignScope scope = {}) const noexcept { return watch.takenOver (scope); }
+    bool takeReleased (AlignScope scope) const noexcept { return watch.takeReleased (scope); }
+    void setWatchScope (AlignScope scope) noexcept { watchScope = scope; watch.retryProofs(); }
+    void releaseWatch() noexcept { watch.release (watchScope, generation()); }
    #ifdef KIRIN_ALIGN_WATCH_TEST
     void watchIdentityNearLimitForTest() noexcept { watch.identityNearLimitForTest(); }
    #endif
@@ -258,6 +261,7 @@ private:
     mutable std::atomic<std::uint64_t> provisionalRevision { 0 }, retryRevision { 0 };
     std::atomic<std::int64_t> observedK { 0 };
     mutable AlignWatch watch;
+    AlignScope watchScope;
     mutable std::atomic<std::int64_t> keptAgreement { 0 };
     mutable std::atomic<std::uint64_t> carried { 0 }; // the format a candidate restart announced
     bool started = false, haveK = false, everK = false, wasEnabled = true; // Audio Thread only
@@ -268,33 +272,23 @@ private:
 struct AlignUpdate
 {
     bool fading = false; // a new address waits for PRE to fade out
-    bool current = false; // the request answers the present clock mapping
+    bool current = false, whole = false; // same-clock request and complete read
+    HearingAnswer hearing = HearingAnswer::unverified;
     bool deferred = false; // a short correction PRE's new run does not serve yet: POST until it does
     std::uint64_t revision = 0;
 };
 
-// Request publication belongs to non-RT; the applied value and its display belong to RT.
+// Non-RT publishes requests; only RT owns the applied address and its display.
 class RendererAlignment
 {
 public:
-    void request (AlignValue value, AlignContext forContext, std::uint64_t measured = 0, bool resend = false) noexcept
-    { requested.publish (value, forContext, measured, resend); readiness.confirm (measured); }
+    void request (AlignValue value, AlignContext forContext, std::uint64_t measured = 0, bool resend = false, HearingAnswer hearing = HearingAnswer::checked) noexcept
+    { requested.publish (value, forContext, measured, resend, hearing); readiness.confirm (measured); }
     AlignValue requestFor (AlignContext forContext) const noexcept { return requested.read (forContext, {}, readiness.generation()); }
     std::int64_t displayed (AlignContext forContext) const noexcept { return shown.read (forContext).frames; }
-    // A new address may not jump under PRE: it waits for PRE to be silent, which LISTEN brings
-    // about with the usual fades and a Blind trial leaves to the listener's own switching.
-    // readableFrames: the largest correction PRE's current run can serve at this block. A longer one
-    // (after a seek, stop or new start) is kept but not used until PRE has written that far. One of up
-    // to shortFrames (the 1 s bound) waits as POST. ONE budget bounds every wait for PRE's address:
-    // a block of playback with PRE selected whose holdable correction PRE's run does not serve or
-    // whose clock is not proven yet, and a clock-proven block that waits for the content check
-    // (observed() below), count against the same shortFrames unless the block plays PRE (served()), however
-    // often seeks, stops, loop wraps or a changed K restart the wait. Once spent it stays spent,
-    // whatever the block size, until PRE plays at its address or a new session or context begins:
-    // PRE plays at K meanwhile, as with alignment off, never POST for want of the correction, and the
-    // owner (LiveComparePreAlign.h) answers a pending check at once. BLIND counts and serves by PRE's
-    // path whichever source is selected, so both sources wait and are told alike. playedFrames: this
-    // block's frames while playing.
+    // An address changes only while PRE is silent. One budget spans all holds even across clock
+    // moves/seeks: on expiry the service answers and PRE can play at K. BLIND spends the budget
+    // against PRE's path for either anonymous source. playedFrames counts playing callbacks.
     AlignUpdate update (AlignPlayback playback, bool blind, bool preSelected, float& weight,
                         std::int64_t readableFrames = std::numeric_limits<std::int64_t>::max(),
                         std::int64_t shortFrames = 0, std::int64_t playedFrames = 0) noexcept
@@ -308,7 +302,8 @@ public:
             newSession();
             if (! restarted) readiness.forgetClock();
         }
-        reach.store (readableFrames, std::memory_order_relaxed); // for the service's kept correction
+        readiness.setWatchScope ({ playback.context, playback.host });
+        reach.store (readableFrames, std::memory_order_relaxed); // the service's kept correction
         AlignUpdate result;
         result.revision = readiness.generation();
         fallbackAtRead = readiness.provisionalClockIs (result.revision) ? result.revision : 0;
@@ -320,7 +315,7 @@ public:
         bool resent = false;
         auto wanted = playback.enabled
             ? requested.read (context, applied, result.revision, &result.current,
-                              appliedRevision == result.revision, &resent, blind ? &blindRequest : nullptr) : AlignValue {};
+                              appliedRevision == result.revision, &resent, blind ? &blindRequest : nullptr, &result.whole, &result.hearing) : AlignValue {};
        #ifdef KIRIN_ALIGN_WATCH_TEST
         if (afterAlignRequestedReadForTest) afterAlignRequestedReadForTest();
        #endif
@@ -393,26 +388,18 @@ public:
         { weight = 0.0f; adopt ({}); }
         return applied;
     }
-    // The largest correction PRE's run served at POST's latest block; the maximum while unknown.
-    std::int64_t servable() const noexcept { return reach.load (std::memory_order_relaxed); }
+    std::int64_t servable() const noexcept { return reach.load (std::memory_order_relaxed); } // max until known
     // The hold ended before PRE's run served the correction: PRE plays at K until it does.
     bool unservedCorrection() const noexcept { return unserved.load(); }
-    // Owner: this budget dropped its retained correction after the clock moved unanswered.
-    std::uint64_t releasedAt() const noexcept { return dropped.load (std::memory_order_relaxed); }
+    std::uint64_t releasedAt() const noexcept { return dropped.load (std::memory_order_relaxed); } // unanswered clock move
     AlignValue value() const noexcept { return applied; }
-    // The block's clock verdict. accepted: at the applied address; pathClock: the clocks alone prove
-    // PRE's path (alignClockProven below), whatever address this assignment applied. BLIND takes
-    // everything from the path, so both anonymous sources are proven, wait and spend alike. A proven
-    // block that still waits for the content check spends the same budget as a held one, from the
-    // moment the content service has seen this budget waiting (arm() below): time in which nothing
-    // could measure is not a wait for the measurement. The service is awaited once for each budget,
-    // not for each clock mapping: mappings that change faster than the service runs add up in the
-    // one budget. A proven block whose correction's address was refused, and BLIND's block that
-    // calibrates, spend it at once.
+    // A clock-proven held block spends the budget. Content waits count after the service saw the
+    // budget (arm), once per budget, not per clock mapping. BLIND uses only PRE's path in either
+    // assignment. A refused correction address and blind calibration count at once.
     void observed (bool accepted, bool pathClock, const AlignUpdate& update) noexcept
     {
         if (releasing && reached && pathClock)
-        { answered = true; dropped.store (readiness.generation(), std::memory_order_relaxed); }
+        { answered = true; readiness.releaseWatch(); dropped.store (readiness.generation(), std::memory_order_relaxed); }
         releasing = false;
         if (accepted) shown.publishDisplay (applied, context);
         const bool path = blindPath ? pathClock : accepted;
@@ -428,10 +415,19 @@ public:
         spent.store (expired, std::memory_order_relaxed);
     }
     bool pathProven() const noexcept { return proven.load (std::memory_order_relaxed); }
-    // After observed(): the block waits as POST for PRE's run or for the content check of the present
-    // clock mapping. Once the budget is spent and the service has answered that (the kept correction
-    // or K), only the first can wait: a later unchecked mapping plays PRE at K, which is not PRE at a
-    // confirmed address, so the budget stays spent.
+    // Proof of the requested address is for hearing credit only; output may continue at the old address.
+    bool hearsRequested (const AlignUpdate& update) const noexcept
+    { return !checks || (update.hearing == HearingAnswer::checked && hearsRequest (update)); }
+    bool hearsBounded (const AlignUpdate& update) const noexcept
+    {
+        if (!checks || !update.whole || update.revision == 0 || update.revision != readiness.generation() || update.deferred) return false;
+        return (update.hearing == HearingAnswer::bounded && hearsRequest (update))
+            || (!update.current && provisionalRead && fallbackAtRead == update.revision && applied == AlignValue {});
+    }
+    bool hearsRequest (const AlignUpdate& update) const noexcept
+    { return update.whole && update.current && update.revision == readiness.generation()
+        && !readiness.pending() && !update.deferred && applied == blindRequest; }
+    // After observed(): a spent budget waits only for an unserved PRE run, not a later content check.
     bool awaits (const AlignUpdate& update) noexcept
     {
         if (! (readiness.pending() || ! update.current || update.revision != readiness.generation())) return update.deferred;

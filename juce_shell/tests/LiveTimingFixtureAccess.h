@@ -85,8 +85,10 @@ public:
     { return processor.liveCompare.matchMemory; }
     static void traceForTest (KirinHyphaProcessorBase& processor, std::unique_ptr<hypha::chain_trace::Recorder> trace)
     { processor.liveCompare.trace = std::move (trace); }
-    static const hypha::live_compare::SharedRingMapping* publishedRing (const KirinHyphaProcessorBase& processor)
-    { return processor.liveCompare.ring.control(); }
+    static auto publishedRing (const KirinHyphaProcessorBase& processor)
+    { return processor.liveCompare.ring.borrowControl(); }
+    static bool ringStorageRetained (const KirinHyphaProcessorBase& processor)
+    { return processor.liveCompare.ring.hasStorage(); }
     static bool chunkProven (const KirinHyphaProcessorBase& processor) noexcept
     { return processor.liveCompare.chunkPosition.proven(); }
     static bool timingRingPublished (const KirinHyphaProcessorBase& processor) noexcept
@@ -168,6 +170,16 @@ public:
     { processor.liveCompare.blind.start (firstPre); }
     static auto alignmentHearingForTest (const KirinHyphaProcessorBase& processor)
     { return processor.liveCompare.blindHearing.read(); }
+   #if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
+    struct AnswerEvidence { std::uint64_t command, generation, clock, hearingNow; int fade, frames; bool bounded; };
+    // The synthetic host is the sole Audio writer and calls this only outside its callback.
+    static AnswerEvidence answerEvidenceForTest (const KirinHyphaProcessorBase& processor)
+    {
+        const auto& blind = processor.liveCompare.blind;
+        return { blind.answerCommand, blind.answerGeneration, blind.answerClock,
+                 processor.liveCompare.blindHearing.generation(), blind.answerWarmFrames, blind.answerFrames, blind.answerBounded };
+    }
+   #endif
     static auto alignmentHearingCommandForTest (const KirinHyphaProcessorBase& processor)
     { return processor.liveCompare.blind.command().word; }
     static bool confirmAlignmentForTest (KirinHyphaProcessorBase& processor, std::int64_t frames)
@@ -209,7 +221,7 @@ public:
     { return processor.isUpdatePending(); }
     static bool retainsFadeSource (const KirinHyphaProcessorBase& processor) noexcept
     {
-        const auto* mapping = processor.liveCompare.ring.control();
+        const auto mapping = processor.liveCompare.ring.borrowControl();
         return processor.liveCompare.ring.hasPublishedRealtime() && mapping != nullptr
             && mapping->ring() != nullptr && mapping->ring()->header.demand.load() == 1;
     }

@@ -11,6 +11,10 @@ typedef struct KirinPairPreviewValue {
     uint8_t has_single;
     KirinPreCandidate candidate;
 } KirinPairPreviewValue;
+// Scope the automatic commit across all three synchronous candidate checks.
+bool kirin_hypha_auto_pair_commit_begin(void);
+bool kirin_hypha_auto_pair_commit_allowed(void);
+void kirin_hypha_auto_pair_commit_end(void);
 KirinPairPreview* kirin_hypha_pair_preview_create(KirinHypha*);
 bool kirin_hypha_pair_preview_matches(KirinHypha*, const KirinPairPreview*);
 bool kirin_hypha_pair_preview_request(const KirinPairPreview*);

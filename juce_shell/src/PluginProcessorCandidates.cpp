@@ -90,11 +90,17 @@ bool KirinHyphaProcessorBase::tryAutomaticPair (const KirinPairPreview* preview,
             || ! current.has_single || current.generation != observed.generation
             || juce::String::fromUTF8 (current.candidate.instance_id)
                 != juce::String::fromUTF8 (observed.candidate.instance_id)) return false;
+        struct CommitBudget
+        {
+            bool owned = kirin_hypha_auto_pair_commit_begin();
+            ~CommitBudget() { if (owned) kirin_hypha_auto_pair_commit_end(); }
+        } budget;
+        if (! budget.owned) return false;
         // Re-read the menu's candidate and claim lists immediately before exact selection.
         const auto candidates = enumeratePreCandidates();
-        if (candidates.size() >= 32) return false; // The fixed FFI buffer may be truncated.
+        if (! kirin_hypha_auto_pair_commit_allowed() || candidates.size() >= 32) return false; // The fixed FFI buffer may be truncated.
         const auto claims = enumeratePostPairClaims();
-        if (claims.size() >= 32) return false;
+        if (! kirin_hypha_auto_pair_commit_allowed() || claims.size() >= 32) return false;
         const auto ownId = instanceId();
         const auto id = juce::String::fromUTF8 (current.candidate.instance_id);
         int available = 0;
@@ -115,6 +121,7 @@ bool KirinHyphaProcessorBase::tryAutomaticPair (const KirinPairPreview* preview,
             || ! kirin_hypha_pair_preview_poll (preview, &confirmed) || ! confirmed.complete
             || ! confirmed.has_single || confirmed.generation != current.generation
             || juce::String::fromUTF8 (confirmed.candidate.instance_id) != id || ! eligible()) return false;
+        if (! kirin_hypha_auto_pair_commit_allowed()) return false;
         changed = applyPairCandidate (id, juce::String::fromUTF8 (current.candidate.name));
         if (changed) automaticPair.inhibited.store (true, std::memory_order_release);
     }

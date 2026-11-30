@@ -1,3 +1,4 @@
+use super::budget::{MAX_JSON_FILES, MAX_TOTAL_BYTES};
 use super::*;
 use crate::watch_snapshot_lease::WatchSnapshotLease;
 use std::fs::{File, OpenOptions};
@@ -29,9 +30,19 @@ fn pre(root: &Path, id: &str, name: &str) -> WatchSnapshotLease {
     .unwrap();
     lease
 }
+/// What one scan concludes must not depend on the host's scheduling or I/O speed. Default clocks
+/// and real deadline behaviour are covered separately.
+fn scan_fixed(root: &Path) -> Snapshot {
+    let now = std::time::Instant::now();
+    let clock = move || now;
+    let budget = Budget::with_clock(&|| false, &clock);
+    scan_with(scope(root), budget)
+}
 fn limits(snapshot: &Snapshot) {
     let s = snapshot.stats;
-    assert!(s.entries <= 512 && s.json_files <= 64 && s.bytes <= 1048576);
+    assert!(
+        s.entries <= MAX_ENTRIES && s.json_files <= MAX_JSON_FILES && s.bytes <= MAX_TOTAL_BYTES
+    );
     assert!(s.max_batch_entries <= 32 && s.max_batch_operations <= 8 && s.max_batch_bytes <= 65536);
     println!(
         "preview entries={} json={} bytes={} ops={} elapsed_us={} stop={:?}",
@@ -45,7 +56,7 @@ fn complete_single_and_many_never_guess_from_truncation() {
         let leases: Vec<_> = (0..count)
             .map(|i| pre(temp.path(), &format!("pre-{i}"), "Same name"))
             .collect();
-        let result = scan(scope(temp.path()), &|| false);
+        let result = scan_fixed(temp.path());
         limits(&result);
         if count == 1 {
             assert_eq!(result.single_available().unwrap().id, "pre-0");
@@ -68,16 +79,11 @@ fn dead_owner_malformed_file_and_cancel_do_not_create_a_single_candidate() {
     let second = pre(temp.path(), "pre-b", "");
     drop(second);
     assert_eq!(
-        scan(scope(temp.path()), &|| false)
-            .single_available()
-            .unwrap()
-            .id,
+        scan_fixed(temp.path()).single_available().unwrap().id,
         "pre-a"
     );
     fs::write(temp.path().join("project/pre-b/pre.json"), b"broken").unwrap();
-    assert!(scan(scope(temp.path()), &|| false)
-        .single_available()
-        .is_none());
+    assert!(scan_fixed(temp.path()).single_available().is_none());
     let cancelled = scan(scope(temp.path()), &|| true);
     assert_eq!(cancelled.stopped, Some(Stop::Cancelled));
     assert_eq!(cancelled.stats.operations, 0);
@@ -125,34 +131,35 @@ fn canonical_claim_and_contention_are_observed_in_one_scan() {
         .open(target.join(".pre.lock"))
         .unwrap();
     fs::write(target.join("pre.json"), serde_json::to_vec(&claim).unwrap()).unwrap();
-    let claimed = scan(scope(temp.path()), &|| false);
+    let claimed = scan_fixed(temp.path());
     limits(&claimed);
     assert_eq!(claimed.stopped, None);
     assert!(claimed.single_available().is_none());
     assert_eq!(claimed.candidates[0].owner.as_deref(), Some("other-post"));
     lock.lock().unwrap();
-    let contended = scan(scope(temp.path()), &|| false);
+    let contended = scan_fixed(temp.path());
     assert_eq!(contended.stopped, Some(Stop::Uncertain));
     lock.unlock().unwrap();
     drop(proof_file);
     assert_eq!(
-        scan(scope(temp.path()), &|| false)
-            .single_available()
-            .unwrap()
-            .id,
+        scan_fixed(temp.path()).single_available().unwrap().id,
         "pre"
     );
 }
 #[test]
 fn every_visited_entry_and_json_byte_is_bounded() {
-    for count in [512, 513] {
+    for count in [MAX_ENTRIES - 1, MAX_ENTRIES, MAX_ENTRIES + 1] {
         let temp = TempDir::new().unwrap();
         for i in 0..count {
             File::create(temp.path().join(format!("unused-{i}"))).unwrap();
         }
-        let result = scan(scope(temp.path()), &|| false);
+        let result = scan_fixed(temp.path());
         limits(&result);
-        assert!(result.stopped.is_some());
+        // At the exact cap there is no room to establish EOF without guessing.
+        assert_eq!(
+            result.stopped,
+            (count >= MAX_ENTRIES).then_some(Stop::Limit)
+        );
         assert!(result.single_available().is_none());
     }
     let temp = TempDir::new().unwrap();
@@ -179,10 +186,11 @@ fn every_visited_entry_and_json_byte_is_bounded() {
         );
         assert!(budget.stats.bytes <= 65536);
     }
-    fs::write(&file, vec![b' '; 16384]).unwrap();
+    let chunk = 16_384;
+    fs::write(&file, vec![b' '; chunk]).unwrap();
     let mut budget = Budget::with_clock(&|| false, &clock);
     let started = std::time::Instant::now();
-    for index in 0..64 {
+    for index in 0..(MAX_TOTAL_BYTES / chunk) {
         let result = budget.json(&file);
         assert!(
             result.is_ok(),
@@ -192,16 +200,32 @@ fn every_visited_entry_and_json_byte_is_bounded() {
             budget.stats
         );
     }
-    assert_eq!(budget.stats.bytes, 1048576);
+    assert_eq!(budget.stats.bytes, MAX_TOTAL_BYTES);
     assert_eq!(budget.json(&file), Err(Stop::Limit));
-    assert_eq!(budget.stats.json_files, 64);
+    assert_eq!(budget.stats.json_files, MAX_TOTAL_BYTES / chunk + 1);
+    fs::write(&file, b"{}").unwrap();
+    let mut budget = Budget::with_clock(&|| false, &clock);
+    for _ in 0..MAX_JSON_FILES {
+        assert!(budget.json(&file).is_ok());
+    }
+    assert_eq!(budget.json(&file), Err(Stop::Limit));
+    assert_eq!(budget.stats.json_files, MAX_JSON_FILES);
 }
 #[test]
 fn delayed_call_is_not_a_hard_deadline_but_prevents_further_io() {
-    let mut budget = Budget::new(&|| false);
+    use std::{
+        cell::Cell,
+        time::{Duration, Instant},
+    };
+    let start = Instant::now();
+    let elapsed = Cell::new(Duration::ZERO);
+    let clock = || start + elapsed.get();
+    let mut budget = Budget::with_clock(&|| false, &clock);
     assert_eq!(
         budget.operation(|| {
-            std::thread::sleep(std::time::Duration::from_millis(35));
+            // A single blocked syscall cannot be preempted by the scan. On
+            // return, the budget must prevent the following operation.
+            elapsed.set(Duration::from_millis(420));
             Ok(())
         }),
         Err(Stop::Limit)
@@ -212,4 +236,47 @@ fn delayed_call_is_not_a_hard_deadline_but_prevents_further_io() {
         Err::<(), _>(Stop::Limit)
     );
     assert_eq!(budget.stats.operations, before);
+}
+
+#[test]
+fn fresh_post_single_pre_with_1947_history_and_200_stale_pre_json() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    // One project, 200 historical instance directories, 200 valid but
+    // unlocked PRE snapshots, plus 1,546 unrelated historical entries.
+    let history = root.join("old-project");
+    fs::create_dir(&history).unwrap();
+    for i in 0..200 {
+        let id = format!("old-pre-{i}");
+        let instance = history.join(&id);
+        fs::create_dir(&instance).unwrap();
+        fs::write(
+            instance.join("pre.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "instance_id":id,"name":"Historical PRE",
+                "host_process_id":crate::current_host_process_id(),
+                "watch_owner_id":uuid::Uuid::new_v4().to_string(),
+                "signal_state":"bypassed"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+    for i in 0..1546 {
+        File::create(root.join(format!("historic-{i}"))).unwrap();
+    }
+    let _one = pre(root, "fresh-pre", "Fresh PRE");
+    let first = scan_fixed(root);
+    limits(&first);
+    assert_eq!(first.stopped, None);
+    assert!(first.stats.json_files >= 201);
+    assert_eq!(first.single_available().unwrap().id, "fresh-pre");
+
+    let _two = pre(root, "second-pre", "Second PRE");
+    let second = scan_fixed(root);
+    limits(&second);
+    assert_eq!(second.stopped, None);
+    assert!(second.stats.json_files >= 202);
+    assert_eq!(second.candidates.len(), 2);
+    assert!(second.single_available().is_none());
 }

@@ -12,6 +12,41 @@
 
 namespace
 {
+// Exact 1,947-entry history, with 200 stale PRE records and no live owner.
+void seedPairHistory (const juce::File& sandbox)
+{
+    const auto root = sandbox.getChildFile ("tmp/kirin");
+    const auto history = root.getChildFile ("cap-history");
+    if (sandbox.isSymbolicLink() || root.isSymbolicLink() || history.exists()
+        || !history.isAChildOf (sandbox) || history.createDirectory().failed())
+        throw std::runtime_error ("pair test requires a private history fixture");
+    for (int i = 0; i < 200; ++i)
+    {
+        const auto id = "cap-stale-" + juce::String (i);
+        const auto instance = history.getChildFile (id);
+        const auto file = instance.getChildFile ("pre.json");
+        auto owner = juce::String ("00000000-0000-4000-8000-")
+            + juce::String::toHexString (i + 1).paddedLeft ('0', 12);
+        auto json = "{\"instance_id\":\"" + id + "\",\"watch_owner_id\":\"" + owner
+            + "\",\"host_process_id\":1,\"signal_state\":\"inactive\"}";
+        if (instance.createDirectory().failed() || file.exists())
+            throw std::runtime_error ("could not create private PRE fixture");
+        {
+            juce::FileOutputStream writer (file);
+            if (!writer.openedOk() || !writer.writeText (json, false, false, "\n"))
+                throw std::runtime_error ("could not write private PRE fixture");
+            writer.flush();
+            if (writer.getStatus().failed())
+                throw std::runtime_error ("could not flush private PRE fixture");
+        }
+        if (!file.setLastModificationTime (juce::Time::getCurrentTime() - juce::RelativeTime::days (7)))
+            throw std::runtime_error ("could not seed stale PRE");
+    }
+    for (int i = 0; i < 1546; ++i)
+        if (root.getChildFile ("cap-unused-" + juce::String (i)).create().failed())
+            throw std::runtime_error ("could not seed historical entry");
+}
+
 class AutomaticPairTest : private juce::Timer
 {
 public:
@@ -178,6 +213,7 @@ private:
 int main()
 {
     ReferenceValidationStorageSandbox sandbox;
+    seedPairHistory (sandbox.directory());
     hypha::pre_display::Controller::placeUnderForTest (sandbox.directory());
    #if JUCE_MAC
     initialiseBlindProductHostApplication();

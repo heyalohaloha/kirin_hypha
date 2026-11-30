@@ -3,6 +3,7 @@
 #include "../../src/live_compare/LiveCompareMatch.h"
 #include "../../src/live_compare/LiveCompareOffset.h"
 #include "AaxChunkChain.h"
+#include "DefectAlignmentDiagnostics.h"
 #include "../ChainMusic.h"
 
 #include <chrono>
@@ -201,6 +202,8 @@ namespace hypha::tests
 {
 void verifyLiveCompareOffset()
 {
+    defect_alignment_diagnostics::stagedDelay215 (require);
+    defect_alignment_diagnostics::coarseCallbackMatrix (require);
     chunkedPostKeepsItsWindows();
     wideDelaysAreFound();
     const auto broadband = [] (std::int64_t n) { return noise (n); };
