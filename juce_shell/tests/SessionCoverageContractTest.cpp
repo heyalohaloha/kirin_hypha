@@ -1,4 +1,5 @@
 #include "SessionCoverageContractTest.h"
+#include "MaximumPeakDisplayContract.h"
 #include "SessionPresentationContractTest.h"
 #include "SessionPresentationViewContract.h"
 #include "../src/HyphaObservatoryView.h"
@@ -31,7 +32,7 @@ bool samePixels (const juce::Image& a, const juce::Image& b)
     return true;
 }
 
-void verifyBoundCell (const observatory::View& view)
+void verifyBoundCell (const observatory::View& view, const text_style::ShownTextLog& log)
 {
     const auto body = view.bodyBounds();
     juce::Point<int> inside (-1, -1);
@@ -47,6 +48,7 @@ void verifyBoundCell (const observatory::View& view)
     while (top > body.getY() && isMaximum ({ inside.x, top - 1 })) --top;
     while (bottom + 1 < body.getBottom() && isMaximum ({ inside.x, bottom + 1 })) ++bottom;
     juce::Rectangle<int> numberArea (left, top, right - left + 1, bottom - top + 1);
+    verifyMaximumPeakLabel (view, numberArea, log, require);
     const bool compact = view.experienceFamily() == observatory::ExperienceFamily::compactMeter;
     numberArea.removeFromTop (compact ? juce::jmax (14, numberArea.getHeight() / 4)
         : juce::jlimit (14, 18, numberArea.getHeight() / 4));
@@ -319,7 +321,7 @@ void verifyNumericCoverageBoundary (KirinObservatoryFrame frame)
                 coverage.session.max_true_peak = peak;
                 view.setSessionCoverage (coverage);
                 require (samePixels (pending, paint()),
-                         "NUM RATE 1 S holds the painted lower-bound number within the same pending Session");
+                         "NUM RATE 1 s holds the painted lower-bound number within the same pending Session");
                 require (view.cumulativeMeterForDisplay().max_true_peak == peak,
                          "pending numerical hold leaves the published Session maximum unchanged");
             }
@@ -344,7 +346,7 @@ void verifyNumericCoverageBoundary (KirinObservatoryFrame frame)
             view.setSessionCoverage (coverage);
             const auto completed = paint();
             require (view.sessionMaximumBoundText().isEmpty() && ! samePixels (beforeCompletion, completed),
-                     "NUM RATE 1 S paints the completed MAX TP together with removal of its lower-bound sign");
+                     "NUM RATE 1 s paints the completed MAX TP together with removal of its lower-bound sign");
             view.setLevelNumericInterval (0);
             require (samePixels (completed, paint()), "tail completion paints the same facts as LIVE at every size");
             // Prime a completed hold, then make the coverage too old without changing generation/state.
@@ -381,13 +383,14 @@ void verifySessionCoverageContract()
     verifyHeldCoverage (frame);
     verifyPlayingAndTimeCapture (frame);
     verifyNumericCoverageBoundary (frame);
+    verifyForcedPeakMarker (require);
     observatory::View rounding (observatory::Role::post);
     rounding.setObservatoryFrame (frame, true);
     const std::pair<double, const char*> endpoints[] {
-        { 2.04, u8"≥ 2.0" }, { 2.06, u8"≥ 2.0" },
-        { -2.04, u8"≥ −2.1" }, { -2.06, u8"≥ −2.1" },
-        { 0.04, u8"≥ 0.0" }, { 0.06, u8"≥ 0.0" },
-        { -0.04, u8"≥ −0.1" }, { -0.06, u8"≥ −0.1" },
+        { 2.04, u8"2.0" }, { 2.06, u8"2.0" },
+        { -2.04, u8"−2.1" }, { -2.06, u8"−2.1" },
+        { 0.04, u8"0.0" }, { 0.06, u8"0.0" },
+        { -0.04, u8"−0.1" }, { -0.06, u8"−0.1" },
     };
     for (const auto& endpoint : endpoints)
     {
@@ -412,10 +415,10 @@ void verifySessionCoverageContract()
             juce::Graphics graphics (image);
             text_style::ShownTextLog log;
             view.paintEntireComponent (graphics, true);
-            require (view.sessionMaximumBoundText() == juce::String::fromUTF8 ("≥ −1.2")
+            require (view.sessionMaximumBoundText() == juce::String::fromUTF8 ("−1.2")
                      && log.texts().contains ("MAX TP"),
                      "all sizes render Max TP with an explicit confirmed lower bound");
-            verifyBoundCell (view);
+            verifyBoundCell (view, log);
             const auto output = juce::SystemStats::getEnvironmentVariable ("KIRIN_HYPHA_G2_TIME_ARTIFACTS", {});
             if (output.isNotEmpty())
             {

@@ -193,3 +193,290 @@ fn a_side_that_skipped_audio_across_a_wrap_is_not_held_forever() {
         "the hold ends once POST measured past the difference"
     );
 }
+
+/// Host position wraps; its optional continuous frame counter does not. The worker's local epoch
+/// and observed count cannot prove that the two tails happened in the same physical loop pass.
+fn feed_with_host_pass(session: &mut MeterSession, host_pass: i64, local_epoch: u64, level: f64) {
+    for position in (0..LOOP).step_by(BLOCK) {
+        let samples: Vec<_> = (position..position + BLOCK as i64)
+            .map(|n| level * (n as f64 * std::f64::consts::TAU * 997.0 / 48000.0).sin())
+            .collect();
+        assert!(session.push_active_at(
+            &samples,
+            MeterClockStart {
+                playback_start: Some(0),
+                position_samples: Some(position),
+                epoch: Some(local_epoch),
+                source: CaptureClockSource::ProjectTimeline,
+                auxiliary: crate::AuxiliaryClockSamples {
+                    source: crate::AuxiliaryClockSource::Vst3Continuous,
+                    samples: Some((host_pass - 1) * LOOP + position),
+                },
+                ..Default::default()
+            }
+        ));
+    }
+}
+
+#[test]
+fn first_view_cannot_pair_one_pass_late_at_the_same_endpoint() {
+    for lagging_pre in [false, true] {
+        let mut pre = MeterSession::new_in_epoch(48000, ChannelLayout::mono(), 1).unwrap();
+        let mut post = MeterSession::new_in_epoch(48000, ChannelLayout::mono(), 2).unwrap();
+        let mut state = TimeComparisonState::default();
+        feed_with_host_pass(&mut pre, 1, 1, 0.1);
+        feed_with_host_pass(&mut post, 1, 1, 0.1);
+        let ahead = if lagging_pre { &mut post } else { &mut pre };
+        feed_with_host_pass(ahead, 2, 2, 0.5);
+        join(&pre, &post, &mut state);
+        assert!(
+            state.point.is_none(),
+            "lagging_pre={lagging_pre}: equal project endpoint is a different physical pass"
+        );
+    }
+}
+
+#[test]
+fn skipped_pass_does_not_make_equal_local_epochs_the_same_physical_pass() {
+    let mut pre = MeterSession::new_in_epoch(48000, ChannelLayout::mono(), 1).unwrap();
+    let mut post = MeterSession::new_in_epoch(48000, ChannelLayout::mono(), 2).unwrap();
+    feed_with_host_pass(&mut pre, 1, 1, 0.1);
+    feed_with_host_pass(&mut post, 1, 1, 0.1);
+    feed_with_host_pass(&mut pre, 2, 2, 0.5);
+    // Model the entire second pass missing from POST's input. This is not an overflow reproducer.
+    feed_with_host_pass(&mut post, 3, 2, 0.2);
+    let mut state = TimeComparisonState::default();
+    join(&pre, &post, &mut state);
+    assert!(
+        state.point.is_none(),
+        "equal local epochs cannot replace a shared pass"
+    );
+}
+
+#[test]
+fn same_delayed_pass_still_compares_at_the_original_endpoint() {
+    let mut pre = MeterSession::new_in_epoch(48000, ChannelLayout::mono(), 1).unwrap();
+    let mut post = MeterSession::new_in_epoch(48000, ChannelLayout::mono(), 2).unwrap();
+    feed_with_host_pass(&mut pre, 2, 1, 0.5);
+    feed_with_host_pass(&mut post, 2, 1, 0.5);
+    let mut state = TimeComparisonState::default();
+    join(&pre, &post, &mut state);
+    let point = state
+        .point
+        .as_ref()
+        .expect("same delayed pass is still admitted");
+    assert_eq!(point.wire.endpoint, Some(LOOP));
+    assert!(
+        point.wire.values[2].is_some_and(|value| value.abs() < 1e-6),
+        "matched True Peak"
+    );
+    assert!(
+        point.wire.values[0].is_some_and(|value| value.abs() < 1e-6),
+        "matched loudness"
+    );
+}
+
+#[test]
+fn absent_different_or_unproved_short_aux_keeps_the_legacy_join() {
+    use crate::meter_session::TimeAuxiliaryClock;
+    use crate::AuxiliaryClockSource::{AudioUnitRender, Vst3Continuous};
+
+    let mut pre = MeterSession::new_in_epoch(48000, ChannelLayout::mono(), 1).unwrap();
+    let mut post = MeterSession::new_in_epoch(48000, ChannelLayout::mono(), 2).unwrap();
+    feed_with_host_pass(&mut pre, 1, 1, 0.5);
+    feed_with_host_pass(&mut post, 1, 1, 0.5);
+
+    let original_pre = pre.time_raw_tail(1).pop().unwrap().wire;
+    let original_post = post.time_raw_tail(1).pop().unwrap();
+    for (remote_source, proved_long) in [
+        (None, true),
+        (Some(AudioUnitRender), true),
+        (Some(Vst3Continuous), false),
+    ] {
+        let mut remote = original_pre;
+        let mut local = original_post.clone();
+        // The disagreement is intentionally large enough to trigger the wall only in a
+        // positively long, same-source pair. The legacy controls must still show a value.
+        remote.auxiliary = remote_source.and_then(|source| TimeAuxiliaryClock::new(source, 0));
+        if !proved_long {
+            remote.continuous_frames = 48_000;
+            local.wire.continuous_frames = 48_000;
+        }
+        let publication = TimePublication {
+            span: remote.span,
+            points: vec![remote],
+        };
+        let mut state = TimeComparisonState::default();
+        state.ingest(Some(&publication), &[local], &mut MeterHistory::new());
+        let value = state.point.as_ref().and_then(|point| point.wire.values[2]);
+        assert!(
+            value.is_some_and(|value| value.abs() < 1e-6),
+            "legacy route {remote_source:?}, {proved_long}"
+        );
+    }
+}
+
+#[test]
+fn only_two_distinct_long_cells_establish_or_replace_exact_k() {
+    use crate::meter_session::TimeAuxiliaryClock;
+    use crate::AuxiliaryClockSource::{AudioUnitRender, Vst3Continuous};
+
+    let mut session = MeterSession::new_in_epoch(48000, ChannelLayout::mono(), 1).unwrap();
+    feed_with_host_pass(&mut session, 1, 1, 0.5);
+    let template = session.time_raw_tail(1).pop().unwrap().wire;
+    let points = |slot, offset, source| {
+        let x = 48_000_i64 + slot * 4_800_i64;
+        let pre = TimeWirePoint {
+            observed: x as u64,
+            endpoint: Some(x),
+            auxiliary: TimeAuxiliaryClock::new(Vst3Continuous, x),
+            ..template
+        };
+        let post = TimeWirePoint {
+            auxiliary: TimeAuxiliaryClock::new(source, x + offset),
+            ..pre
+        };
+        (pre, post)
+    };
+    let mut state = auxiliary::Alignment::default();
+    let (p1, q1) = points(1, 10, Vst3Continuous);
+    let (p2, q2) = points(2, 10, Vst3Continuous);
+    let (p3, q3) = points(3, 11, Vst3Continuous);
+    let (p4, q4) = points(4, 11, Vst3Continuous);
+    state.observe_sources(p1, q1);
+
+    state.learn(p1, q1, false);
+    state.learn(p2, q2, false);
+    assert!(
+        state.allows(p3, q3, false),
+        "short cold runs must not teach K"
+    );
+
+    state.learn(p1, q1, true);
+    state.learn(p1, q1, true);
+    assert!(
+        state.allows(p3, q3, false),
+        "polling one cell must not teach K"
+    );
+    state.learn(p2, q2, true);
+    assert!(!state.allows(p3, q3, false), "known K is exact");
+    state.clear_pending(); // STOP / seek retires an incomplete probe, not the established K.
+    state.learn(p3, q3, false);
+    state.learn(p4, q4, false);
+    assert!(
+        !state.allows(p4, q4, false),
+        "a short repetitive alias must not replace K"
+    );
+    assert!(
+        state.allows(p2, q2, false),
+        "confirmed offset remains usable"
+    );
+
+    state.learn(p3, q3, true);
+    assert!(
+        !state.allows(p3, q3, true),
+        "one long cell does not replace known K"
+    );
+    state.learn(p4, q4, true);
+    assert!(
+        state.allows(p4, q4, true),
+        "two matching long cells confirm a new K"
+    );
+    assert!(!state.allows(p2, q2, false));
+
+    let (_, switched) = points(4, 11, AudioUnitRender);
+    state.observe_sources(p4, switched);
+    assert!(
+        state.allows(p4, switched, true),
+        "mixed source keeps legacy behavior"
+    );
+    state.observe_sources(p3, q3);
+    assert!(
+        state.allows(p2, q2, false),
+        "returning source cannot restore discarded K"
+    );
+}
+
+#[test]
+fn aux_outage_requires_two_complete_cells_and_return_requires_recalibration() {
+    use crate::meter_session::TimeAuxiliaryClock;
+    use crate::AuxiliaryClockSource::Vst3Continuous;
+
+    for missing_pre in [false, true] {
+        let mut pre = MeterSession::new_in_epoch(48_000, ChannelLayout::mono(), 1).unwrap();
+        let mut post = MeterSession::new_in_epoch(48_000, ChannelLayout::mono(), 2).unwrap();
+        feed_with_host_pass(&mut pre, 1, 1, 0.1);
+        feed_with_host_pass(&mut post, 1, 1, 0.1);
+        let a = pre.time_raw_tail(1).pop().unwrap().wire;
+        let b = post.time_raw_tail(1).pop().unwrap();
+        let cell = |i: i64, available: bool, offset: i64| {
+            let at = 96_000_i64 + i * 4_800;
+            let point = |prior: TimeWirePoint, present, drift| TimeWirePoint {
+                observed: at as u64,
+                endpoint: Some(at),
+                continuous_frames: at as u64,
+                auxiliary: if present {
+                    TimeAuxiliaryClock::new(Vst3Continuous, at + drift)
+                } else {
+                    None
+                },
+                ..prior
+            };
+            let pre = point(a, available || !missing_pre, 0);
+            let post = TimeRawPoint {
+                wire: point(b.wire, available || missing_pre, offset),
+                completed: b.completed,
+            };
+            (pre, post)
+        };
+        let mut state = TimeComparisonState::default();
+        let mut history = MeterHistory::new();
+        let read = |state: &mut TimeComparisonState, history: &mut MeterHistory, rows: &[_]| {
+            let (points, post): (Vec<_>, Vec<_>) = rows.iter().cloned().unzip();
+            state.ingest(
+                Some(&TimePublication {
+                    span: a.span,
+                    points,
+                }),
+                &post,
+                history,
+            );
+            state.point.is_some()
+        };
+        assert!(read(
+            &mut state,
+            &mut history,
+            &[cell(0, true, 10), cell(1, true, 10)]
+        ));
+        state.fail(TimeComparisonReason::Stopped);
+        assert!(read(&mut state, &mut history, &[cell(2, true, 10)]));
+        let isolated = [cell(3, false, 10)];
+        assert!(read(&mut state, &mut history, &isolated));
+        assert!(read(&mut state, &mut history, &isolated)); // Repeated polling is not a second cell.
+        assert!(read(&mut state, &mut history, &[cell(4, true, 10)]));
+        assert!(read(
+            &mut state,
+            &mut history,
+            &[cell(5, false, 10), cell(6, false, 10)]
+        ));
+        if !missing_pre {
+            // POST's recovered AUX is already visible; PRE's still on the preceding endpoint.
+            let points = vec![cell(6, false, 10).0];
+            state.ingest(
+                Some(&TimePublication {
+                    span: a.span,
+                    points,
+                }),
+                &[cell(7, true, 10).1],
+                &mut history,
+            );
+            assert!(
+                state.point.is_none(),
+                "publication lag cannot show the old no-AUX point"
+            );
+        }
+        assert!(!read(&mut state, &mut history, &[cell(7, true, 10)]));
+        assert!(!read(&mut state, &mut history, &[cell(8, true, 11)]));
+        assert!(read(&mut state, &mut history, &[cell(9, true, 11)]));
+    }
+}
