@@ -183,7 +183,7 @@ test('README states the product facts first and links every manual page', () => 
   for (const row of [
     /\| Price \| Free \|/,
     /\| License \| GPLv3 /,
-    /\| Latest version \| \d+\.\d+\.\d+ /,
+    /\| Latest release \| \[See the version and its release notes\]\(https:\/\/github\.com\/heyalohaloha\/kirin_hypha\/releases\/latest\) \|/,
     /\| macOS \| macOS 12 or later, Universal \(Apple Silicon and Intel\): AU, VST3 and AAX Native/,
     /\| Windows \| Windows 10 or 11, x64: VST3 and AAX Native/,
     /\| DAWs \| /,
@@ -228,18 +228,23 @@ test('README and docs/manual links and anchors resolve', () => {
   ]);
 });
 
-test('README names one release version wherever it states the current release', () => {
+test('README points to published Latest without asserting a pending source version is available', () => {
   const readme = fs.readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
-  const found = [
-    /Download (\d+\.\d+\.\d+)<\/b>/g,
-    /\| Latest version \| (\d+\.\d+\.\d+) /g,
-    /Hypha (\d+\.\d+\.\d+) is available/g,
-    /releases\/(?:download|tag)\/v(\d+\.\d+\.\d+)/g,
-    /Kirin-Hypha-(\d+\.\d+\.\d+)-(?:macOS|Windows)/g,
-    /Update information in (\d+\.\d+\.\d+)/g,
-  ].map((pattern) => [...readme.matchAll(pattern)].map((match) => match[1]));
-  for (const versions of found) assert.ok(versions.length > 0, 'each release statement is present');
-  assert.equal(new Set(found.flat()).size, 1, `one version: ${[...new Set(found.flat())].join(', ')}`);
+  const publicSections = ['Download', 'Update information', '更新情報'].map(name => {
+    const heading = '## ' + name + '\n';
+    const start = readme.indexOf(heading);
+    assert.ok(start >= 0, 'missing heading: ' + name);
+    const rest = readme.slice(start + heading.length);
+    return rest.split(/\n## /, 1)[0];
+  });
+  for (const section of publicSections) {
+    assert.match(section, /\]\(https:\/\/github\.com\/heyalohaloha\/kirin_hypha\/releases\/latest\)/);
+    assert.doesNotMatch(section, /releases\/(?:download\/v|tag\/v|latest\/download\/)/);
+    assert.doesNotMatch(section, /Kirin-Hypha-\d+\.\d+\.\d+-(?:macOS|Windows)/);
+  }
+  assert.doesNotMatch(readme, /(?:Download|Update information in|Hypha) \d+\.\d+\.\d+(?:<\/b>| is available|\r?$)/m);
+  assert.match(publicSections[0], /included INSTALL\.txt identifies its version/);
+  assert.match(publicSections[0], /companion manifest and checksums to verify the ZIP and source commit/);
 });
 
 test('published release commit rewrites retain verifiable immutable provenance', () => {

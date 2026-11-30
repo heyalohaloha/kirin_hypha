@@ -5,6 +5,31 @@
 
 namespace hypha::tests
 {
+template<class Require> void verifyCandidateTailPairWithDiagnostics (Require require)
+{
+    using Clock = std::chrono::steady_clock;
+    const auto runStarted = Clock::now();
+    const auto elapsedMs = [] (Clock::time_point since)
+    {
+        return std::chrono::duration_cast<std::chrono::milliseconds> (Clock::now() - since).count();
+    };
+    const auto run = [&] (const char* label, auto&& step)
+    {
+        const auto started = Clock::now();
+        std::cerr << "Candidate tail pair begin: " << label << " total_ms=" << elapsedMs (runStarted) << '\n';
+        step();
+        std::cerr << "Candidate tail pair end: " << label << " case_ms=" << elapsedMs (started)
+                  << " total_ms=" << elapsedMs (runStarted) << '\n';
+    };
+    run ("busy start", [&] { verifyCandidateTailAfterBusyStart (require); });
+    run ("withdrawal receipt, Reaper clock", [&] { verifyCandidateTailWithdrawalReceipt (require, false); });
+    run ("withdrawal receipt, AAX clock", [&] { verifyCandidateTailWithdrawalReceipt (require, true); });
+    run ("expired source, still present", [&] { verifyCandidateExpiredSourceTail (require, false); });
+    run ("expired source, removed", [&] { verifyCandidateExpiredSourceTail (require, true); });
+    run ("pair changed", [&] { verifyTailSurvivesPairChange (require); });
+    run ("POST only return", [&] { verifyCandidatePostOnlyReturn (require); });
+}
+
 template<class Require> void verifyCandidateProduct (Require require, const juce::File& storage)
 {
     using namespace live_compare;

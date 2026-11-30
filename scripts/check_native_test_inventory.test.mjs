@@ -173,9 +173,20 @@ test('initial source phase wait has release selection, build target and updated 
   assert.ok(selection.test('kirin_reference_initial_source_phase_wait'));
   const targets = source.match(/JUCE_TEST_TARGETS=\(([\s\S]*?)\n\)/)[1].trim().split(/\s+/);
   assert.equal(targets.filter(name => name === 'KirinInitialSourcePhaseWaitTests').length, 1);
-  assert.match(source, /^JUCE_TEST_COUNT=380$/m);
+  assert.match(source, /^JUCE_TEST_COUNT=400$/m);
 });
 
+
+test('Version reattachment has portable policy coverage and Mac runtime cases', () => {
+  const source = readFileSync(new URL('./test_release_source.sh', import.meta.url), 'utf8');
+  const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const cmake = readFileSync(new URL('../juce_shell/cmake/ShellRepairTests.cmake', import.meta.url), 'utf8');
+  const policy = 'kirin_reference_version_reattach_intent';
+  assert.ok(source.includes(policy) && ci.includes(policy) && cmake.includes(policy));
+  for (const name of ['blind-manifest-omission', 'blind-reattach-same', 'blind-reattach-other', 'blind-reattach-expired', 'blind-reattach-retained', 'blind-reattach-closed', 'blind-reattach-read-retry', 'reattach-normal-resume', 'reattach-normal-late', 'reattach-normal-repeat', 'reattach-normal-retained', 'reattach-first-expired', 'reattach-first-closed', 'reattach-next-publication', 'reattach-new-path', 'reattach-copy-blocked', 'reattach-failure-lifetime', 'reattach-stale-proof', 'reattach-reuse-copy', 'reattach-copy-required', 'blind-reattach-end', 'reattach-blocked-reader'])
+    assert.ok(source.includes(name) && cmake.includes(name), name);
+  assert.match(source, /^  JUCE_TEST_COUNT=443$/m);
+});
 
 test('all LISTEN layout shards use fixed CTest count, arguments, timeout and release selectors', () => {
   const source = readFileSync(new URL('./test_release_source.sh', import.meta.url), 'utf8');
@@ -196,7 +207,7 @@ test('all LISTEN layout shards use fixed CTest count, arguments, timeout and rel
   ]);
   const releaseArgs = source.match(/JUCE_TEST_TARGETS=\(([\s\S]*?)\n\)/)[1].trim().split(/\s+/);
   assert.equal(releaseArgs.filter(target => target === 'KirinListenTextLayoutTests').length, 1);
-  assert.match(source, new RegExp(`^JUCE_TEST_COUNT=${346 + expected.size - 1}$`, 'm'));
+  assert.match(source, new RegExp(`^JUCE_TEST_COUNT=${366 + expected.size - 1}$`, 'm'));
 
   const parent = path.join(process.cwd(), 'target', 'native-inventory-fixtures');
   mkdirSync(parent, { recursive: true });

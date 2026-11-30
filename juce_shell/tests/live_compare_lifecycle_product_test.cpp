@@ -117,8 +117,14 @@ private:
     void timerCallback() override
     {
         if (Steady::now() - began >= std::chrono::seconds (mode == "restore-matched-listen" ? 55 : 45))
+        {
             std::cerr << "Live lifecycle timeout stage=" << stage << " blocks=" << blocks.load()
                       << " pre=" << post->liveCompareStatus().preAudible << " ready=" << post->liveCompareStatus().matchReady << '\n';
+            if (mode == "restore-invalid")
+                std::cerr << "Restore readiness: blind_stage=" << restoreReadyMark.stage << " reason="
+                          << restoreReadyMark.reason << " observation=" << restoreReadyMark.observation
+                          << " played_bits=" << restoreReadyMark.played << '\n';
+        }
         require (Steady::now() - began < std::chrono::seconds (mode == "restore-matched-listen" ? 55 : 45), "scenario timed out");
         switch (stage)
         {
@@ -292,6 +298,9 @@ private:
             {
                 post->serviceLiveBlind();
                 const auto status = post->liveBlindStatus();
+                if (mode == "restore-invalid")
+                    restoreReadyMark = { static_cast<int> (status.stage), static_cast<int> (status.reason),
+                                         static_cast<int> (status.observation), static_cast<int> (status.trial.played) };
                 if (mode == "restore-approval")
                 {
                     // A limited master: BLIND lowers POST at once (no approval stage) and a restore
