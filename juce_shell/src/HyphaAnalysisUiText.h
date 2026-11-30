@@ -19,20 +19,18 @@ inline juce::String slotsInUse (const juce::String& ownerNames)
     return text;
 }
 
-// 2026-10-18: the holders of the two slots, slot by slot. A holder whose name could not be
-// read (another Hypha build in this DAW process) is counted as "another Hypha", never left out.
-inline juce::String slotOwnerNames (const juce::StringArray& names)
+// Never present a full count for a lock error or an incomplete observation.
+inline juce::String slotOccupancyLabel (unsigned occupied)
 {
-    juce::StringArray shown;
-    for (const auto& name : names)
-        shown.add (name.trim().isNotEmpty() ? name.trim() : i18n::tr ("another Hypha"));  // names stay as written
-    return shown.joinIntoString (", ");
+    if (occupied == 8u)
+        return "8 SLOTS";
+    return {};
 }
 
-// What a view waiting for a slot shows: who holds the slots and how one frees. It starts by itself.
+// What a view waiting for a slot shows: when the slots are full and how one frees. It starts by itself.
 inline juce::String slotsInUseStatus (const juce::String& ownerNames)
 {
-    return slotsInUse (ownerNames) + (ownerNames.isNotEmpty() ? " / SET ONE TO LEVEL OR CLOSE IT"
+    return slotsInUse (ownerNames) + (ownerNames.isNotEmpty() ? " / CLOSE ONE OR SWITCH IT TO LEVEL"
                                                               : " / SET ANOTHER VIEW TO LEVEL OR CLOSE IT");
 }
 

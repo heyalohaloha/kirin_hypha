@@ -87,6 +87,12 @@ namespace hypha
     juce::String displayableText (const juce::String& text);
     // The system's Japanese-capable text font at the height of a font the contract already chose.
     juce::Font nativeTextFontLike (const juce::Font& contracted);
+    juce::Font ivorySongFontLike (const juce::Font& contracted);
+    // Common text floor; the overload also keeps legacy fixed-size panels on their original face.
+    juce::Font minimumLabelFont (const presentation::Context&, typography::TextRole, typography::Composition);
+    juce::Font minimumLabelFont (const juce::Font& contracted, float height, bool fixed = false);
+    bool sameFaceHasGlyph (const juce::Font&, juce::juce_wchar character);
+    juce::Font symbolFontLike (const juce::Font& contracted, juce::juce_wchar character);
     bool usingKimeraTypography() noexcept;
     const char* nativeFallbackLabelFontFamily() noexcept;
     const char* nativeFallbackMonoFontFamily() noexcept;

@@ -219,15 +219,15 @@ void AttackComponent::drawHeaderChrome (juce::Graphics& g, const attack_ui::Layo
     else if (shape.arrangement == attack_ui::Arrangement::lanes)
         attack_lane_painter::drawFitting (g, paired
             ? std::initializer_list<juce::String> {
-                  "10 ms RMS / 6 S   PRE trace / POST body   bars POST - PRE",
-                  "RMS / 6 S / bars POST-PRE", "bars POST-PRE" }
+                  "10 ms RMS / 6 s   PRE trace / POST body   bars POST - PRE",
+                  "RMS / 6 s / bars POST-PRE", "bars POST-PRE" }
             : std::initializer_list<juce::String> {
-                  "10 ms RMS / 6 S   POST body   bars POST values",
-                  "RMS / 6 S / POST values", "POST values" },
+                  "10 ms RMS / 6 s   POST body   bars POST values",
+                  "RMS / 6 s / POST values", "POST values" },
             header, presentationContext, typography::TextRole::legend,
             juce::Justification::centredLeft);
     else if (shape.arrangement == attack_ui::Arrangement::line)
-        attack_lane_painter::drawFitting (g, { paired ? "6 S / POST-PRE" : "6 S / POST" },
+        attack_lane_painter::drawFitting (g, { paired ? "6 s / POST-PRE" : "6 s / POST" },
             header, presentationContext, typography::TextRole::legend,
             juce::Justification::centredLeft);
 }

@@ -68,7 +68,7 @@ inline std::vector<Notice> notices()
     add ("MATCH waits for more signal");
     for (const auto& notice : matchSpanNotices) add (notice.english);
     add (formatChangedStart.english);
-    add ("Repeated audio: checked per block");
+    add ("Repeated audio: position checked each time");
     add ("Aligning A"); add (live_compare_ui::positionNotice (true)); add (live_compare_ui::candidateUnconfirmedNotice());
     add ("LISTEN is not active");
     add ("MATCH first");

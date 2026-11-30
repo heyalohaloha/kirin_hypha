@@ -11,6 +11,8 @@ blind_ui::Screen versionBlindScreen (const State& state)
     screen.title = revealed ? "BLIND RESULT" : "VERSION BLIND";
     if (state.blindPhase == BlindPhase::invalidated)
         screen.instruction = "Blind stopped; A plays";
+    else if (state.versionMediaWaiting)
+        screen.instruction = "CHECKING";
     else if (state.blindPhase == BlindPhase::starting)
         screen.instruction = state.transportPlaying ? "Preparing the sources; A plays" : "Play the DAW to begin";
     else if (revealed)
@@ -33,13 +35,15 @@ blind_ui::Screen versionBlindScreen (const State& state)
     if (active || revealed) blind_ui::keepStoppedGuidanceRows (screen);
     // Only while the trial runs; a stopped Blind keeps the generic refusal (a request it kept is not a switch).
     screen.sourceReason = ! (active || revealed) ? juce::String()
+                        : state.versionMediaWaiting ? juce::String ("CHECKING")
                         : state.blindPaused ? juce::String ("Play the DAW to continue")
                         : state.pendingBlindStimulus != 0 ? juce::String ("Switching the source") : juce::String();
     screen.sourceOneEnabled = ! state.blindPaused && state.pendingBlindStimulus != 1;
     screen.sourceTwoEnabled = ! state.blindPaused && state.pendingBlindStimulus != 2;
     screen.audible = state.activeBlindStimulus;
     screen.revealShown = active;
-    screen.revealEnabled = bothHeard;
+    if (state.versionMediaWaiting) screen.revealReason = "CHECKING";
+    screen.revealEnabled = bothHeard && !state.versionMediaWaiting && !state.blindOutsideSong;
     screen.endTitle = "End Blind Compare and return to live A.";
     return screen;
 }

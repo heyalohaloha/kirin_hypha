@@ -1,5 +1,6 @@
 #include "HyphaLiveBlindComponent.h"
 #include "HyphaBlindPreferenceText.h"
+#include "HyphaLanguage.h"
 #include <cmath>
 #include <limits>
 namespace hypha::live_blind_ui
@@ -61,6 +62,7 @@ void Component::retainPreferenceNotes()
     memory->preferenceFallback |= current.trial.usedPostFallback;
     memory->preferenceTimingFallback |= current.trial.fallbackForTiming;
     memory->preferenceCeilingFallback |= current.trial.fallbackForCeiling;
+    memory->preferenceTimingNotRelistened |= current.trial.timingNotRelistened;
     // An estimate first measured after the round's own answer belongs to no answer (INV-LC19).
     if (current.contentNoticeMs != 0 && ! (current.trial.revealed && currentRoundAnswered()))
         memory->preferenceContentNoticeMs = current.contentNoticeMs;
@@ -93,6 +95,7 @@ void Component::choosePreference (int source)
             current.trial.usedPostFallback = now.trial.usedPostFallback;
             current.trial.fallbackForTiming = now.trial.fallbackForTiming;
             current.trial.fallbackForCeiling = now.trial.fallbackForCeiling;
+            current.trial.timingNotRelistened = now.trial.timingNotRelistened;
         }
     retainPreferenceNotes();
     preferenceBusy = false;
@@ -197,7 +200,7 @@ void Component::decoratePreference (blind_ui::Screen& screen) const
         return;
     }
     screen.guessShown = true; screen.guessOpen = memory->preference.canAnswer(); screen.guessAnswer = 0;
-    screen.guessQuestion = "Which do you prefer?";
+    screen.guessQuestion = i18n::tr ("Which do you prefer?"); // localized screen only; keep fixed action labels
     screen.guessQuestionFixed = true;
     screen.guessOutcome = blind_preference::roundProgress(memory->preference.roundNumber(),memory->preference.planned());
 }

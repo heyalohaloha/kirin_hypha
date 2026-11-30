@@ -279,6 +279,8 @@ void verifyEmbeddedPreLabelOutsideNeedle()
 }
 
 #include "MetricInstrumentTextContract.h"
+#include "MetricReferencePendingTextContract.h"
+#include "IvoryReferenceFactsContract.h"
 void controls (observatory::View& view)
 {
     check (view.lu().controlFontHeightForTest() >= 12, "control font floor");
@@ -462,7 +464,13 @@ void verifyMetricFaceContract()
     verifyCrestNeedleStyle (*embeddedMid(), check);
     metric_reference_state_contract::run (check);
     // Every UI render mode runs this file first; the words are checked once, in the metric face's own test.
-    if (std::getenv ("HYPHA_METRIC_FACE_ONLY") != nullptr) metric_text_contract::run (embeddedMid());
+    if (std::getenv ("HYPHA_METRIC_FACE_ONLY") != nullptr)
+    {
+        const auto bank = embeddedMid();
+        metric_pending_text_contract::run (bank);
+        ivory_reference_facts_contract::verify (bank);
+        metric_text_contract::run (bank);
+    }
     for (const auto role : {observatory::Role::pre, observatory::Role::post})
         for (const int width : {300,450,600,900})
             for (const auto face : {Face::psr,Face::crest,Face::sharp}) verify (role,width,face);

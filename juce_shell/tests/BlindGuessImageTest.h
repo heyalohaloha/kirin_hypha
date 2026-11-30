@@ -369,8 +369,16 @@ void verifyBlindGuessAndImage (Require check)
         namedNote.note = "Audio estimate: A may have been 12.34 ms off";
         const auto expectedEstimate = language == i18n::Language::english
             ? juce::String ("Audio estimate: POST box may have been 12.34 ms off")
-            : juce::String::fromUTF8 (u8"音の推定：POST boxが12.34 msずれていた可能性");
+            : juce::String::fromUTF8 (u8"音からの推定：POST boxが約12.34 msずれた可能性");
         require (blind_image::detail::noteWithNames (namedNote) == expectedEstimate, "A/B estimate uses the typed name");
+        namedNote.note = "Chain audio was used briefly / " + namedNote.note;
+        const auto separator = juce::String::fromUTF8 (language == i18n::Language::english ? " / " : u8" ／ ");
+        require (blind_image::detail::noteWithNames (namedNote)
+                     == i18n::tr ("Chain audio was used briefly") + separator + expectedEstimate,
+                 "an adjacent note must not alter the estimate's typed name, value or uncertainty");
+        namedNote.note = "Chain audio was used briefly";
+        require (blind_image::detail::noteWithNames (namedNote) == i18n::tr (namedNote.note),
+                 "a notice without the estimate is not rewritten");
         {
             text_style::ShownTextLog sharedPaint;
             const auto shared = blind_image::renderShared (namedNote, 540);
@@ -445,7 +453,9 @@ void verifyBlindGuessAndImage (Require check)
                         + item.text + " / " + items[j].text + " " + item.area.toString() + " / " + items[j].area.toString());
                 const bool name = facts.nameA.contains (item.text) || facts.nameB.contains (item.text);
                 if (! name && allowed.count (item.text) == 0) prose << item.text << " ";
-                if (i + 2 < items.size()) require (item.area.getBottom() <= layout.rule, "everything else stands above the closing");
+                if (i + 2 < items.size()) require (item.area.getBottom() <= layout.rule, "everything else stands above the closing: "
+                    + juce::String (language == i18n::Language::japanese ? "ja " : "en ") + juce::String (variant)
+                    + " " + item.area.toString() + " above " + juce::String (layout.rule));
             }
             const auto notes = (facts.loweredDb > 0.0 ? i18n::tr ("Lowered 2.0 dB to avoid clipping") : juce::String())
                 + blind_image::detail::noteWithNames (facts);

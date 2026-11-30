@@ -23,7 +23,7 @@ inline constexpr std::array<std::array<const char*, choiceLimit>, fieldCount> la
     { "STD", "OFF", "1/24 oct", "1/12 oct", "1/6 oct", "1/24-1/6 oct", "1/12-1/3 oct", "1/6-1/2 oct" },
     { "1", "0.7", "1.3" },
     { "ON", "OFF", "SLOW" },
-    { "LIVE", "0.2 S", "0.5 S", "1 S" },
+    { "LIVE", "0.2 s", "0.5 s", "1 s" },
     { "40 dB/s", "20 dB/s", "12 dB/s", "6 dB/s" },
     { "STD", "RICH" }
 }};

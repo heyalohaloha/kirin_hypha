@@ -1,6 +1,6 @@
 #pragma once
 
-#include "HyphaBoundedText.h"
+#include "HyphaMaximumPeakDisplay.h"
 #include "HyphaTextStyle.h"
 #include "HyphaTheme.h"
 
@@ -17,15 +17,14 @@ inline void paintRow (juce::Graphics& g, juce::Rectangle<int> area, const juce::
     g.setFont (labelFont (context, typography::TextRole::metricLabel, typography::Composition::facts));
     text_style::drawText (g, key, name, juce::Justification::centredLeft);
     g.setColour (available ? COL_OBSERVATORY_VALUE : COL_MUTED);
-    if (bound.isEmpty())
-        drawTabularText (g, monoFont (context, typography::TextRole::primaryValue, typography::Composition::facts),
-                         value, columns.reduced (3, 0).toFloat(), juce::Justification::centred);
-    else
-        bounded_text::metricState (g, bound, columns.reduced (3, 0).toFloat(), context,
-                                   typography::TextRole::primaryValue, juce::Justification::centred);
+    const auto unitFont = labelFont (context, typography::TextRole::unit, typography::Composition::facts);
+    const auto peak = maximum_peak_display::appearance (unit, bound, unitFont, static_cast<float> (unitBox.getWidth()));
+    maximum_peak_display::paintNumber (g, monoFont (context, typography::TextRole::primaryValue,
+        typography::Composition::facts), value, bound, peak.prefix, columns.reduced (3, 0).toFloat(),
+        juce::Justification::centred);
     g.setColour (COL_TEXT_TERTIARY);
     g.setFont (labelFont (context, typography::TextRole::unit, typography::Composition::facts));
-    text_style::drawText (g, unit, unitBox, juce::Justification::centredRight);
+    maximum_peak_display::paintUnit (g, peak.unit, bound, unitBox.toFloat(), juce::Justification::centredRight);
 }
 
 inline juce::Rectangle<int> take (juce::Rectangle<int>& area, int left)
