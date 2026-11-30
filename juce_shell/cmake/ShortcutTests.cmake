@@ -19,4 +19,7 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
         add_test(NAME kirin_shortcut_${role_lower}_actions COMMAND ${target} actions)
         set_tests_properties(kirin_shortcut_${role_lower}_actions PROPERTIES TIMEOUT 120)
     endforeach()
+    # The Windows key-down model alone, before any window opens.
+    add_test(NAME kirin_shortcut_windows_space_model COMMAND KirinShortcutPOSTTests windows-space-model)
+    set_tests_properties(kirin_shortcut_windows_space_model PROPERTIES TIMEOUT 60)
 endif()
