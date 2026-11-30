@@ -58,12 +58,13 @@ namespace hypha::reference_audition
         for (int channel = 0; channel < channels; ++channel)
             std::memcpy (liveScratch.getWritePointer (channel), buffer.getReadPointer (channel),
                          static_cast<size_t> (count) * sizeof (float));
-        if (available > 0 && (side == 1 || rtSourceBlend > 0.0f))
+        if (available > 0)
         {
             // JUCE keeps the two channel pointers in its inline array. This view
             // neither allocates sample memory nor resizes the prepared scratch.
             juce::AudioBuffer<float> region (buffer.getArrayOfWritePointers(), channels, first, available);
-            const auto pageResult = pages.renderResult (region, sourceFirst, bGain);
+            const auto pageResult = pages.needsReplacement() ? AudioPages::RenderResult::waitingForPages
+                                                            : pages.renderResult (region, sourceFirst, bGain);
             if (pageResult != AudioPages::RenderResult::rendered)
             {
                 // A cache miss is a recoverable preparation wait, not evidence that the

@@ -129,8 +129,22 @@ std::future<RuntimeContentAlignment> RuntimeV2Controller::searchAlignment (
     catch (const std::system_error&) { return {}; }
 }
 
-void RuntimeV2Controller::clearPreparedWorkspace()
+bool RuntimeV2Controller::releaseDiscardedBank()
 {
+    if (!discardedBank) return true;
+    if (discardedBank != activePages.load() && discardedBank->openGeneration() == discardedOpen
+        && discardedBank->tryRetireVersion (discardedOpen) == AudioPages::Retirement::busy) return false;
+    discardedBank = nullptr;
+    return true;
+}
+
+void RuntimeV2Controller::clearPreparedWorkspace (bool transferring)
+{
+    if (!transferring && preparedWorkspace && preparedWorkspace->stagedBank)
+    {
+        discardedBank = preparedWorkspace->stagedBank;
+        discardedOpen = preparedWorkspace->stagedOpen;
+    }
     if (preparedWorkspace) retireVersionSearch (preparedWorkspace->versionPosition.search);
     preparedWorkspace.reset();
     const juce::ScopedLock lock (stateLock);
@@ -226,7 +240,7 @@ bool RuntimeV2Controller::servicePreparedWorkspace (const Configuration& configu
     if (deferredRevokeWaiting()) return true;
     auto completed = std::move (prepared);
     retireVersionSearch (completed.versionPosition.search);
-    clearPreparedWorkspace();
+    clearPreparedWorkspace (true);
     finishWorkspaceSelection (std::move (completed));
     return true;
 }

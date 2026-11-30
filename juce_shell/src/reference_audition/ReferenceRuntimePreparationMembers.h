@@ -35,6 +35,9 @@
             double rangeShortfallDb = 0.0; // MATCH の幅で残る差（正：A より小さい、負：大きい）
             double requiredGainDb = 0.0;   // 上限が無ければ掛ける gain（A を下げる申し出の量）
             bool valid = false;
+            std::optional<std::chrono::steady_clock::time_point> reattachDeadline;
+            juce::String reattachPublicationHash;
+            std::optional<std::uint64_t> reattachAudibleBaseline;
         };
 
         struct MatchLevels { double loudness = 0.0, peak = 0.0; };
@@ -86,6 +89,8 @@
             std::shared_ptr<const RuntimeSource> source;
             juce::String sourceKey, adoptionKey;
             std::int64_t preparedAtMs = 0;
+            AudioPages* stagedBank = nullptr;
+            std::uint64_t stagedOpen = 0;
             bool staged = false, returnStarted = false, songEntry = false;
             std::int64_t matchRetryAtMs = 0;  // 新しい曲の MATCH ができない間の次の確かめ
             StagedVersionPosition versionPosition;
@@ -116,7 +121,7 @@
         void clearSongPreload();
         bool beginSelectionPreparationLocked() noexcept;
         bool holdSelectionForSourceRetry (const juce::String&, bool confirmed = false);
-        void clearPreparedWorkspace();
+        void clearPreparedWorkspace (bool transferring = false);
         bool servicePreparedWorkspace (const Configuration&);
         bool stagedVersionReady (WorkspaceSelection&, AudioPages&);
         std::future<RuntimeContentAlignment> searchAlignment (std::shared_ptr<const RuntimeACaptureAudio>, std::shared_ptr<const RuntimeSource>,
@@ -141,3 +146,46 @@
             PreparedLevel level = PreparedLevel::none;
             bool pending = false, available = false;
         };
+
+        struct SuspendedVersionSelection
+        {
+            ReferenceVersionReattachIntent intent;
+            PreparedNormalSelection facts; // Actual gain, never an old reader or output permit.
+            std::uint64_t configurationGeneration;
+            double approvedAttenuationDb;
+            bool wasBlind;
+            ReferenceSessionIdentity blindSession;
+            juce::String formerPath;
+        };
+        // Only an accepted omission may pause a Version trial without completing it.
+        std::atomic<bool> versionBlindWaiting { false };
+        std::optional<SuspendedVersionSelection> versionReattachIntent; // stateLock, control only
+        void noteVersionPublicationForReattach (const Configuration&, const RequestedSelection&,
+                                               const RuntimeWorkspaceLoadResult&);
+        void serviceVersionReattachObservation (const Configuration&, const RequestedSelection&, const RuntimeWorkspaceLoadResult&);
+        void observeVersionRemount (const Configuration&, const RequestedSelection&, const RuntimeWorkspaceLoadResult&,
+                                    const RuntimeCandidate&, const RuntimeSource&);
+        void rememberVersionMount (const RuntimeSource&);
+        void observeVersionMountAbsence (const Configuration&, const RequestedSelection&);
+        juce::String versionMountSourcePath, versionMountSourceDevice; // worker only
+        ReferenceMountObservation versionMount; // worker only, copied into intent at omission
+        bool verifiedBlindReattach (const RuntimeCandidate&, const RuntimeSource&, std::int64_t) const;
+        void bindVerifiedReattachedVersionLocked();
+        void refreshReattachPublicationLocked (const Snapshot&, const RuntimeSource&);
+        void cancelBlindReattachLocked() noexcept;
+        std::optional<juce::String> servicePrivateReattach (const RuntimeCandidate&, const RuntimeSource&, std::uint64_t,
+                                                           const juce::String& proofKey);
+        juce::String reattachProofKey;
+        std::uint64_t reattachStartStamp = 0, reattachAdoptedStamp = 0;
+        std::shared_future<PrivateReattachCopy> reattachCopyCheck;
+        std::chrono::steady_clock::time_point reattachProofDeadline {};
+        std::shared_ptr<std::atomic<bool>> reattachCopyCancelled; // stateLock
+        bool endReattachForManualSelectionLocked (std::uint64_t);
+        std::optional<std::uint64_t> blindReattachAlignment; // worker only, current publication
+        bool versionReplacementOpened = false; // worker only, reset at omission
+        std::shared_ptr<revision_detail::DeviceReadWindow> versionReattachReads; // stateLock
+        juce::String openReattachBank (std::shared_ptr<const RuntimeSource>, const Configuration&);
+        bool versionPublicationFresh = false; // worker only; retainedPrevious never authorizes output
+        juce::String freshVersionPublicationHash; // stateLock; empty for retained/unavailable
+        std::uint64_t reattachNeedsManualGeneration = 0; // stateLock
+        bool verifiedNormalReattach (const RuntimeCandidate&, const RuntimeSource&, std::int64_t) const;

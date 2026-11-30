@@ -196,7 +196,7 @@ void testASongRing()
     ring.enqueue (200, 0.1f);  // 新しい 1 秒
     holds (20, "a replayed second keeps its place, a new one adds to A from the start");
     ring.observation.resetAWindow();
-    holds (0, "RESET A WINDOW empties A from the start");
+    holds (0, "RESET A SPAN empties A from the start");
     ring.enqueue (100, 0.1f);
     holds (5, "A from the start fills again after RESET");
     // 止めている間に形式が替わって戻った（48 → 96 → 48 kHz、次の塊はまだ無い）：その時に空になる。

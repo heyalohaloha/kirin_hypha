@@ -20,8 +20,45 @@ public:
         lengthInSamples = decoder->lengthInSamples; numChannels = decoder->numChannels;
         usesFloatingPointData = decoder->usesFloatingPointData; metadataValues = decoder->metadataValues;
     }
+   #if JUCE_MAC
+    // Bound to a non-RT refill call, not the decoder: a staged decoder can
+    // move between banks without retaining the previous bank's stop token.
+    class RefillScope
+    {
+    public:
+        RefillScope (const std::atomic<bool>* stop, const std::atomic<std::uint64_t>& retired, std::uint64_t open)
+            : previous (active), cancellation (stop), retiredGeneration (retired), generation (open) { active = this; }
+        ~RefillScope() { active = previous; }
+        RefillScope (const RefillScope&) = delete;
+        RefillScope& operator= (const RefillScope&) = delete;
+        static bool stopped()
+        { return active && active->cancellation && (active->cancellation->load() || active->retiredGeneration.load() == active->generation); }
+        static DeviceIO* reader (const juce::String& path)
+        {
+            if (!active || !active->cancellation || DeviceIO::forPath (juce::File (path))) return nullptr;
+            if (!active->io)
+                active->io = std::make_unique<DeviceIO> (path, DeviceIO::Clock::time_point::max(),
+                                                         *active->cancellation, &active->retiredGeneration, active->generation);
+            return active->io.get();
+        }
+    private:
+        inline static thread_local RefillScope* active = nullptr;
+        RefillScope* previous;
+        const std::atomic<bool>* cancellation;
+        const std::atomic<std::uint64_t>& retiredGeneration;
+        std::uint64_t generation;
+        std::unique_ptr<DeviceIO> io;
+    };
+   #endif
     bool readSamples (int* const* destination, int channels, int offset, juce::int64 start, int frames) override
     {
+       #if JUCE_MAC
+        if (RefillScope::stopped()) return false;
+        auto io = verifiedInput->standbyInput ? verifiedInput->standbyInput() : nullptr;
+        std::optional<DeviceIO::Binding> binding;
+        if (io) binding.emplace (*io);
+        else if (auto* refill = RefillScope::reader (source.absolutePath)) binding.emplace (*refill);
+       #endif
         if (needsReopen && !reopen()) { ++failedReads; return false; }
         const bool read = decoder->readSamples (destination, channels, offset, start, frames);
         if (verifiedInput->takeReadFailure())

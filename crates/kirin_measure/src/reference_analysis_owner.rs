@@ -90,21 +90,26 @@ mod tests {
     #[test]
     fn consumers_and_retiring_jobs_hold_exactly_one_kernel_slot() {
         let temp = tempfile::tempdir().unwrap();
-        let paths = [temp.path().join("a"), temp.path().join("b")];
+        let paths = crate::analysis_lease::analysis_slot_paths(temp.path(), "analysis");
         let owner = ReferenceAnalysisOwner::new(AnalysisLease::at_paths(paths.clone()));
-        let second = ReferenceAnalysisOwner::new(AnalysisLease::at_paths(paths.clone()));
-        let third = ReferenceAnalysisOwner::new(AnalysisLease::at_paths(paths));
+        let others: [_; crate::ANALYSIS_SLOT_COUNT - 1] = std::array::from_fn(|_| {
+            ReferenceAnalysisOwner::new(AnalysisLease::at_paths(paths.clone()))
+        });
+        let ninth = ReferenceAnalysisOwner::new(AnalysisLease::at_paths(paths));
         let live = owner.acquire().unwrap();
         let revisit = owner.acquire().unwrap();
         let capture = owner.acquire().unwrap();
-        let other = second.acquire().unwrap();
-        assert!(third.acquire().is_none());
+        let grants = others
+            .iter()
+            .map(|other| other.acquire().unwrap())
+            .collect::<Vec<_>>();
+        assert!(ninth.acquire().is_none());
         let job = live.clone();
         drop((live, revisit, capture));
-        assert!(third.acquire().is_none());
+        assert!(ninth.acquire().is_none());
         drop(job);
-        assert!(third.acquire().is_some());
-        drop(other);
-        assert!(!owner.same_owner(&second));
+        assert!(ninth.acquire().is_some());
+        drop(grants);
+        assert!(!owner.same_owner(&others[0]));
     }
 }

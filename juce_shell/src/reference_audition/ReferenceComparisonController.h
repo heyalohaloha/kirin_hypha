@@ -69,7 +69,7 @@ public:
     bool retryCandidatePreparation();
     bool requestRecovery();
     bool selectB (double, double) noexcept;
-    bool selectC (double, double) noexcept;
+    bool selectC (double, double, const juce::String& expectedPlayback = {}) noexcept;
     bool selectRef (double, double) noexcept;              // B（REF）を鳴らす
     // B の曲。B が鳴っていれば鳴らしたまま準備して替える。loudness・peak は押したときの A（読めなければ NaN）。
     bool selectSong (const juce::String& songId, double loudness = std::numeric_limits<double>::quiet_NaN(),
@@ -99,6 +99,7 @@ public:
     // 仕様 A：オフライン書き出し（Audio Thread が知らせる）・live 比較の開始では、停止前の選択へ自動で戻さない。
     void noteOfflineRender() noexcept { offlineRenderSeen.store (true, std::memory_order_release); }
     void forgetHeldAudition();
+    void cancelVersionMediaReattach() noexcept;
     void selectA() noexcept;
     // PRE/POST Blind・LIVE BLIND の Blind の枠を押さえる（表で調べて、gateLock の中で）。B・C・V の戻す控えを譲らせるのは
     // Rust の許可が通った後（bindLocalBlind）。断られたときに利用者の選択を黙って失わない。
@@ -194,12 +195,15 @@ private:
         std::uint64_t safetyEpoch = 0;
         std::uint64_t intentId = 0;
         std::uint64_t startGeneration = 0;
+        RuntimeV2Controller::VersionBankBinding pressBank;
+        std::uint64_t pressSelection = 0, pressTicket = 0, pressAuditionEpoch = 0;
         double pageWaitSince = -1.0; // Control-thread monotonic time; slow I/O never cancels the choice.
         bool sawPlayback = false;
         bool resume = false; // 利用者の選択を同じ音・同じ gain で戻す（新しい MATCH はしない）
         bool switching = false; // 鳴っていた役の選択の替え（停止をまたいで待ち、失敗したら選択を手放す）
         double pressLoudness = std::numeric_limits<double>::quiet_NaN(), pressPeak = std::numeric_limits<double>::quiet_NaN();
     } pendingAudition; // selectionLock; control thread only.
+    bool bindReplacementPress (PendingIntent&); // selectionLock
     bool resumeWanted() const;
     bool armResume();
     void dropResume();
@@ -216,7 +220,8 @@ private:
     bool waitWhilePreparing (int slot, double loudness = std::numeric_limits<double>::quiet_NaN(),
                              double peak = std::numeric_limits<double>::quiet_NaN());
     bool queueAudition (int slot, std::uint64_t safetyEpoch, double loudness = std::numeric_limits<double>::quiet_NaN(),
-                        double peak = std::numeric_limits<double>::quiet_NaN());
+                        double peak = std::numeric_limits<double>::quiet_NaN(),
+                        const RuntimeV2Controller::VersionBankBinding* pressedBank = nullptr, std::uint64_t selection = 0);
     bool selectCheckRole (const std::function<bool()>& apply);
     bool preparingCheck() const { return switchSlot.load() == 2 && normalOutputSlot.load() == 2; }
     bool preparingReference() const { return switchSlot.load() == 3 && normalOutputSlot.load() == 3; }

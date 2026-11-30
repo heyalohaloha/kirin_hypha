@@ -1,6 +1,8 @@
 #pragma once
 
 #include <optional>
+#include <atomic>
+#include <chrono>
 
 #include "ReferenceRuntimeV2Model.h"
 
@@ -36,6 +38,8 @@ namespace hypha::reference_audition
     namespace revision_detail
     {
         class SourceSnapshot;
+        class PinnedSource;
+        struct VerifiedDevice;
         struct PreparedSourceAudio
         {
             juce::String key;
@@ -57,6 +61,13 @@ namespace hypha::reference_audition
         std::optional<RuntimeMeasurementSummary> measurementSummary;
         std::optional<RuntimeContentReceipt> measurementArtifact;
         std::optional<RuntimeContentReceipt> alignmentArtifact;
+    };
+
+    struct PrivateReattachCopy
+    {
+        RuntimeFileRevision revision;
+        std::shared_ptr<revision_detail::SourceSnapshot> snapshot;
+        juce::String reason;
     };
 
     struct RuntimeSourceLoadResult
@@ -106,6 +117,12 @@ namespace hypha::reference_audition
         // failure is dropped and one new hash may start. A poll that waits for a running attempt
         // passes false and receives the worker's failure reason when that attempt ends.
         juce::String verifySourceFile (const RuntimeSource&, bool freshAttempt = false) const;
+        static PrivateReattachCopy preparePrivateReattachCopy (
+            const RuntimeSource&, std::chrono::steady_clock::time_point, const std::atomic<bool>&);
+        static std::uint64_t adoptPrivateReattachCopy (const RuntimeSource&, const PrivateReattachCopy&, std::uint64_t);
+        // Detached reader ownership only. Run on a worker independent of control and audio.
+        std::shared_ptr<revision_detail::PinnedSource> prepareDetachedReader (
+            std::shared_ptr<const RuntimeSource>, const revision_detail::VerifiedDevice&) const;
 
     private:
         const juce::File root;

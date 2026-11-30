@@ -37,6 +37,9 @@ namespace hypha::reference_audition
         juce::String commitmentSha256;
     };
 
+   #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
+    inline thread_local int nextBlindSideForTest = -1;
+   #endif
     RuntimeV2BlindCommitment createRuntimeV2BlindCommitment();
 
     struct RuntimeV2BlindSnapshot
@@ -132,6 +135,7 @@ namespace hypha::reference_audition
         bool auditioning() const noexcept;
         ReferenceSessionIdentity activeSessionIdentity() const noexcept;
         bool matchesAuditionEpoch (std::uint64_t) const noexcept;
+        bool renewAuditionEpoch (ReferenceSessionIdentity, std::uint64_t) noexcept;
         std::uint64_t activeOutputGateToken() const noexcept;
         bool holdingAttenuation() const noexcept;
 

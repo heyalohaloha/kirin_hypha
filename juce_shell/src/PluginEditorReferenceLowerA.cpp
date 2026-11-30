@@ -17,7 +17,7 @@ void KirinHyphaEditor::approveOfferedLowerA (const hypha::reference_audition::Lo
     if (result == Approval::postInUse)
         showToast ("PRE / POST LISTEN is using POST. End it or press RETURN, then press the role again.");
     else if (result == Approval::stale)
-        showToast ("The offer changed. Press the role again.");
+        showToast ("The choice changed. Press again.");
     else
         showToast ("A was not lowered. Press the role again.");
 }

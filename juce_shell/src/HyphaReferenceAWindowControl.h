@@ -17,12 +17,12 @@ class AWindowSecondsEntry final : public juce::Component
 public:
     explicit AWindowSecondsEntry (int seconds)
     {
-        label.setText ("SECONDS  3-600 S", juce::dontSendNotification);
+        label.setText ("SECONDS  3-600 s", juce::dontSendNotification);
         addAndMakeVisible (label);
         input.setComponentID ("a-window-seconds");
         input.setText (juce::String (seconds));
         input.setSelectAllWhenFocused (true);
-        input.setTitle ("SECONDS  3-600 S");
+        input.setTitle ("SECONDS  3-600 s");
         input.onTextChange = [this] { apply.setEnabled (reference_audition::parseAWindowSeconds (input.getText()) != 0); };
         input.onReturnKey = [this] { submit(); };
         input.onEscapeKey = [this] { dismiss(); };
@@ -66,7 +66,7 @@ public:
     static constexpr int resetItem = 100;
     static constexpr int secondsItem = 101;
 
-    AWindowControl() : juce::Button ("A window"), juce::ComponentMovementWatcher (this)
+    AWindowControl() : juce::Button ("A span"), juce::ComponentMovementWatcher (this)
     {
         setTitle (titleFor (choice));
         setTooltip ("Choose how much of A the line shows. The sound and MATCH do not change.");
@@ -86,7 +86,7 @@ public:
         setTitle (titleFor (choice));
     }
     Choice chosen() const noexcept { return choice; }
-    // C の SONG：A は DAW の頭から（窓を選ばない）。リストは RESET A WINDOW だけ（A FROM START も消える）。
+    // C の SONG：A は DAW の頭から（窓を選ばない）。リストは RESET A SPAN だけ（A FROM START も消える）。
     void setFromStart (bool value) { if (fromStart != value) { fromStart = value; setTitle (titleFor (choice)); } }
     void setTarget (Target next) noexcept { target = next; }
     Target currentTarget() const noexcept { return target; }
@@ -94,13 +94,13 @@ public:
     juce::PopupMenu makeMenu() const
     {
         juce::PopupMenu menu;
-        if (fromStart) { menu.addSectionHeader ("A FROM START"); menu.addItem (resetItem, "RESET A WINDOW"); return menu; }
-        menu.addSectionHeader ("A WINDOW");
+        if (fromStart) { menu.addSectionHeader ("FROM START"); menu.addItem (resetItem, "RESET A SPAN"); return menu; }
+        menu.addSectionHeader ("A SPAN");
         for (const auto option : reference_audition::aWindowOptions)
             menu.addItem (itemFor (option), reference_audition::aWindowLabel (option), true, option == choice);
         menu.addItem (secondsItem, "SECONDS", true, choice == Choice::custom);
         menu.addSeparator();
-        menu.addItem (resetItem, "RESET A WINDOW");
+        menu.addItem (resetItem, "RESET A SPAN");
         return menu;
     }
 
@@ -172,8 +172,8 @@ private:
         secondsEntry->setVisible (false);
         secondsEntry = nullptr;
     }
-    juce::String titleFor (Choice option) const { return fromStart ? juce::String ("A FROM START") : juce::String ("A window: ")
-        + (option == Choice::custom ? juce::String (seconds) + " S" : juce::String (reference_audition::aWindowLabel (option))); }
+    juce::String titleFor (Choice option) const { return fromStart ? juce::String ("FROM START") : juce::String ("A span: ")
+        + (option == Choice::custom ? juce::String (seconds) + " s" : juce::String (reference_audition::aWindowLabel (option))); }
 
     Choice choice = Choice::seconds10;
     int seconds = 10;

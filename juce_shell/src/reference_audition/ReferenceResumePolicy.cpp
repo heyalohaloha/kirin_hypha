@@ -39,6 +39,21 @@ bool ReferenceComparisonController::armResume()
         if (next.identity.isEmpty()) return false;
         next.resume = true;
     }
+    // A stopped V no longer owns a running audition. Bind its pending intent to
+    // the same published version so the replacement worker can finish before resume.
+    if (slot == 1)
+    {
+        const juce::ScopedLock state (version.stateLock);
+        const juce::ScopedLock mapping (version.mappingWriteLock);
+        if (version.currentSnapshot.playbackIdentity == next.identity
+            && version.requestedSelection.generation == version.currentSnapshot.selectionGeneration)
+        {
+            next.pressBank = version.readVersionBankBinding();
+            next.pressSelection = version.currentSnapshot.selectionGeneration;
+            next.pressTicket = version.normalSelectionTicket();
+            next.pressAuditionEpoch = version.auditionEpoch.load (std::memory_order_acquire);
+        }
+    }
     next.safetyEpoch = pendingSafetyEpoch.load (std::memory_order_acquire);
     next.view = { slot, PendingAuditionView::Stage::play };
     const juce::ScopedLock lock (selectionLock);
@@ -78,6 +93,8 @@ void ReferenceComparisonController::reconcileOutputMark()
         || activePendingIntent.load (std::memory_order_acquire) != 0) return;
     const auto& target = slotController (marked);
     if (target.outputSelected() || target.hasOutputPath() || target.hasHeldSelection()) return;
+    // Retain the chosen role, without retaining its old reader or authorizing output.
+    if (marked == 1 && target.versionReattachWaiting()) return;
     auto expected = marked;
     normalOutputSlot.compare_exchange_strong (expected, 0, std::memory_order_acq_rel);
 }
@@ -119,6 +136,18 @@ void ReferenceComparisonController::settleSwitchBack()
 }
 
 // 仕様 A：鳴っている役はそのまま（利用者が選んで聴いている）。A に戻っている選択と、押した後の待ちを忘れる。
+void ReferenceComparisonController::cancelVersionMediaReattach() noexcept
+{
+    const juce::ScopedLock transaction (targetChoiceLock);
+    if (!version.cancelVersionReattach()) return;
+    if (pendingSlot() == 1) clearPendingAudition();
+    if (!version.outputSelected())
+    {
+        int slot = 1;
+        normalOutputSlot.compare_exchange_strong (slot, 0, std::memory_order_acq_rel);
+    }
+}
+
 void ReferenceComparisonController::forgetHeldAudition()
 {
     clearPendingAudition();

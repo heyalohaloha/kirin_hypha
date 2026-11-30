@@ -81,11 +81,14 @@ namespace hypha::reference_audition
         if (nextBlindContextKey != blindContextKey)
         {
             retirePositionSearch();
-            if (blind.ongoing())
-                invalidateBlind();
-            blind.clear();
+            const bool reattaching = verifiedBlindReattach (candidate, *selectedSource, next.manifestRevision);
+            if (!reattaching)
+            {
+                if (blind.ongoing()) invalidateBlind();
+                blind.clear();
+                calibrationObservation.clear();
+            }
             blindPreparationKey.clear();
-            calibrationObservation.clear();
             blindContextKey = nextBlindContextKey;
         }
         // 探している途中の窓は結果が出るまで見続ける。シークの前の窓の結果は使わない。
@@ -209,6 +212,8 @@ namespace hypha::reference_audition
         }
         if (confirmedContinuity)
         {
+            if (verifiedBlindReattach (candidate, *selectedSource, next.manifestRevision))
+                blindReattachAlignment = *confirmedContinuity;
             const juce::ScopedLock mappingLock (mappingWriteLock);
             // These stamps confirm the existing anchors; they do not replace the
             // map or discard its plotted history. Anchor changes above own the seqlock.

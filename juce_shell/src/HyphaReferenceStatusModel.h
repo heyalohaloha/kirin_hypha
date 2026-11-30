@@ -12,11 +12,32 @@ namespace hypha::reference_ui
 struct State;
 
 enum class StatusKind { ready, waiting, unable };
+enum class PlaybackWait { unknown, dawStopped, postNotReporting, postBypassed };
+
+inline PlaybackWait playbackWaitFor (bool callbackLive, bool positionValid, bool playing, int signalCode) noexcept
+{
+    if (signalCode == 2) return PlaybackWait::postBypassed; // stable signal-state C ABI
+    if (! callbackLive) return PlaybackWait::postNotReporting;
+    return positionValid && ! playing ? PlaybackWait::dawStopped : PlaybackWait::unknown;
+}
+
+inline const char* playbackWaitText (PlaybackWait wait) noexcept
+{
+    switch (wait)
+    {
+        case PlaybackWait::postBypassed: return "POST BYPASSED / ENABLE POST";
+        case PlaybackWait::postNotReporting: return "WAITING FOR POST / CHECK PLAYBACK";
+        case PlaybackWait::dawStopped: return "DAW STOPPED / PLAY DAW";
+        case PlaybackWait::unknown: break;
+    }
+    return "";
+}
 
 struct StatusLine
 {
     StatusKind kind = StatusKind::waiting;
     juce::String text;
+    bool startsWithBPositionWait = false;
 };
 
 // 段階が「聴ける」「準備中（待てば進む・DAW の再生で進む）」「できない（利用者か Kirin OS の操作が要る）」の

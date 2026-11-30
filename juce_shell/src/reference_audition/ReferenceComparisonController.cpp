@@ -292,7 +292,10 @@ Snapshot ReferenceComparisonController::snapshot()
     result.referenceReady = songPublished && r.state == RuntimeState::ready && r.auditionBuffered;
     result.referenceArmable = songPublished && r.playbackIdentity.isNotEmpty() && r.blindPhase == BlindPhase::inactive;
     appendPendingAudition (result, versionMap, slot == 2 ? viewedMap : check.visualBinding());
-    result.blindEligible = slot == 1 && result.versionReady && b.blindEligible;
+    const bool bufferedBlind = b.bSelected && b.sourceKind == "work_version" && b.state == RuntimeState::ready
+        && result.selectedVersionId == b.presetId + "/" + b.checkId + "/" + b.candidateId
+        && b.auditionPages == AuditionPageState::ready && version.normalSwapSession (b.selectionGeneration);
+    result.blindEligible = slot == 1 && (result.versionReady || bufferedBlind) && b.blindEligible;
     if (slot == 1 && versionId.isEmpty())
     {
         result.state = RuntimeState::waiting;
@@ -332,7 +335,7 @@ bool ReferenceComparisonController::selectVersion (const juce::String& id, bool 
         const juce::ScopedLock lock (selectionLock);
         if (versionId.isNotEmpty() && ! versionAuto) return false;  // 利用者が選んだ Version は替えない
     }
-    if (! version.selectLibraryVersion (id)) return false;
+    if (! version.selectLibraryVersion (id, automatic)) return false;
     { const juce::ScopedLock lock (selectionLock); versionId = id; versionAuto = automatic; }
     versionChosen.store (id.isNotEmpty(), std::memory_order_release);
     if (! automatic) continueAfterSwitch (1);

@@ -1,4 +1,5 @@
 #include "ReferenceRuntimeV2Controller.h"
+#include "ReferenceDevicePagePreparation.h"
 #include "ReferenceMetricRuntime.h"
 #include "ReferenceMetricSetRuntime.h"
 #include "ReferenceTestCommitObserver.h"
@@ -15,8 +16,172 @@ namespace hypha::reference_audition
         constexpr int workspacePolls = 50;
     }
 
+    void RuntimeV2Controller::activatePageBank (AudioPages& bank) noexcept
+    {
+        const auto writing = versionComparison ? bankRetirement.beginActivation() : 0;
+        activePages.store (&bank, std::memory_order_release);
+        if (writing != 0) bankRetirement.finishActivation (writing);
+    }
+
+    PageRetirementObservation::Ticket RuntimeV2Controller::requestBankRetirementObservation (const AudioPages& bank) noexcept
+    {
+        // Only the owner of normal V's two stable banks can request this observation.
+        if (!versionComparison || activePages.load (std::memory_order_acquire) == &bank) return {};
+        const std::uint64_t slot = &bank == &pages ? 1 : &bank == &preparedPages ? 2 : 0;
+        return bankRetirement.request (slot, bank.openGeneration());
+    }
+
+    bool RuntimeV2Controller::sawBankRetirementObservation (const PageRetirementObservation::Ticket& ticket) const noexcept
+    {
+        if (ticket.slot != 1 && ticket.slot != 2) return false;
+        const auto& bank = ticket.slot == 1 ? pages : preparedPages;
+        return activePages.load (std::memory_order_acquire) != &bank
+            && bank.openGeneration() == ticket.openGeneration && bankRetirement.observed (ticket);
+    }
+
+    RuntimeV2Controller::VersionBankBinding RuntimeV2Controller::readVersionBankBinding() const noexcept
+    {
+        if (!versionComparison) return {};
+        const auto activation = bankRetirement.activationStamp();
+        const auto mapping = mappingGeneration.load (std::memory_order_acquire);
+        if ((activation & 1u) != 0 || (mapping & 1u) != 0) return {};
+        auto* bank = activePages.load (std::memory_order_acquire);
+        if (bank != &pages && bank != &preparedPages) return {};
+        const VersionBankBinding binding {bank, bank->openGeneration(), activation, mapping};
+        return versionBankStillCurrent (binding) ? binding : VersionBankBinding {};
+    }
+
+    bool RuntimeV2Controller::versionBankStillCurrent (const VersionBankBinding& binding) const noexcept
+    {
+        return binding.bank && binding.open != 0 && (binding.activation & 1u) == 0 && (binding.mapping & 1u) == 0
+            && bankRetirement.activationStamp() == binding.activation
+            && mappingGeneration.load (std::memory_order_acquire) == binding.mapping
+            && activePages.load (std::memory_order_acquire) == binding.bank
+            && binding.bank->openGeneration() == binding.open
+            && mappingGeneration.load (std::memory_order_acquire) == binding.mapping
+            && bankRetirement.activationStamp() == binding.activation
+            && binding.bank->openGeneration() == binding.open;
+    }
+
+    bool RuntimeV2Controller::deviceControlStillCurrent (const RuntimeDevicePageProbe& candidate,
+                                                          const DeviceControlObservation& observed) const noexcept
+    {
+        const auto& expected = candidate.identity;
+        return ready.load (std::memory_order_acquire) && deviceOwnerCurrent (expected)
+            && !normalSwitchWriting.load (std::memory_order_acquire)
+            && normalReturnToken.load (std::memory_order_acquire) == 0
+            && latestPositionValid.load (std::memory_order_acquire) && latestPlaying.load (std::memory_order_acquire)
+            && inputObservationGeneration.load (std::memory_order_acquire) == observed.input
+            && versionBankStillCurrent (observed.current);
+    }
+
+    std::optional<RuntimeV2Controller::DeviceControlObservation> RuntimeV2Controller::readDeviceControlLocked (
+        const RuntimeDevicePageProbe& candidate) const
+    {
+        const auto& expected = candidate.identity;
+        if (!versionComparison || requestedConfiguration.generation != expected.configuration
+            || appliedConfigurationGeneration != expected.configuration
+            || requestedSelection.generation != expected.selection || currentSnapshot.selectionGeneration != expected.selection
+            || appliedSelectionGeneration.load (std::memory_order_acquire) != expected.selection
+            || workerSourceGeneration != expected.selection || !workerSource || !expected.previous.owner
+            || workerSource.get() != &expected.previous.owner->receipt() || activePublishedSelectionKey != expected.playback
+            || currentSnapshot.playbackIdentity != expected.playback || preparedWorkspace || songBankRetiringSinceMs != 0)
+            return {};
+
+        const auto observed = inputObservationGeneration.load (std::memory_order_acquire);
+        if ((observed & 1u) != 0 || observed == 0) return {};
+        const auto hostPosition = latestHostPosition.load (std::memory_order_acquire);
+        const auto active = readVersionBankBinding();
+        if (!active.bank || active.mapping != expected.mapping || active.open != expected.previous.openGeneration)
+            return {};
+        NormalPath path;
+        if (!readNormalPath (path) || path.mapping != active.mapping || path.pages != active.bank || path.pageGeneration != active.open)
+            return {};
+        const auto opened = active.bank->tryOpenedPinnedSource();
+        if (!opened || opened->owner != expected.previous.owner || opened->openGeneration != active.open)
+            return {};
+        const DeviceControlObservation view {active, path, observed, path.position (hostPosition, versionComparison)};
+        if (view.sourcePosition < 0 || !deviceControlStillCurrent (candidate, view)) return {};
+        return view;
+    }
+
+    std::optional<RuntimeV2Controller::DeviceStandbyStage> RuntimeV2Controller::stageDevicePagePreparation (
+        const RuntimeDevicePageProbe& candidate, const PageRetirementObservation::Ticket& retired)
+    {
+        if ((retired.slot != 1 && retired.slot != 2) || !versionComparison) return {};
+        auto& standby = retired.slot == 1 ? pages : preparedPages;
+        if (!vSwap || !vSwap->worker) return {};
+        auto& worker = *vSwap->worker;
+        {
+            const juce::ScopedTryLock state (stateLock);
+            if (!state.isLocked()) return {};
+            const juce::ScopedTryLock mapping (mappingWriteLock);
+            if (!mapping.isLocked()) return {};
+            const auto current = readDeviceControlLocked (candidate);
+            if (!current || &standby == current->current.bank || !sawBankRetirementObservation (retired)
+                || !worker.tryProbePrepared (candidate.ticket, candidate.identity, {current->sourcePosition, candidate.nextBlockFrames},
+                                             current->path.start, current->path.end, current->path.loops))
+                return {};
+        }
+        // Cold standby starts parked without a reader. It neither waits on a
+        // decoder nor starts a thread inside the bounded ownership exchange.
+        if (!worker.prepareStandbyRefill (standby, retired.openGeneration)) return {};
+
+        const juce::ScopedTryLock state (stateLock);
+        if (!state.isLocked()) return {};
+        const juce::ScopedTryLock mapping (mappingWriteLock);
+        if (!mapping.isLocked()) return {};
+        const auto current = readDeviceControlLocked (candidate);
+        if (!current || &standby == current->current.bank || !sawBankRetirementObservation (retired))
+            return {};
+        const auto staged = worker.tryStagePrepared (candidate.ticket, candidate.identity,
+            {current->sourcePosition, candidate.nextBlockFrames}, current->path.start, current->path.end, current->path.loops,
+            standby, retired.openGeneration);
+        if (!staged) return {};
+        // Return the inactive generation even if A/BLIND moved during staging:
+        // its owner must still account for it. A later probe refuses publication.
+        const auto& expected = candidate.identity;
+        return DeviceStandbyStage {retired.slot, staged->openGeneration, retired.activation,
+            expected.configuration, expected.selection, expected.audition, expected.normalSelection, expected.mapping,
+            expected.outputGate, expected.previous.openGeneration, expected.playback, staged->deadline};
+    }
+
+    bool RuntimeV2Controller::probeStagedDevicePagePreparation (const RuntimeDevicePageProbe& candidate,
+                                                               const DeviceStandbyStage& staged) const
+    {
+        const auto& expected = candidate.identity;
+        if ((staged.slot != 1 && staged.slot != 2) || std::chrono::steady_clock::now() >= staged.deadline
+            || staged.configuration != expected.configuration || staged.selection != expected.selection
+            || staged.audition != expected.audition || staged.normalSelection != expected.normalSelection
+            || staged.mapping != expected.mapping || staged.outputGate != expected.outputGate
+            || staged.previousOpen != expected.previous.openGeneration || staged.playback != expected.playback)
+            return false;
+        const auto& standby = staged.slot == 1 ? pages : preparedPages;
+        const juce::ScopedTryLock state (stateLock);
+        if (!state.isLocked()) return false;
+        const juce::ScopedTryLock mapping (mappingWriteLock);
+        if (!mapping.isLocked()) return false;
+        const auto current = readDeviceControlLocked (candidate);
+        if (!current || &standby == current->current.bank || current->current.activation != staged.activation || !workerSource)
+            return false;
+        const auto host = latestHostPosition.load();
+        if (candidate.nextBlockFrames != versionBlockFrames.load() || host > INT64_MAX - candidate.nextBlockFrames) return false;
+        const auto following = current->path.position (host + candidate.nextBlockFrames, true);
+        if (following >= current->path.start && following < current->path.end
+            && !DevicePagePreparation::readyFor (standby, {following, candidate.nextBlockFrames},
+                true, current->path.start, current->path.end, current->path.loops)) return false;
+        return DevicePagePreparation::probeStagedVersionPages (standby, staged.open, *workerSource, candidate.identity.next,
+            {current->sourcePosition, candidate.nextBlockFrames}, current->path.start, current->path.end, current->path.loops)
+            && deviceControlStillCurrent (candidate, *current) && std::chrono::steady_clock::now() < staged.deadline;
+    }
+
     void RuntimeV2Controller::applyConfiguration (const Configuration& configuration)
     {
+        if (vSwap)
+        {
+            { const juce::ScopedLock lock (stateLock); cancelVReaderSwapLocked(); }
+            if (retireVReaderSwap (vSwap->serial) != AudioPages::Retirement::released) return;
+        }
         if (blind.ongoing())
             invalidateBlind();
         else
@@ -30,7 +195,7 @@ namespace hypha::reference_audition
         clearSongPreload();
         songBankRetiringSinceMs = 0;
         pages.close(); preparedPages.close();
-        activePages.store (&pages, std::memory_order_release);
+        activatePageBank (pages);
         aCapture.disconnect();
         { const juce::ScopedLock lock (stateLock); workspace.reset(); }  // visualBinding がメッセージスレッドから読む
         activeABinding.reset();
@@ -113,6 +278,7 @@ namespace hypha::reference_audition
 
     void RuntimeV2Controller::serviceACapture (const Configuration& configuration)
     {
+        if (enableVReaderSwap && versionComparison) serviceVReaderSwap (SwapClock::now());
         aCapture.service (
             activeABinding,
             static_cast<std::int64_t> (std::llround (configuration.sampleRate)),
@@ -139,6 +305,7 @@ namespace hypha::reference_audition
             if (configuration.generation != appliedConfigurationGeneration)
             {
                 applyConfiguration (configuration);
+                if (configuration.generation != appliedConfigurationGeneration) { wait (2); continue; }
                 untilPoll = 0;
             }
             // Race fixtures request one ordinary worker read; they never fabricate a publication.

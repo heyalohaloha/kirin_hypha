@@ -32,6 +32,14 @@ void ReferenceComparisonController::observeAInput (const juce::AudioBuffer<float
 bool ReferenceComparisonController::renderSelectedB (juce::AudioBuffer<float>& buffer,
     std::int64_t position, bool valid, bool allowed, bool returnAllowed) noexcept
 {
+    // The host feeds transport and A before this call. Observe at the same
+    // serialized render boundary even when no Version output path was selected.
+    const auto noteExit = [this]() noexcept { version.observeBankRetirementAtComparisonExit(); };
+    struct AtComparisonExit
+    {
+        const decltype (noteExit)& note;
+        ~AtComparisonExit() noexcept { note(); }
+    } retirementObservation {noteExit};
     const int target = normalOutputSlot.load (std::memory_order_acquire);
     RuntimeV2Controller* paths[3] {};
     juce::AudioBuffer<float>* scratch[3] {};

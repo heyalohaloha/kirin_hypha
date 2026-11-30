@@ -3,6 +3,7 @@
 // 鳴らす。同時に鳴るのは 1 役。B のまま曲を替えると、新しい曲が準備でき次第 B のまま鳴る。
 #include "reference_runtime_v2_analysis_test_support.h"
 #include "../src/reference_audition/ReferenceComparisonController.h"
+#include "../src/reference_audition/ReferenceCheckMenuChoice.h"
 #include "reference_whole_song_fixture.h"
 #include "reference_library_manifest_fixture.h"
 #include "reference_rt_probe.h"
@@ -212,8 +213,14 @@ static void rolesShareOneOutput (const juce::File& sandbox)
              "a library with one B set");
 
     std::atomic<int> owners { 0 };
+    bool refuseAudition = false;
     ref::ReferenceComparisonController controller (root, [&] (bool active)
-    { owners += active ? 1 : -1; require (owners >= 0 && owners <= 1, "the roles share one audition owner"); return true; });
+    { owners += active ? 1 : -1; require (owners >= 0 && owners <= 1, "the roles share one audition owner"); return true; },
+    {}, {}, [&] () -> hypha::output_owner::States
+    {
+        return refuseAudition
+            ? hypha::output_owner::bit (hypha::output_owner::State::recordKeep) : 0;
+    });
     controller.configure ({ "abcv-roles", {}, 42, true }, 48'000, 2);
     controller.setPresented (true);
     juce::AudioBuffer<float> block (2, 480);
@@ -231,15 +238,19 @@ static void rolesShareOneOutput (const juce::File& sandbox)
     };
     const auto wait = [&] (const auto& condition, const char* what)
     {
-        // Feed at least one block per block of audio time. A condition that needs more A input must
-        // not wait for a publication that only that input can cause.
+        // Feed one block per block of audio time, as a host does. A condition that needs more A input must
+        // not wait for a publication that only that input can cause, and input must not outrun the analysis
+        // on a slow machine: a full queue drops blocks, and the dropped blocks restart the A window.
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes (5);
         for (bool ready = false; std::chrono::steady_clock::now() < deadline;)
         {
-            hypha::tests::reference_control::waitUntil (
-                std::min (deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds (10)),
-                [&] { host (true); return ready = condition (controller.snapshot()); });
-            if (ready) return;
+            const auto next = std::chrono::steady_clock::now() + std::chrono::milliseconds (10);
+            host (true);
+            hypha::tests::reference_control::waitUntil (std::min (deadline, next),
+                [&] { return ready = condition (controller.snapshot()); });
+            // Both the last look and the result itself must land inside the five minutes.
+            const bool done = ready || condition (controller.snapshot());
+            if (done && std::chrono::steady_clock::now() < deadline) return;
         }
         const auto s = controller.snapshot();
         std::cerr << "roles: " << what << " / B " << (s.referenceSelection ? s.referenceSelection->rejectionCode : "-") << '\n';
@@ -291,12 +302,81 @@ static void rolesShareOneOutput (const juce::File& sandbox)
 
     // C の選択を替えても、鳴っている B は止めない（C だけを替える）。V を見ているときは V の画面のまま。
     const auto checkState = *controller.snapshot().checkSelection;
+    const hypha::reference_audition::CheckMenuChoice openedC (checkState);
+    require (openedC.inspect (&checkState) == hypha::reference_audition::CheckMenuChoice::Result::current,
+             "the popup held an exact Check receipt before the publication changed");
     require (checkState.cues.size() == 2, "C has two Cues");
     const auto otherCue = checkState.cues[0].id == checkState.cueId ? checkState.cues[1].id : checkState.cues[0].id;
     require (controller.selectVisualSlot (1) && controller.selectCue (otherCue) && controller.snapshot().comparisonSlot == 1,
              "choosing C's Cue from the V page keeps the V page");
     require (host (true) && host (true) && controller.snapshot().audibleComparisonSlot == 3, "changing C's Cue keeps B sounding");
     wait ([&] (const auto& s) { return s.checkReady && s.checkSelection->cueId == otherCue; }, "C prepares its other Cue");
+    const auto beforeOldPopup = controller.snapshot();
+    using PopupResult = hypha::reference_audition::CheckMenuChoice::Result;
+    require (beforeOldPopup.checkSelection->selectionGeneration != checkState.selectionGeneration,
+             "a real worker publication replaces the selection between inspection and acceptance");
+    // Same unlocked dispatch as the editor: inspect the receipt before entering the ordinary action.
+    const auto chooseFromMenu = [&] (const ref::CheckMenuChoice& choice)
+    {
+        const auto now = controller.snapshot();
+        const auto result = choice.inspect (now.checkSelection.get());
+        if (result != PopupResult::current) return result;
+        if (ref::soundingMenuSlot (now) != 3)
+            return controller.selectVisualSlot (2) ? PopupResult::current : PopupResult::refused;
+        if (controller.outputDecision (hypha::output_owner::Activity::audition).refused()) return PopupResult::refused;
+        controller.selectVisualSlot (2);
+        return controller.requestAudition (2, -14.0, -2.0) ? PopupResult::current : PopupResult::refused;
+    };
+    require (chooseFromMenu (openedC) == PopupResult::changed, "an old receipt never dispatches");
+    const auto afterOldPopup = controller.snapshot();
+    require (afterOldPopup.comparisonSlot == beforeOldPopup.comparisonSlot
+          && afterOldPopup.checkSelection->cueId == beforeOldPopup.checkSelection->cueId
+          && afterOldPopup.pendingAudition.slot == beforeOldPopup.pendingAudition.slot
+          && afterOldPopup.pendingAudition.waiting() == beforeOldPopup.pendingAudition.waiting()
+          && controller.selectedSlot() == 3 && host (true) && controller.outputSlot() == 3
+          && closeTo (block.getSample (0, 479), 0.1 * gain (4.0)),
+             "stale receipt leaves the page, pending and actual B samples unchanged");
+    const auto beforeRefusal = controller.snapshot();
+    const ref::CheckMenuChoice currentC (*beforeRefusal.checkSelection);
+    require (currentC.inspect (beforeRefusal.checkSelection.get()) == PopupResult::current
+          && currentC.playback.isNotEmpty() && beforeRefusal.checkReady && controller.outputSlot() == 3,
+             "the current C is prepared while B plays");
+    using hypha::tests::reference_control::pendingProbe;
+    const auto intent = pendingProbe (controller, {}, true);
+    const auto beforePending = controller.snapshot().pendingAudition;
+    refuseAudition = true;
+    require (chooseFromMenu (currentC) == PopupResult::refused, "ordinary C admission refuses");
+    refuseAudition = false;
+    const auto afterRefusal = controller.snapshot();
+    require (afterRefusal.comparisonSlot == beforeRefusal.comparisonSlot
+          && pendingProbe (controller, {}, false) == intent
+          && afterRefusal.pendingAudition.stage == beforePending.stage && owners == 1
+          && host (true) && controller.outputSlot() == 3
+          && closeTo (block.getSample (0, 479), 0.1 * gain (4.0)),
+             "refusal keeps the page, old intent and B samples");
+    require (chooseFromMenu (currentC) == PopupResult::current && controller.snapshot().comparisonSlot == 2
+          && pendingProbe (controller, {}, false) == 0 && host (true) && host (true)
+          && controller.outputSlot() == 2 && closeTo (block.getSample (0, 479), -0.25 * gain (4.0)),
+             "the playing menu path retires the old intent and sounds C");
+
+    host (false);
+    require (controller.requestAudition (3, -14.0, -2.0)
+          && controller.snapshot().pendingAudition.slot == 3, "B is pending while stopped");
+    const auto stopped = controller.snapshot();
+    const ref::CheckMenuChoice stoppedC (*stopped.checkSelection);
+    const auto choiceName = stopped.checkSelection->candidateName;
+    require (choiceName.isNotEmpty() && chooseFromMenu (stoppedC) == PopupResult::current
+          && controller.snapshot().pendingAudition.slot == 2, "choosing C replaces stopped B intent");
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds (5);
+    const auto cStarted = hypha::tests::reference_control::waitUntil (limit, [&] {
+        host (true);
+        require (controller.outputSlot() != 3, "the old queued B never resumes");
+        controller.servicePendingAudition (-14.0, -2.0, true);
+        return controller.outputSlot() == 2;
+    });
+    require (cStarted && host (true) && host (true) && controller.snapshot().audibleComparisonSlot == 2
+          && controller.snapshot().checkSelection->candidateName == choiceName
+          && closeTo (block.getSample (0, 479), -0.25 * gain (4.0)), "resuming plays only the exact named C");
     // C の Cue の切替では、次の Cue と A の窓を準備する間は旧 C を保つ。新しい公開と MATCH の後に次の C を鳴らす。
     require (controller.selectVisualSlot (2) && controller.requestAudition (2, -14.0, -2.0) && host (true) && host (true)
                  && controller.snapshot().audibleComparisonSlot == 2, "C plays before its Cue changes");

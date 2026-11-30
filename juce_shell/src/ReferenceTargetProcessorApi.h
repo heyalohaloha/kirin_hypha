@@ -2,6 +2,7 @@
     hypha::reference_audition::TargetSnapshot referenceTargetSnapshot() const;
     bool changeReferenceTarget (const hypha::reference_audition::TargetRequest&);
     void setReferenceViewPresented (bool);
+    void cancelReferenceMediaReattach() noexcept;
     bool selectReferenceC();
     bool selectReferenceVersion (const juce::String&, bool automatic = false);
     bool selectReferenceB();
