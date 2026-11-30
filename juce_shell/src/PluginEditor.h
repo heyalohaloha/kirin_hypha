@@ -27,6 +27,7 @@
 #include "HyphaTimePageNavigation.h"
 #include "HyphaTooltipLookAndFeel.h"
 #include "HyphaUiPreferences.h"
+#include "HyphaWatchTransientView.h"
 #include "HyphaUnavailableReason.h"
 #include "HyphaWidgets.h"
 #include "appearance/AppearanceService.h"
@@ -103,8 +104,12 @@ private:
     using PairMenuLookAndFeel = hypha::kirin_popup::LookAndFeel;
 
     void timerCallback() override;
-    // The language every hosted editor shows follows LanguagePreference; a change lays the whole
-    // editor out again, since text widths change (PluginEditorLanguage.cpp).
+    void publishWatchWindow (bool showing, hypha::watch::Cause = hypha::watch::Cause::host);
+    void publishUserWatchView();
+    bool watchRestoredView = false; std::uint8_t watchUserTimeRange = 255;
+    std::uint64_t watchWindowId = 0;
+    #include "WatchRequestEditorApi.h"
+    // A language change lays the whole editor out again (PluginEditorLanguage.cpp).
     void syncLanguage (bool layOutOnChange = true);
     void applyLanguage();
     void addLanguageMenu (juce::PopupMenu&) const;
@@ -190,15 +195,9 @@ private:
     bool referenceRematchQuiet = false;  // 押した MATCH ではなく、窓がたまった時の合わせ直し
     std::shared_ptr<const hypha::reference_audition::VisualTimeline> referenceSwitchTimeline;
     double referenceSwitchHoldUntilMs = 0.0;
-    void openReferenceLarge (int slot); void showMeterReferenceMenu();
+    void showMeterReferenceMenu();
     // A host may put the widened window back (REAPER's FX chain). The page-opened notice waits for a
     // tick 0.2 s later, only for the press it answers (its role, selection and page, no later notice).
-    int referenceOpenedSlot = 0;
-    double referenceOpenedAt = 0.0, referenceOpenedToastUntil = 0.0;
-    juce::Point<int> referenceOpenedFrom;
-    juce::String referenceOpenedKey;
-    juce::String referenceOpenedTarget (int slot) const;
-    void serviceReferenceOpenedNotice();
     // 2026-10-03（R-12）：上限超えの MATCH を、承認して A を下げて合わせる（PluginEditorReferenceLowerA.cpp）。
     void approveOfferedLowerA (const hypha::reference_audition::LowerAOffer&);
     void applyReferenceLowerA (hypha::reference_ui::State&, const hypha::reference_audition::Snapshot&);
@@ -293,6 +292,9 @@ private:
     void showInformationMenu();
     juce::PopupMenu informationMenu();
     void handleInformationMenu (int result);
+    enum class OsTrialMenuPlace { selectedKeep, allKeep, note, attach, guide, count };
+    void addOsTrialMenuItem (juce::PopupMenu&, bool osOwned, OsTrialMenuPlace) const;
+    bool handleOsTrialMenu (int result);
     bool informationBlockedByBlind() const;
     void configureUpdateChecking();
     void refreshUpdateChecking();

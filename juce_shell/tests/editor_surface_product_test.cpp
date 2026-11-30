@@ -16,10 +16,11 @@
 #include "EditorResizeGripCheck.h"
 #include "ObservatoryHelpLineCheck.h"
 #include "ReferenceStatusPlacementCheck.h"
-#include "TestProcessorStorage.h"
 #include "SpectrumLowScopeContract.h"
 #include "HeaderReferenceExitTest.h"
 #include "LuProcessorEditorTest.h"
+#include "WatchTransientEditorProbe.h"
+#include "WatchTransientLinkedProbe.h"
 #include <thread>
 #include <chrono>
 #include <cstdlib>
@@ -29,8 +30,7 @@
 #if JUCE_MAC
 void initialiseBlindProductHostApplication();
 #endif
-namespace {
-using Processor = KirinHyphaProcessorBase;
+namespace { using Processor = KirinHyphaProcessorBase;
 static_assert (std::is_same_v<decltype (&Processor::selectReferenceB), bool (Processor::*)()>);
 static_assert (std::is_same_v<decltype (&Processor::selectReferenceC), bool (Processor::*)()>);
 using Domain = hypha::observatory::Domain;
@@ -479,7 +479,7 @@ int main (int argc, char** argv)
         return EXIT_SUCCESS;
     }
     if (argc > 1 && juce::String (argv[1]) == "--lu-processor-only") { hypha::tests::editor_product::verifyLuProcessorEditor (sandbox.directory()); return EXIT_SUCCESS; }
-    if (std::getenv ("KIRIN_HYPHA_DISPLAY_SETTINGS_ONLY") != nullptr) { verifyDisplaySettingsProduct(); return EXIT_SUCCESS; }
+    if (std::getenv ("KIRIN_HYPHA_DISPLAY_SETTINGS_ONLY") != nullptr) { verifyDisplaySettingsProduct(); return EXIT_SUCCESS; } if (argc > 1 && juce::String (argv[1]) == "--watch-transient-only") { hypha::tests::editor_product::verifyWatchTransientEditor (sandbox.directory()); hypha::tests::watch_linked_product::verifyIfMac(); return EXIT_SUCCESS; }
     verifyVuTapProduct(); hypha::tests::editor_product::verifySpaceLiveProduct(); verifyRecordBodyOwnership(); hypha::tests::editor_product::verifyAutomaticNoticeDelivery(); hypha::tests::editor_product::verifyCompactReferenceNotices();
     hypha::tests::editor_product::verifyHiddenAutoStops();
     hypha::tests::editor_product::verifyLiveInputThroughMusicalRests();

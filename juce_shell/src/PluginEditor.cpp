@@ -79,7 +79,6 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
         initialWidth = fallback.width;
         initialHeight = fallback.height;
     }
-    // A saved size opens as this display allows it: a magnified one on its nearest step.
     const auto allowedInitial = sizeConstrainer.allowedSize ({ initialWidth, initialHeight });
     initialWidth = allowedInitial.width;
     initialHeight = allowedInitial.height;
@@ -89,10 +88,7 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     observatoryView.setHybridVuOnRecordEnabled (processorRef.hybridVuOnRecordPreference());
     observatoryView.setManualHybridVuVisible (processorRef.manualHybridVuSelection());
     configureNavigationActions();
-    observatoryView.onTimeRangeChange = [this] (hypha::observatory::TimeRange range)
-    {
-        processorRef.setObservatoryTimeRangePreference (hypha::observatory::stateValue (range));
-    };
+    observatoryView.onTimeRangeChange = [this] (auto range) { chooseWatchTimeRange (range); };
     observatoryView.onSizeChange = [this] (hypha::observatory::SizePreset preset)
     {
         // A size this display cannot hold wraps to 100%.
