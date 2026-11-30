@@ -23,6 +23,8 @@ juce::String resultNote (const live_compare::LiveBlindStatus& current)
         note = (current.trial.usedPostFallback ? note + " / " : juce::String())
             + (current.candidate ? "Audio estimate: A may have been " : "Audio estimate: PRE may have been ")
             + juce::String (std::fabs (current.contentNoticeMs), 2) + " ms off";
+    if (current.trial.timingNotRelistened)
+        note += (note.isNotEmpty() ? juce::String (" / ") : juce::String()) + "Heard before re-listening at the confirmed timing";
     return note;
 }
 
@@ -35,7 +37,7 @@ blind_ui::Screen screenFor (const live_compare::LiveBlindStatus& current, bool p
     const bool finishing = current.stage == Stage::finishing;
     const bool failed = current.stage == Stage::failed;
     const bool stopped = current.stage == Stage::invalidated || current.trial.invalidated;
-    const auto guidance = live_compare_ui::blindRecovery (current, stopped);
+    const auto guidance = live_compare_ui::blindRecovery (current, stopped, revealed && !playing);
     // INV-LC10: after REVEAL a standing content notice gives way to RESULT, which states its amount.
     const bool noticeOnly = ! stopped && current.contentHeld
         && juce::String (guidance.instruction) == live_compare_ui::chainDelayNotice();
@@ -99,7 +101,7 @@ blind_ui::Screen screenFor (const live_compare::LiveBlindStatus& current, bool p
     // The rise on END is named before anything else (INV-LC14).
     if (live && !revealed && repeatingAudio)
     {
-        screen.trialNotice = "Repeated audio: checked per block";
+        screen.trialNotice = "Repeated audio: position checked each time";
         if (! (returnDb > 0.05)) screen.detail = screen.trialNotice;
     }
     // INV-LC28: the same words for both sources; PRE kept playing at its clock position. A lowered
@@ -228,6 +230,7 @@ void Component::show()
         displayed.trial.usedPostFallback |= memory->preferenceFallback;
         displayed.trial.fallbackForTiming |= memory->preferenceTimingFallback;
         displayed.trial.fallbackForCeiling |= memory->preferenceCeilingFallback;
+        displayed.trial.timingNotRelistened |= memory->preferenceTimingNotRelistened;
         displayed.contentNoticeMs = shownContentNoticeMs();
     }
     auto next = screenFor (displayed, playing, actualPost, repeating, { memory->activeRounds <= 1 && guessOn, memory->answer });
@@ -249,6 +252,7 @@ blind_image::Facts Component::resultFacts() const
         noted.trial.usedPostFallback |= memory->preferenceFallback;
         noted.trial.fallbackForTiming |= memory->preferenceTimingFallback;
         noted.trial.fallbackForCeiling |= memory->preferenceCeilingFallback;
+        noted.trial.timingNotRelistened |= memory->preferenceTimingNotRelistened;
         noted.contentNoticeMs = shownContentNoticeMs();
     }
     facts.note = resultNote (noted);
@@ -324,10 +328,12 @@ void Component::chooseImageFile()
     });
 }
 
-bool Component::imageOpeningStands (std::uint32_t opening) const noexcept
+bool Component::imageOpeningStands (std::uint32_t opening) const
 {
     return sheet->isVisible() && opening == imageOpening
-        && (! imageHeld || memory->holds (current.generation, current.trial.epoch));
+        && current.stage == Stage::active && current.trial.revealed && ! current.trial.invalidated
+        && (! imageHeld || memory->holds (current.generation, current.trial.epoch))
+        && (! onResultOwner || onResultOwner (current.generation, current.trial.epoch));
 }
 
 std::function<bool (const juce::File&)> Component::imageSave()
@@ -361,8 +367,20 @@ juce::File Component::imageSaveInitialDirectory() const
 bool Component::saveImageTo (const juce::File& file)
 {
     // Made on the message thread from the frozen RESULT; the audio is never touched.
-    if (! imageOpeningStands (imageOpening)) return false;
-    const auto saved = capture::writePng (blind_image::renderShared (sheet->facts()), file);
+    const auto opening = imageOpening;
+    const auto generation = current.generation;
+    const auto epoch = current.trial.epoch;
+    const auto stillOwned = [this, opening, generation, epoch]
+    {
+        return current.generation == generation && current.trial.epoch == epoch && imageOpeningStands (opening);
+    };
+    if (! stillOwned()) return false;
+    const auto saved = capture::writePng (blind_image::renderShared (sheet->facts()), file, stillOwned);
+    if (saved == capture::PngSave::retired)
+    {
+        setActionNotice ("Image not saved");
+        return false;
+    }
     if (saved != capture::PngSave::saved)
     {
         sheet->setReason (saved == capture::PngSave::notMade ? "The image could not be made; try again"
