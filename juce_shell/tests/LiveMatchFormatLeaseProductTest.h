@@ -77,10 +77,11 @@ inline void verify (KirinHyphaProcessorBase& post, const live_compare::MatchResu
     bool recentMeasured = true, wholeMeasured = true;
     MatchApplication appliedRecent, appliedWhole;
     const auto preId = post.liveComparePreInstance();
-    const auto* initial = LiveTimingFixtureAccess::publishedRing (post);
+    auto initial = LiveTimingFixtureAccess::publishedRing (post);
     SharedRingMapping observer;
     require (initial != nullptr && observer.open (initial->key(), initial->rate(), false),
              "test observes PRE demand through an independent non-demand mapping");
+    initial.reset();
     atPreparedFormatBoundary = [&] {
         visited = true;
         hadOldRing = LiveTimingFixtureAccess::timingRingPublished (post);

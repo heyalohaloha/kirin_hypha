@@ -94,7 +94,7 @@ accommodate the complete common-processor contract within the existing validatio
 The user's 2026-09-13 direction enables AAX in the shared format gate used by both
 PRE capture and POST playback. The POST operations menu opens the existing product
 at 300%; it no longer displays a disabled AAX validation item. Unknown formats stay
-unavailable. Exact capture, clock/PDC continuity, frozen gains, two Analysis slots
+unavailable. Exact capture, clock/PDC continuity, frozen gains, eight Analysis slots (still one simultaneous audition)
 and Reference/Blind exclusion retain their existing checks.
 
 The same complete product fixture now runs with AAX wrapper identity, separately

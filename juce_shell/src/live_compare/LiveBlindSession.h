@@ -6,6 +6,10 @@
 #include <optional>
 #include <limits>
 
+#if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
+class LiveTimingFixtureAccess;
+#endif
+
 namespace hypha::live_compare
 {
 struct BlindCommand
@@ -23,7 +27,7 @@ struct BlindView
     bool active = false, revealed = false, invalidated = false, firstPre = false;
     int audible = 0, played = 0, selected = 0;
     bool usedPostFallback = false; // while listening; an accepted answer, then REVEAL, fixes it (told)
-    bool fallbackForTiming = false, fallbackForCeiling = false; // why, after REVEAL
+    bool fallbackForTiming = false, fallbackForCeiling = false, timingNotRelistened = false; // why, after REVEAL
     std::uint32_t epoch = 0;
     RecoveryReason reason = RecoveryReason::none;
 };
@@ -73,8 +77,8 @@ public:
         return request.compare_exchange_strong (current.word, next, std::memory_order_acq_rel);
     }
 
-    // Audio Thread only. A stable sample, not a mixed crossfade or a safety POST fallback.
-    void observe (BlindCommand cmd, bool stable) noexcept
+    // Audio thread only. Stable output alone does not earn listening credit at the new position.
+    void observe (BlindCommand cmd, bool stable, bool creditHearing = true) noexcept
     {
         if (! valid (cmd) || command().word != cmd.word) return;
         if (! stable)
@@ -88,11 +92,34 @@ public:
             return;
         }
         fallbackRun = 0; // the requested source is audible again: a later fallback is counted from zero
-        const auto prior = played.load (std::memory_order_relaxed);
-        const auto mask = (prior >> 32) == cmd.epoch() ? (prior & 3u) : 0u;
-        played.store ((static_cast<std::uint64_t> (cmd.epoch()) << 32)
-                      | mask | (cmd.stimulus() == 1 ? 1u : 2u), std::memory_order_release);
+        if (creditHearing)
+            earn (cmd, 0);
         audible.store (cmd.word, std::memory_order_release);
+    }
+
+    // RT only: same eligibility and transition delay for the two anonymous sources.
+    // Actual PCM is attested separately from timing. Bounded listening can grant an
+    // answer but does not prove a position or remove the re-listening notice.
+    void observeAnswer (BlindCommand cmd, bool scoped, bool actual, bool bounded,
+                        std::uint64_t generation, std::uint64_t clock, int frames,
+                        int transition, int interval) noexcept
+    {
+        if (!scoped || frames <= 0 || !valid (cmd) || command().word != cmd.word)
+        { answerWarmFrames = answerFrames = 0; return; }
+        if (cmd.word != answerCommand || clock != answerClock || generation != answerGeneration || bounded != answerBounded)
+        {
+            answerWarmFrames = answerFrames = 0;
+            answerCommand = cmd.word; answerClock = clock; answerGeneration = generation; answerBounded = bounded;
+        }
+        if (answerWarmFrames < transition)
+        {
+            answerWarmFrames += frames >= transition - answerWarmFrames ? transition - answerWarmFrames : frames;
+            return; // discard the same transition block even when POST was already at rest
+        }
+        if (!actual) { answerFrames = 0; return; }
+        if (!bounded) { earn (cmd, 0); return; }
+        answerFrames += frames >= interval - answerFrames ? interval - answerFrames : frames;
+        if (answerFrames >= interval) earn (cmd, unlistenedBit);
     }
 
     // The hidden assignment and played receipts survive temporary POST. A fallback is never
@@ -212,6 +239,7 @@ public:
         result.usedPostFallback = (facts & usedBit) != 0;
         result.fallbackForTiming = (facts & timingBit) != 0;
         result.fallbackForCeiling = (facts & ceilingBit) != 0;
+        result.timingNotRelistened = (facts & unlistenedBit) != 0;
         result.reason = (state >> 32) == cmd.epoch()
             ? static_cast<RecoveryReason> ((state >> 8) & 0xffu) : RecoveryReason::none;
         result.active = cmd.active();
@@ -224,17 +252,29 @@ public:
     }
 
 private:
+   #if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
+    friend class ::LiveTimingFixtureAccess; // synchronous test-only observation of the Audio receipt
+   #endif
     static constexpr std::uint64_t revealedBit = 1u;
     static constexpr std::uint64_t invalidBit = 8u;
     static constexpr std::uint64_t endedBit = 16u;
     // Above the reason's byte: which POST stood in, and why, as of REVEAL (or of the accepted answer).
     static constexpr std::uint64_t usedBit = 1u << 16, timingBit = 1u << 17, ceilingBit = 1u << 18;
-    static constexpr std::uint64_t toldBits = usedBit | timingBit | ceilingBit;
+    static constexpr std::uint64_t unlistenedBit = 1u << 19, toldBits = usedBit | timingBit | ceilingBit | unlistenedBit;
+    void earn (BlindCommand cmd, std::uint64_t mark) noexcept
+    {
+        const auto prior = played.load (std::memory_order_relaxed);
+        const auto mask = (prior >> 32) == cmd.epoch() ? (prior & (3u | unlistenedBit)) : 0u;
+        played.store ((static_cast<std::uint64_t> (cmd.epoch()) << 32)
+                      | mask | (cmd.stimulus() == 1 ? 1u : 2u) | mark, std::memory_order_release);
+    }
     // The audio thread stores the causes before the fact, so a read fact always has its causes.
     std::uint64_t disclosure (std::uint32_t epoch) const noexcept
     {
-        if (fallbackEpoch.load (std::memory_order_acquire) != epoch) return 0;
-        return usedBit | (timingFallbackEpoch.load (std::memory_order_acquire) == epoch ? timingBit : 0)
+        const auto heard = played.load (std::memory_order_acquire);
+        const auto bounded = (heard >> 32) == epoch ? (heard & unlistenedBit) : 0u;
+        if (fallbackEpoch.load (std::memory_order_acquire) != epoch) return bounded;
+        return bounded | usedBit | (timingFallbackEpoch.load (std::memory_order_acquire) == epoch ? timingBit : 0)
             | (ceilingFallbackEpoch.load (std::memory_order_acquire) == epoch ? ceilingBit : 0);
     }
     // An answered round keeps what had stood in by its answer; any other round, what has until now.
@@ -244,6 +284,9 @@ private:
         return answered != 0 && (answered >> 32) == epoch ? answered & toldBits : disclosure (epoch);
     }
     std::atomic<std::uint32_t> fallbackEpoch { 0 }, timingFallbackEpoch { 0 }, ceilingFallbackEpoch { 0 };
+    std::uint64_t answerCommand = 0, answerClock = 0, answerGeneration = 0;
+    int answerWarmFrames = 0, answerFrames = 0; // Audio Thread only, saturating.
+    bool answerBounded = false;
     std::int64_t fallbackRun = 0; // audio thread only: contiguous POST frames while PRE was requested
     std::uint32_t fallbackRunEpoch = 0; // audio thread only
     bool fallbackRunTiming = false, fallbackRunCeiling = false; // audio thread only: what filled this run

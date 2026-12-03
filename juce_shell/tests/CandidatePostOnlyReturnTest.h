@@ -116,7 +116,7 @@ template<class Require> void verifyCandidateTailAfterBusyStart (Require require)
              "deadline leaves the original source tail protected");
     host.pre1Enabled = true; api.unavailable = false;
     host.render (10, false, false, false);
-    auto* mapping = const_cast<SharedRingMapping*> (LiveTimingFixtureAccess::publishedRing (host.pre2()));
+    auto mapping = LiveTimingFixtureAccess::publishedRing (host.pre2());
     require (mapping && mapping->ring(), "busy-start receiver ring exists");
     auto& transfer = mapping->ring()->header.candidate;
     constexpr std::uint64_t otherOwner = 0x1235;

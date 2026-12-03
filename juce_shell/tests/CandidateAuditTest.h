@@ -12,6 +12,7 @@
 #include "CandidateRecoveryTest.h"
 #include "CandidateCompensationTest.h"
 #include "CandidateLifetimeTest.h"
+#include "CandidateOtherPair.h"
 #include "CandidateTailOwnershipTest.h"
 #include "CandidateBlindScopeRaceTest.h"
 #include "CandidateAdmissionTest.h"
@@ -139,17 +140,23 @@ template<class Require> void verifyCandidateAudit (Require require)
     {
         CandidateHost<Require> host (wall, require, 2, 512);
         host.pair();
-        require (host.post().startCandidateCompare (host.pre2().instanceId(), true) == StartResult::started,
-                 "first POST owns candidate comparison");
-        host.render (160, true, false);
-        auto second = std::make_unique<KirinHyphaProcessorBase> (KirinHyphaProcessorBase::Role::Post);
-        second->setPlayHead (&host.clocks[2]);
-        prepareFixtureProcessor (*second, 48000, host.block);
-        LiveTimingFixtureAccess::enableFixtureWrites (*second);
-        require (second->setPairCandidate (host.pre1().instanceId(), "Source"), "second POST keeps the same ordinary source");
-        require (second->startCandidateCompare (host.pre2().instanceId(), true) == StartResult::comparisonBusy,
-                 "second POST cannot take the active candidate");
-        second->serviceLiveCompare(); second.reset();
+        {
+            // The ordinary PRE belongs to the first POST. The second pair's own PRE supplies
+            // the same input; only the requested alternate PRE2 is shared between comparisons.
+            CandidateOtherPair second (host, require, true);
+            require (host.post().startCandidateCompare (host.pre2().instanceId(), true) == StartResult::started,
+                     "first POST owns candidate comparison");
+            host.render (160, true, false);
+            juce::String firstProject, firstPre, secondProject, secondPre;
+            require (host.post().pairedPreLocator (firstProject, firstPre) && firstPre == host.pre1().instanceId()
+                && second.post->pairedPreLocator (secondProject, secondPre) && secondPre == second.pre->instanceId()
+                && firstPre != secondPre, "each POST has its exact ordinary PRE before competing for the shared alternate");
+            require (second.post->startCandidateCompare (host.pre2().instanceId(), true) == StartResult::comparisonBusy,
+                     "second POST cannot take the active candidate");
+            second.post->serviceLiveCompare();
+            host.passengers.clear();
+            host.sourcePassengers.clear();
+        }
         const auto before = host.replacementBlocks;
         host.render (100, true, false);
         require (host.replacementBlocks == before + 100 && host.post().liveCompareStatus().verdict == Verdict::accepted,

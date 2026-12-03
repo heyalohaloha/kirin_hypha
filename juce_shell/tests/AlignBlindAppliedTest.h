@@ -1,4 +1,5 @@
 #pragma once
+#include <iostream>
 #include <vector>
 #include "AlignChainProductTest.h"
 
@@ -61,7 +62,10 @@ inline void blindFallbackDoesNotCountAsHeard (int channels, bool bypass)
             chain.chunk(); const auto status = post.liveBlindStatus();
             notices[assignment].push_back ((status.contentUnmeasured ? 1 : 0) + (status.contentUnapplied ? 2 : 0));
         }
-        require (!LiveTimingFixtureAccess::awaitingAlignmentListener (post), "the notice ends after real source playback returns");
+        require (LiveTimingFixtureAccess::awaitingAlignmentListener (post), "one recovered source cannot lend frames to the former position");
+        require (post.selectLiveBlind (1), "hear the initial source again at the new position");
+        chain.run (35);
+        require (!LiveTimingFixtureAccess::awaitingAlignmentListener (post), "the notice ends after both actually play at the new position");
     }
     require (notices[0] == notices[1], "fault and recovery notices do not reveal the anonymous assignment");
     if (! bypass)
@@ -76,8 +80,10 @@ inline void blindFallbackDoesNotCountAsHeard (int channels, bool bypass)
         require (post.selectLiveBlind (1), "select the first source");
         chain.run (80); LiveTimingFixtureAccess::deferContentMonitorForTest (post);
         require (LiveTimingFixtureAccess::confirmAlignmentForTest (post, 1200), "a correction settles");
-        for (int i = 0; i < 30; ++i) chain.chunk (false); // audio continues while service is delayed
-        require (post.selectLiveBlind (2), "switch before service reads the first source");
+        for (int i = 0; i < 30; ++i) chain.chunk (false); // the correction is known but neither source earns a head start
+        require (post.selectLiveBlind (2), "switch at the new hearing window");
+        for (int i = 0; i < 35; ++i) chain.chunk (false); // good frames not yet read by service
+        require (post.selectLiveBlind (1), "return before service reads the other source");
         chain.run (35);
         require (! LiveTimingFixtureAccess::awaitingAlignmentListener (post),
                  "audible frames from both commands survive a delayed service");
@@ -115,7 +121,129 @@ inline void blindRepeatedCorrectionRestartsHearing (int channels)
         }
         require (post.selectLiveBlind (postSource), "switch away from PRE again");
         chain.run (35);
+        require (post.liveBlindStatus().contentUnapplied, "POST alone does not credit the held old PRE position");
+        require (post.selectLiveBlind (3 - postSource), "hear the new PRE position");
+        chain.run (35);
         require (! post.liveBlindStatus().contentUnapplied, "same estimates do not restart the hearing count");
+    }
+}
+// Use the real processor with a synthetic timing ring. The selected PRE stays at the old address,
+// even though an exact new correction was published. The fixture's per-sample oracle stays active.
+inline void blindReportedLatencyChangesDoNotEarnHearing (int channels)
+{
+    using namespace hypha::live_compare;
+    for (const auto [from, to] : { std::pair { 4096, 0 }, std::pair { 0, 4096 } })
+    {
+        ChunkedPost chain (channels);
+        chain.setDelay (512); chain.contentK = 512 + from;
+        auto& post = *chain.post;
+        selectPreparedPair (chain, "select the synthetic pair for the reported latency change");
+        require (post.beginLiveBlind() == StartResult::started, "the reported-latency trial starts");
+        chain.until (400, [&] { post.serviceLiveBlind(); return post.liveBlindStatus().stage == BlindStage::active; },
+                     "the reported-latency trial prepares");
+        LiveTimingFixtureAccess::assignBlind (post, true);
+        require (post.selectLiveBlind (2), "hear initial POST before taking the old PRE address");
+        chain.run (80);
+        LiveTimingFixtureAccess::deferContentMonitorForTest (post);
+        require (LiveTimingFixtureAccess::confirmAlignmentForTest (post, from), "old AAX-style correction confirmed");
+        chain.run (80);
+        require (post.selectLiveBlind (1), "hold PRE at the old address");
+        chain.run (40);
+        require (post.liveCompareStatus().preAudible && post.liveCompareAlignFrames() == from, "old address is really sounding");
+        LiveTimingFixtureAccess::assignBlind (post, true); // exact fresh played epoch; same selected PCM path
+        chain.contentK = 512 + to; // as in the trace, audio relation changes without changing K
+        require (LiveTimingFixtureAccess::confirmAlignmentForTest (post, to), "new correction publishes without moving active PRE");
+        chain.run (40);
+        require (post.liveBlindStatus().trial.audible == 1 && (post.liveBlindStatus().trial.played & 1) == 0,
+                 "old-address PRE truly sounds but earns no fresh played bit");
+        require (post.liveCompareAlignFrames() == from && post.liveBlindStatus().contentUnapplied,
+                 "the old address and delay notice both survive; no timing cue gives the result away");
+        require (post.selectLiveBlind (2), "switch away from active PRE");
+        chain.run (40);
+        require (post.liveBlindStatus().contentUnapplied, "one newly heard source leaves the notice");
+        require (post.selectLiveBlind (1), "hear PRE at the new address");
+        chain.run (40);
+        require (!post.liveBlindStatus().contentUnapplied && post.liveCompareAlignFrames() == to,
+                 "both freshly heard sources clear the notice without moving under PRE");
+        require (LiveTimingFixtureAccess::confirmAlignmentForTest (post, from)
+                 && post.liveBlindStatus().contentUnapplied && post.revealLiveBlind(),
+                 "already-earned REVEAL still succeeds during a renewed delay notice");
+        chain.run (10);
+        chain.clean ("the existing renderer keeps exact stable samples and the fade oracle in every case");
+    }
+}
+// Keep the non-RT content service paused while the renderer changes clocks and is
+// handed a fresh estimate. Playing the held address is not a receipt for that estimate.
+inline void blindClockProofPrecedesTheNotice (int channels)
+{
+    using namespace hypha::live_compare;
+    for (const bool firstPre : { false, true })
+    {
+        ChunkedPost chain (channels);
+        chain.setDelay (512); chain.contentK = 512 + 1200;
+        auto& post = *chain.post;
+        selectPreparedPair (chain, "select the synthetic pair for the new-clock proof");
+        require (post.beginLiveBlind() == StartResult::started, "the new-clock trial starts");
+        chain.until (400, [&] { post.serviceLiveBlind(); return post.liveBlindStatus().stage == BlindStage::active; },
+                     "the new-clock trial prepares");
+        const int preSource = firstPre ? 1 : 2, postSource = 3 - preSource;
+        const int preBit = 1 << (preSource - 1);
+        LiveTimingFixtureAccess::assignBlind (post, firstPre);
+        require (post.selectLiveBlind (postSource), "ordinary POST starts");
+        chain.run (80); LiveTimingFixtureAccess::deferContentMonitorForTest (post);
+        require (LiveTimingFixtureAccess::confirmAlignmentForTest (post, 1200), "establish the original address");
+        for (const int source : { preSource, postSource, preSource })
+        {
+            require (post.selectLiveBlind (source), "hear both sources at the original address");
+            chain.run (40);
+        }
+        require (post.liveBlindStatus().trial.played == 3
+                 && post.liveCompareStatus().preAudible && post.liveCompareAlignFrames() == 1200
+                 && ! LiveTimingFixtureAccess::awaitingAlignmentListener (post), "normal proof earns credit without a new notice");
+        auto& alignment = LiveTimingFixtureAccess::prepareAlignmentForTest (post);
+        const auto context = LiveTimingFixtureAccess::alignmentContextForTest (post);
+        const auto oldRevision = alignment.readiness.generation();
+        // A new trial has no earned bits; the actual renderer was already settled on PRE.
+        LiveTimingFixtureAccess::assignBlind (post, firstPre);
+        require (post.selectLiveBlind (preSource), "same PCM path, new trial without credit");
+        alignment.readiness.recheck();
+        const auto clock = alignment.readiness.generation();
+        require (clock != oldRevision && ! LiveTimingFixtureAccess::awaitingAlignmentListener (post),
+                 "the new clock precedes the non-RT notice");
+        // Complete the RT-facing estimate publication before the non-RT UI consumes it.
+        // Its new address is not adopted while PRE is still audible at the old address.
+        alignment.request (AlignValue { 2400 }, context, clock);
+        chain.contentK = 512 + 2400;
+        for (int n = 0; n < 12; ++n) chain.chunk (false);
+        auto trial = post.liveBlindStatus().trial;
+        require (trial.audible == preSource && (trial.played & preBit) == 0
+                 && post.liveCompareAlignFrames() == 1200
+                 && ! LiveTimingFixtureAccess::awaitingAlignmentListener (post),
+                 "stable PRE at the old address before the notice never earns fresh credit");
+        alignment.readiness.recheck(); // the real non-RT publication now owns the new revision
+        const auto wasPending = alignment.readiness.pending(), spent = alignment.budgetSpent();
+        const bool confirmed = LiveTimingFixtureAccess::confirmAlignmentForTest (post, 2400);
+        const bool listenerNotice = LiveTimingFixtureAccess::awaitingAlignmentListener (post);
+        if (!confirmed || !listenerNotice)
+            std::cerr << "PT78 fixture notice channels=" << channels << " confirmed=" << confirmed
+                      << " listenerNotice=" << listenerNotice << " beforePending=" << wasPending
+                      << " spent=" << spent << " afterPending=" << alignment.readiness.pending()
+                      << " rev=" << alignment.readiness.generation() << " applied=" << post.liveCompareAlignFrames()
+                      << " requested=" << alignment.requestFor (context).frames << '\n';
+        require (confirmed && listenerNotice, "the notice follows the address change");
+        for (int n = 0; n < 12; ++n) chain.chunk (false);
+        require ((post.liveBlindStatus().trial.played & preBit) == 0, "a notice cannot stand in for PRE proof");
+        for (const int source : { postSource, preSource })
+        {
+            require (post.selectLiveBlind (source), "listen to both current paths");
+            chain.run (40);
+        }
+        require (post.liveBlindStatus().trial.played == 3 && post.liveCompareAlignFrames() == 2400,
+                 "the current address can earn credit");
+        alignment.readiness.recheck();
+        require (post.liveBlindStatus().trial.played == 3 && post.revealLiveBlind(),
+                 "a renewed clock does not revoke earned REVEAL");
+        chain.clean ("the clock/notice boundary does not change stable samples or fades");
     }
 }
 // BLIND, INV-LC28: an effect that reports no delay is added between PRE and POST while the listener

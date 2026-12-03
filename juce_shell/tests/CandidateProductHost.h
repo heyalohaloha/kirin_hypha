@@ -198,7 +198,7 @@ public:
             clocks[1].delay = delayA + reportedDelayA;
             clocks[2].delay = delayA + delayB + reportedDelayA + reportedDelayB;
             for (auto& clock : clocks) clock.clock = cursor;
-            auto* changing = instances[1] ? const_cast<SharedRingMapping*> (LiveTimingFixtureAccess::publishedRing (pre2())) : nullptr;
+            auto changing = instances[1] ? LiveTimingFixtureAccess::publishedRing (pre2()) : decltype (LiveTimingFixtureAccess::publishedRing (pre2())) {};
             auto* request = changing && changing->ring() ? &changing->ring()->header.candidate : nullptr;
             if (request && heartbeatAhead) request->refreshLease (request->owner.load(), wall.nanos() + 1000000);
             if (request && overlapLease) request->leaseSequence.fetch_add (1);
@@ -216,7 +216,7 @@ public:
                     audio.setSample (ch, i, candidateA (cursor + i - delayA, ch, inputScale));
                 }
             if (pre2Enabled && instances[1]) callback (pre2());
-            const auto* mapping = instances[1] ? LiveTimingFixtureAccess::publishedRing (pre2()) : nullptr;
+            const auto mapping = instances[1] ? LiveTimingFixtureAccess::publishedRing (pre2()) : decltype (LiveTimingFixtureAccess::publishedRing (pre2())) {};
             const auto* receipt = mapping && mapping->ring() ? &mapping->ring()->header.candidate : nullptr;
             const auto receiptClock = cursor + clocks[1].continuousOffset
                 + (clocks[1].compensatedContent ? clocks[1].offset - clocks[1].delay : 0);

@@ -226,8 +226,15 @@ void KirinHyphaEditor::refreshLocalBlindProduct()
 
 void KirinHyphaEditor::layoutLocalBlindProduct()
 {
-    const auto referenceBlind = processorRef.referenceAuditionSnapshot().blindPhase
-        != hypha::reference_audition::BlindPhase::inactive;
+    // The waiting entry already obtained room. If the host subsequently shrinks
+    // the editor, do not force an oversized waiting screen or consume an old request.
+    using SI = hypha::reference_audition::ReferenceStartIntent;
+    auto request = processorRef.referenceStartView();
+    if (request.kind == SI::Kind::versionBlind && request.phase == SI::Phase::waiting
+        && (getWidth() < 900 || getHeight() < 600))
+    { processorRef.endReferenceBlind (displayedBlindId); request = processorRef.referenceStartView(); }
+    const bool referenceBlind = request.kind == SI::Kind::versionBlind
+        || processorRef.referenceAuditionSnapshot().blindPhase != hypha::reference_audition::BlindPhase::inactive;
     if ((localBlindOpen || referenceBlind) && (getWidth() < 900 || getHeight() < 600))
     {
         if (localBlindOpen && localBlindReturnSize.isOrigin()) localBlindReturnSize = { getWidth(), getHeight() };
@@ -252,8 +259,10 @@ void KirinHyphaEditor::layoutLocalBlindProduct()
     versionBlindView.setBounds (scaleRoot.getLocalBounds());
     versionBlindView.setVisible (versionBlindShown);
     setLocalBlindIsolation (localBlindOpen || liveBlindOpen || versionBlindShown);
-    if (liveBlindOpen) raiseCoveringScreen (*this, liveBlindView);
-    if (versionBlindShown)
+    refreshKeysList(); // close a list from the previous context before raising any covering screen
+    const bool keysOnTop = keysPanel.isVisible();
+    if (liveBlindOpen && !keysOnTop) raiseCoveringScreen (*this, liveBlindView);
+    if (versionBlindShown && !keysOnTop)
     {
         versionBlindView.toFront (false);  // REF の更新が前に出しても、Blind の画面がいつも上
         if (! versionBlindWasShown && versionBlindView.isShowing()) versionBlindView.grabKeyboardFocus();
@@ -261,8 +270,17 @@ void KirinHyphaEditor::layoutLocalBlindProduct()
     syncAnalysisDemand();
     if (localBlindOpen)
     {
-        raiseCoveringScreen (*this, localBlindView);
+        if (!keysOnTop) raiseCoveringScreen (*this, localBlindView);
         localBlindView.setAccessible (true);
+    }
+    if (keysOnTop)
+    {
+        keysPanel.setBounds (scaleRoot.getLocalBounds());
+        keysPanel.toFront (false); // resize must neither cover KEYS nor leave its focused child
+        if (auto* screen = activeBlindScreen(); screen != nullptr
+            && (keysFocusReturn == nullptr || (keysFocusReturn.getComponent() != screen
+                && !screen->isParentOf (keysFocusReturn.getComponent()))))
+            keysFocusReturn = screen;
     }
 }
 
@@ -274,8 +292,8 @@ void KirinHyphaEditor::setLocalBlindIsolation (bool active)
         for (int index = 0; index < scaleRoot.getNumChildComponents(); ++index)
         {
             auto* component = scaleRoot.getChildComponent (index);
-            if (component == &localBlindView || component == &liveBlindView || component == &versionBlindView)
-                continue;
+            if (component == &localBlindView || component == &liveBlindView || component == &versionBlindView
+                || component == &keysPanel) continue; // only the Blind-scoped shortcut list may cover it
             // Descendants inherit isolation; keep their own accessibility flags untouched.
             localBlindUnderlyingStates.push_back (
                 { component, component->isAccessible(), component->isEnabled(), true });

@@ -3,6 +3,8 @@
 #include "AlignChainProductTest.h"
 #include "AlignBlindAppliedTest.h"
 #include "AlignOutboardProductTest.h"
+#include "BlindAnswerabilityProductTest.h"
+#include "BlindReceiptParityProductTest.h"
 
 using namespace aax_analysis_product;
 
@@ -177,11 +179,22 @@ try
     require (argc == 3, "channel layout and scenario must be explicit");
     const juce::String layout (argv[1]), scenario (argv[2]);
     require (layout == "mono" || layout == "stereo", "supported channel layout");
-    if (scenario == "alignment_restart" || scenario == "alignment_publication" || scenario == "alignment_recovery"
+    const auto isAnswerability = scenario.startsWith ("alignment_blind_answerability_");
+    const auto answerabilityRow = isAnswerability ? scenario.getLastCharacters (1).getIntValue() : 0;
+    const auto knownAnswerability = answerabilityRow >= 1 && answerabilityRow <= 5
+        && scenario == juce::String ("alignment_blind_answerability_") + juce::String (answerabilityRow);
+    if (knownAnswerability || scenario == "alignment_blind_clock_credit" || scenario == "alignment_restart" || scenario == "alignment_publication" || scenario == "alignment_recovery"
         || scenario == "alignment_chain" || scenario == "alignment_outboard" || scenario == "alignment_blind_repeat" || scenario == "alignment_blind_fallback" || scenario == "alignment_blind_bypass")
     {
         ReferenceValidationStorageSandbox sandbox;
         hypha::tests::editor_product::ScopedChainTimingStorage preferences (sandbox.directory());
+        if (knownAnswerability) blindAnswerabilityAtUncertainClock (layout == "mono" ? 1 : 2, answerabilityRow);
+        if (scenario == "alignment_blind_clock_credit")
+        {
+            const int channels = layout == "mono" ? 1 : 2;
+            blindClockProofPrecedesTheNotice (channels);
+            mirroredBlindReceiptTiming (channels);
+        }
         if (scenario == "alignment_blind_repeat") blindRepeatedCorrectionRestartsHearing (layout == "mono" ? 1 : 2);
         if (scenario == "alignment_blind_fallback" || scenario == "alignment_blind_bypass") blindFallbackDoesNotCountAsHeard (layout == "mono" ? 1 : 2, scenario == "alignment_blind_bypass");
         if (scenario == "alignment_restart") restartingConfirmsNewContent (layout == "mono" ? 1 : 2);
@@ -208,6 +221,7 @@ try
             shortCorrectionHoldIsBounded (layout == "mono" ? 1 : 2);
             blindHoldTellsBothSourcesAlike (layout == "mono" ? 1 : 2);
             blindTellsAddedDelayUntilApplied (layout == "mono" ? 1 : 2);
+            blindReportedLatencyChangesDoNotEarnHearing (layout == "mono" ? 1 : 2);
             wideSearchReadsEachChannel (layout == "mono" ? 1 : 2);
             wideSearchWeighsEveryCandidate (layout == "mono" ? 1 : 2);
             wideSearchFollowsHypotheses (layout == "mono" ? 1 : 2);

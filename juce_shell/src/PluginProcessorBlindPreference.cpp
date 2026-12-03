@@ -71,7 +71,7 @@ std::optional<GainSnapshot> KirinHyphaProcessorBase::liveBlindApprovedPreference
         || liveCompare.blindStage != BlindStage::active || !liveCompare.authority.permitted()) return std::nullopt;
     const auto command = liveCompare.blind.command();
     if (command.epoch() != epoch || !liveCompare.blind.valid (command)) return std::nullopt;
-    const auto* mapping = liveCompare.ring.control();
+    const auto mapping = liveCompare.ring.borrowControl();
     const auto* ring = mapping != nullptr ? mapping->ring() : nullptr;
     if (ring == nullptr) return std::nullopt;
     const auto gain = readGainSnapshot (liveCompare);

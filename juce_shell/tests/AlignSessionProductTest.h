@@ -12,6 +12,11 @@ template struct PrivateAccess<RefreshBlind, &KirinHyphaEditor::refreshLiveBlind>
 }
 namespace aax_analysis_product
 {
+// Bounded receipts for either source include its actual half-second, the existing
+// fade, and the service/receipt packet. Keep all existing PCM and REVEAL checks.
+inline constexpr int blindReceiptChunks = 1 +
+    (24000 + ChunkedPost::chunkFrames + ChunkedPost::fadeFrames + ChunkedPost::chunkFrames - 1)
+        / ChunkedPost::chunkFrames;
 inline void selectPreparedPair (ChunkedPost& chain, const char* why)
 {
     auto due = std::chrono::steady_clock::now();
@@ -145,7 +150,7 @@ inline void lateBlindSoundsAtItsClock (int channels)
                  && screen.cause == hypha::live_compare_ui::cause (RecoveryReason::preLate),
                  "the notice names the chain delay, not an output or ALIGN OFF");
         require (post.selectLiveBlind (2), "the second source stays selectable on the same material");
-        chain.run (12);
+        chain.run (blindReceiptChunks);
         require (post.liveBlindStatus().trial.played == 3 && post.revealLiveBlind(),
                  "both actual sources and REVEAL without OFF, another section or a restart");
         require (post.liveBlindStatus().trial.firstPre == firstPre, "REVEAL confirms the true anonymous assignment");
@@ -204,7 +209,7 @@ inline void waitingBlindResumesAtItsClock (int channels)
             require (post.liveCompareStatus().preAudible == firstPre && waited.trial.played == 1,
                      "the selected source sounds at its clock position and earns its receipt");
             require (post.selectLiveBlind (2), "the second source stays selectable on the same material");
-            chain.run (12);
+            chain.run (blindReceiptChunks);
             require (post.liveBlindStatus().trial.played == 3 && post.revealLiveBlind(),
                      "both actual sources and REVEAL without OFF, another section or a restart");
             require (post.liveBlindStatus().trial.firstPre == firstPre, "REVEAL confirms the true anonymous assignment");
@@ -326,7 +331,7 @@ inline void unconfirmableChainPlaysPreAtItsClock (int channels)
         {
             require (*hypha::live_compare_ui::blindRecovery (post.liveBlindStatus(), false).instruction == 0,
                      "BLIND shows no timing notice");
-            for (int source : { 2, 1 }) { require (post.selectLiveBlind (source), "switch the anonymous sources"); chain.run (12); }
+            for (int source : { 2, 1 }) { require (post.selectLiveBlind (source), "switch the anonymous sources"); chain.run (blindReceiptChunks); }
             require (post.liveCompareStatus().preAudible && post.liveBlindStatus().trial.played == 3 && post.revealLiveBlind(),
                      "both sources sound and REVEAL is earned");
             require (!post.liveBlindStatus().trial.usedPostFallback, "RESULT names no POST substitute for PRE");
@@ -379,7 +384,7 @@ inline void narrowBassBlindPlaysPre (int channels)
         require (post.liveBlindStatus().trial.usedPostFallback == (round == 1), "RESULT names POST only where it played");
     }
     require (narrow > 0 && votes > 0, "the section really mixes narrow and broadband windows");
-    for (int source : { 2, 1 }) { require (post.selectLiveBlind (source), "switch the anonymous sources"); chain.run (12); }
+    for (int source : { 2, 1 }) { require (post.selectLiveBlind (source), "switch the anonymous sources"); chain.run (blindReceiptChunks); }
     require (post.liveBlindStatus().trial.played == 3 && post.revealLiveBlind(), "both sources sound and REVEAL is earned");
     chain.clean ("every PRE sample is the content position");
 }
@@ -430,7 +435,7 @@ inline void repeatedAudioKeepsComparisonMoving (int channels)
             auto opposite = trial; opposite.trial.firstPre = !opposite.trial.firstPre;
             const auto a = hypha::live_blind_ui::screenFor (trial, true, post.liveCompareStatus().postActual, true);
             const auto b = hypha::live_blind_ui::screenFor (opposite, true, post.liveCompareStatus().postActual, true);
-            require (a == b && a.detail == "Repeated audio: checked per block", "the short notice never identifies an anonymous source");
+            require (a == b && a.detail == "Repeated audio: position checked each time", "the short notice never identifies an anonymous source");
             require (post.selectLiveBlind (1), "keep PRE selected before the pattern changes");
             chain.run (12);
         }

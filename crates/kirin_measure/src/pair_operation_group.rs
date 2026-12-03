@@ -16,13 +16,9 @@ use crate::post_candidates::{
     enumerate_active_post_pair_candidates_for_broadcast_scope, enumerate_live_post_pair_candidates,
     enumerate_live_post_pair_candidates_for_broadcast_scope, PostCandidate,
 };
-use crate::pre_candidates::{enumerate_live_pre_pair_choices, PreCandidate};
+use crate::pre_candidates::PreCandidate;
 
-fn claims_visible_pre(
-    candidate: &PostCandidate,
-    visible_pre: &[PreCandidate],
-    _all_live_pre: &[PreCandidate],
-) -> bool {
+fn claims_visible_pre(candidate: &PostCandidate, visible_pre: &[PreCandidate]) -> bool {
     if let Some(instance_id) = candidate.paired_pre_instance_id.as_deref() {
         return visible_pre.iter().any(|pre| pre.instance_id == instance_id);
     }
@@ -43,7 +39,6 @@ fn merge_operation_group(
     strict_scope: Vec<PostCandidate>,
     all_candidates: Vec<PostCandidate>,
     visible_pre: &[PreCandidate],
-    all_live_pre: &[PreCandidate],
     host_process_id: u32,
 ) -> Vec<PostCandidate> {
     let strict_paths: BTreeSet<PathBuf> = strict_scope
@@ -56,7 +51,7 @@ fn merge_operation_group(
             strict_paths.contains(&candidate.path)
                 || (host_process_id != 0
                     && candidate.host_process_id == Some(host_process_id)
-                    && claims_visible_pre(candidate, visible_pre, all_live_pre))
+                    && claims_visible_pre(candidate, visible_pre))
         })
         .collect();
     grouped.sort_by(|a, b| a.instance_id.cmp(&b.instance_id));
@@ -102,7 +97,6 @@ pub fn enumerate_active_post_pair_candidates_for_operation_group(
         current_project_uuid,
         current_daw_session_id,
     );
-    let all_live_pre = enumerate_live_pre_pair_choices(kirin_root);
     let all_candidates = enumerate_active_post_pair_candidates(kirin_root);
     let strict_scope = strict_scope_with_current_project(
         enumerate_active_post_pair_candidates_for_broadcast_scope(
@@ -114,13 +108,7 @@ pub fn enumerate_active_post_pair_candidates_for_operation_group(
         current_project_uuid,
         host_process_id,
     );
-    merge_operation_group(
-        strict_scope,
-        all_candidates,
-        &visible_pre,
-        &all_live_pre,
-        host_process_id,
-    )
+    merge_operation_group(strict_scope, all_candidates, &visible_pre, host_process_id)
 }
 
 /// Live POST pair claims participating in the current explicit-pair operation group.
@@ -138,7 +126,6 @@ pub fn enumerate_live_post_pair_candidates_for_operation_group(
         current_project_uuid,
         current_daw_session_id,
     );
-    let all_live_pre = enumerate_live_pre_pair_choices(kirin_root);
     let all_candidates = enumerate_live_post_pair_candidates(kirin_root);
     let strict_scope = strict_scope_with_current_project(
         enumerate_live_post_pair_candidates_for_broadcast_scope(
@@ -150,13 +137,7 @@ pub fn enumerate_live_post_pair_candidates_for_operation_group(
         current_project_uuid,
         host_process_id,
     );
-    merge_operation_group(
-        strict_scope,
-        all_candidates,
-        &visible_pre,
-        &all_live_pre,
-        host_process_id,
-    )
+    merge_operation_group(strict_scope, all_candidates, &visible_pre, host_process_id)
 }
 
 fn resolve_claim(kirin_root: &Path, candidate: &PostCandidate) -> Option<SelectedPre> {
@@ -327,11 +308,6 @@ mod tests {
                 pre("pre-drum", "Drum"),
                 pre("pre-music", "Music"),
             ],
-            &[
-                pre("pre-2mix", "2Mix"),
-                pre("pre-drum", "Drum"),
-                pre("pre-music", "Music"),
-            ],
             host,
         );
         assert_eq!(
@@ -380,7 +356,6 @@ mod tests {
             strict,
             vec![au, other_host, hidden],
             &[pre("pre-2mix", "2Mix"), pre("pre-drum", "Drum")],
-            &[pre("pre-2mix", "2Mix"), pre("pre-drum", "Drum")],
             host,
         );
         assert_eq!(grouped.len(), 1);
@@ -403,7 +378,6 @@ mod tests {
                 Vec::new(),
                 vec![legacy.clone()],
                 &[pre("pre-drum", "Drum")],
-                &[pre("pre-drum", "Drum")],
                 host
             )
             .len(),
@@ -412,7 +386,6 @@ mod tests {
         assert!(merge_operation_group(
             Vec::new(),
             vec![legacy],
-            &[pre("pre-drum-a", "Drum"), pre("pre-drum-b", "Drum")],
             &[pre("pre-drum-a", "Drum"), pre("pre-drum-b", "Drum")],
             host,
         )
@@ -447,17 +420,12 @@ mod tests {
             Vec::new(),
             vec![stale_exact.clone()],
             &[pre("pre-recreated", "Drum")],
-            &[pre("pre-recreated", "Drum")],
             host,
         )
         .is_empty());
         assert!(merge_operation_group(
             Vec::new(),
             vec![stale_exact],
-            &[
-                pre("pre-recreated-a", "Drum"),
-                pre("pre-recreated-b", "Drum")
-            ],
             &[
                 pre("pre-recreated-a", "Drum"),
                 pre("pre-recreated-b", "Drum")
@@ -477,10 +445,6 @@ mod tests {
                 Some("Drum"),
             )],
             &[pre("pre-recreated", "Drum")],
-            &[
-                pre("pre-recreated", "Drum"),
-                pre("pre-exact-outside", "Drum")
-            ],
             host,
         )
         .is_empty());

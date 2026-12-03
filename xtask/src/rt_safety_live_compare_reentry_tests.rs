@@ -1,5 +1,4 @@
 use super::{function_body, without_line_comments, PROCESSOR_CPP};
-
 #[test]
 fn existing_blind_loop_audio_oracle_also_avoids_message_thread_state() {
     let fixture = include_str!("../../juce_shell/tests/LiveBlindAudioFixture.h");
@@ -424,7 +423,6 @@ fn unity_idle_reads_only_a_coherent_post_subset_after_clock_and_match_invalidati
         );
     }
 }
-
 #[test]
 fn reentry_product_audio_oracle_reads_only_atomic_fixture_observations() {
     let fixture = include_str!("../../juce_shell/tests/live_compare_reentry_product_test.cpp");
@@ -449,11 +447,15 @@ fn reentry_product_audio_oracle_reads_only_atomic_fixture_observations() {
     let pair = include_str!("../../juce_shell/src/PluginProcessorPairing.cpp");
     let candidates = include_str!("../../juce_shell/src/PluginProcessorCandidates.cpp");
     assert!(
-        function_body(pair, "bool KirinHyphaProcessorBase::setPairCandidate")
-            .contains("applyPairCandidate (instanceId, name)")
+        function_body(pair, "bool KirinHyphaProcessorBase::setPairCandidate").contains(
+            "applyPairCandidate (instanceId, name, false) == KIRIN_PAIR_CANDIDATE_SELECTED"
+        )
     );
     for (source, method) in [
-        (pair, "bool KirinHyphaProcessorBase::applyPairCandidate"),
+        (
+            pair,
+            "KirinPairCandidateResult KirinHyphaProcessorBase::applyPairCandidate",
+        ),
         (
             candidates,
             "void KirinHyphaProcessorBase::clearPairCandidate",

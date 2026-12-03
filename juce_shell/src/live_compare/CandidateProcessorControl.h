@@ -19,10 +19,16 @@ hypha::live_compare::StartResult KirinHyphaProcessorBase::startCandidateCompare 
     const auto pre1 = pairedPreInstanceId();
     if (pre1.isEmpty()) return StartResult::noPair;
     if (pre1 == pre2 || pre2 == instanceId()) return StartResult::notReady;
+    const auto formatAtPress = liveCompare.formatGeneration.load (std::memory_order_acquire);
+    double rateAtPress;
+    {
+        const juce::ScopedLock formatGuard (handleLock);
+        rateAtPress = preparedFormat.sampleRate;
+    }
     // Resolve both live identities before granting replacement; this does not prove placement.
     auto observer = std::make_unique<CandidateReturnObserver>();
     if (! observer->prepare (pairKeyForPreInstance (pre1.toStdString()),
-                            static_cast<std::uint32_t> (preparedFormat.sampleRate)))
+                            static_cast<std::uint32_t> (rateAtPress)))
         return StartResult::preUnavailable;
     const auto& original = observer->source;
     if ((original.ring()->header.source.load (std::memory_order_acquire) & ringSourceMultiMono) != 0)
@@ -31,28 +37,42 @@ hypha::live_compare::StartResult KirinHyphaProcessorBase::startCandidateCompare 
     state.selectedPre = pre2.toStdString(); state.originalPre = pre1.toStdString();
     const auto result = startLiveCompare (permission);
     if (result != StartResult::started) { state.selectedPre.clear(); state.originalPre.clear(); return result; }
-    auto* mapping = liveCompare.ring.control();
+    // startLiveCompare deliberately ends the old LISTEN; bind to the one it just published.
+    const auto listen = liveCompare.listenSession.load (std::memory_order_acquire);
+    const auto currentStart = [&] {
+        return liveCompare.listenSession.load (std::memory_order_acquire) == listen
+            && liveCompare.formatGeneration.load (std::memory_order_acquire) == formatAtPress
+            && liveCompare.sessionActive.load (std::memory_order_acquire)
+            && !state.returning.load (std::memory_order_acquire)
+            && liveCompare.authority.ticket() == permission && liveCompare.authority.permitted();
+    };
+    auto mapping = liveCompare.ring.borrowControl();
     if (mapping == nullptr || mapping->ring() == nullptr)
-    { stopLiveCompare(); state.selectedPre.clear(); state.originalPre.clear(); return StartResult::notReady; }
+    { mapping.reset(); stopLiveCompare(); state.selectedPre.clear(); state.originalPre.clear(); return StartResult::notReady; }
     observer->withdrawal = std::make_shared<SharedRingMapping>();
     if (!observer->withdrawal->open (mapping->key(), mapping->rate(), false)
         || observer->withdrawal->ring()->header.timing.ownerA.load() != mapping->ring()->header.timing.ownerA.load()
         || observer->withdrawal->ring()->header.timing.ownerB.load() != mapping->ring()->header.timing.ownerB.load())
-    { stopLiveCompare(); state.selectedPre.clear(); state.originalPre.clear(); return StartResult::preUnavailable; }
+    { mapping.reset(); stopLiveCompare(); state.selectedPre.clear(); state.originalPre.clear(); return StartResult::preUnavailable; }
+    // Own the independent non-demand mapping from here; never wait for the format
+    // lock while keeping the LISTEN publication's counted reader.
+    const auto target = observer->withdrawal;
+    mapping.reset();
     std::uint64_t scope = 0;
-    bool admitted = false;
+    bool admitted = false, admissionCurrent = false;
     {
         const juce::ScopedLock handleGuard (handleLock);
-        admitted = hyphaHandle && kirin_hypha_begin_local_blind (hyphaHandle, &scope);
+        admissionCurrent = currentStart();
+        admitted = admissionCurrent && hyphaHandle && kirin_hypha_begin_local_blind (hyphaHandle, &scope);
     }
     if (! admitted)
     {
         stopLiveCompare(); state.selectedPre.clear(); state.originalPre.clear();
-        return StartResult::comparisonBusy;
+        return admissionCurrent ? StartResult::comparisonBusy : StartResult::notReady;
     }
-    auto& transfer = mapping->ring()->header.candidate;
+    auto& transfer = target->ring()->header.candidate;
     const auto token = pairKeyForPreInstance (juce::Uuid().toString().toStdString()) | 1u;
-    if (liveCompare.authority.ticket() != permission || ! liveCompare.authority.permitted())
+    if (!currentStart())
     {
         releaseLocalBlindProductScope (scope);
         stopLiveCompare(); state.selectedPre.clear(); state.originalPre.clear();
@@ -66,43 +86,82 @@ hypha::live_compare::StartResult KirinHyphaProcessorBase::startCandidateCompare 
         releaseLocalBlindProductScope (scope);
         stopLiveCompare(); state.selectedPre.clear(); state.originalPre.clear(); return StartResult::notReady;
     }
-    bool heldTail = false;
+    bool installed = false;
+    bool stale = false;
     {
         const juce::ScopedLock handleGuard (handleLock);
-        heldTail = state.tailHold.begin (hyphaHandle);
+        stale = !currentStart();
+        if (!stale && state.tailHold.begin (hyphaHandle))
+        {
+            state.scope = scope; // existing project exclusion, reused by BLIND without declaring a trial
+            state.isolated.store (true, std::memory_order_release);
+            state.quietFrames.store (0, std::memory_order_release);
+            state.token.store (token, std::memory_order_release);
+            installed = true;
+        }
     }
-    if (!heldTail)
-    {
+    const auto abandonBeforeTransfer = [&] (StartResult reason) {
+        // This token was never admitted on PRE; only an earlier tail may still own the hold.
+        // If the exact scope cannot be released, do not lose its owner: leave it to the normal drain.
+        if (!releaseLocalBlindProductScope (scope) && installed)
+        {
+            stopLiveCompare();
+            return reason;
+        }
+        {
+            const juce::ScopedLock handleGuard (handleLock);
+            if (installed)
+            {
+                state.scope = 0; state.token.store (0, std::memory_order_release);
+                state.isolated.store (false, std::memory_order_release);
+                state.returnSince.store (0, std::memory_order_release);
+                state.returning.store (false, std::memory_order_release);
+                if (!hadTail) state.tailHold.clear();
+            }
+        }
         state.returnObserver.retire(); state.returnObserver.collect();
-        releaseLocalBlindProductScope (scope);
-        stopLiveCompare(); state.selectedPre.clear(); state.originalPre.clear(); return StartResult::comparisonBusy;
-    }
-    state.scope = scope; // existing project exclusion, reused by BLIND without declaring a trial
-    state.isolated.store (true, std::memory_order_release);
-    state.returning.store (false, std::memory_order_release);
-    state.quietFrames.store (0, std::memory_order_release);
-    state.token.store (token, std::memory_order_release);
-    if (! transfer.begin (token, original.key(), original.ring()->header.timing.ownerA.load(),
-            original.ring()->header.timing.ownerB.load(), callbackWallNanos()))
-    {
-        state.scope = 0; state.token.store (0); state.isolated.store (false);
-        if (!hadTail) { const juce::ScopedLock handleGuard (handleLock); state.tailHold.clear(); }
-        state.returnObserver.retire(); state.returnObserver.collect();
-        releaseLocalBlindProductScope (scope);
         stopLiveCompare(); state.selectedPre.clear(); state.originalPre.clear();
-        return StartResult::comparisonBusy;
+        return reason;
+    };
+    if (!installed) return abandonBeforeTransfer (stale ? StartResult::notReady : StartResult::comparisonBusy);
+   #ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
+    if (afterCandidateTokenForTest) afterCandidateTokenForTest();
+   #endif
+    bool began = false;
+    {
+        const juce::ScopedLock handleGuard (handleLock);
+        stale = !currentStart();
+        if (!stale)
+        {
+            began = transfer.begin (token, original.key(), original.ring()->header.timing.ownerA.load(),
+                                    original.ring()->header.timing.ownerB.load(), callbackWallNanos());
+            stale = !currentStart();
+            if (began && stale)
+            {
+                // begin resets released; withdraw this exact token again before allowing any return.
+                transfer.released.store (token, std::memory_order_release);
+                transfer.refreshLease (token, 0);
+            }
+        }
     }
-    state.tail.store (0, std::memory_order_release); state.tailPre.clear(); state.tailWithdrawal.reset(); // this A/B's own return covers it
-    if (liveCompare.authority.ticket() != permission || ! liveCompare.authority.permitted())
-    { stopLiveCompare(); return StartResult::notReady; }
+    if (!began) return abandonBeforeTransfer (stale ? StartResult::notReady : StartResult::comparisonBusy);
+    // A PRE may already have observed begin. Keep the normal drain/exclusion lifecycle in that case.
+    state.tail.store (0, std::memory_order_release); state.tailPre.clear(); state.tailWithdrawal.reset();
+    if (stale || !currentStart())
+    {
+        transfer.released.store (token, std::memory_order_release);
+        transfer.refreshLease (token, 0);
+        stopLiveCompare();
+        return StartResult::notReady;
+    }
     const auto track = state.trackHash.load (std::memory_order_acquire);
     const auto differs = [track] (const Ring& ring)
     {
         const auto other = ring.header.candidate.track.load (std::memory_order_acquire);
         return track != 0 && other != 0 && track != other;
     };
-    state.trackMismatch = differs (*mapping->ring()) || differs (*original.ring());
-    liveCompare.preparation.service (mapping->key(), mapping->rate(), liveCompare.authority.ticket());
+    state.trackMismatch = differs (*target->ring()) || differs (*original.ring());
+    liveCompare.preparation.service (target->key(), target->rate(), liveCompare.authority.ticket());
     return StartResult::started;
 }
 
@@ -112,7 +171,7 @@ void KirinHyphaProcessorBase::endCandidateCompare() noexcept
     const auto token = state.token.load (std::memory_order_acquire);
     if (token == 0 || state.returning.exchange (true, std::memory_order_acq_rel)) return;
     state.returnSince.store (hypha::live_compare::callbackWallNanos(), std::memory_order_release);
-    if (auto* mapping = liveCompare.ring.control(); mapping != nullptr && mapping->ring() != nullptr)
+    if (auto mapping = liveCompare.ring.borrowControl(); mapping != nullptr && mapping->ring() != nullptr)
     {
         auto& transfer = mapping->ring()->header.candidate;
         transfer.released.store (token, std::memory_order_release);
@@ -126,7 +185,7 @@ void KirinHyphaProcessorBase::stopCandidateReceiver()
     auto& slot = liveCompare.candidate.receiver;
     if (!slot.withdraw()) return;
     if (role == Role::Pre)
-        if (auto* own = liveCompare.ring.control(); own && own->ring())
+        if (auto own = liveCompare.ring.borrowControl(); own && own->ring())
         {
             auto& transfer = own->ring()->header.candidate;
             if (auto* receiver = slot.control())
@@ -183,12 +242,15 @@ void KirinHyphaProcessorBase::serviceCandidateCompare()
         }
         if (state.originalPre != pairedPreInstanceId().toStdString() || ! liveCompare.authority.permitted()) endCandidateCompare();
         if (! state.returning.load())
-            if (const auto* mapping = liveCompare.ring.control(); mapping && mapping->ring())
-            {
+        {
+            const auto invalid = [&] {
+                const auto mapping = liveCompare.ring.borrowControl();
+                if (! mapping || ! mapping->ring()) return false;
                 const auto& request = mapping->ring()->header.candidate;
-                if (request.owner.load() != state.token.load() || request.released.load() == state.token.load())
-                    stopLiveCompare (RecoveryReason::preUnavailable);
-            }
+                return request.owner.load() != state.token.load() || request.released.load() == state.token.load();
+            }();
+            if (invalid) stopLiveCompare (RecoveryReason::preUnavailable);
+        }
         // Rebind only the drain observer after reprepare. Its new timing/marker starts empty;
         // the old PRE2 mapping remains solely as the withdrawn request's receipt.
         if (state.returning.load())
@@ -220,7 +282,7 @@ void KirinHyphaProcessorBase::serviceCandidateCompare()
         bool proven = false;
         {
             const juce::ScopedLock handleGuard (handleLock);
-            const auto* held = liveCompare.ring.control();
+            const auto held = liveCompare.ring.borrowControl();
             proven = (held && held->ring() && held->ring()->header.candidate.returnedUntouched (state.token.load()))
                 || (state.quietContext.load (std::memory_order_acquire) == state.returnContext.load()
                     && state.quietFrames.load() >= static_cast<std::uint64_t> (preparedFormat.sampleRate * 4.0));
@@ -237,7 +299,7 @@ void KirinHyphaProcessorBase::serviceCandidateCompare()
             state.scope = 0;
             const juce::ScopedLock handleGuard (handleLock);
             // Re-prepare may have invalidated the old-rate proof while the scope was released.
-            const auto* current = liveCompare.ring.control();
+            const auto current = liveCompare.ring.borrowControl();
             const bool stillUntouched = current && current->ring()
                 && current->ring()->header.candidate.returnedUntouched (state.token.load());
             const bool stillProven = stillUntouched || (state.quietContext.load (std::memory_order_acquire) == state.returnContext.load()
@@ -264,7 +326,7 @@ void KirinHyphaProcessorBase::serviceCandidateCompare()
     // publication slot only excludes RT readers, so its non-RT owners share that one lock.
     const juce::ScopedTryLock ownership (handleLock);
     if (! ownership.isLocked()) return; // the prepare owns the receiver; the next tick continues
-    auto* own = liveCompare.ring.control();
+    auto own = liveCompare.ring.borrowControl();
     if (own == nullptr || own->ring() == nullptr) { stopCandidateReceiver(); return; }
     auto& transfer = own->ring()->header.candidate;
     transfer.track.store (state.trackHash.load(), std::memory_order_release);
@@ -360,14 +422,14 @@ void KirinHyphaProcessorBase::processCandidateReceiver (hypha::live_compare::Rin
 
 bool KirinHyphaProcessorBase::candidateBypassed() const noexcept
 {
-    const auto* mapping = liveCompare.ring.control();
+    const auto mapping = liveCompare.ring.borrowControl();
     return candidateCompareActive() && mapping && mapping->ring()
         && mapping->ring()->header.candidate.bypassed.load (std::memory_order_acquire);
 }
 
 bool KirinHyphaProcessorBase::candidateHostInactive() const noexcept
 {
-    const auto* mapping = liveCompare.ring.control();
+    const auto mapping = liveCompare.ring.borrowControl();
     return candidateCompareActive() && mapping && mapping->ring()
         && mapping->ring()->header.candidate.hostInactive.load (std::memory_order_acquire);
 }

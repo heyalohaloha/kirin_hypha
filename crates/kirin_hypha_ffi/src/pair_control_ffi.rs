@@ -1,6 +1,39 @@
 //! Non-RT pair-selection transitions shared by explicit and restored selection.
 use super::*;
 
+#[derive(Debug, Eq, PartialEq, Clone, Copy)]
+#[repr(u8)]
+pub(crate) enum PairCandidateResult {
+    Rejected = 0,
+    Selected = 1,
+    Contended = 2,
+}
+
+/// Select one exact PRE with explicit manual/automatic intent (0 rejected, 1 selected,
+/// 2 automatic contention). UI thread only; never accepts unknown ownership.
+///
+/// # Safety
+/// Non-null pointers must be a live engine and a readable NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_select_pair_candidate_with_intent(
+    handle: *mut KirinHyphaEngine,
+    instance_id: *const c_char,
+    automatic: bool,
+) -> u8 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return PairCandidateResult::Rejected as u8;
+        }
+        let instance_id = unsafe { read_c_str(instance_id) };
+        unsafe { (*handle).select_pair_candidate(&instance_id, automatic) as u8 }
+    }))
+    .unwrap_or(PairCandidateResult::Rejected as u8)
+}
+
+#[cfg(feature = "native-test-support")]
+#[path = "native_pair_selection_fixture.rs"]
+mod native_pair_selection_fixture;
+
 impl KirinHyphaEngine {
     pub(crate) fn begin_pair_reselection(&self) -> (String, String) {
         let (project_hash, post_iid) = match self.identity.lock() {
@@ -92,44 +125,81 @@ impl KirinHyphaEngine {
     /// Bind one exact PRE selected from the dropdown. The instance latch is the sole selection
     /// authority; the human name is display metadata only.
     pub fn set_pair_candidate(&self, instance_id: &str) -> bool {
-        let kirin_root = PlatformPaths::current_kirin_tmp_root();
+        self.select_pair_candidate(instance_id, false) == PairCandidateResult::Selected
+    }
+
+    pub(crate) fn select_pair_candidate(
+        &self,
+        instance_id: &str,
+        automatic: bool,
+    ) -> PairCandidateResult {
+        self.select_pair_candidate_at(
+            instance_id,
+            &PlatformPaths::current_kirin_tmp_root(),
+            automatic,
+        )
+    }
+
+    fn select_pair_candidate_at(
+        &self,
+        instance_id: &str,
+        kirin_root: &std::path::Path,
+        automatic: bool,
+    ) -> PairCandidateResult {
+        use kirin_measure::ManualPairSelection;
         let project_hash = read_shared_id(&self.project_hash_cell);
         let daw = read_shared_id(&self.daw_session_id_cell);
         let Some((selected, name)) =
             select_live_pre_pair_choice_by_instance_for_post_project_in_session(
-                &kirin_root,
+                kirin_root,
                 instance_id,
                 &project_hash,
                 &daw,
             )
         else {
-            return false;
+            return PairCandidateResult::Rejected;
         };
         let name = sanitize_name(&name);
         let latch = latch_selected_pre(name.clone(), selected);
         if self.pair_binding.matches_exact(&name, &latch) {
-            return true;
+            return PairCandidateResult::Selected;
         }
         let post_instance_id = self
             .identity
             .lock()
             .map(|identity| identity.instance_id.clone())
             .unwrap_or_default();
-        if kirin_measure::pair_claim_owned_by_other_post(
-            &kirin_root,
+        #[cfg(feature = "native-test-support")]
+        let fixture_lock = automatic
+            .then(|| native_pair_selection_fixture::hold_once(kirin_root, instance_id))
+            .flatten();
+        let observation = kirin_measure::inspect_manual_pair_selection(
+            kirin_root,
             instance_id,
             &project_hash,
             &post_instance_id,
-        ) {
-            if let Ok(mut notice) = self.keep_action_notice.write() {
-                *notice = Some("PRE already in use".to_string());
+        );
+        #[cfg(feature = "native-test-support")]
+        native_pair_selection_fixture::record(fixture_lock, observation);
+        if observation != ManualPairSelection::Available {
+            if automatic && observation == ManualPairSelection::Contended {
+                return PairCandidateResult::Contended;
             }
-            return false;
+            // An unavailable owner observation cannot authorize selection.
+            if !automatic {
+                if let Ok(mut notice) = self.keep_action_notice.write() {
+                    *notice = Some("PRE already in use".to_string());
+                }
+            }
+            return PairCandidateResult::Rejected;
+        }
+        if !kirin_measure::pair_commit_budget::allowed() {
+            return PairCandidateResult::Rejected;
         }
         let (project_hash, post_iid) = self.begin_pair_reselection();
         let transition = self.pair_binding.replace_exact(name, latch);
         self.finish_pair_reselection(transition, &project_hash, &post_iid, epoch_secs_now());
-        true
+        PairCandidateResult::Selected
     }
 
     /// Restore one exact PRE selected in a saved DAW document without scanning the live registry.
@@ -167,3 +237,7 @@ impl KirinHyphaEngine {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "pair_control_ffi_tests.rs"]
+mod tests;

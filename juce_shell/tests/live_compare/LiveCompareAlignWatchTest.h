@@ -90,3 +90,59 @@ inline void alignWatchRaces()
     }
 
 }
+
+static void scopedReleasePreservesPublicationAndIdentity()
+{
+    using namespace hypha::live_compare;
+    const AlignScope x {{3, 5, 7, 9}, {true, 22, 91, 4}};
+    const AlignScope y {{3, 5, 7, 9}, {true, 22, 92, 4}};
+    const AlignScope restarted {{3, 6, 7, 9}, {true, 22, 91, 4}};
+    {
+        AlignWatch watch; watch.watchKept (1000, x, 4);
+        const auto old = watch.snapshot().kept;
+        watch.notify (old, y, AlignWatch::takeover);
+        watch.release (y, 7);
+        require (!watch.takeReleased (x) && watch.takenOver (x) == 0,
+                 "NX8 unrelated scope cannot create or consume a receipt");
+        watch.release (x, 4);
+        require (!watch.takeReleased (x), "NX8 same-clock proof never retires a fresh correction");
+        watch.release (x, 6);
+        watch.moveKeptScope (x, restarted);
+        require (watch.snapshot().kept == old && !watch.takeReleased (x) && watch.takeReleased (restarted),
+                 "NX8 only the same ID crosses the scope transfer with its existing receipt");
+        watch.watchNext (1000, restarted, 8); watch.watchKept (1000, restarted, 8);
+        watch.notify (old, restarted, AlignWatch::releaseProof, 9);
+        require (watch.snapshot().kept != old && !watch.takeReleased (restarted),
+                 "NX8 equal value under fresh ownership never reuses a receipt identity");
+    }
+    {
+        AlignWatch watch; watch.watchKept (1000, x, 4);
+        static AlignWatch* active = nullptr; static AlignScope proofScope;
+        active = &watch; proofScope = y;
+        duringAlignScopePublicationForTest = [] {
+            active->release (AlignScope {}, 7); // an unrelated callback cannot occupy the deferred receipt
+            active->release (proofScope, 7);
+            active->notify (active->snapshot().next, proofScope, AlignWatch::takeover);
+            require (active->takeoverInFlight(), "NX8 a sealed-but-busy takeover is not yet owner-usable");
+        };
+        watch.watchNext (2000, y, 4);
+        duringAlignScopePublicationForTest = nullptr; active = nullptr;
+        watch.watchKept (2000, y, 4); watch.retryProofs();
+        require (watch.takeReleased (y) && !watch.takeReleased (y),
+                 "NX8 the already-reserved busy release is recovered, even across promotion");
+        require (!watch.takeoverInFlight() && watch.takenOver (y) == 2000,
+                 "NX8 settlement releases the owner fence with the exact takeover");
+    }
+    {
+        AlignWatch watch; watch.watchKept (1000, x, 4); watch.release (x, 7);
+        static AlignWatch* active = nullptr; static AlignScope proofScope;
+        active = &watch; proofScope = y;
+        duringAlignScopePublicationForTest = [] { active->release (proofScope, 7); };
+        watch.watchNext (2000, y, 4);
+        duringAlignScopePublicationForTest = nullptr; active = nullptr;
+        watch.watchNext (0); watch.watchNext (2000, y, 8); watch.retryProofs();
+        require (watch.takeReleased (x), "NX8 a rejected next leaves the independent kept receipt");
+        watch.watchKept (2000, y, 8);
+        require (!watch.takeReleased (y), "NX8 an arm after proof never picks up its predecessor");
+    }
+}

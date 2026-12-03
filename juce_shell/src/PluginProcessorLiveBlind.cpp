@@ -53,7 +53,7 @@ bool KirinHyphaProcessorBase::liveCompareNeedsService() const noexcept
 {
     const juce::ScopedTryLock ownership (handleLock);
     if (! ownership.isLocked()) return true; // re-prepare owns the storage; keep the next tick
-    const auto* publisher = liveCompare.ring.control();
+    const auto publisher = liveCompare.ring.borrowControl();
    #ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
     if (afterLiveCompareServiceReadForTest) afterLiveCompareServiceReadForTest();
    #endif
