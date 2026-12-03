@@ -9,7 +9,7 @@ crates/kirin_hypha_ffi/src/meter_session_abi_tests.rs	3
 crates/kirin_hypha_ffi/src/pair_preview_service_tests.rs	1
 crates/kirin_hypha_ffi/tests/idle_keep_notice.rs	4
 crates/kirin_hypha_ffi/tests/measurement_pair_recovery.rs	2
-crates/kirin_hypha_ffi/tests/pairing_candidates.rs	4
+crates/kirin_hypha_ffi/tests/pairing_candidates.rs	3
 crates/kirin_hypha_ffi/tests/parity.rs	32
 crates/kirin_hypha_ffi/tests/record_auxiliary_cuts.rs	1
 crates/kirin_hypha_ffi/tests/support/paired_record.rs	1
@@ -19,7 +19,6 @@ crates/kirin_measure/src/attack_band_worker_tests.rs	4
 crates/kirin_measure/src/attack_observation_cadence_tests.rs	2
 crates/kirin_measure/src/attack_observation_worker_tests.rs	2
 crates/kirin_measure/src/attack_runtime_tests.rs	6
-crates/kirin_measure/src/pair_preview_tests.rs	1
 crates/kirin_measure/src/record_expected_tests.rs	2
 crates/kirin_measure/src/record_ingress_tests.rs	1
 crates/kirin_measure/src/spectrum_exchange_aax_clock_tests.rs	3

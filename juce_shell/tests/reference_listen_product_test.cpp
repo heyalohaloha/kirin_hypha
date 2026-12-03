@@ -144,7 +144,7 @@ struct ListenWithReference
         matrix ("LISTEN beside REF", { observatory::Domain::reference });
     }
     // While this state runs: every control at every size, display scale and language on these pages, and no
-    // PIN 4 S in the editor or any MENU level (LISTEN's own section included).
+    // PIN 4 s in the editor or any MENU level (LISTEN's own section included).
     void matrix (const char* what, std::initializer_list<observatory::Domain> pages)
     {
         const std::vector<observatory::Domain> shownPages (pages);
