@@ -21,14 +21,19 @@ const Entry entries[] = {
 
     { "Turn Cycle off to compare", u8"サイクルをオフにすると比べられます" },
 
+    { "Facts (frozen) / Esc / End: LIVE", u8"根拠（固定）／Escで閉じる／EndでLIVE" },
+    { "Range only", u8"範囲だけ" },
+    { "Not applicable", u8"対象外" },
+    { "dBTP or above", u8"dBTP 以上" },
+
     // Shared analysis states.
     { "INACTIVE", u8"入力なし" },
     { "PREPARING ANALYSIS", u8"解析を準備中" },
     { "ANALYSIS DATA UNAVAILABLE", u8"解析データがありません" },
     { "ANALYSIS IN USE", u8"解析を使用中" },
-    { "another Hypha", u8"別のHypha" },  // 名前を読めない枠の持ち主（2026-10-18）
-    // 2026-10-18：待つ表示は、空け方も言う（どちらかを LEVEL にするか閉じると、ここで自動で始まる）。
-    { "SET ONE TO LEVEL OR CLOSE IT", u8"どちらかをLEVELにするか閉じる" },
+    { "8 SLOTS", u8"8枠を使用中" },
+    // 2026-10-18：待つ表示は、空け方も言う（どれかを LEVEL にするか閉じると、ここで自動で始まる）。
+    { "CLOSE ONE OR SWITCH IT TO LEVEL", u8"いずれかを閉じるかLEVELへ切替" },
     { "SET ANOTHER VIEW TO LEVEL OR CLOSE IT", u8"ほかの解析をLEVELにするか閉じる" },
     { "PAIR PRE TO VIEW DIFFERENCE\nPOST SHARPNESS IS IN LIVE",
       u8"差分を見るにはPREとペアにしてください\nPOSTのSharpnessはLIVEにあります" },
@@ -143,7 +148,7 @@ const Entry entries[] = {
     { "Octave band %1: %2. Each hit is measured in this band on PRE and POST once its ring-out is over; switching between bands measures the last 7 s again, even when stopped. Time resolution: one period, %3.",
       u8"%1のオクターブ帯域（%2）。PREとPOSTの各打音を、余韻が終わってからこの帯域で測ります。帯域を切り替えると、直近7秒を停止中でも測り直します。時間の細かさは1周期（%3）です。" },
     { "This PRE predates bands and sends none: update PRE to compare the band. POST's own values are shown meanwhile.",
-      u8"このPREは帯域に対応する前の版のため、帯域を送りません。PREを更新すると帯域を比べられます。それまではPOST自身の値を表示します。" },
+      u8"このPREは帯域に対応する前のバージョンのため、帯域を送りません。PREを更新すると帯域を比べられます。それまではPOST自身の値を表示します。" },
     { "HEAD: the band envelope around the onset. The lines mark where PRE and POST rise through their peak - 20 dB; DELAY is the gap between them.",
       u8"HEAD：打音の前後の帯域のEnvelopeです。線はPREとPOSTがPeak − 20 dBを上向きに越えた時刻で、その差がDELAYです。" },
     { "TAIL: the band envelope over 300 ms. The marks show where PRE and POST fall to peak - 20 dB; REL is the time from the peak to that point.",

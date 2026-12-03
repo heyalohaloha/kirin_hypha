@@ -3,6 +3,7 @@
 #include "../src/HyphaCaptureHistoryPainter.h"
 #include "../src/HyphaCaptureHistoryTruePeak.h"
 #include "../src/HyphaChainSummaryText.h"
+#include "../src/HyphaLanguage.h"
 #include "../src/HyphaObservatoryContract.h"
 #include "../src/HyphaTextStyle.h"
 #include "../src/HyphaTheme.h"
@@ -159,6 +160,17 @@ void verifyCaptureHistoryContract()
     KIRIN_CAPTURE_HISTORY_REQUIRE (std::abs (summary.secondsBeforeEnd - 0.1) < 1.0e-12);
     KIRIN_CAPTURE_HISTORY_REQUIRE (summary.eventIndices.size() == 1u);
     KIRIN_CAPTURE_HISTORY_REQUIRE (summary.eventIndices.front() == 5u);
+    {
+        const i18n::ScopedLanguage english (i18n::Language::english);
+        text_style::ShownTextLog shown;
+        KIRIN_CAPTURE_HISTORY_REQUIRE (render (history, false).isValid());
+        KIRIN_CAPTURE_HISTORY_REQUIRE (std::any_of (shown.texts().begin(), shown.texts().end(), [] (const auto& line) {
+            return line.startsWith ("60 s MAX TP ") && line.endsWith (juce::String::fromUTF8 (u8" @ −0.1 s"));
+        }));
+        shown.clear();
+        KIRIN_CAPTURE_HISTORY_REQUIRE (render (history, true).isValid());
+        KIRIN_CAPTURE_HISTORY_REQUIRE (shown.texts().contains ("M / POST - PRE / 60 s"));
+    }
     auto twoEmphasisExcursions = history;
     twoEmphasisExcursions[1].true_peak.max = -0.5;
     const auto emphasized = capture_history::analyseTruePeak (

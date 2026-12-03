@@ -306,8 +306,8 @@ void verifyStoppedResultKeepsNote (Require require, const juce::File& root)
     require (! file.exists(), "a stopped RESULT writes no file");
 }
 
-// A long wait on the RESULT offers ALIGN OFF: every plate keeps its whole name, with SAVE IMAGE beside it where the
-// row has room and back in its place when the wait ends.
+// A long wait on the RESULT adds ALIGN OFF without hiding the already earned SAVE IMAGE.
+// Single-round, unmatched RESULT must also reserve a visible line for the name-write outcome.
 template <typename Require>
 void verifyResultAlignOff (Require require, const juce::File& root)
 {
@@ -320,20 +320,17 @@ void verifyResultAlignOff (Require require, const juce::File& root)
         status.trial.played = 3; status.trial.usedPostFallback = status.trial.fallbackForTiming = true; window.show (status);
         if (rounds > 1) window.view.onGuess (1);
         status.trial.revealed = true; window.show (status);
-        bool dense = false, wide = false;
         for (const int width : { 300, 375, 450, 600, 900 })
         {
             window.view.setSize (width, width * 2 / 3);
             const auto where = "RESULT at " + juce::String (width) + ", " + juce::String (rounds) + " rounds: ";
             const auto button = [&] (const char* id) { return dynamic_cast<HyphaTextButton*> (window.view.findChildWithID ("live-blind-" + juce::String (id))); };
             const auto plates = [&] (bool waiting) {
-                int count = 0;
                 for (const auto* id : { "source-1", "source-2", "align-off", "save-image", "end" })
                 {
                     auto* plate = button (id);
                     require (plate != nullptr, where + id);
                     if (plate == nullptr || ! plate->isVisible()) continue;
-                    ++count;
                     require (window.view.getLocalBounds().contains (plate->getBounds())
                              && text_style::shownWidth (labelFont (presentation::forEditor (width, width * 2 / 3), typography::TextRole::action),
                                                         plate->displayedText(), text_style::LabelPolicy::fixed) <= plate->getWidth() - 12,
@@ -343,19 +340,34 @@ void verifyResultAlignOff (Require require, const juce::File& root)
                             require (! next->getBounds().intersects (plate->getBounds()), where + id + " / " + other);
                 }
                 const bool off = button ("align-off")->isVisible(), save = button ("save-image")->isVisible();
-                require (off == waiting && (save || (waiting && count == 4)), where + "ALIGN OFF only while it waits, SAVE IMAGE otherwise");
+                require (off == waiting && save, where + "ALIGN OFF only while it waits, SAVE IMAGE always available");
                 return save;
             };
             require (plates (false), where + "SAVE IMAGE stands");
             auto waiting = status; waiting.prolongedWait = true;
             waiting.reason = waiting.observation = live_compare::RecoveryReason::contentAmbiguous;
             window.show (waiting);
-            const bool beside = plates (true);
-            dense = dense || ! beside; wide = wide || beside;
+            require (plates (true), where + "alignment wait never conceals SAVE IMAGE");
+            if (rounds == 1)
+            {
+                for (const auto* told : { "Names could not be remembered", "Image saved; names could not be remembered" })
+                {
+                    window.view.setActionNotice (told);
+                    auto* notice = dynamic_cast<juce::Label*> (window.view.findChildWithID ("live-blind-notice"));
+                    require (notice != nullptr && notice->isVisible() && notice->getText() == told
+                        && notice->getFont().getHeight() >= 12.0f, where + "name failure has its own visible row");
+                    const auto inside = notice->getBorderSize().subtractedFrom (notice->getLocalBounds());
+                    require (text_style::shownWrappedHeight (told, notice->getFont(), inside.getWidth()) <= inside.getHeight() + 0.5f,
+                             where + "the whole notice stands in its row");
+                    for (const auto* id : { "source-1", "source-2", "align-off", "save-image", "end" })
+                        require (! button (id)->isVisible() || ! notice->getBounds().intersects (button (id)->getBounds()),
+                                 where + "the notice covers no plate: " + id);
+                }
+                window.view.setActionNotice ({});
+            }
             window.show (status);
             require (plates (false), where + "SAVE IMAGE returns");
         }
-        require (dense && wide, "both rows were seen");
     }
 }
 

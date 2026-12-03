@@ -266,6 +266,19 @@ bool View::cumulativeFactsAvailable() const noexcept
     return frameAvailable && observatoryFrame.meter.state != KIRIN_METER_SESSION_EMPTY;
 }
 
+bool View::w5LevelVisible() const noexcept
+{
+    return role == Role::post && selectedDomain == Domain::level && target() == ObservationTarget::delta
+        && !captureFrame && !recordDisplayShowing() && !levelInspection.held()
+        && !(experienceFamily() == ExperienceFamily::compactMeter && compactShowsMaximum);
+}
+
+void View::setW5Level (const KirinObservatoryFrame& frame, const KirinW5LevelDelta* packet)
+{
+    if (w5Level.set (frame, w5LevelVisible() ? packet : nullptr, juce::Time::getMillisecondCounterHiRes()))
+        repaint (bodyArea);
+}
+
 bool View::deltaFactsAvailable() const noexcept
 {
     return currentFactsAvailable()

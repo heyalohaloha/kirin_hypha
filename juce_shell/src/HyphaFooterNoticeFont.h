@@ -8,6 +8,12 @@
 
 namespace hypha::footer_notice_font
 {
+inline bool needsAuditionEndInstruction (const juce::String& text)
+{
+    return text == "C is active or queued. Press A before starting Blind Compare."
+        || text == "An audition is active or queued. Press A before starting Blind Compare.";
+}
+
 // Only a sentence that exceeds its existing slot uses the smaller, established legend size.
 // Short notices and the footer's LIVE / HOLD / CHAIN LOAD keep the buttons' action size.
 inline typography::TextRole roleForText (const presentation::Context& context,

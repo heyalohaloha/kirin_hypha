@@ -135,6 +135,30 @@ void verifySmallPreferenceLayout (Require require, const juce::File& root, const
             require(h.accepted==0 && !h.view.screen().guessOpen,tag + " one heard source cannot vote");
         }
         h.heard(3);
+        if (width == 450 && rounds != 1 && !migrated)
+        {
+            // 450 is the existing compact size that keeps the action/selector
+            // rows. Check both questions there without a visibility escape.
+            auto* question = dynamic_cast<juce::Label*>(h.view.findChildWithID("live-blind-guess-question"));
+            const auto expected = lang == "ja" ? juce::String::fromUTF8 (u8"どちらが好みですか？")
+                                               : juce::String ("Which do you prefer?");
+            require(question && question->isVisible() && question->getText() == expected, tag + " exact visible question");
+            if (question != nullptr)
+            {
+                const auto body = question->getBorderSize().subtractedFrom(question->getLocalBounds());
+                require(h.view.getLocalBounds().contains(question->getBounds())
+                    && question->getFont().getHeight() >= 12.0f
+                    && text_style::shownWidth(question->getFont(), expected, text_style::LabelPolicy::fixed) <= body.getWidth(),
+                    tag + " complete question fits");
+                const auto image = question->createComponentSnapshot(question->getLocalBounds());
+                bool painted = false;
+                if (image.isValid())
+                    for (int y = 0; y < image.getHeight() && !painted; ++y)
+                        for (int x = 0; x < image.getWidth() && !painted; ++x)
+                            painted = image.getPixelAt(x, y) != image.getPixelAt(0, 0);
+                require(painted, tag + " question paints actual non-blank pixels");
+            }
+        }
         if (rounds != 1) {
             h.choose(1);
             require(h.accepted==1 && h.view.preferenceTrial().roundNumber()==2,tag + " next round after one accepted vote");
@@ -285,9 +309,20 @@ void verifyBlindPreferenceComponent (Require require, Fits fits, const juce::Fil
             auto* outcome = dynamic_cast<juce::Label*>(childById("live-blind-guess-outcome"));
             auto* instruction = dynamic_cast<juce::Label*>(childById("live-blind-text-2"));
             auto* reveal = dynamic_cast<HyphaTextButton*>(childById("live-blind-reveal"));
+            const auto asked = language == i18n::Language::japanese
+                ? juce::String::fromUTF8 (u8"どちらが好みですか？") : juce::String ("Which do you prefer?");
             require(h.view.screen().guessQuestionFixed && count && count->getText()=="ROUNDS"
-                && prefer && prefer->getText()=="Which do you prefer?",
-                "fixed selector and choice prompt keep English in both languages");
+                && prefer && prefer->getText()==asked,
+                "only the question is translated; the round selector keeps English");
+            if (prefer && prefer->isVisible())
+            {
+                const auto needed = text_style::shownWidth (prefer->getFont(), asked, text_style::LabelPolicy::fixed);
+                const auto room = prefer->getBorderSize().subtractedFrom (prefer->getLocalBounds()).getWidth();
+                require (prefer->getFont().getHeight() >= 12.0f && needed <= static_cast<float> (room),
+                    juce::String ("localized question fits at the same readable size: ") + lang + " " + juce::String (width)
+                        + " font=" + juce::String (prefer->getFont().getHeight()) + " needed=" + juce::String (needed)
+                        + " room=" + juce::String (room));
+            }
             for (std::size_t i=0; i<values.size(); ++i) {
                 const auto id = "live-blind-rounds-" + juce::String(values[i]);
                 options[i] = dynamic_cast<HyphaTextButton*>(childById(id.toRawUTF8()));

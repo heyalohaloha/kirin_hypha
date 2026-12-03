@@ -1,11 +1,53 @@
 #pragma once
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 
+// Private to the JUCE/static Rust link. Public FFI and stored data stay unchanged.
+struct KirinHypha;
+extern "C" void kirin_hypha_set_host_component_activation_stamp (
+    KirinHypha*, bool, std::uint64_t, std::uint64_t, bool);
+
 namespace hypha::signal_state_contract
 {
+    // The existing Processor handleLock owns both this state and handle swaps;
+    // no part of this object is read by processBlock.
+    class HostComponentActivation
+    {
+    public:
+        using Clock = std::chrono::steady_clock;
+        struct Stamp { bool active; std::uint64_t generation, offAgeNanos; };
+
+        void observe (bool next, Clock::time_point now = Clock::now()) noexcept
+        {
+            if (next == active) return;
+            active = next;
+            if (generation != std::numeric_limits<std::uint64_t>::max()) ++generation;
+            if (! active) offSince = now;
+        }
+
+        Stamp stamp (Clock::time_point now = Clock::now()) const noexcept
+        {
+            const auto elapsed = active || now < offSince ? std::chrono::nanoseconds { 0 }
+                : std::chrono::duration_cast<std::chrono::nanoseconds> (now - offSince);
+            return { active, generation, static_cast<std::uint64_t> (elapsed.count()) };
+        }
+
+        void publish (KirinHypha* handle, bool restoring) const noexcept
+        {
+            const auto value = stamp();
+            kirin_hypha_set_host_component_activation_stamp (handle, value.active, value.generation,
+                                                             value.offAgeNanos, restoring);
+        }
+
+    private:
+        Clock::time_point offSince {};
+        std::uint64_t generation = 1;
+        bool active = true;
+    };
+
     // Watch must not treat a short musical rest as a transport stop. Keep the state active
     // while the exact LUFS-S window can still contain audible samples; after one full 3 s
     // Short-term window of silence, Inactive is again truthful.

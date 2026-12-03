@@ -2,6 +2,7 @@
 #include "../src/HyphaLanguage.h"
 #include "../src/HyphaMetricReferenceZero.h"
 #include "../src/HyphaReferenceRuntimeView.h"
+#include "../src/HyphaReferenceEmptySetNotice.h"
 
 // A metric face and the REFERENCE page read one set of facts: a source the page calls unusable is never
 // PREPARING on the instrument, and one that is still being prepared never becomes UNAVAILABLE.
@@ -49,10 +50,13 @@ inline void run (Check check)
     using Step = reference_ui::SourceStep;
     using Pages = ra::AuditionPageState;
     const auto agrees = [check] (const ra::Snapshot& runtime, const ra::Snapshot& value) {
-        const auto step = reference_ui::runtime_view::slotStep (value, true);
+        const auto step = reference_ui::runtime_view::slotStep (value, true, &runtime);
         const auto told = metric_needle::unmeasured (runtime, value);
         const bool position = step == Step::outsideCue || step == Step::outsideVersion || step == Step::pastSongEnd || step == Step::beforeSongStart;
-        check ((told.status == Status::unavailable) == (reference_ui::kindOf (step) == reference_ui::StatusKind::unable && ! position),
+        // A file that cannot be read now: the page says SOURCE UNAVAILABLE / RETRYING and keeps a press,
+        // and the instrument names the same failure.
+        const bool retriedRead = value.state == State::waiting && step == Step::retryingSource;
+        check ((told.status == Status::unavailable) == ((reference_ui::kindOf (step) == reference_ui::StatusKind::unable && ! position) || retriedRead),
                "the instrument and the REFERENCE page agree on whether the source can be used");
         check (told.status != Status::ready, "no zero without a measurement");
         check (told.status == Status::unavailable ? juce::String (metric_needle::reasonText (told.reason)) != "UNAVAILABLE" : told.reason == "preparing",
@@ -77,25 +81,85 @@ inline void run (Check check)
             value->auditionPages = pages; value->sourceFailureReason = failure;
             agrees (comparison (value), *value);
         }
-    // A song Kirin OS has not prepared: PREPARING only while Kirin OS says that it prepares it.
+    reference_ui::State browser;
+    browser.separateComparisons = true; browser.comparisonSlot = 3; browser.songSetId = "empty";
+    browser.songSets.push_back ({ "empty", "Synthetic set" });
+    browser.meterReferenceSong = juce::String::fromUTF8 (u8"基準曲");
+    browser.audibleComparisonSlot = 3;
+    check (reference_ui::emptySongSetNotice (browser).contains (browser.meterReferenceSong)
+           && browser.audibleComparisonSlot == 3, "empty B explains unchanged audible basis");
+    browser.meterReferenceSong = {};
+    check (reference_ui::emptySongSetNotice (browser).isNotEmpty(), "empty confirmed B without a basis still explains");
+    browser.songSetsIssue = "invalid";
+    check (reference_ui::emptySongSetNotice (browser).isEmpty(), "unreadable is not empty");
+    browser.songSetsIssue = {}; browser.comparisonSlot = 2;
+    check (reference_ui::emptySongSetNotice (browser).isEmpty(), "C does not borrow B's empty message");
+
+    const auto songLabel = juce::String::repeatedString (juce::String::fromUTF8 (u8"長い曲名"), 50);
+    const auto clipped = reference_ui::sharedReferenceSongLabel (songLabel, 63);
+    check (clipped.endsWith (juce::String::fromUTF8 (u8"…")) && clipped.getNumBytesAsUTF8() <= 63,
+           "shared Japanese label is bounded and indicates clipping");
+    check (reference_ui::sharedReferenceSongLabel ("Check Song", 63) == "Check Song",
+           "ordinary shared labels are unchanged");
+    // A04: a prepared entry whose file cannot be read must agree with NOT FOUND.
+    expectZero (check, comparison (role (State::waiting, "reference_source_read_failed")), Status::unavailable, "read_failed");
+    expectZero (check, comparison (role (State::verifying, "")), Status::measuring, "preparing");
+    // A05: a lost progress heartbeat is not proof that the selected source failed.
     auto runtime = comparison (role (State::waiting, "reference_source_unavailable"));
-    expectZero (check, runtime, Status::unavailable, "source_unavailable");
+    expectZero (check, runtime, Status::measuring, "preparing"); agrees (runtime, *runtime.checkSelection);
     auto preparation = std::make_shared<ra::RuntimeLibraryPreparation>();
     preparation->songs["candidate"].state = "pending"; preparation->songs["candidate"].step = "measuring";
     runtime.libraryPreparation = preparation;
     expectZero (check, runtime, Status::measuring, "preparing");
+    agrees (runtime, *runtime.checkSelection);
+    for (const auto advisory : { "ready", "playable" })
+    {
+        auto earlier = std::make_shared<ra::RuntimeLibraryPreparation> (*preparation);
+        earlier->songs["candidate"].state = advisory;
+        runtime.libraryPreparation = earlier;
+        expectZero (check, runtime, Status::measuring, "preparing"); agrees (runtime, *runtime.checkSelection);
+        runtime.libraryPreparation.reset();
+        expectZero (check, runtime, Status::measuring, "preparing"); agrees (runtime, *runtime.checkSelection);
+        auto accepted = role (State::ready, "");
+        accepted->auditionBuffered = true;
+        accepted->auditionPages = Pages::ready;
+        accepted->selectionGeneration = 42;
+        auto publication = std::make_shared<ra::metrics::Publication>();
+        auto series = std::make_shared<ra::metrics::SeriesData>();
+        series->rate = 48000;
+        series->channels = 2;
+        publication->state = ra::metrics::Availability::ready;
+        publication->selectionGeneration = accepted->selectionGeneration;
+        publication->series = series;
+        for (auto& cue : publication->cue) cue = { 17.0, 1, true };
+        accepted->nativeMetrics = publication;
+        const auto received = comparison (accepted);
+        check (reference_ui::runtime_view::slotStep (*received.checkSelection, true, &received) == Step::ready,
+               "actual accepted source is ready in REFERENCE after the advisory expires");
+        const auto zero = metric_needle::referenceZero (received, true, 48000.0, 2, 0);
+        check (zero.status == Status::ready && zero.median == 17.0,
+               "actual same-generation measurement, not the advisory, supplies the ready meter zero");
+    }
     auto failed = std::make_shared<ra::RuntimeLibraryPreparation> (*preparation);
     failed->songs["candidate"].reason = "source_unavailable"; runtime.libraryPreparation = failed;
     expectZero (check, runtime, Status::unavailable, "source_unavailable");
     failed = std::make_shared<ra::RuntimeLibraryPreparation> (*preparation);
     failed->songs["candidate"].reason = "analysis_failed"; runtime.libraryPreparation = failed;
-    expectZero (check, runtime, Status::unavailable, "analysis_failed");
+    expectZero (check, runtime, Status::unavailable, "analysis_failed"); agrees (runtime, *runtime.checkSelection);
+    auto older = std::make_shared<ra::RuntimeLibraryPreparation>();
+    older->songs["old-candidate"] = { "pending", "measuring", "analysis_failed" };
+    runtime.libraryPreparation = older;
+    expectZero (check, runtime, Status::measuring, "preparing"); agrees (runtime, *runtime.checkSelection);
     expectZero (check, comparison (role (State::verifying, "")), Status::measuring, "preparing");
     expectZero (check, comparison (role (State::rejected, "reference_source_changed")), Status::unavailable, "source_changed");
     // The B song follows the same rule, and an ordinary measurement is unchanged.
     ra::Snapshot song;
     song.libraryReceived = true; song.comparisonSlot = 3; song.selectedSongId = "set/candidate";
     song.referenceSelection = role (State::waiting, "reference_source_unavailable");
-    expectZero (check, song, Status::unavailable, "source_unavailable");
+    expectZero (check, song, Status::measuring, "preparing");
+    song.referenceSelection = role (State::waiting, "reference_source_read_failed");
+    expectZero (check, song, Status::unavailable, "read_failed");
+    check (metric_needle::unmeasured ({}, *role (State::waiting, "reference_source_unavailable")).status == Status::unavailable,
+           "no received library does not become a preparation state");
 }
 }

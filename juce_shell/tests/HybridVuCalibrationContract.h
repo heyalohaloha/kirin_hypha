@@ -248,7 +248,9 @@ inline void verifyRendering()
                     view.setVuCalibration (reference);
                     text_style::ShownTextLog shown;
                     const auto image = render (view);
-                    require (shown.texts().contains (vu_calibration::label (reference)), "current reference is legible");
+                    const auto exact = juce::String::fromUTF8 (u8"0 VU = −") + juce::String (-reference) + " dBFS";
+                    require (vu_calibration::label (reference) == exact && shown.texts().contains (exact),
+                             "current reference uses a display minus without changing the shared value");
                     require (view.vuCalibration() == reference, "one shared L/R reference");
                     require (difference (baseline, image, metrics) == 0, "LUFS TP and CREST pixels unchanged");
                     if (reference != -18) require (difference (baseline, image, image.getBounds()) > 12,

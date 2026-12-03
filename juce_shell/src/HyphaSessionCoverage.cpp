@@ -81,8 +81,7 @@ juce::String View::sessionMaximumBoundText (const KirinMeterSession* displayed) 
     if (! sessionSummaryPending() || ! std::isfinite (value)) return {};
     auto lower = std::floor (value * 10.0) / 10.0;
     if (std::fpclassify (lower) == FP_ZERO) lower = 0.0;
-    return juce::String::fromUTF8 (u8"≥ ")
-        + juce::String (lower, 1).replace ("-", juce::String::fromUTF8 (u8"−"));
+    return juce::String (lower, 1).replace ("-", juce::String::fromUTF8 (u8"−"));
 }
 juce::String View::sessionSummaryScope() const
 {

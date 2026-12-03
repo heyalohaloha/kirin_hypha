@@ -66,9 +66,16 @@ void drawMetric (juce::Graphics& g,
                  float panelOpacity = -1.0f,
                  const juce::String& auxiliaryText = {},
                  bool verticalStack = false,
-                 typography::TextRole valueRole = typography::TextRole::primaryValue)
+                 typography::TextRole valueRole = typography::TextRole::primaryValue,
+                 const juce::String& lowerBound = {})
 {
+    using namespace maximum_peak_display;
     drawPanel (g, area, family, panelOpacity);
+    const auto labelType = labelFont (presentation, typography::TextRole::metricLabel, typography::Composition::facts);
+    const auto unitType = labelFont (presentation, typography::TextRole::unit, typography::Composition::facts);
+    const auto numberType = monoFont (presentation, valueRole, typography::Composition::facts);
+    const auto numeric = valueText (value, decimals, signedValue);
+    const auto present = std::isfinite (value) || lowerBound.isNotEmpty();
     if (verticalStack)
     {
         const auto labelHeight = juce::jlimit (14, 18, area.getHeight() / 4);
@@ -76,36 +83,36 @@ void drawMetric (juce::Graphics& g,
         const auto labelArea = area.removeFromTop (labelHeight);
         const auto unitArea = area.removeFromBottom (textOverride.isEmpty() ? unitHeight : 0);
         g.setColour (COL_TEXT_TERTIARY);
-        g.setFont (labelFont (presentation, typography::TextRole::metricLabel,
-                              typography::Composition::facts));
+        g.setFont (labelFont (presentation, typography::TextRole::metricLabel, typography::Composition::facts));
         text_style::drawText (g, label, labelArea.reduced (4, 0), juce::Justification::centred);
-        g.setColour (std::isfinite (value) || textOverride.startsWith ("Preparing ")
-                         ? COL_OBSERVATORY_VALUE : COL_MUTED);
+        g.setColour (present || textOverride.startsWith ("Preparing ") ? COL_OBSERVATORY_VALUE : COL_MUTED);
+        const auto unitBox = unitArea.reduced (3, 0).toFloat();
+        const auto peak = appearance (unit, lowerBound, unitType, unitBox.getWidth());
         if (textOverride.isNotEmpty())
             bounded_text::metricState (g, textOverride, area.reduced (4, 0).toFloat(), presentation,
                                        valueRole, juce::Justification::centred);
         else
-            drawTabularText (g, monoFont (presentation, valueRole, typography::Composition::facts),
-                             valueText (value, decimals, signedValue),
-                             area.reduced (4, 0).toFloat(), juce::Justification::centred);
-        g.setFont (labelFont (presentation, typography::TextRole::unit,
-                              typography::Composition::facts));
+            paintNumber (g, numberType, numeric, lowerBound, peak.prefix,
+                         area.reduced (4, 0).toFloat(), juce::Justification::centred);
+        g.setFont (labelFont (presentation, typography::TextRole::unit, typography::Composition::facts));
         // A second figure of the same quantity (PSR's SONG) takes the unit row, with the unit when
         // both fit.
         const auto withUnit = auxiliaryText + " " + unit;
-        const auto bottom = auxiliaryText.isEmpty() ? unit
+        const auto bottom = auxiliaryText.isEmpty() ? peak.unit
             : text_style::shownWidth (g.getCurrentFont(), withUnit) <= unitArea.getWidth() - 6
                 ? withUnit : auxiliaryText;
         g.setColour (auxiliaryText.isEmpty() ? COL_TEXT_TERTIARY : COL_TEXT_SECONDARY);
         if (textOverride.isEmpty())
-            text_style::drawText (g, bottom, unitArea.reduced (3, 0), juce::Justification::centred);
+            paintUnit (g, bottom, lowerBound, unitBox, juce::Justification::centred);
         return;
     }
     const auto labelArea = area.removeFromTop (juce::jmax (14, area.getHeight() / 4));
     g.setColour (COL_TEXT_TERTIARY);
-    g.setFont (labelFont (presentation, typography::TextRole::metricLabel,
-                          typography::Composition::facts));
-    text_style::drawText (g, label, labelArea.reduced (6, 1), juce::Justification::centredLeft);
+    g.setFont (labelFont (presentation, typography::TextRole::metricLabel, typography::Composition::facts));
+    const auto labelBox = labelArea.reduced (6, 1).toFloat();
+    const auto labelWidth = std::ceil (text_style::shownWidth (labelType, label)) + 1.0f;
+    text_style::drawText (g, label, lowerBound.isNotEmpty() && area.getWidth() < 180
+        ? labelBox.withWidth (juce::jmin (labelBox.getWidth(), labelWidth)) : labelBox, juce::Justification::centredLeft);
     if (auxiliaryText.isNotEmpty())
     {
         const auto auxiliaryHeight = juce::jlimit (10, 14, area.getHeight() / 3);
@@ -125,29 +132,26 @@ void drawMetric (juce::Graphics& g,
     }
     if (area.getWidth() < 180)
     {
-        g.setFont (labelFont (presentation, typography::TextRole::unit,
-                              typography::Composition::facts));
-        text_style::drawText (g, unit, labelArea.reduced (6, 1), juce::Justification::centredRight);
-        g.setColour (std::isfinite (value) && textOverride.isEmpty() ? COL_NORMAL : COL_MUTED);
-        drawTabularText (g, monoFont (presentation, valueRole,
-                                      typography::Composition::facts),
-                         textOverride.isNotEmpty() ? textOverride
-                                                   : valueText (value, decimals, signedValue),
-                         area.reduced (5, 0).toFloat(), juce::Justification::centred);
+        auto unitBox = labelArea.reduced (6, 1).toFloat();
+        if (lowerBound.isNotEmpty())
+            unitBox.removeFromLeft (juce::jmin (unitBox.getWidth(),
+                labelWidth + 4.0f));
+        const auto peak = appearance (unit, lowerBound, unitType, unitBox.getWidth());
+        g.setFont (labelFont (presentation, typography::TextRole::unit, typography::Composition::facts));
+        paintUnit (g, peak.unit, lowerBound, unitBox, juce::Justification::centredRight);
+        g.setColour (present ? COL_NORMAL : COL_MUTED);
+        paintNumber (g, numberType, numeric, lowerBound, peak.prefix,
+                     area.reduced (5, 0).toFloat(), juce::Justification::centred);
         return;
     }
-    const auto unitWidth = juce::jmin (46, area.getWidth() / 3);
-    const auto unitArea = area.removeFromRight (unitWidth);
-    g.setColour (std::isfinite (value) && textOverride.isEmpty() ? COL_NORMAL : COL_MUTED);
-    drawTabularText (g, monoFont (presentation, valueRole,
-                                  typography::Composition::facts),
-                     textOverride.isNotEmpty() ? textOverride
-                                               : valueText (value, decimals, signedValue),
-                     area.reduced (5, 0).toFloat(), juce::Justification::centredRight);
+    const auto unitBox = area.removeFromRight (juce::jmin (46, area.getWidth() / 3)).reduced (2, 0).toFloat();
+    const auto peak = appearance (unit, lowerBound, unitType, unitBox.getWidth());
+    g.setColour (present ? COL_NORMAL : COL_MUTED);
+    paintNumber (g, numberType, numeric, lowerBound, peak.prefix,
+                 area.reduced (5, 0).toFloat(), juce::Justification::centredRight);
     g.setColour (COL_TEXT_TERTIARY);
-    g.setFont (labelFont (presentation, typography::TextRole::unit,
-                          typography::Composition::facts));
-    text_style::drawText (g, unit, unitArea.reduced (2, 0), juce::Justification::centredLeft);
+    g.setFont (labelFont (presentation, typography::TextRole::unit, typography::Composition::facts));
+    paintUnit (g, peak.unit, lowerBound, unitBox, juce::Justification::centredLeft);
 }
 
 double optionValue (double value, bool available)
@@ -248,8 +252,9 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
                 : isFullDensity (density)
                     ? channelStripWidth (context, density == Density::inspection ? 164 : 120)
                     : 62).reduced (2);
-    const bool unavailableComparison = target() == ObservationTarget::delta
-        && ! deltaFactsAvailable();
+    const auto* w5 = w5LevelVisible() ? w5Level.current (observatoryFrame, juce::Time::getMillisecondCounterHiRes()) : nullptr;
+    const bool levelDeltaAvailable = w5 || deltaFactsAvailable();
+    const bool unavailableComparison = target() == ObservationTarget::delta && !levelDeltaAvailable;
     if (unavailableComparison)
     {
         const auto statusArea = area.removeFromTop (compact ? 20 : 24);
@@ -275,8 +280,7 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
         if (chainSnapshotAvailable)
             paintChainSummary (g, summary, chainSnapshot, chainPoints, context, false);
     }
-    // Without its history the metrics are LEVEL's main window: framed inside the body.
-    if (includeChannelStrips)
+    if (includeChannelStrips) // Without its history, the LEVEL frame owns the main window.
     {
         area.reduce (main_frame::inset(), main_frame::inset());
         main_frame::paint (g, area.toFloat());
@@ -286,9 +290,9 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
         if (compact)
         {
             const std::array<double, 3> values {
-                selectedShortTermLoudness ? delta.lufs_s : delta.lufs,
-                delta.true_peak,
-                delta.crest
+                W5LevelPresentation::choose (w5, selectedShortTermLoudness ? 1u : 0u, selectedShortTermLoudness ? delta.lufs_s : delta.lufs),
+                W5LevelPresentation::choose (w5, 2, delta.true_peak),
+                W5LevelPresentation::choose (w5, 3, delta.crest)
             };
             const std::array<const char*, 3> labels {
                 selectedShortTermLoudness ? "S" : "M", "TP", "CREST"
@@ -303,7 +307,7 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
                     index == 0 ? (selectedShortTermLoudness ? level_metrics::Metric::shortTerm : level_metrics::Metric::momentary)
                                : index == 1 ? level_metrics::Metric::truePeak : level_metrics::Metric::crest);
                 const auto label = hypha::delta() + labels[(size_t) index];
-                const auto value = optionValue (values[(size_t) index], deltaFactsAvailable());
+                const auto value = optionValue (values[(size_t) index], levelDeltaAvailable);
                 if (onePanel) compact_level_rows::paintRow (g, row, label, valueText (value, 1, true),
                     units[(size_t) index], {}, std::isfinite (value), context);
                 else drawMetric (g, row, label, value, units[(size_t) index], family, context, true);
@@ -311,7 +315,8 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
             return;
         }
         const std::array<double, 4> values {
-            delta.lufs, delta.lufs_s, delta.true_peak, delta.crest
+            W5LevelPresentation::choose (w5, 0, delta.lufs), W5LevelPresentation::choose (w5, 1, delta.lufs_s),
+            W5LevelPresentation::choose (w5, 2, delta.true_peak), W5LevelPresentation::choose (w5, 3, delta.crest)
         };
         const std::array<const char*, 4> labels { "M", "S", "TP", "CREST" };
         const std::array<const char*, 4> units { "LU", "LU", "dB", "dB" };
@@ -320,7 +325,7 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
                         std::array { level_metrics::Metric::momentary, level_metrics::Metric::shortTerm,
                             level_metrics::Metric::truePeak, level_metrics::Metric::crest }[(size_t) index]),
                         hypha::delta() + labels[(size_t) index],
-                        optionValue (values[(size_t) index], deltaFactsAvailable()),
+                        optionValue (values[(size_t) index], levelDeltaAvailable),
                         units[(size_t) index], family, context, true);
         return;
     }
@@ -374,7 +379,8 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
             const auto bound = index == 2 ? maximumBound : juce::String();
             if (onePanel) compact_level_rows::paintRow (g, row, compactLabels[i], valueText (value, 1, false),
                 compactUnits[i], bound, std::isfinite (value), context);
-            else drawMetric (g, row, compactLabels[i], value, compactUnits[i], family, context, false, 1, bound);
+            else drawMetric (g, row, compactLabels[i], value, compactUnits[i], family, context,
+                false, 1, {}, -1.0f, {}, false, typography::TextRole::primaryValue, bound);
         }
         if (! channelStrips.isEmpty())
             paintChannelStrips (g, channelStrips);
@@ -434,12 +440,11 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
                     level_metrics::label (metricLayout.support[(size_t) index]),
                     optionValue (supportValues[(size_t) index], supportAvailable[(size_t) index]),
                     supportUnits[(size_t) index], family, context,
-                    false, 1,
-                    metricLayout.support[(size_t) index] == level_metrics::Metric::maximumTruePeak
-                        && maximumBound.isNotEmpty() ? maximumBound : warmingText,
-                    isFullDensity (density) ? 0.54f : -1.0f,
+                    false, 1, warmingText, isFullDensity (density) ? 0.54f : -1.0f,
                     metricLayout.support[(size_t) index] == level_metrics::Metric::psr ? songText : juce::String(),
-                    true, typography::TextRole::secondaryValue);
+                    true, typography::TextRole::secondaryValue,
+                    metricLayout.support[(size_t) index] == level_metrics::Metric::maximumTruePeak
+                        ? maximumBound : juce::String());
     }
     if (! channelStrips.isEmpty())
         paintChannelStrips (g, channelStrips);

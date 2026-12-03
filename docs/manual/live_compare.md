@@ -168,7 +168,7 @@ if it still does not work, use the on-screen buttons to do the same thing instea
    the return state during that quiet. The first audio block afterward starts on POST and uses the
    same short ramp to reach normal level; the ramp may continue across short blocks.
 6. Closing and reopening the window keeps LISTEN, MATCH and the same BLIND trial running, with its
-   answers and its RESULT.
+   answers and its **BLIND RESULT**. Open **SAVE IMAGE** again from that result if you want to save it.
    A changed pair, format or restored saved state ends the old comparison and holds approved attenuation.
    **RETURN +7.0 dB**, for example, explicitly restores normal level. Offline render, a bypass
    the DAW reports, and another audition are never attenuated. Measurements remain before this path.
@@ -282,8 +282,12 @@ closed. If lowering POST is needed, it still asks for approval when the editor i
   While PRE sounds, a seek, stop or timing interruption alone does not move it. When a delay
   changes during the trial (an effect that reports no delay was added while playing), both sources
   show **Delay unmeasured** until two windows agree and then **Delay changed: hear both sources**:
-  PRE takes the new position while you listen to the other source, so the line stays, the same for
-  both sources, until you have listened to each of them for half a second. After a seek or a
+  PRE takes the new position while you listen to the other source. The line stays for either
+  anonymous source until you switch and hear both at the new timing for half a second each.
+  Continuing at PRE's former position does not count; an already earned REVEAL stays available.
+  古い位置の音は聴いたことに数えません。切り替えて新しい位置で両方を0.5秒ずつ聴くと、この表示が消えます。
+  すでに REVEAL を押せる状態なら、表示が出ていても押せます。
+  After a seek or a
   restart, while PRE is still silent, the position may move to the newly confirmed one; both sources
   do this at the same block, so it does not show which one is PRE.
   When the clock mapping changes, an unverified correction uses POST until fresh content

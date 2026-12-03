@@ -1,6 +1,6 @@
 #pragma once
 
-#include <juce_core/juce_core.h>
+#include "HyphaDisplayNumber.h"
 #include <array>
 
 namespace hypha::vu_calibration
@@ -17,6 +17,6 @@ constexpr bool valid (int value) noexcept
 
 inline juce::String label (int value)
 {
-    return "0 VU = " + juce::String (valid (value) ? value : defaultDbfs) + " dBFS";
+    return "0 VU = " + display_number::withMinus (juce::String (valid (value) ? value : defaultDbfs)) + " dBFS";
 }
 }

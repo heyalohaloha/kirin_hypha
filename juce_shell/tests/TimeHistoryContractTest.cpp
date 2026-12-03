@@ -81,7 +81,7 @@ juce::Image renderPainter (const std::vector<KirinMeterHistoryEntry>& history,
     constexpr int height = 300;
     juce::Image image (juce::Image::ARGB, width, height, true);
     juce::Graphics graphics (image);
-    time_history::paint (graphics, image.getBounds(), history, "30 S", false, false,
+    time_history::paint (graphics, image.getBounds(), history, "30 s", false, false,
                          meter_context::ScaleMode::wide,
                          presentation::forEditor (width, height), {}, true, false, sessionPlr);
     return image;
@@ -177,13 +177,13 @@ void verifyTimeHistoryContract()
     const std::vector<KirinMeterHistoryEntry> noHistory;
     {
         juce::Graphics graphics (genericEmpty);
-        time_history::paint (graphics, genericEmpty.getBounds(), noHistory, "30 S", true,
+        time_history::paint (graphics, genericEmpty.getBounds(), noHistory, "30 s", true,
                              false, meter_context::ScaleMode::wide,
                              presentation::forEditor (600, 300));
     }
     {
         juce::Graphics graphics (refusedEmpty);
-        time_history::paint (graphics, refusedEmpty.getBounds(), noHistory, "30 S", true,
+        time_history::paint (graphics, refusedEmpty.getBounds(), noHistory, "30 s", true,
                              false, meter_context::ScaleMode::wide,
                              presentation::forEditor (600, 300),
                              juce::String (juce::CharPointer_UTF8 ("CHANNEL LAYOUTS DIFFER — MATCH PRE / POST BUS")));
@@ -392,7 +392,7 @@ void verifyTimeHistoryContract()
             const auto legendFont = monoFont (
                 presentation, typography::TextRole::legend,
                 typography::Composition::visualization);
-            const auto exactBasis = juce::String ("30 S  EXACT ") + hypha::delta()
+            const auto exactBasis = juce::String ("30 s  EXACT ") + hypha::delta()
                                   + " / AUDIO TIME / RUNS";
             KIRIN_TIME_HISTORY_REQUIRE (
                 time_history::legendBasisWidth (geometry.legend.getWidth(), false)
