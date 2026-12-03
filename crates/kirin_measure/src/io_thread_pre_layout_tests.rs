@@ -38,6 +38,7 @@ fn the_shipping_writer_states_the_layout_it_measured() {
             &result,
             &signal_state,
             layout,
+            None,
         )
         .unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
@@ -66,6 +67,7 @@ fn the_shipping_writer_states_the_layout_it_measured() {
         &result,
         &signal_state,
         crate::channel_layout::ChannelLayout::stereo(),
+        None,
     )
     .unwrap();
     let parsed: serde_json::Value =

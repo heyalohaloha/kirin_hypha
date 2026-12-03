@@ -82,6 +82,7 @@ impl Fixture {
             false,
             &self.latched,
             false,
+            None,
         )
         .unwrap();
         self.delta.lock().unwrap().clone()

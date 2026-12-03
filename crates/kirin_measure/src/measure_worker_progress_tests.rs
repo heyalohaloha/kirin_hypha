@@ -67,7 +67,7 @@ impl Worker {
             fixture.cursor.store(0, Ordering::Release);
         }
         let signal = Arc::new(AtomicU8::new(0));
-        store_signal_state(&signal, SignalState::Active);
+        crate::store_signal_state(&signal, SignalState::Active);
         // Freshness is independent of scheduler pauses in this protocol fixture.
         let evaluator = Arc::new(LivenessEvaluator::new(
             Arc::new(AtomicU32::new(1)),
