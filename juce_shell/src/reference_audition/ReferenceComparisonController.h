@@ -54,6 +54,7 @@ public:
     void setBeforeBlindOutputForTest (std::function<void()> probe) { beforeBlindOutput = std::move (probe); }
     void setBlindReceiptClockForTest (std::uint32_t ms) noexcept { blindReceiptTestMs.store (ms, std::memory_order_relaxed); }
     void setAtBlindCommitForTest (std::function<void(bool)> probe) { atBlindCommit = std::move (probe); }
+    void setAfterBlindPressTimeForTest (std::function<void()> probe) { afterBlindPressTime = std::move (probe); }
     void setBeforeCheckCommitForTest (std::function<void()> probe) { beforeCheckCommit = std::move (probe); }
    #endif
     void restoreSettings (const ReferenceComparisonSettings&);
@@ -219,6 +220,7 @@ private:
     std::function<void()> beforeCheckCommit;
     std::function<void(bool)> atBlindCommit;
     std::function<void()> beforeBlindOutput;
+    std::function<void()> afterBlindPressTime;
    #endif
     juce::String versionId, receiverId;
     StateChanged stateChanged;
@@ -287,6 +289,10 @@ private:
     static constexpr std::uint32_t blindHeartbeatWindowMs = 400;
     std::atomic<std::uint32_t> crossRoleArrivalMs { 0 }, crossRoleArrivalGapMs { 0 };
     std::uint32_t lastPlayingCallbackMs = 0; // Audio thread only.
+    // The audio thread alone starts a new run at every playing block that follows a heartbeat
+    // window with none, whether or not a request is waiting, and stamps each receipt with its run.
+    std::atomic<std::uint64_t> playingRunGeneration { 0 }, crossRoleArrivalRun { 0 };
+    std::uint64_t blindCrossRolePressedRun = 0; // targetChoiceLock; the run the press was made in.
     bool lastCallbackPlayedVersion = false;  // Audio thread only.
     // A BLIND wait that still holds normal V publishes its id. The audio thread alone reports
     // the first playing block that arrived after the heartbeat window had lapsed.

@@ -33,8 +33,13 @@ void ReferenceComparisonController::observeAInput (const juce::AudioBuffer<float
     if (validPlayingBlock)
     {
         const auto previous = playingCallbackSerial.fetch_add (1, std::memory_order_release);
+        // A resume the press could not see as a request still ends the run the press was made in.
+        auto run = playingRunGeneration.load (std::memory_order_relaxed);
+        if (previous == 0 || arrived - lastPlayingCallbackMs >= blindHeartbeatWindowMs)
+            playingRunGeneration.store (++run, std::memory_order_release);
         if (request && crossRoleArrivalId.load (std::memory_order_relaxed) != request)
         {
+            crossRoleArrivalRun.store (run, std::memory_order_relaxed);
             crossRoleArrivalMs.store (arrived, std::memory_order_relaxed);
             crossRoleArrivalGapMs.store (previous ? arrived - lastPlayingCallbackMs : blindHeartbeatWindowMs,
                                          std::memory_order_relaxed);

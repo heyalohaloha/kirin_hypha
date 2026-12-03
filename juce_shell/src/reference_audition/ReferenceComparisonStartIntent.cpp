@@ -56,8 +56,13 @@ ReferenceStartIntent::Id ReferenceComparisonController::requestBlind (ReferenceS
 {
     const juce::ScopedLock transaction (targetChoiceLock);
     const auto pressedAt = playingCallbackSerial.load (std::memory_order_acquire);
+    // Read the run before the time: a resume between the two reads then shows as another run.
+    const auto pressedRun = playingRunGeneration.load (std::memory_order_acquire);
     const auto pressedMs = blindReceiptClock();
     const auto pendingSafety = pendingSafetyEpoch.load (std::memory_order_acquire);
+   #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
+    if (afterBlindPressTime) afterBlindPressTime();
+   #endif
     if (!callbackFresh)
         for (auto* role : { &version, &check, &reference }) role->retireExplicitAReturn();
     const auto state = snapshot();
@@ -115,6 +120,7 @@ ReferenceStartIntent::Id ReferenceComparisonController::requestBlind (ReferenceS
     expiredCrossRoleBlindId = 0;
     expiredCrossRoleSlot = 0;
     blindCrossRolePressedMs = pressedMs;
+    blindCrossRolePressedRun = pressedRun;
     crossRoleRequest.store (crossRole ? id : 0, std::memory_order_release);
     blindCrossRoleSafetyEpoch = pendingSafety;
     blindInheritedNormalVersion = live && normalOutputSlot.load (std::memory_order_acquire) == 1;
@@ -221,7 +227,8 @@ bool ReferenceComparisonController::serviceBlindIntent (double loudness, double 
         { invalidateBlindWait(); return true; }
         const bool heartbeatBroke = hasReceipt
             ? crossRoleArrivalGapMs.load (std::memory_order_relaxed) >= blindHeartbeatWindowMs
-            : !fresh;
+                || crossRoleArrivalRun.load (std::memory_order_relaxed) != blindCrossRolePressedRun
+            : !fresh || playingRunGeneration.load (std::memory_order_acquire) != blindCrossRolePressedRun;
         if (heartbeatBroke || at - blindCrossRolePressedMs >= blindHeartbeatWindowMs)
         {
             const juce::ScopedLock lock (selectionLock);

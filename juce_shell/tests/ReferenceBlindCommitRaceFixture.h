@@ -163,12 +163,36 @@ inline void verifyLiveCBlindTransfer (ref::ReferenceComparisonController& contro
     require (controller.startView().id == 0 && controller.outputSlot() == 2
         && controller.snapshot().expiredCrossRoleBlindId == missedService,
         "Without a service tick, a new PCM receipt cannot bridge a broken heartbeat");
-    const auto fresh = controller.requestBlind (blindPress (controller.snapshot()), false, true);
-    require (fresh > id, "A new explicit live press is accepted");
-    controller.setBlindReceiptClockForTest (2210);
+    // The host idles with no stop report, and playback resumes inside the press itself: after
+    // the press took its time, before its request became visible to the audio callback.
+    controller.setBlindReceiptClockForTest (2599);
+    int resumedInsidePress = 0;
+    controller.setAfterBlindPressTimeForTest ([&] {
+        ++resumedInsidePress;
+        controller.setBlindReceiptClockForTest (2601);
+        observeWholeSongFixture (controller, fixture, position);
+        render (position - frames);
+    });
+    const auto straddled = controller.requestBlind (blindPress (controller.snapshot()), false, true);
+    controller.setAfterBlindPressTimeForTest ({});
+    require (straddled > missedService && resumedInsidePress == 1 && controller.outputSlot() == 2,
+        "A press that straddles the resume is still one provisional request over C");
+    controller.setBlindReceiptClockForTest (2611);
     observeWholeSongFixture (controller, fixture, position);
     render (position - frames);
-    controller.setBlindReceiptClockForTest (2650);
+    controller.servicePendingAudition (-14, -2, true);
+    require (controller.startView().id == 0 && !controller.startView().trial.valid() && controller.outputSlot() == 2
+        && controller.snapshot().expiredCrossRoleBlindId == straddled && controller.snapshot().expiredCrossRoleSlot == 2,
+        "A resume the press never saw cannot confirm it: C keeps playing and the expiry is reported once");
+    controller.servicePendingAudition (-14, -2, true);
+    require (controller.startView().id == 0 && controller.outputSlot() == 2
+        && controller.snapshot().expiredCrossRoleBlindId == straddled, "The straddled press does not start later");
+    const auto fresh = controller.requestBlind (blindPress (controller.snapshot()), false, true);
+    require (fresh > straddled, "A new explicit live press is accepted");
+    controller.setBlindReceiptClockForTest (2621);
+    observeWholeSongFixture (controller, fixture, position);
+    render (position - frames);
+    controller.setBlindReceiptClockForTest (3061);
     controller.servicePendingAudition (-14, -2, true);
     const auto trial = controller.startView();
     require (trial.id == fresh && trial.phase == SI::Phase::running && trial.trial.valid()
