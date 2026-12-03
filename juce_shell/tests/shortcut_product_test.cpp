@@ -1,4 +1,5 @@
 #include "ReferenceValidationStorageSandbox.h"
+#include "ShortcutWindowsSpaceContractTest.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <iostream>
 #include <stdexcept>
@@ -22,6 +23,15 @@ void verifyShortcutReferenceMoves();
 int main (int argc, char** argv)
 try
 {
+    if (argc == 2 && juce::String (argv[1]) == "windows-space-model")
+    {
+        hypha::tests::shortcut_windows_space_test::verify ([] (bool condition, const std::string& message)
+        {
+            if (! condition) throw std::runtime_error (message);
+        });
+        std::cout << "Windows Space synthetic routing model: PASS\n";
+        return 0;
+    }
     if (argc != 2 || (juce::String (argv[1]) != "actions" && juce::String (argv[1]) != "automatic-notice"))
         throw std::runtime_error ("Unknown shortcut test case");
     ReferenceValidationStorageSandbox sandbox;

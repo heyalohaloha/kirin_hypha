@@ -173,10 +173,19 @@ namespace hypha
             repaint();
     }
 
+    void EditableName::setDisplayName (const juce::String& observed)
+    {
+        if (displayName == observed) return;
+        displayName = observed;
+        refreshTooltip();
+        if (! editing) repaint();
+    }
+
     void EditableName::refreshTooltip()
     {
-        const auto value = rawName.isEmpty() ? fallback : rawName;
-        const auto detail = onSelect ? (rawName.isNotEmpty() ? pair_labels::pairedLabel (rawName) : juce::String())
+        const auto heading = displayName.isEmpty() ? rawName : displayName;
+        const auto value = heading.isEmpty() ? fallback : heading;
+        const auto detail = onSelect ? (heading.isNotEmpty() ? pair_labels::pairedLabel (heading) : juce::String())
                                      : (value.isNotEmpty() ? prefix + value : juce::String());
         setTooltip ((editingEnabled ? enabledTooltip : lockedTooltip)
                     + (detail.isNotEmpty() ? "\n" + detail : juce::String()));
@@ -286,13 +295,14 @@ namespace hypha
         if (editing)
             return; // the TextEditor child paints itself
 
-        const bool empty = rawName.isEmpty();
+        const auto heading = displayName.isEmpty() ? rawName : displayName;
+        const bool empty = heading.isEmpty();
         const bool previewFits = selectionPreview.isNotEmpty()
             && text_style::shownWidth (monoFont (presentationContext, typography::TextRole::selector), selectionPreview)
                 + 2 * (empty && onSelect ? pairBadgeInset (presentationContext) : 2) <= getWidth();
         const juce::String shown = previewFits ? selectionPreview
-            : (onSelect ? (empty ? fallback : pair_labels::pairedLabel (rawName))
-                        : prefix + (empty ? fallback : rawName));
+            : (onSelect ? (empty ? fallback : pair_labels::pairedLabel (heading))
+                        : prefix + (empty ? fallback : heading));
         if (empty && onSelect)
         {
             const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
