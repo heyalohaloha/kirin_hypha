@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_core/juce_core.h>
+#include <memory>
 
 #include "HyphaLanguage.h"
 
@@ -10,6 +11,13 @@
 namespace hypha::ui_preferences
 {
 juce::File defaultFile();
+inline constexpr auto watchViewKey = "kirin-os-watch-view";
+bool sharedWatchViewEnabled();
+struct WatchPermissionStamp;
+struct WatchPermissionReadLease;
+// With a stamp, revalidate the exact pinned snapshot. Without one, pin it. A non-null lease
+// keeps normal preference writes ordered after confirmation; release it on this message turn.
+std::shared_ptr<WatchPermissionReadLease> holdWatchPermission (std::shared_ptr<const WatchPermissionStamp>&);
 // The value stored for `key`, or an empty string when the file, its header or the key is missing.
 juce::String read (const juce::File&, const juce::String& key);
 bool write (const juce::File&, const juce::String& key, const juce::String& value);

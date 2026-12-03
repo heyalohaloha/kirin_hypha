@@ -1,17 +1,21 @@
 #include "PluginEditor.h"
 #include "PluginEditorLu.h"
+#include "HyphaMeterMaterialPreference.h"
 #include "HyphaLocalBlindUiContract.h"
 
 KirinHyphaEditor::~KirinHyphaEditor()
 {
+    hypha::owned_popup::registry().removeEditor (*this);
     processorRef.setReferenceMetricObservationEnabled (false);
     processorRef.setPreSharpObservationEnabled (false);
     stopTimer();
+    publishWatchWindow (false);
     removeMouseListener (&unavailableClicks);
     processorRef.vuLive().setEnabled (false);
     setConstrainer (nullptr); // the size rule is a member and goes before the base editor
     pairPreview.reset();
-    processorRef.setReferenceViewPresented (false);
+    processorRef.setReferenceViewPresented (false, this);
+    processorRef.cancelReferenceMediaReattach();
     releaseAppearanceVisibility();
     commitEditorSizeStateIfSettled (true);
     tooltip.setLookAndFeel (nullptr);
@@ -28,7 +32,9 @@ KirinHyphaEditor::~KirinHyphaEditor()
             liveCompareAuto.ceilingDbtp, processorRef.liveCompareListenSession(), processorRef.restoreOrPairTicket(),
             liveCompareAuto.peakDbtp, liveCompareAuto.matchKnown };
        #endif
-        processorRef.endReferenceBlind();
+       #if ! KIRIN_HYPHA_PRE_DISPLAY
+        processorRef.endReferenceBlind (displayedBlindId);
+       #endif
        #if ! KIRIN_HYPHA_PRE_DISPLAY
         attackView.retireV2();
         processorRef.endAnalysisUiSession (analysisOwnerToken);
@@ -39,6 +45,7 @@ KirinHyphaEditor::~KirinHyphaEditor()
 
 void KirinHyphaEditor::timerCallback()
 {
+    if (! isShowing()) hypha::owned_popup::registry().clearWindows (*this);
     // Native embedded-window restoration need not send a JUCE visibility event. This timer
     // survives a hidden SPACE frame timer and resumes it on the first showing editor tick.
     observatoryView.refreshSpaceVisibility();
@@ -46,8 +53,11 @@ void KirinHyphaEditor::timerCallback()
     // always-on Meter Session, Record and their workers continue independently.
     // A visible detached editor is also used by native hosts/tests before its peer is attached.
     // Once attached, ancestor visibility and minimisation are part of the showing contract.
-    if (!isVisible() || (getPeer() != nullptr && !isShowing()))
+    const auto showing = isVisible() && (getPeer() == nullptr || isShowing());
+    if (!showing)
     {
+        // A retained editor keeps its explicitly chosen local TIME width while hidden.
+        retireHiddenWatchView (false);
         if (meterResetDialog != nullptr)
         {
             meterResetDialog->exitModalState (0);
@@ -56,7 +66,8 @@ void KirinHyphaEditor::timerCallback()
         pairPreview.reset();
         pairPreviewShown = {};
         pairPreviewObservedGeneration = 0;
-        processorRef.setReferenceViewPresented (false);
+        processorRef.setReferenceViewPresented (false, this);
+        processorRef.cancelReferenceMediaReattach();
         processorRef.vuLive().setEnabled (false);
         processorRef.setPreSharpObservationEnabled (false);
        #if ! KIRIN_HYPHA_PRE_DISPLAY
@@ -74,6 +85,7 @@ void KirinHyphaEditor::timerCallback()
     processorRef.vuLive().setEnabled (observatoryView.hybridVuVisible());
     if (! isPost) hypha::lu_editor::refreshPre (observatoryView, processorRef); // PRE reads the 0 its POST shares
     syncLanguage();
+    observatoryView.setMeterMaterial (hypha::MeterMaterialPreference::shared().material());
     refreshAppearance();
     commitEditorSizeStateIfSettled (false);
 #if KIRIN_HYPHA_GUIDE_TRANSPORT
@@ -100,6 +112,7 @@ void KirinHyphaEditor::timerCallback()
 #endif
     if (isPost) updatePost();
     else        updatePre();
+    guardWatchTransient();
     refreshObservatory();
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     // A host may prepare stereo only after the editor opened (Cakewalk): the BLIND entry follows it.
@@ -108,6 +121,10 @@ void KirinHyphaEditor::timerCallback()
     const bool liveFault = isPost && refreshLiveCompare();
     if (isPost) { serviceLiveCompareStartAfterReturn(); serviceAfterTailPress(); serviceReferenceRematch(); requestKeepPair (true); }
    #endif
+    publishWatchWindow (true, watchRestoredView ? hypha::watch::Cause::restore : hypha::watch::Cause::host);
+    watchRestoredView = false;
+    serviceWatchRequest();
+    watchUserTimeRange = 255;
     refreshPairPreview (false);
     updateHelpLine();
     refreshKeysList();
@@ -136,4 +153,74 @@ void KirinHyphaEditor::commitEditorSizeStateIfSettled (bool force)
         return;
     editorSizeStateDirty = false;
     processorRef.notifyObservatoryEditorSizeChanged();
+}
+
+void KirinHyphaEditor::publishWatchWindow (bool showing, hypha::watch::Cause cause)
+{
+    bool blind = false;
+    const auto view = showing ? readWatchView (blind) : hypha::watch::ViewCodes {};
+    processorRef.setWatchWindow (watchWindowId, showing, view, cause, blind);
+}
+
+hypha::watch::ViewCodes KirinHyphaEditor::readWatchView (bool& blind)
+{
+    hypha::watch::ViewCodes view {};
+    {
+       #if ! KIRIN_HYPHA_PRE_DISPLAY
+        blind = blindRunning() || (referenceView.isVisible()
+            && hypha::reference_ui::isBlindSession (referenceView.state().blindPhase));
+        const auto restrictedReference = referenceView.isVisible()
+            && referenceView.state().comparisonSlot == 3; // B's BALANCE has no wire view
+        if (blind || restrictedReference) return {};
+       #endif
+        using Domain = hypha::observatory::Domain;
+        using Range = hypha::observatory::TimeRange;
+        using Target = hypha::observatory::ObservationTarget;
+        view[2] = observatoryView.target() == Target::absolute ? 1 : 2;
+        if (observatoryView.hybridVuVisible())
+            view = { 1, 2, view[2], 0 };
+        else
+        {
+            switch (observatoryView.domain())
+            {
+                case Domain::level:     view[0] = 1; view[1] = 1; break;
+                case Domain::time:      view[0] = 2; break;
+                case Domain::frequency: view[0] = 3; view[1] = 8; break;
+                case Domain::space:     view[0] = 4; view[1] = 9; break;
+                case Domain::reference: view[0] = 5; view[1] = 10; break;
+            }
+            if (view[0] == 2)
+            {
+               #if KIRIN_HYPHA_PRE_DISPLAY
+                view[1] = 3; // PRE TIME has the existing history page only.
+               #else
+                using Page = hypha::analysis_navigation::Page;
+                switch (analysisPage)
+                {
+                    case Page::meters:     view[1] = 3; break;
+                    case Page::run:        view[1] = 4; break;
+                    case Page::attack:     view[1] = 5; break;
+                    case Page::perceptual: view[1] = 6; break;
+                    case Page::absolute:   view[1] = 7; break;
+                    case Page::spectrum:   break; // no agreed TIME/spectrum tuple
+                }
+               #endif
+                switch (observatoryView.selectedTimeRange())
+                {
+                    case Range::seconds30: view[3] = 1; break;
+                    case Range::minutes2:  view[3] = 2; break;
+                    case Range::minutes10: view[3] = 3; break;
+                    case Range::hours2:    view[3] = 4; break;
+                    case Range::hours24:   view[3] = 5; break;
+                }
+            }
+        }
+    }
+    return view;
+}
+
+void KirinHyphaEditor::publishUserWatchView()
+{
+    if (isVisible() && (getPeer() == nullptr || isShowing()))
+        publishWatchWindow (true, hypha::watch::Cause::user);
 }

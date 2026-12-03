@@ -36,6 +36,18 @@ public:
         } while (static_cast<juce::int32> (deadline - juce::Time::getMillisecondCounter()) > 0);
        #endif
     }
+   #if JUCE_MAC
+    struct TryReader {};
+    FileLock (const juce::File& file, TryReader)
+    {
+        // Reuse the writer's stable lock inode without creating anything or waiting.
+        const auto path = file.getSiblingFile (file.getFileName() + ".lock").getFullPathName();
+        fd = ::open (path.toRawUTF8(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+        struct stat info {};
+        held = fd >= 0 && ::fstat (fd, &info) == 0 && S_ISREG (info.st_mode)
+            && info.st_uid == ::geteuid() && info.st_nlink == 1 && ::flock (fd, LOCK_SH | LOCK_NB) == 0;
+    }
+   #endif
     ~FileLock()
     {
        #if JUCE_WINDOWS
