@@ -32,7 +32,7 @@ void ReferenceComparisonController::observeAInput (const juce::AudioBuffer<float
     reference.observeAInput (buffer, position, valid, playing, allowed, false);
     if (validPlayingBlock)
     {
-        const auto previous = playingCallbackSerial.fetch_add (1, std::memory_order_release);
+        const auto previous = playingCallbackSerial.load (std::memory_order_relaxed);
         // A resume the press could not see as a request still ends the run the press was made in.
         auto run = playingRunGeneration.load (std::memory_order_relaxed);
         if (previous == 0 || arrived - lastPlayingCallbackMs >= blindHeartbeatWindowMs)
@@ -51,6 +51,11 @@ void ReferenceComparisonController::observeAInput (const juce::AudioBuffer<float
         if (inherited && lastCallbackPlayedVersion && arrived - lastPlayingCallbackMs >= blindHeartbeatWindowMs)
             inheritedVersionLapse.store (inherited, std::memory_order_release);
         lastPlayingCallbackMs = arrived;
+        // Single audio writer: acquiring the new serial also observes this block's lapse and run.
+        playingCallbackSerial.store (previous + 1, std::memory_order_release);
+       #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
+        if (afterPlayingArrival) afterPlayingArrival();
+       #endif
     }
     lastCallbackPlayedVersion = validPlayingBlock && normalOutputSlot.load (std::memory_order_acquire) == 1;
 }

@@ -40,11 +40,10 @@ inline void vBlindPressBeforeCallbackLapse (const juce::File& root)
     }, false);
 }
 
-// The same idle host, in the other order: the resumed audio block arrives before any service
-// has seen the lapse. The audio thread alone must keep the V from before the press silent.
-inline void vBlindAudioResumesBeforeLapseService (const juce::File& root)
+template<class Exercise>
+void withLapsedBlindWait (const juce::File& root, Exercise exercise)
 {
-    withVersion (root, true, [] (auto& c, R& r, Device&, const auto& dry, auto& block, int& cursor, auto& feed)
+    withVersion (root, true, [&] (auto& c, R& r, Device&, const auto& dry, auto& block, int& cursor, auto& feed)
     {
         std::uint32_t clock = 1000;
         for (int n = 0; n < 14; ++n)
@@ -66,13 +65,38 @@ inline void vBlindAudioResumesBeforeLapseService (const juce::File& root)
                  "audio first: a block observed before the press cannot start the trial");
         // More than the 400 ms heartbeat window passes with no callback and no service.
         c.setBlindReceiptClockForTest (clock += 401);
-        const int resumedAt = cursor;
-        const bool sounded = feed (true, false);
-        bool dryA = !sounded;
-        for (int ch = 0; ch < 2 && dryA; ++ch)
-            for (int f = 0; f < 256 && dryA; ++f)
-                dryA = block.getSample (ch, f) == dry.getSample (ch, resumedAt + f);
-        require (dryA, "audio first: the first resumed block is A on every sample before any service");
+        exercise (c, r, dry, block, cursor, feed, clock, id);
+        c.setBlindReceiptClockForTest (0);
+    }, false);
+}
+
+// Drive the callback without the fixture's RT probe when injecting a non-RT service inside it.
+template<class C, class Dry, class Block>
+bool renderGapBlock (C& c, const Dry& dry, Block& block, int& cursor)
+{
+    for (int ch = 0; ch < 2; ++ch) block.copyFrom (ch, 0, dry, ch, cursor, 256);
+    c.observeTransport (cursor, true, true);
+    c.observeAInput (block, cursor, true, true, true);
+    const bool sounded = c.renderSelectedB (block, cursor, true, true, true);
+    cursor += 256;
+    if (!sounded)
+        for (int ch = 0; ch < 2; ++ch)
+            require (std::memcmp (block.getReadPointer (ch), dry.getReadPointer (ch, cursor - 256),
+                                  256 * sizeof (float)) == 0, "every resumed A sample is unchanged");
+    return sounded;
+}
+
+inline void vBlindAudioResumesBeforeLapseService (const juce::File& root, bool serviceInside = false)
+{
+    withLapsedBlindWait (root, [serviceInside] (auto& c, R& r, const auto& dry, auto& block, int& cursor,
+                                                 auto& feed, auto& clock, auto id)
+    {
+        int services = 0;
+        if (serviceInside)
+            c.setAfterPlayingArrivalForTest ([&] { ++services; c.servicePendingAudition (-22, -6, true); });
+        const bool sounded = serviceInside ? renderGapBlock (c, dry, block, cursor) : feed (true, false);
+        c.setAfterPlayingArrivalForTest ({});
+        require (services == (serviceInside ? 1 : 0) && !sounded, "the resumed block emits only A");
         require (c.startView().id == id && !c.startView().trial.valid(),
                  "audio first: the request survives the lapse the audio thread saw");
         for (int n = 0; n < 1200 && !c.startView().trial.valid(); ++n)
@@ -89,8 +113,7 @@ inline void vBlindAudioResumesBeforeLapseService (const juce::File& root)
                  && Access::blindSession (r).sequence == trial.trial.sequence,
                  "audio first: further service keeps the one trial");
         require (c.endBlindRequest (id), "audio first: the trial keeps its numbered END");
-        c.setBlindReceiptClockForTest (0);
-    }, false);
+    });
 }
 
 // The final mapped block reaches the end of a whole-song Version and the host then idles

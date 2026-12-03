@@ -55,6 +55,7 @@ public:
     void setBlindReceiptClockForTest (std::uint32_t ms) noexcept { blindReceiptTestMs.store (ms, std::memory_order_relaxed); }
     void setAtBlindCommitForTest (std::function<void(bool)> probe) { atBlindCommit = std::move (probe); }
     void setAfterBlindPressTimeForTest (std::function<void()> probe) { afterBlindPressTime = std::move (probe); }
+    void setAfterPlayingArrivalForTest (std::function<void()> probe) { afterPlayingArrival = std::move (probe); }
     void setBeforeCheckCommitForTest (std::function<void()> probe) { beforeCheckCommit = std::move (probe); }
    #endif
     void restoreSettings (const ReferenceComparisonSettings&);
@@ -221,6 +222,7 @@ private:
     std::function<void(bool)> atBlindCommit;
     std::function<void()> beforeBlindOutput;
     std::function<void()> afterBlindPressTime;
+    std::function<void()> afterPlayingArrival;
    #endif
     juce::String versionId, receiverId;
     StateChanged stateChanged;

@@ -13,6 +13,7 @@ inline void runVReaderSwapTest (const juce::File& root, const juce::String& mode
         vDirectPressAfterRemount (root); vDirectOutsidePress (root.getChildFile ("outside"));
         vBlindPressBeforeCallbackLapse (root.getChildFile ("lapse"));
         vBlindAudioResumesBeforeLapseService (root.getChildFile ("audio-first"));
+        vBlindAudioResumesBeforeLapseService (root.getChildFile ("service-inside"), true);
     }
     else if (mode == "--v-direct-blind-expiry-race") vDirectBlindPastEndKeepsTrial (root, true);
     else if (mode == "--v-direct-blind-manifest-omission") vDirectBlindManifestOmission (root);
