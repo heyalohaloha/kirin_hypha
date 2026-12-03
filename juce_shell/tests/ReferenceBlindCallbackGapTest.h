@@ -116,6 +116,49 @@ inline void vBlindAudioResumesBeforeLapseService (const juce::File& root, bool s
     });
 }
 
+enum class BlindCloseOrder { duringCancel, afterBlock, beforeLapse };
+
+inline void vBlindCloseOnResume (const juce::File& root, BlindCloseOrder order)
+{
+    withLapsedBlindWait (root, [order] (auto& c, R& r, const auto& dry, auto& block, int& cursor,
+                                         auto& feed, auto&, auto id)
+    {
+        const auto close = [&] {
+            c.setEditorPresented (false);
+            c.cancelVersionMediaReattach();
+            require (!c.endBlindRequest (id), "window close already retired this exact ID");
+        };
+        int callbacks = 0;
+        const auto resume = [&] {
+            ++callbacks;
+            return renderGapBlock (c, dry, block, cursor);
+        };
+        if (order == BlindCloseOrder::beforeLapse)
+        {
+            int closes = 0;
+            c.setBeforeInheritedLapseForTest ([&] { ++closes; close(); });
+            require (resume() && closes == 1, "close won: stale audio CAS leaves normal V sounding");
+            c.setBeforeInheritedLapseForTest ({});
+            require (feed (true) && r.outputSelected(), "close won: ordinary V stays selected");
+        }
+        else
+        {
+            if (order == BlindCloseOrder::duringCancel)
+                c.setBeforeInheritedCancelForTest ([&] { require (!resume(), "lapse won inside window close"); });
+            else
+                require (!resume(), "first resumed block was A before close");
+            close();
+            c.setBeforeInheritedCancelForTest ({});
+            require (!feed (true, false), "the very next block is dry before service");
+            c.servicePendingAudition (-22, -6, true);
+            require (!feed (true) && !c.auditionHeld() && !r.hasHeldSelection() && !r.outputSelected()
+                     && c.pendingSlot() == 0, "service cannot resurrect the released V");
+        }
+        require (callbacks == 1 && c.startView().id == 0 && !Access::blindActive (r),
+                 "closed wait owns neither a request nor a trial");
+    });
+}
+
 // The final mapped block reaches the end of a whole-song Version and the host then idles
 // without a stop report or another block.
 inline void vBlindSongEndInsideBlock (const juce::File& root, int framesBeforeEnd)

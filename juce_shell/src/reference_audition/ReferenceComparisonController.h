@@ -56,6 +56,8 @@ public:
     void setAtBlindCommitForTest (std::function<void(bool)> probe) { atBlindCommit = std::move (probe); }
     void setAfterBlindPressTimeForTest (std::function<void()> probe) { afterBlindPressTime = std::move (probe); }
     void setAfterPlayingArrivalForTest (std::function<void()> probe) { afterPlayingArrival = std::move (probe); }
+    void setBeforeInheritedCancelForTest (std::function<void()> probe) { beforeInheritedCancel = std::move (probe); }
+    void setBeforeInheritedLapseForTest (std::function<void()> probe) { beforeInheritedLapse = std::move (probe); }
     void setBeforeCheckCommitForTest (std::function<void()> probe) { beforeCheckCommit = std::move (probe); }
    #endif
     void restoreSettings (const ReferenceComparisonSettings&);
@@ -223,6 +225,7 @@ private:
     std::function<void()> beforeBlindOutput;
     std::function<void()> afterBlindPressTime;
     std::function<void()> afterPlayingArrival;
+    std::function<void()> beforeInheritedCancel, beforeInheritedLapse;
    #endif
     juce::String versionId, receiverId;
     StateChanged stateChanged;
@@ -296,9 +299,11 @@ private:
     std::atomic<std::uint64_t> playingRunGeneration { 0 }, crossRoleArrivalRun { 0 };
     std::uint64_t blindCrossRolePressedRun = 0; // targetChoiceLock; the run the press was made in.
     bool lastCallbackPlayedVersion = false;  // Audio thread only.
-    // A BLIND wait that still holds normal V publishes its id. The audio thread alone reports
-    // the first playing block that arrived after the heartbeat window had lapsed.
-    std::atomic<std::uint64_t> inheritedVersionRequest { 0 }, inheritedVersionLapse { 0 };
+    // Zero, a waiting ID, or the same ID with its lapse bit set. Only non-RT retires it.
+    static constexpr auto lapseBit = ReferenceStartIntent::maxId + 1;
+    static_assert (std::atomic<std::uint64_t>::is_always_lock_free);
+    std::atomic<std::uint64_t> inheritedVersionState { 0 };
+    void withdrawInheritedVersion (ReferenceStartIntent::Id, bool explicitEnd = false);
     std::uint32_t blindCrossRolePressedMs = 0;
     std::uint32_t blindReceiptClock() const noexcept
     {
@@ -314,7 +319,7 @@ private:
     ReferenceStartIntent::Id expiredCrossRoleBlindId = 0; // selectionLock
     int expiredCrossRoleSlot = 0; // selectionLock
     std::uint64_t blindCrossRoleSafetyEpoch = 0;
-    bool liveBlindTransfer = false, blindInheritedNormalVersion = false, blindCrossRoleUnconfirmed = false;
+    bool liveBlindTransfer = false, blindCrossRoleUnconfirmed = false;
     std::atomic<std::uint64_t> blindSafetyEpoch { 1 };
     ReferenceStartIntent::Identity startIdentity (int slot) const;
     bool serviceBlindIntent (double, double, bool);

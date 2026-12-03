@@ -14,6 +14,9 @@ inline void runVReaderSwapTest (const juce::File& root, const juce::String& mode
         vBlindPressBeforeCallbackLapse (root.getChildFile ("lapse"));
         vBlindAudioResumesBeforeLapseService (root.getChildFile ("audio-first"));
         vBlindAudioResumesBeforeLapseService (root.getChildFile ("service-inside"), true);
+        vBlindCloseOnResume (root.getChildFile ("during-close"), BlindCloseOrder::duringCancel);
+        vBlindCloseOnResume (root.getChildFile ("after-block"), BlindCloseOrder::afterBlock);
+        vBlindCloseOnResume (root.getChildFile ("close-first"), BlindCloseOrder::beforeLapse);
     }
     else if (mode == "--v-direct-blind-expiry-race") vDirectBlindPastEndKeepsTrial (root, true);
     else if (mode == "--v-direct-blind-manifest-omission") vDirectBlindManifestOmission (root);

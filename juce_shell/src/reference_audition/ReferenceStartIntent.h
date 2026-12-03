@@ -11,6 +11,7 @@ class ReferenceStartIntent
 {
 public:
     using Id = std::uint64_t;
+    static constexpr Id maxId = (Id { 1 } << 63) - 1; // The inherited Version state uses the high bit.
     enum class Phase { none, waiting, committing, running };
     enum class Kind { none, audition, versionBlind };
     enum class Reason { none, stopped, noHeartbeat, positionUnknown, outside, preparing, transient, refused };
@@ -152,6 +153,7 @@ private:
     }
     Id publish (Kind kind, int slot, Identity who) noexcept
     {
+        if (lastId == maxId) return 0;
         owner = who;
         state = { ++lastId, Phase::waiting, Reason::stopped, {}, kind, slot };
         return state.id;

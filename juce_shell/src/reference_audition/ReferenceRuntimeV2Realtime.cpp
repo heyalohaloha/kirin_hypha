@@ -139,7 +139,8 @@ namespace hypha::reference_audition
             }
             if (rtNormalBlend > 0.0f)
             {
-                if (rtNormalEpoch == auditionEpoch.load (std::memory_order_acquire))
+                if (rtNormalEpoch == auditionEpoch.load (std::memory_order_acquire)
+                    && rtNormalEpoch == activeAuditionEpoch.load (std::memory_order_acquire))
                     blind.seedNormalSource (rtNormalBlend, rtTrackingRamp.value());
                 rtNormalBlend = 0.0f; normalAudible.store (false);
             }

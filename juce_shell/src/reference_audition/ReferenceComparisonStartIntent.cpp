@@ -42,14 +42,35 @@ bool ReferenceComparisonController::recordAuditionIntent (PendingIntent& next)
 
 void ReferenceComparisonController::invalidateBlindWait()
 {
-    const juce::ScopedLock lock (selectionLock);
-    const auto view = startOwner.view();
-    if (view.kind == ReferenceStartIntent::Kind::versionBlind && startOwner.isWaiting())
+    const auto view = startView();
+    if (view.kind == ReferenceStartIntent::Kind::versionBlind && view.phase != ReferenceStartIntent::Phase::running)
     {
         crossRoleRequest.store (0, std::memory_order_release);
-        inheritedVersionRequest.store (0, std::memory_order_release);
+        withdrawInheritedVersion (view.id);
+        const juce::ScopedLock lock (selectionLock);
         startOwner.end (view.id);
     }
+}
+
+// Called under targetChoiceLock. Only a winning explicit END fades a still-playing V.
+void ReferenceComparisonController::withdrawInheritedVersion (ReferenceStartIntent::Id id, bool explicitEnd)
+{
+    auto expected = id;
+   #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
+    if (beforeInheritedCancel) beforeInheritedCancel();
+   #endif
+    const bool cancelled = inheritedVersionState.compare_exchange_strong (expected, 0, std::memory_order_acq_rel);
+    if (cancelled && !explicitEnd) return;
+    if (!cancelled && expected != (id | lapseBit)) return;
+
+    int slot = 1;
+    normalOutputSlot.compare_exchange_strong (slot, 0, std::memory_order_acq_rel);
+    slot = 1;
+    switchSlot.compare_exchange_strong (slot, 0, std::memory_order_acq_rel);
+    version.selectA (cancelled, explicitEnd);
+    version.forgetHeldSelection();
+    liveBlindTransfer = false;
+    if (!cancelled) inheritedVersionState.store (0, std::memory_order_release);
 }
 
 ReferenceStartIntent::Id ReferenceComparisonController::requestBlind (ReferenceStartIntent::Press pressed, bool approveLower, bool callbackFresh)
@@ -123,8 +144,8 @@ ReferenceStartIntent::Id ReferenceComparisonController::requestBlind (ReferenceS
     blindCrossRolePressedRun = pressedRun;
     crossRoleRequest.store (crossRole ? id : 0, std::memory_order_release);
     blindCrossRoleSafetyEpoch = pendingSafety;
-    blindInheritedNormalVersion = live && normalOutputSlot.load (std::memory_order_acquire) == 1;
-    inheritedVersionRequest.store (blindInheritedNormalVersion ? id : 0, std::memory_order_release);
+    const bool inheritV = live && normalOutputSlot.load (std::memory_order_acquire) == 1;
+    inheritedVersionState.store (inheritV ? id : 0, std::memory_order_release);
     return id;
 }
 
@@ -144,22 +165,9 @@ bool ReferenceComparisonController::endBlindRequest (ReferenceStartIntent::Id id
         else if (version.blind.auditioning()) return false; // An unstable receipt never authorizes END on another trial.
         endBlind();
     }
-    else if (blindInheritedNormalVersion)
-    {
-        // This numbered wait still owns the previous normal V until START.
-        // END gives up its resume claim and lets the existing A fade finish.
-        int slot = 1;
-        normalOutputSlot.compare_exchange_strong (slot, 0, std::memory_order_acq_rel);
-        slot = 1;
-        switchSlot.compare_exchange_strong (slot, 0, std::memory_order_acq_rel);
-        version.forgetHeldSelection();
-        // No return fade once the audio thread has already withheld this V after a lapse.
-        const auto inherited = inheritedVersionRequest.load (std::memory_order_acquire);
-        version.selectA (inherited == 0 || inheritedVersionLapse.load (std::memory_order_acquire) != inherited, true);
-    }
+    else withdrawInheritedVersion (id, true);
     const juce::ScopedLock lock (selectionLock);
     crossRoleRequest.store (0, std::memory_order_release);
-    inheritedVersionRequest.store (0, std::memory_order_release);
     return startOwner.end (id);
 }
 
@@ -167,18 +175,6 @@ bool ReferenceComparisonController::serviceBlindIntent (double loudness, double 
 {
     using SI = ReferenceStartIntent;
     const auto view = startView();
-    // Only a waiting request can still hold the normal V from before its press, so every way
-    // out of this service withdraws the id that an ended or started request had published.
-    struct WithdrawUnlessWaiting
-    {
-        ReferenceComparisonController& owner;
-        ~WithdrawUnlessWaiting()
-        {
-            const juce::ScopedLock lock (owner.selectionLock);
-            if (owner.startOwner.view().kind != SI::Kind::versionBlind || !owner.startOwner.isWaiting())
-                owner.inheritedVersionRequest.store (0, std::memory_order_release);
-        }
-    } withdraw {*this};
     if (view.kind != SI::Kind::versionBlind) return false;
     if (view.phase == SI::Phase::running)
     {
@@ -231,6 +227,7 @@ bool ReferenceComparisonController::serviceBlindIntent (double loudness, double 
             : !fresh || playingRunGeneration.load (std::memory_order_acquire) != blindCrossRolePressedRun;
         if (heartbeatBroke || at - blindCrossRolePressedMs >= blindHeartbeatWindowMs)
         {
+            withdrawInheritedVersion (view.id);
             const juce::ScopedLock lock (selectionLock);
             expiredCrossRoleBlindId = view.id;
             expiredCrossRoleSlot = blindCrossRoleSlot;
@@ -243,38 +240,47 @@ bool ReferenceComparisonController::serviceBlindIntent (double loudness, double 
         crossRoleRequest.store (0, std::memory_order_release);
         blindCrossRoleUnconfirmed = false;
     }
-    const auto inherited = inheritedVersionRequest.load (std::memory_order_acquire);
-    if (blindInheritedNormalVersion
-        && (!fresh || (inherited != 0 && inheritedVersionLapse.load (std::memory_order_acquire) == inherited)))
+    if (!fresh)
     {
-        // The callbacks lapsed before START, so this is now a stopped wait: release the
-        // inherited normal V with no return fade. Whichever comes first, this service or the
-        // resumed audio block (which then withholds V by itself), the first resumed block is A;
-        // the numbered request stays.
-        int slot = 1;
-        normalOutputSlot.compare_exchange_strong (slot, 0, std::memory_order_acq_rel);
-        slot = 1;
-        switchSlot.compare_exchange_strong (slot, 0, std::memory_order_acq_rel);
-        version.selectA (false);
-        version.forgetHeldSelection();
-        blindInheritedNormalVersion = liveBlindTransfer = false;
-        inheritedVersionRequest.store (0, std::memory_order_release);
-        if (fresh) return true; // Audio resumed first: start from the released A on the next service.
+        auto waiting = view.id;
+        inheritedVersionState.compare_exchange_strong (waiting, view.id | lapseBit, std::memory_order_acq_rel);
+    }
+    if (inheritedVersionState.load (std::memory_order_acquire) == (view.id | lapseBit))
+    {
+        withdrawInheritedVersion (view.id);
+        if (fresh) return true; // Keep the numbered wait; resume from A on the next service.
     }
     SI::Readiness ready { who, who.editor != 0, fresh, v.transportPlaying && playedAfterPress, v.transportPositionValid,
         v.auditionPages != AuditionPageState::outsideSource, v.auditionBuffered,
         state.blindEligible || (startApproval.valid() && state.blindLowerAApprovalRequired) };
     SI::Id id;
     { const juce::ScopedLock lock (selectionLock); id = startOwner.prepare (ready); }
-    if (!id) return true;
+    if (!id)
+    {
+        if (startView().id != view.id) withdrawInheritedVersion (view.id);
+        return true;
+    }
+    const bool inheritV = liveBlindTransfer && (inheritedVersionState.load (std::memory_order_acquire)
+                                                & ReferenceStartIntent::maxId) == id;
    #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
     if (atBlindCommit) atBlindCommit (true);
    #endif
     version.blindOwnerCommitPending.store (true, std::memory_order_release);
-    const auto started = tryStartBlind (loudness, peak, state.aWindowTarget.epoch, who.offline, startApproval, liveBlindTransfer);
+    auto started = tryStartBlind (loudness, peak, state.aWindowTarget.epoch, who.offline, startApproval, liveBlindTransfer);
    #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
     if (atBlindCommit) atBlindCommit (false);
    #endif
+    if (inheritV && started.result == BlindStartResult::started)
+    {
+        // The provisional trial has no output authority. A lapse during START still wins.
+        auto waiting = id;
+        if (!inheritedVersionState.compare_exchange_strong (waiting, 0, std::memory_order_acq_rel))
+        {
+            endBlind();
+            withdrawInheritedVersion (id);
+            started = { BlindStartResult::waitForPages };
+        }
+    }
     const auto result = started.result == BlindStartResult::started ? SI::Result::started
         : started.result == BlindStartResult::waitForPages ? SI::Result::retryPages
         : started.result == BlindStartResult::waitStopped ? SI::Result::waitStopped
@@ -283,9 +289,9 @@ bool ReferenceComparisonController::serviceBlindIntent (double loudness, double 
     const auto after = startIdentity (1);
     bool accepted;
     { const juce::ScopedLock lock (selectionLock); accepted = startOwner.complete (id, result, started.session, after); }
+    if (!accepted && startView().id != id) withdrawInheritedVersion (id);
     if (accepted)
     {
-        inheritedVersionRequest.store (0, std::memory_order_release);
         version.blindOwnerSafety.store (who.safety, std::memory_order_release);
         if (liveBlindTransfer) clearPendingAudition();
         check.selectA(); reference.selectA(); // yield with the usual fade, only after a real V receipt

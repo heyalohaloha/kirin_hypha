@@ -47,9 +47,18 @@ void ReferenceComparisonController::observeAInput (const juce::AudioBuffer<float
         }
         // The callback before this one was a playing block that had normal V selected, and it is a
         // heartbeat window old: the host idled under that V with no stop report.
-        const auto inherited = inheritedVersionRequest.load (std::memory_order_acquire);
-        if (inherited && lastCallbackPlayedVersion && arrived - lastPlayingCallbackMs >= blindHeartbeatWindowMs)
-            inheritedVersionLapse.store (inherited, std::memory_order_release);
+        if (lastCallbackPlayedVersion && arrived - lastPlayingCallbackMs >= blindHeartbeatWindowMs)
+        {
+            auto waiting = inheritedVersionState.load (std::memory_order_acquire);
+            if (waiting && !(waiting & lapseBit))
+            {
+               #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
+                if (beforeInheritedLapse) beforeInheritedLapse();
+               #endif
+                const auto lapsed = waiting | lapseBit;
+                inheritedVersionState.compare_exchange_strong (waiting, lapsed, std::memory_order_acq_rel);
+            }
+        }
         lastPlayingCallbackMs = arrived;
         // Single audio writer: acquiring the new serial also observes this block's lapse and run.
         playingCallbackSerial.store (previous + 1, std::memory_order_release);
@@ -80,9 +89,8 @@ bool ReferenceComparisonController::renderSelectedB (juce::AudioBuffer<float>& b
     const auto add = [&] (RuntimeV2Controller& role, juce::AudioBuffer<float>& space, int slot) noexcept
     { if (role.hasOutputPath()) { paths[count] = &role; scratch[count] = &space; slots[count++] = slot; } };
     // The callbacks lapsed under a BLIND wait that still held normal V: from that block V has no
-    // output, even before the service runs. Two atomic reads; the service releases the selection.
-    const auto inherited = inheritedVersionRequest.load (std::memory_order_acquire);
-    if (inherited == 0 || inheritedVersionLapse.load (std::memory_order_acquire) != inherited) add (version, bScratch, 1);
+    // output until the control thread has retired its selection and resume claim.
+    if (!(inheritedVersionState.load (std::memory_order_acquire) & lapseBit)) add (version, bScratch, 1);
     add (check, cScratch, 2); add (reference, rScratch, 3);
     bool rendered = false;
     int renderedRole = 0;
