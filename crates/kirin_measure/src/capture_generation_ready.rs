@@ -145,20 +145,51 @@ pub(super) fn producer_readiness_observation(
         ready,
         ready
             .saturating_add(acknowledged_member_count(base, generation))
+            .saturating_add(claimed_writer_count(base, generation))
             .saturating_add(samples),
     )
 }
 
 /// PRE and POST writers of the roster that own their exact Record session and are ready.
 pub(super) fn ready_producer_count(base_dir: &Path, generation: &CaptureGeneration) -> usize {
+    count_writers(
+        base_dir,
+        generation,
+        crate::record_writer_claim::writer_claim_ready_for_generation,
+    )
+}
+
+/// Writers of the roster that took their exact claim, ready or still creating their artifacts. On
+/// a slow disk each durable write of a new writer takes hundreds of milliseconds, so the claim is
+/// one observable step of its own. Progress only; never readiness.
+fn claimed_writer_count(base_dir: &Path, generation: &CaptureGeneration) -> usize {
+    count_writers(
+        base_dir,
+        generation,
+        crate::record_writer_claim::writer_claim_execution_active_for_generation,
+    )
+}
+
+type WriterCheck = fn(
+    &Path,
+    &str,
+    &str,
+    Role,
+    &str,
+    &str,
+    i64,
+    u32,
+) -> Result<bool, crate::record_writer_claim::WriterClaimError>;
+
+fn count_writers(base_dir: &Path, generation: &CaptureGeneration, check: WriterCheck) -> usize {
     if !process_is_alive(generation.host_process_id) {
         return 0;
     }
-    let ready = |member: &crate::capture_generation::CaptureGenerationMember,
+    let holds = |member: &crate::capture_generation::CaptureGenerationMember,
                  role: Role,
                  instance_id: &str| {
         !instance_id.trim().is_empty()
-            && crate::record_writer_claim::writer_claim_ready_for_generation(
+            && check(
                 base_dir,
                 &member.project_hash,
                 &member.record_session_id,
@@ -174,8 +205,8 @@ pub(super) fn ready_producer_count(base_dir: &Path, generation: &CaptureGenerati
         .members
         .iter()
         .map(|member| {
-            usize::from(ready(member, Role::Pre, &member.pre_instance_id))
-                + usize::from(ready(member, Role::Post, &member.post_instance_id))
+            usize::from(holds(member, Role::Pre, &member.pre_instance_id))
+                + usize::from(holds(member, Role::Post, &member.post_instance_id))
         })
         .sum()
 }

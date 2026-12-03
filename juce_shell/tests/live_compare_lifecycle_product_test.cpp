@@ -4,6 +4,7 @@
 #include "ReferenceValidationStorageSandbox.h"
 #include "LiveTimingFixtureAccess.h"
 #include "LiveCompareEndMatchTest.h"
+#include "LiveRestoreSelectionOrderTest.h"
 #include "kirin_hypha_reference_ffi.h"
 #include <atomic>
 #include <chrono>
@@ -27,19 +28,8 @@ namespace
 using Processor = KirinHyphaProcessorBase;
 using namespace hypha::live_compare;
 using Steady = std::chrono::steady_clock;
-struct Clock final : juce::AudioPlayHead
-{
-    juce::Optional<PositionInfo> getPosition() const override
-    {
-        PositionInfo info;
-        info.setIsPlaying (playing);
-        info.setTimeInSamples (position);
-        info.setTimeInSeconds (static_cast<double> (position) / 48000.0);
-        return info;
-    }
-    std::int64_t position = 0;
-    bool playing = false;
-};
+using Clock = hypha::tests::LifecycleClock;
+using hypha::tests::shouldRequestSecond;
 
 // Real processors/FFI/ring with disposable storage, no DAW or hardware. Block message service
 // during restore and the first following audio callback to prove independent RT revocation.
@@ -117,8 +107,14 @@ private:
     void timerCallback() override
     {
         if (Steady::now() - began >= std::chrono::seconds (mode == "restore-matched-listen" ? 55 : 45))
+        {
             std::cerr << "Live lifecycle timeout stage=" << stage << " blocks=" << blocks.load()
                       << " pre=" << post->liveCompareStatus().preAudible << " ready=" << post->liveCompareStatus().matchReady << '\n';
+            if (mode == "restore-invalid")
+                std::cerr << "Restore readiness: blind_stage=" << restoreReadyMark.stage << " reason="
+                          << restoreReadyMark.reason << " observation=" << restoreReadyMark.observation
+                          << " played_bits=" << restoreReadyMark.played << '\n';
+        }
         require (Steady::now() - began < std::chrono::seconds (mode == "restore-matched-listen" ? 55 : 45), "scenario timed out");
         switch (stage)
         {
@@ -292,6 +288,9 @@ private:
             {
                 post->serviceLiveBlind();
                 const auto status = post->liveBlindStatus();
+                if (mode == "restore-invalid")
+                    restoreReadyMark = { static_cast<int> (status.stage), static_cast<int> (status.reason),
+                                         static_cast<int> (status.observation), static_cast<int> (status.trial.played) };
                 if (mode == "restore-approval")
                 {
                     // A limited master: BLIND lowers POST at once (no approval stage) and a restore
@@ -316,10 +315,17 @@ private:
                              "same-session gains reused unchanged");
                     endWithoutMessageService(); stage = 8; break;
                 }
-                if (status.trial.played == 1) require (post->selectLiveBlind (2), "second source selected");
-                if (status.trial.played != 3) break;
+                if (shouldRequestSecond (status.trial))
+                    require (post->selectLiveBlind (2), "second source selected once");
+                if (status.trial.played != 3 || status.trial.audible != status.trial.selected) break;
                 // Choose audible PRE by fixture PCM sign, never by information exposed to users.
-                if (ratio.load() < 0.0f) { require (post->selectLiveBlind (1), "select PRE before restore"); break; }
+                if (ratio.load() < 0.0f && status.trial.selected == 2 && restorePreRequestAt < 0)
+                {
+                    restorePreRequestAt = blocks.load();
+                    require (post->selectLiveBlind (1), "select PRE before restore once");
+                    break;
+                }
+                if (blocks.load() <= restorePreRequestAt || ratio.load() <= 0.0f) break;
                 restore(); stage = 6;
                 break;
             }
@@ -466,7 +472,7 @@ private:
     std::atomic<int> firstPreDone { 0 }, firstPreErrors { 0 }, rampBlocks { 0 }, rampPreErrors { 0 };
     std::atomic<float> inputScale { 1.0f };
     Steady::time_point began = Steady::now(), requestedAt, checkedAt;
-    int stage = 0;
+    int stage = 0, restorePreRequestAt = -1;
     bool demanded = false;
     float held = 1.0f, matchedGain = 1.0f, retainedCap = 1.0f;
 };
@@ -475,6 +481,7 @@ private:
 int main (int argc, char** argv)
 {
     require (argc == 3, "usage: lifecycle S-1.wav scenario");
+    if (std::string (argv[2]) == "restore-active") hypha::tests::verifyRestoreSelectionOrder (require);
     auto signal = readFixture (argv[1]);
     ReferenceValidationStorageSandbox sandbox;
     // macOS JUCE resolves the home without HOME; keep PRE display files out of the real Kirin OS.

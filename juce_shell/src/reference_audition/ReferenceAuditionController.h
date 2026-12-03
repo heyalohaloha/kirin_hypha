@@ -3,6 +3,7 @@
 #include <map>
 #include <set>
 #include "ReferencePendingAudition.h"
+#include "ReferenceStartIntent.h"
 #include "ReferenceTrackingState.h"
 
 #include <atomic>
@@ -140,6 +141,7 @@ namespace hypha::reference_audition
         bool auditionBuffered = false;
         bool auditionOutsideCue = false;
         bool blindEligible = false;
+        bool versionMediaWaiting = false;
         BlindPhase blindPhase = BlindPhase::inactive;
         int activeBlindStimulus = 0;
         int pendingBlindStimulus = 0;
@@ -149,6 +151,7 @@ namespace hypha::reference_audition
         juce::String blindReveal;
         bool blindStimulusOneIsComparison = false;  // 開示の後：1 が比べる側（V、1 曲だけの B）
         bool blindLowerAApprovalRequired = false;
+        std::uint64_t blindCalibrationGeneration = 0;
         double blindRequiredAAttenuationDb = 0.0;
         juce::String presetId;
         juce::String checkId;
@@ -185,11 +188,18 @@ namespace hypha::reference_audition
         std::shared_ptr<const Snapshot> referenceSelection;
         juce::String selectedSongSetId, selectedSongId;
         bool referenceReady = false, referenceArmable = false;
+        ReferenceStartIntent::View startIntent;
+        ReferenceStartIntent::Id expiredCrossRoleBlindId = 0;
+        int expiredCrossRoleSlot = 0;
         PendingAuditionView pendingAudition;
         std::shared_ptr<const RuntimeDetailedMeasurement> detailedMeasurement;
         std::shared_ptr<const VisualTimeline> visualTimeline;
         double visualPositionSeconds = -1.0;
         std::shared_ptr<VisualPreferences> visualPreferences;
+        std::uint64_t offlineRenderEpoch = 0;
+        std::uint64_t referenceSafetyEpoch = 0;
+        std::uint64_t referenceRestoreEpoch = 0;
+        std::uint64_t referenceEditorEpoch = 0; // 0 unless the actual REFERENCE surface is presented.
         AWindowTarget aWindowTarget;  // 今の A の窓のリストの役と世代
         std::vector<std::shared_ptr<const RuntimeProfile>> profiles;
         std::int64_t sourceSampleRateHz = 0;

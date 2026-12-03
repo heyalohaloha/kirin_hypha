@@ -23,7 +23,7 @@ public:
         const juce::Point<int> requestedSize (bounds.getWidth(), bounds.getHeight());
         const bool staticChanged = ! ready || size != requestedSize || pixelScale != scale
             || role != state.role || presentation != state.presentation || jungle != state.jungle
-            || calibration != state.calibrationDbfs;
+            || calibration != state.calibrationDbfs || material != state.material;
         const bool captionChanged = staticChanged || channels != state.meter.channels;
         const bool dynamicChanged = captionChanged || ! observation_equality::same (meter, state.meter)
             || ! observation_equality::same (watch, state.watch)
@@ -32,20 +32,29 @@ public:
             || recording != state.recording || connectionText != state.connectionText
             || connectionColour != state.connectionColour;
         const juce::Rectangle<int> local (0, 0, bounds.getWidth(), bounds.getHeight());
+        const bool ivory = state.material == meter_material::Material::ivory;
         if (staticChanged)
         {
             ++staticBuilds;
             size = requestedSize; pixelScale = scale; role = state.role;
             presentation = state.presentation; jungle = state.jungle;
-            calibration = state.calibrationDbfs;
+            calibration = state.calibrationDbfs; material = state.material;
             staticImage = makeImage (size, scale);
             juce::Graphics layer (staticImage);
             layer.addTransform (juce::AffineTransform::scale (scale));
-            paintStatic (layer, local, state);
-            dialBackground = makeImage (size, scale);
-            juce::Graphics dialBack (dialBackground);
-            dialBack.addTransform (juce::AffineTransform::scale (scale));
-            paintDialLayer (dialBack, local, state, false);
+            if (ivory)
+            {
+                dialBackground = {};
+                paintIvoryWindowStatic (layer, local, state);
+            }
+            else
+            {
+                paintVuStatic (layer, local, state);
+                dialBackground = makeImage (size, scale);
+                juce::Graphics dialBack (dialBackground);
+                dialBack.addTransform (juce::AffineTransform::scale (scale));
+                paintDialLayer (dialBack, local, state, false);
+            }
         }
         if (captionChanged)
         {
@@ -66,14 +75,17 @@ public:
             {
                 juce::Graphics layer (composite);
                 layer.addTransform (juce::AffineTransform::scale (scale));
-                paintDynamic (layer, local, state);
+                paintVuDynamic (layer, local, state);
             }
-            juce::Graphics pixels (composite);
-            pixels.drawImageAt (dialBackground, 0, 0);
+            if (!ivory)
+            {
+                juce::Graphics pixels (composite);
+                pixels.drawImageAt (dialBackground, 0, 0);
+            }
         }
         ready = true;
         g.drawImage (composite, bounds.toFloat(), juce::RectanglePlacement::stretchToFit);
-        needle_painter::paintPair (g, bounds, left, right);
+        paintNeedles (g, bounds, state, left, right);
         g.drawImage (dialCaption, bounds.toFloat(), juce::RectanglePlacement::stretchToFit);
     }
 
@@ -88,6 +100,7 @@ private:
     float pixelScale = 0.0f;
     observatory::Role role = observatory::Role::pre;
     presentation::Context presentation;
+    meter_material::Material material = meter_material::Material::glass;
     std::size_t staticBuilds = 0;
     bool ready = false, jungle = false, currentAvailable = false, cumulativeAvailable = false;
     bool watchAvailable = false, shortTerm = false, recording = false;

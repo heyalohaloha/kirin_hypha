@@ -50,6 +50,7 @@ struct Published {
 #[derive(Default)]
 pub(super) struct HistoryPublisher {
     published: Option<Published>,
+    w5: w5_exchange::Writer,
     #[cfg(test)]
     snapshots_built: usize,
     #[cfg(test)]
@@ -71,6 +72,9 @@ impl HistoryPublisher {
             .meter_session
             .try_lock()
             .map_err(|_| "meter session busy".to_string())?;
+        let w5 = self
+            .w5
+            .stage(&session, pre_instance_id, daw_session_id, watch_owner_id);
         let revision = session.history_publication_revision();
         let span = session.time_source_span();
         let time_key = span.valid().then(|| (span, session.time_latest_observed()));
@@ -92,6 +96,7 @@ impl HistoryPublisher {
             // Do not hold the measurement mutex across any filesystem operation.
             drop(session);
             if FileStamp::read(&last.path).as_ref() == Some(&last.stamp) {
+                self.w5.write(instance_dir, w5);
                 return Ok(());
             }
             // Reacquire and capture the current revision after disappearance/replacement.
@@ -141,6 +146,7 @@ impl HistoryPublisher {
             })
             .collect();
         drop(session);
+        self.w5.write(instance_dir, w5);
         #[cfg(test)]
         {
             self.snapshots_built += 1;

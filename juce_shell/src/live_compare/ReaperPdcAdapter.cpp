@@ -60,7 +60,7 @@ void ReaperPdcAdapter::service (bool interested, bool returnOnly)
     std::lock_guard<std::mutex> lock (impl->mutex);
     ReaperCallbackWitness before, after;
     ReaperPdcObservation reading;
-    bool playing = false;
+    bool playing = false, exactW5Read = false;
     mailbox.witness (before);
     inspecting = reaperMonitorRequired (needsService(), interested, before.playing);
     if (!inspecting) return;
@@ -88,12 +88,12 @@ void ReaperPdcAdapter::service (bool interested, bool returnOnly)
         const auto second = readReaperChain (api, project, track, take, process, &reason, returnOnly);
         if (first.sameLayout (second) && project == host->getReaperParent (3)
             && track == host->getReaperParent (1) && take == host->getReaperParent (2))
-        { reading = second; playing = true; }
+        { reading = second; playing = true; exactW5Read = first.sameStrict (second); }
         host->release();
     }
     limitation.store (reason);
     mailbox.witness (after);
-    mailbox.publish (reading, before, after, playing, callbackWallNanos());
+    mailbox.publish (reading, before, after, playing, callbackWallNanos(), exactW5Read && !returnOnly);
 }
 std::vector<ReaperCandidateName> ReaperPdcAdapter::candidateNames() const
 {

@@ -1,7 +1,8 @@
 // Public, non-RT Reference controls, included inside KirinHyphaProcessorBase.
     hypha::reference_audition::TargetSnapshot referenceTargetSnapshot() const;
     bool changeReferenceTarget (const hypha::reference_audition::TargetRequest&);
-    void setReferenceViewPresented (bool);
+    void setReferenceViewPresented (bool, const void* editor);
+    void cancelReferenceMediaReattach() noexcept;
     bool selectReferenceC();
     bool selectReferenceVersion (const juce::String&, bool automatic = false);
     bool selectReferenceB();
@@ -21,9 +22,8 @@
     bool requestReferenceRecovery();
     bool setReferenceOverlay (const hypha::reference_audition::BalanceOverlay&); // B の Balance の重ね比べ（保存し、host に知らせる）
     bool setReferenceCheckSong (bool); // C の比べる値 CUE／SONG（保存し、host に知らせる）
-    bool startReferenceBlind (double aIntegratedLoudness, double aMaximumTruePeakDbtp);
-    bool approveReferenceBlindLowerA (double aIntegratedLoudness,
-                                      double aMaximumTruePeakDbtp);
+    std::uint64_t requestReferenceBlind (hypha::reference_audition::ReferenceStartIntent::Press, bool approveLower = false);
+    hypha::reference_audition::ReferenceStartIntent::View referenceStartView() const;
     hypha::reference_audition::LowerAApproval approveReferenceLowerA (const hypha::reference_audition::LowerAOffer&); // R-12
     void returnReferenceLevelToNormal();     // RETURN：役を止めてから A を通常の音量へ
     double referenceHeldAttenuationDb() const noexcept; // 承認して A を下げている量（0 以下）
@@ -31,4 +31,4 @@
     bool selectReferenceBlindStimulus (int stimulus);
     bool answerReferenceBlind (int stimulus);
     bool revealReferenceBlind();
-    void endReferenceBlind();
+    void endReferenceBlind (std::uint64_t id);

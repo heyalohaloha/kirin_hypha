@@ -1,5 +1,6 @@
 //! POST local observation and exact PRE/POST join have separate clock authority.
 use super::*;
+use crate::spectrum_runtime::SpectrumHistoryRead;
 
 impl SpectrumCoordinator {
     pub(super) fn join_post_view(
@@ -21,12 +22,32 @@ impl SpectrumCoordinator {
         let clock_revision = self.runtime.spectrum_clock_revision();
         let stateful_token = self.runtime.analysis_clock_token();
         let spectrum_observation = (session.analysis_mode == AnalysisViewMode::Spectrum)
-            .then(|| self.runtime.try_history_with_clock())
-            .flatten();
-        let spectrum_clock_kind = spectrum_observation
-            .as_ref()
-            .map_or_else(|| self.runtime.spectrum_clock_kind(), |(_, kind)| *kind);
-        let spectrum_local = spectrum_observation.map(|(history, _)| history);
+            .then(|| self.runtime.read_history_for_exchange());
+        let (spectrum_local, spectrum_clock_kind, receipt, busy) = match spectrum_observation {
+            Some(SpectrumHistoryRead::Ready {
+                history,
+                clock,
+                identity,
+                written_at,
+            }) => {
+                let receipt = history.newest().zip(written_at).map(|(frame, written_at)| {
+                    PostSpectrumReceipt {
+                        identity,
+                        clock_revision,
+                        end_samples: frame.presentation_end_samples,
+                        written_at,
+                    }
+                });
+                (Some(history), clock, receipt, None)
+            }
+            Some(SpectrumHistoryRead::Busy(identity)) => (
+                None,
+                self.runtime.spectrum_clock_kind(),
+                None,
+                Some(identity),
+            ),
+            _ => (None, self.runtime.spectrum_clock_kind(), None, None),
+        };
         let perceptual_observation = (session.analysis_mode == AnalysisViewMode::Perceptual)
             .then(|| self.runtime.try_perceptual_history_with_clock())
             .flatten();
@@ -103,10 +124,34 @@ impl SpectrumCoordinator {
         {
             current.last_presented_at = None;
             current.last_presented_end_samples = None;
+            current.post_spectrum_receipt = None;
             self.reset_spectrum_clock_view(self.runtime.spectrum_clock_revision());
             if !self.runtime.spectrum_clock_is_current(clock_revision) {
                 return false;
             }
+        }
+        if session.analysis_mode == AnalysisViewMode::Spectrum {
+            if let Some(identity) = busy {
+                if let Some(previous) = current.post_spectrum_receipt.filter(|previous| {
+                    previous.identity == identity
+                        && previous.clock_revision == clock_revision
+                        && now.saturating_duration_since(previous.written_at) < PRESENTATION_HOLD
+                        && self.runtime.analysis_clock_token() == stateful_token
+                }) {
+                    // The cached POST is a local fact. A missed read cannot renew an exact
+                    // comparison, or keep its Delta alive across an unproven transport tick.
+                    if self.retain_post_spectrum_on_busy(previous) {
+                        current.last_presented_at = None;
+                        return true;
+                    }
+                }
+                // Keep the rollback boundary even when there is no safe POST trace to keep.
+                current.last_presented_at = None;
+                current.post_spectrum_receipt = None;
+                self.store_spectrum_view(self.spectrum_gap_status(), None, None);
+                return true;
+            }
+            current.post_spectrum_receipt = receipt;
         }
         if session.analysis_mode == AnalysisViewMode::Spectrum
             && (spectrum_clock_kind.is_none() || clock_mismatch)

@@ -50,6 +50,14 @@ void KirinHyphaProcessorBase::timerCallback()
     }
     nativeHostContext.reaper.service (candidateMeasurementIsolated() || tail || role == Role::Pre || peer
         || liveCompare.sessionActive.load (std::memory_order_acquire), candidateReturning() || tailNeedsBound);
+    if (nativeHostContext.reaper.needsService())
+    {
+        const auto current = nativeHostContext.reaper.currentW5Control (hypha::live_compare::callbackWallNanos());
+        liveCompare.w5Watch.currentPdcControl.store (current, std::memory_order_release);
+        if (role == Role::Pre)
+            if (const auto owner = liveCompare.ring.borrowControl(); owner && owner->ring())
+                owner->ring()->header.w5CurrentControl.store (current, std::memory_order_release);
+    }
     serviceReferencePendingAudition();
     serviceReferenceTracking();
     serviceReferenceMetrics();

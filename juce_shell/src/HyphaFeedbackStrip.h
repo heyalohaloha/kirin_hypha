@@ -65,6 +65,14 @@ public:
 
     const juce::String& text() const noexcept { return feedback; }
 
+    juce::Rectangle<int> boundsFor (juce::Rectangle<int> room) const
+    {
+        if (!footer_notice_font::needsAuditionEndInstruction (feedback)) return room;
+        const auto width = juce::jmax (1, room.getWidth() - 12 - (actionButton.isVisible() ? 72 : 0));
+        const auto height = footer_notice_font::wrappedHeight (context, feedback, width) + 2;
+        return room.withTop (juce::jmin (room.getY(), room.getBottom() - height));
+    }
+
     void paint (juce::Graphics& g) override
     {
         const auto area = getLocalBounds().toFloat();

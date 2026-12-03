@@ -7,25 +7,19 @@ impl SpectrumCoordinator {
 
     /// Message/control thread only. Filesystem work remains deferred to the existing IO thread.
     pub fn set_post_visible(&self, visible: bool) {
-        let previous = self.post_visible.swap(visible, Ordering::AcqRel);
-        if visible && !previous {
-            let mut session = match self.post_session.lock() {
-                Ok(session) => session,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            *session = Some(self.new_post_session());
-        } else if !visible {
-            // Serialize the close edge with an in-flight exchange tick before releasing the
-            // process-wide lease. A new POST can never overlap the previous owner's worker.
-            let _tick_guard = match self.post_session.lock() {
-                Ok(session) => session,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            self.disable_analysis_runtimes();
-            self.release_analysis_lease();
-            self.store_view(SpectrumViewStatus::Hidden, None, None);
-            self.store_mid_side_view(SpectrumViewStatus::Hidden, None);
-            self.store_attack_view(AttackPairViewSnapshot::default());
+        {
+            let mut session = self.post_session.lock().unwrap_or_else(|e| e.into_inner());
+            let previous = self.update_post_visibility(visible);
+            if visible && !previous {
+                *session = Some(self.new_post_session());
+            } else if !visible {
+                // Retire this generation before releasing its process-wide slot.
+                self.disable_analysis_runtimes();
+                self.release_analysis_lease();
+                self.store_view(SpectrumViewStatus::Hidden, None, None);
+                self.store_mid_side_view(SpectrumViewStatus::Hidden, None);
+                self.store_attack_view(AttackPairViewSnapshot::default());
+            }
         }
         self.exchange_worker.notify();
     }
@@ -150,7 +144,10 @@ impl SpectrumCoordinator {
     }
 
     pub fn shutdown(&self) {
-        self.post_visible.store(false, Ordering::Release);
+        {
+            let _session = self.post_session.lock().unwrap_or_else(|e| e.into_inner());
+            self.update_post_visibility(false);
+        }
         self.exchange_worker.shutdown_and_join();
         {
             let mut post_session = match self.post_session.lock() {
@@ -189,6 +186,7 @@ impl SpectrumCoordinator {
             started_at: None,
             last_presented_at: None,
             last_presented_end_samples: None,
+            post_spectrum_receipt: None,
             analysis_mode: self.runtime.analysis_mode(),
             channel_mode: self.runtime.channel_mode(),
             spectrum_scope: self.runtime.spectrum_scope(),

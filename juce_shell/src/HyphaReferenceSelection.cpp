@@ -9,14 +9,28 @@ void Component::syncSelectionControl (juce::ComboBox& box,
     const std::array<juce::ComboBox*, 5> boxes { &presetBox, &versionBox, &checkBox, &candidateBox, &cueBox };
     for (size_t i = 0; i < boxes.size(); ++i)
         if (boxes[i] == &box) selectionReadouts[i].setVisible (false);
+    // Song selectors store a presentation copy. Translate status, never a registered title.
+    const auto labelAt = [&] (size_t index)
+    {
+        const auto& option = options[index];
+        const auto& name = option.label;
+        // C's no-candidate row has a Check ID ending in '/'; a title may spell the same words.
+        if (&box == &checkSongBox && option.id.endsWithChar ('/') && name == "NO SOURCE IN KIRIN OS")
+            return i18n::tr ("NO SOURCE IN KIRIN OS");
+        if (&box != &songBox || index >= current.songFacts.size()) return name;
+        const auto& fact = current.songFacts[index];
+        if (const auto* state = fact.sourceMissing ? "NOT FOUND" : ! fact.prepared ? "PREPARING" : nullptr)
+            return name + "   " + i18n::tr (state);
+        return name;
+    };
     bool same = box.getNumItems() == static_cast<int> (options.size());
     for (int index = 0; same && index < box.getNumItems(); ++index)
-        same = box.getItemText (index) == options[static_cast<size_t> (index)].label;
+        same = box.getItemText (index) == labelAt (static_cast<size_t> (index));
     if (! same)
     {
         box.clear (juce::dontSendNotification);
         for (size_t index = 0; index < options.size(); ++index)
-            box.addItem (options[index].label, static_cast<int> (index) + 1);
+            box.addItem (labelAt (index), static_cast<int> (index) + 1);
     }
     if (auto* control = dynamic_cast<SelectionControl*> (&box))
     {
@@ -58,6 +72,8 @@ void Component::layoutSelectionReadouts()
         const bool shown = box.isVisible() || label.isVisible();
         const bool readOnly = ! box.isEnabled() && box.getNumItems() == 1 && box.getSelectedId() > 0;
         label.setBounds (box.getBounds());
+        // A known singleton is plain text, not a picker. Its value and
+        // accessibility name must not include the picker's visual caption.
         label.setText (box.getText(), juce::dontSendNotification);
         label.setFont (displayTextFont (box.getText(), presentationContext, typography::TextRole::readout,
                                        typography::Composition::information));

@@ -45,6 +45,259 @@ pub fn stalled_signal_state(host_component_active: bool) -> SignalState {
     }
 }
 
+// Short host reconfiguration must not be announced as bypass even after callbacks have
+// already gone stale. The Audio Thread does not call these host-control/worker methods.
+const COMPONENT_OFF_GRACE_NANOS: u64 = 200_000_000;
+
+#[derive(Default)]
+pub(super) struct HostComponentClock {
+    generation: Option<u64>,
+    // Age received from the processor plus time in this engine. No absolute
+    // Instant conversion or underflow when OFF predates the engine epoch.
+    off: Option<(u64, u64)>,
+    max_off_elapsed_nanos: u64,
+    published_bypass: bool,
+}
+
+impl HostComponentClock {
+    fn set(&mut self, active: bool, stamp: Option<(u64, u64, bool)>, now: u64) -> bool {
+        if let Some((generation, age, _)) = stamp {
+            if generation == 0 || (active && age != 0) {
+                return false;
+            }
+            if let Some(previous) = self.generation {
+                if generation < previous || (generation == previous && active != self.off.is_none())
+                {
+                    return false;
+                }
+                // A same-generation notification never restarts or lengthens OFF.
+                if generation == previous {
+                    return true;
+                }
+            }
+            self.generation = Some(generation);
+            self.off = (!active).then_some((age, now));
+            self.max_off_elapsed_nanos = 0;
+        } else {
+            // A legacy static caller cannot supersede an established owner stamp.
+            if self.generation.is_some() {
+                return false;
+            }
+            if active {
+                self.off = None;
+                self.max_off_elapsed_nanos = 0;
+            } else if self.off.is_none() {
+                self.off = Some((0, now));
+                self.max_off_elapsed_nanos = 0;
+            }
+        }
+        true
+    }
+
+    fn stalled_state(&mut self, now: u64) -> SignalState {
+        let Some((age, at)) = self.off else {
+            return SignalState::Inactive;
+        };
+        // A late observation must not move this OFF edge back inside grace.
+        self.max_off_elapsed_nanos = self.max_off_elapsed_nanos.max(now);
+        stalled_signal_state(
+            age.saturating_add(self.max_off_elapsed_nanos.saturating_sub(at))
+                < COMPONENT_OFF_GRACE_NANOS,
+        )
+    }
+}
+
+impl LivenessEvaluator {
+    fn component_elapsed_nanos(&self) -> u64 {
+        self.epoch.elapsed().as_nanos().min(u64::MAX as u128) as u64
+    }
+
+    // A fresh engine starts a separate heartbeat grace. Independently proven
+    // host OFF may still mature before the first audio callback in that grace.
+    pub(super) fn before_first_callback(&self) -> bool {
+        self.heartbeat.load(Ordering::Relaxed) == 0
+            && self.last_change_nanos.load(Ordering::Relaxed) == 0
+    }
+
+    /// Non-RT only. Serialize with the worker so a worker cannot publish an
+    /// older host classification after a newer generation has been installed.
+    pub fn publish_host_component(
+        &self,
+        signal_state: &AtomicU8,
+        active: bool,
+        stamp: Option<(u64, u64, bool)>,
+        injected_clock: impl FnOnce() -> Option<u64>,
+    ) {
+        self.publish_host_component_before_store(
+            signal_state,
+            active,
+            stamp,
+            injected_clock,
+            || {},
+        );
+    }
+
+    fn publish_host_component_before_store(
+        &self,
+        signal_state: &AtomicU8,
+        active: bool,
+        stamp: Option<(u64, u64, bool)>,
+        injected_clock: impl FnOnce() -> Option<u64>,
+        before_store: impl FnOnce(),
+    ) {
+        let Ok(mut host) = self.host_component.lock() else {
+            return;
+        };
+        let now = injected_clock().unwrap_or_else(|| self.component_elapsed_nanos());
+        if !host.set(active, stamp, now) {
+            return;
+        }
+        let classified = host.stalled_state(now);
+        let heartbeat_at_decision = self.heartbeat.load(Ordering::Relaxed);
+        let before_first_callback = self.before_first_callback();
+        let fresh_off = before_first_callback
+            && stamp.is_some_and(|(_, _, restore)| restore)
+            && classified == SignalState::Bypassed;
+        // A true edge can also retract our own mature restoration immediately;
+        // do not clear an explicit, live Audio Thread bypass.
+        let retract_restored = before_first_callback && active && host.published_bypass;
+        if fresh_off || retract_restored || !self.is_live_at(now) {
+            before_store();
+            let previous = signal_state.swap(classified as u8, Ordering::AcqRel);
+            if !self.restore_after_callback(
+                signal_state,
+                heartbeat_at_decision,
+                classified,
+                previous,
+            ) {
+                host.published_bypass = classified == SignalState::Bypassed;
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn publish_host_component_at(
+        &self,
+        signal_state: &AtomicU8,
+        active: bool,
+        stamp: Option<(u64, u64, bool)>,
+        now: u64,
+    ) {
+        self.publish_host_component(signal_state, active, stamp, || Some(now));
+    }
+
+    // Not used by either RT signal-state ABI.
+    pub(super) fn publish_stalled_signal_state(
+        &self,
+        signal_state: &AtomicU8,
+        initial_only: bool,
+    ) -> SignalState {
+        self.publish_worker_stall(signal_state, initial_only, || None)
+    }
+
+    fn publish_worker_stall(
+        &self,
+        signal_state: &AtomicU8,
+        initial_only: bool,
+        injected_clock: impl FnOnce() -> Option<u64>,
+    ) -> SignalState {
+        self.publish_worker_stall_before_store(signal_state, initial_only, injected_clock, || {})
+    }
+
+    fn publish_worker_stall_before_store(
+        &self,
+        signal_state: &AtomicU8,
+        initial_only: bool,
+        injected_clock: impl FnOnce() -> Option<u64>,
+        before_store: impl FnOnce(),
+    ) -> SignalState {
+        let Ok(mut host) = self.host_component.lock() else {
+            return load_signal_state(signal_state);
+        };
+        let now = injected_clock().unwrap_or_else(|| self.component_elapsed_nanos());
+        let state = host.stalled_state(now);
+        let heartbeat_at_decision = self.heartbeat.load(Ordering::Relaxed);
+        let previous = if initial_only {
+            if !self.before_first_callback() || state != SignalState::Bypassed {
+                return load_signal_state(signal_state);
+            }
+            before_store();
+            if signal_state
+                .compare_exchange(
+                    SignalState::Inactive as u8,
+                    SignalState::Bypassed as u8,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                )
+                .is_err()
+            {
+                return load_signal_state(signal_state);
+            }
+            SignalState::Inactive as u8
+        } else {
+            if self.is_live_at(now) {
+                return load_signal_state(signal_state);
+            }
+            before_store();
+            signal_state.swap(state as u8, Ordering::AcqRel)
+        };
+        if self.restore_after_callback(signal_state, heartbeat_at_decision, state, previous) {
+            return load_signal_state(signal_state);
+        }
+        host.published_bypass = state == SignalState::Bypassed;
+        state
+    }
+
+    // Only non-RT publishers use this; the callback and its explicit bypass ABI are unchanged.
+    // A callback which completed since classification owns the state we displaced. If the
+    // signal has already changed again, never replace that different, newer state.
+    fn restore_after_callback(
+        &self,
+        signal_state: &AtomicU8,
+        heartbeat_at_decision: u32,
+        classified: SignalState,
+        previous: u8,
+    ) -> bool {
+        if self.heartbeat.load(Ordering::Acquire) == heartbeat_at_decision {
+            return false;
+        }
+        if previous != classified as u8 {
+            let _ = signal_state.compare_exchange(
+                classified as u8,
+                previous,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
+        true
+    }
+
+    #[cfg(test)]
+    fn publish_worker_stall_at(
+        &self,
+        signal_state: &AtomicU8,
+        initial_only: bool,
+        now: u64,
+    ) -> SignalState {
+        self.publish_worker_stall(signal_state, initial_only, || Some(now))
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_host_component_active_at(&self, active: bool, now: u64) {
+        self.host_component.lock().unwrap().set(active, None, now);
+    }
+
+    #[cfg(test)]
+    pub(super) fn stalled_state_at(&self, now: u64) -> SignalState {
+        self.host_component.lock().unwrap().stalled_state(now)
+    }
+
+    #[cfg(test)]
+    pub(super) fn host_component_active(&self) -> bool {
+        self.host_component.lock().unwrap().off.is_none()
+    }
+}
+
 pub(super) fn should_process_phase_d(is_recording: bool) -> bool {
     is_recording
 }
@@ -80,6 +333,149 @@ impl RecordStateMachine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store_signal_state;
+
+    #[test]
+    fn worker_and_host_classify_the_same_stale_epoch() {
+        let heartbeat = Arc::new(AtomicU32::new(0));
+        let ev = LivenessEvaluator::new(heartbeat, live_window());
+        let state = AtomicU8::new(SignalState::Inactive as u8);
+        let off = 1_000_000_000;
+        ev.publish_host_component_at(&state, false, Some((2, 0, false)), off);
+        assert_eq!(load_signal_state(&state), SignalState::Inactive);
+        assert_eq!(
+            ev.publish_worker_stall_at(&state, false, off + 199_999_999),
+            SignalState::Inactive
+        );
+        assert_eq!(
+            ev.publish_worker_stall_at(&state, false, off + 200_000_000),
+            SignalState::Bypassed
+        );
+        ev.publish_host_component_at(&state, true, Some((3, 0, false)), off + 200_000_001);
+        assert_eq!(
+            ev.publish_worker_stall_at(&state, false, off + 200_000_001),
+            SignalState::Inactive
+        );
+    }
+
+    #[test]
+    fn both_non_rt_publishers_read_the_clock_while_serialized() {
+        let ev = LivenessEvaluator::new(Arc::new(AtomicU32::new(0)), live_window());
+        let state = AtomicU8::new(SignalState::Inactive as u8);
+        let injected_clock = || {
+            assert!(matches!(
+                ev.host_component.try_lock(),
+                Err(std::sync::TryLockError::WouldBlock)
+            ));
+            Some(1_000_000_000)
+        };
+        ev.publish_host_component(&state, false, Some((2, 0, false)), injected_clock);
+        ev.publish_worker_stall(&state, false, injected_clock);
+        assert_eq!(load_signal_state(&state), SignalState::Inactive);
+    }
+
+    #[test]
+    fn delayed_worker_cannot_roll_back_mature_off_generation() {
+        let ev = LivenessEvaluator::new(Arc::new(AtomicU32::new(0)), live_window());
+        let state = AtomicU8::new(SignalState::Inactive as u8);
+        let off = 1_000_000_000;
+        let generation = Some((2, 0, false));
+        ev.publish_host_component_at(&state, false, generation, off);
+        let paused_worker_clock = off + 199_999_999;
+        assert_eq!(load_signal_state(&state), SignalState::Inactive);
+        ev.publish_host_component_at(&state, false, generation, off + 200_000_000);
+        assert_eq!(load_signal_state(&state), SignalState::Bypassed);
+        assert_eq!(
+            ev.publish_worker_stall_at(&state, false, paused_worker_clock),
+            SignalState::Bypassed,
+            "late same-generation worker sample must not undo the 200 ms crossing"
+        );
+        assert_eq!(load_signal_state(&state), SignalState::Bypassed);
+        ev.publish_host_component_at(&state, true, Some((3, 0, false)), off + 200_000_001);
+        let next_off = off + 200_000_002;
+        ev.publish_host_component_at(&state, false, Some((4, 0, false)), next_off);
+        assert_eq!(
+            ev.publish_worker_stall_at(&state, false, next_off + 199_999_999),
+            SignalState::Inactive,
+            "a new OFF edge has its own grace"
+        );
+    }
+
+    #[test]
+    fn reprepare_started_below_threshold_finishes_grace_without_waiting_for_heartbeat() {
+        let heartbeat = Arc::new(AtomicU32::new(0));
+        let ev = LivenessEvaluator::new(Arc::clone(&heartbeat), live_window());
+        let state = AtomicU8::new(SignalState::Inactive as u8);
+        ev.publish_host_component_at(&state, false, Some((7, 199_999_999, true)), 10);
+        assert_eq!(
+            ev.publish_worker_stall_at(&state, true, 10),
+            SignalState::Inactive
+        );
+        assert_eq!(
+            ev.publish_worker_stall_at(&state, true, 11),
+            SignalState::Bypassed
+        );
+        assert!(
+            ev.is_live_at(11),
+            "the 400ms callback grace itself is unchanged"
+        );
+        heartbeat.fetch_add(1, Ordering::Relaxed);
+        store_signal_state(&state, SignalState::Active);
+        assert_eq!(
+            ev.publish_worker_stall_at(&state, true, 12),
+            SignalState::Active
+        );
+    }
+
+    fn assert_callback_wins(host_publish: bool, callback_state: SignalState) {
+        let now = 1_000_000_000;
+        let heartbeat = Arc::new(AtomicU32::new(0));
+        let ev = LivenessEvaluator::new(Arc::clone(&heartbeat), live_window());
+        let state = AtomicU8::new(SignalState::Inactive as u8);
+        let callback = || {
+            // Shipping order: signal-state ABI precedes push_samples' heartbeat.
+            store_signal_state(&state, callback_state);
+            heartbeat.fetch_add(1, Ordering::Relaxed);
+        };
+        if host_publish {
+            // Each host classification differs from the interleaved callback.
+            let host_active = callback_state == SignalState::Bypassed;
+            let off_age = if host_active { 0 } else { 200_000_000 };
+            ev.publish_host_component_before_store(
+                &state,
+                host_active,
+                Some((2, off_age, false)),
+                || Some(now),
+                callback,
+            );
+        } else {
+            assert_eq!(
+                ev.publish_worker_stall_before_store(&state, false, || Some(now), callback),
+                callback_state
+            );
+        }
+        assert_eq!(load_signal_state(&state), callback_state);
+    }
+
+    #[test]
+    fn worker_active_wins_over_stale_store() {
+        assert_callback_wins(false, SignalState::Active);
+    }
+
+    #[test]
+    fn host_active_wins_over_stale_store() {
+        assert_callback_wins(true, SignalState::Active);
+    }
+
+    #[test]
+    fn worker_explicit_bypass_wins_over_stale_store() {
+        assert_callback_wins(false, SignalState::Bypassed);
+    }
+
+    #[test]
+    fn host_explicit_bypass_wins_over_stale_store() {
+        assert_callback_wins(true, SignalState::Bypassed);
+    }
 
     #[test]
     fn queued_but_unreadable_pcm_waits_instead_of_spinning() {

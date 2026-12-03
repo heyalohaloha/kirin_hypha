@@ -32,6 +32,13 @@ node scripts/build_hypha.mjs --release --help
 別checkoutのscriptを絶対pathで呼ぶと、その別sourceをbuildする。古いcheckoutの代用として実行しない。
 個別機器の所在は存在する場合だけ`release_state/aax_signing_local_handoff.md`を参照し、秘密値を転載しない。
 
+
+### 版を上げた時の一覧
+
+- 直前に公開済みの Windows EXE を、固定 GitHub Release の asset 名・bytes・SHA-256 と製造の引渡し記録で照合する。前版 fixture の `installers`、`scenarios`、`required_for_release` にその行を追加し、旧行は残す。最新必須の検査は、直前版欠落、失敗、旧fixture SHAの全てを拒否する。
+- PRE/POST Cargo の版、Cargo.lock の該当2件、xtask の版検査を合わせる。CMake／配布 metadata は決められた Cargo 版を読む。更新サービスを有効にせず、署名鍵や公開manifestには触らない。READMEの配布・更新案内は公開済み Latest のページを指し、候補の番号を利用可能と書かない。復旧ZIPは同梱 INSTALL.txt の版と当該Releaseの証跡で照合する。
+- 統合後は同じ source で package/更新設定、macOS/Windows、前版upgradeと旧fixture SHA拒否をそれぞれ確認する。採用候補と公開物の読み戻しは別で、未実施の値を合格記録にしない。
+
 ## 完了の範囲
 
 `--until hp`が既定。HPアップはファイルのuploadだけではなく、次を含む。
@@ -111,7 +118,7 @@ node scripts/build_hypha.mjs --release --state release_state/hypha-release.json 
   --windows-artifact-archive /retained/signed-full-artifact.zip
 ```
 
-Mac製造はWindows受入と同時に進められる。未結合ならwindows段の前で確認待ちとなる。
+Macの署名・公証・PACEはWindows実機検証、promotion、下記の関門3がすべて完了した後に開始する。
 Windows検証開始後と凍結後の結び直しは拒否する。bindはAPI digestを確かめ、候補専用の
 `release_state/<candidate>/windows-delivery`へ安全に展開して全treeを照合する。既存の異なるtreeへ混ぜない。
 候補署名runとpromotion runの両方を審査済みfactoryへ結び、artifactのAPI digestと実ZIP、
@@ -121,8 +128,8 @@ windowsとdistributionで両artifactを再照合し、A5待ちからの再開も
 期限の関門は[配布gate](provenance/distribution_gate.md)の4段に従う。
 順序は、公開CI → 同じ審査済みfactory commitでbuild_onlyとWindows AAX署名
 （PACE＋eSigner。最初の有料署名。2つの順は問わない）→ candidate署名（eSigner）→
-Windows実機検証 → promotionを後結び → windows → A3 freeze → packages → A4 → A5。
-Macの署名・公証・PACEはWindows実機検証と並行できる。Windows実機検証をA3と呼ばない。
+Windows実機検証 → promotionを後結び → 関門3 → Macの署名・公証・PACE → windows → A3 freeze → packages → A4 hosts → provenance → A5。
+Windows実機検証をA3と呼ばない。
 署名前には[未署名の通し](release/presign_smoke.md)を手で一度行う。
 Mac製造の並列数は同時に動く処理を考慮して`CMAKE_BUILD_PARALLEL_LEVEL`で明示する。
 既定はMacのCPU数。変更は製造入力を変えず、同じtarget archiveを同じ順でlipoへ渡す。
@@ -138,7 +145,7 @@ Mac製造の並列数は同時に動く処理を考慮して`CMAKE_BUILD_PARALLE
    groupの空き、candidateの予算も再確認する。未署名VST3だけが切れた場合はbuild_onlyを
    やり直す。signed AAXが切れた場合は自動で再署名せず資格判断を取る。
    candidateのupload直後に実run/artifact IDとexpires_atを記録する。
-3. promotionの後、Windows検証と凍結の前: 両artifactの実ID・expires_at、
+3. Windows実機検証とpromotionの後、coordinatorの実行・Mac署名・公証・PACEの前: 両artifactの実ID・expires_at、
    signed-fullの元ZIP digestと全tree、A3・A4・A5予定日を記録し、A5が早い方の期限に余裕を
    残して収まるか確かめる。provenance-inputsは入力形式だけを確認し、API・ZIP照合は後の
    windowsとdistributionで行う。この関門は担当者が閉じる。

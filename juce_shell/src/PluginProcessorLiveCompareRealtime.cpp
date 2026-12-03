@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "live_compare/LiveCompareIdle.h"
+#include "live_compare/AaxWrapProject.h"
 #include "live_compare/LiveCompareInterruption.h"
 namespace
 {
@@ -33,24 +34,7 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
     block.playing = clock.playing;
     block.frames = frames;
     block.loop = clock.loop;
-    // Pro Tools reports one transport position per cycle and compensates an insert's position by
-    // the delay before it, so for K samples after every loop wrap POST's position lies before the
-    // loop start: it is the delayed tail of the previous lap, and its audio is that tail. Name it
-    // so. The wrap then happens where this position crosses the loop end, K samples after PRE's,
-    // which is what the pair proof, the loop cycle and the ring anchor already expect. Only the
-    // comparison's block is renamed; capture and Record keep the host's own position.
-    if (wrapperType == aaxWrapper && block.projectValid && block.loop.active
-        && block.loop.usable (preparedFormat.sampleRate) && block.loop.ppq < block.loop.start)
-    {
-        const auto length = block.loop.end - block.loop.start;
-        const auto laps = std::ceil ((block.loop.start - block.loop.ppq) / length);
-        const auto samples = laps * length * 60.0 * preparedFormat.sampleRate / block.loop.bpm;
-        if (std::isfinite (laps) && std::isfinite (samples) && laps >= 1.0 && samples < 9007199254740992.0)
-        {
-            block.loop.ppq += laps * length;
-            block.project += static_cast<std::int64_t> (std::llround (samples));
-        }
-    }
+    if (wrapperType == aaxWrapper) hypha::live_compare::nameAaxWrapProject (block, preparedFormat.sampleRate);
     block.clockBasis = static_cast<std::uint8_t> (continuous.basis);
     block.clockAuthority = liveCompare.clockAuthority;
     block.maximumDelaySamples = liveCompare.maximumDelaySamples;
@@ -60,7 +44,6 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
     block.wallNanos = clock.callbackNanos != 0 ? clock.callbackNanos
                                                : hypha::live_compare::callbackWallNanos();
     block.thread = hypha::live_compare::callbackThread();
-    // Remember host clock support for diagnostics after a missing clock.
     if (continuous.valid) liveCompare.clockSeen.store (true, std::memory_order_relaxed);
     if (clock.outputPresentationValid) liveCompare.outputLatencySeen.store (true, std::memory_order_relaxed);
     const bool wallGap = liveCompare.gaps.observe (block.wallNanos, frames, preparedFormat.sampleRate);
@@ -81,7 +64,8 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
     block.transportRestart = hostReset && notifiedStop;
     // Every reader below sees the same position; capture and Record keep the host's own report.
     const auto format = liveCompare.formatGeneration.load (std::memory_order_acquire);
-    if (format != liveCompare.formatSeen) liveCompare.chunkPosition.reset();
+    const bool formatChanged = format != liveCompare.formatSeen;
+    if (formatChanged) liveCompare.chunkPosition.reset();
     liveCompare.formatSeen = format;
     liveCompare.chunkPosition.apply (block, preparedFormat.sampleRate);
     if (projectAnalysis) nativeHostContext.reaper.observe (block, preparedFormat.sampleRate, usable);
@@ -93,19 +77,16 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
     }
     if (projectAnalysis)
     {
-        auto analysisBlock = block;
-        // REAPER's measurement certificate remains independent of the audition's API token.
-        analysisBlock.runtimeChainA = analysisBlock.runtimeChainB = analysisBlock.runtimeRevision = 0;
-        analysisBlock.maximumDelaySamples = 0;
-        analysisBlock.afterGap = wallGap || hostReset;
-        analysisBlock.projectValid = clock.hasPosition && clock.clockSource == KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE;
-        const auto reading = liveCompare.projectAnalysisClock.observe (analysisBlock, preparedFormat.sampleRate, usable);
+        const auto reading = hypha::live_compare::observeProjectAnalysis (liveCompare.projectAnalysisClock,
+            block, clock, preparedFormat.sampleRate, usable, wallGap || hostReset);
         liveCompare.analysisClock.local = liveCompare.analysisClock.paired = reading;
     }
     if (wrapperType == aaxWrapper || wrapperType == auWrapper
         || liveCompare.clockAuthority
         == static_cast<std::uint8_t> (hypha::live_compare::ClockAuthority::certifiedContent))
         liveCompare.analysisClock.observeLocal (block, preparedFormat.sampleRate, usable);
+    const bool w5 = projectAnalysis && usable && !outputTaken && !formatChanged && !notifiedStop;
+    if (projectAnalysis) liveCompare.w5Facts.callbackId = 0;
     if (role == Role::Pre)
     {
         liveCompare.ring.withRealtime ([&] (SharedRingMapping& mapping)
@@ -114,8 +95,15 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
             {
                 auto observed = block;
                 if (! usable) observed.clockValid = false;
-                const auto fed = liveCompare.feeder.feed (*ring, observed, usable ? buffer.getArrayOfReadPointers() : nullptr, channels);
+                hypha::live_compare::W5Published published;
+                const auto fed = liveCompare.feeder.feed (*ring, observed, usable ? buffer.getArrayOfReadPointers() : nullptr, channels, w5 ? &published : nullptr);
+                if (w5 && published.sequence) {
+                    liveCompare.w5Facts = hypha::live_compare::makeW5LocalFacts (clock, block, liveCompare.analysisClock.local, hostProcessHeartbeatValue(), published.run, format, reset);
+                    liveCompare.w5Facts.publisher = published;
+                }
                 if (trace != nullptr) trace->feed = fed;
+                if (liveCompare.w5Watch.release.call)
+                    hypha::live_compare::finishW5Pre (liveCompare, *ring, channels);
                 processCandidateReceiver (*ring, block, buffer, usable, nonRealtimeMode);
             }
         });
@@ -151,10 +139,19 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
     const bool timingEligible = usable && ! outputTaken && ! compensationOff
         && ! liveCompare.authority.restoring();
     bool analysisQualified = false;
+    hypha::live_compare::W5Selection selected;
+    if (w5) liveCompare.preparation.w5.withRealtime ([&] (const auto& binding) { selected = binding; });
+    hypha::live_compare::TimingSnapshot peer;
     const auto timing = liveCompare.preparation.observe (block,
         static_cast<std::uint32_t> (preparedFormat.sampleRate), liveCompare.authority.ticket(),
         timingEligible,
-        usable ? &liveCompare.chain : nullptr, &analysisQualified, trace != nullptr ? &trace->peer : nullptr);
+        usable ? &liveCompare.chain : nullptr, &analysisQualified, trace != nullptr ? &trace->peer : w5 ? &peer : nullptr);
+    if (w5 && timingEligible && timing.valid) {
+        liveCompare.w5Facts = hypha::live_compare::makeW5LocalFacts (clock, block, liveCompare.analysisClock.local, hostProcessHeartbeatValue(), liveCompare.playbackRun.load(), format, reset);
+        liveCompare.w5Facts.selection = selected;
+        liveCompare.w5Facts.timing = timing;
+        liveCompare.w5Facts.peerSnapshot = trace != nullptr ? trace->peer : peer;
+    }
     if (trace != nullptr) { trace->block = block; trace->timing = timing; trace->timingSeen = true; }
     liveCompare.candidate.observeTail (block, static_cast<std::uint32_t> (preparedFormat.sampleRate), timingEligible);
     if (! projectAnalysis) liveCompare.analysisClock.observePair (block, timing, analysisQualified);
@@ -188,13 +185,16 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
         liveCompare.preWaiting.store (false, std::memory_order_release);
         liveCompare.postActual.store (1.0f, std::memory_order_release);
         liveCompare.lastGains.coherent = false; // a later session never outputs an idle-time tuple
+        if (liveCompare.w5Watch.release.call)
+            hypha::live_compare::finishW5Post (liveCompare, hyphaHandle, channels, w5OrdinaryWatch());
         return;
     }
-    // The idle subset grants no comparison permission; output always uses a new full snapshot.
-    // A gain writer (MATCH, MATCH on/off, AUTO) holds the revision for a few stores. Output keeps the
-    // tuple this thread last read whole, so PRE never drops to POST for it; receipts, BLIND and the
-    // level commit below still see the write in progress (coherent stays false). A trial's pending
-    // quieter-side level is not carried over a stale tuple.
+    liveCompare.w5Watch.finish();
+    auto hearingClock = blindCommand.active() ? liveCompare.renderer.alignRevision() : 0;
+    const auto hearingClockAtEntry = hearingClock;
+    const bool hearingNotice = blindCommand.active() && liveCompare.preAlign.awaitsListener();
+    // The idle subset grants no permission. During a short MATCH/AUTO write, output keeps the last whole tuple;
+    // receipts, BLIND and the level commit still see the write, and no pending level rides a stale tuple.
     auto gains = hypha::live_compare::readGainSnapshot (liveCompare);
     const bool coherent = gains.coherent;
     if (coherent) liveCompare.lastGains = gains;
@@ -226,9 +226,6 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
     const float heldTarget = postTarget;
     if (finishing) postTarget = 1.0f;
     if (! steady) postTarget = liveCompare.postLevel.value();
-    // A BLIND trial whose raised PRE met the ceiling matches on the quieter side. This thread commits
-    // that tuple after this block's checks; until it lands the same ratio applies here, also while
-    // END fades PRE out. If another writer lands first, POST is never raised above the lowered level.
     auto& level = liveCompare.blindLevel;
     if (level.pending() && (level.epoch != blindCommand.epoch()
         || (finishing && coherent && level.revision != revision)))
@@ -241,7 +238,7 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
     { return levelSame ? target * levelShift : levelHeld ? std::min (target, levelCap) : target; };
     const float levelGain = levelSame ? 1.0f : gain; // the ratio is 1/gain: PRE exactly at unity
     const bool blindLive = blindCommand.active() && ! blindRejected && ! finishing;
-    bool rendered = false, preRemaining = false, hearingCommon = false, hearingActual = false;
+    bool rendered = false, preRemaining = false, hearingCommon = false, hearingActual = false, hearingChecked = false, hearingBounded = false;
     liveCompare.ring.withRealtime ([&] (SharedRingMapping& mapping)
     {
         auto* ring = mapping.ring();
@@ -289,7 +286,6 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
                 state.quietContext.store (returnContext, std::memory_order_release);
             }
         }
-        // Renderer lifetime is protected by the publication slot, including END/fault reads.
         if (! permitted || blindRejected || ! steady || quietResumed) liveCompare.renderer.silenceTransition();
         if (finishing && steady && liveCompare.renderer.hasPre()) postTarget = heldTarget;
         if (! usable || outputTaken)
@@ -360,7 +356,8 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
                                                    ceiling, blindCommand.active() && ! blindRejected,
                                                    cycleUnverified ? Reason::cycleUnverified : Reason::none,
                                                    trace != nullptr ? &trace->decision : nullptr,
-                                                   { liveCompare.alignContext (ring), liveCompareAutoAlign(), preSelected && ! compensationOff, true },
+                                                   { liveCompare.alignContext (ring), liveCompareAutoAlign(), preSelected && ! compensationOff, true,
+                                                     { candidateToken != 0 && ! candidateReturning, liveCompare.alignPeer.load (std::memory_order_acquire), liveCompare.alignConditions.load (std::memory_order_acquire), compensationRevision } },
                                                    // END releases proof authority while the audio return still needs its fade.
                                                    candidateReturning ? 0 : candidateToken, candidateToken != 0,
                                                    blindLive, spanToken);
@@ -426,10 +423,14 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
             {
                 using Source = hypha::live_compare::RenderReport::AudibleSource;
                 const auto requested = blindCommand.pre() ? Source::pre : Source::post;
-                hearingCommon = blindLive && timingEligible && block.playing && gainCurrent
-                    && ! report.alignWaiting && liveCompare.renderer.alignState().pathProven();
+                hearingClock = liveCompare.renderer.alignRevision();
+                const bool path = blindLive && timingEligible && block.playing && gainCurrent && liveCompare.renderer.alignState().pathProven();
+                const bool samePosition = hearingClock == hearingClockAtEntry && (hearingGeneration & 1u) == 0
+                    && hearingGeneration == liveCompare.blindHearing.generation();
+                hearingCommon = path && report.hearingAtPosition;
                 hearingActual = report.stableSource && report.gainSettled && report.audibleSource == requested;
-                liveCompare.blind.observe (blindCommand, hearingActual);
+                hearingChecked = hearingCommon && samePosition; hearingBounded = path && samePosition && report.hearingBounded;
+                liveCompare.blind.observe (blindCommand, hearingActual, false); // actual output is not answer credit
             }
         }
         if (gainCurrent && report.gainSettled && ! report.guardTripped)
@@ -442,14 +443,14 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
         liveCompare.observationReason.store (report.reason, std::memory_order_release);
         if (preHeldBack)
             liveCompare.preWaitSeen.store (true, std::memory_order_release);
-    });
-    liveCompare.blindHearing.observe (hearingGeneration, blindCommand.word, frames,
-        std::max (1, static_cast<int> (preparedFormat.sampleRate * 0.005 + 0.5)),
-        hearingCommon && liveCompare.blind.valid (blindCommand) && liveCompare.blind.command().word == blindCommand.word, hearingActual);
-    // One bounded CAS on the revision this block read, as RT END: the quieter-side tuple becomes the
-    // approved gains (and the trial's, when it still runs on them), so END, a restore or a return to
-    // LISTEN keep it instead of raising PRE or POST again. Its receipt follows once the ramps settle.
-    // A writer that landed first keeps its tuple with POST no higher than the lowered level.
+    }); // render and attest separately: hearing never changes the written samples
+    const auto fadeFrames = std::max (1, static_cast<int> (preparedFormat.sampleRate * 0.005 + 0.5));
+    if (blindCommand.active()) liveCompare.blind.observeAnswer (blindCommand, (hearingChecked || hearingBounded)
+        && hearingGeneration == liveCompare.blindHearing.generation() && liveCompare.gainRevision.load (std::memory_order_acquire) == revision,
+        hearingActual, hearingBounded, hearingGeneration, hearingClock, frames, fadeFrames, std::max (1, static_cast<int> (preparedFormat.sampleRate * hypha::live_compare::BlindHeardBoth::minimumSeconds)));
+    liveCompare.blindHearing.observe (hearingGeneration, blindCommand.word, frames, fadeFrames,
+        hearingCommon && liveCompare.blind.valid (blindCommand) && liveCompare.blind.command().word == blindCommand.word,
+        hearingActual, hearingClock, hearingNotice);
     if (level.pending() && coherent && ! finishing)
     {
         hypha::live_compare::GainUpdate update (liveCompare.gainRevision, revision);

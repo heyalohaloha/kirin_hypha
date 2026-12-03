@@ -64,7 +64,7 @@ public:
             if (closed) { chunk = elapsed; state = State::proven; }
             else state = State::anchored;
             if (! closed || ! block.loop.active || ! block.loop.sameRange (proof.loop)) cycle = 0;
-            head = block.project; proof = block; proofRate = rate; frames = block.frames; elapsed = frames;
+            head = block.project; proof = ChunkProof (block); proofRate = rate; frames = block.frames; elapsed = frames;
         }
         if (! checkedClockAdd (block.clock, block.frames, nextClock)) { refuse (block); return; }
         block.chunkCycleSamples = state == State::proven ? cycle : 0;
@@ -133,6 +133,24 @@ private:
     std::int64_t head = 0, nextClock = 0, elapsed = 0, chunk = 0, cycle = 0, earlyCycle = 0, earlyChunk = 0;
     std::int32_t frames = 0;
     double proofRate = 0.0;
-    BlockClock proof; // the chunk's last host report: its position, loop and clock certificate
+    // Keep exactly the fields used across callbacks. The REAPER measurement stamp
+    // and other per-callback diagnostics are not part of the AAX clock certificate.
+    struct ChunkProof
+    {
+        LoopContext loop;
+        std::uint64_t runtimeChainA = 0, runtimeChainB = 0, runtimeRevision = 0;
+        std::uint32_t maximumDelaySamples = 0, outputPresentationSamples = 0;
+        std::uint8_t clockBasis = 0, clockAuthority = 0, presentationSource = 0;
+        bool outputPresentationValid = false;
+
+        ChunkProof() = default;
+        explicit ChunkProof (const BlockClock& b) noexcept
+            : loop (b.loop), runtimeChainA (b.runtimeChainA), runtimeChainB (b.runtimeChainB),
+              runtimeRevision (b.runtimeRevision), maximumDelaySamples (b.maximumDelaySamples),
+              outputPresentationSamples (b.outputPresentationSamples), clockBasis (b.clockBasis),
+              clockAuthority (b.clockAuthority), presentationSource (b.presentationSource),
+              outputPresentationValid (b.outputPresentationValid) {}
+    };
+    ChunkProof proof;
 };
 }

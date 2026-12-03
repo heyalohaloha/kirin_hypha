@@ -82,40 +82,65 @@ bool evidenceLanguageContracts()
 {
     Q (hypha::tests::verifyJapaneseDrumWording());
     const std::array<const char*, 5> english { "Acquiring", "Complete", "Audio ended", "Not retained", "Retired" };
+    const std::array<const char*, 5> japanese { u8"計測中", u8"完了", u8"入力終了", u8"音を保持していません", u8"終了" };
     for (const auto language : { i18n::Language::english, i18n::Language::japanese })
     {
         i18n::ScopedLanguage scoped (language);
+        const bool ja = language == i18n::Language::japanese;
+        Q (reasonText (KIRIN_REASON_MAPPING, true) == juce::String::fromUTF8 (ja ? u8"PREと対応が取れません" : "No mapping"));
+        Q (reasonText (KIRIN_REASON_CLOCK, true) == juce::String::fromUTF8 (ja ? u8"再生の時刻が変わりました" : "Clock changed"));
+        Q (reasonText (KIRIN_REASON_REQUEST_DEADLINE, true) == juce::String::fromUTF8 (ja ? u8"取得の時間切れ" : "Request expired"));
         for (std::uint8_t finish = 0; finish < 5; ++finish)
         {
-            const auto expected = juce::String::fromUTF8 (english[finish]);
-            Q (finishText (finish) == expected);
+            const auto localized = juce::String::fromUTF8 (ja ? japanese[finish] : english[finish]);
+            Q (finishText (finish) == localized);
             Presentation p; p.header.band = 5;
             auto raw = std::make_shared<KirinAttackSingleSnapshotV2>();
-            raw->lanes[0].finish = finish; p.single = raw;
+            raw->lanes[0].finish = finish;
+            raw->lanes[0].requested_start = 21; raw->lanes[0].requested_end = 87;
+            raw->lanes[0].actual_start = 23; raw->lanes[0].actual_end = 86;
+            p.single = raw;
             p.lanes[0].reason = finish == KIRIN_FINISH_AUDIO_END ? KIRIN_REASON_AUDIO_END : KIRIN_REASON_NONE;
             p.lanes[0].count = 8; p.lanes[0].scope = Scope::wholePoint;
             Q (scopeText (p.lanes[0], true).isEmpty());
             juce::Image image (juce::Image::ARGB, 900, 600, true);
-            juce::Graphics g (image); text_style::ShownTextLog log;
-            paintEvidence (g, p, image.getBounds(), presentation::forEditor (900, 600), 0);
-            Q (i18n::current() == language);
-            Q (log.texts().contains (expected));
-            Q (finishText (KIRIN_FINISH_AUDIO_END) == "Audio ended");
-            for (const auto& text : log.texts())
+            juce::Graphics g (image);
+            for (const auto target : { presentation::OutputTarget::editor, presentation::OutputTarget::capture })
             {
-                Q (! requiresJapaneseGlyphs (text));
-                Q (! text.contains ("finish ") && ! text.contains ("Whole 8") && ! text.contains (juce::String::fromUTF8 (u8"全8打")));
-                Q (! text.contains ("Audio ended / Audio ended")
-                    && ! text.contains (juce::String::fromUTF8 (u8"入力終了 / 入力終了"))
-                    && ! text.contains (juce::String::fromUTF8 (u8"音声終端")));
+                const bool capture = target == presentation::OutputTarget::capture;
+                const auto context = presentation::forOutput (900, 600, target);
+                const auto expected = capture ? juce::String::fromUTF8 (english[finish]) : localized;
+                text_style::ShownTextLog log;
+                paintEvidence (g, p, image.getBounds(), context, 0);
+                Q (i18n::current() == language);
+                Q (log.texts().contains (expected));
+                const auto joined = log.texts().joinIntoString ("\n");
+                const auto requested = juce::String::fromUTF8 (! capture && ja ? u8"調べた区間：21…87" : u8"Requested 21…87");
+                const auto measured = juce::String::fromUTF8 (! capture && ja ? u8"測れた区間：23…86" : u8"Measured 23…86");
+                Q (joined.contains (requested) && joined.contains (measured));
+                Q (joined.contains ("Snapshot ") == capture && joined.contains ("Pair authority ") == capture
+                    && joined.contains ("Source generation ") == capture && joined.contains (" / V ") == capture);
+                if (capture || ! ja) Q (! requiresJapaneseGlyphs (joined));
+                else Q (requiresJapaneseGlyphs (joined));
+                for (const auto& text : log.texts())
+                {
+                    Q (! text.contains ("finish ") && ! text.contains ("Whole 8") && ! text.contains (juce::String::fromUTF8 (u8"全8打")));
+                    Q (! text.contains ("Audio ended / Audio ended")
+                        && ! text.contains (juce::String::fromUTF8 (u8"入力終了 / 入力終了"))
+                        && ! text.contains (juce::String::fromUTF8 (u8"入力終了 ／ 入力終了"))
+                        && ! text.contains (juce::String::fromUTF8 (u8"音声終端")));
+                }
+                auto other = p;
+                other.lanes[0].reason = KIRIN_REASON_NEXT_HIT;
+                paintEvidence (g, other, image.getBounds(), context, 0);
+                const auto next = juce::String::fromUTF8 (! capture && ja ? u8"次の打音" : "Next hit");
+                const auto separator = juce::String::fromUTF8 (! capture && ja ? u8" ／ " : " / ");
+                Q (log.texts().contains (next + separator + expected));
             }
             p.lanes[0].number.valid = true;
             Q (scopeText (p.lanes[0], true).isNotEmpty());
             p.lanes[0].scope = Scope::noScalar;
             Q (scopeText (p.lanes[0], true).isEmpty());
-            p.lanes[0].reason = KIRIN_REASON_NEXT_HIT;
-            paintEvidence (g, p, image.getBounds(), presentation::forEditor (900, 600), 0);
-            Q (log.texts().contains ("Next hit / " + expected));
         }
     }
     return true;

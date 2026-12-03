@@ -173,7 +173,7 @@ inline void verifyUnavailableButtons()
     require (version != nullptr && version->getTooltip() == reference_ui::help_text::versionMixContext,
              "the Version selector describes the mix context");
     { const i18n::ScopedLanguage japanese (i18n::Language::japanese);
-      require (text_style::shownText (b->getTooltip()) == juce::String::fromUTF8 (u8"VはHyphaを2Mixに置くと動作しやすい"),
+      require (text_style::shownText (b->getTooltip()) == juce::String::fromUTF8 (u8"VはHyphaを2Mixに置くと安定します"),
                "the V mix context is translated"); }
     b->onClick();
     require (selectedB && explained.isEmpty(), "a ready B is selected without a reason");
@@ -290,7 +290,7 @@ inline void verifyActionFits()
         const auto context = presentation::forEditor (preset.width, preset.height);
         component.setPresentationContext (context);
         component.setSize (body.getWidth(), body.getHeight());
-        for (const auto* text : { "RETRY PREPARATION", "LOWER A 8.0 DB" })
+        for (const auto* text : { "RETRY PREPARATION", "LOWER A 8.0 dB" })
         {
             auto state = named ("loading_audio");
             state.actionText = text;

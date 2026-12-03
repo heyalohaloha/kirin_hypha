@@ -63,6 +63,13 @@ namespace hypha::reference_audition
         secureRandomBytes (random.data(), random.size());
         RuntimeV2BlindCommitment result;
         result.stimulusOneIsB = (random[0] & 1u) != 0u;
+       #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
+        if (nextBlindSideForTest >= 0)
+        {
+            result.stimulusOneIsB = nextBlindSideForTest != 0;
+            nextBlindSideForTest = -1;
+        }
+       #endif
         std::array<std::uint8_t, 16> trialBytes {};
         std::copy_n (random.begin() + 1, trialBytes.size(), trialBytes.begin());
         result.trialId = uuidV4 (trialBytes);
@@ -97,6 +104,7 @@ namespace hypha::reference_audition
     void RuntimeV2Blind::resetSession() noexcept
     {
         rtSourceBlend = 0.0f;
+        rtSourceGainFrames = 0;
         requestedStimulus.store (0, std::memory_order_relaxed);
         activeStimulus.store (0, std::memory_order_relaxed);
         answeredStimulus.store (0, std::memory_order_relaxed);
@@ -143,6 +151,7 @@ namespace hypha::reference_audition
         result.lowerAApprovalRequired = state == approvalRequired;
         result.attenuationHeld = attenuationHoldActive.load (std::memory_order_acquire);
         result.requiredAAttenuationDb = requiredAAttenuationDb;
+        result.calibrationGeneration = calibrationSerial;
         result.activeStimulus = activeStimulus.load (std::memory_order_acquire);
         const auto requested = requestedStimulus.load (std::memory_order_acquire);
         result.pendingStimulus = state == armed || result.activeStimulus == requested
@@ -218,6 +227,17 @@ namespace hypha::reference_audition
     {
         const auto identity = activeSessionIdentity();
         return identity.valid() && identity.auditionEpoch == epoch;
+    }
+
+    bool RuntimeV2Blind::renewAuditionEpoch (ReferenceSessionIdentity expected, std::uint64_t epoch) noexcept
+    {
+        const auto now = activeSessionIdentity();
+        if (!epoch || !auditioning() || !now.valid() || now.sequence != expected.sequence
+            || now.outputGateToken != expected.outputGateToken || now.auditionEpoch != expected.auditionEpoch)
+            return false;
+        auto old = expected.auditionEpoch;
+        return sessionAuditionEpoch.compare_exchange_strong (old, epoch, std::memory_order_seq_cst)
+            && sessionSequence.load (std::memory_order_seq_cst) == expected.sequence && auditioning();
     }
 
     std::uint64_t RuntimeV2Blind::activeOutputGateToken() const noexcept

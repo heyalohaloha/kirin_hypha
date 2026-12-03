@@ -23,7 +23,7 @@ hypha::live_compare::OffsetEstimate KirinHyphaProcessorBase::measureLiveCompareO
     const juce::ScopedTryLock formatLock (handleLock);
     if (! formatLock.isLocked() || formatChangeHeld.load (std::memory_order_acquire)) return {};
     if (role != Role::Post || ! liveCompare.sessionActive.load (std::memory_order_acquire)) return {};
-    const auto* mapping = liveCompare.ring.control();
+    const auto mapping = liveCompare.ring.borrowControl();
     if (mapping == nullptr || mapping->ring() == nullptr
         || mapping->ring()->header.ownerClosed.load (std::memory_order_acquire) != 0) return {};
     const auto stop = liveCompare.contentHold.generation();
@@ -52,7 +52,7 @@ hypha::live_compare::WideOffset KirinHyphaProcessorBase::searchLiveCompareWideOf
     const juce::ScopedTryLock formatLock (handleLock);
     if (! formatLock.isLocked() || formatChangeHeld.load (std::memory_order_acquire)) return {};
     if (role != Role::Post || ! liveCompare.sessionActive.load (std::memory_order_acquire)) return {};
-    const auto* mapping = liveCompare.ring.control();
+    const auto mapping = liveCompare.ring.borrowControl();
     if (mapping == nullptr || mapping->ring() == nullptr
         || mapping->ring()->header.ownerClosed.load (std::memory_order_acquire) != 0) return {};
     // A settled position that fresh windows no longer confirm: a delay added while playing shows in
@@ -184,7 +184,7 @@ void KirinHyphaProcessorBase::serviceLiveContentTiming()
     {
         const bool changed = tick.blind && fallback.value != liveCompare.renderer.alignRequested (context);
         if (changed) { liveCompare.blindHeard.restart(); liveCompare.blindHearing.beginChange(); }
-        liveCompare.renderer.requestAlign (fallback.value, context, fallback.revision, fallback.resend);
+        liveCompare.renderer.requestAlign (fallback.value, context, fallback.revision, fallback.resend, fallback.hearing);
         if (changed) liveCompare.blindHearing.endChange();
     }
     // BLIND: a correction settled during the trial plays once each source has been heard for half a
@@ -193,9 +193,9 @@ void KirinHyphaProcessorBase::serviceLiveContentTiming()
     else if (const auto receipt = liveCompare.blindHearing.read(); receipt.valid)
     {
         const auto command = liveCompare.blind.command();
-        if (liveCompare.blind.valid (command) && command.word == receipt.command
+        if (liveCompare.blind.valid (command) && command.word == receipt.command && receipt.clockRevision == liveCompare.renderer.alignRevision()
             && liveCompare.blindHeard.observe (receipt.first, receipt.second,
-                                               static_cast<std::uint64_t> (preparedFormat.sampleRate * 0.5)))
+                                               static_cast<std::uint64_t> (preparedFormat.sampleRate * hypha::live_compare::BlindHeardBoth::minimumSeconds)))
             preAlignEvent (hypha::live_compare::PreAlignEvent::heardBoth);
     }
     // INV-AB6: after an A/B return that ended at its deadline, B may still carry comparison audio.

@@ -1,5 +1,7 @@
 #include "HyphaObservatoryView.h"
+#include "HyphaMetricReferenceText.h"
 #include "HyphaTimeSnapshotPainter.h"
+#include "HyphaIvoryVu.h"
 
 #include "HyphaCaptureHistoryPainter.h"
 #include "HyphaCaptureHistoryGeometry.h"
@@ -213,6 +215,11 @@ juce::Rectangle<int> View::metricHelpArea (juce::Rectangle<int> area, level_metr
 
 juce::String View::metricHelpAt (juce::Point<int> point) const
 {
+    const auto& metric = metricSelection.frames.current();
+    if (! captureFrame && hybridVuVisible() && metricFaceActive() && metric.face == metricSelection.face
+        && metric_face::comparisonWaiting (metric)
+        && hybrid_vu::needle_painter::faceBounds (getLocalBounds()).contains (point.toFloat()))
+        return text_style::shownText (metric_face::comparisonWaitDetail);
     if (selectedDomain == Domain::space && ! hybridVuVisible() && ! captureFrame && bodyArea.contains (point))
         return "Stereo shape over 80 ms: vertical is shared sound, horizontal is difference. BAL and CORR use 3 s.";
     const bool difference = target() == ObservationTarget::delta;
@@ -251,8 +258,30 @@ juce::String View::metricHelpAt (juce::Point<int> point) const
 
 juce::String View::getTooltip()
 {
-    const auto help = metricHelpAt (getMouseXYRelative());
-    return help.isNotEmpty() ? help : juce::SettableTooltipClient::getTooltip();
+    const auto pointer = getMouseXYRelative();
+    const auto help = metricHelpAt (pointer);
+    if (help.isNotEmpty()) return help;
+    if (!captureFrame && hybridVuVisible() && vuPaintMaterial == meter_material::Material::ivory
+        && hybrid_vu::ivory::railFace (getLocalBounds()).contains (pointer.toFloat()))
+    {
+        if (metricFaceActive())
+        {
+            const auto frame = metricSelection.frames.current();
+            if (frame.face == metricSelection.face)
+            {
+                const auto song = metricSelection.referenceSong();
+                if (song.isNotEmpty())
+                    return juce::String (metric_needle::label (frame.face)) + " (" + metric_needle::unit (frame.face)
+                        + ")  " + song;
+            }
+        }
+        else if (luFace.active())
+        {
+            const auto song = luFace.referenceSong();
+            if (song.isNotEmpty()) return song;
+        }
+    }
+    return juce::SettableTooltipClient::getTooltip();
 }
 
 }

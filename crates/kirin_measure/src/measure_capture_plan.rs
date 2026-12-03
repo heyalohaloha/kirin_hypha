@@ -15,6 +15,7 @@ pub(super) struct CaptureChunkPlan {
     pub(super) capture_epoch: Option<u64>,
     pub(super) capture_generation: Option<u64>,
     pub(super) clock_source: CaptureClockSource,
+    pub(super) watch_realtime: bool, // positive only with an accepted real-time capture span
     pub(super) presentation_latency: PresentationLatencySamples,
     pub(super) auxiliary: AuxiliaryClockSamples,
     /// The chunk begins its span, and the span began with the host's own LOOP wrap.
@@ -233,6 +234,7 @@ pub(super) fn capture_chunk_plan(
         capture_epoch: Some(span.epoch),
         capture_generation: Some(span.generation),
         clock_source: span.source,
+        watch_realtime: !span.offline,
         presentation_latency: span.presentation_latency,
         auxiliary: AuxiliaryClockSamples {
             source: span.auxiliary_source,
@@ -249,6 +251,13 @@ pub(super) fn trusted_pre_roll_epoch(plan: CaptureChunkPlan) -> Option<u64> {
         && plan.position_end_samples.is_some())
     .then_some(plan.capture_epoch)
     .flatten()
+}
+
+pub(super) fn native_frames_to_ms(frames: u64, sample_rate: u32) -> u64 {
+    if sample_rate == 0 {
+        return 0;
+    }
+    frames.saturating_mul(1_000) / sample_rate as u64
 }
 
 #[cfg(test)]

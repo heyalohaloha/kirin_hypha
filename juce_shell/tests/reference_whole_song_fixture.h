@@ -2,6 +2,7 @@
 #include "ReferenceControllerTestAccess.h"
 #include "ReferenceWholeSongAudioFixture.h"
 #include "ReferencePageWaitTestAccess.h"
+#include "ReferenceBlindPressFixture.h"
 namespace
 {
 #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
@@ -63,12 +64,27 @@ namespace
         const auto source = hypha::tests::reference_control::roleFor (controller, {1}).visualBinding().source;
         require (source != nullptr, "retain the verified source before its identity is hidden");
         require (controller.selectB (-22, -6), "normal Version B can lead directly into Blind");
-        require (controller.startBlind (-22, -6), "whole-song Library Blind starts after acoustic confirmation");
+        controller.setEditorPresented (true);
+        require (controller.selectVisualSlot (1), "the Version screen owns the start");
+        juce::AudioBuffer<float> input (2, 1024);
+        const auto startFromPage = [&]
+        {
+            const auto id = controller.requestBlind (blindPress (controller.snapshot()), false, true);
+            if (!id) return false;
+            for (int channel = 0; channel < 2; ++channel)
+                input.copyFrom (channel, 0, fixture.audio, channel, 0, input.getNumSamples());
+            controller.observeTransport (0, true, true);
+            controller.observeAInput (input, 0, true, true, true);
+            controller.servicePendingAudition (-22, -6, true);
+            const auto trial = controller.startView();
+            return trial.id == id && trial.trial.valid();
+        };
+        require (startFromPage(), "whole-song Library Blind starts after acoustic confirmation");
         require (! controller.reserveLocalBlind(), "a VERSION BLIND started from a playing V keeps other Blinds out");
-        require (!controller.startBlind (-22, -6) && !controller.approveBlindLowerAAndStart (-22, -6),
+        const auto activePress = blindPress (controller.snapshot());
+        require (!controller.requestBlind (activePress, false, true) && !controller.requestBlind (activePress, true, true),
             "repeated start actions cannot interrupt or replace the active trial");
         require (!controller.answerBlind (1), "an unheard trial cannot be answered");
-        juce::AudioBuffer<float> input (2, 1024);
         for (int stimulus = 1; stimulus <= 2; ++stimulus)
         {
             if (stimulus == 2) require (controller.selectBlindStimulus (stimulus), "whole-song hidden stimulus switch");
@@ -99,7 +115,9 @@ namespace
         }
         require (controller.answerBlind (1) && controller.revealBlind(), "audible whole-song preference completes");
         controller.observeTransport (0, false, false);
-        controller.endBlind();
+        const auto endedTrial = controller.startView().id;
+        require (endedTrial && controller.endBlindRequest (endedTrial) && controller.startView().id == 0,
+                 "numbered END releases the completed Version Blind request");
         hypha::tests::reference_control::await ([&] { return controller.snapshot().blindPhase == ref::BlindPhase::inactive; }, "END completes before inspecting the journal");
         require (controller.snapshot().blindPhase == ref::BlindPhase::inactive, "END during pause returns to the normal screen without another play click");
         int starts = 0, completions = 0;
@@ -121,7 +139,7 @@ namespace
 
         controller.observeTransport (0, true, true);
         hypha::tests::reference_control::await ([&] { return controller.snapshot().blindEligible; }, "Version preparation completes before Blind");
-        require (controller.startBlind (-22, -6), "an answer-free whole-song trial can start");
+        require (startFromPage(), "an answer-free whole-song trial can start");
         for (int stimulus = 1; stimulus <= 2; ++stimulus)
         {
             if (stimulus == 2) require (controller.selectBlindStimulus (2), "switch to second anonymous source");
@@ -140,7 +158,9 @@ namespace
         require (controller.revealBlind() && controller.snapshot().answeredBlindStimulus == 0,
                  "one reveal discloses both sources without recording a preference");
         controller.observeTransport (0, false, false);
-        controller.endBlind();
+        const auto unansweredTrial = controller.startView().id;
+        require (unansweredTrial > endedTrial && controller.endBlindRequest (unansweredTrial) && controller.startView().id == 0,
+                 "numbered END releases a distinct unanswered Version Blind request");
         hypha::tests::reference_control::await ([&] { return controller.snapshot().blindPhase == ref::BlindPhase::inactive; }, "END completes before inspecting the journal");
         starts = completions = 0;
         for (const auto& file : root.getChildFile ("library/events").findChildFiles (juce::File::findFiles, true, "*.json"))

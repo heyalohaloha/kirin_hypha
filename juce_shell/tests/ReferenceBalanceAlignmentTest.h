@@ -80,6 +80,30 @@ inline void verify()
     require (followingItems[0].drawGainDb == -7.0
         && followingItems[0].drawGainDb == songPreviewGainDb (following, following.songFacts[0], true)
         && !std::isfinite (followingItems[1].drawGainDb), "A-ready FOLLOW keeps whole-song gain and other-song missing state");
+    // The selected FOLLOW A trace has a real applied gain. An unrelated unaligned
+    // range member must neither label that trace unmatched nor draw a misleading range.
+    auto followPlot = following;
+    followPlot.overlay.all = false;
+    followPlot.bSelected = true;
+    followPlot.audibleComparisonSlot = 3;
+    followPlot.appliedGainDb = -4.0;
+    for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+    {
+        const i18n::ScopedLanguage scoped (language);
+        Component panel;
+        reference_text_repairs::sizePanel (panel, 2700, 1800);
+        panel.setState (followPlot);
+        const auto matched = a_direction::drawnTexts (panel);
+        reference_text_repairs::requireChartFirstFrequencyAxis (matched);
+        require (!matched.contains (i18n::translate ("LEVEL NOT MATCHED", language))
+                     && !matched.contains (i18n::translate ("TARGET RANGE", language)),
+                 "a matched selected trace omits the unalignable comparison range, not the trace");
+        auto missingSelected = followPlot;
+        missingSelected.bSelected = false;
+        missingSelected.wholeSongLoudness = std::numeric_limits<double>::quiet_NaN();
+        panel.setState (missingSelected);
+        reference_text_repairs::requireWhole (a_direction::drawnTexts (panel), "LEVEL NOT MATCHED");
+    }
     auto playing = ready; playing.bSelected = true; playing.audibleComparisonSlot = 3; playing.appliedGainDb = -2.25;
     require (overlayItems (playing)[0].drawGainDb == -2.25 && overlayItems (playing)[0].gainDb == -2.25
         && overlayItems (playing)[1].drawGainDb == shifted[1].drawGainDb,
@@ -104,7 +128,11 @@ inline void verify()
             if (status == 2) state.songFacts[1].lufsI = std::numeric_limits<double>::quiet_NaN();
             reference_ui::Component panel; const auto context = presentation::forEditor (300 * scale, 200 * scale);
             reference_text_repairs::sizePanel (panel, 300 * scale, 200 * scale); panel.setState (state);
-            reference_text_repairs::requireWhole (a_direction::drawnTexts (panel), balanceLevelText (state, status == 2));
+            // The missing non-selected line is shown in ALL only; ONE omits the unalignable range.
+            const auto drawn = a_direction::drawnTexts (panel);
+            const juce::String receipt (balanceLevelText (state, status == 2 && mode != 0));
+            if (receipt != "20 Hz - 20 kHz") reference_text_repairs::requireWhole (drawn, receipt);
+            else reference_text_repairs::requireChartFirstFrequencyAxis (drawn);
             require (labelFont (context, typography::TextRole::legend, typography::Composition::visualization).getHeight() >= 12.0f,
                      "status typography is at least 12 pixels");
             ++count;

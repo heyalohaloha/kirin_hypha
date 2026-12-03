@@ -8,12 +8,14 @@
 #include "reference_runtime_test_entries.h"
 #include "ReferenceRepairTestEntry.h"
 #include "ReferenceValidationTest.h"
+int runReferenceStartIntentTable();
 int main (int argc, char** argv)
 {
     if (argc == 2 && juce::String (argv[1]) == "--validation-only") { hypha::tests::verifyReferenceValidation (require, workId, preparationId); return 0; }
     if (runSnapshotOwnerChild (argc, argv) || runSourceShutdownChild (argc, argv)) return 0;
     if (runReferenceMonoInvocation (argc, argv) || prepareReferenceRuntimeInvocation (argc, argv) || testReferenceLibraryOsFixture() || testRuntimeOsFixtureIfRequested()) return 0;
     hypha::tests::verifyReferenceValidation (require, workId, preparationId);
+    if (argc == 1 && runReferenceStartIntentTable() != 0) return 1;
     testRuntimeV2SourceCache();
     const auto sandbox = hypha::tests::temporaryParent()
                              .getNonexistentChildFile ("ref", {}, false);
@@ -203,7 +205,6 @@ int main (int argc, char** argv)
                  { runtimeId, 42, {} }, ref::RecoveryDestination::workBinding,
                  {}, now, requestId).has_value(),
              "Work binding recovery must remain available before a Work exists");
-
     ref::PresetSelectionTransport presetSelection (recoveryRoot);
     const ref::RuntimeGlobalPresetCatalogEntry selectedGlobalPreset {
         "55555555-5555-4555-8555-555555555555",
@@ -287,7 +288,6 @@ int main (int argc, char** argv)
              && ! presetSelectionFile.exists()
              && ! presetSelectionAckFile.exists(),
              "Hypha must remove only its consumed immutable exchange files");
-
     require (source.deleteFile() && writeStereoWav (source),
              "decodable Reference fixture must be written");
     const auto wavHash = juce::SHA256 (source).toHexString();

@@ -181,6 +181,12 @@ if(KIRIN_HYPHA_BUILD_LOCAL_BLIND_TESTS OR KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     target_link_libraries(KirinLiveBlindProductTests PRIVATE KirinHyphaPOST juce::juce_recommended_warning_flags)
     add_test(NAME kirin_live_blind_product COMMAND KirinLiveBlindProductTests
         "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav")
+    add_test(NAME kirin_maximum_peak_resume_product COMMAND KirinLiveBlindProductTests
+        "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav" --maximum-peak-resume-only)
+    set_tests_properties(kirin_maximum_peak_resume_product PROPERTIES TIMEOUT 90)
+    add_test(NAME kirin_candidate_post_prepare_start_product COMMAND KirinLiveBlindProductTests
+        "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav" --candidate-post-prepare-start-only)
+    set_tests_properties(kirin_candidate_post_prepare_start_product PROPERTIES TIMEOUT 60)
     add_test(NAME kirin_candidate_tail_all_product COMMAND KirinLiveBlindProductTests
         "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav" --candidate-tail-all-only)
     set_tests_properties(kirin_candidate_tail_all_product PROPERTIES TIMEOUT 90)
@@ -324,6 +330,7 @@ if(KIRIN_HYPHA_BUILD_LOCAL_BLIND_TESTS OR KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     target_link_libraries(KirinEditorSurfaceProductTests PRIVATE KirinHyphaPOST
         juce::juce_recommended_warning_flags)
     add_test(NAME kirin_editor_surface_product COMMAND KirinEditorSurfaceProductTests)
+    add_test(NAME kirin_watch_transient_editor COMMAND KirinEditorSurfaceProductTests --watch-transient-only)
     add_test(NAME kirin_editor_keep_tail_timeout_product COMMAND KirinEditorSurfaceProductTests --keep-tail-timeout-only)
     set_tests_properties(kirin_editor_keep_tail_timeout_product PROPERTIES TIMEOUT 90)
     # A passing run on a virtual macOS runner has taken 239 seconds, and one a little slower was cut
@@ -343,6 +350,17 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     target_link_libraries(KirinAutomaticPairProductTests PRIVATE KirinHyphaPOST juce::juce_recommended_warning_flags)
     add_test(NAME kirin_automatic_pair_product COMMAND KirinAutomaticPairProductTests)
     set_tests_properties(kirin_automatic_pair_product PROPERTIES TIMEOUT 45)
+    add_executable(KirinAutomaticPairContentionTests tests/automatic_pair_product_test.cpp)
+    if(APPLE)
+        target_sources(KirinAutomaticPairContentionTests PRIVATE tests/BlindProductMacRunLoop.mm)
+    endif()
+    target_compile_features(KirinAutomaticPairContentionTests PRIVATE cxx_std_17)
+    target_compile_options(KirinAutomaticPairContentionTests PRIVATE ${KIRIN_SOURCE_ENCODING_ARGS})
+    target_compile_definitions(KirinAutomaticPairContentionTests PRIVATE "$<TARGET_PROPERTY:KirinHyphaPOST,COMPILE_DEFINITIONS>" KIRIN_HYPHA_AUTO_PAIR_CONTENTION_FIXTURE=1)
+    target_include_directories(KirinAutomaticPairContentionTests PRIVATE "$<TARGET_PROPERTY:KirinHyphaPOST,INCLUDE_DIRECTORIES>")
+    target_link_libraries(KirinAutomaticPairContentionTests PRIVATE KirinHyphaPOST juce::juce_recommended_warning_flags)
+    add_test(NAME kirin_automatic_pair_contention COMMAND KirinAutomaticPairContentionTests)
+    set_tests_properties(kirin_automatic_pair_contention PROPERTIES TIMEOUT 45)
 endif()
 
 if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)

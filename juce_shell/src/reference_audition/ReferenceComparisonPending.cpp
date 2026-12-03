@@ -6,6 +6,18 @@ namespace hypha::reference_audition
 namespace
 {
 using Stage = PendingAuditionView::Stage;
+
+bool replacementForPress (const AudioPages& bank, std::uint64_t open, const RuntimeSource* source)
+{
+    const auto reader = bank.tryOpenedPinnedSource();
+    if (!reader || reader->openGeneration != open || &reader->owner->receipt() != source
+        || reader->owner->hasPrivateCopy() || !reader->owner->openedDevice()) return false;
+    if (bank.needsReplacement()) return true;
+    const auto& prior = *reader->owner->openedDevice();
+    const auto next = revision_detail::service().readVerifiedDevice (*source);
+    return next && next->authority == prior.authority && next->generation > prior.generation;
+}
+
 // 位置が音源の外のときの理由のコード。FOLLOW A（B・C）は曲の終わりの後・頭より前を分けて言う。
 juce::String outsideReason (const Snapshot& state)
 {
@@ -16,21 +28,70 @@ juce::String outsideReason (const Snapshot& state)
 
 void ReferenceComparisonController::clearPendingAudition()
 {
-    activePendingIntent.store (0, std::memory_order_release);
     const juce::ScopedLock lock (selectionLock);
+    startOwner.end (activePendingIntent.exchange (0, std::memory_order_acq_rel));
     version.setQueuedContentObservationEnabled (false);
     pendingAudition = {};
     rememberedPress = {};
 }
 
+bool ReferenceComparisonController::cancelPendingVersion (std::uint64_t intentId, const juce::String& identity, std::uint64_t selectedGeneration)
+{
+    const juce::ScopedLock transaction (targetChoiceLock);
+    const juce::ScopedLock lock (selectionLock);
+    if (identity.isEmpty() || activePendingIntent.load (std::memory_order_acquire) != intentId) return false;
+    if (intentId == 0)
+    {
+        const auto slot = normalOutputSlot.load (std::memory_order_acquire);
+        if (slot > 1 || check.hasCurrentOutputClaim() || reference.hasCurrentOutputClaim() || resumeWanted()) return false;
+        if (!version.hasCurrentOutputClaim()) return true;
+        const auto current = version.snapshot();
+        if (slot != 1 || current.blindPhase != BlindPhase::inactive || current.playbackIdentity != identity
+            || selectedGeneration == 0 || current.selectionGeneration != selectedGeneration
+            || version.requestedGeneration() != selectedGeneration) return false;
+        // Missing stop callback: cancel the exact stale V with no return fade,
+        // so the first new host block is A even if it arrives after END.
+        version.selectA (false);
+        version.forgetHeldSelection();
+        normalOutputSlot.store (0, std::memory_order_release);
+        switchSlot.store (0, std::memory_order_release);
+        return true;
+    }
+    if (pendingAudition.view.slot != 1 || pendingAudition.intentId != intentId
+        || pendingAudition.identity != identity) return false;
+    if (pendingAudition.switching)
+    {
+        if (switchSlot.load (std::memory_order_acquire) != 1
+            || normalOutputSlot.load (std::memory_order_acquire) != 1 || version.hasOutputPath()
+            || pendingAudition.pressSelection == 0 || pendingAudition.pressSelection != switchGeneration
+            || version.requestedGeneration() != switchGeneration) return false;
+        switchSlot.store (0, std::memory_order_release);
+        normalOutputSlot.store (0, std::memory_order_release);
+        version.forgetHeldSelection();
+    }
+    else if (pendingAudition.resume)
+    {
+        if (version.hasOutputPath() || version.heldPlaybackIdentity() != identity
+            || normalOutputSlot.load (std::memory_order_acquire) != 1) return false;
+        // The stop left a held V. Transfer only this identity's resume; otherwise
+        // normal Watch service would enqueue it again after Blind END.
+        normalOutputSlot.store (0, std::memory_order_release);
+        version.forgetHeldSelection();
+    }
+    clearPendingAudition();
+    return true;
+}
+
 bool ReferenceComparisonController::pendingAuditionNeedsService() const
 {
-    return preparingCheck() || preparingReference() || activePendingIntent.load (std::memory_order_acquire) != 0 || resumeWanted()
-        || offlineRenderSeen.load (std::memory_order_acquire) || blindSessionOpen.load (std::memory_order_acquire);
+    return startView().kind == ReferenceStartIntent::Kind::versionBlind || preparingCheck() || preparingReference() || activePendingIntent.load (std::memory_order_acquire) != 0 || resumeWanted()
+        || offlineRenderSeen.load (std::memory_order_acquire) || blindSessionOpen.load (std::memory_order_acquire)
+        || version.explicitAReturnPending() || check.explicitAReturnPending() || reference.explicitAReturnPending();
 }
 
 int ReferenceComparisonController::pendingSlot() const
 {
+    if (startView().kind == ReferenceStartIntent::Kind::versionBlind) return 1;
     if (preparingCheck()) return 2;
     if (preparingReference()) return 3;
     const juce::ScopedLock lock (selectionLock);
@@ -42,6 +103,7 @@ void ReferenceComparisonController::appendPendingAudition (
 {
     // snapshot() already holds selectionLock. A prepared identity need not be audible yet.
     state.pendingAudition = pendingAudition.view;
+    state.pendingAudition.intentId = activePendingIntent.load (std::memory_order_acquire);
     const auto& versionState = *state.versionSelection;
     const auto chosen = versionState.presetId + "/" + versionState.checkId + "/" + versionState.candidateId;
     state.versionArmable = b.source != nullptr && state.selectedVersionId.isNotEmpty()
@@ -58,6 +120,12 @@ bool ReferenceComparisonController::requestAuditionOnce (int slot, double loudne
     const auto safety = pendingSafetyEpoch.load (std::memory_order_acquire);
     const auto state = snapshot();
     const auto binding = slotController (slot).visualBinding();
+    if (slot == 1 && !version.outputSelected())
+    {
+        const auto bank = version.readVersionBankBinding();
+        if (bank.bank && replacementForPress (*bank.bank, bank.open, binding.source.get()))
+            return queueAudition (slot, safety, loudness, peak, &bank, state.versionSelection->selectionGeneration);
+    }
     if (binding.source)
     {
         RuntimeV2SourceRepository verifier (juce::File {});
@@ -79,7 +147,8 @@ bool ReferenceComparisonController::requestAuditionOnce (int slot, double loudne
 }
 
 // 押した役を待たせる（止まっている・A の音量を待つ・A を下げている途中）。再生で、準備でき次第鳴らす。
-bool ReferenceComparisonController::queueAudition (int slot, std::uint64_t safety, double loudness, double peak)
+bool ReferenceComparisonController::queueAudition (int slot, std::uint64_t safety, double loudness, double peak,
+    const RuntimeV2Controller::VersionBankBinding* pressedBank, std::uint64_t selection)
 {
     const juce::ScopedLock transaction (targetChoiceLock);
     if (slot == 3 && targets.snapshot().collection.selected.isNotEmpty()) return false;
@@ -89,17 +158,46 @@ bool ReferenceComparisonController::queueAudition (int slot, std::uint64_t safet
     { const juce::ScopedLock lock (gateLock); if (localBlindOwned || blindGuardOwned) return false; }
     const auto identity = (slot == 1 ? *state.versionSelection : slot == 2 ? *state.checkSelection
                                                                : *state.referenceSelection).playbackIdentity;
-    if (identity.isEmpty()) return false;
-    selectA();
+    if (identity.isEmpty() || (pressedBank && state.versionSelection->selectionGeneration != selection)) return false;
     PendingIntent next;
+    if (slot == 1)
+    {
+        next.pressBank = pressedBank ? *pressedBank : version.readVersionBankBinding();
+        next.pressSelection = state.versionSelection->selectionGeneration;
+    }
+    selectA();
     next.identity = identity; next.safetyEpoch = safety;
     next.view = { slot, Stage::play };
     // FOLLOW A で曲の外で押した：押した時の A で合わせる（決めるのは押した時）。
     if (slotController (slot).snapshot().followOutside != 0) { next.pressLoudness = loudness; next.pressPeak = peak; }
     { const juce::ScopedLock lock (selectionLock);
-      next.intentId = ++pendingSequence; pendingAudition = std::move (next);
+      if (next.pressBank.bank)
+      {
+          next.pressTicket = version.normalSelectionTicket();
+          next.pressAuditionEpoch = version.auditionEpoch.load (std::memory_order_acquire);
+          if (!bindReplacementPress (next) && pressedBank) return false;
+      }
+      if (!recordAuditionIntent (next)) return false;
+      pendingAudition = std::move (next);
       version.setQueuedContentObservationEnabled (slot == 1);
-      activePendingIntent.store (pendingSequence, std::memory_order_release); }
+      activePendingIntent.store (pendingAudition.intentId, std::memory_order_release); }
+    return true;
+}
+
+bool ReferenceComparisonController::bindReplacementPress (PendingIntent& intent)
+{
+    const juce::ScopedLock state (version.stateLock);
+    const juce::ScopedLock mapping (version.mappingWriteLock);
+    const auto& bank = intent.pressBank;
+    if (!bank.bank || version.auditionEpoch.load (std::memory_order_acquire) != intent.pressAuditionEpoch
+        || version.normalSelectionTicket() != intent.pressTicket || version.failedPress == intent.pressTicket
+        || version.requestedSelection.generation != intent.pressSelection
+        || version.currentSnapshot.selectionGeneration != intent.pressSelection
+        || version.currentSnapshot.playbackIdentity != intent.identity || !version.versionBankStillCurrent (bank)
+        || !replacementForPress (*bank.bank, bank.open, version.publishedSource.get())) return false;
+    bank.bank->noteReplacement (bank.open);
+    version.pressGeneration = intent.startGeneration = intent.pressTicket;
+    version.pressRestoresHeld = intent.resume;
     return true;
 }
 
@@ -151,6 +249,8 @@ bool ReferenceComparisonController::waitWhilePreparing (int slot, double loudnes
 void ReferenceComparisonController::servicePendingAudition (double loudness, double peak, bool callbackLive, double nowSeconds)
 {
     const juce::ScopedLock transaction (targetChoiceLock);
+    if (!callbackLive)
+        for (auto* role : { &version, &check, &reference }) role->retireExplicitAReturn();
     if (pendingSlot() == 3 && targets.snapshot().collection.selected.isNotEmpty()) { selectA(); return; }
     if (callbackLive && preparingCheck() && check.awaitingPreparedLevel()) check.supplyPreparedLevel (loudness, peak);
     if (callbackLive && preparingReference() && reference.awaitingPreparedLevel()) reference.supplyPreparedLevel (loudness, peak);
@@ -158,6 +258,7 @@ void ReferenceComparisonController::servicePendingAudition (double loudness, dou
     reconcileOutputMark();
     settleSwitchBack();
     if (offlineRenderSeen.exchange (false, std::memory_order_acq_rel)) forgetHeldAudition();
+    if (serviceBlindIntent (loudness, peak, callbackLive)) return;
     if (activePendingIntent.load (std::memory_order_acquire) == 0 && !armResume()) return;
     PendingIntent intent;
     { const juce::ScopedLock lock (selectionLock); intent = pendingAudition; }
@@ -178,7 +279,7 @@ void ReferenceComparisonController::servicePendingAudition (double loudness, dou
                 pendingAudition.pageWaitSince = -1.0;
             if (!pendingAudition.view.waiting())
             {
-                auto expected = intent.intentId; activePendingIntent.compare_exchange_strong (expected, 0);
+                auto expected = intent.intentId; if (activePendingIntent.compare_exchange_strong (expected, 0)) startOwner.end (intent.intentId);
                 version.setQueuedContentObservationEnabled (false);
                 if (intent.switching)
                 {
@@ -203,7 +304,12 @@ void ReferenceComparisonController::servicePendingAudition (double loudness, dou
     };
     // 戻す控えが消えた（ライブラリが公開を引っ込めた）なら、同じ音が戻っても鳴らさない。音源が変わったと言う。
     if (intent.resume && ! target.hasHeldSelection())
-    { dropResume(); publish (Stage::sourceChanged, true, state.rejectionCode); return; }
+    {
+        if (intent.view.slot == 1 && version.versionReattachWaiting())
+            clearPendingAudition(); // Clear only the stale reader reservation.
+        else { dropResume(); publish (Stage::sourceChanged, true, state.rejectionCode); }
+        return;
+    }
     const auto inputSafety = pendingInputSafety.load (std::memory_order_acquire);
     if (intent.safetyEpoch != pendingSafetyEpoch.load (std::memory_order_acquire)
         || (intent.sawPlayback && (!state.transportPlaying || !callbackLive))
@@ -214,10 +320,14 @@ void ReferenceComparisonController::servicePendingAudition (double loudness, dou
         // オフライン書き出しは forgetHeldAudition で忘れる（仕様 A）。
         if ((intent.resume || intent.switching) && !trialActive())
         {
+            // Observe the epoch after its BLIND-safety companion was published.
+            const auto resumedEpoch = pendingSafetyEpoch.load (std::memory_order_acquire);
+            const auto identity = startIdentity (intent.view.slot);
             const juce::ScopedLock lock (selectionLock);
-            if (pendingAudition.intentId == intent.intentId)
+            if (pendingAudition.intentId == intent.intentId && state.playbackIdentity == intent.identity
+                && startOwner.renewAuditionSafety (intent.intentId, identity))
             {
-                pendingAudition.safetyEpoch = pendingSafetyEpoch.load (std::memory_order_acquire);
+                pendingAudition.safetyEpoch = resumedEpoch;
                 pendingAudition.sawPlayback = false;
                 pendingAudition.view.stage = Stage::play;
                 pendingAudition.view.reasonCode.clear();
@@ -232,12 +342,40 @@ void ReferenceComparisonController::servicePendingAudition (double loudness, dou
         || (state.playbackIdentity.isNotEmpty() && state.playbackIdentity != intent.identity))
     { if (intent.resume || intent.switching) dropResume();
       publish (Stage::sourceChanged, false, state.rejectionCode.isNotEmpty() ? state.rejectionCode : "reference_selection_changed"); return; }
-    if (state.state == RuntimeState::ready && binding.source)
+    const bool revalidating = state.state == RuntimeState::ready && binding.source
+        && RuntimeV2SourceRepository (juce::File {}).verifySourceRevision (*binding.source).isNotEmpty();
+    if (intent.pressBank.bank)
     {
-        RuntimeV2SourceRepository verifier (juce::File {});
-        if (verifier.verifySourceRevision (*binding.source).isNotEmpty())
-        { publish (Stage::checking, callbackLive); return; }
+        const juce::ScopedLock lock (selectionLock);
+        if (pendingAudition.intentId != intent.intentId || activePendingIntent.load() != intent.intentId) return;
+        if (bindReplacementPress (pendingAudition)) intent.startGeneration = pendingAudition.startGeneration;
     }
+    const auto* resumePositionReason = intent.view.slot == 1 && intent.resume && callbackLive && state.transportPlaying
+        ? target.versionResumePositionReason() : nullptr;
+    if (intent.view.slot == 1 && intent.startGeneration && target.currentPages().needsReplacement())
+    {
+        bool failed;
+        {
+            const juce::ScopedLock lock (target.stateLock);
+            failed = target.failedPress == intent.startGeneration
+                || target.normalSelectionTicket() != intent.startGeneration;
+        }
+        if (failed)
+        {
+            if (intent.resume) dropResume();
+            publish (Stage::startFailed, callbackLive, "reference_audio_read_failed");
+        }
+        else if (!intent.resume && !intent.switching && state.auditionPages == AuditionPageState::outsideSource)
+            publish (Stage::startFailed, callbackLive, outsideReason (state));
+        else if (!state.transportPlaying) publish (Stage::play);
+        else if (revalidating || !callbackLive || !state.transportPositionValid || inputSafety != 1) publish (Stage::checking, callbackLive);
+        else if (resumePositionReason) publish (Stage::checking, callbackLive, resumePositionReason);
+        else pageWait();
+        return;
+    }
+    if (resumePositionReason)
+    { publish (Stage::checking, callbackLive, resumePositionReason); return; }
+    if (revalidating) { publish (Stage::checking, callbackLive); return; }
     // The monitor can recover before the page worker publishes that recovery. Keep the
     // request through both observations; only a decoder's confirmed read failure ends it.
     if (state.auditionPages == AuditionPageState::sourceUnavailable)
@@ -289,10 +427,34 @@ void ReferenceComparisonController::servicePendingAudition (double loudness, dou
         if (activePendingIntent.load (std::memory_order_acquire) != intent.intentId) return;
         if (generation == 0) pendingAudition.startGeneration = generation = target.normalSelectionTicket();
     }
+    using SI = ReferenceStartIntent;
+    const auto who = startIdentity (intent.view.slot);
+    {
+        const juce::ScopedLock lock (selectionLock);
+        if (startOwner.view().id != intent.intentId
+            || startOwner.prepare ({who, true, callbackLive, state.transportPlaying, state.transportPositionValid,
+                true, state.auditionBuffered, true}) != intent.intentId)
+        {
+            if (startOwner.view().id != intent.intentId) publish (Stage::safetyChanged);
+            return;
+        }
+    }
     using Result = RuntimeV2Controller::StartResult;
     const auto result = intent.resume ? target.resumeHeldResult (generation, intent.identity)
         : target.startB (loudness, peak, generation, intent.identity);
     if (activePendingIntent.load (std::memory_order_acquire) != intent.intentId) return;
+    const auto after = startIdentity (intent.view.slot);
+    {
+        const juce::ScopedLock lock (selectionLock);
+        const bool committed = startOwner.complete (intent.intentId,
+            result == Result::started ? SI::Result::started : result == Result::preparing
+                ? SI::Result::retryPages : SI::Result::refused, {}, after);
+        if (!committed && result == Result::started)
+        {
+            target.selectA (false);
+            publish (Stage::safetyChanged); return;
+        }
+    }
     if (result == Result::preparing)
     {
         if (target.snapshot().auditionPages == AuditionPageState::waiting) pageWait();

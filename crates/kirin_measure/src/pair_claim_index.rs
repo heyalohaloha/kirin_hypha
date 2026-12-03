@@ -144,15 +144,43 @@ pub(crate) fn try_observe_pair_claim(
     host_process_id: u32,
     pre_instance_id: &str,
 ) -> io::Result<StablePairClaimObservation> {
+    try_observe_pair_claim_impl(kirin_root, host_process_id, pre_instance_id, false)
+}
+
+fn try_observe_pair_claim_impl(
+    kirin_root: &Path,
+    host_process_id: u32,
+    pre_instance_id: &str,
+    strict: bool,
+) -> io::Result<StablePairClaimObservation> {
     let path = claim_path(kirin_root, host_process_id, pre_instance_id)?;
     let Some(_lock) =
         ClaimLock::try_acquire(&lock_path(kirin_root, host_process_id, pre_instance_id)?)?
     else {
         return Ok(StablePairClaimObservation::Contended);
     };
-    let claim = read_claim_path(&path).filter(|claim| {
+    let matches = |claim: &PairClaim| {
         claim.host_process_id == host_process_id && claim.pre_instance_id == pre_instance_id
-    });
+    };
+    let claim = if strict {
+        match fs::read(&path) {
+            Ok(bytes) => {
+                let claim: PairClaim = serde_json::from_slice(&bytes)
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                if !claim_is_well_formed(&claim) || !matches(&claim) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "invalid pair claim",
+                    ));
+                }
+                Some(claim)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        }
+    } else {
+        read_claim_path(&path).filter(matches)
+    };
     let owned = claim
         .as_ref()
         .is_some_and(|claim| pair_claim_is_owned(kirin_root, claim));
@@ -367,20 +395,50 @@ pub fn live_claim_owned_by_other(
         || claim.pair_claimed_at_bits != pair_claimed_at.to_bits()
 }
 
+/// Admission for an explicit change of the normal PRE selection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ManualPairSelection {
+    Available,
+    OwnedByOther,
+    Contended,
+    Uncertain,
+}
+
+pub fn inspect_manual_pair_selection(
+    kirin_root: &Path,
+    pre_instance_id: &str,
+    project_hash: &str,
+    post_instance_id: &str,
+) -> ManualPairSelection {
+    match try_observe_pair_claim_impl(kirin_root, current_host_process_id(), pre_instance_id, true)
+    {
+        Ok(StablePairClaimObservation::Stable { claim, owned }) => {
+            if owned
+                && claim.is_some_and(|claim| {
+                    claim.project_hash != project_hash || claim.post_instance_id != post_instance_id
+                })
+            {
+                ManualPairSelection::OwnedByOther
+            } else {
+                ManualPairSelection::Available
+            }
+        }
+        Ok(StablePairClaimObservation::Contended) => ManualPairSelection::Contended,
+        Err(_) => ManualPairSelection::Uncertain,
+    }
+}
+
 pub fn pair_claim_owned_by_other_post(
     kirin_root: &Path,
     pre_instance_id: &str,
     project_hash: &str,
     post_instance_id: &str,
 ) -> bool {
-    let Ok(StablePairClaimObservation::Stable {
-        claim: Some(claim),
-        owned: true,
-    }) = try_observe_pair_claim(kirin_root, current_host_process_id(), pre_instance_id)
-    else {
-        return false;
-    };
-    claim.project_hash != project_hash || claim.post_instance_id != post_instance_id
+    matches!(
+        try_observe_pair_claim(kirin_root, current_host_process_id(), pre_instance_id),
+        Ok(StablePairClaimObservation::Stable { claim: Some(claim), owned: true })
+            if claim.project_hash != project_hash || claim.post_instance_id != post_instance_id
+    )
 }
 
 #[cfg(test)]

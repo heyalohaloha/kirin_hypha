@@ -4,6 +4,10 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+pub(crate) const MAX_ENTRIES: usize = 16_384;
+pub(crate) const MAX_JSON_FILES: usize = 2_048;
+pub(crate) const MAX_TOTAL_BYTES: usize = 16 * 1024 * 1024;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
     Limit,
@@ -75,8 +79,8 @@ impl<'a> Budget<'a> {
             return Err(Stop::Cancelled);
         }
         let elapsed = self.elapsed_since(self.started);
-        if elapsed >= Duration::from_millis(250)
-            || elapsed.saturating_sub(self.yielded) >= Duration::from_millis(30)
+        if elapsed >= Duration::from_millis(2_000)
+            || elapsed.saturating_sub(self.yielded) >= Duration::from_millis(400)
         {
             return Err(Stop::Limit);
         }
@@ -111,7 +115,7 @@ impl<'a> Budget<'a> {
         result
     }
     pub fn entry(&mut self) -> Result<(), Stop> {
-        if self.stats.entries >= 512 {
+        if self.stats.entries >= MAX_ENTRIES {
             return Err(Stop::Limit);
         }
         self.boundary(0)?;
@@ -121,7 +125,7 @@ impl<'a> Budget<'a> {
         Ok(())
     }
     pub fn json(&mut self, path: &Path) -> Result<Option<Vec<u8>>, Stop> {
-        if self.stats.json_files >= 64 {
+        if self.stats.json_files >= MAX_JSON_FILES {
             return Err(Stop::Limit);
         }
         // Count attempted JSON files too; repeated missing files cannot evade the work bound.
@@ -134,7 +138,7 @@ impl<'a> Budget<'a> {
             return Err(Stop::Limit);
         }
         let length = metadata.len() as usize;
-        if self.stats.bytes + length > 1048576 {
+        if self.stats.bytes + length > MAX_TOTAL_BYTES {
             return Err(Stop::Limit);
         }
         let mut bytes = vec![0; length];
@@ -214,15 +218,15 @@ mod clock_tests {
         let elapsed = Cell::new(Duration::ZERO);
         let clock = || start + elapsed.get();
         let mut budget = Budget::with_clock(&|| false, &clock);
-        elapsed.set(Duration::from_millis(29));
+        elapsed.set(Duration::from_millis(399));
         assert_eq!(budget.check(), Ok(()));
-        elapsed.set(Duration::from_millis(30));
+        elapsed.set(Duration::from_millis(400));
         assert_eq!(budget.check(), Err(Stop::Limit));
         // Model time already yielded; the independent wall limit still applies.
-        budget.yielded = Duration::from_millis(240);
-        elapsed.set(Duration::from_millis(249));
+        budget.yielded = Duration::from_millis(1_950);
+        elapsed.set(Duration::from_millis(1_999));
         assert_eq!(budget.check(), Ok(()));
-        elapsed.set(Duration::from_millis(250));
+        elapsed.set(Duration::from_millis(2_000));
         assert_eq!(budget.check(), Err(Stop::Limit));
     }
 }

@@ -8,6 +8,210 @@
 
 namespace hypha::reference_audition
 {
+    juce::String RuntimeV2Controller::openReattachBank (
+        std::shared_ptr<const RuntimeSource> source, const Configuration& configuration)
+    {
+        using Window = revision_detail::DeviceReadWindow;
+        using Clock = ReferenceVersionReattachIntent::Clock;
+        std::shared_ptr<Window> reads;
+        {
+            const juce::ScopedLock lock (stateLock);
+            if (!versionReattachIntent || versionReattachIntent->configurationGeneration != configuration.generation
+                || !versionReattachIntent->intent.waiting (requestedSelection.generation, Clock::now()))
+                return "reference_source_revalidating";
+            const auto end = std::min (versionReattachIntent->intent.expiry, Clock::now() + DevicePagePreparation::maximumBudget);
+            reads = std::make_shared<Window> (end);
+            versionReattachReads = reads;
+        }
+        const auto verify = [&]() -> juce::String
+        {
+            const auto pinned = revision_detail::reattachNeedsPrivateCopy()
+                                                ? revision_detail::PinnedSource::openPreparedPrivateCopy (source)
+                                                : std::make_shared<revision_detail::PinnedSource> (source);
+            if (!pinned) return "reference_reattach_choose_source";
+            pinned->limitStandbyReads (reads);
+            return currentPages().openPinned (pinned, sourceRepository, configuration.sampleRate,
+                                              configuration.channels, true);
+        };
+        juce::String result;
+       #if JUCE_MAC
+        {
+            revision_detail::DeviceIO io (source->absolutePath, reads->deadline, reads->cancelled);
+            revision_detail::DeviceIO::Binding binding (io);
+            result = verify();
+        }
+       #else
+        result = verify();
+       #endif
+        const juce::ScopedLock lock (stateLock);
+        if (versionReattachReads == reads) versionReattachReads.reset();
+        if (reads->cancelled.load (std::memory_order_acquire) || Clock::now() >= reads->deadline
+            || !versionReattachIntent || requestedConfiguration.generation != configuration.generation
+            || !versionReattachIntent->intent.waiting (requestedSelection.generation, Clock::now()))
+            return "reference_source_revalidating";
+        if (result.isEmpty()) reads->adopted.store (true, std::memory_order_release);
+        return result;
+    }
+
+    juce::String AudioPages::openPinned (std::shared_ptr<revision_detail::PinnedSource> pinned,
+                                        const RuntimeV2SourceRepository& repository, double hostSampleRate,
+                                        int hostChannels, bool approved, std::int64_t firstPosition)
+    {
+        if (!pinned) return "reference_source_read_failed";
+        // The existing reader lock is recursive. Bind the exact owner before observing a
+        // successful open from another non-RT thread; open() already uses this same lock.
+        const juce::ScopedLock lock (readerLock);
+        auto reason = open (pinned->receipt(), hostSampleRate, hostChannels, approved,
+            [repository, pinned] (RuntimeFileRevision& revision) { return pinned->verified (repository, revision); },
+            pinned->input(), [pinned] { return pinned->sameIdentity(); }, [pinned] { return pinned->wasRejected(); },
+            pinned->authorityOwner(), pinned->invalidation(), pinned->initialInvalidation(),
+            [pinned] { return pinned->readSucceeded(); }, firstPosition);
+        if (reason.isEmpty())
+        {
+            const juce::ScopedLock identity (identityLock);
+            decode->openedPinnedSource = std::move (pinned);
+            publishedOwner = decode->openedPinnedSource;
+            publishedOpen = openGeneration();
+        }
+        return reason;
+    }
+
+    std::optional<AudioPages::OpenedPinnedSource> AudioPages::tryOpenedPinnedSource() const
+    {
+        const juce::ScopedLock identity (identityLock);
+        if (publishedOpen != openGeneration() || !openState.load()) return {};
+        if (auto owner = publishedOwner.lock()) return OpenedPinnedSource {std::move (owner), publishedOpen};
+        return {};
+    }
+
+    std::optional<AudioPages::VersionPositionView> AudioPages::inspectVersionPositionLocked (
+        std::uint64_t generation, std::int64_t position) const noexcept
+    {
+        if (generation == 0 || generation != openGeneration() || generation != decode->openedAtGeneration
+            || !decode->reader || !openState.load (std::memory_order_acquire))
+            return {};
+        return VersionPositionView {lengthInSamples(), sourceFailureReason(), sourceOpen(),
+                                    readyAt (position, 1), hasPersistentReadFailure (position)};
+    }
+
+    std::optional<AudioPages::VersionPositionView> AudioPages::tryInspectVersionPosition (
+        std::uint64_t generation, std::int64_t position) const noexcept
+    {
+        const juce::ScopedTryLock lock (readerLock);
+        if (!lock.isLocked()) return {};
+        return inspectVersionPositionLocked (generation, position);
+    }
+
+    std::optional<AudioPages::VersionPositionView> AudioPages::tryRequestVersionPosition (
+        std::uint64_t generation, std::int64_t position) noexcept
+    {
+        const juce::ScopedTryLock lock (readerLock);
+        if (!lock.isLocked()) return {};
+        const auto view = inspectVersionPositionLocked (generation, position);
+        // Generation check and write share the open/close/refill lock. A later
+        // open overwrites the previous request; a stale caller cannot retarget it.
+        if (view && view->sourceOpen && view->unavailableReason == 0 && position >= 0 && position < view->length)
+            request (position);
+        return view;
+    }
+
+    bool AudioPages::prepareClosedVersionRefill (std::uint64_t expected) noexcept
+    {
+        const juce::ScopedTryLock lock (readerLock);
+        if (!lock.isLocked() || openGeneration() != expected || openState.load (std::memory_order_acquire)
+            || decode->reader)
+            return false;
+        if (serviceMode == ServiceMode::manual || isThreadRunning()) return true;
+        // Cold standby only. The existing JUCE refill starts parked with no
+        // reader, before the transfer. The transfer itself cannot start it.
+        return startThread (juce::Thread::Priority::normal);
+    }
+
+    std::optional<std::uint64_t> AudioPages::tryStageVersionPages (AudioPages& donor,
+        std::uint64_t expectedDestination, std::uint64_t expectedDonor, std::int64_t position) noexcept
+    {
+        constexpr auto last = std::numeric_limits<std::uint64_t>::max();
+        if (&donor == this || donor.serviceMode != ServiceMode::manual || expectedDestination == last
+            || expectedDonor == 0 || expectedDonor == last)
+            return {};
+        const juce::ScopedTryLock destinationReader (readerLock);
+        if (!destinationReader.isLocked() || openGeneration() != expectedDestination
+            || openState.load (std::memory_order_acquire) || decode->reader
+            || (serviceMode == ServiceMode::background && !isThreadRunning()))
+            return {};
+        const juce::ScopedTryLock sourceReader (donor.readerLock);
+        if (!sourceReader.isLocked() || donor.openGeneration() != expectedDonor
+            || donor.decode->openedAtGeneration != expectedDonor || !donor.decode->reader
+            || !donor.decode->openedPinnedSource || !donor.sourceOpen() || donor.sourceUnavailable()
+            || !donor.readyAt (position, 1))
+            return {};
+        const juce::ScopedTryLock destinationCue (cueLock);
+        if (!destinationCue.isLocked()) return {};
+        const juce::ScopedTryLock sourceCue (donor.cueLock);
+        if (!sourceCue.isLocked()) return {};
+
+        const auto frames = donor.cachedPageFrames(), channels = donor.sourceChannels.load (std::memory_order_acquire);
+        const auto length = donor.lengthInSamples();
+        if (frames <= 0 || channels < 1 || channels > 2 || length <= 0)
+            return {};
+        // No live destination cell is retired here. The regular reclaimer has
+        // already made each cell empty; a renderer can only acquire ready cells.
+        for (size_t i = 0; i < pageCount; ++i)
+        {
+            const auto& from = donor.pages[i];
+            const auto fromState = from.state.load (std::memory_order_acquire);
+            if (pages[i].state.load (std::memory_order_acquire) != empty || (fromState != empty && fromState != ready))
+                return {};
+            if (fromState == ready && (from.generation.load (std::memory_order_relaxed) != expectedDonor
+                || from.start.load (std::memory_order_relaxed) < 0 || from.start.load (std::memory_order_relaxed) >= length
+                || from.audio.getNumSamples() != frames || from.audio.getNumChannels() != channels
+                || from.authority != donor.decode->sourceAuthority || from.invalidation != donor.decode->sourceInvalidation
+                || from.initialInvalidation != donor.decode->initialSourceInvalidation))
+                return {};
+        }
+
+        const auto generation = expectedDestination + 1;
+        donor.openState.store (false, std::memory_order_release);
+        donor.activeGeneration.store (expectedDonor + 1, std::memory_order_release);
+        decode.exchange (donor.decode); // Keep displaced resources with the private donor.
+        decode->openedAtGeneration = generation;
+        for (size_t i = 0; i < pageCount; ++i)
+        {
+            auto& to = pages[i]; auto& from = donor.pages[i];
+            const auto fromState = from.state.exchange (empty, std::memory_order_acq_rel);
+            to.publicationSequence.fetch_add (1, std::memory_order_acq_rel);
+            // AudioBuffer and HeapBlock move/swap backing allocations; none is freed here.
+            std::swap (to.audio, from.audio);
+            to.authority.swap (from.authority);
+            std::swap (to.invalidation, from.invalidation);
+            std::swap (to.initialInvalidation, from.initialInvalidation);
+            to.start.store (from.start.load (std::memory_order_relaxed), std::memory_order_relaxed);
+            to.generation.store (generation, std::memory_order_relaxed);
+            to.publicationSequence.fetch_add (1, std::memory_order_release);
+            to.state.store (fromState, std::memory_order_release);
+        }
+        sourceLength.store (length, std::memory_order_relaxed);
+        sourceChannels.store (channels, std::memory_order_relaxed);
+        fileChannels.store (donor.sourceFileChannels(), std::memory_order_relaxed);
+        pageFrames.store (frames, std::memory_order_relaxed);
+        pinnedCueStart = donor.pinnedCueStart;
+        pinnedCueEnd = donor.pinnedCueEnd;
+        pinnedCueLoops = donor.pinnedCueLoops;
+        requestedPosition.store (position, std::memory_order_relaxed);
+        failedPageStart.store (-1, std::memory_order_relaxed);
+        requiredReadFailures.store (0, std::memory_order_relaxed);
+        sourceRejected.store (false, std::memory_order_relaxed);
+        sourceUnavailableState.store (0, std::memory_order_relaxed);
+        readerIdentityValid.store (true, std::memory_order_relaxed);
+        sourceVerified.store (true, std::memory_order_relaxed);
+        const juce::ScopedLock identity (identityLock);
+        publishedOwner = decode->openedPinnedSource;
+        publishedOpen = generation;
+        activeGeneration.store (generation, std::memory_order_release);
+        openState.store (true, std::memory_order_release);
+        return generation;
+    }
+
 #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
 void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, const RuntimeSource&, bool);
 #endif
@@ -32,9 +236,21 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
     const auto mappedCueStart = outputSample (cue->startSample, cue->sampleRateHz, next.hostSampleRateHz);
     const auto mappedCueEnd = outputSample (cue->endSample, cue->sampleRateHz, next.hostSampleRateHz);
     const auto& sourceKey = prepared.sourceKey;
+    const bool waitingBlind = versionBlindWaiting.load (std::memory_order_acquire);
+    const bool reattachingBlind = waitingBlind
+        && verifiedBlindReattach (*candidate, *selectedSource, next.manifestRevision);
+    const bool reattachingVersion = reattachingBlind
+        || (versionComparison && verifiedNormalReattach (*candidate, *selectedSource, next.manifestRevision));
+    if (waitingBlind && !reattachingBlind)
+    {
+        next.state = RuntimeState::waiting;
+        next.rejectionCode = "reference_selection_unavailable";
+        publish (std::move (next));
+        return;
+    }
     if (prepared.staged && audible == nullptr)
     {
-        activePages.store (&nextPages(), std::memory_order_release);
+        activatePageBank (nextPages());
         activeSourceKey = sourceKey;
     }
     if (audible == nullptr && currentPages().sourceInvalidated() && prepared.staged)
@@ -42,34 +258,42 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
         failClosedToA(); next.state = RuntimeState::rejected;
         next.rejectionCode = "reference_source_changed"; publish (std::move (next)); return;
     }
-    if (audible == nullptr && (sourceKey != activeSourceKey || ! currentPages().sourceOpen()))
+    if (audible == nullptr && (sourceKey != activeSourceKey || ! currentPages().sourceOpen()
+                             || (reattachingVersion && !versionReplacementOpened)))
     {
+        if (reattachingBlind) blindReattachAlignment.reset();
         revokeAuditionPublication();
         if (blind.ongoing())
-            invalidateBlind();
+        {
+            if (!reattachingBlind) invalidateBlind();
+        }
         else
             selectA();
         KIRIN_REFERENCE_STAGE_FOR_TEST (this, "pages_close"); currentPages().close();
         KIRIN_REFERENCE_STAGE_FOR_TEST (this, "pages_open");
-        const auto pinned = std::make_shared<revision_detail::PinnedSource> (selectedSource);
        #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
         observeReferenceSwitchPages (this, selection.generation, *selectedSource, true);
        #endif
-        const auto openFailure = currentPages().open (*selectedSource, configuration.sampleRate,
-            configuration.channels, true, [this, pinned] (RuntimeFileRevision& revision) { return pinned->verified (sourceRepository, revision); },
-            pinned->input(), [pinned] { return pinned->sameIdentity(); }, [pinned] { return pinned->wasRejected(); },
-                pinned->authorityOwner(), pinned->invalidation(), pinned->initialInvalidation(), [pinned] { return pinned->readSucceeded(); });
+        const auto openFailure = reattachingVersion ? openReattachBank (selectedSource, configuration)
+            : currentPages().openPinned (std::make_shared<revision_detail::PinnedSource> (selectedSource),
+                                        sourceRepository, configuration.sampleRate, configuration.channels, true);
        #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
         observeReferenceSwitchPages (this, selection.generation, *selectedSource, false);
        #endif
         if (openFailure.isNotEmpty() || currentPages().sourceInvalidated())
         {
+            if (openFailure == "reference_reattach_choose_source")
+            {
+                const juce::ScopedLock lock (stateLock);
+                endReattachForManualSelectionLocked (selection.generation);
+            }
             next.state = openFailure == "reference_source_revalidating" ? RuntimeState::waiting : RuntimeState::rejected;
             next.rejectionCode = openFailure.isNotEmpty() ? openFailure : "reference_source_changed";
             publish (std::move (next));
             return;
         }
         activeSourceKey = sourceKey;
+        if (reattachingVersion) versionReplacementOpened = true;
     }
     next.sourceStorageNotice = revision_detail::snapshotFor (*selectedSource)->storageNotice();
     KIRIN_REFERENCE_STAGE_FOR_TEST (this, "pages_open_done"); workerSource = selectedSource;
@@ -94,7 +318,7 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
         followOffset.store (0, std::memory_order_relaxed);  // FOLLOW A の手のずらしは曲・区間が替われば 0
         if (audible != nullptr)
         {
-            activePages.store (&nextPages(), std::memory_order_release);
+            activatePageBank (nextPages());
             bLinearGain.store (audible->linearGain, std::memory_order_release);
             normalSwitchSerial.fetch_add (1, std::memory_order_acq_rel);
             activeSourceKey = sourceKey;
@@ -122,6 +346,7 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
         && presetAdoptionTransport.write (configuration.identity, prepared.event.manifestRevision,
             prepared.sourceTemplateArtifact, prepared.event.presetArtifact, prepared.preparedAtMs))
         activePresetAdoptionKey = prepared.adoptionKey;
+    if (versionComparison && candidate->sourceKind == "work_version") rememberVersionMount (*selectedSource);
     {
         const juce::ScopedLock lock (stateLock);
         if (requestedConfiguration.generation != configuration.generation

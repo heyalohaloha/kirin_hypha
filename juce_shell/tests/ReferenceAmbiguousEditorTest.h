@@ -74,6 +74,8 @@ inline void verifyInitialSourceRecoveryFromEditor (const juce::File& sandbox)
         r.clock.playing = !stopped; r.expectOrdinaryAudio = false;
         r.post->refreshLicenseForUserAction();
         r.view().onDomainChange (observatory::Domain::reference);
+        const bool verifyAt200 = failure == 1 && stopped && !cancel;
+        if (verifyAt200) r.editor->setSize (600, 400);
         auto due = std::chrono::steady_clock::now();
         const auto period = std::chrono::nanoseconds (512LL * 1'000'000'000LL / 48000);
         std::uint64_t callbackCount = 0;
@@ -125,7 +127,15 @@ inline void verifyInitialSourceRecoveryFromEditor (const juce::File& sandbox)
                  "the real editor exposes the source state before the press");
         auto* button = dynamic_cast<juce::Button*> (find (*r.editor, "reference-c"));
         require (button != nullptr, "the shipping editor exposes the real C button");
-        button->onClick(); feed();
+        const auto hostBounds = r.editor->getBounds();
+        button->onClick();
+        if (verifyAt200)
+        {
+            require (hostBounds.getWidth() == 600 && hostBounds.getHeight() == 400
+                     && r.editor->getBounds() == hostBounds, "one C press does not request a resize at 200%");
+            r.editor->setBounds (hostBounds); // host retains its 200% bounds before playback.
+        }
+        feed();
         const auto queued = r.post->referenceAuditionSnapshot();
         require ((failure == 1 && !stopped && queued.bSelected)
                      || queued.switchingSlot == 2 || (queued.pendingAudition.waiting() && queued.pendingAudition.slot == 2),
@@ -150,6 +160,9 @@ inline void verifyInitialSourceRecoveryFromEditor (const juce::File& sandbox)
                               "playback completes the held request without another press");
         for (int n = 0; n < 8; ++n) feed();
         const auto completed = r.post->referenceAuditionSnapshot();
+        if (verifyAt200)
+            require (completed.audibleComparisonSlot == 2 && r.editor->getBounds() == hostBounds,
+                     "the same 200% press reaches C audio with retained host bounds");
         require (!cancel || (!completed.pendingAudition.waiting() && completed.switchingSlot == 0),
                  "A cancels every pending start after source recovery and live callbacks");
         double power = 0.0, sine = 0.0, cosine = 0.0;
@@ -212,8 +225,9 @@ inline void verifyAmbiguousVersionFromEditor (const juce::File& sandbox)
         r.wallClock.advanceBlock (512, 48000); r.clock.position += 512;
         (r.post.get()->*privateMember (NoticeProcessorTick {}))();
         (r.editor.get()->*privateMember (NoticeEditorTick {}))();
-        due += std::chrono::nanoseconds (512LL * 1000000000LL / 48000);
-        if (std::chrono::steady_clock::now() < due) std::this_thread::sleep_until (due);
+        // Never faster than real time, and no burst after a slow callback: the workers keep their share.
+        due = std::max (due, std::chrono::steady_clock::now()) + std::chrono::nanoseconds (512LL * 1000000000LL / 48000);
+        std::this_thread::sleep_until (due);
     };
     for (int n = 0; n < 200 && r.post->referenceAuditionSnapshot().versions.empty(); ++n) feed();
     auto snapshot = r.post->referenceAuditionSnapshot();

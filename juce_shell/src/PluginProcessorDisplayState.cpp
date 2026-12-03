@@ -2,6 +2,7 @@
 #include "HyphaObservatoryResizeContract.h"
 #include "HyphaMetricReferenceZero.h"
 #include "kirin_hypha_vu_calibration_ffi.h"
+#include "kirin_hypha_watch_metadata.h"
 
 void KirinHyphaProcessorBase::setObservatoryDomainPreference (uint8_t value)
 {
@@ -35,6 +36,12 @@ void KirinHyphaProcessorBase::setMeterContextPreference (
         encoded, std::memory_order_acq_rel) != encoded;
     if (changed)
     {
+        {
+            const juce::ScopedLock lock (handleLock);
+            if (hyphaHandle != nullptr)
+                kirin_hypha_watch_set_measurement (hyphaHandle,
+                    hypha::meter_context::watchContextCode (meterContextPreference()));
+        }
         // The explicit context chooses the Blind gain policy. Never continue a prepared or active
         // trial under a newly selected context.
         localBlindProductSession.invalidate();

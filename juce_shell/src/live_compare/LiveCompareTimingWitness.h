@@ -25,6 +25,7 @@ struct TimingHeader
     // PRE's wall-clock reading and thread for this callback (LiveCompareChainTiming.h).
     std::atomic<std::uint64_t> wallNanos { 0 }, thread { 0 };
     std::atomic<std::uint64_t> runtimeChainA { 0 }, runtimeChainB { 0 }, runtimeRevision { 0 };
+    W5PdcStampWire w5Pdc;
     AtomicIntervals intervals;
 };
 
@@ -78,6 +79,7 @@ inline bool readTiming (const TimingHeader& h, TimingSnapshot& result) noexcept
     next.block.runtimeChainB = h.runtimeChainB.load (std::memory_order_relaxed);
     next.block.runtimeRevision = h.runtimeRevision.load (std::memory_order_relaxed);
     next.anchor.intervals = h.intervals.load();
+    next.block.w5Pdc = h.w5Pdc.load();
     next.origin = h.origin.load (std::memory_order_relaxed);
     next.anchor.runStart = h.start.load (std::memory_order_relaxed);
     if (! checkedClockSubtract (next.anchor.runStart, next.origin, next.anchor.runProject))
@@ -104,10 +106,14 @@ inline bool readTiming (const TimingHeader& h, TimingSnapshot& result) noexcept
 
 // PRE Audio Thread. Always records clock continuity; no input pointer, samples, demand, or gain.
 // A stop/gap/missing clock/seek/range or tempo edit fences the old origin immediately.
+struct W5Published {
+    std::uint64_t ownerA = 0, ownerB = 0, run = 0, sequence = 0;
+};
+
 class TimingPublisher
 {
 public:
-    TimelineStep observe (TimingHeader& h, const BlockClock& block, double rate) noexcept
+    TimelineStep observe (TimingHeader& h, const BlockClock& block, double rate, W5Published* out = nullptr) noexcept
     {
         if (h.sequence.load (std::memory_order_relaxed) == 0)
         {
@@ -168,6 +174,7 @@ public:
         h.runtimeChainB.store (block.runtimeChainB, std::memory_order_relaxed);
         h.runtimeRevision.store (block.runtimeRevision, std::memory_order_relaxed);
         h.intervals.store (intervals);
+        h.w5Pdc.store (block.w5Pdc);
         h.origin.store (origin, std::memory_order_relaxed);
         h.start.store (start, std::memory_order_relaxed);
         h.loopClock.store (loopClock, std::memory_order_relaxed);
@@ -180,6 +187,9 @@ public:
         h.wallNanos.store (block.wallNanos, std::memory_order_relaxed);
         h.thread.store (block.thread, std::memory_order_relaxed);
         h.sequence.store (seq + 2, std::memory_order_release);
+        if (out != nullptr && active)
+            *out = { h.ownerA.load (std::memory_order_relaxed), h.ownerB.load (std::memory_order_relaxed),
+                     generation, seq + 2 };
         havePrevious = active;
         previousBlock = compared;
         // The PCM run and MATCH history must end at the same proof boundary as metadata.

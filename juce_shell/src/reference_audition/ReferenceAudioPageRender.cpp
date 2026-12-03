@@ -22,6 +22,25 @@ namespace hypha::reference_audition
     }
    #endif
 
+    void AudioPages::request (std::int64_t sourcePosition) noexcept
+    {
+        if (sourcePosition >= 0)
+            requestedPosition.store (sourcePosition, std::memory_order_release);
+    }
+
+    void AudioPages::setPinnedCue (std::int64_t cueStart,
+                                   std::int64_t cueEnd,
+                                   bool loopEnabled) noexcept
+    {
+        {
+            const juce::ScopedLock lock (cueLock);
+            pinnedCueStart = cueStart;
+            pinnedCueEnd = cueEnd;
+            pinnedCueLoops = loopEnabled && cueStart >= 0 && cueEnd > cueStart;
+        }
+        notify();
+    }
+
     bool AudioPages::containsReady (std::int64_t pageStart,
                                     std::uint64_t expectedGeneration) const noexcept
     {

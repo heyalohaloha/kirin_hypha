@@ -1,6 +1,11 @@
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
+use std::time::Instant;
+
+#[path = "spectrum_runtime_watch.rs"]
+mod watch;
+pub(crate) use watch::{WatchSpectrumFrames, WatchSpectrumProof};
 
 use super::{SpectrumRuntime, NO_PRESENTATION_POSITION};
 use crate::perceptual::PerceptualFrame;
@@ -13,13 +18,26 @@ pub const PERCEPTUAL_HISTORY_CAPACITY: usize = 16;
 pub(super) struct StampedSnapshot<T> {
     pub(super) value: T,
     pub(super) identity: SnapshotIdentity,
+    // Only the already-running Spectrum worker sets this, alongside its published value.
+    pub(super) spectrum_written_at: Option<Instant>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct SnapshotIdentity {
+pub(crate) struct SnapshotIdentity {
     pub(super) stream_generation: u64,
     pub(super) selection: u64,
     pub(super) clock_definition: u64,
+}
+
+pub(crate) enum SpectrumHistoryRead {
+    Ready {
+        history: SpectrumHistory,
+        clock: Option<super::SpectrumClockKind>,
+        identity: SnapshotIdentity,
+        written_at: Option<Instant>,
+    },
+    Busy(SnapshotIdentity),
+    Unavailable,
 }
 
 impl<T> StampedSnapshot<T> {
@@ -27,12 +45,14 @@ impl<T> StampedSnapshot<T> {
         Self {
             value,
             identity: SnapshotIdentity::default(),
+            spectrum_written_at: None,
         }
     }
 
     pub(super) fn clear_to(&mut self, value: T) {
         self.value = value;
         self.identity = SnapshotIdentity::default();
+        self.spectrum_written_at = None;
     }
 }
 
@@ -97,9 +117,9 @@ impl SpectrumHistory {
         }
     }
 
-    pub(crate) fn push(&mut self, frame: SpectrumFrame) {
+    pub(crate) fn push(&mut self, frame: SpectrumFrame) -> bool {
         if !frame.has_valid_layout() {
-            return;
+            return false;
         }
         if self.frames.back().is_some_and(|newest| {
             !newest.same_analysis_layout(&frame) || newest.generation != frame.generation
@@ -119,6 +139,7 @@ impl SpectrumHistory {
             self.frames.pop_front();
         }
         self.frames.push_back(frame);
+        true
     }
 
     /// Presentation identity retained beyond the short recovery ring. Never a measurement value.
@@ -171,6 +192,9 @@ pub struct SpectrumRuntimeStats {
     pub analyzed_absolute_frames: u64,
     pub analyzed_mid_side_frames: u64,
 }
+
+#[path = "spectrum_runtime_exchange_read.rs"]
+mod exchange_read;
 
 impl SpectrumRuntime {
     fn try_current_snapshot<T: Clone>(

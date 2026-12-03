@@ -155,7 +155,7 @@ inline void blindRecheckDoesNotRevealAssignment (int channels)
                  && std::abs (post.liveCompareStatus().gain - gain) < 1.0e-9f,
                  "rechecking keeps the same anonymous assignment, selection and approved gain");
         chain.clean ("anonymous recovery uses only the newly confirmed address");
-        chain.run (4);
+        chain.run (28); // without a confirmed position either source is heard for the same half second
         require (post.liveBlindStatus().trial.played == 3 && post.revealLiveBlind(),
                  "both assignments can reveal after the requested source actually sounded");
     }
@@ -311,7 +311,7 @@ inline void alignmentBelongsToPreOwner (int channels)
     chain.run (4);
     require (post.startLiveCompare() == StartResult::started, "same paired PRE can start with a new owner");
     post.selectLiveComparePre (true);
-    const auto* mapping = LiveTimingFixtureAccess::publishedRing (post);
+    const auto mapping = LiveTimingFixtureAccess::publishedRing (post);
     require (mapping != nullptr && mapping->ring() != nullptr, "new PRE ring is open");
     const auto& timing = mapping->ring()->header.timing;
     require (timing.ownerA.load() != old.alignContext.ownerA || timing.ownerB.load() != old.alignContext.ownerB,

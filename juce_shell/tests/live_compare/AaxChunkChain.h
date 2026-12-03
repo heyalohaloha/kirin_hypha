@@ -74,6 +74,7 @@ struct Options
     bool preRightSilent = false;        // PRE's right is silent
     float postRightDc = 0.0f;           // POST's right adds this DC (an outboard's offset)
     bool candidate = false;             // A/B: alignment is verified and withdrawals fade
+    bool verifyAlign = false;           // LISTEN and BLIND as the product: alignment is verified too
 };
 
 class Chain
@@ -217,7 +218,7 @@ private:
         decision = {};
         report = renderer.render (*ring, key, rate, b, out, 2, preSelected, 1.0f, level, 1.0f, 1.0f,
                                   blindTrial, RecoveryReason::none, &decision,
-                                  { {}, true, true, options.candidate }, 0, options.candidate);
+                                  { {}, true, true, options.candidate || options.verifyAlign, { options.candidate } }, 0, options.candidate);
         renderedClock = b.clock;
         if (report.timelineChanged) renewal.lost (report.loss, true);
         if (options.record)

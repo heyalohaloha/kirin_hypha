@@ -1,4 +1,5 @@
 #pragma once
+#include "HyphaSharedReferenceSongLabel.h"
 #include "HyphaMetricNeedle.h"
 #include "HyphaUiPreferences.h"
 #include "HyphaVuCalibrationFile.h"
@@ -95,9 +96,7 @@ public:
         if (!zero.reason.empty()) fields << ' ' << zero.reason; // Optional field: old ten-field records remain valid.
         const auto prefix = juce::String ("KHMZ1\n") + scope + "\n" + juce::String (fields.str()) + "\n";
         if (prefix.getNumBytesAsUTF8() + 1 > 256) return {};
-        auto name = zero.song.replaceCharacters ("\r\n", "  ");
-        while (prefix.getNumBytesAsUTF8() + name.getNumBytesAsUTF8() + 1 > 256)
-            name = name.dropLastCharacters (1);
+        const auto name = reference_ui::sharedReferenceSongLabel (zero.song, 256 - prefix.getNumBytesAsUTF8() - 1);
         return prefix + name + "\n";
     }
 

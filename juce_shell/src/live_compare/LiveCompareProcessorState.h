@@ -1,4 +1,5 @@
 #pragma once
+#include "../local_blind/CountedPublicationSlot.h"
 
 #include <mutex>
 
@@ -23,7 +24,7 @@
 #include "LiveBlindPreparation.h"
 #include "LiveCompareContentHold.h"
 #include "LiveCompareWaitNotice.h"
-#include "CertifiedProjectAnalysisClock.h"
+#include "W5WatchLane.h"
 #include "LiveCompareLoopGuidance.h"
 #include "RecordLoopWrapWitness.h"
 #include "ReaperChainStatus.h"
@@ -174,10 +175,12 @@ struct ProcessorState
     std::atomic<std::uint64_t> timelineGeneration { 0 };
     std::atomic<std::uint64_t> matchGeneration { 0 };
     std::uint64_t blindApprovalTimeline = 0;
-    local_blind::RtPublicationSlot<SharedRingMapping> ring;
+    local_blind::CountedPublicationSlot<SharedRingMapping> ring;
     PreFeeder feeder;
     PairedAnalysisClock analysisClock;
     CertifiedProjectAnalysisClock projectAnalysisClock;
+    W5WatchLane w5Watch;
+    W5CallbackFacts w5Facts; // Audio Thread only
     PostRenderer renderer;
     ContinuousClock clock;
     AaxChunkPosition chunkPosition; // Audio Thread only
@@ -185,7 +188,7 @@ struct ProcessorState
     std::uint64_t formatSeen = 0;                      // Audio Thread only
     GapDetector gaps;
     ReaperCallbackContinuity reaperContinuity;
-    std::uint8_t clockAuthority = 0;       // prepareToPlay, host suspends Audio Thread
+    std::atomic<std::uint8_t> clockAuthority { 0 }; // prepareToPlay also races the W5 message-thread poll
     std::uint32_t maximumDelaySamples = 0; // certified host bound, never a measured guess
     TimingPreparation preparation;
     ChainTimingMeter chain; // POST, display only: the host work between PRE's callback and its own
@@ -235,7 +238,7 @@ struct ProcessorState
     AlignContext alignServiced;                  // message thread: the monitor's pair and format
     std::uint64_t alignPreferenceSeen = 0;
     AlignContext alignContext() const noexcept
-    { const auto* mapping = ring.control(); return alignContext (mapping != nullptr ? mapping->ring() : nullptr); }
+    { const auto mapping = ring.borrowControl(); return alignContext (mapping != nullptr ? mapping->ring() : nullptr); }
     AlignContext alignContext (const Ring* source) const noexcept
     {
         const AlignContext context { authority.ticket(), alignFormat.load (std::memory_order_acquire) };

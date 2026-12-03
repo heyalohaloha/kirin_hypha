@@ -1,6 +1,8 @@
 #pragma once
 #include "LiveCompareTimingWitness.h"
 #include "CandidateTransfer.h"
+#include "W5PreCoverage.h"
+#include "W5LinearCoverage.h"
 
 #include <algorithm>
 #include <atomic>
@@ -15,9 +17,9 @@ namespace hypha::live_compare
 // field and sample is a lock-free atomic, so PRE and POST running concurrently is race-free rather
 // than merely detected. The layout is the same in both processes of a pair and never resized.
 constexpr std::uint32_t ringMagic = 0x4B4C4331u; // "KLC1"
-// PRE and POST ship together. 16 keeps each candidate request's return receipt under its token.
+// Version 19 adds independently qualified W5 non-LOOP timing and accepted coverage.
 // Older mappings must not be interpreted with this layout.
-constexpr std::uint32_t ringVersion = 16;
+constexpr std::uint32_t ringVersion = 20;
 constexpr std::uint32_t ringChannels = 2;
 constexpr std::uint32_t ringCapacityFrames = 1u << 20; // power of two: about 5.46 s at 192 kHz
 constexpr std::uint32_t ringDescriptors = 1024;
@@ -75,6 +77,13 @@ struct RingHeader
     std::atomic<std::uint32_t> anchorFlags { 0 }; // bit 0: linear origin; bit 1: loop anchor
     std::atomic<double> loopPpq { 0 }, loopStart { 0 }, loopEnd { 0 }, loopBpm { 0 };
     CandidateTransfer candidate; // optional A/B authority; ordinary LIVE leaves it idle
+    // One writer, exactly once before ready. Readers acquire ready before reading the arrays.
+    char w5Project[65] {}, w5Instance[65] {};
+    std::atomic<std::uint32_t> w5Channels { 0 }, w5Process { 0 };
+    W5PreCoveragePublication w5Coverage;
+    W5LinearCoveragePublication w5LinearCoverage;
+    // Single owner: PRE control service. Audio timing is still the only source of PCM proof.
+    std::atomic<std::uint64_t> w5CurrentControl { 0 };
     TimingHeader timing; // clock-only preparation; never authorises output or claims PCM exists
     BlockDescriptor descriptors[ringDescriptors];
 };
@@ -113,6 +122,9 @@ struct Ring
         h.timingGeneration.store (0, std::memory_order_relaxed);
         h.reportWord.store (0, std::memory_order_relaxed);
         h.anchorFlags.store (0, std::memory_order_relaxed);
+        h.w5Coverage.store ({});
+        h.w5LinearCoverage.store ({});
+        h.w5CurrentControl.store (0, std::memory_order_relaxed);
         h.timing.flags.store (0, std::memory_order_relaxed);
         h.timing.proof.store (0, std::memory_order_relaxed);
         h.timing.outputPresentation.store (0, std::memory_order_relaxed);
@@ -120,6 +132,7 @@ struct Ring
         h.timing.runtimeChainA.store (0, std::memory_order_relaxed);
         h.timing.runtimeChainB.store (0, std::memory_order_relaxed);
         h.timing.runtimeRevision.store (0, std::memory_order_relaxed);
+        h.timing.w5Pdc.store ({});
         h.timing.intervals.store ({});
         h.timing.loopSamples.store (0, std::memory_order_relaxed);
         h.timing.generation.store (0, std::memory_order_relaxed);

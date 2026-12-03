@@ -96,7 +96,7 @@ inline void verifyReferenceCheckPage()
     state.cueStartSeconds = 62.0; state.cueEndSeconds = 92.0; state.sourceDurationSeconds = 295.0; state.cueLoops = true;
 
     require (std::abs (reference_ui::comparisonGainDb (state) + 3.0) < 1.0e-9
-                 && reference_ui::matchReadout (state) == juce::String (juce::CharPointer_UTF8 ("ON PLAY / C \xe2\x88\x92" "3.0 dB")),
+                 && reference_ui::matchReadout (state) == juce::String (juce::CharPointer_UTF8 ("ON PLAY: C \xe2\x88\x92" "3.0 dB")),
              "before C plays, the page says the gain C will play at");
     // 仕様 C：C は待たない。押す前に数えるものは無く、鳴らしてから状態の行が進み具合を言う。
     {
@@ -106,7 +106,7 @@ inline void verifyReferenceCheckPage()
         waiting.bSelected = waiting.matchProvisional = true; waiting.audibleComparisonSlot = waiting.comparisonSlot = 2;
         waiting.tracking = reference_audition::TrackingState::fixed;
         const auto text = reference_ui::referenceStatusLine (waiting).text, line = text.fromFirstOccurrenceOf ("LOOP  /  ", false, false).upToFirstOccurrenceOf ("  /  ", false, false);
-        require (text.contains ("1:02-1:32 LOOP  /  ") && line == "LEVEL MATCHING A 12 OF 30 S" && i18n::translate (line, i18n::Language::japanese) != line,
+        require (text.contains ("1:02-1:32 LOOP  /  ") && line == "LEVEL MATCHING A 12 OF 30 s" && i18n::translate (line, i18n::Language::japanese) != line,
                  "while C plays and A fills the Cue's window, the status line names the looped section, then how far it has come");
     }
     // 2026-10-04：凡例は比べる側が曲のどの部分かを言う。B は時刻も添える。
@@ -114,7 +114,7 @@ inline void verifyReferenceCheckPage()
         using reference_audition::CuePart;
         const auto nan = std::numeric_limits<double>::quiet_NaN();
         require (reference_ui::cuePartLegend ("B", CuePart::chorus, 62.0, 84.0, true) == "B CHORUS 1:02-1:24"
-                     && reference_ui::cuePartLegend ("B", CuePart::loudest, 45.0, 75.0, true) == "B LOUDEST 30 S 0:45-1:15"
+                     && reference_ui::cuePartLegend ("B", CuePart::loudest, 45.0, 75.0, true) == "B LOUDEST 30 s 0:45-1:15"
                      && reference_ui::cuePartLegend ("B", CuePart::cue, 5.0, 15.0, true) == "B CUE 0:05-0:15"
                      && reference_ui::cuePartLegend ("B", CuePart::whole, 0.0, 259.0, true) == "B WHOLE"
                      && reference_ui::cuePartLegend ("C", CuePart::chorus, 62.0, 84.0, false) == "C CHORUS"
@@ -123,10 +123,10 @@ inline void verifyReferenceCheckPage()
         const auto japanese = [] (const juce::String& english) { return i18n::translate (english, i18n::Language::japanese); };
         require (japanese ("B CHORUS 1:02-1:24") == juce::String (juce::CharPointer_UTF8 ("B\xe3\x82\xb5\xe3\x83\x93 1:02-1:24"))
                      && japanese ("B WHOLE") == juce::String (juce::CharPointer_UTF8 ("B\xe6\x9b\xb2\xe5\x85\xa8\xe4\xbd\x93"))
-                     && japanese ("A LAST 18 S / C CHORUS")
+                     && japanese ("A LAST 18 s / C CHORUS")
                             == juce::String::fromUTF8 (u8"A直近18秒 ／ Cサビ")
-                     && japanese ("B LOUDEST 30 S 0:45-1:15") != "B LOUDEST 30 S 0:45-1:15"
-                     && japanese ("C LOUDEST 30 S") != "C LOUDEST 30 S" && japanese ("C WHOLE") != "C WHOLE",
+                     && japanese ("B LOUDEST 30 s 0:45-1:15") != "B LOUDEST 30 s 0:45-1:15"
+                     && japanese ("C LOUDEST 30 s") != "C LOUDEST 30 s" && japanese ("C WHOLE") != "C WHOLE",
                  "Japanese listening parts preserve source roles and time ranges");
         require (japanese (reference_ui::listeningGuide ('V')).contains (juce::String (juce::CharPointer_UTF8 ("\xe8\x80\xb3")))  // 耳
                      && japanese (reference_ui::listeningGuide ('C')).contains ("C")
@@ -369,8 +369,10 @@ inline void verifyReferenceCheckPage()
     panel.setPresentationContext (presentation::forEditor (600, 400));
     panel.setSize (588, 300);
     panel.setState (state);
-    require (! tabs->isVisible() && ! match->isVisible() && version->isVisible(), "200% keeps the selectors it had");
-    require (helpTextsOf (panel).empty() && ! reference_ui::help::shownInLine (*version),
+    // 200% C uses the compact C picker, not the pre-1.1.60 Version selector.
+    require (! tabs->isVisible() && match->isVisible() && ! version->isVisible(),
+             "200% C shows MATCH and does not expose the V selector");
+    require (helpTextsOf (panel).empty() && ! reference_ui::help::shownInLine (*match),
              "below 300% the help stays in the popups it had");
     panel.onSelectCheck = {}; panel.onSelectC = {}; panel.onMatch = {};
 

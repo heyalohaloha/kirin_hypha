@@ -222,6 +222,12 @@ pub fn spawn_watchdog(params: WatchdogParams) -> JoinHandle<()> {
 
                 // 新しい ring buffer と Measure Thread を生成
                 let (producer, consumer) = rtrb::RingBuffer::new(ring_capacity);
+                let (w5_tx, consumer) = if layout.channel_count() <= 2 {
+                    let (tx, rx) = crate::watch_playback_pass::w5::ingress::pair(consumer);
+                    (Some(tx), rx)
+                } else {
+                    (None, consumer.into())
+                };
                 // Snapshot the state machine before replacing its consumer. `generation` advances
                 // while Record is Entering and the session is installed before that advance, so a
                 // non-recording generation with a live session is pending entry, not a closed take.
@@ -253,7 +259,7 @@ pub fn spawn_watchdog(params: WatchdogParams) -> JoinHandle<()> {
                 );
 
                 // Audio Thread に最新 Producer の所有権を lock-free publish する。
-                producer_handoff.publish_from_watchdog(producer);
+                producer_handoff.publish_from_watchdog_with_w5(producer, w5_tx);
 
                 // Publish the durable generation fact before reporting the worker live.
                 measure_worker_generation.fetch_add(1, Ordering::Release);

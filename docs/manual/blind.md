@@ -22,7 +22,7 @@ sync with the screen. At small sizes where the screen control cannot fit legibly
 You can change the count only before the first answer of that trial. After an answer, the control
 shows progress such as **Round 3 of 5** and cannot be changed; you can choose again for the next trial.
 
-With **5** or **10** selected, BLIND asks **Which do you prefer?** in both PRE/POST and A/B comparisons. After both sources have
+With **5** or **10** selected, BLIND asks **Which do you prefer?** (**どちらが好みですか？** in Japanese) in both PRE/POST and A/B comparisons. After both sources have
 actually sounded in the current round, choose **1** or **2**. An interval where a substitute
 source played does not count as hearing the requested source.
 
@@ -42,8 +42,8 @@ occur when choosing at random, using a two-sided binomial calculation. This is a
 choices, not an assessment of the listener, an ABX identification test, or proof of better sound.
 
 Preference answers and hidden assignments remain in memory for the current trial, also while the
-window is closed: opening it again shows the same round, or the same RESULT, from which SAVE IMAGE can be
-opened again. END,
+window is closed. Reopening shows the same round or **BLIND RESULT**; use **SAVE IMAGE** to open the save sheet
+again from that result. END,
 restoring saved plug-in state, or changing the pair, format or owner clears them; restoring state does
 not resume a trial. Answers are not automatically written to disk, learned from, or used to change audio.
 The round-count setting is remembered separately. A previous GUESS-on setting is read as five rounds
@@ -101,8 +101,13 @@ reaching a correction of up to a second, POST stands in for at most one second i
 reason PRE was not playing; these waits and lines come at the same time whichever source is selected.
 Then PRE plays at its clock position with **Delay unmeasured** until it
 can. When a delay changes during a trial, both sources show **Delay changed: hear both sources**
-until you have listened to each of them for half a second: PRE takes the new position while the other source plays. A correction the host starts compensating itself is dropped. Source buttons show your selection, while internal played receipts count only the source that
-actually sounded.
+until you have switched sources and listened to each at the new timing for half a second. The
+former PRE position can still sound until you switch away; it does not count as newly heard.
+This notice does not take away a REVEAL you already earned. A correction the host starts
+compensating itself is dropped. Source buttons still show your selection.
+
+遅延が変わったらSOURCEを切り替え、新しい位置で両方を0.5秒ずつ聴くと、この表示が消えます。
+切り替える前に鳴った古い位置の音は、聴いたことに数えません。すでに REVEAL を押せる状態なら、表示が出ていても押せます。
 
 Restoring plug-in state also cancels the old trial and MATCH, even if the same PRE pair is restored.
 Existing attenuation stays held; an END already requested continues to actual normal level.

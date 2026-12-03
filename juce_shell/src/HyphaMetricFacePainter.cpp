@@ -1,4 +1,5 @@
 #include "HyphaMetricFacePainter.h"
+#include "HyphaMetricReferenceText.h"
 #include "HyphaTextStyle.h"
 #include "HyphaTheme.h"
 #include <array>
@@ -149,9 +150,15 @@ void paint (juce::Graphics& g, juce::Rectangle<int> bounds, const metric_needle:
     const bool compact = area.getHeight() < 220.0f;
     const bool tiny = area.getHeight() < 130.0f;
     const auto width = (area.getWidth() - 16) / 3.0f;
+    auto readoutContext = context;
+    readoutContext.referenceCompact = true;
+    const auto font = labelFont (readoutContext, typography::TextRole::legend, instrument);
+    const auto live = [&] (const char* side, double value) {
+        return liveValueText (frame, side, value, juce::String (side) + " " + number (value), font, width);
+    };
     const std::array<juce::String, 3> values {
-        juce::String (frame.ownIsPre ? "PRE " : "POST ") + number (facts.own),
-        frame.ownIsPre ? juce::String {} : "PRE " + number (facts.pre), "REF " + number (facts.reference)};
+        live (frame.ownIsPre ? "PRE" : "POST", facts.own),
+        frame.ownIsPre ? juce::String {} : live ("PRE", facts.pre), "REF " + number (facts.reference)};
     const std::array<juce::Colour, 3> colours {ivory, COL_SPECTRUM_PRE, COL_SPECTRUM_DELTA};
     for (std::size_t index = 0; index < values.size(); ++index)
         if (values[index].isNotEmpty())
@@ -159,7 +166,8 @@ void paint (juce::Graphics& g, juce::Rectangle<int> bounds, const metric_needle:
                   context, colours[index], trace);
     juce::String status;
     const bool unavailable = frame.status != metric_needle::Status::ready || !std::isfinite (frame.median);
-    if (frame.status == metric_needle::Status::measuring) status = text_style::shownText ("PREPARING");
+    if (unavailable && frame.liveWindowPending) status = text_style::shownText (comparisonWaitDetail);
+    else if (frame.status == metric_needle::Status::measuring) status = text_style::shownText ("PREPARING");
     else if (unavailable && !frame.reason.empty()) status = text_style::shownText (metric_needle::reasonText (frame.reason));
     else if (frame.status != metric_needle::Status::ready || !std::isfinite (frame.median)) status = text_style::shownText ("UNAVAILABLE");
     else status = "0 = " + juce::String (frame.median, 2) + " " + metric_needle::unit (frame.face);

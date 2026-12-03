@@ -1,5 +1,6 @@
 #pragma once
 #include "ReferenceRuntimeV2Controller.h"
+#include "ReferenceStartIntent.h"
 #include "ReferenceVisualObservation.h"
 #include "ReferenceAInputRelay.h"
 #include "ReferenceBlindSlot.h"
@@ -35,6 +36,8 @@ public:
     void setAnalysisOwner(KirinReferenceAnalysisOwner* owner) { analysis->replace(owner); }
     void configure (RuntimeIdentity, double, int);
     void setPresented (bool active) noexcept;
+    // Only the editor reports its lifetime; worker/preload observation does not.
+    void setEditorPresented (bool active, const void* editor = nullptr) noexcept;
     void setMetricOwnershipLease (std::shared_ptr<void> lease)
     { check.setMetricOwnershipLease (lease); reference.setMetricOwnershipLease (std::move (lease)); }
     void setMetricObservationEnabled (bool enabled) noexcept
@@ -48,6 +51,9 @@ public:
     bool makeTarget();
    #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
     void setBeforeMakePublishForTest (std::function<void()> probe) { beforeMakePublish = std::move (probe); }
+    void setBeforeBlindOutputForTest (std::function<void()> probe) { beforeBlindOutput = std::move (probe); }
+    void setBlindReceiptClockForTest (std::uint32_t ms) noexcept { blindReceiptTestMs.store (ms, std::memory_order_relaxed); }
+    void setAtBlindCommitForTest (std::function<void(bool)> probe) { atBlindCommit = std::move (probe); }
     void setBeforeCheckCommitForTest (std::function<void()> probe) { beforeCheckCommit = std::move (probe); }
    #endif
     void restoreSettings (const ReferenceComparisonSettings&);
@@ -69,7 +75,7 @@ public:
     bool retryCandidatePreparation();
     bool requestRecovery();
     bool selectB (double, double) noexcept;
-    bool selectC (double, double) noexcept;
+    bool selectC (double, double, const juce::String& expectedPlayback = {}) noexcept;
     bool selectRef (double, double) noexcept;              // B（REF）を鳴らす
     // B の曲。B が鳴っていれば鳴らしたまま準備して替える。loudness・peak は押したときの A（読めなければ NaN）。
     bool selectSong (const juce::String& songId, double loudness = std::numeric_limits<double>::quiet_NaN(),
@@ -97,16 +103,29 @@ public:
     bool pendingAuditionNeedsService() const;
     int pendingSlot() const; // 押した後に待っている役（無ければ 0）
     // 仕様 A：オフライン書き出し（Audio Thread が知らせる）・live 比較の開始では、停止前の選択へ自動で戻さない。
-    void noteOfflineRender() noexcept { offlineRenderSeen.store (true, std::memory_order_release); }
+    void noteOfflineRender() noexcept
+    {
+        offlineRenderEpoch.fetch_add (1, std::memory_order_acq_rel);
+        blindSafetyEpoch.fetch_add (1, std::memory_order_release);
+        offlineRenderSeen.store (true, std::memory_order_release);
+    }
     void forgetHeldAudition();
-    void selectA() noexcept;
+    void cancelVersionMediaReattach() noexcept;
+    void selectA (bool allowFade = true, bool explicitPress = false) noexcept;
     // PRE/POST Blind・LIVE BLIND の Blind の枠を押さえる（表で調べて、gateLock の中で）。B・C・V の戻す控えを譲らせるのは
     // Rust の許可が通った後（bindLocalBlind）。断られたときに利用者の選択を黙って失わない。
     bool reserveLocalBlind (output_owner::Activity = output_owner::Activity::localBlind);
     void bindLocalBlind(std::uint64_t);
     void releaseLocalBlind(std::uint64_t);
-    bool startBlind (double, double) noexcept;
+   #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
+    bool startBlind (double, double, std::uint64_t expectedWindowEpoch = 0, std::uint64_t expectedOfflineEpoch = 0,
+                     std::pair<int, int>* rejection = nullptr) noexcept;
     bool approveBlindLowerAAndStart (double, double) noexcept;
+   #endif
+    ReferenceStartIntent::Id requestBlind (ReferenceStartIntent::Press pressed, bool approveLowerA = false, bool callbackFresh = false);
+    bool endBlindRequest (ReferenceStartIntent::Id);
+    ReferenceStartIntent::View startView() const;
+    bool cancelPendingVersion (std::uint64_t intentId, const juce::String& identity, std::uint64_t selectedGeneration = 0);
     bool selectBlindStimulus (int) noexcept;
     bool answerBlind (int) noexcept;
     bool revealBlind() noexcept;
@@ -116,7 +135,11 @@ public:
     // allowed：ライセンスを含めて A を聞く・測る。inputAllowed：バイパス・書き出しでない（無ければ allowed）。
     void observeAInput (const juce::AudioBuffer<float>&, std::int64_t, bool, bool, bool, int clock = 0,
                         std::optional<bool> inputAllowed = {}, AInputClockSignature = {}) noexcept;
-    bool renderSelectedB (juce::AudioBuffer<float>&, std::int64_t, bool, bool, bool) noexcept;
+    bool hasW5Output() const noexcept {
+        return auditionHeld() || version.hasOutputPath() || check.hasOutputPath()
+            || reference.hasOutputPath() || heldA.held() || heldA.returning();
+    }
+    bool renderSelectedB (juce::AudioBuffer<float>&, std::int64_t, bool, bool, bool, BeforeAudioWrite = {}) noexcept;
     // 直前の block で実際に出力を持った役（1 V、2 C、3 B、無ければ 0）。選択ではなく鳴った事実（2026-10-18）。
     int outputSlot() const noexcept { return renderedSlot.load (std::memory_order_relaxed); }
     // A 側の窓の長さ（10 Hz のブロック数）。追従する役は 10 秒、C（固定）は Cue と同じ長さ。図の窓の選択では変わらない。
@@ -157,8 +180,18 @@ private:
     // どの道でも finishVersionBlindSession だけを通る。A はすぐ観測へ戻し、締め出しは V が出力を返し終えたとき（admit）に、
     // 返すものが無ければすぐ放す。中の Blind が END 以外で終わったとき（取り消し・DAW の状態の読み込み・作り直し・失効）は
     // reconcileVersionBlindSession が定期の処理で拾う。
+    enum class BlindStartResult { started, waitForPages, waitStopped, waitPosition, waitOutside, staleRequest, unsafe, busy, notReady, deniedOutput, runtimeRejected };
+    struct BlindStartOutcome
+    {
+        BlindStartResult result;
+        // This is the real renderer sequence and token, never the request ID.
+        ReferenceSessionIdentity session {};
+        RuntimeV2Controller::BlindRejectStage runtimeStage = RuntimeV2Controller::BlindRejectStage::none;
+    };
+    BlindStartOutcome tryStartBlind (double, double, std::uint64_t expectedWindowEpoch,
+                                     std::uint64_t expectedOfflineEpoch, ReferenceBlindApproval approval = {}, bool transfer = false) noexcept;
     bool beginBlindGuard();
-    void finishVersionBlindSession();
+    void finishVersionBlindSession (bool failedStartWithNormalV = false);
     void reconcileVersionBlindSession();
     void releaseVersionBlindGuard();
     void refreshObservation();
@@ -184,6 +217,8 @@ private:
    #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
     std::function<void()> beforeMakePublish;
     std::function<void()> beforeCheckCommit;
+    std::function<void(bool)> atBlindCommit;
+    std::function<void()> beforeBlindOutput;
    #endif
     juce::String versionId, receiverId;
     StateChanged stateChanged;
@@ -194,12 +229,15 @@ private:
         std::uint64_t safetyEpoch = 0;
         std::uint64_t intentId = 0;
         std::uint64_t startGeneration = 0;
+        RuntimeV2Controller::VersionBankBinding pressBank;
+        std::uint64_t pressSelection = 0, pressTicket = 0, pressAuditionEpoch = 0;
         double pageWaitSince = -1.0; // Control-thread monotonic time; slow I/O never cancels the choice.
         bool sawPlayback = false;
         bool resume = false; // 利用者の選択を同じ音・同じ gain で戻す（新しい MATCH はしない）
         bool switching = false; // 鳴っていた役の選択の替え（停止をまたいで待ち、失敗したら選択を手放す）
         double pressLoudness = std::numeric_limits<double>::quiet_NaN(), pressPeak = std::numeric_limits<double>::quiet_NaN();
     } pendingAudition; // selectionLock; control thread only.
+    bool bindReplacementPress (PendingIntent&); // selectionLock
     bool resumeWanted() const;
     bool armResume();
     void dropResume();
@@ -216,7 +254,8 @@ private:
     bool waitWhilePreparing (int slot, double loudness = std::numeric_limits<double>::quiet_NaN(),
                              double peak = std::numeric_limits<double>::quiet_NaN());
     bool queueAudition (int slot, std::uint64_t safetyEpoch, double loudness = std::numeric_limits<double>::quiet_NaN(),
-                        double peak = std::numeric_limits<double>::quiet_NaN());
+                        double peak = std::numeric_limits<double>::quiet_NaN(),
+                        const RuntimeV2Controller::VersionBankBinding* pressedBank = nullptr, std::uint64_t selection = 0);
     bool selectCheckRole (const std::function<bool()>& apply);
     bool preparingCheck() const { return switchSlot.load() == 2 && normalOutputSlot.load() == 2; }
     bool preparingReference() const { return switchSlot.load() == 3 && normalOutputSlot.load() == 3; }
@@ -233,20 +272,61 @@ private:
     std::vector<juce::String> songPreloadOrder; // selectionLock
     std::atomic<int> switchSlot { 0 };        // 選択を替えた役（1〜3）。公開されたら新しい MATCH で鳴らす
     std::uint64_t switchGeneration = 0;        // selectionLock：その役の替えた後の選択の世代
+    // Even: hidden. Odd: visible, with a new generation on every reopen.
+    std::atomic<std::uint64_t> referenceEditorGeneration { 0 };
     std::atomic<bool> offlineRenderSeen { false };
-    std::uint64_t pendingSequence = 0;
+    std::atomic<std::uint64_t> offlineRenderEpoch { 1 };
+    ReferenceStartIntent startOwner; // selectionLock; a single reservation for normal and Blind.
+    const void* presentingEditor = nullptr; // targetChoiceLock
+    juce::String blindSource;  // pinned identity of the selected V (targetChoiceLock)
+    ReferenceBlindApproval startApproval;
+    std::atomic<std::uint64_t> playingCallbackSerial { 0 };
+    std::uint64_t blindPressCallbackSerial = 0; // targetChoiceLock; fixed for the numbered request.
+    // Message thread publishes a request id; the audio thread alone publishes its first receipt.
+    std::atomic<std::uint64_t> crossRoleRequest { 0 }, crossRoleArrivalId { 0 };
+    static constexpr std::uint32_t blindHeartbeatWindowMs = 400;
+    std::atomic<std::uint32_t> crossRoleArrivalMs { 0 }, crossRoleArrivalGapMs { 0 };
+    std::uint32_t lastPlayingCallbackMs = 0; // Audio thread only.
+    bool lastCallbackPlayedVersion = false;  // Audio thread only.
+    // A BLIND wait that still holds normal V publishes its id. The audio thread alone reports
+    // the first playing block that arrived after the heartbeat window had lapsed.
+    std::atomic<std::uint64_t> inheritedVersionRequest { 0 }, inheritedVersionLapse { 0 };
+    std::uint32_t blindCrossRolePressedMs = 0;
+    std::uint32_t blindReceiptClock() const noexcept
+    {
+       #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
+        if (const auto ms = blindReceiptTestMs.load (std::memory_order_relaxed)) return ms;
+       #endif
+        return juce::Time::getMillisecondCounter();
+    }
+   #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
+    std::atomic<std::uint32_t> blindReceiptTestMs { 0 };
+   #endif
+    int blindCrossRoleSlot = 0; // targetChoiceLock
+    ReferenceStartIntent::Id expiredCrossRoleBlindId = 0; // selectionLock
+    int expiredCrossRoleSlot = 0; // selectionLock
+    std::uint64_t blindCrossRoleSafetyEpoch = 0;
+    bool liveBlindTransfer = false, blindInheritedNormalVersion = false, blindCrossRoleUnconfirmed = false;
+    std::atomic<std::uint64_t> blindSafetyEpoch { 1 };
+    ReferenceStartIntent::Identity startIdentity (int slot) const;
+    bool serviceBlindIntent (double, double, bool);
+    void invalidateBlindWait();
+    bool recordAuditionIntent (PendingIntent&);
+
     std::atomic<std::uint64_t> activePendingIntent { 0 };
     std::atomic<std::uint64_t> pendingSafetyEpoch { 0 };
     std::atomic<int> pendingInputSafety { -1 }; // -1: no callback yet, 0: forbidden, 1: allowed.
     std::optional<ReferenceComparisonSettings> pendingSettings;
     bool configured = false;
     std::atomic<int> viewedSlot { 2 }, normalOutputSlot { 0 };
+    std::uint64_t restoreEpoch = 1; // selectionLock; restore invalidates even unchanged source.
     std::uint64_t aWindowEpoch = 1;  // selectionLock：役の切替・復元・形式の変更・Blind の開始で進める（AWindowTarget）
     std::atomic<int> renderedSlot { 0 };  // Audio Thread が store だけする（outputSlot）
     std::atomic<bool> versionChosen { false };
     bool versionAuto = false; // selectionLock：V の Version は AUTO が選んだ（利用者が選ぶと false）
     bool rtPlaying = false, rtInputAllowed = false, rtInputObserved = false;
     juce::AudioBuffer<float> bScratch { 2, 8192 }, cScratch { 2, 8192 }, rScratch { 2, 8192 };
+    float checkHandoffBlend[8192] {}, referenceHandoffBlend[8192] {};
     HeldAttenuation heldA;  // 承認して A（POST の出力全体）を下げている量。RETURN まで保つ
     std::shared_ptr<ReferenceAnalysis> analysis=std::make_shared<ReferenceAnalysis>();
     std::shared_ptr<VisualPreferences> visualPreferences = std::make_shared<VisualPreferences>();  // 観測スレッドが読むので visual より先に作る

@@ -10,6 +10,7 @@
 #include "BlindGuessImageTest.h"
 #include "ListenAccessibleNamesTest.h"
 #include "BlindImageNameEditingTest.h"
+#include "RefBadgeWidthContract.h"
 #include <charconv>
 #include <stdexcept>
 #include <string_view>
@@ -51,6 +52,7 @@ try
     if (mode == "--keep-tail-notice-only") verifyKeepTailNoticeLayout (require);
     else if (all || mode == "--recovery-only")
     {
+        verifyRefBadgeWidth (require);
         verifyBlindImageNameEditing();
         verifyListenAccessibleNames();
         verifyRecoveryGuidance (require);

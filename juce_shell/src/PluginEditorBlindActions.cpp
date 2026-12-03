@@ -3,7 +3,8 @@
 #if ! KIRIN_HYPHA_PRE_DISPLAY
 bool KirinHyphaEditor::blindRunning() const
 {
-    return localBlindOpen || liveBlindOpen || processorRef.referenceAuditionSnapshot().blindPhase
+    return localBlindOpen || liveBlindOpen || processorRef.referenceStartView().kind == hypha::reference_audition::ReferenceStartIntent::Kind::versionBlind
+        || processorRef.referenceAuditionSnapshot().blindPhase
         != hypha::reference_audition::BlindPhase::inactive;
 }
 

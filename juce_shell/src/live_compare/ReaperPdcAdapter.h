@@ -20,6 +20,8 @@ public:
     bool monitoring() const noexcept { return inspecting; } // message thread only
     ReaperChainRestriction restriction() const noexcept { return limitation.load(); }
     void service (bool interested, bool returnOnly = false);
+    std::uint64_t currentW5Control (std::uint64_t now) const noexcept
+    { return active.load (std::memory_order_acquire) ? mailbox.currentW5Control (now) : 0; }
     std::vector<ReaperCandidateName> candidateNames() const; // explicit menu read, including stopped transport
     void observe (BlockClock& block, double rate, bool usable) noexcept
     { if (active.load (std::memory_order_relaxed)) mailbox.observe (block, rate, usable); }

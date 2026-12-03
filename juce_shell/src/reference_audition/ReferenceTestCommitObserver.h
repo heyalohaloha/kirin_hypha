@@ -42,6 +42,8 @@ inline void observeReferenceTestNotesAcceptedBoundary(const void* owner, const c
 }
 bool pauseReferenceTestCaptureWorker (const void*, int timeoutMs);
 void beforeReferenceTestCaptureService (const void*);
+void resetReferenceTestCaptureTurns (const void*);
+bool waitForReferenceTestCaptureTurns (const void*, unsigned turns);
 void resumeReferenceTestCaptureWorker (const void*) noexcept;
 std::uint64_t requestReferenceTestWorkspaceRefresh (const void*) noexcept;
 bool consumeReferenceTestWorkspaceRefresh (const void*) noexcept;

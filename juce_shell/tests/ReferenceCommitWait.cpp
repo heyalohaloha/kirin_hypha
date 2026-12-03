@@ -23,6 +23,8 @@ struct Commits
     std::condition_variable changed;
     std::uint64_t sequence = 0;
     std::unordered_map<const void*, const char*> workerStages;
+    const void* turnController = nullptr;
+    unsigned captureTurns = 0;
     const void* pauseController = nullptr;
     bool pauseEntered = false, pauseReleased = false;
     const void* refreshController = nullptr;
@@ -84,10 +86,28 @@ void beforeReferenceTestCaptureService (const void* controller)
 {
     auto& state = commits();
     std::unique_lock<std::mutex> lock (state.mutex);
+    if (state.turnController == controller)
+    {
+        ++state.captureTurns;
+        state.changed.notify_all();
+    }
     if (state.pauseController != controller) return;
     state.pauseEntered = true; state.changed.notify_all();
     state.changed.wait (lock, [&] { return state.pauseReleased; });
     state.pauseController = nullptr;
+}
+void resetReferenceTestCaptureTurns (const void* controller)
+{
+    auto& state = commits(); const std::lock_guard<std::mutex> lock (state.mutex);
+    state.turnController = controller;
+    state.captureTurns = 0;
+}
+bool waitForReferenceTestCaptureTurns (const void* controller, unsigned turns)
+{
+    auto& state = commits(); std::unique_lock<std::mutex> lock (state.mutex);
+    return state.changed.wait_for (lock, std::chrono::seconds (10), [&] {
+        return state.turnController == controller && state.captureTurns >= turns;
+    });
 }
 void resumeReferenceTestCaptureWorker (const void* controller) noexcept
 {

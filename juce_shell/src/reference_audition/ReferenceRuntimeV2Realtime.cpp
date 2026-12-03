@@ -1,6 +1,7 @@
 #include "ReferenceRuntimeV2Controller.h"
 #include "ReferenceCopyCorrespondence.h"
 #include "ReferenceLiveInputRestore.h"
+#include <limits>
 
 namespace hypha::reference_audition
 {
@@ -53,6 +54,18 @@ namespace hypha::reference_audition
             rtOutgoing.loops || restart, rtOutgoing.gain, rtOutgoing.pageGeneration) == AudioPages::RenderResult::rendered;
     }
 
+    void RuntimeV2Controller::retireExplicitAReturn() noexcept
+    {
+        // No current callback may finish this fade. Only the exact token
+        // relinquished by an explicit A press can be retired here.
+        auto token = explicitAReturnToken.exchange (0, std::memory_order_acq_rel);
+        if (token && normalReturnToken.compare_exchange_strong (token, 0, std::memory_order_acq_rel))
+        {
+            activeAuditionEpoch.store (0, std::memory_order_release);
+            releaseOutputGate (token);
+        }
+    }
+
     void RuntimeV2Controller::serviceOutputRetirement()
     {
         if (versionComparison && !latestPlaying.load (std::memory_order_acquire)) blind.confirmStoppedReturn();
@@ -60,6 +73,25 @@ namespace hypha::reference_audition
         if (normalReturnToken.load (std::memory_order_acquire) && !latestPlaying.load (std::memory_order_acquire))
             releaseOutputGate (normalReturnToken.exchange (0, std::memory_order_acq_rel));
         releaseOutputGate (normalGateReleasePendingToken.exchange (0, std::memory_order_acq_rel));
+    }
+
+    void RuntimeV2Controller::observeBankRetirementAtComparisonExit() noexcept
+    {
+        if (!versionComparison) return;
+        const auto ticket = bankRetirement.pendingAtCallbackExit();
+        if (ticket.serial == 0) return;
+        const auto* bank = ticket.slot == 1 ? &pages : ticket.slot == 2 ? &preparedPages : nullptr;
+        if (bank == nullptr || activePages.load (std::memory_order_acquire) == bank
+            || bank->openGeneration() != ticket.openGeneration)
+            return;
+        // The serialized comparison callback has returned from every role render.
+        // A positive normal blend permits the cached path/outgoing to be read again.
+        // At zero, render either returns A or finishes the switch before any read
+        // of the outgoing path; it cannot reuse rtPath as fallback until replacing it.
+        if (rtNormalBlend > 0.0f
+            && ((rtPath.valid && rtPath.pages == bank) || (rtSwitchBlending && rtOutgoing.pages == bank)))
+            return;
+        bankRetirement.acknowledgeFromCallback (ticket);
     }
 
     bool RuntimeV2Controller::renderSelectedB (juce::AudioBuffer<float>& buffer,
@@ -75,7 +107,8 @@ namespace hypha::reference_audition
                                                std::int64_t hostPosition,
                                                bool positionValid,
                                                bool auditionAllowed,
-                                               bool normalReturnAllowed, bool normalTarget) noexcept
+                                               bool normalReturnAllowed, bool normalTarget, std::uint64_t currentBlindSafety,
+                                               float* normalBlend, bool* loweredBlind) noexcept
     {
         const bool activeTransport = auditionAllowed
                                   && latestPlaying.load (std::memory_order_acquire)
@@ -83,29 +116,74 @@ namespace hypha::reference_audition
         const bool normalReturnTransport = normalReturnAllowed
                                         && latestPlaying.load (std::memory_order_acquire)
                                         && positionValid;
+        if (versionBlindWaiting.load (std::memory_order_acquire) && blind.auditioning())
+        {
+            if (auditionAllowed) return blind.renderPausedA (buffer);
+            invalidateBlindFromAudioThread(); // Bypass/offline/role changes still cancel.
+        }
         if (blind.auditioning()
             && ! blind.matchesAuditionEpoch (
                 auditionEpoch.load (std::memory_order_acquire)))
             invalidateBlindFromAudioThread();
         if (blind.renderInvalidatedA (buffer, normalReturnTransport))
             return true;
-        if (blind.ongoing())
+        // A provisional takeover has no audio authority. An existing normal V
+        // still renders here until the owner atomically publishes the new trial.
+        if (blind.ongoing() && !blindOwnerCommitPending.load (std::memory_order_acquire))
         {
+            const auto expectedSafety = blindOwnerSafety.load (std::memory_order_acquire);
+            if (currentBlindSafety && expectedSafety && currentBlindSafety != expectedSafety)
+            {
+                invalidateBlindFromAudioThread();
+                return blind.renderInvalidatedA (buffer, normalReturnTransport);
+            }
             if (rtNormalBlend > 0.0f)
-            { if (rtNormalEpoch == auditionEpoch.load (std::memory_order_acquire)) blind.seedNormalSourceBlend (rtNormalBlend);
-              rtNormalBlend = 0.0f; normalAudible.store (false); }
+            {
+                if (rtNormalEpoch == auditionEpoch.load (std::memory_order_acquire))
+                    blind.seedNormalSource (rtNormalBlend, rtTrackingRamp.value());
+                rtNormalBlend = 0.0f; normalAudible.store (false);
+            }
             if (! blind.auditioning())
                 return false;
             if (versionComparison && auditionAllowed
                 && !latestPlaying.load (std::memory_order_acquire) && ready.load (std::memory_order_acquire))
                 return blind.renderPausedA (buffer);
-            if (! activeTransport || ! ready.load (std::memory_order_acquire)
-                || ! blind.render (buffer, hostPosition, positionValid, &currentPages(), mappedSourcePosition (hostPosition)))
+            if (activeTransport && ready.load (std::memory_order_acquire))
             {
-                invalidateBlindFromAudioThread();
-                return blind.renderInvalidatedA (buffer, normalReturnTransport);
+                if (versionComparison)
+                {
+                    NormalPath path;
+                    if (!readNormalPath (path)) return blind.renderPausedA (buffer);
+                    const auto position = path.position (hostPosition, true);
+                    if (path.mapping != mappingGeneration.load (std::memory_order_acquire))
+                        return blind.renderPausedA (buffer);
+                    const auto session = blind.activeSessionIdentity();
+                    const auto length = path.pages->lengthInSamples();
+                    const auto frames = buffer.getNumSamples();
+                    if (blind.render (buffer, hostPosition, positionValid, path.pages, position))
+                    {
+                        if (loweredBlind) *loweredBlind = blind.holdingAttenuation();
+                        if (length > 0 && frames > 0 && session.valid()
+                            && position != std::numeric_limits<std::int64_t>::min()
+                            // Also a mapped block that reaches the song end: the host may idle right after it.
+                            && (position >= length - frames || position <= -static_cast<std::int64_t> (frames))
+                            && path.mapping == mappingGeneration.load (std::memory_order_acquire)
+                            && session.sequence == blind.activeSessionIdentity().sequence)
+                        {
+                            outsideBlindSession.store (session.sequence, std::memory_order_relaxed);
+                            outsideBlindHeartbeat.store (transportHeartbeat.load (std::memory_order_relaxed),
+                                                         std::memory_order_release);
+                        }
+                        return true;
+                    }
+                    if (path.mapping != mappingGeneration.load (std::memory_order_acquire)
+                        && blind.auditioning()) return blind.renderPausedA (buffer);
+                }
+                else if (blind.render (buffer, hostPosition, positionValid, &currentPages(), mappedSourcePosition (hostPosition)))
+                    return true;
             }
-            return true;
+            invalidateBlindFromAudioThread();
+            return blind.renderInvalidatedA (buffer, normalReturnTransport);
         }
         if (! auditionAllowed || ! latestPlaying.load (std::memory_order_acquire)
             || ! positionValid || (! bSelected.load (std::memory_order_acquire) && !normalReturnToken.load (std::memory_order_acquire) && !normalAudible.load (std::memory_order_acquire))
@@ -131,7 +209,7 @@ namespace hypha::reference_audition
             std::copy_n (buffer.getReadPointer (c), frames, normalLiveA[static_cast<size_t> (c)].data());
         const auto inputContinuity = aCapture.continuity();
         NormalPath path;
-        bool rendered = false;
+        bool rendered = false, unstableMapping = false;
         auto pageResult = AudioPages::RenderResult::invalid;
         for (int attempt = 0; attempt < 3 && ! rendered; ++attempt)
         {
@@ -139,6 +217,7 @@ namespace hypha::reference_audition
             // A paired song switch is being written: this block belongs to the last complete path.
             if (! readNormalPath (read))
             {
+                unstableMapping = true;
                 if (! rtPath.valid || rtNormalBlend <= 0.0f) continue;
                 read = rtPath;
             }
@@ -156,8 +235,19 @@ namespace hypha::reference_audition
             path = read;
             // Only the PCM opened with this path: a callback that stalled while its bank was reused for another
             // song reads nothing and takes the current path, never the other song at this song's gain.
+            if (versionComparison && path.pages->normalReadSuspended (path.pageGeneration))
+            {
+                path.pages->request (sourcePosition);
+                pageResult = AudioPages::RenderResult::waitingForPages;
+                break;
+            }
             pageResult = path.pages->renderCueResult (buffer, sourcePosition, path.start, path.end, path.loops || restart, 1.0f,
                                                       path.pageGeneration);
+            if (versionComparison && path.pages->normalReadSuspended (path.pageGeneration))
+            {
+                pageResult = AudioPages::RenderResult::waitingForPages;
+                break;
+            }
             rendered = pageResult == AudioPages::RenderResult::rendered;
         }
         // A paired switch leaves the old bank open until this thread retires it, so a complete block
@@ -169,7 +259,8 @@ namespace hypha::reference_audition
         if (epoch != auditionEpoch.load (std::memory_order_acquire)
             || epoch != activeAuditionEpoch.load (std::memory_order_acquire)
             || (! pairedSwitch && path.valid && path.pages != &currentPages())
-            || (rendered && ! pairedSwitch && path.mapping != mappingGeneration.load (std::memory_order_acquire)))
+            || (!pairedSwitch && path.valid && (rendered || (versionComparison && pageResult == AudioPages::RenderResult::waitingForPages))
+                && path.mapping != mappingGeneration.load (std::memory_order_acquire)))
         {
             for (int c = 0; c < channels; ++c)
                 std::copy_n (normalLiveA[static_cast<size_t> (c)].data(), frames, buffer.getWritePointer (c));
@@ -193,7 +284,8 @@ namespace hypha::reference_audition
                         normalGateReleasePendingToken.store (gateToken, std::memory_order_release);
                 }
             }
-            else failClosedToAFromAudioThread();
+            else if (!versionComparison || !unstableMapping || path.valid)
+                failClosedToAFromAudioThread();
             return false;
         }
         normalPageWaiting.store (false, std::memory_order_release);
@@ -216,6 +308,28 @@ namespace hypha::reference_audition
             failClosedToAFromAudioThread(); rtNormalBlend = 0.0f; normalAudible.store (false);
             return false;
         }
+        // Linearize the first valid V block with editor cancellation. Failed
+        // page reads and rejected alignment never consume this permission.
+        auto first = firstReattachBlock.load (std::memory_order_acquire);
+        if (selected && first != 0)
+        {
+            const auto now = std::chrono::duration_cast<std::chrono::nanoseconds> (
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            const bool expired = first == gateToken && now >= firstReattachDeadlineNs.load (std::memory_order_relaxed);
+            if (first != gateToken || expired
+                || !firstReattachBlock.compare_exchange_strong (first, 0, std::memory_order_acq_rel))
+            {
+                restoreReferenceLiveInput (buffer, [&] (int c) { return normalLiveA[static_cast<size_t> (c)].data(); });
+                if (expired) firstReattachBlock.compare_exchange_strong (first, withdrawnFirstReattach, std::memory_order_acq_rel);
+                if (activeAuditionEpoch.load (std::memory_order_acquire) == epoch
+                    && activeOutputGateToken.load (std::memory_order_acquire) == gateToken)
+                    failClosedToAFromAudioThread();
+                rtNormalBlend = 0.0f;
+                normalAudible.store (false, std::memory_order_release);
+                finishSwitchBlend();
+                return false;
+            }
+        }
         const float targetGain = path.gain;
         if (path.switchSerial != rtPath.switchSerial) beginSwitchBlend (path);
         rtPath = path;
@@ -232,6 +346,7 @@ namespace hypha::reference_audition
         {
             const float gain = rtTrackingRamp.next (targetGain, rampFrames);
             rtNormalBlend = selected ? juce::jmin (1.0f, rtNormalBlend + step) : juce::jmax (0.0f, rtNormalBlend - step);
+            if (normalBlend) normalBlend[f] = rtNormalBlend;
             if (rtSwitchBlending) rtSwitchBlend = juce::jmin (1.0f, rtSwitchBlend + step);
             for (int c = 0; c < channels; ++c)
             {

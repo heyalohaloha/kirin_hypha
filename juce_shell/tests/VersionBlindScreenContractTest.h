@@ -1,11 +1,13 @@
 #pragma once
 
+
 // 2026-10-04（形式と見た目を PRE/POST Blind にそろえる。「答えを表示」は分かりにくかった）：
 // REF の VERSION BLIND は LIVE BLIND と同じ部品・同じ置き方で窓全体に出る。
 // 指示の文は LIVE BLIND と同じ（再生したまま 1 と 2 を切り替える → 聴き比べたら開示 → 開示した）で、「答え」とは
 // 言わない。開示の前のボタンと読み上げは対応を言わず、開示の後は「1: V」「2: A」のようにそのまま切り替えられる。
 #include "../src/HyphaLiveBlindComponent.h"
 #include "../src/HyphaVersionBlindScreen.h"
+#include "../src/HyphaVersionBlindPress.h"
 #include "EditorReachabilityCheck.h"
 #include "ShownLabelHeight.h"
 #include "../src/HyphaLanguage.h"
@@ -24,7 +26,124 @@ inline void verifyVersionBlindScreen()
         if (! value) { std::cerr << "Version Blind screen: " << what << '\n'; std::exit (1); }
     };
     using reference_ui::BlindPhase;
-    enum Case { startingStopped, starting, none, pendingTwo, oneHeard, bothHeard, paused, outside, lowered,
+    {
+        reference_ui::State stopped;
+        stopped.separateComparisons = stopped.libraryReceived = stopped.versionArmable = true;
+        stopped.osAccess = os_access::State::ready;
+        stopped.comparisonSlot = 1; stopped.aWindowTarget = {1, 1};
+        stopped.versionId = "version-1";
+        require (reference_ui::canArmVersionBlind (stopped), "a stopped, selected V exposes START");
+        auto stale = stopped; stale.transportPlaying = true; // heartbeat can outlive the last valid input block
+        require (reference_ui::canArmVersionBlind (stale) && ! reference_ui::canStartBlind (stale),
+                 "stale playing without instant readiness still admits a numbered wait");
+        auto blank = stopped; blank.versionArmable = false;
+        require (!reference_ui::canArmVersionBlind (blank), "an unprepared V cannot arm");
+        auto bypass = stopped; bypass.playbackWait = reference_ui::PlaybackWait::postBypassed;
+        require (!reference_ui::canArmVersionBlind (bypass), "a bypassed POST cannot arm");
+        auto approval = stopped; approval.blindLowerAApprovalRequired = true;
+        require (!reference_ui::canArmVersionBlind (approval), "START cannot approve lowering A");
+        // Request lifetime/identity and END are exercised through the controller and renderer,
+        // not a second fake owner on the screen.
+        stopped.blindPhase = BlindPhase::starting; stopped.versionBlindArmed = true;
+        const auto waiting = reference_ui::versionBlindScreen (stopped);
+        require (!waiting.sourcesShown && waiting.endEnabled
+                    && waiting.detail == "END cancels waiting", "waiting hides sources and exposes only cancellation");
+        stopped.transportPlaying = true;
+        stopped.playbackWait = reference_ui::PlaybackWait::postNotReporting;
+        require (reference_ui::versionBlindScreen (stopped).instruction == "WAITING FOR POST",
+                 "the stale playing bit cannot promise A is sounding");
+        stopped.playbackWait = reference_ui::PlaybackWait::unknown;
+        stopped.versionStep = reference_ui::SourceStep::outsideVersion;
+        require (reference_ui::versionBlindScreen (stopped).instruction == "Play within the song; A plays",
+                 "the user knows where to restart to continue the same request");
+        stopped.audibleComparisonSlot = 2;
+        const auto outsideWhileC = reference_ui::versionBlindScreen (stopped).instruction;
+        require (outsideWhileC == "PLAY WITHIN THE SONG",
+                 "K1: while C plays, the outside guidance takes priority without claiming A plays");
+        {
+            i18n::ScopedLanguage japanese (i18n::Language::japanese);
+            require (i18n::tr (outsideWhileC) == juce::String::fromUTF8 (u8"曲の範囲内で再生"),
+                     "K1: reuse the existing Japanese outside guidance");
+        }
+        stopped.audibleComparisonSlot = 1;
+        stopped.versionStep = {};
+        require (reference_ui::versionBlindScreen (stopped).instruction == "Preparing the sources",
+                 "H1: an audible V is never described as A while waiting");
+        // POST callbacks idle while the request waits. Only the host's last explicit report differs.
+        for (const bool explicitStop : { true, false })
+        {
+            auto idle = stopped;
+            idle.audibleComparisonSlot = 0;
+            idle.transportPlaying = ! explicitStop;
+            idle.playbackWait = reference_ui::versionBlindWaitFor (
+                reference_ui::playbackWaitFor (false, true, idle.transportPlaying, 0), true, explicitStop);
+            const auto shown = reference_ui::versionBlindScreen (idle).instruction;
+            require (shown == (explicitStop ? "Play the DAW to begin" : "WAITING FOR POST"),
+                     "an explicit host stop asks for Play; a lapsed playing report still waits for POST");
+            {
+                i18n::ScopedLanguage japanese (i18n::Language::japanese);
+                require (i18n::tr (shown) != shown, "the idle wait reuses an existing Japanese line");
+            }
+        }
+        require (reference_ui::versionBlindWaitFor (reference_ui::PlaybackWait::postBypassed, false, true)
+                     == reference_ui::PlaybackWait::postBypassed
+                 && reference_ui::versionBlindWaitFor (reference_ui::PlaybackWait::dawStopped, false, false)
+                     == reference_ui::PlaybackWait::dawStopped,
+                 "a bypassed POST and a live stopped report keep their own guidance");
+        // A reserved C refuses the press on any transport; an audible C only while the DAW is stopped.
+        auto held = stopped;
+        held.blindPhase = {}; held.versionBlindArmed = false; held.versionStep = {};
+        held.audibleComparisonSlot = 0;
+        held.transportPlaying = true; held.playbackWait = reference_ui::PlaybackWait::unknown;
+        require (! reference_ui::versionBlindHeldByOtherRole (held), "a playing V page with no other role may press");
+        held.pendingAudition.intentId = 7; held.pendingAudition.slot = 1;
+        require (! reference_ui::versionBlindHeldByOtherRole (held), "a waiting V belongs to the press");
+        held.pendingAudition.slot = 2;
+        require (reference_ui::versionBlindHeldByOtherRole (held), "a C reservation refuses a playing press");
+        held.transportPlaying = false;
+        require (reference_ui::versionBlindHeldByOtherRole (held), "a C reservation refuses a stopped press");
+        // The reserved C is not sounding (the output is A): neither language may call it active.
+        for (const bool playing : { true, false })
+        {
+            held.transportPlaying = playing;
+            const juce::String notice = reference_ui::versionBlindHeldNotice (held);
+            i18n::ScopedLanguage japanese (i18n::Language::japanese);
+            const auto shown = i18n::tr (notice);
+            require (notice == "Press A in REF first" && ! notice.containsIgnoreCase ("active")
+                     && shown != notice && ! shown.contains (juce::String::fromUTF8 (u8"試聴中")),
+                     "a refused reservation asks for A in REF and never says an audition is active");
+        }
+        held.transportPlaying = false;
+        held.pendingAudition = {}; held.audibleComparisonSlot = 2;
+        require (reference_ui::versionBlindHeldByOtherRole (held), "a stopped audible C refuses the press");
+        require (juce::String (reference_ui::versionBlindHeldNotice (held)).startsWith ("C is active"),
+                 "an audible C keeps its own notice");
+        held.transportPlaying = true;
+        require (! reference_ui::versionBlindHeldByOtherRole (held), "a live press may take over an audible C");
+    }
+    {
+        reference_ui::State atEnd;
+        atEnd.blindPhase = BlindPhase::active;
+        atEnd.blindOutsideSong = true;
+        atEnd.transportPlaying = true; // A host without a stop callback still reports its last position.
+        atEnd.playbackWait = reference_ui::PlaybackWait::postNotReporting;
+        const auto waiting = reference_ui::versionBlindScreen (atEnd);
+        require (waiting.instruction == "WAITING FOR POST" && waiting.sourcesShown && !waiting.revealEnabled,
+                 "An active trial beyond the song waits for a fresh POST report without losing its sources");
+        atEnd.transportPlaying = false; // No getPosition report is not a stop.
+        atEnd.blindPaused = reference_ui::versionBlindHostStopped (true, false);
+        require (reference_ui::versionBlindScreen (atEnd).instruction == "WAITING FOR POST",
+                 "A missing transport report still waits for POST");
+        atEnd.blindPaused = reference_ui::versionBlindHostStopped (true, true);
+        require (reference_ui::versionBlindScreen (atEnd).instruction == "Play the DAW to continue",
+                 "An explicit stop in the active trial still asks for Play after POST heartbeat expires");
+        atEnd.transportPlaying = true;
+        atEnd.blindPaused = reference_ui::versionBlindHostStopped (true, false);
+        atEnd.playbackWait = reference_ui::PlaybackWait::unknown;
+        require (reference_ui::versionBlindScreen (atEnd).instruction == "Play within the song; A plays",
+                 "Fresh playback outside the song still tells the user where to resume");
+    }
+    enum Case { startingStopped, starting, none, pendingTwo, oneHeard, bothHeard, paused, outside, mediaWaiting, lowered,
                 revealedV, revealedA, stopped, stoppedHeld, count };
     const auto stateFor = [] (int which)
     {
@@ -41,6 +160,7 @@ inline void verifyVersionBlindScreen()
         state.blindStimulusTwoHeard = which >= bothHeard;
         state.blindPaused = which == paused;
         state.blindOutsideSong = which == outside;
+        state.versionMediaWaiting = which == mediaWaiting;
         state.blindRequiredAAttenuationDb = which == lowered || which == stoppedHeld ? 4.2 : 0.0;
         state.blindOneIsComparison = which == revealedV;
         return state;
@@ -90,10 +210,11 @@ inline void verifyVersionBlindScreen()
                 const bool audition = state.blindPhase == BlindPhase::active || state.blindPhase == BlindPhase::revealed;
                 require (one->isVisible() == audition && two->isVisible() == audition, "1 and 2 show while comparing");
                 require (end->isVisible() && end->isEnabled(), "END is always there");
-                require (reveal->isVisible() == (state.blindPhase == BlindPhase::active)
-                             && reveal->isEnabled() == (state.blindPhase == BlindPhase::active
-                                                        && state.blindStimulusOneHeard && state.blindStimulusTwoHeard),
-                         "reveal is offered while comparing, once both sources were heard");
+                const bool active = state.blindPhase == BlindPhase::active;
+                require (reveal->isVisible() == active, "reveal stays visible during the comparison");
+                require (reveal->isEnabled() == (active && state.blindStimulusOneHeard && state.blindStimulusTwoHeard
+                                                && which != outside && which != mediaWaiting),
+                         "reveal requires both sources heard and an in-song, available medium");
                 if (which == pendingTwo) require (one->isEnabled() && ! two->isEnabled(), "a pending source waits");
                 if (which == paused) require (! one->isEnabled() && ! two->isEnabled(), "paused sources wait for play");
                 if (which == oneHeard) require (one->getToggleState() && ! two->getToggleState(), "the audible source is lit");
@@ -101,7 +222,7 @@ inline void verifyVersionBlindScreen()
                 const char* expected[] { "Play the DAW to begin", "Preparing the sources; A plays", "Try both sources while playing",
                                          "Try both sources while playing", "Try both sources while playing",
                                          "Reveal the sources when ready", "Play the DAW to continue", "Play within the song; A plays",
-                                         "Reveal the sources when ready", "Sources revealed; keep comparing",
+                                         "CHECKING", "Reveal the sources when ready", "Sources revealed; keep comparing",
                                          "Sources revealed; keep comparing", "Blind stopped; A plays", "Blind stopped; A plays" };
                 require (screen.instruction == expected[which], "instruction " + juce::String (which));
                 require (screen.title == (which == revealedV || which == revealedA ? "BLIND RESULT" : "VERSION BLIND"),

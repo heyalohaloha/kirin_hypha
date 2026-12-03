@@ -75,7 +75,15 @@ namespace hypha::reference_audition
     { setContentObservationDemand (1, enabled); }
 
     void RuntimeV2Controller::setQueuedContentObservationEnabled (bool enabled) noexcept
-    { setContentObservationDemand (2, enabled); }
+    {
+        if (!enabled)
+        {
+            const juce::ScopedLock lock (stateLock);
+            pressGeneration = 0;
+            pressRestoresHeld = false;
+        }
+        setContentObservationDemand (2, enabled);
+    }
 
     void RuntimeV2Controller::setContentObservationDemand (unsigned bit, bool enabled) noexcept
     {
@@ -106,6 +114,7 @@ namespace hypha::reference_audition
             aAudibleConfirmations.fetch_add (1, std::memory_order_release);
         if (versionComparison)
         {
+            versionBlockFrames.store (input.getNumSamples(), std::memory_order_relaxed);
             rtObservationPending = false;
             if (latestPositionValid.load (std::memory_order_relaxed) == positionValid
                 && latestPlaying.load (std::memory_order_relaxed) == playing
@@ -224,10 +233,10 @@ namespace hypha::reference_audition
     }
 
     bool RuntimeV2Controller::startBlind (double aIntegratedLoudness,
-                                          double aMaximumTruePeakDbtp) noexcept
+                                          double aMaximumTruePeakDbtp, BlindRejectStage* stage) noexcept
     {
         juce::ignoreUnused (aMaximumTruePeakDbtp);
-        return startBlindWithApproval (aIntegratedLoudness, false);
+        return startBlindWithApproval (aIntegratedLoudness, false, stage);
     }
 
     bool RuntimeV2Controller::approveBlindLowerAAndStart (
@@ -238,45 +247,78 @@ namespace hypha::reference_audition
     }
 
     bool RuntimeV2Controller::startBlindWithApproval (
-        double aIntegratedLoudness, bool approveLowerA) noexcept
+        double aIntegratedLoudness, bool approveLowerA, BlindRejectStage* stage, ReferenceBlindApproval approval,
+        bool inheritNormalGate) noexcept
     {
+        if (stage != nullptr) *stage = BlindRejectStage::none;
+        const auto reject = [stage] (BlindRejectStage cause) noexcept {
+            if (stage != nullptr) *stage = cause;
+            return false;
+        };
         const auto currentProof = [&]() noexcept {
             return referenceCopyProofCurrent (versionComparison, copyCorrespondence.load (std::memory_order_acquire),
                 contentMappingContinuity.load (std::memory_order_acquire), aCapture.continuity());
         };
-        normalSelectionGeneration.fetch_add (1, std::memory_order_acq_rel);
-        if (! ready.load (std::memory_order_acquire) || revokeAfterFade.load (std::memory_order_acquire)
-            || ! currentProof()
-            || ! latestPlaying.load (std::memory_order_acquire)
-            || ! latestPositionValid.load (std::memory_order_acquire)
-            || bSelected.load (std::memory_order_acquire) || blind.ongoing())
-            return false;
-        const auto epoch = auditionEpoch.load (std::memory_order_acquire);
-        const auto gateToken = acquireOutputGate();
-        if (gateToken != 0) normalReturnToken.store (0, std::memory_order_release);
-        if (gateToken == 0)
-            return false;
-        if (! ready.load (std::memory_order_acquire)
-            || auditionEpoch.load (std::memory_order_acquire) != epoch
-            || ! currentProof()
-            || ! blind.startSession (approveLowerA, epoch, gateToken))
-        {
-            releaseOutputGate (gateToken);
-            return false;
-        }
-        if (! ready.load (std::memory_order_acquire)
-            || auditionEpoch.load (std::memory_order_acquire) != epoch
-            || ! currentProof())
-        {
-            blind.invalidate();
-            ReferenceSessionRetirement retirement;
-            if (blind.cancelUnheardStart (retirement))
+        const auto transport = [&]() noexcept {
+            if (!latestPlaying.load (std::memory_order_acquire)) return BlindRejectStage::transport;
+            if (!latestPositionValid.load (std::memory_order_acquire)) return BlindRejectStage::position;
+            if (versionComparison)
             {
-                releaseOutputGate (retirement.outputGateToken);
+                const auto mapped = mappedSourcePosition (latestHostPosition.load (std::memory_order_acquire));
+                if (mapped == std::numeric_limits<std::int64_t>::min()) return BlindRejectStage::position;
+                const auto length = currentPages().lengthInSamples();
+                if (length <= 0) return BlindRejectStage::ready;
+                if (mapped < 0 || mapped >= length) return BlindRejectStage::outside;
             }
-            return false;
+            return BlindRejectStage::none;
+        };
+        if (const auto why = transport(); why != BlindRejectStage::none) return reject (why);
+        normalSelectionGeneration.fetch_add (1, std::memory_order_acq_rel);
+        if (! ready.load (std::memory_order_acquire)) return reject (BlindRejectStage::ready);
+        if (revokeAfterFade.load (std::memory_order_acquire)) return reject (BlindRejectStage::revoked);
+        if (! currentProof()) return reject (BlindRejectStage::proof);
+        const bool selected = bSelected.load (std::memory_order_acquire);
+        if (selected != inheritNormalGate || blind.ongoing()) return reject (BlindRejectStage::occupied);
+        const auto epoch = auditionEpoch.load (std::memory_order_acquire);
+        // A live Version retains its existing gate throughout provisional START.
+        // Its callback can still return to A on safety loss; publication checks that token again.
+        const auto gateToken = inheritNormalGate ? activeOutputGateToken.load (std::memory_order_acquire) : acquireOutputGate();
+        if (gateToken == 0) return reject (BlindRejectStage::outputGate);
+        if (!inheritNormalGate) normalReturnToken.store (0, std::memory_order_release);
+        const auto releaseNewGate = [&] { if (!inheritNormalGate) releaseOutputGate (gateToken); };
+        if (versionComparison)
+        {
+            auto& bank = currentPages();
+            const auto opened = bank.tryOpenedPinnedSource();
+            if (opened && !opened->owner->hasPrivateCopy() && opened->owner->openedDevice())
+            {
+                const auto& prior = *opened->owner->openedDevice();
+                if (prior.authority->verifiedGeneration.load() > prior.generation)
+                    bank.noteReplacement (opened->openGeneration);
+            }
         }
-        bSelected.store (false, std::memory_order_release);
+        if (const auto why = transport(); why != BlindRejectStage::none)
+        { releaseNewGate(); return reject (why); }
+        if (! ready.load (std::memory_order_acquire)
+            || auditionEpoch.load (std::memory_order_acquire) != epoch
+            || ! currentProof()
+            || ! blind.startSession (approveLowerA, epoch, gateToken, approval))
+        {
+            releaseNewGate();
+            return reject (BlindRejectStage::startSession);
+        }
+        const auto transportAfterStart = transport();
+        if (transportAfterStart != BlindRejectStage::none || !ready.load (std::memory_order_acquire)
+            || auditionEpoch.load (std::memory_order_acquire) != epoch || !currentProof()
+            || activeOutputGateToken.load (std::memory_order_acquire) != gateToken)
+        {
+            ReferenceSessionRetirement retirement;
+            if (blind.cancelUnheardStart (retirement)) releaseNewGate();
+            else blind.invalidate();
+            return reject (transportAfterStart == BlindRejectStage::none
+                ? BlindRejectStage::postStartValidation : transportAfterStart);
+        }
+        if (!inheritNormalGate) bSelected.store (false, std::memory_order_release);
         const auto facts = blind.snapshot();
         bool publicationStillValid = false;
         {
@@ -304,13 +346,10 @@ namespace hypha::reference_audition
         }
         if (! publicationStillValid)
         {
-            blind.invalidate();
             ReferenceSessionRetirement retirement;
-            if (blind.cancelUnheardStart (retirement))
-            {
-                releaseOutputGate (retirement.outputGateToken);
-            }
-            return false;
+            if (blind.cancelUnheardStart (retirement)) releaseNewGate();
+            else blind.invalidate();
+            return reject (BlindRejectStage::publication);
         }
         beginBlindEventSession (facts);
         return true;
@@ -325,12 +364,12 @@ namespace hypha::reference_audition
 
     bool RuntimeV2Controller::answerBlind (int stimulus) noexcept
     {
-        return blind.answer (stimulus);
+        return !versionBlindWaiting.load (std::memory_order_acquire) && blind.answer (stimulus);
     }
 
     bool RuntimeV2Controller::revealBlind() noexcept
     {
-        if (! blind.reveal()) return false;
+        if (versionBlindWaiting.load (std::memory_order_acquire) || !blind.reveal()) return false;
         const auto facts = blind.snapshot();
         if (facts.answeredStimulus != 0) completeBlindEventSession (facts);
         return true;
@@ -340,6 +379,9 @@ namespace hypha::reference_audition
     {
         // Blind が無ければ何もしない。REF を離れる・窓を閉じるときにも呼ばれ、聴いている V を止めてはいけない。
         if (! blind.engaged()) return;
+        const juce::ScopedLock lock (stateLock);
+        cancelBlindReattachLocked();
+        versionBlindWaiting.store (false, std::memory_order_release);
         ReferenceSessionRetirement cancelled;
         if (blind.cancelUnheardStart (cancelled))
             releaseOutputGate (cancelled.outputGateToken);
@@ -361,10 +403,23 @@ namespace hypha::reference_audition
         blind.loseAudibleConfirmation();
     }
 
+    bool RuntimeV2Controller::invalidateOwnerBlind() noexcept
+    {
+        const juce::ScopedLock lock (stateLock);
+        cancelBlindReattachLocked();
+        versionBlindWaiting.store (false, std::memory_order_release);
+        blind.invalidate();
+        ReferenceSessionRetirement retirement;
+        if (!blind.cancelUnheardStart (retirement)) return !blind.engaged();
+        releaseOutputGate (retirement.outputGateToken);
+        return true;
+    }
+
     void RuntimeV2Controller::invalidateBlind() noexcept
     {
         const bool wasOngoing = blind.ongoing();
         blind.invalidate();
+        versionBlindWaiting.store (false, std::memory_order_release);
         bSelected.store (false, std::memory_order_release);
         ReferenceSessionRetirement retirement;
         if (wasOngoing && blind.cancelUnheardStart (retirement))
@@ -375,13 +430,25 @@ namespace hypha::reference_audition
 
     // 作業スレッドの A へ切る道（ライブラリが公開を引っ込めた・選択が使えない・音源が確かめられない）。戻す控えも消す：
     // 同じ音が公開し直されても勝手に鳴り直さない（受け取り・読み直しでは役を始めない）。
-    void RuntimeV2Controller::failClosedToA() noexcept
+    void RuntimeV2Controller::failClosedToA (bool libraryVersionOmitted) noexcept
     {
         {
             const juce::ScopedLock lock (stateLock);
-            if (heldSelection.valid) { heldSelection = {}; heldWithdrawn.store (true, std::memory_order_release); }
+            if (heldSelection.valid)
+            {
+                heldSelection = {};
+                if (! versionReattachIntent || ! versionReattachIntent->intent.waiting (
+                        requestedSelection.generation, ReferenceVersionReattachIntent::Clock::now()))
+                    heldWithdrawn.store (true, std::memory_order_release);
+            }
         }
         revokeAuditionPublication();
+        if (libraryVersionOmitted && versionBlindWaiting.load (std::memory_order_acquire)
+            && blind.auditioning())
+        {
+            bSelected.store (false, std::memory_order_release);
+            return; // The callback can output only the uniformly paused live A.
+        }
         if (blind.ongoing())
             invalidateBlind();
         else
@@ -392,6 +459,7 @@ namespace hypha::reference_audition
     {
         const bool wasOngoing = blind.ongoing();
         blind.invalidate();
+        versionBlindWaiting.store (false, std::memory_order_release);
         bSelected.store (false, std::memory_order_release);
         if (wasOngoing && ! blind.ongoing())
         {

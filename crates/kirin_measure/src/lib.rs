@@ -43,6 +43,7 @@ mod meter_history_decimation;
 pub mod meter_session;
 pub mod mono_sum;
 pub mod pair_claim_index;
+pub mod pair_commit_budget;
 pub mod pair_operation_group;
 mod pair_ownership_lease;
 mod pair_ownership_marker;
@@ -96,6 +97,7 @@ mod transient_layout;
 mod transient_odf;
 mod transient_superflux;
 mod transient_superflux_reference;
+pub mod watch_link;
 pub mod watch_max;
 pub mod watch_playback_pass;
 mod watch_snapshot_lease;
@@ -193,9 +195,10 @@ pub use meter_history::{
 mod meter_session_public;
 pub use meter_session_public::*;
 pub use pair_claim_index::{
-    live_claim_owned_by_other, pair_claim_is_live, pair_claim_is_owned,
-    pair_claim_owned_by_other_post, publish_pair_claim, read_pair_claim, release_pair_claim,
-    release_pair_claim_for_engine_binding, PairClaim, PublishPairClaimOutcome, PAIR_CLAIM_SCHEMA,
+    inspect_manual_pair_selection, live_claim_owned_by_other, pair_claim_is_live,
+    pair_claim_is_owned, pair_claim_owned_by_other_post, publish_pair_claim, read_pair_claim,
+    release_pair_claim, release_pair_claim_for_engine_binding, ManualPairSelection, PairClaim,
+    PublishPairClaimOutcome, PAIR_CLAIM_SCHEMA,
 };
 pub use pair_operation_group::{
     active_post_project_uuids_for_operation_group,
@@ -446,7 +449,6 @@ pub fn process_project_hash() -> String {
         current
     }
 }
-
 /// プロセス単位 `project_uuid` セルを上書きする（chunk-persist 値の反映用）。
 ///
 /// Plugin の `initialize()` が `params.project_uuid`（`#[persist = "project_uuid"]`）
@@ -457,7 +459,6 @@ pub fn set_project_uuid(uuid: String) {
         *g = uuid;
     }
 }
-
 /// セル現在値を peek する（lazy fallback なし）。
 ///
 /// `process_project_hash` と異なり、セルが空（誰も `set_project_uuid` を
@@ -714,7 +715,6 @@ pub struct PsbSummary {
 
 mod measure_result;
 pub use measure_result::MeasureResult;
-
 #[cfg(test)]
 #[path = "identity_reset_tests.rs"]
 mod b110_identity_reset_tests;

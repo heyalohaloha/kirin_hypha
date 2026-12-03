@@ -59,7 +59,7 @@ namespace hypha::reference_audition
 
     bool RuntimeV2Blind::startSession (bool approveLowerA,
                                        std::uint64_t auditionEpoch,
-                                       std::uint64_t outputGateToken) noexcept
+                                       std::uint64_t outputGateToken, ReferenceBlindApproval expected) noexcept
     {
         if (auditionEpoch == 0)
             return false;
@@ -71,6 +71,12 @@ namespace hypha::reference_audition
             juce::Thread::yield();
         if (approveLowerA)
         {
+            if (expected.valid() && !(expected == ReferenceBlindApproval { calibrationSerial, requiredAAttenuationDb }))
+            {
+                int preparingState = preparing;
+                lifecycle.compare_exchange_strong (preparingState, previous, std::memory_order_acq_rel);
+                return false;
+            }
             aGainDb = -requiredAAttenuationDb;
             bGainDb = 0.0;
         }

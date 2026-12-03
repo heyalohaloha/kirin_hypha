@@ -100,6 +100,7 @@ inline metric_needle::Frame facts (KirinHyphaProcessorBase& processor,
                 const bool psr = face == metric_needle::Face::psr;
                 if (live.valid_mask & (psr ? 2u : 1u)) result.own = psr ? live.own_psr_db : live.own_crest_db;
                 if (live.valid_mask & (psr ? 8u : 4u)) result.pre = psr ? live.pre_psr_db : live.pre_crest_db;
+                result.liveWindowPending = psr && live.comparison_reason == KIRIN_REFERENCE_COMPARISON_WINDOW_PENDING;
             }
         }
     }

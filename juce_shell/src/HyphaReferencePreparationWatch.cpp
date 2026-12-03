@@ -18,8 +18,16 @@ SourceStep alignmentPhase (SourceStep step) noexcept
 }
 
 juce::String PreparationWatch::observe (int slot, SourceStep rawStep, bool measuringA, bool kirinOsOnline, bool playing,
-                                        double nowSeconds, bool pressWaits)
+                                        double nowSeconds, bool pressWaits, bool outsideVersion)
 {
+    // FOLLOW A waits for the user's playhead, not for work to finish. Start both
+    // budgets afresh if a later in-range observation is actually preparing.
+    if (outsideVersion || ((slot == 2 || slot == 3) && (rawStep == SourceStep::pastSongEnd || rawStep == SourceStep::beforeSongStart)))
+    {
+        pressSlot = 0;
+        watchedSlot = -1;
+        return {};
+    }
     // 押した役の自動の待ち（確認・読み込み・音量）は、押してから 10 秒の全体の上限を持つ。段階が替わっても数え直さない。
     // 超えたら、A が鳴り続けることと、待ちをやめる方法を言う（押しは捨てず、準備でき次第そのまま鳴らす）。
     if (! pressWaits) pressSlot = 0;

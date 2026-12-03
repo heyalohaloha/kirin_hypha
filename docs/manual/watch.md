@@ -148,8 +148,10 @@ without MATCH gain. The native reader is separate from audition playback.
 The own needle shows the current value minus that zero. POST can add a PRE needle only when the
 same-time paired observation is valid. On PSR and CREST, both needles then show the newest 100 ms
 boundary that PRE and POST both published, so they always belong to the same moment and stay through
-ordinary publication delay. PRE goes away when a new read cannot confirm a pair, when the playback or
-the pair changes, or when the newest boundary is older than one second. After a start or a seek, PSR needs three
+ordinary publication delay. A brief read contention can retain a recently confirmed pair from the
+same playback for less than 200 ms and only until its original observation expires. PRE clears when
+a new read cannot confirm a pair, when the playback or source changes, or at expiry. One second is
+the observation's maximum age, not a promise to keep PRE visible. After a start or a seek, PSR needs three
 seconds of new playback on both sides before its PRE needle returns. Its REF needle
 requires FOLLOW A and a measured value at that position; missing data is not drawn as zero. The set
 band is the p10–p90 range of the songs' Cue medians, with each song counted once. It stays absent

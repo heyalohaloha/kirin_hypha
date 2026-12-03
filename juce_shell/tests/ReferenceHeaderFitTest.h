@@ -62,7 +62,7 @@ inline void verifyHeaderLayouts (reference_ui::Component& panel, reference_ui::S
         state.presentationLayout = layout; panel.setState (state);
         const auto area = panel.observationWindowBounds().toFloat();
         reference_guide_contract::require (!area.isEmpty(), "the real C page exposes its configured charts");
-        for (int count : {1, 2, 3})
+        for (int count = 1; count <= (context.density == observatory::Density::standard ? 1 : 3); ++count)
         {
             const auto cells = reference_ui::referenceVisualCells (area, count, layout);
             for (int index = 0; index < count; ++index)
@@ -73,11 +73,13 @@ inline void verifyHeaderLayouts (reference_ui::Component& panel, reference_ui::S
     // A source label can exceed one row at a narrow capacity boundary. Exercise
     // wrapping directly; the expected phrase comes from the observation, not a fit formula.
     for (const int width : {100, 150})
-        verifyChartHeader ({0, 0, float (width), 200}, context, "A LAST 180 S / C CHORUS / LEVEL NOT MATCHED");
+        verifyChartHeader ({0, 0, float (width), 200}, context, "A LAST 180 s / C CHORUS / LEVEL NOT MATCHED");
 }
 
 inline void verifyRegularHeaderSizes()
 {
+    juce::StringArray wideChartFailures;
+    int wideChartMeasurements = 0;
     for (const auto language : {i18n::Language::english, i18n::Language::japanese})
     {
         i18n::ScopedLanguage scoped (language);
@@ -91,12 +93,198 @@ inline void verifyRegularHeaderSizes()
             state.cueLoudness = state.aWindowLoudness = std::numeric_limits<double>::quiet_NaN();
             reference_ui::Component panel;
             const auto context = presentation::forEditor (size.width, size.height);
-            panel.setPresentationContext (context); panel.setSize (shell.analysisBodyBounds().getWidth(), shell.analysisBodyBounds().getHeight());
+            shell.addAndMakeVisible (panel);
+            panel.setPresentationContext (context); panel.setBounds (shell.analysisBodyBounds());
             panel.setState (state);
-            if (!panel.observationWindowBounds().isEmpty()) verifyHeaderLayouts (panel, state, context);
-            else reference_guide_contract::require (!panel.detailedLayout(), "only compact pages omit the chart and open C at Inspection size");
+            const auto frame = panel.observationWindowBounds();
+            if (size.width == 450)
+            {
+                using reference_guide_contract::require;
+                std::cout << "REF_C_150 chart=" << frame.toString()
+                          << " body=" << shell.analysisBodyBounds().toString() << '\n';
+                require (frame.getHeight() >= 96,
+                    "150% real shell body preserves 96 px for the requested C chart: " + frame.toString());
+                const auto* song = panel.findChildWithID ("reference-check-song");
+                const auto* view = panel.findChildWithID ("reference-check-choice");
+                const auto* details = panel.findChildWithID ("reference-check-details");
+                require (song && song->isVisible() && song->getWidth() > 0
+                         && view && view->isVisible() && view->getWidth() > 0
+                         && details && details->isVisible() && details->getWidth() > 0,
+                         "150% keeps C SONG, VIEW and DETAILS reachable");
+                require (song->getRight() <= view->getX() &&
+                         ! frame.intersects (song->getBounds()) && ! frame.intersects (view->getBounds())
+                         && ! frame.intersects (details->getBounds()),
+                         "150% C selector and details hit areas stay out of its graph");
+                auto* toggle = dynamic_cast<juce::Button*> (panel.findChildWithID ("reference-check-details"));
+                require (toggle && toggle->getWidth() == 68 && toggle->getWantsKeyboardFocus(),
+                         "the 150% Details entry uses the real keyboard-accessible 68px slot");
+                const auto detailsSlot = toggle->getBounds();
+                std::function<void(int)> menuReply;
+                int menuItems = 0;
+                std::unique_ptr<juce::PopupMenu> menuCopy;
+                panel.presentCompactChartMenu = [&] (juce::PopupMenu menu, const juce::PopupMenu::Options&, std::function<void(int)> choice)
+                {
+                    menuItems = menu.getNumItems();
+                    menuCopy = std::make_unique<juce::PopupMenu> (std::move (menu));
+                    menuReply = std::move (choice);
+                };
+                const auto pickChartItem = [&] (int result)
+                {
+                    toggle->onClick();
+                    require (menuReply && menuItems >= 3 && menuItems <= 4, "the real Details entry offers both charts and Close");
+                    auto callback = std::exchange (menuReply, {});
+                    callback (result);
+                };
+                const auto verifyPlaybackRail = [&]
+                {
+                    const auto* loop = panel.findChildWithID ("reference-loop");
+                    const auto* follow = panel.findChildWithID ("reference-follow-a");
+                    const auto* cue = panel.findChildWithID ("reference-compare");
+                    require (loop && follow && cue && loop->isVisible() && follow->isVisible() && cue->isVisible(),
+                             "150% keeps LOOP, FOLLOW A and the CUE/SONG switch available");
+                    std::cout << "REF_C_150_RAIL loop=" << loop->getBounds().toString()
+                              << " follow=" << follow->getBounds().toString()
+                              << " cue=" << cue->getBounds().toString() << '\n';
+                    require (loop->getRight() <= follow->getX() && follow->getRight() <= cue->getX(),
+                             "150% LOOP / FOLLOW A and CUE have non-overlapping bounds");
+                    for (const auto* control : { loop, follow })
+                    {
+                        const auto* hit = panel.getComponentAt (control->getBounds().getCentre());
+                        require (hit == control || control->isParentOf (hit),
+                                 "150% centre reaches " + control->getComponentID() + "; actual "
+                                     + (hit ? hit->getComponentID() : juce::String ("none")));
+                    }
+                    const auto* cueChoice = cue->findChildWithID ("reference-compare-cue");
+                    require (cueChoice && cueChoice->getTitle() == "CUE 1:02-1:32",
+                             "the compact CUE switch retains the full Cue timing in its accessible title");
+                };
+                verifyPlaybackRail();
+                int playbackRequests = 0;
+                panel.onSelectB = [&] { ++playbackRequests; };
+                toggle->onClick();
+                require (panel.state().checkDetailsOpen && toggle->getBounds() == detailsSlot
+                             && ! panel.observationWindowBounds().intersects (detailsSlot),
+                         "150% Chart reuses the exact Details slot outside the plot");
+                require (panel.getComponentAt (detailsSlot.getCentre()) == toggle,
+                         "150% Chart menu keeps a real centre hit target");
+                verifyPlaybackRail();
+                pickChartItem (2);
+                require (panel.state().checkChartIndex == 1 && panel.observationWindowBounds().getHeight() >= 96
+                         && playbackRequests == 0, "selecting the second chart keeps geometry and never requests playback");
+                pickChartItem (0);
+                require (panel.state().checkChartIndex == 1 && panel.state().checkDetailsOpen,
+                         "cancel/Esc keeps the selected chart and Details open");
+                pickChartItem (1);
+                require (panel.state().checkChartIndex == 0, "the first chart is reachable again");
+                pickChartItem (100);
+                require (! panel.state().checkDetailsOpen && toggle->getBounds() == detailsSlot,
+                         "Close returns to Details in the same slot");
+                panel.onSelectB = {};
+                const auto headerText = a_direction::drawnTexts (panel);
+                require (! headerText.contains (text_style::shownText ("REFERENCE")),
+                         "150% C paints no legacy heading behind the in-field selectors");
+                auto offered = state;
+                offered.bSelected = offered.audibleHeard = true;
+                offered.tracking = reference_audition::TrackingState::fixed;
+                offered.audibleComparisonSlot = 2;
+                offered.appliedGainDb = 3.3;
+                offered.peakShortfallDb = 5.8;
+                offered.gainLimited = true;
+                offered.action = { reference_ui::ActionKind::lowerAAndPlay, { 2, -9.1, "id", 1, 1 } };
+                offered.actionText = "LOWER A 9.1 dB";
+                panel.setState (offered);
+                toggle->onClick();
+                require (panel.state().checkDetailsOpen, "two-line approval is exercised with Details open");
+                verifyPlaybackRail();
+                const auto* action = panel.footerStatusStrip().findChildWithID ("reference-action");
+                require (action && action->isVisible() && panel.footerStatusStrip().getHeight() == 36,
+                         "150% fixture reaches the actual two-line C approval, not ordinary chart geometry");
+                const auto stressed = panel.observationWindowBounds();
+                std::cout << "REF_C_150_NOTICE chart=" << stressed.toString()
+                          << " body=" << shell.analysisBodyBounds().toString()
+                          << " denseStatus=" << panel.denseStatusCChart() << '\n';
+                require (panel.denseStatusCChart() && stressed.getHeight() >= 96,
+                         "150% C preserves its two-line approval and 96 px plot: " + stressed.toString());
+                auto following = offered;
+                following.followA = true;
+                panel.setState (following);
+                double offset = 0.0;
+                panel.onNudgeFollow = [&] (int slot, double by)
+                {
+                    require (slot == 2, "popup nudge stays in C");
+                    offset += by;
+                    following.followOffsetSeconds = offset;
+                    panel.setState (following);
+                };
+                panel.onResetFollow = [&] (int slot)
+                {
+                    require (slot == 2, "popup reset stays in C");
+                    offset = following.followOffsetSeconds = 0.0;
+                    panel.setState (following);
+                };
+                toggle->onClick();
+                require (menuReply && menuCopy && menuItems >= 4, "FOLLOW A exposes one Offset row in Chart");
+                juce::PopupMenu::MenuItemIterator items (*menuCopy);
+                juce::PopupMenu::CustomComponent* offsetRow = nullptr;
+                while (items.next())
+                    if (items.getItem().itemID == 101) offsetRow = items.getItem().customComponent.get();
+                require (offsetRow != nullptr, "Offset row is a live non-closing custom component");
+                int offsetWidth = 0, offsetHeight = 0;
+                offsetRow->getIdealSize (offsetWidth, offsetHeight);
+                offsetRow->setVisible (true);
+                offsetRow->setSize (offsetWidth, offsetHeight);
+                auto offsetButton = [&] (const char* id)
+                {
+                    auto* button = dynamic_cast<juce::TextButton*> (offsetRow->findChildWithID (id));
+                    require (button && button->getWantsKeyboardFocus() && ! button->getBounds().isEmpty()
+                        && offsetRow->getComponentAt (button->getBounds().getCentre()) == button,
+                        juce::String ("Offset popup hit and tab: ") + id);
+                    return button;
+                };
+                auto* back = offsetButton ("chart-offset-back");
+                auto* reset = offsetButton ("chart-offset-reset");
+                auto* ahead = offsetButton ("chart-offset-ahead");
+                require (back->getRight() <= reset->getX() && reset->getRight() <= ahead->getX(),
+                         "popup Offset controls have disjoint hit rectangles");
+                back->onClick();
+                require (offset < 0.0 && reset->getButtonText() == reference_ui::followOffsetText (offset) && menuReply,
+                         "popup minus updates live value without closing");
+                ahead->onClick();
+                require (std::abs (offset) < 0.001 && menuReply, "popup plus uses the existing nudge");
+                ahead->onClick();
+                reset->onClick();
+                require (std::abs (offset) < 0.001 && menuReply, "popup value uses the existing reset");
+                require (panel.footerStatusStrip().getHeight() == 36 && panel.observationWindowBounds().getHeight() >= 96,
+                         "FOLLOW with Chart and two-line approval also preserves the 36px notice and 96px plot");
+                auto other = following; other.cueId = "different-cue";
+                panel.setState (other);
+                panel.setState (following);
+                ahead->onClick();
+                require (std::abs (offset) < 0.001, "stale popup cannot adjust after cue changes away and back");
+                menuReply = {};
+                menuCopy.reset();
+                panel.onNudgeFollow = {};
+                panel.onResetFollow = {};
+                panel.setState (state);
+            }
+            if (size.width == 600 || size.width == 900)
+            {
+                // The wide C contract is the outer frame, in logical pixels, with the regular header.
+                const int minimum = size.width == 600 ? 180 : 340;
+                const auto lang = language == i18n::Language::japanese ? "JA" : "EN";
+                const auto geometry = " width=" + juce::String (size.width) + " locale=" + lang
+                    + " body=" + shell.analysisBodyBounds().toString() + " chart=" + frame.toString();
+                std::cout << "REF_CHART_OUTER" << geometry << " pixels=" << frame.getHeight() << '\n';
+                ++wideChartMeasurements;
+                if (frame.isEmpty() || frame.getHeight() < minimum)
+                    wideChartFailures.add ("C real shell chart needs " + juce::String (minimum) + " px:" + geometry);
+            }
+            if (! frame.isEmpty()) verifyHeaderLayouts (panel, state, context);
+            else reference_guide_contract::require (! panel.detailedLayout(), "only compact pages omit the C chart");
         }
     }
+    reference_guide_contract::require (wideChartMeasurements == 4, "C wide chart covers both sizes and languages");
+    reference_guide_contract::require (wideChartFailures.isEmpty(), wideChartFailures.joinIntoString (" | "));
 }
 
 inline void exportHeaderSnapshots (const juce::File& directory,

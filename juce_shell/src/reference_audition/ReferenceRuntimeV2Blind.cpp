@@ -258,6 +258,7 @@ namespace hypha::reference_audition
         bGainDb = gainPlan.bGainDb;
         requiredAAttenuationDb = gainPlan.requiredAAttenuationDb;
         preservedPeakCeilingDbtp = gainPlan.preservedPeakCeilingDbtp;
+        ++calibrationSerial;
         if (gainPlan.lowerAApprovalRequired)
         {
             requiredAAttenuationDb = bGainDb;

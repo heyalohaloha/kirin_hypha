@@ -433,22 +433,24 @@ bool KirinHyphaProcessorBase::setPairCandidate (const juce::String& instanceId,
     bool selected = false;
     {
         const juce::ScopedLock lock (automaticPair.lock);
-        selected = applyPairCandidate (instanceId, name);
+        selected = applyPairCandidate (instanceId, name, false) == KIRIN_PAIR_CANDIDATE_SELECTED;
         if (selected) automaticPair.disconnected.store (false, std::memory_order_release);
     }
     if (selected) updateHostDisplay (ChangeDetails {}.withNonParameterStateChanged (true));
     return selected;
 }
 
-bool KirinHyphaProcessorBase::applyPairCandidate (const juce::String& instanceId,
-                                                  const juce::String& name)
+KirinPairCandidateResult KirinHyphaProcessorBase::applyPairCandidate (const juce::String& instanceId,
+                                                                     const juce::String& name,
+                                                                     bool automatic)
 {
     invalidateLiveComparePair();
     {
         const juce::ScopedLock lock (handleLock);
-        if (hyphaHandle == nullptr
-            || ! kirin_hypha_select_pair_candidate (hyphaHandle, instanceId.toRawUTF8()))
-            return false;
+        if (hyphaHandle == nullptr) return KIRIN_PAIR_CANDIDATE_REJECTED;
+        const auto result = kirin_hypha_select_pair_candidate_with_intent (hyphaHandle, instanceId.toRawUTF8(), automatic);
+        if (result != KIRIN_PAIR_CANDIDATE_SELECTED)
+            return result == KIRIN_PAIR_CANDIDATE_CONTENDED ? KIRIN_PAIR_CANDIDATE_CONTENDED : KIRIN_PAIR_CANDIDATE_REJECTED;
     }
     juce::String projectHash, selectedInstanceId;
     if (! pairedPreLocator (projectHash, selectedInstanceId))
@@ -459,12 +461,12 @@ bool KirinHyphaProcessorBase::applyPairCandidate (const juce::String& instanceId
         persistPairName.clear();
         persistPairProjectHash.clear();
         persistPairInstanceId.clear();
-        return false;
+        return KIRIN_PAIR_CANDIDATE_REJECTED;
     }
     persistPairName = name;
     persistPairProjectHash = projectHash;
     persistPairInstanceId = selectedInstanceId;
-    return true;
+    return KIRIN_PAIR_CANDIDATE_SELECTED;
 }
 
 void KirinHyphaProcessorBase::restorePersistedPairUnderHandleLock()

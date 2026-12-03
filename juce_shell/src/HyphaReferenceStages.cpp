@@ -38,7 +38,7 @@ const std::array<Stage, stageCount> stages { {
       "Play the song in your DAW", "B: Reference song / C: Check source / V: another Version of this song" },
     // aligning（30 秒再生しても合わないときは、黙って待たせず何が起きているかと直し方を言う。段は待機のまま：
     // 合えば選び直し無しで鳴る）
-    { K::waiting, W::alignmentPlay, "ALIGNING VERSION V / KEEP PLAYING", "NO MATCH IN 30 S OF PLAY / CHOOSE THE VERSION AGAIN",
+    { K::waiting, W::alignmentPlay, "ALIGNING VERSION V / KEEP PLAYING", "NO MATCH IN 30 s OF PLAY / CHOOSE THE VERSION AGAIN",
       "Aligning with A. Keep playing", "Aligning V with A", "Keep playing. V must be a Version of the song you are playing." },
     // noMatchingPassage
     { K::unable, W::none, "NO VERIFIED MATCH / CHECK VERSION V", "", "No verified match here; check Version",
@@ -116,7 +116,7 @@ const std::array<Stage, stageCount> stages { {
       "A is before the start of %1's song", "The offset moves the song after A. It starts when A reaches it." },
     // attention：Hypha に文の無い理由。直し方を推測せず、案内に理由のコードを残す（2026-10-18）
     { K::unable, W::none, "SOURCE NOT USABLE IN HYPHA / SEE THE REASON CODE", "", "Not usable in Hypha",
-      "%1's source is not usable in Hypha", "Hypha has no message for this reason. A stays live." },
+      "%1's source is not usable in Hypha", "The reason is not available. A stays live." },
 } };
 }
 

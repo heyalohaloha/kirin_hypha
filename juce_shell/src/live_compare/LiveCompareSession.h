@@ -20,10 +20,10 @@ namespace hypha::live_compare
 class PreFeeder
 {
 public:
-    bool feed (Ring& ring, const BlockClock& block, const float* const* input, int channels) noexcept
+    bool feed (Ring& ring, const BlockClock& block, const float* const* input, int channels, W5Published* out = nullptr) noexcept
     {
         if (ring.header.timing.sequence.load (std::memory_order_relaxed) == 0) publisher.reset();
-        const auto continuity = timing.observe (ring.header.timing, block, ring.header.sampleRate.load (std::memory_order_relaxed));
+        const auto continuity = timing.observe (ring.header.timing, block, ring.header.sampleRate.load (std::memory_order_relaxed), out);
         if (ring.header.demand.load (std::memory_order_acquire) == 0
             && ring.header.candidate.readers.load (std::memory_order_acquire) == 0)
         {
@@ -101,7 +101,7 @@ struct RenderReport
     RecoveryReason reason = RecoveryReason::none;
     bool preAudible = false;   // PRE weight above zero at the end of the block
     bool preWaiting = false;   // PRE is selected but POST sounds because the block is not proven
-    bool alignWaiting = false; // both anonymous sources lack current content confirmation
+    bool alignWaiting = false, hearingAtPosition = false, hearingBounded = false; // output may be stable without the new address
     bool guardTripped = false; // PRE was not finite or, raised, peaked above the ceiling
     // BLIND only: below 1 when a raised PRE would have peaked above the ceiling. From this block the
     // trial matches on the quieter side: PRE back at unity, POST lowered by the same ratio.
@@ -112,7 +112,6 @@ struct RenderReport
     TimelineBreak loss = TimelineBreak::none;
     AudibleSource audibleSource = AudibleSource::none;
 };
-
 // POST, Audio Thread output (INV-LC4, INV-LC14). PRE sounds only in blocks whose every frame is proven and passes
 // the guard. Returning to PRE fades symmetrically over proven samples; losing the proof switches to POST at the
 // block start and never uses unproven PRE samples. The approved gain applies to the PRE copy, ramped when it
@@ -338,7 +337,9 @@ public:
             return report;
         }
         if (align.verify && aligned.current) alignment.confirmApplied (aligned.revision);
-        // Validate the raw wanted gain before peak(): std::max(current, NaN) can hide NaN.
+        report.hearingAtPosition = blind && alignment.hearsRequested (aligned);
+        report.hearingBounded = blind && alignment.hearsBounded (aligned);
+        // Validate the raw gain: std::max(current, NaN) can hide NaN.
         const bool validGain = std::isfinite (preGain) && preGain > 0.0f
             && std::isfinite (ceilingLinear) && ceilingLinear > 0.0f;
         if (validGain && weight <= 0.0f)
@@ -428,9 +429,8 @@ public:
         return report;
     }
 
-    // Message thread (INV-LC28): the content value for later blocks; 0 reads PRE at K alone.
-    void requestAlign (AlignValue value, AlignContext context = {}, std::uint64_t measured = 0, bool resend = false) noexcept
-    { alignment.request (value, context, measured, resend); }
+    void requestAlign (AlignValue value, AlignContext context = {}, std::uint64_t measured = 0, bool resend = false, HearingAnswer hearing = HearingAnswer::checked) noexcept
+    { alignment.request (value, context, measured, resend, hearing); }
     std::uint64_t alignRevision() const noexcept { return alignment.readiness.generation(); }
     std::int64_t alignClockK() const noexcept { return alignment.readiness.clockK(); }
     bool alignPending() const noexcept { return alignment.readiness.pending(); }

@@ -76,7 +76,7 @@ public:
         if (restoreEpoch != 0 && restoreEpoch != state.restoreEpoch) return false;
         if (state.collection.items.size() >= TargetCollection::capacity) { setIssue (targetsFullIssue (1)); return false; }
         if (state.measuring) { setIssue ("MEASURING"); return false; }
-        if (! target.valid()) { setIssue ("A WINDOW UNAVAILABLE"); return false; }
+        if (! target.valid()) { setIssue ("A SPAN UNAVAILABLE"); return false; }
         state.collection.items.push_back (std::move (target)); ++state.revision; state.issue.clear(); return true;
     }
     bool select (const juce::String& id, std::uint64_t restoreEpoch = 0)

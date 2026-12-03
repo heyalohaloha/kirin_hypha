@@ -11,7 +11,7 @@ hypha::HostProcessClock KirinHyphaProcessorBase::readHostProcessClock() const
     // The chain timing ends where POST's callback begins, so this is the callback's first reading.
     const std::uint64_t callbackNanos = role == Role::Post ? hypha::live_compare::callbackWallNanos() : 0;
     bool playing = false;
-    bool recording = false;
+    bool recording = false, transportReported = false;
     bool hasPosition = false;
     uint8_t clockSource = KIRIN_HYPHA_CLOCK_UNKNOWN;
     int64_t positionSamples = 0;
@@ -29,6 +29,7 @@ hypha::HostProcessClock KirinHyphaProcessorBase::readHostProcessClock() const
     if (auto* ph = getPlayHead())
         if (const auto pos = ph->getPosition())
         {
+            transportReported = true;
             playing = pos->getIsPlaying();
             recording = pos->getIsRecording();
             looping = pos->getIsLooping();
@@ -89,6 +90,9 @@ hypha::HostProcessClock KirinHyphaProcessorBase::readHostProcessClock() const
                                      outputPresentationValid, outputPresentationSamples);
            #endif
         }
+    static_assert (std::atomic<HostTransportReport>::is_always_lock_free);
+    lastHostTransport.store (!transportReported ? HostTransportReport::absent
+        : playing ? HostTransportReport::playing : HostTransportReport::stopped, std::memory_order_release);
     lastHostRecording.store (recording, std::memory_order_release);
     hostProcessHeartbeat.fetch_add (1u, std::memory_order_release);
     // JUCE exposes loop points in PPQ, not the exact exported WAV sample range. Do not

@@ -16,8 +16,10 @@ void require (bool ok, const char* why)
 }
 }
 #include "LiveCompareOwnerLifetimeTest.h"
+#include "CountedPublicationLifetimeTest.h"
 #include "LiveCompareVst3NativeClampTest.h"
 #include "LiveCompareChainTimingTest.h"
+#include "LiveCompareTimingBudgetTest.h"
 namespace
 {
 constexpr std::uint64_t pair = 0x202610012222;
@@ -473,12 +475,10 @@ void extremeHostClocksFailClosed()
 
 int main (int argc, char** argv)
 {
+    countedPublicationLifetime (require);
     if (argc == 3 && std::strcmp (argv[1], "--abandon-pre") == 0)
         return abandonPreOwner (std::strtoull (argv[2], nullptr, 16));
     require (argc == 1, "standalone timing contract arguments");
-    // Version 8 adds 3 identity words and 5 interval words; still fixed metadata, no PCM.
-    static_assert (sizeof (TimingHeader) <= 224 && sizeof (TimingEvidence) <= 72,
-                   "preparation must remain fixed-size metadata, not an audio history");
     prepareWithoutCopyingPcm();
     initialLoopDoesNotInventAnOrigin();
     certifiedInitialLoopStartsWithoutAnotherGesture();

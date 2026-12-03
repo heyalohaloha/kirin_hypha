@@ -62,7 +62,8 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
             {
                 const auto id = juce::String::fromUTF8 (value.candidate.instance_id);
                 const auto name = juce::String::fromUTF8 (value.candidate.name);
-                if (processorRef.tryAutomaticPair (pairPreview.get(), value))
+                const auto pairing = processorRef.tryAutomaticPair (pairPreview.get(), value);
+                if (pairing == KIRIN_PAIR_CANDIDATE_SELECTED)
                 {
                     pairPreview.reset();
                     pairPreviewShown = {};
@@ -78,6 +79,16 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
                     automaticPairNotice = true;
                     automaticPairNoticeId = id;
                     updateFeedback (nowSecs(), false, {});
+                    return;
+                }
+                if (pairing == KIRIN_PAIR_CANDIDATE_CONTENDED)
+                {
+                    // A fresh generation must recheck the owner; do not expose this receipt.
+                    pairPreviewShown = {};
+                    nameField.setSelectionPreview ({}, 0);
+                    pairPreviewRetrySeconds = firstRetrySeconds;
+                    pairPreviewNextDemandAt = now + firstRetrySeconds;
+                    nameField.setEnabledTooltip (hypha::pair_labels::choose);
                     return;
                 }
                 const auto text = hypha::pair_labels::candidateLabel (name, id);

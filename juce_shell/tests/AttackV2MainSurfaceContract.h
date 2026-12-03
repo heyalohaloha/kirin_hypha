@@ -63,11 +63,31 @@ bool quietValuesAndFacts (const presentation::Context& context, int width, int h
                 + " / " + lane.number.value + " " + lane.number.unit;
             MAIN_Q (text.contains (expected.removeCharacters (" \n")));
         }
-        MAIN_Q (text.contains ((words ("Exact / bound / unknown / pending / N/A: ",
-            "Exact / bound / unknown / pending / N/A: ") + "4/0/4/0/0").removeCharacters (" \n")));
-        MAIN_Q (text.contains (words ("Exact median ", u8"Exact median ").removeCharacters (" \n"))
-            && text.contains (juce::String (" / age ").removeCharacters (" \n"))
-            && text.contains (juce::String ("Clock changed 4").removeCharacters (" \n")));
+        const bool japanese = i18n::current() == i18n::Language::japanese;
+        const auto caption = [japanese] (const char* en, const char* ja)
+        { return juce::String::fromUTF8 (japanese ? ja : en).removeCharacters (" \n"); };
+        MAIN_Q (text.contains (caption ("Measured 4, Unknown 4", u8"確定 4打・不明 4打"))
+            && ! text.contains ("4/0/4/0/0"));
+        MAIN_Q (text.contains (caption ("Exact median", u8"確定した打音の中央値："))
+            && text.contains (caption (" / age ", u8"秒前）"))
+            && text.contains (caption ("Clock changed 4", u8"再生の時刻が変わりました 4")));
+        MAIN_Q (! text.contains ("Snapshot") && ! text.contains ("Sourcegeneration") && ! text.contains ("Pairauthority"));
+        {
+            // The very same frozen summary is exported with its former English evidence.
+            auto capture = context;
+            capture.output = presentation::OutputTarget::capture;
+            juce::Image image (juce::Image::ARGB, width, height, true);
+            juce::Graphics g (image);
+            text_style::ShownTextLog saved;
+            paintEvidence (g, before, image.getBounds(), capture, 0);
+            const auto savedText = saved.texts().joinIntoString ("\n").removeCharacters (" \n");
+            MAIN_Q (savedText.contains ("Exact/bound/unknown/pending/N/A:4/0/4/0/0")
+                && savedText.contains ("Exactmedian") && savedText.contains ("/age")
+                && savedText.contains ("Clockchanged4") && savedText.contains ("Snapshot")
+                && savedText.contains ("Sourcegeneration") && savedText.contains ("Pairauthority"));
+            MAIN_Q (! savedText.contains ("Measured4,Unknown4")
+                && ! requiresJapaneseGlyphs (savedText) && i18n::current() == (japanese ? i18n::Language::japanese : i18n::Language::english));
+        }
         MAIN_Q (r.view->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
     }
     // A selected single is still a measured value, independent from the aggregate's quiet dash.
@@ -132,9 +152,13 @@ bool allLiveAndLockedValues (const presentation::Context& context, int width, in
             MAIN_Q (r.view->keyPressed (juce::KeyPress ('i', {}, 'i')));
             MAIN_Q (renderAttack (*r.view).isValid());
             const auto evidence = facts.texts().joinIntoString ("\n");
-            MAIN_Q (! evidence.contains (words ("Requested ", u8"要求窓 "))
-                && ! evidence.contains (words ("Measured ", u8"実測窓 "))
-                && ! evidence.contains (words ("Resolution ", u8"細かさ ")));
+            // An exact-hit tally ("Measured 8") is not the two timestamp endpoints of a band window.
+            MAIN_Q (! evidence.contains (words ("Requested ", u8"調べた区間："))
+                && ! evidence.contains (words ("Resolution ", u8"測れる細かさ："))
+                && ! evidence.contains (juce::String::fromUTF8 (u8"…"))
+                && ! evidence.contains (juce::String::fromUTF8 (u8"測れた区間：")));
+            const auto count = words ("Measured", u8"確定");
+            MAIN_Q (evidence.contains (count));
             MAIN_Q (r.view->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
         }
     }
@@ -154,7 +178,7 @@ bool wholeValuesVisible (const presentation::Context& context, int width, int he
         text_style::ShownTextLog facts;
         MAIN_Q (r.view->keyPressed (juce::KeyPress ('i', {}, 'i')));
         MAIN_Q (renderAttack (*r.view).isValid());
-        MAIN_Q (! facts.texts().joinIntoString ("\n").contains (" / age "));
+        MAIN_Q (! facts.texts().joinIntoString ("\n").contains (words (" / age ", u8"秒前）")));
     }
     return true;
 }

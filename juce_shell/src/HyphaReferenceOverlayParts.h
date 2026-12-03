@@ -103,6 +103,22 @@ public:
     }
     std::function<void (bool)> onChoose;
     std::function<void (Drawing)> onDrawing;
+    void setChartRows (juce::Rectangle<int> mode, juce::Rectangle<int> style)
+    {
+        const auto outer = style.isEmpty() ? mode : mode.getUnion (style);
+        modeCell = mode.translated (-outer.getX(), -outer.getY());
+        drawingCell = style.isEmpty() ? style : style.translated (-outer.getX(), -outer.getY());
+        setInterceptsMouseClicks (false, true);
+        setBounds (outer);
+        resized();
+    }
+    void clearChartRows()
+    {
+        if (modeCell.isEmpty()) return;
+        modeCell = drawingCell = {};
+        setInterceptsMouseClicks (true, true);
+        resized();
+    }
     void setChoice (bool showsAll, Drawing shown, presentation::Context next)
     {
         context = next;
@@ -120,17 +136,22 @@ public:
     {
         const key_light::Scope light (*this);
         auto area = getLocalBounds();
-        surface_material::paintPanel (g, area.removeFromRight (width).toFloat(), 0.82f, 4.0f);
+        const auto pair = modeCell.isEmpty() ? area.removeFromRight (width) : modeCell;
+        surface_material::paintPanel (g, pair.toFloat(), 0.82f, 4.0f);
         if (drawing[0]->isVisible())
-            surface_material::paintPanel (g, area.withTrimmedRight (gap).toFloat(), 0.82f, 4.0f);
+        {
+            const auto style = modeCell.isEmpty() ? area.withTrimmedRight (gap) : drawingCell;
+            surface_material::paintPanel (g, style.toFloat(), 0.82f, 4.0f);
+        }
     }
     void resized() override
     {
         auto area = getLocalBounds();
-        auto pair = area.removeFromRight (width).reduced (1);
+        auto pair = (modeCell.isEmpty() ? area.removeFromRight (width) : modeCell).reduced (1);
         one.setBounds (pair.removeFromLeft (pair.getWidth() / 2));
         all.setBounds (pair);
-        area.removeFromRight (gap);
+        if (modeCell.isEmpty()) area.removeFromRight (gap);
+        else area = drawingCell;
         area = area.reduced (1);
         const auto widths = drawingWidths (context);
         for (size_t index = 0; index < drawing.size(); ++index)
@@ -140,6 +161,7 @@ public:
 private:
     using Half = SwitchHalf;
     std::array<Half*, 5> halves() { return { &one, &all, drawing[0].get(), drawing[1].get(), drawing[2].get() }; }
+    juce::Rectangle<int> modeCell, drawingCell;
     Half one { "ONE" }, all { "ALL" };
     std::array<std::unique_ptr<Half>, 3> drawing;
     presentation::Context context = presentation::defaultContext();

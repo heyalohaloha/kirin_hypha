@@ -18,12 +18,12 @@ hypha::reference_audition::Snapshot KirinHyphaProcessorBase::referenceAuditionSn
    #endif
 }
 
-void KirinHyphaProcessorBase::setReferenceViewPresented (bool active)
+void KirinHyphaProcessorBase::setReferenceViewPresented (bool active, const void* editor)
 {
    #if ! KIRIN_HYPHA_PRE_DISPLAY
-    if (referenceAuditionController) referenceAuditionController->setPresented (active);
+    if (referenceAuditionController) referenceAuditionController->setEditorPresented (active, editor);
    #else
-    juce::ignoreUnused (active);
+    juce::ignoreUnused (active, editor);
    #endif
 }
 
@@ -201,7 +201,7 @@ void KirinHyphaProcessorBase::selectReferenceA()
 {
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (referenceAuditionController != nullptr)
-        referenceAuditionController->selectA();
+        referenceAuditionController->selectA (heartbeatLive(), true);
    #endif
 }
 
@@ -325,24 +325,27 @@ bool KirinHyphaProcessorBase::requestReferenceRecovery()
    #endif
 }
 
-bool KirinHyphaProcessorBase::startReferenceBlind (double aIntegratedLoudness,
-                                                   double aMaximumTruePeakDbtp)
+std::uint64_t KirinHyphaProcessorBase::requestReferenceBlind (
+    hypha::reference_audition::ReferenceStartIntent::Press press, bool approveLower)
 {
     refreshLicenseForUserAction();
    #if ! KIRIN_HYPHA_PRE_DISPLAY
-    if (! licenseIsOs())
-    {
-        if (referenceAuditionController != nullptr)
-            referenceAuditionController->suspendAudition();
-        return false;
-    }
-    return referenceAuditionController != nullptr
-        && referenceAuditionController->startBlind (
-            aIntegratedLoudness, aMaximumTruePeakDbtp);
+    if (!referenceAuditionController) return 0;
+    if (! licenseIsOs()) { referenceAuditionController->suspendAudition(); return 0; }
+    const auto id = referenceAuditionController->requestBlind (press, approveLower, heartbeatLive());
+    if (id) { requestServiceTimer(); serviceReferencePendingAudition(); }
+    return id && referenceAuditionController->startView().id == id ? id : 0;
    #else
-    juce::ignoreUnused (aIntegratedLoudness, aMaximumTruePeakDbtp);
-    return false;
+    juce::ignoreUnused (press, approveLower); return 0;
    #endif
+}
+
+hypha::reference_audition::ReferenceStartIntent::View KirinHyphaProcessorBase::referenceStartView() const
+{
+   #if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (referenceAuditionController) return referenceAuditionController->startView();
+   #endif
+    return {};
 }
 
 bool KirinHyphaProcessorBase::selectReferenceBlindStimulus (int stimulus)
@@ -359,26 +362,6 @@ bool KirinHyphaProcessorBase::selectReferenceBlindStimulus (int stimulus)
         && referenceAuditionController->selectBlindStimulus (stimulus);
    #else
     juce::ignoreUnused (stimulus);
-    return false;
-   #endif
-}
-
-bool KirinHyphaProcessorBase::approveReferenceBlindLowerA (
-    double aIntegratedLoudness, double aMaximumTruePeakDbtp)
-{
-    refreshLicenseForUserAction();
-   #if ! KIRIN_HYPHA_PRE_DISPLAY
-    if (! licenseIsOs())
-    {
-        if (referenceAuditionController != nullptr)
-            referenceAuditionController->suspendAudition();
-        return false;
-    }
-    return referenceAuditionController != nullptr
-        && referenceAuditionController->approveBlindLowerAAndStart (
-            aIntegratedLoudness, aMaximumTruePeakDbtp);
-   #else
-    juce::ignoreUnused (aIntegratedLoudness, aMaximumTruePeakDbtp);
     return false;
    #endif
 }
@@ -418,11 +401,13 @@ bool KirinHyphaProcessorBase::revealReferenceBlind()
    #endif
 }
 
-void KirinHyphaProcessorBase::endReferenceBlind()
+void KirinHyphaProcessorBase::endReferenceBlind (std::uint64_t id)
 {
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (referenceAuditionController != nullptr)
-        referenceAuditionController->endBlind();
+        referenceAuditionController->endBlindRequest (id);
+   #else
+    juce::ignoreUnused (id);
    #endif
 }
 

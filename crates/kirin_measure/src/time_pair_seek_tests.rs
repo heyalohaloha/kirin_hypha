@@ -18,6 +18,7 @@ fn series(epoch: u64) -> Vec<TimeRawPoint> {
                 endpoint: Some(slot as i64 * 4800),
                 clock: 1,
                 usable: true,
+                auxiliary: None,
                 continuous_frames: 144000,
                 latency_known: true,
                 clock_origin: Some(0),

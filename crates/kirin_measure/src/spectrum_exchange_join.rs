@@ -191,6 +191,10 @@ pub(super) fn store_joined_spectrum(
             return;
         }
         if exact_endpoint_is_current {
+            if session.last_presented_at.is_none() {
+                coordinator.store_spectrum_sequence(&differences, local, false);
+                session.last_presented_at = Some(now);
+            }
             return;
         }
     }

@@ -71,7 +71,7 @@ fn vst_audio_callback_reaches_the_on_demand_attack_lane() {
     assert!(clock < audio);
 
     let ffi = read_repo("crates/kirin_hypha_ffi/src/audio_push_transaction.rs");
-    let transaction = function_body(&ffi, "fn push_samples_transaction");
+    let transaction = function_body(&ffi, "fn push_audio_with_watch(");
     assert!(transaction.contains("self.push_optional_analysis(interleaved"));
     let optional = read_repo("crates/kirin_hypha_ffi/src/optional_analysis_clock.rs");
     let ingress = slice_between(

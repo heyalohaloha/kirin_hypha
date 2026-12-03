@@ -115,6 +115,21 @@ pub unsafe extern "C" fn kirin_hypha_enumerate_post_pair_claims_v2(
     .unwrap_or(0)
 }
 
+#[no_mangle]
+pub extern "C" fn kirin_hypha_auto_pair_commit_begin() -> bool {
+    catch_unwind(AssertUnwindSafe(kirin_measure::pair_commit_budget::begin)).unwrap_or(false)
+}
+
+#[no_mangle]
+pub extern "C" fn kirin_hypha_auto_pair_commit_allowed() -> bool {
+    catch_unwind(AssertUnwindSafe(kirin_measure::pair_commit_budget::allowed)).unwrap_or(false)
+}
+
+#[no_mangle]
+pub extern "C" fn kirin_hypha_auto_pair_commit_end() {
+    let _ = catch_unwind(AssertUnwindSafe(kirin_measure::pair_commit_budget::end));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

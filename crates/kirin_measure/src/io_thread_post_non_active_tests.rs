@@ -130,6 +130,7 @@ fn blocked_instance_directory_leaves_io_delta_active_until_storage_recovers() {
             false,
             &latched,
             false,
+            None,
         )
     };
     for _ in 0..3 {
@@ -179,6 +180,7 @@ fn active_delta_fixture() -> DeltaResult {
 fn run_non_active_tick(
     state: SignalState,
     pair_pre_name: &str,
+    display: Option<&crate::watch_link::LocalWatchDisplay>,
 ) -> (DeltaResult, serde_json::Value) {
     use std::sync::atomic::AtomicU64;
 
@@ -228,6 +230,7 @@ fn run_non_active_tick(
         false,
         &latched,
         false,
+        display,
     )
     .expect("INV-D8 non-active tick must publish a minimal snapshot");
 
@@ -262,7 +265,7 @@ fn assert_minimal_post_json(json: &serde_json::Value, expected_state: &str, expe
 
 #[test]
 fn inv_d8_inactive_exact_pair_retains_frozen_delta_and_writes_minimal_json() {
-    let (delta, json) = run_non_active_tick(SignalState::Inactive, "Drum");
+    let (delta, json) = run_non_active_tick(SignalState::Inactive, "Drum", None);
 
     assert_eq!(delta.mode, DeltaMode::Stale);
     let frozen = delta
@@ -282,7 +285,7 @@ fn inv_d8_inactive_exact_pair_retains_frozen_delta_and_writes_minimal_json() {
 
 #[test]
 fn inv_d8_inactive_without_pair_clears_delta_and_writes_minimal_json() {
-    let (delta, json) = run_non_active_tick(SignalState::Inactive, "");
+    let (delta, json) = run_non_active_tick(SignalState::Inactive, "", None);
 
     assert_eq!(delta.mode, DeltaMode::NoPre);
     assert!(delta.last_active.is_none());
@@ -293,7 +296,7 @@ fn inv_d8_inactive_without_pair_clears_delta_and_writes_minimal_json() {
 
 #[test]
 fn inv_d8_bypassed_clears_delta_and_writes_minimal_json() {
-    let (delta, json) = run_non_active_tick(SignalState::Bypassed, "Drum");
+    let (delta, json) = run_non_active_tick(SignalState::Bypassed, "Drum", None);
 
     assert_eq!(delta.mode, DeltaMode::NoPre);
     assert!(delta.last_active.is_none());
@@ -352,6 +355,7 @@ fn reference_b_clears_pre_delta_without_releasing_exact_pair() {
         false,
         &latched,
         true,
+        None,
     )
     .expect("Reference B must publish POST without reading PRE");
 
@@ -376,4 +380,46 @@ fn reference_b_clears_pre_delta_without_releasing_exact_pair() {
     assert_eq!(json["paired_pre_instance_id"], "pre-exact");
     assert_eq!(json["lufs_m"], -13.0);
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn watch_wire_publishes_additive_post_snapshot() {
+    let metadata = Arc::new(crate::watch_link::WatchMetadata::default());
+    metadata.set_name(Some("Synthetic POST track"));
+    let display = crate::watch_link::LocalWatchDisplay::new(None, metadata, 2);
+    for state in [
+        SignalState::Active,
+        SignalState::Inactive,
+        SignalState::Bypassed,
+    ] {
+        let (_, sample) = run_non_active_tick(state, "", Some(&display));
+        assert_eq!(sample["role"], "POST");
+        assert_eq!(sample["signal_state"], state.as_str());
+        assert_eq!(sample["link"]["seq"], 1);
+        assert_eq!(
+            sample["focus"]["opened_at_ms"],
+            sample["editor_opened_at_ms"]
+        );
+        // Keep fixture output de-identified; PID belongs to the runner, not the synthetic model.
+        assert!(sample["host_process_id"].is_number());
+        let old: crate::post_candidates::PostTmpJson =
+            serde_json::from_value(sample.clone()).unwrap();
+        assert_eq!(old.v, 2);
+        assert_eq!(old.signal_state, state.as_str());
+        assert_eq!(old.instance_id, "post-instance");
+        assert_eq!(
+            sample["meter_display"],
+            serde_json::json!({
+                "version":1,"seq":1,"track_name":"Synthetic POST track","sampled_at_ms":null,"channel_count":2,"vu_dbfs_300ms":null
+            })
+        );
+        if state == SignalState::Bypassed {
+            let mut sample = sample;
+            sample["host_process_id"] = serde_json::json!(101);
+            sample["watch_owner_id"] = serde_json::json!("40100102-1234-4abc-8def-123456789012");
+            sample["instance_id"] = serde_json::json!("40100102-1234-4abc-8def-123456789022");
+            sample["daw_session_id"] = serde_json::json!("40100102-1234-4abc-8def-123456789031");
+            println!("WATCH_WRITER_SAMPLE_POST={sample}");
+        }
+    }
 }

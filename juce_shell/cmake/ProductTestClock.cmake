@@ -1,8 +1,10 @@
 # Product fixtures must compile the processor with the test clock too. An executable-only
 # definition would leave the shipping static library on steady_clock (and violate the ODR).
 set(_clock_fixtures
+    KirinAutomaticPairContentionTests
     KirinContentTimingProductTests
     KirinContentAnalysisProductTests KirinAaxAnalysisProductTests KirinReaperListenProductTests
+    KirinReaperW5LinearProductTests
     KirinLiveTimingProductTests KirinLiveBlindProductTests KirinLocalBlindProductTests
     KirinLiveComparePinProductTests KirinLiveCompareOffsetProductTests
     KirinLiveCompareAaxGroupProductTests KirinLiveCompareLifecycleTests

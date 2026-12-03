@@ -18,13 +18,15 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_layout(crate::channel_layout::ChannelLayout::stereo())
+    }
+
+    fn with_layout(layout: crate::channel_layout::ChannelLayout) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let pre_json = temp.path().join("pre").join("pre.json");
         crate::atomic_file::write_bytes_atomic(&pre_json, b"{}").unwrap();
-        let pre_runtime =
-            SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
-        let post_runtime =
-            SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
+        let pre_runtime = SpectrumRuntime::new(48_000, layout);
+        let post_runtime = SpectrumRuntime::new(48_000, layout);
         let pre = SpectrumCoordinator::new(48_000, Arc::clone(&pre_runtime));
         let post = SpectrumCoordinator::new(48_000, Arc::clone(&post_runtime));
         let clock = super::clock::TestClock::new();
@@ -87,15 +89,16 @@ fn feed_level(
     clock: impl Fn(i64) -> SpectrumInputClock,
     amplitude: f32,
 ) {
+    let channels = runtime.num_channels();
     for position in (0..10_240).step_by(256) {
         let samples = (position..position + 256)
             .flat_map(|index| {
                 let sample = (std::f32::consts::TAU * 1_000.0 * index as f32 / 48_000.0).sin();
-                [sample * amplitude, sample * amplitude]
+                std::iter::repeat_n(sample * amplitude, channels)
             })
             .collect::<Vec<_>>();
         assert!(
-            runtime.push_block_from_audio_with_clock(&samples, 2, Some(clock(position))),
+            runtime.push_block_from_audio_with_clock(&samples, channels, Some(clock(position))),
             "input refused at {position}: {:?}",
             runtime.stats()
         );
@@ -282,13 +285,9 @@ fn known_clock_cutover_replaces_same_endpoint_pre_bytes_and_post_delta_timeline(
             .unwrap()
             .0;
         assert!((difference.raw_db[strongest] - expected).abs() < 0.1);
-        assert!(view
-            .spectrum_timeline
-            .frames()
-            .all(
-                |frame| (frame.post_dbfs[strongest] - frame.pre_dbfs[strongest] - expected).abs()
-                    < 0.1
-            ));
+        assert!(view.spectrum_timeline.frames().all(|frame| {
+            (frame.post_dbfs[strongest] - frame.pre_dbfs[strongest] - expected).abs() < 0.1
+        }));
     }
 }
 
@@ -425,3 +424,6 @@ mod content_clock_tests;
 
 #[path = "spectrum_exchange_injected_clock_tests.rs"]
 mod injected_clock_tests;
+
+#[path = "spectrum_exchange_history_contention_tests.rs"]
+mod history_contention_tests;

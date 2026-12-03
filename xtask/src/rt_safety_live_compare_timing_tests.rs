@@ -11,6 +11,8 @@ const TIMING_H: &str = include_str!("../../juce_shell/src/live_compare/LiveCompa
 const PREPARATION_H: &str =
     include_str!("../../juce_shell/src/live_compare/LiveCompareTimingPreparation.h");
 const CHAIN_H: &str = include_str!("../../juce_shell/src/live_compare/LiveCompareChainTiming.h");
+#[path = "rt_safety_live_compare_align_tests.rs"]
+mod align_tests;
 #[test]
 fn content_alignment_moves_only_the_audition_address() {
     let render = function_body(SESSION_H, "RenderReport renderBlock (");
@@ -19,8 +21,7 @@ fn content_alignment_moves_only_the_audition_address() {
     assert!(alignment.contains(
         "(! blind || ! preSelected || ! playback.enabled || applied.verifySamples || unreadable)"
     ));
-    // One 1 s budget covers all unserved PRE paths, including BLIND. Only a new session,
-    // context or served correction renews it; seek/stop and clock loss cannot reset it.
+    // One 1 s budget covers every unserved PRE path; only a new session, context or served correction renews it.
     assert!(alignment.contains(
         "stake = holdable && unreached && (blind || (preSelected && playback.outputAllowed)) && ! expired ? playedFrames : 0;"
     ));
@@ -169,7 +170,6 @@ fn alignment_is_bound_to_the_context_measured_before_publication() {
     assert!(frames.contains("renderer.alignFrames (liveCompare.alignContext())"));
     assert!(ALIGN_H.contains("shown.read (forContext)"));
     assert!(rendered_alignment_requires_acceptance());
-    assert!(ALIGN_H.contains("ownerA == other.ownerA && ownerB == other.ownerB"));
     assert!(read.contains("ownerA.load(), ownerB.load()"));
     assert!(function_body(SESSION_H, "RenderReport renderBlock (")
         .contains("align.context = alignOwner (align.context, ring)"));

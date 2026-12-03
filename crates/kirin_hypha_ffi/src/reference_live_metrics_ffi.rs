@@ -1,6 +1,11 @@
 //! Native current values of ONE Session snapshot and PRE at the newest boundary both sides published.
 use super::*;
 
+const KIRIN_REFERENCE_LIVE_METRIC_ABI_VERSION: u32 = 2;
+const KIRIN_REFERENCE_COMPARISON_NONE: u32 = 0;
+const KIRIN_REFERENCE_COMPARISON_WINDOW_PENDING: u32 = 1;
+const KIRIN_REFERENCE_COMPARISON_OTHER: u32 = 2;
+
 #[repr(C)]
 pub struct KirinReferenceLiveMetricFrame {
     pub version: u32,
@@ -15,7 +20,7 @@ pub struct KirinReferenceLiveMetricFrame {
     pub pre_crest_db: f64,
     pub pre_psr_db: f64,
     pub valid_mask: u32,
-    pub reserved: u32,
+    pub comparison_reason: u32,
 }
 
 type CrestPsr = [Option<f64>; 2];
@@ -60,6 +65,7 @@ impl ReferencePairHold {
         now: Instant,
     ) -> Option<time_ffi::PairedBoundary> {
         let mut held = self.0.try_lock().ok()?;
+        let fresh = pair.is_ok();
         if let Ok(pair) = pair {
             *held = pair.map(|pair| HeldPair {
                 source,
@@ -72,7 +78,12 @@ impl ReferencePairHold {
                 && now < held.pair.until
                 && now.saturating_duration_since(held.confirmed) < CONTENTION_HOLD
         });
-        held.map(|held| held.pair)
+        held.map(|held| {
+            let mut value = held.pair;
+            // A held number retains its old lifetime, but cannot renew the waiting reason.
+            value.reference_window_pending &= fresh;
+            value
+        })
     }
 }
 
@@ -172,7 +183,7 @@ pub unsafe extern "C" fn kirin_hypha_poll_reference_live_metrics(
         });
         unsafe {
             *out = KirinReferenceLiveMetricFrame {
-                version: 1,
+                version: KIRIN_REFERENCE_LIVE_METRIC_ABI_VERSION,
                 struct_size: std::mem::size_of::<KirinReferenceLiveMetricFrame>() as u32,
                 sample_rate: snapshot.sample_rate,
                 channels: snapshot.layout.channel_count() as u32,
@@ -184,7 +195,13 @@ pub unsafe extern "C" fn kirin_hypha_poll_reference_live_metrics(
                 pre_crest_db: values[2],
                 pre_psr_db: values[3],
                 valid_mask,
-                reserved: 0,
+                comparison_reason: if pair.is_some_and(|reading| reading.reference_window_pending) {
+                    KIRIN_REFERENCE_COMPARISON_WINDOW_PENDING
+                } else if !active || pair.is_none() {
+                    KIRIN_REFERENCE_COMPARISON_OTHER
+                } else {
+                    KIRIN_REFERENCE_COMPARISON_NONE
+                },
             };
         }
         true
@@ -206,6 +223,10 @@ mod tests {
             std::mem::offset_of!(KirinReferenceLiveMetricFrame, valid_mask),
             72
         );
+        assert_eq!(
+            std::mem::offset_of!(KirinReferenceLiveMetricFrame, comparison_reason),
+            76
+        );
         assert!(!unsafe {
             kirin_hypha_poll_reference_live_metrics(std::ptr::null_mut(), std::ptr::null_mut())
         });
@@ -222,16 +243,23 @@ mod tests {
         };
         let pair = time_ffi::PairedBoundary {
             until: start + Duration::from_millis(1000),
+            reference_window_pending: true,
             own: ([Some(1.0); 6], Some(9.0)),
             difference: ([Some(0.5); 6], Some(2.0)),
         };
         let busy = || Err(time_ffi::LevelBusy);
         let hold = ReferencePairHold::default();
         assert!(hold.resolve(source, busy(), start).is_none());
-        assert!(hold.resolve(source, Ok(Some(pair)), start).is_some());
+        assert!(
+            hold.resolve(source, Ok(Some(pair)), start)
+                .unwrap()
+                .reference_window_pending
+        );
         for ms in [33, 199] {
             let now = start + Duration::from_millis(ms);
-            assert_eq!(hold.resolve(source, busy(), now).unwrap().own, pair.own);
+            let held = hold.resolve(source, busy(), now).unwrap();
+            assert_eq!(held.own, pair.own);
+            assert!(!held.reference_window_pending);
         }
         // Contention never renews the boundary, and it is gone for good afterwards.
         assert!(hold

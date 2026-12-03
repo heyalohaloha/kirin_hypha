@@ -1,9 +1,42 @@
 #include "PluginProcessor.h"
 
+void KirinHyphaProcessorBase::serviceW5Selection()
+{
+    const juce::ScopedLock lock (handleLock);
+    if (liveCompare.clockAuthority == static_cast<std::uint8_t> (hypha::live_compare::ClockAuthority::certifiedProject))
+        liveCompare.preparation.serviceW5 (hyphaHandle, static_cast<unsigned> (getTotalNumInputChannels()),
+            hypha::live_compare::w5ProcessId(), liveCompare.authority.ticket(), liveCompare.formatGeneration.load());
+}
+
+bool KirinHyphaProcessorBase::w5OrdinaryWatch() noexcept
+{
+    using namespace hypha::live_compare;
+    if (wrapperType != juce::AudioProcessor::wrapperType_VST3
+        || liveCompare.clockAuthority != static_cast<std::uint8_t> (ClockAuthority::certifiedProject)
+        || liveCompare.candidate.isolated.load() || liveCompare.candidate.tail.load()
+        || liveCompare.candidate.receiver.hasPublishedRealtime() || liveCompare.authority.restoring()
+        || localBlindProductSession.hasPublishedRealtime()) return false;
+    if (role == Role::Pre) {
+        bool ready = false;
+        liveCompare.ring.withRealtime ([&] (SharedRingMapping& mapping) {
+            if (auto* ring = mapping.ring())
+                ready = ring->header.w5Channels.load() != 0 && !ring->header.ownerClosed.load()
+                    && !ring->header.demand.load() && !ring->header.candidate.readers.load();
+        });
+        return ready;
+    }
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (referenceAuditionController && referenceAuditionController->hasW5Output()) return false;
+#endif
+    return liveCompare.preparation.w5.hasPublishedRealtime() && !liveCompare.sessionActive.load()
+        && !liveCompare.completion.pending() && !liveCompare.ring.hasPublishedRealtime()
+        && !liveCompare.blind.command().active() && liveCompare.postActual.load() == 1.0f;
+}
+
 // Common AU/VST3/AAX input transaction extracted before adding deferred AAX analysis.
 bool KirinHyphaProcessorBase::feedMeasurementInput (const juce::AudioBuffer<float>& buffer,
     const hypha::HostProcessClock& clock, int windowStartFrame, int windowEndFrame,
-    int64_t windowPositionSamples, uint64_t windowNumFrames, bool forceTakeStartEpoch)
+    int64_t windowPositionSamples, uint64_t windowNumFrames, bool forceTakeStartEpoch, hypha::live_compare::W5Work* watch)
 {
     const int numCh = buffer.getNumChannels();
     const size_t needed = (size_t) windowNumFrames * (size_t) numCh;
@@ -50,6 +83,9 @@ bool KirinHyphaProcessorBase::feedMeasurementInput (const juce::AudioBuffer<floa
             clock.inputPresentationValid, clock.inputPresentationSamples,
             clock.outputPresentationValid, clock.outputPresentationSamples,
             (std::uint8_t) auxiliary.source, auxiliary.valid, auxiliary.samples, forceTakeStartEpoch);
+        if (watch != nullptr)
+            return kirin_hypha_push_w5 (hyphaHandle, interleaveScratch.data(), (size_t) windowNumFrames,
+                (uint32_t) numCh, hostProcessHeartbeatValue(), hypha::live_compare::W5Work::run, watch);
         return kirin_hypha_push_samples (hyphaHandle, interleaveScratch.data(), (size_t) windowNumFrames, (uint32_t) numCh);
     }
     // Oversize blocks keep passing through; count the loss without growing the scratch.
@@ -75,7 +111,7 @@ void KirinHyphaProcessorBase::pushPairedAnalysis (uint64_t capturedFrames, uint3
         && wrapperType != juce::AudioProcessor::wrapperType_AAX
         && ! (wrapperType == juce::AudioProcessor::wrapperType_VST3
             && hypha::live_compare::certifiedVst3Analysis (
-                static_cast<hypha::live_compare::ClockAuthority> (liveCompare.clockAuthority)))) return;
+                static_cast<hypha::live_compare::ClockAuthority> (liveCompare.clockAuthority.load())))) return;
     auto local = liveCompare.analysisClock.local;
     auto paired = liveCompare.analysisClock.paired;
     if (windowStartFrame < 0

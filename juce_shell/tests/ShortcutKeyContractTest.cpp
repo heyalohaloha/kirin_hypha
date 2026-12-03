@@ -1,4 +1,5 @@
 #include "ShortcutKeyRig.h"
+#include "ShortcutWindowsSpaceContractTest.h"
 #include "BlindNoticeFocusContractTest.h"
 #include "HostOfferedEscapeContractTest.h"
 #include "../src/HyphaShortcutText.h"
@@ -6,7 +7,6 @@
 #include <chrono>
 #include <set>
 #include <string>
-
 namespace hypha::tests
 {
 namespace
@@ -204,6 +204,31 @@ void verifyBlindKeys (ShortcutKeyRig& rig)
     rig.press ('F');
     screen.sourceTwoEnabled = screen.revealEnabled = true;
     blind.setScreen (screen);
+    auto* sourceFocus = blind.findChildWithID ("live-blind-source-1");
+    require (sourceFocus != nullptr, "BLIND source focus target exists");
+    const auto priorEditorSize = rig.editor->getLocalBounds();
+    for (const auto width : { 300, 1080 })
+    {
+        sourceFocus->grabKeyboardFocus();
+        require (rig.press ('F') && rig.keys().isVisible(), "open KEYS from a BLIND source");
+        rig.editor->setSize (width, width == 300 ? 200 : 720);
+        auto* root = rig.keys().getParentComponent();
+        auto* hit = root->getComponentAt (root->getLocalBounds().getCentre());
+        auto* focused = juce::Component::getCurrentlyFocusedComponent();
+        require (rig.keys().isEnabled() && rig.keys().getBounds() == root->getLocalBounds()
+            && (hit == &rig.keys() || (hit != nullptr && rig.keys().isParentOf (hit)))
+            && (focused == &rig.keys() || (focused != nullptr && rig.keys().isParentOf (focused))),
+            "resizing to compact or large keeps enabled KEYS visibly on top and focused");
+        const auto before = chosen;
+        rig.press ('1'); rig.press ('2');
+        require (chosen == before, "open KEYS never routes number keys to the covered BLIND controls");
+        require (rig.press ('F') && !rig.keys().isVisible()
+            && juce::Component::getCurrentlyFocusedComponent() == sourceFocus,
+            "closing KEYS restores the exact BLIND control that opened it");
+        require (rig.press ('1') && chosen == 1 && rig.press ('2') && chosen == 2,
+            "both BLIND numbers route normally again after the close");
+    }
+    rig.editor->setSize (priorEditorSize.getWidth(), priorEditorSize.getHeight());
     require (rig.press ('2') && chosen == 2 && rig.pressShift ('E') && reveals == 1 && rig.press ('T') && ends == 1,
              "the keys reach the same requests as the buttons");
     screen.votingComplete = true;
@@ -213,7 +238,7 @@ void verifyBlindKeys (ShortcutKeyRig& rig)
     screen.guidanceShown = true;
     screen.cause = live_compare_ui::preProcessingCause;
     screen.recovery = "Keep playing; resumes when confirmed";
-    screen.trialNotice = juce::String ("Repeated audio: checked per block") + "\n"
+    screen.trialNotice = juce::String ("Repeated audio: position checked each time") + "\n"
         + live_compare_ui::unappliedNotice();
     const auto originalBounds = blind.getBounds();
     blind.setSize (300, 200);
@@ -404,11 +429,14 @@ void verifyShortcutKeys()
     rig.pressShift ('1');
     rig.editor->grabKeyboardFocus();
 
+    shortcut_windows_space_test::verify (require);
     verifyKeysGoBackToTheHost (rig);
     verifyTextAndMenusComeFirst (rig);
     verifyOnePressOneAction (rig);
     verifyKeysList (rig);
+    offered_escape_test::verifyModalOwnership (require);
     offered_escape_test::verifyKeysList (rig, require);
+    offered_escape_test::verifyOwnedPopupPeers (rig, require);
 
     // A control does not keep the keys after a click, so Return stays the host's.
     auto* button = view.findChildWithID ("observatory-time");

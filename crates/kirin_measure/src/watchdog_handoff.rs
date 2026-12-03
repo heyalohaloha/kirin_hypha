@@ -4,8 +4,14 @@
 //! the Watchdog Thread, so a Measure restart cannot introduce a lock or allocator call into the
 //! audio callback.
 
+use crate::watch_playback_pass::w5::ingress::W5QueuedReceipt;
 use std::ptr;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+
+struct WatchProducer {
+    pcm: rtrb::Producer<f32>,
+    receipts: Option<rtrb::Producer<W5QueuedReceipt>>,
+}
 
 /// Measure restart 時の ring Producer 所有権を Audio Thread と Watchdog Thread の間で
 /// lock-free に受け渡す。
@@ -20,16 +26,30 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 /// - `swap_pending_from_audio` / `with_active_producer_from_audio`: 単一 Audio Thread のみ。
 /// - 破棄時は Audio callback が停止し、Watchdog が終了した後であること。
 pub struct WatchProducerHandoff {
-    active: AtomicPtr<rtrb::Producer<f32>>,
-    pending: AtomicPtr<rtrb::Producer<f32>>,
-    retired: AtomicPtr<rtrb::Producer<f32>>,
+    incarnation: AtomicU64,
+    samples: AtomicU64,
+    active: AtomicPtr<WatchProducer>,
+    pending: AtomicPtr<WatchProducer>,
+    retired: AtomicPtr<WatchProducer>,
 }
 
 impl WatchProducerHandoff {
     /// 初代 Producer を control thread で確保する。
     pub fn new(active: rtrb::Producer<f32>) -> Self {
+        Self::new_with_w5(active, None)
+    }
+
+    pub fn new_with_w5(
+        active: rtrb::Producer<f32>,
+        receipts: Option<rtrb::Producer<W5QueuedReceipt>>,
+    ) -> Self {
         Self {
-            active: AtomicPtr::new(Box::into_raw(Box::new(active))),
+            incarnation: AtomicU64::new(1),
+            samples: AtomicU64::new(0),
+            active: AtomicPtr::new(Box::into_raw(Box::new(WatchProducer {
+                pcm: active,
+                receipts,
+            }))),
             pending: AtomicPtr::new(ptr::null_mut()),
             retired: AtomicPtr::new(ptr::null_mut()),
         }
@@ -41,8 +61,16 @@ impl WatchProducerHandoff {
     /// 終了した Measure 世代の Producer なので Watchdog 側で破棄し、常に
     /// 最新世代だけを残す。
     pub fn publish_from_watchdog(&self, producer: rtrb::Producer<f32>) {
+        self.publish_from_watchdog_with_w5(producer, None);
+    }
+
+    pub fn publish_from_watchdog_with_w5(
+        &self,
+        pcm: rtrb::Producer<f32>,
+        receipts: Option<rtrb::Producer<W5QueuedReceipt>>,
+    ) {
         self.reclaim_retired_from_watchdog();
-        let next = Box::into_raw(Box::new(producer));
+        let next = Box::into_raw(Box::new(WatchProducer { pcm, receipts }));
         let stale = self.pending.swap(next, Ordering::AcqRel);
         if !stale.is_null() {
             // SAFETY: pending.swap() で所有権を排他的に回収した。Watchdog Thread 上の
@@ -74,6 +102,12 @@ impl WatchProducerHandoff {
         if next.is_null() {
             return false;
         }
+        // One writer. Saturation permanently disqualifies W5 on this engine.
+        self.incarnation.store(
+            self.incarnation.load(Ordering::Relaxed).saturating_add(1),
+            Ordering::Relaxed,
+        );
+        self.samples.store(0, Ordering::Relaxed);
         let old = self.active.swap(next, Ordering::AcqRel);
         // SAFETY contract により retired へ書くのは単一 Audio Thread のみ。Watchdog は
         // null へ回収することしかないため、直前の null 確認後に上書きは起きない。
@@ -94,7 +128,28 @@ impl WatchProducerHandoff {
     ) -> R {
         // SAFETY: active は new() で常に non-null となり、破棄まで active 自体は
         // Watchdog から dereference されない。排他は呼び出し側の単一 Audio Thread 契約。
-        use_producer(unsafe { &mut *self.active.load(Ordering::Acquire) })
+        use_producer(&mut unsafe { &mut *self.active.load(Ordering::Acquire) }.pcm)
+    }
+
+    /// # Safety
+    /// The same exclusive Audio Thread contract as with_active_producer_from_audio.
+    pub unsafe fn with_watch_and_w5_from_audio<R>(
+        &self,
+        operation: impl FnOnce(
+            &mut rtrb::Producer<f32>,
+            Option<&mut rtrb::Producer<W5QueuedReceipt>>,
+        ) -> R,
+    ) -> R {
+        let pair = unsafe { &mut *self.active.load(Ordering::Acquire) };
+        operation(&mut pair.pcm, pair.receipts.as_mut())
+    }
+
+    /// Audio producer only, once for every admitted Watch block including legacy pushes.
+    pub fn admit_watch_samples(&self, count: u64) -> (u64, u64, u64) {
+        let first = self.samples.load(Ordering::Relaxed);
+        let end = first.saturating_add(count);
+        self.samples.store(end, Ordering::Relaxed);
+        (self.incarnation.load(Ordering::Relaxed), first, end)
     }
 
     /// 現 active Producer の空きスロット数を Audio/test Thread から読む。
@@ -105,7 +160,7 @@ impl WatchProducerHandoff {
     #[inline]
     pub unsafe fn active_slots_from_audio(&self) -> usize {
         // SAFETY: 上記の単一 Audio/test Thread 契約。slots() は read-only。
-        unsafe { &*self.active.load(Ordering::Acquire) }.slots()
+        unsafe { &*self.active.load(Ordering::Acquire) }.pcm.slots()
     }
 
     /// Audio Thread が返した旧 Producer を Watchdog Thread で破棄する。

@@ -6,14 +6,15 @@ use kirin_measure::channel_layout::ChannelLayout;
 use std::ffi::CStr;
 use std::path::Path;
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use kirin_hypha_ffi::{
     kirin_hypha_count_keep_ready, kirin_hypha_enumerate_post_pair_claims,
     kirin_hypha_enumerate_pre_candidates, KirinHyphaEngine, KirinPostPairClaim, KirinPreCandidate,
-    KIRIN_KEEP_PHASE_ARMED,
 };
 
+#[path = "support/keep_arm_fixture.rs"]
+mod keep_arm_fixture;
 #[path = "support/pairing_candidates_local_blind.rs"]
 mod local_blind_handshake;
 #[path = "support/storage_sandbox.rs"]
@@ -32,40 +33,6 @@ fn wait_until_stopped(engine: &KirinHyphaEngine, label: &str) {
         sleep(Duration::from_millis(100));
     }
     panic!("engine did not leave Record after All Stop: {label}");
-}
-
-fn wait_until_all_armed(pres: &[&KirinHyphaEngine], posts: &[&KirinHyphaEngine]) {
-    let deadline = Instant::now() + Duration::from_secs(8);
-    while Instant::now() < deadline {
-        for engine in pres.iter().chain(posts.iter()) {
-            engine.push_samples(&[], 2);
-        }
-        if posts
-            .iter()
-            .all(|engine| engine.keep_phase() == KIRIN_KEEP_PHASE_ARMED && engine.is_recording())
-        {
-            return;
-        }
-        sleep(Duration::from_millis(20));
-    }
-    panic!(
-        "accepted All Keep did not arm every exact producer: posts={:?}, pres={:?}",
-        posts
-            .iter()
-            .map(|engine| {
-                (
-                    engine.keep_phase(),
-                    engine.is_recording(),
-                    engine.paired_pre_target_snapshot(),
-                    engine.drain_keep_action_notice(),
-                    engine.record_error_message(),
-                )
-            })
-            .collect::<Vec<_>>(),
-        pres.iter()
-            .map(|engine| (engine.record_acknowledged(), engine.is_recording()))
-            .collect::<Vec<_>>()
-    );
 }
 
 fn isolate_env(
@@ -311,10 +278,37 @@ fn juce_candidate_abi_bridges_split_shell_claims_and_all_keep() {
         "pair ownership must cross AU/VST shelves: {claims:?}"
     );
 
-    tail_regression::wait_and_resume(&post_2mix, &post_music);
-    wait_until_all_armed(
-        &[&pre_2mix, &pre_drum, &pre_music],
-        &[&post_2mix, &post_drum, &post_music],
+    let plugin_data_root = kirin_measure::storage::StoragePaths::default_platform()
+        .expect("test storage is isolated")
+        .plugin_data_dir();
+    let pairs = [
+        keep_arm_fixture::Pair::new(
+            &pre_2mix,
+            &post_2mix,
+            "puid-post-au",
+            "iid-post-2mix",
+            "iid-pre-2mix",
+        ),
+        keep_arm_fixture::Pair::new(
+            &pre_drum,
+            &post_drum,
+            "puid-post-vst",
+            "iid-post-drum",
+            "iid-pre-drum",
+        ),
+        keep_arm_fixture::Pair::new(
+            &pre_music,
+            &post_music,
+            "puid-post-vst",
+            "iid-post-music",
+            "iid-pre-music",
+        ),
+    ];
+    keep_arm_fixture::arm(
+        &plugin_data_root,
+        &pairs,
+        "the same All Keep resumes for the exact roster",
+        || tail_regression::wait_and_resume(&post_2mix, &post_music),
     );
 
     post_drum.set_signal_state(2); // C ABI 2=Bypassed; owners remain part of All Stop

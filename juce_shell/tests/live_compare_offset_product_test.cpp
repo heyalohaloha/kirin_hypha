@@ -279,7 +279,15 @@ private:
                 if (! status.preAudible || status.preWaiting) break;
                 require (stalls.load() > 0 && longestCallbackMicros.load() >= 600000,
                          "certified offset recovery survives the deliberate 600 ms machine stall");
-                require (footer() != "Compensation off: enable it (POST)", "the reason clears once it is on");
+                // The editor writes the footer on its own timer, so the first look after PRE returns can
+                // still be the previous tick. The reason must go within three seconds of that look.
+                if (footer() == "Compensation off: enable it (POST)")
+                {
+                    if (clearedFrom == std::chrono::steady_clock::time_point()) clearedFrom = std::chrono::steady_clock::now();
+                    require (std::chrono::steady_clock::now() - clearedFrom < std::chrono::seconds (3),
+                             "the reason clears once it is on");
+                    break;
+                }
                 post->setLiveCompareAutoAlign (true);
                 ++stage;
                 break;
@@ -404,7 +412,7 @@ private:
     std::atomic<int> stalls { 0 };
     std::atomic<bool> injectSchedulingStall { false }, schedulingStallCompleted { false };
     std::atomic<std::int64_t> delayFrames { 2000 }, postProjectOffset { 0 };
-    std::chrono::steady_clock::time_point started, requestedAt, heldAt;
+    std::chrono::steady_clock::time_point started, requestedAt, heldAt, clearedFrom;
     hypha::pair_preview::Ticket preview;
     int stage = 0;
     float matchedGain = 1.0f;

@@ -1,4 +1,5 @@
 #include "HyphaReferenceCueSummary.h"
+#include "HyphaDisplayNumber.h"
 #include "HyphaReferenceChartReading.h"
 
 #include "HyphaReferenceAComparison.h"
@@ -43,6 +44,13 @@ juce::String clock (double seconds)
 }
 }
 
+juce::String referenceCueClock (double seconds) { return clock (seconds); }
+
+bool cueComparisonWindowReady (const State& state) noexcept
+{
+    return kirinComparable (state) && state.aKirin->frames >= minimumAFrames;
+}
+
 double comparisonGainDb (const State& state) noexcept
 {
     if (state.comparisonMode == "original") return 0.0;
@@ -75,18 +83,9 @@ void applySongComparison (State& state, const reference_audition::ASongSummary* 
     state.cueSubstitute = CueSubstitute::none;  // 曲全体の範囲で比べている（Cue の値の代わりではない）
 }
 
-bool songSupported (const State& state) noexcept
-{
-    if (state.viewBindings.empty() || state.listeningChecks.count (state.checkId.upToFirstOccurrenceOf ("/", false, false)) > 0)
-        return false;
-    for (const auto& binding : state.viewBindings)
-        if (binding != "spectrum_full" && binding != "spectrum_low") return false;
-    return true;
-}
-
 juce::String songALegend (int slots)
 {
-    return "A FROM START " + clock (slots / 10.0);
+    return "FROM START " + clock (slots / 10.0);
 }
 
 bool kirinComparable (const State& state) noexcept
@@ -131,7 +130,7 @@ bool paintCueSpectrum (juce::Graphics& g, juce::Rectangle<float> area, const Sta
     g.setColour (COL_SPECTRUM_DELTA.withAlpha (0.14f));
     g.fillPath (band);
     // A を太く下に、C を細く上に（同じ値でも両方見える。2026-10-04）。
-    const bool aReady = kirinComparable (state) && state.aKirin->frames >= minimumAFrames;
+    const bool aReady = cueComparisonWindowReady (state);
     if (aReady)
     {
         juce::Path live;
@@ -169,12 +168,12 @@ bool paintCueSpectrum (juce::Graphics& g, juce::Rectangle<float> area, const Sta
 juce::String aWindowLegend (int frames)
 {
     const auto seconds = juce::roundToInt (frames / 10.0);
-    return seconds < 60 ? "A LAST " + juce::String (seconds) + " S" : "A LAST " + clock (seconds);
+    return seconds < 60 ? "A LAST " + juce::String (seconds) + " s" : "A LAST " + clock (seconds);
 }
 
 juce::String cueSpectrumLegend (const State& state, bool targetRange)
 {
-    const bool aReady = kirinComparable (state) && state.aKirin->frames >= minimumAFrames;
+    const bool aReady = cueComparisonWindowReady (state);
     const auto a = ! aReady ? juce::String ("A WAITING")
         : state.song.shown ? songALegend (state.song.aSlots) : aWindowLegend (state.aKirin->frames);
     const auto nan = std::numeric_limits<double>::quiet_NaN();
@@ -193,58 +192,6 @@ juce::String cueChartLegend (juce::Rectangle<float> chart, const juce::String& h
     return chart.getHeight() - header.height >= minimumPlot ? legend : cueSpectrumLegend (state, false);
 }
 
-juce::String cuePartLegend (const char* side, reference_audition::CuePart part, double startSeconds, double endSeconds, bool range)
-{
-    using reference_audition::CuePart;
-    const auto clock = [] (double seconds)
-    {
-        const auto whole = juce::roundToInt (seconds);
-        return juce::String (whole / 60) + ":" + juce::String (whole % 60).paddedLeft ('0', 2);
-    };
-    const auto times = range && std::isfinite (startSeconds) && std::isfinite (endSeconds) && endSeconds > startSeconds
-        ? " " + clock (startSeconds) + "-" + clock (endSeconds) : juce::String();
-    const juce::String name { side };
-    switch (part)
-    {
-        case CuePart::whole: return name + " WHOLE";
-        case CuePart::chorus: return name + " CHORUS" + times;
-        case CuePart::loudest: return name + " LOUDEST 30 S" + times;
-        case CuePart::cue: case CuePart::unknown: break;
-    }
-    return name + " CUE" + times;
-}
-
-juce::String followOffsetText (double seconds)
-{
-    const auto value = std::abs (seconds) < 0.005 ? 0.0 : seconds;
-    return (value > 0.0 ? "+" : "") + juce::String (value, 2) + " S";
-}
-
-juce::String playingSection (const State& state)
-{
-    using reference_audition::CuePart;
-    if (state.followA && (state.audibleComparisonSlot == 2 || state.audibleComparisonSlot == 3))
-        return juce::String (roleLetter (state.audibleComparisonSlot)) + " FOLLOW A"
-            + (std::abs (state.audibleFollowOffsetSeconds) < 0.005 ? juce::String() : " " + followOffsetText (state.audibleFollowOffsetSeconds));
-    const auto section = [] (const char* side, CuePart part, double start, double end, bool wraps)
-    {
-        if (part == CuePart::unknown && ! (std::isfinite (start) && std::isfinite (end) && end > start)) return juce::String();
-        return cuePartLegend (side, part, start, end, true) + (wraps ? " LOOP" : "");
-    };
-    if (state.audibleComparisonSlot == 2)  // 曲全体の値で比べていても、鳴らしているのは Cue
-        return section ("C", state.cueSubstitute == CueSubstitute::wholeSong ? CuePart::cue : state.cuePart,
-                        state.cueStartSeconds, state.cueEndSeconds, state.cueLoops);
-    if (state.audibleComparisonSlot != 3) return {};
-    const auto& playing = state.audibleSongId.isNotEmpty() ? state.audibleSongId : state.songId;
-    for (size_t index = 0; index < state.songFacts.size() && index < state.songs.size(); ++index)
-        if (state.songs[index].id == playing)
-        {
-            const auto& fact = state.songFacts[index];
-            return section ("B", fact.part, fact.partStartSeconds, fact.partEndSeconds, state.referenceWraps);
-        }
-    return {};
-}
-
 juce::String matchReadout (const State& state)
 {
     if (state.comparisonMode == "original") return "ORIGINAL LEVEL";
@@ -253,7 +200,7 @@ juce::String matchReadout (const State& state)
     const auto value = "C " + gainText (displayGainDb (state, gain)) + " dB";
     // 合わせ方（MATCHED AND FIXED）は状態の行が言い、鳴っていることは色で分かる。2 度言うと読みが切れた（「MATCHED / C
     // −4.9 dB /…」2026-10-04、「MATCH済み / C −1.2…」2026-10-05）。鳴っていなければ鳴らすときの gain。
-    return state.bSelected && state.audibleComparisonSlot == 2 ? value : "ON PLAY / " + value;
+    return state.bSelected && state.audibleComparisonSlot == 2 ? value : "ON PLAY: " + value;
 }
 
 namespace
@@ -261,7 +208,7 @@ namespace
 // 2026-10-04：1 段（図を大きくする）。左に見出し（CよりA（dB））を 1 度だけ、4 帯域は名前と差を 1 行に。
 // 差は見出しの A を主語に言葉で（「3.7少ない」。HyphaReferenceAComparison.h）。
 constexpr const char* bandNames[] { "LOW 20-250", "LOW-MID 250-2k", "MID 2k-8k", "HIGH 8k-20k" };
-constexpr const char* bandHeading = "A VS C (dB)";
+constexpr const char* bandHeading = "A - C (dB)";
 constexpr int bandGap = 6, bandPadding = 8, bandNameGap = 6;
 
 struct BandLayout
@@ -304,7 +251,7 @@ void paintBandSummary (juce::Graphics& g, juce::Rectangle<int> area, const State
     const auto gain = chartGainDb (state);
     const bool ready = kirinComparable (state) && state.aKirin->frames >= minimumAFrames && std::isfinite (gain);
     help::note (area, state.song.shown ? help_text::songBands : help_text::cueBands);
-    if (context.referenceCheck && area.getWidth() < 500)
+    if (context.referenceCheck && area.getWidth() < 640)
     {
         static constexpr const char* names[] { "LOW", "L-M", "MID", "HI" };
         const auto font = labelFont (context, typography::TextRole::unit, typography::Composition::information);
@@ -317,7 +264,8 @@ void paintBandSummary (juce::Graphics& g, juce::Rectangle<int> area, const State
             const auto delta = ready && state.aKirin->balanceDb[band] > -200.0 ? state.aKirin->balanceDb[band] - state.cueKirin->balanceDb[band] - gain
                                      : std::numeric_limits<double>::quiet_NaN();
             const auto value = std::abs (delta) < 0.05 ? 0.0 : delta;
-            const auto number = std::isfinite (value) ? (value > 0.0 ? "+" : "") + juce::String (value, 1) : juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94"));
+            const auto number = std::isfinite (value) ? (value > 0.0 ? "+" : "") + display_number::withMinus (juce::String (value, 1))
+                : juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94"));
             text_style::drawEllipsized (g, juce::String (names[band]) + " " + number, cell, juce::Justification::centred);
         }
         return;

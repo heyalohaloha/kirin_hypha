@@ -21,14 +21,15 @@ use crate::record_writer::{
 };
 use crate::resampler::ResamplerTo48k;
 use crate::{
-    channel_layout::ChannelLayout, engine::SessionSummary, load_signal_state, store_signal_state,
-    MeasureEngine, MeasureResult, MeterClockStart, MeterSession, MeterSessionPublication,
-    PsbSummary, SignalState,
+    channel_layout::ChannelLayout, engine::SessionSummary, load_signal_state, MeasureEngine,
+    MeasureResult, MeterClockStart, MeterSession, MeterSessionPublication, PsbSummary, SignalState,
 };
 
 #[path = "record_summary_publication.rs"]
 mod record_summary_publication;
 
+#[path = "measure_callback_liveness.rs"]
+mod callback_liveness;
 #[path = "measure_capture_plan.rs"]
 mod capture_plan;
 #[path = "measure_record_edge.rs"]
@@ -50,8 +51,8 @@ mod watch_lane_clock;
 #[cfg(test)]
 use capture_plan::CaptureChunkPlan;
 use capture_plan::{
-    capture_chunk_plan, chunk_route, observed_capture_endpoint, take_epoch_transition,
-    trusted_pre_roll_epoch, RecordChunkRoute,
+    capture_chunk_plan, chunk_route, native_frames_to_ms, observed_capture_endpoint,
+    take_epoch_transition, trusted_pre_roll_epoch, RecordChunkRoute,
 };
 use record_epoch_transition::record_grid_alignment;
 use tail_drain::{drain_ring_into_session, DrainRingSession};
@@ -94,14 +95,7 @@ use meter_feed_gate::{drain_watch_into_raw_pre_roll, pause_meter_session};
 use worker_idle::idle_sleep_for_record_state;
 use worker_idle::{should_process_phase_d, should_suspend_measurement};
 
-/// B-115: POST pair 変更ロックの述語。**実再生中（playing）かつ live**（processBlock 進行中）の
-/// ときだけロックする。playing が凍結値でも live=false ならロックしない（false-release 防止 /
-/// G-115-248「実再生中は lock 維持・processing 停止中は解除」の精緻化。SignalState とは別軸＝
-/// B-107 で無音再生中も state=Inactive になるため state を live の代用にしない）。
-#[inline]
-pub fn pair_lock_active(playing: bool, live: bool) -> bool {
-    playing && live
-}
+pub use callback_liveness::pair_lock_active;
 
 /// B-118: 単一鮮度評価器（per-instance）。heartbeat counter の `last_seen` と最終変化時刻
 /// （単調時計 `Instant`）を保持し、`is_live()` =「heartbeat の最終変化から live ウィンドウ
@@ -121,13 +115,13 @@ pub struct LivenessEvaluator {
     last_change_nanos: AtomicU64,
     /// live ウィンドウ（ns）。製品 = `live_window()`、テスト = 注入値。
     window_nanos: u64,
-    /// VST3 component が host から active と宣言されているか。
-    ///
-    /// transport停止や無音では変化しない。host の component activation callback だけが
-    /// 更新するため、heartbeat停止を利用者の明示OFFと取り違えない。
-    host_component_active: AtomicBool,
+    host_component: Mutex<worker_idle::HostComponentClock>, // non-RT only; not part of callback freshness
     /// 単調時計の基点（生成時刻）。`is_live` は `epoch.elapsed()` で now を取る。
     epoch: Instant,
+    // The native product fixture owns one monotonic clock for both processors.
+    // This field and its binder do not exist in a shipping build.
+    #[cfg(feature = "test-support")]
+    native_test_clock: std::sync::OnceLock<extern "C" fn() -> u64>,
 }
 
 impl LivenessEvaluator {
@@ -141,25 +135,11 @@ impl LivenessEvaluator {
             last_seen: AtomicU32::new(last_seen),
             last_change_nanos: AtomicU64::new(0),
             window_nanos: window.as_nanos() as u64,
-            host_component_active: AtomicBool::new(true),
+            host_component: Mutex::new(worker_idle::HostComponentClock::default()),
             epoch: Instant::now(),
+            #[cfg(feature = "test-support")]
+            native_test_clock: std::sync::OnceLock::new(),
         }
-    }
-
-    /// VST3 component activation の host 通知を保持する。
-    /// Audio callback の有無とは独立した単一ビットで、alloc/lock/IO を行わない。
-    pub fn set_host_component_active(&self, active: bool) {
-        self.host_component_active.store(active, Ordering::Release);
-    }
-
-    /// host が component を active と宣言しているか。
-    pub fn host_component_active(&self) -> bool {
-        self.host_component_active.load(Ordering::Acquire)
-    }
-
-    /// 製品 reader 用: 内部 `epoch` で now を取り、heartbeat を観測して鮮度を返す。
-    pub fn is_live(&self) -> bool {
-        self.is_live_at(self.epoch.elapsed().as_nanos() as u64)
     }
 
     /// 実体（テストは `elapsed_nanos`＝epoch からの経過 ns を注入）。heartbeat 変化を観測したら
@@ -206,7 +186,7 @@ pub use worker_idle::stalled_signal_state;
 ///   `PluginDataWriter::set_session_aggregates()` 経由で JSON に焼き込む。
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_measure_thread(
-    consumer: rtrb::Consumer<f32>,
+    consumer: impl Into<crate::watch_playback_pass::w5::ingress::W5WatchConsumer> + Send + 'static,
     sample_rate: u32,
     layout: ChannelLayout,
     result: Arc<Mutex<MeasureResult>>,
@@ -458,21 +438,25 @@ pub fn spawn_measure_thread(
                 }
                 record_edge::RecordEdgeOutcome::Ready => {}
             }
+            if prev_recording != is_recording {
+                meter_feed_gate::retire_w5(meter_session.as_ref());
+            }
             prev_recording = is_recording;
             // ── B-118: 単一鮮度評価器による stall detection（400ms）────────────
             // callback停止後も受理済みWatch末尾は有限ringから計測し、空になってからInactiveへ
             // 移る。Pair lockは共有evaluatorを直接読むため400msで独立して解除される。
             let live = evaluator.is_live() || (!is_recording && consumer.slots() > 0);
-            if !live {
-                let stalled_state = stalled_signal_state(evaluator.host_component_active());
-                if prev_live {
+            if !live
+                || (!is_recording && evaluator.before_first_callback() && consumer.slots() == 0)
+            {
+                let stalled_state = evaluator.publish_stalled_signal_state(&signal_state, live);
+                if !live && prev_live {
                     log::info!(
                         "[MeasureThread] heartbeat stale (>{}s) — process() stopped, overriding to {}",
                         live_window().as_secs(),
                         stalled_state.as_str()
                     );
                 }
-                store_signal_state(&signal_state, stalled_state);
             } else if !prev_live {
                 log::info!("[MeasureThread] heartbeat resumed — process() restarted");
             }
@@ -508,6 +492,7 @@ pub fn spawn_measure_thread(
                     if drained.fed {
                         meter_session_suspended = false;
                     }
+                    meter_feed_gate::retire_w5(meter_session.as_ref());
                     if drained.samples > 0 {
                         log::info!("[MeasureThread] drained {} queued Watch samples before playback pass cutover {}", drained.samples, cutover);
                     }
@@ -779,11 +764,14 @@ pub fn spawn_measure_thread(
                     n_channels,
                     fallback_active: state == SignalState::Active,
                 })
-                .feed(
+                .feed_measured(
                     &chunk_f64,
                     native_frames_total,
                     capture_plan,
                     replayed_prefix_samples,
+                    // A Record prefix was not popped from this Watch ring; its frame count
+                    // can never be used as Watch evidence even when sample coordinates align.
+                    (!is_recording).then_some((&mut consumer, consumed_samples)),
                 ) {
                     meter_session_suspended = false;
                 }
@@ -1208,13 +1196,6 @@ struct RecordTraceDrain<'a> {
     queue: &'a RecordTraceQueue,
     timeline: RecordTraceTimeline,
     cursor: RecordTraceCursor<'a>,
-}
-
-fn native_frames_to_ms(frames: u64, sample_rate: u32) -> u64 {
-    if sample_rate == 0 {
-        return 0;
-    }
-    frames.saturating_mul(1_000) / sample_rate as u64
 }
 
 fn native_frames_to_48k(frames: u64, sample_rate: u32) -> u64 {
@@ -2336,28 +2317,23 @@ pub mod tests {
             "ordinary heartbeat stall remains Inactive"
         );
 
-        ev.set_host_component_active(false);
+        let off = 3_000_000_000;
+        assert!(ev.is_live_at(off - 1));
+        assert!(!ev.is_live_at(off));
+        let state = |dt| ev.stalled_state_at(off + dt);
+        ev.set_host_component_active_at(false, off);
         assert!(!ev.host_component_active());
-        assert!(
-            ev.is_live_at(2_999_999_999),
-            "component OFF remains inside the shared three-second heartbeat grace"
-        );
-        assert!(
-            !ev.is_live_at(3_000_000_000),
-            "component OFF becomes publishable only after heartbeat freshness expires"
-        );
-        assert_eq!(
-            super::stalled_signal_state(ev.host_component_active()),
-            crate::SignalState::Bypassed,
-            "only host component deactivation becomes Bypassed"
-        );
+        assert_eq!(state(199_999_999), crate::SignalState::Inactive);
+        ev.set_host_component_active_at(true, off + 199_999_999);
+        assert_eq!(state(200_000_000), crate::SignalState::Inactive);
 
-        ev.set_host_component_active(true);
-        assert_eq!(
-            super::stalled_signal_state(ev.host_component_active()),
-            crate::SignalState::Inactive,
-            "reactivation returns stalled presentation to Inactive"
-        );
+        // Persistent OFF becomes Bypassed; redundant OFF does not restart the grace.
+        ev.set_host_component_active_at(false, off + 400_000_000);
+        ev.set_host_component_active_at(false, off + 550_000_000);
+        assert_eq!(state(599_999_999), crate::SignalState::Inactive);
+        assert_eq!(state(600_000_000), crate::SignalState::Bypassed);
+        ev.set_host_component_active_at(true, off + 610_000_000);
+        assert_eq!(state(610_000_000), crate::SignalState::Inactive);
     }
 
     // (ii) B-115 回帰: 注入window未満のギャップでpair lockがfalse-releaseしない。

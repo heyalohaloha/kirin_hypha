@@ -97,13 +97,14 @@ void timeStrip (juce::Graphics& g, const State& state, const Geometry& shape, co
     if (all) text (g, words ("Full-band 6s history", u8"全帯域6秒履歴"), axis, c, typography::TextRole::axis, COL_NORMAL);
     else
     {
-        auto label = cohort ? words ("Cohort ", u8"対象") + juce::String (cohort->cohort_count) + " /6s"
-                            : words ("Cohort waiting", u8"対象打音待ち");
+        const bool editor = c.output != presentation::OutputTarget::capture;
+        auto label = cohort ? words ("Cohort ", editor ? u8"対象の打音" : u8"対象") + juce::String (cohort->cohort_count) + " /6s"
+                            : words ("Cohort waiting", editor ? u8"打音を待っています" : u8"対象打音待ち");
         if (shape.head.isEmpty()) label = words ("Full-band ", u8"全帯域 ") + label;
         if (! shape.head.isEmpty())
         {
             label += state.target == KIRIN_TARGET_DELTA ? " PRE/POST" : " POST";
-            if (cohort) label += " " + words ("Set change: gap", u8"組が変わる所で線を切る");
+            if (cohort) label += " " + words ("Set change: gap", editor ? u8"打音の組が替わる所は線を切ります" : u8"組が変わる所で線を切る");
         }
         text (g, label, axis, c, typography::TextRole::axis, COL_NORMAL,
               juce::Justification::centred);
@@ -115,7 +116,7 @@ void timeStrip (juce::Graphics& g, const State& state, const Geometry& shape, co
         }
     }
 }
-juce::String caption (const State& state)
+juce::String caption (const State& state, const presentation::Context& context)
 {
     const auto& p = state.adopted;
     const juce::String band = attack_band::labelFor (state.band);
@@ -131,9 +132,13 @@ juce::String caption (const State& state)
         const auto event = state.selection.selected;
         const bool past = event && (event->event_sample < p.viewport - static_cast<std::int64_t> (event->source.sample_rate) * 6);
         const bool ahead = event && event->event_sample > p.viewport;
-        return band + " " + target + " " + (event ? juce::String (static_cast<double> (event->event_sample)
-             / event->source.sample_rate, 2) + "s" + (past ? words (" Past", u8" 過去") : ahead ? words (" Ahead", " Ahead") : "")
-             : words ("Waiting", u8"待機"));
+        if (!event) return band + " " + target + " " + words ("Waiting", u8"待機");
+        const auto stamp = juce::String (static_cast<double> (event->event_sample) / event->source.sample_rate, 2);
+        if (past && i18n::current() == i18n::Language::japanese)
+            return (state.band == 0 ? juce::String::fromUTF8 (u8"全帯域 ") : band + " ") + target + " " + stamp
+                + juce::String::fromUTF8 (u8"秒（過去の打音）");
+        return band + " " + target + " " + stamp + "s" + (past ? " Past" : ahead
+            ? words (" Ahead", context.output == presentation::OutputTarget::capture ? " Ahead" : u8" 先") : "");
     }
     const auto count = p.summary ? p.summary->cohort_count : 0;
     const auto span = p.summary && count > 1 ? static_cast<double> (p.summary->events[count - 1].event_sample
@@ -176,7 +181,7 @@ void paintV2 (juce::Graphics& g, const State& state, const Geometry& shape, cons
     }
     text (g, state.overlay ? "VIEW OVERLAY" : "VIEW 2 ROWS", shape.view, c, typography::TextRole::action,
           COL_NORMAL, juce::Justification::centredRight);
-    auto label = caption (state);
+    auto label = caption (state, c);
     if (state.selection.clustered)
     {
         label = words ("Choice ", u8"候補") + juce::String (state.selection.index + 1) + "/"

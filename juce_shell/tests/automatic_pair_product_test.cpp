@@ -12,6 +12,41 @@
 
 namespace
 {
+// Exact 1,947-entry history, with 200 stale PRE records and no live owner.
+[[maybe_unused]] void seedPairHistory (const juce::File& sandbox)
+{
+    const auto root = sandbox.getChildFile ("tmp/kirin");
+    const auto history = root.getChildFile ("cap-history");
+    if (sandbox.isSymbolicLink() || root.isSymbolicLink() || history.exists()
+        || !history.isAChildOf (sandbox) || history.createDirectory().failed())
+        throw std::runtime_error ("pair test requires a private history fixture");
+    for (int i = 0; i < 200; ++i)
+    {
+        const auto id = "cap-stale-" + juce::String (i);
+        const auto instance = history.getChildFile (id);
+        const auto file = instance.getChildFile ("pre.json");
+        auto owner = juce::String ("00000000-0000-4000-8000-")
+            + juce::String::toHexString (i + 1).paddedLeft ('0', 12);
+        auto json = "{\"instance_id\":\"" + id + "\",\"watch_owner_id\":\"" + owner
+            + "\",\"host_process_id\":1,\"signal_state\":\"inactive\"}";
+        if (instance.createDirectory().failed() || file.exists())
+            throw std::runtime_error ("could not create private PRE fixture");
+        {
+            juce::FileOutputStream writer (file);
+            if (!writer.openedOk() || !writer.writeText (json, false, false, "\n"))
+                throw std::runtime_error ("could not write private PRE fixture");
+            writer.flush();
+            if (writer.getStatus().failed())
+                throw std::runtime_error ("could not flush private PRE fixture");
+        }
+        if (!file.setLastModificationTime (juce::Time::getCurrentTime() - juce::RelativeTime::days (7)))
+            throw std::runtime_error ("could not seed stale PRE");
+    }
+    for (int i = 0; i < 1546; ++i)
+        if (root.getChildFile ("cap-unused-" + juce::String (i)).create().failed())
+            throw std::runtime_error ("could not seed historical entry");
+}
+
 class AutomaticPairTest : private juce::Timer
 {
 public:
@@ -70,10 +105,33 @@ private:
             if (std::chrono::steady_clock::now() - found < std::chrono::seconds (4)) return;
             editor.reset (makeAutomaticPairEditor (*post));
             editor->addToDesktop (0);
+           #if defined (KIRIN_HYPHA_AUTO_PAIR_CONTENTION_FIXTURE)
+            kirin_hypha_test_arm_auto_pair_contention();
+           #endif
             editor->setVisible (true);
             found = std::chrono::steady_clock::now();
             return;
         }
+       #if defined (KIRIN_HYPHA_AUTO_PAIR_CONTENTION_FIXTURE)
+        const auto contention = kirin_hypha_test_auto_pair_contention_state();
+        if (contention == 3) return finish ("FAIL: fixture did not observe lock contention");
+        if (contention == 2 && ! contentionObserved)
+        {
+            if (post->pairedPreInstanceId().isNotEmpty())
+                return finish ("FAIL: an unknown owner was selected");
+            contentionObserved = true;
+            contentionAt = std::chrono::steady_clock::now();
+        }
+        if (post->pairedPreInstanceId() == pre->instanceId())
+        {
+            if (! contentionObserved || std::chrono::steady_clock::now() - contentionAt >= std::chrono::seconds (7))
+                return finish ("FAIL: no fresh selection inside the short retry window");
+            passed = true;
+            return finish ("PASS: real editor paired after one scoped ownership conflict");
+        }
+        if (contentionObserved && std::chrono::steady_clock::now() - contentionAt >= std::chrono::seconds (7))
+            return finish ("FAIL: no fresh selection inside the short retry window");
+       #endif
         if (stage == 1)
         {
             if (post->pairedPreInstanceId().isNotEmpty()) return;
@@ -164,13 +222,69 @@ private:
             return;
         }
         if (std::chrono::steady_clock::now() - found > std::chrono::seconds (12))
+        {
+            reportAutomaticPairRefusal();
             return finish ("FAIL: no automatic pair with visible editor");
+        }
+    }
+    // Diagnostic only, after the unchanged 12 s verdict above has already failed. Replays the
+    // two lists the automatic commit reads, inside the product's own unchanged commit budget,
+    // so the log tells an exhausted budget from a PRE that another POST owns.
+    void reportAutomaticPairRefusal()
+    {
+        using clock = std::chrono::steady_clock;
+        const auto millis = [] (clock::duration d) { return std::chrono::duration_cast<std::chrono::milliseconds> (d).count(); };
+        const bool needsService = post->automaticPairNeedsService();
+        const auto began = clock::now();
+        const bool budget = kirin_hypha_auto_pair_commit_begin();
+        const auto candidates = post->enumeratePreCandidates();
+        const auto afterCandidates = clock::now();
+        const bool candidatesInBudget = budget && kirin_hypha_auto_pair_commit_allowed();
+        const auto claims = post->enumeratePostPairClaims();
+        const auto afterClaims = clock::now();
+        const bool claimsInBudget = budget && kirin_hypha_auto_pair_commit_allowed();
+        if (budget) kirin_hypha_auto_pair_commit_end();
+        const auto ownId = post->instanceId();
+        const auto preId = pre->instanceId();
+        int available = 0;
+        bool preListed = false, preOwnedByOther = false;
+        for (const auto& candidate : candidates)
+        {
+            bool owned = false;
+            for (const auto& claim : claims)
+                if (claim.instanceId != ownId
+                    && ((claim.hasPairedPreInstanceId && claim.pairedPreInstanceId == candidate.instanceId)
+                        || (! claim.hasPairedPreInstanceId && claim.hasPairPreName && candidate.hasName
+                            && candidate.name.isNotEmpty() && claim.pairPreName == candidate.name)))
+                    owned = true;
+            if (! owned) ++available;
+            if (candidate.instanceId == preId) { preListed = true; preOwnedByOther = owned; }
+        }
+        std::cout << "diagnostic: automatic pair still needed=" << needsService
+                  << ", commit budget opened=" << budget
+                  << ", PRE list: " << candidates.size() << " in " << millis (afterCandidates - began)
+                  << " ms, inside budget=" << candidatesInBudget
+                  << ", POST claims: " << claims.size() << " in " << millis (afterClaims - afterCandidates)
+                  << " ms, inside budget=" << claimsInBudget
+                  << ", available PRE=" << available << ", fixture PRE listed=" << preListed
+                  << ", fixture PRE owned by another POST=" << preOwnedByOther
+                  << ", paired PRE empty=" << post->pairedPreInstanceId().isEmpty() << std::endl;
+        std::cout << "diagnostic: "
+                  << (! candidatesInBudget || ! claimsInBudget ? "the commit scan ran out of its budget"
+                      : preOwnedByOther ? "the fixture PRE is owned by another POST"
+                      : available != 1 || ! preListed ? "the commit scan did not see exactly the fixture PRE"
+                      : "the commit scan was complete and the PRE was free; the refusal came later")
+                  << std::endl;
     }
     std::unique_ptr<KirinHyphaProcessorBase> pre, post;
     std::unique_ptr<juce::AudioProcessorEditor> editor;
     hypha::pair_preview::Ticket preview;
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now(), found, requested;
     bool demanded = false, seen = false;
+   #if defined (KIRIN_HYPHA_AUTO_PAIR_CONTENTION_FIXTURE)
+    bool contentionObserved = false;
+    std::chrono::steady_clock::time_point contentionAt;
+   #endif
     int stage = 0;
 };
 }
@@ -178,6 +292,9 @@ private:
 int main()
 {
     ReferenceValidationStorageSandbox sandbox;
+   #if ! defined (KIRIN_HYPHA_AUTO_PAIR_CONTENTION_FIXTURE)
+    seedPairHistory (sandbox.directory());
+   #endif
     hypha::pre_display::Controller::placeUnderForTest (sandbox.directory());
    #if JUCE_MAC
     initialiseBlindProductHostApplication();

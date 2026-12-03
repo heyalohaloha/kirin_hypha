@@ -274,7 +274,7 @@ private:
                 hypha::tests::target_editor::refresh (*editor, {});
                 auto* panel = findPanel (*editor);
                 require (panel && std::abs (panel->state().rangeShortfallDb - b.rangeShortfallDb) < 0.01
-                             && hypha::reference_ui::referenceStatusLine (panel->state()).text.contains ("FOLLOW LIMIT") == limited,
+                             && hypha::reference_ui::referenceStatusLine (panel->state()).text.contains ("LEVEL MATCH LIMIT") == limited,
                          "the real editor publishes the remaining difference and clears the tag on return");
                 require (std::abs (auditionPeak.load() - 0.05 * std::pow (10.0, b.appliedGainDb / 20.0)) < 0.001,
                          "the range-limited gain reaches the actual processor audition output");

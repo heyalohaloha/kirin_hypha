@@ -1,6 +1,8 @@
 #include "ContentAnalysisProductFixture.h"
 #include "LiveBlindStatusProductChecks.h"
 #include "ReaperAlignProductTest.h"
+#include "ReaperW5AcceptedCoverageTest.h"
+#include "ReaperW5LinearRangeTest.h"
 using namespace content_analysis_product;
 using namespace hypha::live_compare;
 int main (int argc, char** argv)
@@ -78,7 +80,47 @@ try
                  "recovered BLIND keeps its epoch and approved gain");
         post.finishLiveCompare();
         fixture.until ([&] { return !post.liveCompareStatus().finishing; }, "END completes");
+
+        fixture.auditionAllowed = false; // Fixture::process checks every original PCM sample.
+        auto& watch = LiveTimingFixtureAccess::w5Watch (post);
+        W5Admission row;
+        while (watch.read.load() != watch.write.load()) watch.pop (row);
+        fixture.until ([&] { return watch.pop (row); }, "ordinary Watch admits the selected live PRE");
+        static struct {
+            KirinHyphaProcessorBase* post = nullptr;
+            unsigned writes = 0;
+            bool crossed = false;
+        } restore;
+        restore.post = &post;
+        beforeW5PeerCheckForTest = [] (RingHeader&) {
+            restore.writes = LiveTimingFixtureAccess::w5Watch (*restore.post).write.load();
+            LiveTimingFixtureAccess::completeW5RestoreFence (*restore.post);
+            restore.crossed = true;
+        };
+        fixture.until ([] { return restore.crossed; }, "POST restore crosses PRE's Watch recheck");
+        beforeW5PeerCheckForTest = nullptr;
+        restore.post = nullptr;
+        require (watch.write.load() == restore.writes && watch.invalidThrough.load() == post.hostProcessHeartbeatValue(),
+                 "POST restore invalidates this callback without publishing its stale receipt");
+        while (watch.read.load() != watch.write.load()) watch.pop (row);
+        fixture.until ([&] { return watch.pop (row); }, "new POST ticket admits ordinary Watch again");
+        const auto writes = watch.write.load();
+        static bool changed = false;
+        beforeW5PeerCheckForTest = [] (RingHeader& header) {
+            // Mono advances PRE's timing generation. Stereo publishes PRE's close flag.
+            if (header.w5Channels.load() == 1)
+                header.timing.generation.fetch_add (1, std::memory_order_release);
+            else
+                header.ownerClosed.store (1, std::memory_order_release);
+            changed = true;
+        };
+        fixture.until ([] { return changed; }, "PRE changes between observation and Watch commit");
+        beforeW5PeerCheckForTest = nullptr;
+        require (watch.write.load() == writes && watch.invalidThrough.load() == post.hostProcessHeartbeatValue(),
+                 "changed PRE invalidates this callback without publishing its stale receipt");
     } // End this host before another fixture owns the synthetic callback clock.
+    reaper_w5_coverage_test::check();
+    w5_linear_range_test::run();
     for (const auto origin : { std::int64_t (1) << 40, -(std::int64_t (1) << 40) })
         reaper_align_product::check (channels, origin);
     std::cout << "REAPER LISTEN/MATCH/BLIND product " << argv[1] << " PASS\n";

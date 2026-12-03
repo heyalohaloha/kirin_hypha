@@ -1,6 +1,7 @@
 #pragma once
 
 #include "HyphaReferenceComponent.h"
+#include "HyphaReferenceSourcePreparation.h"
 #include "reference_audition/ReferenceAuditionController.h"
 
 // The Reference runtime's snapshot as the REFERENCE page states it: its readiness, source kind,
@@ -32,6 +33,7 @@ inline bool formatUnreadableCode (const juce::String& code) noexcept
 { return code == "reference_library_rejected" || code == "reference_manifest_rejected"; }
 inline juce::String rejectedStatus (const juce::String& code)
 {
+    if (code == "reference_reattach_choose_source") return "A stays live. Choose the source again.";
     if (formatUnreadableCode (code))
         return "REFERENCE FORMAT UNREADABLE / UPDATE KIRIN OS AND HYPHA";
     if (code == "reference_source_cache_full") return "NOT ENOUGH DISK SPACE / FREE DISK SPACE";
@@ -115,7 +117,8 @@ inline juce::String rejectionCodeOf (const reference_audition::Snapshot& slot)
     return slot.state == reference_audition::RuntimeState::rejected ? slot.rejectionCode : juce::String {};
 }
 
-inline SourceStep slotStep (const reference_audition::Snapshot& slot, bool playing)
+inline SourceStep slotStep (const reference_audition::Snapshot& slot, bool playing,
+                            const reference_audition::Snapshot* comparison = nullptr)
 {
     using Runtime = reference_audition::RuntimeState;
     const auto& code = slot.rejectionCode;
@@ -147,7 +150,11 @@ inline SourceStep slotStep (const reference_audition::Snapshot& slot, bool playi
             if (code == "reference_checks_empty") return SourceStep::enableCheck;
             if (code == "reference_candidates_empty" || code == "reference_cues_empty")
                 return SourceStep::chooseSource;
-            if (code == "reference_source_unavailable") return SourceStep::sourceUnavailable;
+            if (code == "reference_source_unavailable")
+                return unavailableSourcePreparation (comparison != nullptr ? *comparison : slot, slot) == SourcePreparation::pending
+                    ? SourceStep::preparing : SourceStep::sourceUnavailable;
+            // The source is read again by itself: a press is kept, so this is a wait and not the end.
+            if (code == "reference_source_read_failed") return SourceStep::retryingSource;
             if (code == "reference_selection_unavailable") return SourceStep::savedChoiceUnavailable;
             if (code == "reference_version_unselected") return SourceStep::chooseVersion;
             return SourceStep::preparing;
@@ -176,7 +183,7 @@ inline SourceStep referenceStep (const reference_audition::Snapshot& comparison,
     return formatUnreadable (slot) ? SourceStep::attention
          : ! comparison.libraryReceived ? libraryStep (comparison)
          : comparison.songSets.empty() ? (comparison.songSetsIssue.isNotEmpty() ? SourceStep::setsNotRead : SourceStep::rankSet)
-         : slotStep (slot, aAvailable);
+         : slotStep (slot, aAvailable, &comparison);
 }
 
 // V switching Versions keeps the old Version playing while the new one is positioned (the runtime publishes
@@ -213,8 +220,8 @@ inline void setSourceSteps (State& state, const reference_audition::Snapshot& co
         : comparison.versions.empty() ? SourceStep::registerVersion
         : comparison.selectedVersionId.isEmpty() ? SourceStep::chooseVersion
         : comparison.selectedVersionId != chosen ? SourceStep::preparing
-        : slotStep (version, state.aAvailable);
-    state.checkStep = formatUnreadable (check) ? SourceStep::attention : ! check.libraryReceived ? libraryStep (comparison) : slotStep (check, state.aAvailable);
+        : slotStep (version, state.aAvailable, &comparison);
+    state.checkStep = formatUnreadable (check) ? SourceStep::attention : ! check.libraryReceived ? libraryStep (comparison) : slotStep (check, state.aAvailable, &comparison);
     state.versionRejectionCode = (version.libraryReceived || formatUnreadable (version)) ? rejectionCodeOf (version) : juce::String {};
     state.checkRejectionCode = (check.libraryReceived || formatUnreadable (check)) ? rejectionCodeOf (check) : juce::String {};
     setVersionSwitch (state, comparison);

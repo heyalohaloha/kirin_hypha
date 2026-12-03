@@ -56,7 +56,7 @@ inline std::vector<OverlayItem> overlayItems (const State& state)
     for (size_t index = 0; index < state.songs.size(); ++index)
     {
         const auto& song = state.songs[index];
-        OverlayItem item { song.id, songChoiceName (song.label), static_cast<int> (index) + 1 };
+        OverlayItem item { song.id, song.label, static_cast<int> (index) + 1 };
         if (index < state.songFacts.size() && ! state.songFacts[index].medianDb.empty())
         {
             const auto& fact = state.songFacts[index];

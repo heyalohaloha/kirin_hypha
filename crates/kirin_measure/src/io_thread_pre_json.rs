@@ -15,6 +15,7 @@ pub(super) fn write_json(
     result: &Arc<Mutex<MeasureResult>>,
     signal_state: &Arc<AtomicU8>,
     layout: crate::channel_layout::ChannelLayout,
+    display: Option<&crate::watch_link::LocalWatchDisplay>,
 ) -> Result<(), String> {
     let dir = file_path
         .parent()
@@ -44,6 +45,18 @@ pub(super) fn write_json(
         )
     };
 
+    #[cfg(windows)]
+    if let Some(d) = display {
+        return d
+            .write_windows_watch(json, state, file_path, watch_owner_id, false)
+            .map_err(|e| format!("atomic write: {e}"));
+    }
+    #[cfg(not(windows))]
+    let json = if let Some(d) = display {
+        d.extend(json, state, file_path, watch_owner_id)
+    } else {
+        json
+    };
     crate::atomic_file::write_bytes_atomic(file_path, json.as_bytes())
         .map_err(|e| format!("atomic write: {e}"))?;
 
@@ -124,4 +137,77 @@ pub(super) fn serialize_pre_json_with_daw_session_id_and_owner(
         phase_d = phase_d_fragment(result),
         layout = layout_provenance::layout_fragment(layout),
     )
+}
+
+#[cfg(test)]
+#[test]
+fn watch_wire_publishes_additive_pre_snapshot() {
+    let fixture_root = tempfile::tempdir().unwrap();
+    let dir = fixture_root.path().join("fixture-pre");
+    let path = dir.join("pre.json");
+    let mut lease = crate::watch_snapshot_lease::WatchSnapshotLease::new();
+    lease.bind(&dir).unwrap();
+    let layout = crate::channel_layout::ChannelLayout::mono();
+    let value = Arc::new(Mutex::new(MeasureResult::default()));
+    let metadata = Arc::new(crate::watch_link::WatchMetadata::default());
+    metadata.set_name(Some("Synthetic PRE track"));
+    let display = crate::watch_link::LocalWatchDisplay::new(None, metadata, 1);
+    for state in [
+        SignalState::Active,
+        SignalState::Bypassed,
+        SignalState::Inactive,
+    ] {
+        let signal = Arc::new(AtomicU8::new(state as u8));
+        write_json(
+            &path,
+            "fixture-pre",
+            "Fixture PRE",
+            "fixture-daw",
+            lease.owner_id(),
+            &value,
+            &signal,
+            layout,
+            Some(&display),
+        )
+        .unwrap();
+        let snapshot: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(snapshot["v"], 2);
+        assert_eq!(snapshot["name"], "Fixture PRE");
+        assert_eq!(snapshot["signal_state"], state.as_str());
+        assert_eq!(snapshot["link"]["seq"], 1);
+        assert_eq!(
+            snapshot["focus"]["opened_at_ms"],
+            snapshot["editor_opened_at_ms"]
+        );
+        assert_eq!(
+            snapshot["meter_display"],
+            serde_json::json!({
+                "version":1,"seq":1,"track_name":"Synthetic PRE track","sampled_at_ms":null,"channel_count":1,"vu_dbfs_300ms":null
+            }),
+            "host track name remains independent of the legacy PRE name"
+        );
+        if state != SignalState::Bypassed {
+            let old = crate::pre_candidates::scan_pre_candidates_in(fixture_root.path());
+            assert_eq!(old.len(), 1);
+            assert_eq!(old[0].instance_id, "fixture-pre");
+            assert_eq!(old[0].name.as_deref(), Some("Fixture PRE"));
+        }
+        if state == SignalState::Active {
+            let mut snapshot = snapshot;
+            snapshot["host_process_id"] = serde_json::json!(101);
+            snapshot["watch_owner_id"] = serde_json::json!("40100102-1234-4abc-8def-123456789011");
+            snapshot["instance_id"] = serde_json::json!("40100102-1234-4abc-8def-123456789021");
+            snapshot["daw_session_id"] = serde_json::json!("40100102-1234-4abc-8def-123456789031");
+            println!("WATCH_WRITER_SAMPLE_PRE={snapshot}");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+    }
 }

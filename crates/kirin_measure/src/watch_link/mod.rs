@@ -1,0 +1,288 @@
+//! Additive local Watch projection; only the existing non-audio lease owner calls the writer.
+
+mod context;
+mod display;
+pub use display::LocalWatchDisplay;
+mod focus;
+mod meter_display;
+mod mix_display;
+mod owned_file;
+mod permission;
+mod request;
+#[cfg(all(test, target_os = "macos"))]
+mod request_contention_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod request_session_tests;
+mod request_view;
+mod reverse;
+mod reverse_publication;
+pub use reverse::{CurrentAck, WatchRequest};
+mod view;
+mod writer;
+
+use serde::Serialize;
+#[cfg(test)]
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+#[cfg(test)]
+use std::time::Instant;
+#[cfg(all(test, target_os = "macos"))]
+use std::time::SystemTime;
+
+use crate::channel_layout::MAX_ABI_CHANNELS;
+use crate::SignalState;
+
+pub use context::Measurement;
+pub(crate) use meter_display::unix_ms;
+use meter_display::{sanitize_track_name, WatchMeterClock};
+pub use view::WatchView;
+#[cfg(test)]
+use writer::Link;
+use writer::Writer;
+
+const MAX_WATCH_BYTES: usize = 16 * 1024;
+pub(crate) type WatchLevels = [Option<f64>; MAX_ABI_CHANNELS];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cause {
+    User,
+    #[default]
+    Host,
+    Restore,
+    Request([u8; 36]),
+}
+impl Serialize for Cause {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::User => serializer.serialize_str("user"),
+            Self::Host => serializer.serialize_str("host"),
+            Self::Restore => serializer.serialize_str("restore"),
+            Self::Request(id) => {
+                let id = std::str::from_utf8(id).map_err(serde::ser::Error::custom)?;
+                serializer.collect_str(&format_args!("request:{id}"))
+            }
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct Metadata {
+    name: Option<String>,
+    measurement: Option<Measurement>,
+    opened: Option<u64>,
+    touched: Option<u64>,
+    view: Option<WatchView>,
+    cause: Cause,
+    request_window: Option<reverse::Window>,
+    request_owner: Option<request::Target>,
+    blind: bool,
+}
+
+#[derive(Default)]
+pub struct WatchMetadata {
+    inner: Mutex<Arc<Metadata>>,
+    blind_barrier: AtomicBool,
+    local_view_edits: reverse_publication::LocalEdits,
+    reverse_enabled: AtomicBool,
+    shared_reverse_permission: permission::SharedPermission,
+    #[cfg(test)]
+    request_probe_count: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    request_reader_count: std::sync::atomic::AtomicUsize,
+    reverse: Mutex<reverse::Reverse>,
+}
+impl WatchMetadata {
+    pub fn set_name(&self, input: Option<&str>) {
+        let name = input.and_then(sanitize_track_name);
+        if let Ok(mut current) = self.inner.lock() {
+            Arc::make_mut(&mut current).name = name;
+        }
+    }
+
+    /// Non-audio producer preference; independent of editor, Hold and requests.
+    pub fn set_measurement(&self, measurement: Option<Measurement>) {
+        if let Ok(mut current) = self.inner.lock() {
+            if current.measurement != measurement {
+                Arc::make_mut(&mut current).measurement = measurement;
+            }
+        }
+    }
+
+    pub fn set_window(&self, opened: Option<u64>, view: Option<WatchView>) {
+        self.set_link_window(opened, None, view, Cause::Host, false);
+    }
+
+    pub fn set_link_window(
+        &self,
+        opened: Option<u64>,
+        touched: Option<u64>,
+        view: Option<WatchView>,
+        cause: Cause,
+        blind: bool,
+    ) {
+        if blind {
+            // Hide on entry even while the ordinary metadata lock is contended.
+            self.blind_barrier.store(true, Ordering::Release);
+        }
+        let _local_edit = self.local_view_edits.begin();
+        if let Ok(mut current) = self.inner.lock() {
+            let row = Arc::make_mut(&mut current);
+            let preserve_request_origin = !blind
+                && !row.blind
+                && cause == Cause::Host
+                && matches!(row.cause, Cause::Request(_))
+                && opened.is_some()
+                && row.opened == opened
+                && view.is_some()
+                && row.view == view
+                && self.reverse_enabled.load(Ordering::Acquire)
+                && self
+                    .reverse
+                    .lock()
+                    .is_ok_and(|state| state.owns_request_origin(row));
+            row.opened = opened;
+            row.touched = opened.and(touched);
+            row.view = opened.and(view);
+            if !preserve_request_origin {
+                row.cause = cause;
+                row.request_window = None;
+                row.request_owner = None;
+            }
+            row.blind = blind;
+            if !blind {
+                self.blind_barrier.store(false, Ordering::Release);
+            }
+        }
+    }
+}
+
+struct Frame<'a> {
+    mix_display: Option<&'a mix_display::Cached>,
+    name: Option<&'a str>,
+    measurement: Option<Measurement>,
+    channels: usize,
+    sampled_at_ms: Option<u64>,
+    levels: Option<&'a [Option<f64>]>,
+    opened: Option<u64>,
+    touched: Option<u64>,
+    view: Option<(WatchView, Cause)>,
+    blind: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Registration {
+    name: &'static str,
+    cap: &'static str,
+    max: usize,
+    // The registry is highest priority first, making the last selected facet the first dropped.
+    hidden: fn(&Frame<'_>) -> bool,
+    build: for<'a> fn(&Frame<'a>) -> Option<Facet<'a>>,
+}
+
+const FACETS: &[Registration] = &[
+    Registration {
+        name: "meter_display",
+        cap: "meter_display/1",
+        max: 2048,
+        hidden: |_| false,
+        build: meter_display::facet,
+    },
+    Registration {
+        name: "view",
+        cap: "view/1",
+        max: 512,
+        hidden: |f| f.blind,
+        build: view::facet,
+    },
+    Registration {
+        name: "context",
+        cap: "context/1",
+        max: 96,
+        hidden: |_| false,
+        build: context::facet,
+    },
+    Registration {
+        name: "focus",
+        cap: "focus/1",
+        max: 256,
+        hidden: |_| false,
+        build: focus::facet,
+    },
+    Registration {
+        name: "mix_display",
+        cap: "mix_display/1",
+        max: 3072,
+        hidden: |_| false,
+        build: mix_display::facet,
+    },
+];
+
+enum FacetBody<'a> {
+    Meter(meter_display::Wire<'a>),
+    View(view::Wire),
+    Context(context::Wire),
+    Focus(focus::Wire),
+    MixDisplay(&'a mix_display::Cached),
+    #[cfg(test)]
+    Synthetic(serde_json::Value),
+}
+
+struct Facet<'a> {
+    semantic: String,
+    body: FacetBody<'a>,
+}
+
+impl<'a> Facet<'a> {
+    fn new(semantic: impl Serialize, body: FacetBody<'a>) -> Option<Self> {
+        Some(Self {
+            semantic: serde_json::to_string(&semantic).ok()?,
+            body,
+        })
+    }
+}
+
+impl FacetBody<'_> {
+    fn render(self, seq: u64) -> Option<String> {
+        match self {
+            Self::Meter(mut wire) => {
+                wire.seq = seq;
+                serde_json::to_string(&wire).ok()
+            }
+            Self::View(mut wire) => {
+                wire.seq = seq;
+                serde_json::to_string(&wire).ok()
+            }
+            Self::Context(mut wire) => {
+                wire.seq = seq;
+                serde_json::to_string(&wire).ok()
+            }
+            Self::Focus(mut wire) => {
+                wire.seq = seq;
+                serde_json::to_string(&wire).ok()
+            }
+            Self::MixDisplay(cached) => cached.render(seq),
+            #[cfg(test)]
+            Self::Synthetic(mut wire) => {
+                wire["seq"] = seq.into();
+                serde_json::to_string(&wire).ok()
+            }
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct FacetState {
+    semantic: Option<String>,
+    seq: u64,
+}
+
+#[cfg(test)]
+#[path = "../watch_meter_wire_tests.rs"]
+mod old_tests;
+#[cfg(test)]
+mod path_name_tests;
+#[cfg(test)]
+mod request_contract_fixture;
+#[cfg(test)]
+mod tests;

@@ -6,6 +6,11 @@ use super::*;
 mod empty_callback_tests;
 
 impl RecordTakeTracker {
+    /// Current block provenance for non-RT Watch output; the existing callback already publishes it.
+    pub fn watch_block_is_offline(&self) -> bool {
+        self.capture_block_offline.load(Ordering::Acquire)
+    }
+
     /// Audio-thread note. This is atomics only: no allocation, lock, filesystem,
     /// logging, or blocking call.
     pub fn note_block(&self, block: RecordTakeBlock) {

@@ -17,6 +17,7 @@ pub(super) struct PostSnapshotLocation {
     project_dir: PathBuf,
     pub(super) instance_dir: PathBuf,
     post_file: PathBuf,
+    watch_bound: bool,
 }
 
 pub(super) struct PostSnapshotPublisher {
@@ -56,13 +57,16 @@ impl PostSnapshotPublisher {
         let project_dir = self.kirin_root.join(&*guarded_project);
         let instance_dir = project_dir.join(&*guarded_instance);
         let post_file = instance_dir.join("post.json");
-        if let Err(error) = self.watch_lease.bind(&instance_dir) {
-            log::warn!("[IOThread POST] watch lease bind error: {}", error);
-        }
+        let watch_bound = self
+            .watch_lease
+            .bind(&instance_dir)
+            .map_err(|error| log::warn!("[IOThread POST] watch lease bind error: {}", error))
+            .is_ok();
         PostSnapshotLocation {
             project_dir,
             instance_dir,
             post_file,
+            watch_bound,
         }
     }
 
@@ -97,6 +101,11 @@ impl PostSnapshotPublisher {
             recording,
             latched_pre,
             comparison_audition_active,
+            if location.watch_bound {
+                runtime.watch_display.as_deref()
+            } else {
+                None
+            },
         ) {
             Ok(()) => true,
             Err(error) => {

@@ -54,6 +54,7 @@ test('shipping Watch snapshots reach the display model and respect publication r
     const source = join(directory, 'watch.cpp'), binary = join(directory, process.platform === 'win32' ? 'watch.exe' : 'watch');
     writeFileSync(source, `
 #include "watch_snapshot_runtime.h"
+#include "PluginEditorObservatoryW5.h"
 ${method(view, 'bool View::setWatchDisplay')}
 ${method(session, 'void View::invalidateSessionPresentation()')}
 ${method(session, 'bool View::retainSessionPoll')}
@@ -128,12 +129,14 @@ int main() {
   editor.processorRef.next.current.lufs_m = -20;
   editor.refreshWatchSnapshot(); editor.refreshObservatory();
   assert(editor.observatoryView.watchDisplay.current.lufs_m == -20);
+  assert(editor.observatoryView.w5Available);
   editor.processorRef.coverageStatus = KIRIN_SNAPSHOT_BUSY;
   frame.meter.active_frames = frame.meter.observed_frames = 9600;
   editor.processorRef.next.current.lufs_m = -8;
   editor.refreshWatchSnapshot();
   juce::Time::nowMs = 999; editor.refreshObservatory();
   assert(editor.observatoryView.watchDisplay.current.lufs_m == -20);
+  assert(!editor.observatoryView.w5Available);
   juce::Time::nowMs = 1000; editor.refreshObservatory();
   assert(editor.observatoryView.watchDisplay.current.lufs_m == -8);
   assert(!editor.observatoryView.haveSessionCoverage);

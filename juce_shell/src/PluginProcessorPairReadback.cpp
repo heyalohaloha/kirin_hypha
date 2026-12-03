@@ -1,4 +1,14 @@
 #include "PluginProcessor.h"
+#include "kirin_hypha_identity_v2.h"
+
+juce::String KirinHyphaProcessorBase::livePairHeadingName() const
+{
+    const juce::ScopedTryLock lock (handleLock);
+    char name[64] {};
+    if (! lock.isLocked() || hyphaHandle == nullptr
+        || ! kirin_hypha_get_pair_heading_name (hyphaHandle, name, sizeof (name))) return {};
+    return juce::String::fromUTF8 (name);
+}
 
 int KirinHyphaProcessorBase::pairStatus() const
 {

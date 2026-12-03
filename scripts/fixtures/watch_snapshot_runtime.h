@@ -3,9 +3,11 @@
 #include "HyphaSessionPresentation.h"
 #include "HyphaObservatoryContract.h"
 #include "kirin_hypha_level_snapshot.h"
+#include "kirin_hypha_w5.h"
 #include "kirin_hypha_navigation_snapshot_ffi.h"
 #include <array>
 #include <cassert>
+#include <optional>
 #include <vector>
 #include <tuple>
 #include <utility>
@@ -53,6 +55,9 @@ struct View {
     bool fullCockpit() const { return false; } Bounds bodyBounds() const { return {}; }
     uint64_t levelChainRevision(bool) const { return 0; }
     template <typename... T> void setLevelObservation(T&&...) {}
+    bool w5LevelVisible() const { return true; }
+    void setW5Level(const KirinObservatoryFrame&, const KirinW5LevelDelta* value) { w5Available = value != nullptr; }
+    bool w5Available = false;
     void setObservatoryFrame(const KirinObservatoryFrame&, bool) {} void clearChainObservation() {}
     void setShortTermLoudness(bool) {} void setSessionCoverage(const KirinMeterSessionV2&);
     struct Capabilities { bool historyRange = false; }; Capabilities capabilities() const { return {}; }
@@ -65,6 +70,7 @@ struct Processor {
     Target preferredTarget = Target::absolute;
     KirinObservatoryFrame frame {};
     KirinMeterSessionV2 coverage {}; unsigned coverageStatus = KIRIN_SNAPSHOT_BUSY;
+    bool pollW5LevelDelta(const KirinObservatoryFrame&, KirinW5LevelDelta&) { return true; }
     bool pollWatchDisplay(KirinWatchDisplay& value) { value = next; return available; }
     template <typename... T> bool pollLevelSnapshot(KirinLevelSnapshot& value,T&&...) { value.frame = frame; return levelReady; }
     bool pollObservatoryFrame(KirinObservatoryFrame& value) { value = frame; return true; }
@@ -96,6 +102,8 @@ struct KirinHyphaEditor {
     KirinWatchDisplay observatoryWatchDisplay {}; bool haveObservatoryWatchDisplay = false;
     Domain observatoryDomain = Domain::level; bool isPost = !KIRIN_HYPHA_PRE_DISPLAY;
     bool localBlindOpen = false, liveBlindOpen = false;
+    bool watchRestoredView = false; uint8_t watchUserTimeRange = 255; void publishUserWatchView() {}
+    struct { std::optional<int> base; bool ownsLocalTime = false; } watchTransient;  // No remote view request is shown here.
     double localBlindPresentationAt = 0, observedHostProcessHeartbeatAt = 0;
     uint64_t observedHostProcessHeartbeat = 0; size_t observatorySizeIndex = 0;
     enum class AnalysisPage { spectrum, attack, meters }; AnalysisPage analysisPage = AnalysisPage::meters;
@@ -111,3 +119,6 @@ struct KirinHyphaEditor {
     void setSize(int, int) {} void refreshComparisonNotice(const KirinObservatoryFrame&) {}
     void refreshReferenceAudition(const KirinObservatoryFrame&, bool) {} void refreshTimeSnapshot() {}
 };
+
+namespace hypha::observatory { using View = ::View; }
+using KirinHyphaProcessorBase = Processor;
