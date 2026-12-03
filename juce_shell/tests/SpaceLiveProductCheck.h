@@ -116,7 +116,7 @@ inline void verifySpaceInput (Processor& processor, observatory::View& view, int
 struct SpaceIngressMember
 {
     using Type = bool (Processor::*) (const juce::AudioBuffer<float>&, const HostProcessClock&, int, int,
-                                      int64_t, uint64_t, bool);
+                                      int64_t, uint64_t, bool, live_compare::W5Work*);
     friend Type privateMember (SpaceIngressMember);
 };
 template struct PrivateAccess<SpaceIngressMember, &Processor::feedMeasurementInput>;
@@ -136,7 +136,7 @@ inline void verifyStoppedSpaceIngress (Processor& processor, observatory::View& 
             audio.setSample (c, i, 0.05f * float (block + 1) + float (i + c) * 0.0001f);
         juce::AudioBuffer<float> original; original.makeCopyOf (audio);
         clock.positionSamples = position;
-        require ((processor.*privateMember (SpaceIngressMember {})) (audio, clock, 0, 64, position, 64, false),
+        require ((processor.*privateMember (SpaceIngressMember {})) (audio, clock, 0, 64, position, 64, false, nullptr),
                  "stopped monitoring reaches the production input transaction");
         screen.refresh (0);
         require (screen.frame().samples.size() == (block % 2 == 0 ? 64u : 128u),

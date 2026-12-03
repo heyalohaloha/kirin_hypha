@@ -273,11 +273,10 @@ pub fn spawn_io_thread_post(
     // B-108: display と keep/Arm が共有する単一ラッチ。io_thread が毎 tick 維持し、shell 側の
     // keep/keep_all/broadcast 受信が `resolve_arm_target` で読む（egui/JUCE 両殻が同実体を渡す）。
     latched_pre: Arc<Mutex<Option<LatchedPre>>>,
-    // JUCE measurement shell supplies the optional on-demand Spectrum coordinator. The legacy
-    // egui shell passes None so its pair/IO behavior remains unchanged.
+    // JUCE shells supply these; the legacy egui shell passes None and keeps its pair/IO behavior.
     spectrum: Option<Arc<crate::SpectrumCoordinator>>,
-    // JUCE Observatory exact TIME join. Legacy shells pass None.
     meter_history: Option<Arc<crate::MeterDeltaHistoryExchange>>,
+    watch_display: Option<Arc<crate::watch_link::LocalWatchDisplay>>,
     comparison_audition_active: Arc<AtomicBool>,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
@@ -294,6 +293,7 @@ pub fn spawn_io_thread_post(
                 signal_state: Arc::clone(&signal_state),
                 is_playing,
                 comparison_audition_active,
+                watch_display,
             },
             PostPairObservationDeps {
                 paired_pre_target: Arc::clone(&paired_pre_target),

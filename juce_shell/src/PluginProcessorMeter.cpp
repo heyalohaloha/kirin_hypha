@@ -41,6 +41,57 @@ bool KirinHyphaProcessorBase::pollObservatoryFrame (KirinObservatoryFrame& out) 
     return hyphaHandle != nullptr && kirin_hypha_poll_observatory_frame (hyphaHandle, &out);
 }
 
+bool KirinHyphaProcessorBase::pollW5LevelDelta (const KirinObservatoryFrame& frame, KirinW5LevelDelta& out)
+{
+    using namespace hypha::live_compare;
+    const juce::ScopedLock lock (handleLock);
+    if (role != Role::Post || hyphaHandle == nullptr || frame.delta_available
+        || frame.meter_stalled || frame.signal_state != KIRIN_SIGNAL_STATE_ACTIVE || !w5OrdinaryWatch()) return false;
+    bool valid = false;
+    liveCompare.preparation.w5.withRealtime ([&] (const W5Selection& selected) {
+        const auto ticket = liveCompare.authority.ticket();
+        const auto format = liveCompare.formatGeneration.load (std::memory_order_acquire);
+        const auto linear = liveCompare.w5Watch.linearCurrentGeneration.load (std::memory_order_acquire);
+        const auto reset = liveCompare.hostResetGeneration.load (std::memory_order_acquire);
+        if (selected.ticket != ticket || selected.format != format) return;
+        KirinW5LevelDelta next {};
+        const auto& m = frame.meter;
+        if (!kirin_hypha_poll_w5_level_delta (hyphaHandle, &selected.binding, ticket,
+                m.measurement_epoch, m.generation, m.observed_frames, &next)) return;
+        TimingSnapshot pre;
+        pre.ownerA = selected.binding.pre_owner[0];
+        pre.ownerB = selected.binding.pre_owner[1];
+        pre.generation = next.pre_generation;
+        liveCompare.preparation.withCurrentW5Peer (ticket, pre, [&] (const RingHeader& peer) {
+            if (next.post_pdc_generation)
+            {
+                TimingSnapshot current;
+                const auto control = liveCompare.w5Watch.linearAcceptedControl.load (std::memory_order_acquire);
+                const auto now = callbackWallNanos();
+                if (!control || next.post_pdc_generation != linear
+                    || nativeHostContext.reaper.currentW5Control (now) != control
+                    || liveCompare.w5Watch.linearCurrentGeneration.load (std::memory_order_acquire) != linear
+                    || liveCompare.w5Watch.linearCurrentHostReset.load (std::memory_order_acquire) != reset
+                    || liveCompare.hostResetGeneration.load (std::memory_order_acquire) != reset
+                    || !readTiming (peer.timing, current) || !current.active || current.generation != pre.generation
+                    || current.ownerA != pre.ownerA || current.ownerB != pre.ownerB
+                    || !current.block.w5Pdc.valid() || current.block.w5Pdc.generation != next.pre_pdc_generation
+                    || !current.block.wallNanos || current.block.wallNanos > now
+                    || now - current.block.wallNanos > ReaperPdcMailbox::lifetimeNanos
+                    || peer.w5CurrentControl.load (std::memory_order_acquire) != current.block.w5Pdc.control
+                    || peer.ownerClosed.load (std::memory_order_acquire) != 0) return;
+            }
+            if (liveCompare.authority.ticket() == ticket && w5OrdinaryWatch()
+                && liveCompare.formatGeneration.load (std::memory_order_acquire) == format)
+            {
+                out = next;
+                valid = true;
+            }
+        });
+    });
+    return valid;
+}
+
 bool KirinHyphaProcessorBase::pollLevelSnapshot (
     KirinLevelSnapshot& out,
     std::vector<KirinMeterHistoryEntry>& history,

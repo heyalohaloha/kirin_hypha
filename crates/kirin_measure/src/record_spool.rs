@@ -264,13 +264,15 @@ impl Drop for RecordSpoolReader {
 }
 
 pub(crate) enum MeasureSampleConsumer {
-    Watch(rtrb::Consumer<f32>),
+    Watch(crate::watch_playback_pass::w5::ingress::W5WatchConsumer),
     Record(RecordSpoolReader),
 }
 
 impl MeasureSampleConsumer {
-    pub(crate) fn watch(consumer: rtrb::Consumer<f32>) -> Self {
-        Self::Watch(consumer)
+    pub(crate) fn watch(
+        consumer: impl Into<crate::watch_playback_pass::w5::ingress::W5WatchConsumer>,
+    ) -> Self {
+        Self::Watch(consumer.into())
     }
 
     pub(crate) fn record(reader: RecordSpoolReader) -> Self {
@@ -286,7 +288,7 @@ impl MeasureSampleConsumer {
 
     pub(crate) fn pop(&mut self) -> Result<f32, ()> {
         match self {
-            Self::Watch(consumer) => consumer.pop().map_err(|_| ()),
+            Self::Watch(consumer) => consumer.pop(),
             Self::Record(reader) => reader.pop(),
         }
     }

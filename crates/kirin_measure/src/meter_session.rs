@@ -15,15 +15,15 @@ use crate::{
     MeterHistoryResolution, SessionSummary, StereoMeter, StereoMeterSnapshot,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock, TryLockError};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
 #[path = "meter_session_coverage.rs"]
 mod coverage;
 pub use coverage::{MeterSessionSnapshotV2, MeterSessionSummaryStatus};
 #[path = "time_observation.rs"]
 pub mod time_observation;
+use crate::watch_playback_pass::w5::meter_window::{W5MeasuredPoint, W5MeterTail, W5WindowTracker};
 use time_observation::TimeObservations;
-pub use time_observation::{TimeRawPoint, TimeSourceSpan, TimeWirePoint};
+pub use time_observation::{TimeAuxiliaryClock, TimeRawPoint, TimeSourceSpan, TimeWirePoint};
 #[path = "time_session_access.rs"]
 mod time_access;
 
@@ -82,60 +82,10 @@ impl MeterSessionSnapshot {
     }
 }
 
-/// A completed MeterSession observation published independently from the live calculation lock.
-///
-/// Writers replace this small immutable value before releasing the `MeterSession` mutation lock,
-/// so an older observation cannot overtake a later user CLEAR or RESET. UI readers use only this
-/// independent lock and never contend with EBU processing; a rare publication handoff collision
-/// is a silent skipped poll and the shell keeps displaying its last complete frame.
-pub struct MeterSessionPublication {
-    /// The observation and when the meter last advanced (new frames, state or generation).
-    latest: RwLock<(MeterSessionSnapshot, Instant)>,
-}
-
-/// An ACTIVE meter that has not advanced for this long is not LIVE.
-pub const METER_STALL_AFTER: Duration = Duration::from_secs(1);
-
-impl MeterSessionPublication {
-    pub fn new(initial: MeterSessionSnapshot) -> Self {
-        Self {
-            latest: RwLock::new((initial, Instant::now())),
-        }
-    }
-
-    pub fn publish(&self, snapshot: MeterSessionSnapshot) {
-        self.publish_at(snapshot, Instant::now());
-    }
-
-    pub(crate) fn publish_at(&self, snapshot: MeterSessionSnapshot, now: Instant) {
-        let mut latest = self
-            .latest
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let advanced = snapshot.active_frames != latest.0.active_frames
-            || snapshot.state != latest.0.state
-            || snapshot.generation != latest.0.generation;
-        let progressed_at = if advanced { now } else { latest.1 };
-        *latest = (snapshot, progressed_at);
-    }
-
-    pub fn try_snapshot(&self) -> Option<MeterSessionSnapshot> {
-        match self.latest.try_read() {
-            Ok(latest) => Some(latest.0.clone()),
-            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner().0.clone()),
-            Err(TryLockError::WouldBlock) => None,
-        }
-    }
-
-    /// The published meter is ACTIVE but has not advanced for [`METER_STALL_AFTER`]. A busy
-    /// publication is not evidence of a stall.
-    pub fn stalled_at(&self, now: Instant) -> bool {
-        self.latest.try_read().is_ok_and(|latest| {
-            latest.0.state == MeterSessionState::Active
-                && now.saturating_duration_since(latest.1) >= METER_STALL_AFTER
-        })
-    }
-}
+#[path = "meter_session_publication.rs"]
+mod publication;
+pub use publication::{MeterSessionPublication, METER_STALL_AFTER};
+pub(crate) use publication::{WatchObservation, WatchRead};
 
 pub struct MeterSession {
     engine: MeasureEngine,
@@ -162,6 +112,8 @@ pub struct MeterSession {
     layout: ChannelLayout,
     measurement_epoch: u64,
     time: TimeObservations,
+    w5: Option<W5WindowTracker>,
+    w5_tail: W5MeterTail,
 }
 
 impl MeterSession {
@@ -212,6 +164,8 @@ impl MeterSession {
             layout,
             measurement_epoch,
             time: TimeObservations::new(),
+            w5: (n_channels <= 2).then(|| W5WindowTracker::new(sample_rate, n_channels as u32)),
+            w5_tail: W5MeterTail::default(),
         })
     }
 
@@ -223,18 +177,31 @@ impl MeterSession {
 
     /// Adds one direct, active input span with its optional DAW presentation-clock start.
     pub fn push_active_at(&mut self, interleaved: &[f64], clock: MeterClockStart) -> bool {
+        self.push_active_at_with_w5(interleaved, clock, |w5, frames| {
+            w5.accept_active(frames, None)
+        })
+    }
+
+    pub(crate) fn push_active_at_with_w5(
+        &mut self,
+        interleaved: &[f64],
+        clock: MeterClockStart,
+        evidence: impl FnOnce(&mut W5WindowTracker, u64),
+    ) -> bool {
         if interleaved.is_empty()
             || !interleaved.len().is_multiple_of(self.n_channels)
             || interleaved.iter().any(|sample| !sample.is_finite())
         {
+            self.retire_w5();
             return false;
         }
-        self.active_frames = self
-            .active_frames
-            .saturating_add((interleaved.len() / self.n_channels) as u64);
+        let frames = (interleaved.len() / self.n_channels) as u64;
+        if let Some(w5) = self.w5.as_mut() {
+            evidence(w5, frames);
+        }
+        self.active_frames = self.active_frames.saturating_add(frames);
         self.state = MeterSessionState::Active;
-        self.clock
-            .push_span((interleaved.len() / self.n_channels) as u64, clock);
+        self.clock.push_span(frames, clock);
         self.time.retire_other_run(self.clock.current_input_run());
         self.time.note_clock(clock);
         self.history
@@ -289,6 +256,15 @@ impl MeterSession {
                 let mut clock = self
                     .clock
                     .consume_observation((observed_samples.len() / self.n_channels) as u64);
+                // Preserve the unrounded Meter-consumed endpoint for an adjacent-frame
+                // witness. Partial observations still never qualify as published windows.
+                let w5_observed_endpoint = if clock.usable_for_history
+                    && clock.timeline_source == crate::CaptureClockSource::ProjectTimeline
+                {
+                    clock.timeline_endpoint_samples
+                } else {
+                    None
+                };
                 // A startup or provenance edge may close a partial cell. Process its PCM and
                 // account for it, but never publish it as a complete 100 ms history fact.
                 clock.usable_for_history &= observed_samples.len() / self.n_channels
@@ -309,36 +285,44 @@ impl MeterSession {
                     );
                     self.history_revision = self.history_revision.wrapping_add(1);
                 }
-                self.time.push(
-                    TimeWirePoint {
-                        span,
-                        run: clock.run_id,
-                        observed: self.observed_frames,
-                        endpoint: clock.timeline_endpoint_samples,
-                        clock: clock.timeline_source as u8,
-                        usable: clock.usable_for_history,
-                        continuous_frames: clock.continuous_frames,
-                        latency_known: clock.presentation_latency.source
-                            != crate::PresentationLatencySource::Unknown
-                            && clock.presentation_latency.input.is_some()
-                            && clock.presentation_latency.output.is_some(),
-                        clock_origin: self.time.clock_origin(),
-                        playback_start: clock.playback_start,
-                        crest: current.crest,
-                        values: [
-                            current.lufs_m,
-                            current.lufs_s,
-                            current.true_peak,
-                            current.psr,
-                            self.summary
-                                .max_true_peak
-                                .zip(self.summary.lufs_i)
-                                .map(|(p, i)| p - i),
-                            stereo_snapshot.and_then(|point| point.correlation),
-                        ],
-                    },
-                    std::time::Instant::now(),
-                );
+                let wire = TimeWirePoint {
+                    span,
+                    run: clock.run_id,
+                    observed: self.observed_frames,
+                    endpoint: clock.timeline_endpoint_samples,
+                    clock: clock.timeline_source as u8,
+                    usable: clock.usable_for_history,
+                    auxiliary: clock.auxiliary_endpoint_samples.and_then(|endpoint| {
+                        TimeAuxiliaryClock::new(clock.auxiliary_source, endpoint)
+                    }),
+                    continuous_frames: clock.continuous_frames,
+                    latency_known: clock.presentation_latency.source
+                        != crate::PresentationLatencySource::Unknown
+                        && clock.presentation_latency.input.is_some()
+                        && clock.presentation_latency.output.is_some(),
+                    clock_origin: self.time.clock_origin(),
+                    playback_start: clock.playback_start,
+                    crest: current.crest,
+                    values: [
+                        current.lufs_m,
+                        current.lufs_s,
+                        current.true_peak,
+                        current.psr,
+                        self.summary
+                            .max_true_peak
+                            .zip(self.summary.lufs_i)
+                            .map(|(p, i)| p - i),
+                        stereo_snapshot.and_then(|point| point.correlation),
+                    ],
+                };
+                let completed = std::time::Instant::now();
+                self.time.push(wire, completed);
+                let w5_point = self.w5.as_mut().and_then(|tracker| {
+                    let windows = tracker.close_observed(observed_samples, w5_observed_endpoint);
+                    (wire.usable && (windows.short_400ms.is_some() || windows.long_3s.is_some()))
+                        .then_some((TimeRawPoint { wire, completed }, windows))
+                });
+                self.w5_tail.observed(w5_point);
             },
             |point| {
                 if self.content_windows.len() == 64 {
@@ -394,8 +378,33 @@ impl MeterSession {
             .recent_decimated(resolution, max_entries, max_output)
     }
 
+    pub(crate) fn latest_w5_measurement(&self) -> Option<&W5MeasuredPoint> {
+        self.w5_tail.latest()
+    }
+
+    pub(crate) fn w5_pre_measurements(
+        &self,
+    ) -> Vec<crate::meter_delta_history::w5_level_reader::W5LevelPoint> {
+        self.w5_tail
+            .iter()
+            .filter_map(|(raw, windows)| {
+                crate::meter_delta_history::w5_level_reader::W5LevelPoint::from_pre(
+                    raw.wire, *windows,
+                )
+            })
+            .collect()
+    }
+
+    pub(crate) fn retire_w5(&mut self) {
+        self.w5_tail.clear();
+        if let Some(w5) = self.w5.as_mut() {
+            w5.retire();
+        }
+    }
+
     pub fn pause(&mut self) {
         if self.state == MeterSessionState::Active {
+            self.retire_w5();
             self.time.retire_current();
             self.clock.break_continuity();
             self.engine.break_content_continuity();
@@ -406,6 +415,10 @@ impl MeterSession {
     }
 
     pub fn reset(&mut self) {
+        self.w5_tail.clear();
+        if let Some(w5) = self.w5.as_mut() {
+            w5.reset();
+        }
         self.time.reset();
         self.engine.reset();
         self.processed_origin_frames = self.engine.session_processed_frames();

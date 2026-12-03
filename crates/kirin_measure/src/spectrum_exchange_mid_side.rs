@@ -149,28 +149,38 @@ impl SpectrumCoordinator {
         };
     }
 
-    pub(super) fn post_mid_side_tick(&self) -> bool {
-        let retired = match self.post_session.try_lock() {
-            Ok(mut slot) => slot
+    pub(super) fn post_mid_side_tick(&self, generation: u64) -> bool {
+        let Some((enabled, retired)) = self.with_visible_post_session(generation, |slot| {
+            if !self.runtime.mid_side_enabled() {
+                return (false, None);
+            }
+            let retired = slot
                 .take()
-                .map(|session| (session.target, session.request_id)),
-            Err(TryLockError::WouldBlock) => return false,
-            Err(TryLockError::Poisoned(poisoned)) => poisoned
-                .into_inner()
-                .take()
-                .map(|session| (session.target, session.request_id)),
+                .map(|session| (session.target, session.request_id));
+            let enabled = self.set_active_runtime_enabled(crate::AnalysisViewMode::Spectrum, true);
+            if !enabled {
+                self.store_mid_side_view(SpectrumViewStatus::Unavailable, None);
+            }
+            (enabled, retired)
+        }) else {
+            return false;
         };
         if let Some((target, request_id)) = retired {
             cleanup_owned_request(target.as_ref(), request_id);
         }
-        if !self.set_active_runtime_enabled(crate::AnalysisViewMode::Spectrum, true) {
-            self.store_mid_side_view(SpectrumViewStatus::Unavailable, None);
+        if !enabled {
             return false;
         }
         let Some(frame) = self.runtime.try_mid_side_frame() else {
             return true;
         };
-        self.store_mid_side_runtime_frame(frame, self.clock_now());
-        true
+        self.with_visible_post_session(generation, |_| {
+            if !self.runtime.mid_side_enabled() {
+                return false;
+            }
+            self.store_mid_side_runtime_frame(frame, self.clock_now());
+            true
+        })
+        .unwrap_or(false)
     }
 }

@@ -31,6 +31,7 @@ void KirinHyphaProcessorBase::processComparisonPaths (
     if (localBlindProductSupported()
         && role == Role::Post && localBlindProductSession.hasPublishedRealtime())
     {
+        liveCompare.w5Watch.finish();
         hypha::local_blind::TrialBlock block;
         block.sampleRate = static_cast<std::uint32_t> (preparedFormat.sampleRate);
         block.position = clock.positionSamples;
@@ -69,7 +70,7 @@ void KirinHyphaProcessorBase::processComparisonPaths (
         referenceRendered = referenceAuditionController->renderSelectedB (
             buffer, clock.positionSamples, clock.hasPosition,
             ! bypassed && ! nonRealtimeMode && licenseIsOs(),
-            ! bypassed && ! nonRealtimeMode);
+            ! bypassed && ! nonRealtimeMode, liveCompare.w5Watch.beforeOutput());
     // Live PRE/POST compare comes last: A is already observed and another audition keeps POST.
     processLiveCompare (buffer, clock, bypassed, nonRealtimeMode, referenceRendered);
 #else

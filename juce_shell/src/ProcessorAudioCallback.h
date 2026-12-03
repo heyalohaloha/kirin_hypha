@@ -39,6 +39,8 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
         // A/B changes the upstream B input. No normal history, Record, Keep, capture or
         // Reference observer may consume it, including fallback and the downstream return.
         kirin_hypha_set_signal_state (hyphaHandle, KIRIN_SIGNAL_STATE_INACTIVE);
+        liveCompare.w5Watch.invalidThrough.store (hostProcessHeartbeatValue(), std::memory_order_release);
+        liveCompare.w5Watch.linearCurrentGeneration.store (0, std::memory_order_release);
         feedNoMeasurement (static_cast<std::uint32_t> (numCh));
         hypha::chain_trace::Scope trace (liveCompare, buffer.getArrayOfReadPointers(), numCh,
             numFrames, preparedFormat.sampleRate, true, static_cast<int> (wrapperType), processClock,
@@ -188,10 +190,24 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
     // push_samples advances heartbeat internally, so a 0-frame call is a heartbeat-only
     // keepalive for the non-captured Inactive / Bypassed case.
     uint64_t optionalInputFrames = 0;
+    struct Compare {
+        KirinHyphaProcessorBase& processor;
+        juce::AudioBuffer<float>& audio;
+        const hypha::HostProcessClock& clock;
+        bool active, bypass, offline;
+        static void run (void* p) {
+            auto& c = *static_cast<Compare*>(p);
+            c.processor.processComparisonPaths (c.audio, c.clock, c.active, c.bypass, c.offline);
+        }
+    } compare { *this, buffer, processClock, measurementTimelineActive, bypassed, nonRealtimeMode };
+    hypha::live_compare::W5Work work { liveCompare.w5Watch, { &compare, Compare::run },
+        static_cast<unsigned> (windowStartFrame), static_cast<unsigned> (windowNumFrames) };
+    const bool watch = pushBuffer && !recording && playing && !bypassed && !nonRealtimeMode
+        && stateCode == KIRIN_SIGNAL_STATE_ACTIVE && numCh >= 1 && numCh <= 2 && w5OrdinaryWatch();
     if (pushBuffer)
     {
         const bool blockAccepted = feedMeasurementInput (buffer, processClock, windowStartFrame,
-            windowEndFrame, windowPositionSamples, windowNumFrames, forceTakeStartEpoch);
+            windowEndFrame, windowPositionSamples, windowNumFrames, forceTakeStartEpoch, watch ? &work : nullptr);
         if (blockAccepted)
         {
             optionalInputFrames = windowNumFrames;
@@ -211,6 +227,12 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
         feedNoMeasurement ((uint32_t) numCh);
     }
 
-    processComparisonPaths (buffer, processClock, measurementTimelineActive, bypassed, nonRealtimeMode);
+    if (!work.ran && liveCompare.clockAuthority == static_cast<std::uint8_t> (hypha::live_compare::ClockAuthority::certifiedProject))
+    {
+        liveCompare.w5Watch.invalidThrough.store (hostProcessHeartbeatValue(), std::memory_order_release);
+        liveCompare.w5Watch.linearCurrentGeneration.store (0, std::memory_order_release);
+    }
+    if (!work.ran)
+        processComparisonPaths (buffer, processClock, measurementTimelineActive, bypassed, nonRealtimeMode);
     pushPairedAnalysis (optionalInputFrames, (uint32_t) numCh, windowStartFrame);
 }

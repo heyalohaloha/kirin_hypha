@@ -25,6 +25,10 @@ impl MeterSession {
         self.time.tail(capacity)
     }
 
+    pub(crate) fn time_raw_latest(&self) -> Option<&TimeRawPoint> {
+        self.time.latest()
+    }
+
     /// Publisher cache metadata only; unchanged polls never clone the raw tail.
     pub(crate) fn time_latest_observed(&self) -> Option<u64> {
         self.time.latest_observed()
@@ -33,6 +37,7 @@ impl MeterSession {
     /// A replacement worker cannot reuse the old raw publication/proof, while the user's
     /// cumulative Meter Session remains intact. Non-RT watchdog only.
     pub fn retire_time_worker_span(&mut self) {
+        self.retire_w5();
         self.time.reset();
         self.clock.break_continuity();
         self.engine.break_content_continuity();

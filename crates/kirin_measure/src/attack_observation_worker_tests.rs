@@ -259,23 +259,29 @@ fn invalid_pcm_keeps_unaffected_terminal_hits_and_worker_stop_retires_them() {
             Some(band),
         ))
         .unwrap();
-    wait(|| {
+    let terminal = wait(|| {
         runtime
             .poll_single(token)
             .filter(|s| s.finish == AttackFinish::Full)
     });
     let before = runtime.generation.load(Ordering::Acquire);
-    let terminal = runtime.poll_single(token).unwrap();
     assert!(runtime.push_block_from_audio(&[f32::NAN; 1_024], 2, Some(48_000)));
-    wait(|| {
+    let after_invalid_pcm = wait(|| {
         runtime.try_observation_snapshot().filter(|snapshot| {
             snapshot
                 .source
                 .is_some_and(|source| source.pcm_end >= 48512)
-        })
+        })?;
+        match runtime.try_poll_single(token) {
+            Ok(value) => Some(value),
+            Err(crate::attack_runtime::single::AttackSinglePollError::Busy) => None,
+            Err(crate::attack_runtime::single::AttackSinglePollError::Missing) => {
+                panic!("invalid PCM must not retire the unaffected selected token")
+            }
+        }
     });
     assert_eq!(runtime.generation.load(Ordering::Acquire), before);
-    assert_eq!(runtime.poll_single(token).unwrap(), terminal);
+    assert_eq!(after_invalid_pcm, terminal);
     // A real worker stop, unlike a bad sample, retires the producer authority.
     runtime.shutdown.store(true, Ordering::Release);
     runtime.wake.1.notify_all();

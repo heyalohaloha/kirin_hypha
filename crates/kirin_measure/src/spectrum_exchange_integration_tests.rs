@@ -257,9 +257,21 @@ fn exact_pair_resumes_after_a_staggered_backwards_seek_end_to_end() {
         489_600
     );
 
-    // The two workers re-enter the earlier transport run one 1,600-sample cadence apart.
-    push_tone_segment(&pre_runtime, 0, 9_600, 1_000.0);
+    let session = post.post_session.lock().unwrap().as_ref().unwrap().clone();
+    post_runtime.while_watch_spectrum_busy_for_test(|| {
+        assert!(post.join_post_view_after_read(&session, &target, Instant::now(), || {}));
+    });
+    assert!(post.try_view().unwrap().difference.is_none());
+    let snapshot = post.post_session.lock().unwrap().as_ref().unwrap().clone();
+    assert!(snapshot.last_presented_at.is_none());
+    assert_eq!(snapshot.last_presented_end_samples, Some(489_600));
+
+    // POST initially moves alone; PRE only later re-enters the earlier run, one cadence ahead.
     push_tone_segment(&post_runtime, 0, 8_000, 1_000.0);
+    assert!(serve_pre(&pre, &post, &target));
+    assert!(post.post_tick("post", Some(target.clone())));
+    assert!(post.try_view().unwrap().difference.is_none());
+    push_tone_segment(&pre_runtime, 0, 9_600, 1_000.0);
     let backwards_deadline = Instant::now() + EVENTUAL;
     while Instant::now() < backwards_deadline
         && (pre_runtime

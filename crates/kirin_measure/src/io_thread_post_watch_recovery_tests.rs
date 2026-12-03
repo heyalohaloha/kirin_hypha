@@ -64,6 +64,7 @@ fn active_watch_tick_recovers_poisoned_result_locks() {
         false,
         &latched,
         false,
+        None,
     )
     .expect("poisoned result locks must not stop Watch JSON");
 

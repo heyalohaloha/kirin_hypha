@@ -31,13 +31,31 @@ void unverifiedCycle (Fixture& fixture, bool spectrum)
     int localObservations = 0;
     for (int i = 0; i < 900; ++i)
     {
-        fixture.block(); fixture.noDelta (spectrum); fixture.cycleGuidance();
+        KirinSpectrumStats before {}, after {};
+        const bool dropObserved = spectrum && i >= 80 && fixture.post->spectrumStats (before);
+        fixture.block(); fixture.cycleGuidance();
+        if (!spectrum) { fixture.noDelta (false); continue; }
         KirinSpectrumBatch batch {};
-        if (spectrum && i >= 80 && fixture.post->pollSpectrumBatch (batch))
+        std::uint64_t postContinuity = 0, deltaContinuity = 0;
+        const bool received = fixture.post->pollSpectrumBatch (batch, &postContinuity, &deltaContinuity);
+        require (!received || batch.latest.has_data == 0, "lost proof clears FREQ");
+        if (i < 80 || !received) continue;
+        if (batch.latest.post_has_data == 0)
         {
-            require (batch.latest.post_has_data != 0, "unverified paired AU Cycle keeps POST FREQ");
-            ++localObservations;
+            const bool haveDrop = dropObserved && fixture.post->spectrumStats (after);
+            const auto drops = haveDrop && after.dropped_blocks >= before.dropped_blocks
+                ? static_cast<std::int64_t> (after.dropped_blocks - before.dropped_blocks) : -1;
+            const auto clock = LiveTimingFixtureAccess::aaxLocalClock (*fixture.post);
+            std::cerr << "POST FREQ first missing block=" << fixture.callbacks << " cycleBlock=" << i
+                      << " status=" << int (batch.latest.status) << " delta=" << int (batch.latest.has_data)
+                      << " postContinuity=" << postContinuity << " deltaContinuity=" << deltaContinuity
+                      << " batchCount=" << batch.count << " endSample=" << batch.latest.presentation_end_samples
+                      << " postDropChange=" << drops << " localClock=" << clock.valid
+                      << " causeEvidence=" << (!clock.valid ? "local-clock-unavailable" : drops > 0
+                          ? "input-drop-observed" : "no-local-drop-observed") << '\n';
         }
+        require (batch.latest.post_has_data != 0, "unverified paired AU Cycle keeps POST FREQ");
+        ++localObservations;
     }
     require (! spectrum || localObservations > 700, "POST FREQ is sustained during unverified Cycle");
 }

@@ -6,6 +6,11 @@ use kirin_measure::{paired_pre_instance_id, PairStatus};
 use super::pair_binding::ExactPairBindingSnapshot;
 use super::KirinHyphaEngine;
 
+#[path = "w5_binding_ffi.rs"]
+mod w5_binding_ffi;
+#[cfg(test)]
+pub(crate) use w5_binding_ffi::kirin_hypha_w5_admits;
+
 const LOCATOR_CAPACITY: usize = 64;
 
 #[path = "local_blind_capture_ffi.rs"]
@@ -56,6 +61,62 @@ impl KirinHyphaEngine {
         let after = self.pair_binding.exact_snapshot()?;
         (before == after).then_some(after)
     }
+}
+
+/// # Safety
+/// Live or null engine; non-null output must hold all `out_len` bytes. UI only.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_get_pair_heading_name(
+    handle: *mut KirinHyphaEngine,
+    out: *mut c_char,
+    out_len: usize,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() || out.is_null() || out_len == 0 {
+            return false;
+        }
+        let engine = unsafe { &*handle };
+        let Ok(session) = engine
+            .daw_session_id_cell
+            .try_read()
+            .map(|value| value.clone())
+        else {
+            return false;
+        };
+        let Some(before) = engine
+            .pair_binding
+            .try_observation_snapshot()
+            .and_then(|snap| snap.exact)
+        else {
+            return false;
+        };
+        let Some(name) = engine.meter_delta_history.as_ref().and_then(|cache| {
+            cache.pair_heading_name(
+                &before.project_hash,
+                &before.pre_instance_id,
+                &session,
+                before.generation,
+            )
+        }) else {
+            return false;
+        };
+        if engine
+            .pair_binding
+            .try_observation_snapshot()
+            .and_then(|snap| snap.exact)
+            .as_ref()
+            != Some(&before)
+            || engine
+                .daw_session_id_cell
+                .try_read()
+                .ok()
+                .is_none_or(|latest| *latest != session)
+        {
+            return false;
+        }
+        copy_complete(&name, out, out_len)
+    }))
+    .unwrap_or(false)
 }
 
 fn copy_complete(value: &str, out: *mut c_char, out_len: usize) -> bool {

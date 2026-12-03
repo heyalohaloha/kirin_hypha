@@ -2,6 +2,7 @@
 #include "LiveCompareClock.h"
 #include "LiveCompareLoop.h"
 #include "LiveCompareIntervals.h"
+#include "W5PdcStamp.h"
 #include <cstdint>
 #include <limits>
 
@@ -29,6 +30,7 @@ struct BlockClock
     std::uint64_t runtimeChainA = 0, runtimeChainB = 0, runtimeRevision = 0;
     std::uint64_t compensationProof = 0; // POST host compensation snapshot for this callback only
     bool runtimeExpired = false; // freshness withholds this block; identity still fences changes
+    W5PdcStamp w5Pdc; // independent stricter same-callback measurement evidence, not LISTEN authority
 };
 
 struct LoopAnchor
@@ -57,7 +59,8 @@ inline bool checkedClockSubtract (std::int64_t a, std::int64_t b, std::int64_t& 
     return true;
 }
 
-inline bool sameClockProof (const BlockClock& a, const BlockClock& b) noexcept
+template <typename PreviousClock>
+inline bool sameClockProof (const PreviousClock& a, const BlockClock& b) noexcept
 {
     return a.clockBasis == b.clockBasis && a.clockAuthority == b.clockAuthority
         && a.runtimeChainA == b.runtimeChainA && a.runtimeChainB == b.runtimeChainB

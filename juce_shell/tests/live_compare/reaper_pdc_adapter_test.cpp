@@ -1,4 +1,5 @@
 #include "ReaperFixture.h"
+#include "W5LinearPdcGenerationTest.h"
 #include "../ProductTestClock.h"
 #include "../../src/live_compare/ReaperChainReader.h"
 #include <string>
@@ -124,7 +125,8 @@ void reader()
     std::swap (fake.guid[0], fake.guid[1]); require (!read().same (original), "GUID order changes proof"); fake = {};
     fake.delay = 0; require (read().valid && !read().same (original), "valid zero and changed delay"); fake = {};
     fake.fill = 3840;
-    require (read().same (original) && read().delay == 4096, "a live fill below the report is the same proof"); fake = {};
+    require (read().same (original) && read().delay == 4096, "a live fill below the report is the same legacy proof");
+    require (!read().sameStrict (original), "equal legacy bound cannot hide a change in the raw W5 PDC read"); fake = {};
     fake.fill = 0; fake.report = 0;
     require (read().refilling (original) && read().delay == 0 && read().reported == 0, "a rebuilding chain reads zero"); fake = {};
     fake.fill = 8192; require (!read().refilling (original) && read().delay == 8192, "a rise is a new bound"); fake = {};
@@ -247,5 +249,6 @@ void atomicSnapshot()
 int main()
 {
     reader(); mailbox(); atomicSnapshot();
+    w5_linear_pdc_test::w5_reaper_linear_pdc_generation();
     std::puts ("REAPER API negatives, chain identity, callback mailbox, expiry and atomic coherence PASS");
 }

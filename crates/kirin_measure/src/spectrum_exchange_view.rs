@@ -1,4 +1,4 @@
-use super::{SpectrumCoordinator, SpectrumViewSnapshot, SpectrumViewStatus};
+use super::{PostSpectrumReceipt, SpectrumCoordinator, SpectrumViewSnapshot, SpectrumViewStatus};
 use crate::perceptual::PerceptualDifference;
 use crate::perceptual_difference_timeline::PerceptualDifferenceTimeline;
 use crate::spectrum::{AnalysisViewMode, SpectrumDifference};
@@ -51,6 +51,7 @@ impl SpectrumCoordinator {
             perceptual_timeline: Default::default(),
             absolute_timeline: Default::default(),
             analysis_owner_names: Default::default(),
+            analysis_occupied_slots: 0,
         };
     }
 
@@ -155,14 +156,16 @@ impl SpectrumCoordinator {
             .store(revision, Ordering::Release);
     }
 
-    pub fn try_analysis_owner_names(&self) -> Option<[String; crate::ANALYSIS_SLOT_COUNT]> {
-        match self.view.try_lock() {
-            Ok(view) => Some(view.analysis_owner_names.clone()),
-            Err(TryLockError::WouldBlock) => None,
-            Err(TryLockError::Poisoned(poisoned)) => {
-                Some(poisoned.into_inner().analysis_owner_names.clone())
-            }
-        }
+    pub fn try_analysis_slot_owners(&self) -> Option<([String; crate::ANALYSIS_SLOT_COUNT], u8)> {
+        let view = match self.view.try_lock() {
+            Ok(view) => view,
+            Err(TryLockError::WouldBlock) => return None,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        };
+        Some((
+            view.analysis_owner_names.clone(),
+            view.analysis_occupied_slots,
+        ))
     }
 
     pub(super) fn store_view(
@@ -175,6 +178,28 @@ impl SpectrumCoordinator {
             self.store_mid_side_view(status, None);
         }
         self.store_view_with_spectrum_boundary(status, difference, perceptual_difference, false);
+    }
+
+    pub(super) fn retain_post_spectrum_on_busy(&self, receipt: PostSpectrumReceipt) -> bool {
+        let mut view = self.view.lock().unwrap_or_else(|p| p.into_inner());
+        if !self.runtime.spectrum_history_is_current(receipt.identity)
+            || !self
+                .runtime
+                .spectrum_clock_is_current(receipt.clock_revision)
+            || view.analysis_mode != AnalysisViewMode::Spectrum
+            || view.channel_mode != self.runtime.channel_mode()
+            || view.channels != self.runtime.num_channels() as u8
+            || !view.post_spectrum.as_ref().is_some_and(|frame| {
+                frame.presentation_end_samples == receipt.end_samples
+                    && frame.generation >= self.runtime.spectrum_scope_edge()
+            })
+        {
+            return false;
+        }
+        view.status = self.spectrum_gap_status();
+        view.difference = None;
+        view.spectrum_timeline.clear();
+        true
     }
 
     pub(super) fn store_spectrum_view(
@@ -268,6 +293,7 @@ impl SpectrumCoordinator {
             perceptual_timeline: PerceptualDifferenceTimeline::default(),
             absolute_timeline: Default::default(),
             analysis_owner_names: Default::default(),
+            analysis_occupied_slots: 0,
         };
     }
 
@@ -309,6 +335,7 @@ impl SpectrumCoordinator {
             perceptual_timeline: timeline,
             absolute_timeline: Default::default(),
             analysis_owner_names: Default::default(),
+            analysis_occupied_slots: 0,
         };
     }
 
@@ -334,12 +361,14 @@ impl SpectrumCoordinator {
             perceptual_timeline: Default::default(),
             absolute_timeline: timeline,
             analysis_owner_names: Default::default(),
+            analysis_occupied_slots: 0,
         };
     }
 
     pub(super) fn store_analysis_in_use(
         &self,
         analysis_owner_names: [String; crate::ANALYSIS_SLOT_COUNT],
+        analysis_occupied_slots: u8,
     ) {
         if self.runtime.analysis_mode() == crate::AnalysisViewMode::Attack {
             self.store_attack_view(crate::AttackPairViewSnapshot {
@@ -367,6 +396,7 @@ impl SpectrumCoordinator {
             perceptual_timeline: Default::default(),
             absolute_timeline: Default::default(),
             analysis_owner_names,
+            analysis_occupied_slots,
         };
     }
 }

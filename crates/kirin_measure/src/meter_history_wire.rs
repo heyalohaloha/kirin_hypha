@@ -43,6 +43,10 @@ pub(super) struct PreIdentity {
     pub(super) watch_owner_id: String,
     #[serde(default)]
     pub(super) signal_state: String,
+    #[serde(default)]
+    pub(super) name: Option<String>,
+    #[serde(default)]
+    pub(super) t: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]

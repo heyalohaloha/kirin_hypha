@@ -51,6 +51,9 @@ pub use state::{
     PerceptualHistory, SpectrumHistory, SpectrumRuntimeStats, PERCEPTUAL_HISTORY_CAPACITY,
     SPECTRUM_HISTORY_CAPACITY,
 };
+pub(crate) use state::{
+    SnapshotIdentity, SpectrumHistoryRead, WatchSpectrumFrames, WatchSpectrumProof,
+};
 
 // Two time-normalized apertures cover worker scheduling jitter. The ring exists even while hidden,
 // but FFT storage and work are still created only by the on-demand worker.

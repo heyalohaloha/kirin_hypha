@@ -106,6 +106,14 @@ impl KirinHyphaEngine {
             let oversized_drop = Arc::clone(&self.oversized_drop); // B-125
             let spectrum = Arc::clone(&self.spectrum);
             let meter_delta_history = self.meter_delta_history.as_ref().map(Arc::clone);
+            let watch_display = Arc::new(
+                kirin_measure::watch_link::LocalWatchDisplay::new(
+                    self.meter_session_publication.as_ref().map(Arc::clone),
+                    Arc::clone(&self.watch_share),
+                    layout.channel_count(),
+                )
+                .with_capture_tracker(Arc::clone(&record_take_tracker)),
+            );
             let sample_rate = self.sample_rate;
             Box::new(move || {
                 let io_shutdown = Arc::new(AtomicBool::new(false));
@@ -132,6 +140,7 @@ impl KirinHyphaEngine {
                     Arc::clone(&oversized_drop), // B-125: per-Record oversized block drop
                     Some(Arc::clone(&spectrum)),
                     meter_delta_history.as_ref().map(Arc::clone),
+                    Some(Arc::clone(&watch_display)),
                 );
                 IoThreadHandle {
                     shutdown: io_shutdown,

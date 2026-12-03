@@ -20,6 +20,7 @@ pub(super) struct DeltaHistoryState {
     /// Allocate its bounded retention only after receiving a qualified TIME publication.
     pub(super) time_history: Option<Box<MeterHistory>>,
     pub(super) time: time_pair::TimeComparisonState,
+    pub(super) w5: Option<w5_level_reader::W5LevelDelta>,
     joined_order: VecDeque<JoinedPoint>,
     joined: HashSet<JoinedPoint>,
     consumed_pre_order: VecDeque<JoinedPoint>,
@@ -98,6 +99,7 @@ impl DeltaHistoryState {
         self.history.reset();
         self.time_history = None;
         self.time = time_pair::TimeComparisonState::default();
+        self.w5 = None;
         self.joined_order.clear();
         self.joined.clear();
         self.consumed_pre_order.clear();
