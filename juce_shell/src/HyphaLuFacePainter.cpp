@@ -1,6 +1,7 @@
 #include "HyphaLuFacePainter.h"
 
 #include "HyphaMeterGlass.h"
+#include "HyphaIvoryAltFace.h"
 #include "HyphaTextStyle.h"
 #include "HyphaTheme.h"
 #include "HyphaVuNeedlePainter.h"
@@ -116,7 +117,7 @@ float legendWidth (const juce::Font& font, const std::vector<LegendItem>& items)
 }
 
 void paintLegend (juce::Graphics& g, juce::Rectangle<float> row, const std::vector<LegendItem>& items,
-                  const presentation::Context& context, std::vector<TextBox>* trace)
+                  const presentation::Context& context, std::vector<TextBox>* trace, bool ivoryFace = false)
 {
     const auto font = labelFont (context, TextRole::legend, instrument);
     const auto swatch = font.getHeight() * 1.1f, gap = font.getHeight() * 0.35f;
@@ -125,7 +126,9 @@ void paintLegend (juce::Graphics& g, juce::Rectangle<float> row, const std::vect
     {
         const auto textWidth = std::ceil (font.getStringWidthFloat (item.name)) + 2.0f;
         if (x + swatch + gap + textWidth > row.getRight() + 0.5f) break;
-        g.setColour (needleColour (item.needle));
+        g.setColour (ivoryFace && item.needle != Needle::own
+            ? juce::Colour (item.needle == Needle::pre ? ivory_alt::companionPre : ivory_alt::companionRef)
+            : needleColour (item.needle));
         g.fillRect (juce::Rectangle<float> (x, row.getCentreY() - 1.0f, swatch, item.needle == Needle::own ? 3.0f : 2.0f));
         drawFixed (g, item.name, { x + swatch + gap, row.getY(), textWidth, row.getHeight() }, context,
                    TextRole::legend, COL_TEXT_SECONDARY, juce::Justification::centredLeft, trace);
@@ -136,7 +139,7 @@ void paintLegend (juce::Graphics& g, juce::Rectangle<float> row, const std::vect
 // The Reference zero stands on the glass, above the gold rim and inside its curved corners: one row below
 // both hubs, and at the small sizes two rows between them.
 void paintZeroText (juce::Graphics& g, juce::Rectangle<int> bounds, const Frame& view, bool compact,
-                    std::vector<TextBox>* trace)
+                    std::vector<TextBox>* trace, std::optional<juce::Rectangle<float>> footer = {})
 {
     namespace glass = metric_face::glass;
     const auto context = faceContext (view.vu.presentation);
@@ -146,7 +149,8 @@ void paintZeroText (juce::Graphics& g, juce::Rectangle<int> bounds, const Frame&
     const auto edge = compact ? glass::pairedHubs[0] + glass::hubRadius
                               : glass::inset (glass::row (bounds, static_cast<float> (floorPixel) - static_cast<float> (line) * 0.2f));
     const auto right = compact ? glass::pairedHubs[1] - glass::hubRadius : glass::width - edge;
-    auto plate = glass::band (bounds, edge, right, floorPixel - line, floorPixel).toFloat();
+    auto plate = footer ? footer->withTop (footer->getBottom() - static_cast<float> (line))
+                       : glass::band (bounds, edge, right, floorPixel - line, floorPixel).toFloat();
     const auto upper = plate.translated (0.0f, static_cast<float> (-line)); // the row above, at the small sizes
     if (view.facts.zero == lu_needle::Zero::noSong)
     {
@@ -224,6 +228,151 @@ juce::Point<float> needlePoint (juce::Rectangle<int> bounds, float normalized, f
     return along (dialGeometry (needle_painter::faceBounds (bounds), channel), normalized, reach);
 }
 
+static float ivoryLuLine (const State& state)
+{
+    return std::ceil (labelFont (faceContext (state.presentation), TextRole::legend, instrument).getHeight());
+}
+
+void paintIvoryLuScale (juce::Graphics& g, juce::Rectangle<int> bounds, const State& state)
+{
+    const auto layout = ivory_alt::layout (bounds, state.role, ivoryLuLine (state));
+    const auto zero = lu_needle::normalized (0.0);
+    std::array<std::pair<float, juce::String>, 8> numbers {{
+        { zero, "0" }, { 0.0f, "-18" }, { 1.0f, "+9" }, { lu_needle::normalized (-12.0), "-12" },
+        { lu_needle::normalized (-6.0), "-6" }, { lu_needle::normalized (-3.0), "-3" },
+        { lu_needle::normalized (3.0), "+3" }, { lu_needle::normalized (6.0), "+6" }
+    }};
+    if (bounds.getWidth() < 600) for (size_t i = 3; i < numbers.size(); ++i) numbers[i].second.clear();
+    for (int c = 0; c < layout.count; ++c)
+    {
+        const auto plate = layout.plates[static_cast<size_t> (c)];
+        ivory_alt::paintBody (g, plate);
+        ivory_alt::paintTicks (g, plate, zero, numbers, state.presentation);
+    }
+}
+
+static void paintIvoryLuLive (juce::Graphics& g, juce::Rectangle<int> bounds, const Frame& view,
+                             std::vector<TextBox>* trace)
+{
+    const auto layout = ivory_alt::layout (bounds, view.vu.role, ivoryLuLine (view.vu));
+    const bool isPre = view.vu.role == observatory::Role::pre;
+    const auto left = layout.plates[0], right = layout.plates[1];
+    const auto zero = view.facts.playedZero();
+    if (view.facts.band.valid() && std::isfinite (zero))
+    {
+        const auto low = view.facts.band.lowLufs - zero, high = view.facts.band.highLufs - zero;
+        if (high >= lu_needle::scaleLowLu && low <= lu_needle::scaleHighLu)
+            ivory_alt::paintBand (g, isPre ? left : right, lu_needle::normalized (low), lu_needle::normalized (high));
+    }
+    if (!isPre)
+    {
+        if (std::isfinite (view.reading.pre)) ivory_alt::paintCompanion (g, left, view.pre, juce::Colour (ivory_alt::companionPre));
+        if (std::isfinite (view.reading.samePlace))
+            ivory_alt::paintCompanion (g, left, view.samePlace, juce::Colour (ivory_alt::companionRef));
+        hybrid_vu::ivory::paintNeedle (g, right, view.integrated, std::isfinite (view.integratedLu));
+    }
+    hybrid_vu::ivory::paintNeedle (g, left, view.own, std::isfinite (view.reading.own));
+    const auto context = faceContext (view.vu.presentation);
+    const auto small = ivory_alt::small (bounds);
+    const auto momentary = juce::String (lu_needle::windowLabel (view.window));
+    const auto ownText = momentary + " " + lu_needle::signedLu (view.reading.own);
+    const auto iText = "I " + lu_needle::signedLu (view.integratedLu);
+    for (int c = 0; c < layout.count; ++c)
+    {
+        const auto plate = layout.plates[static_cast<size_t> (c)];
+        ivory_alt::paintTop (g, plate);
+        ivory_alt::dialCaption (g, plate, context, "LU", { 150.0f, small ? 127.0f : 117.0f }, 26.0f);
+        if (!small)
+            ivory_alt::dialCaption (g, plate, context, c == 0 ? ownText : iText,
+                                    { 150.0f, 141.0f }, 13.0f, true);
+        if (bounds.getWidth() >= 600 && view.facts.zero == lu_needle::Zero::ready)
+            ivory_alt::dialCaption (g, plate, context, "0 = " + juce::String (view.facts.zeroLufs, 1) + " LUFS",
+                                    { 225.0f, 158.0f }, 13.0f, false, true);
+    }
+    const auto font = labelFont (context, TextRole::legend, instrument);
+    const auto row = [&] (juce::String text, juce::Rectangle<float> area, juce::Justification alignment, bool songName = false) {
+        if (area.isEmpty() || text.isEmpty()) return;
+        const auto textFont = songName ? ivory_alt::songNameFont (font, text)
+            : requiresNativeTextFont (text) ? nativeTextFontLike (font).withStyle (juce::Font::bold) : font;
+        const auto shown = text_style::ellipsizedKeepingVersion (text, textFont, area.getWidth() - 2.0f);
+        g.setColour (COL_NORMAL);
+        if (songName)
+            text_style::drawMeasured (g, shown, area, textFont, alignment);
+        else
+        {
+            g.setFont (minimumLabelFont (font, font.getHeight()));
+            text_style::drawText (g, shown, area, alignment, false, text_style::LabelPolicy::fixedNativeBold);
+        }
+        note (trace, shown, area, textFont);
+    };
+    const auto song = "0 = " + displayableText (view.facts.song);
+    const auto status = view.facts.zero == lu_needle::Zero::noSong
+        ? text_style::shownText (isPre ? "CHOOSE A SONG IN POST REFERENCE" : "CHOOSE A SONG IN B OR C")
+        : view.facts.zero == lu_needle::Zero::noValue ? text_style::shownText ("NOT MEASURED IN KIRIN OS") : juce::String();
+    const auto mono = std::isfinite (zero) && view.facts.playedOffsetLu > 0.005
+        ? "MONO +" + juce::String (view.facts.playedOffsetLu, 1) : juce::String();
+    const auto noFollowValue = view.facts.samePlace == lu_needle::SamePlace::noValueHere
+        ? text_style::shownText ("REF: NO VALUE HERE") : juce::String();
+    const bool preIntegrated = isPre && std::isfinite (view.integratedLu);
+    if (isPre && !small)
+    {
+        const auto line = ivoryLuLine (view.vu);
+        const auto reference = layout.sideLeft.withSizeKeepingCentre (layout.sideLeft.getWidth(), line);
+        const auto value = layout.sideRight.withSizeKeepingCentre (layout.sideRight.getWidth(), line);
+        row (status.isEmpty() ? song : status, reference, juce::Justification::centred, status.isEmpty());
+        row (ownText, value, juce::Justification::centred);
+        if (preIntegrated) row (iText, value.translated (0.0f, line), juce::Justification::centred);
+        if (mono.isNotEmpty()) row (mono, reference.translated (0.0f, line), juce::Justification::centred);
+    }
+    else
+    {
+        auto footer = layout.footer;
+        if (small)
+        {
+            const auto values = !isPre || preIntegrated ? ownText + "   " + iText : ownText;
+            const auto width = std::ceil (text_style::shownWidth (font, values, text_style::LabelPolicy::fixed)) + 7.0f;
+            row (values, footer.removeFromLeft (juce::jmin (width, footer.getWidth())), juce::Justification::centredLeft);
+        }
+        if (status.isNotEmpty())
+            row (status, footer, juce::Justification::centred);
+        else
+        {
+            const auto wordWidth = [&] (const juce::String& word) {
+                const auto wordFont = requiresNativeTextFont (word) ? nativeTextFontLike (font).withStyle (juce::Font::bold) : font;
+                return std::ceil (wordFont.getStringWidthFloat (word)) + 7.0f;
+            };
+            if (noFollowValue.isNotEmpty())
+                row (noFollowValue, footer.removeFromRight (juce::jmin (wordWidth (noFollowValue), footer.getWidth())),
+                     juce::Justification::centredRight);
+            if (mono.isNotEmpty())
+                row (mono, footer.removeFromLeft (juce::jmin (wordWidth (mono), footer.getWidth())),
+                     juce::Justification::centredLeft);
+            if (std::isfinite (view.reading.postMinusPre))
+            {
+                const auto delta = ivory_alt::luDeltaLabel (momentary, lu_needle::signedLu (view.reading.postMinusPre));
+                const auto width = std::ceil (text_style::shownWidth (font, delta, text_style::LabelPolicy::fixed)) + 6.0f;
+                footer.removeFromRight (8.0f);
+                row (delta, footer.removeFromRight (juce::jmin (width, footer.getWidth())), juce::Justification::centredRight);
+            }
+            if (!small)
+            {
+                std::vector<LegendItem> entries;
+                if (std::isfinite (view.reading.pre)) entries.push_back ({ "PRE", Needle::pre });
+                if (std::isfinite (view.reading.samePlace)) entries.push_back ({ "REF", Needle::samePlace });
+                const auto wanted = legendWidth (font, entries);
+                const auto legend = ivory_alt::footerCell (footer, layout.plates[1], wanted);
+                if (! legend.isEmpty())
+                {
+                    footer.setRight (legend.getX());
+                    paintLegend (g, legend, entries, context, trace, true);
+                }
+                row (song, footer, juce::Justification::centredLeft, true);
+            }
+        }
+    }
+    paintIvoryPeakLabels (g, bounds, view.vu);
+}
+
 void paintScale (juce::Graphics& g, juce::Rectangle<int> bounds, const State& state, std::vector<TextBox>* trace)
 {
     const auto face = needle_painter::faceBounds (bounds);
@@ -283,6 +432,11 @@ void paintScale (juce::Graphics& g, juce::Rectangle<int> bounds, const State& st
 
 void paintLive (juce::Graphics& g, juce::Rectangle<int> bounds, const Frame& view, std::vector<TextBox>* trace)
 {
+    if (view.vu.material == meter_material::Material::ivory)
+    {
+        paintIvoryLuLive (g, bounds, view, trace);
+        return;
+    }
     const auto face = needle_painter::faceBounds (bounds);
     const auto width = face.getWidth();
     const bool compact = compactFace (bounds);
@@ -312,6 +466,14 @@ void paintLive (juce::Graphics& g, juce::Rectangle<int> bounds, const Frame& vie
 
 void paint (juce::Graphics& g, juce::Rectangle<int> bounds, const Frame& view, std::vector<TextBox>* trace)
 {
+    if (view.vu.material == meter_material::Material::ivory)
+    {
+        paintVuStatic (g, bounds, view.vu);
+        paintIvoryLuScale (g, bounds, view.vu);
+        paintVuDynamic (g, bounds, view.vu);
+        paintIvoryLuLive (g, bounds, view, trace);
+        return;
+    }
     paintStatic (g, bounds, view.vu);
     paintScale (g, bounds, view.vu, trace);
     paintDynamic (g, bounds, view.vu);

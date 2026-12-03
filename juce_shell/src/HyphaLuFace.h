@@ -79,6 +79,7 @@ private:
     observatory::Role backdropRole = observatory::Role::pre;
     presentation::Context backdropPresentation;
     bool backdropJungle = false;
+    meter_material::Material backdropMaterial = meter_material::Material::glass;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LuFace)
 };

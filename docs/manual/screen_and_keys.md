@@ -23,6 +23,13 @@ notice line and what makes it usable, for example **Choose the PRE first** or **
 before PRE / POST Blind**. A greyed menu item has its reason on the line under it. When Hypha changes
 the view by itself, the notice line says why, for example **2MIX has no DRUM; showing TIME / HISTORY**.
 
+## Meter finish
+
+**MENU → Display → Meter finish** offers **Glass (Hypha)** (the default) and **Ivory (Kirin OS)**,
+even when the needle meter is not visible. The finish is shared by the open Hypha windows. It
+does not change readings, audio, the DAW project, or saved measurement images. If Hypha cannot
+save the preference, the change lasts only for this session.
+
 ## Keys
 
 Click the Hypha window and its keys work there. Hover a control to see its key, or press **F**
