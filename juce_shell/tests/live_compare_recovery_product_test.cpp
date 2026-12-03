@@ -442,6 +442,7 @@ int main (int argc, char** argv)
     {
         hypha::tests::editor_product::verifyBlindResultFixedAtReveal (sandbox.directory());
         hypha::tests::editor_product::verifyBlindResultEndsWithItsPre (sandbox.directory());
+        hypha::tests::editor_product::verifyBlindPngRetiredAtCommit (sandbox.directory());
         hypha::tests::editor_product::verifyBlindAnswersSurviveAReceipt (sandbox.directory());
         hypha::tests::editor_product::verifyNextRoundWaitsForItsReceipt (sandbox.directory());
     }
