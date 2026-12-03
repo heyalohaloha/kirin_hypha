@@ -7,7 +7,36 @@
 #include "ReferenceAutoVersionSafetyTest.h"
 #include "TestPathBudget.h"
 #include "ReferenceWholeSongInputClock.h"
+#include "ReferencePageWaitTestAccess.h"
+#include <thread>
 void testReferencePendingAudition (const juce::File&);
+
+namespace hypha::tests::reference_control
+{
+struct StartProbe {};
+bool startSeesBusyReader (Comparison&, StartProbe);
+template <auto Method> struct StartProbeAccess
+{
+    friend bool startSeesBusyReader (Comparison& owner, StartProbe)
+    {
+        const auto attempt = (owner.*Method) (-14, -2, 0, 0, {}, false);
+        return attempt.result == decltype (attempt.result)::waitForPages && !attempt.session.valid();
+    }
+
+};
+template struct StartProbeAccess<&Comparison::tryStartBlind>;
+
+struct ReaderLockProbe {};
+juce::CriticalSection& readerLockFor (reference_audition::AudioPages&, ReaderLockProbe);
+template <auto Member> struct ReaderLockProbeAccess
+{
+    friend juce::CriticalSection& readerLockFor (reference_audition::AudioPages& bank, ReaderLockProbe)
+    { return bank.*Member; }
+};
+template struct ReaderLockProbeAccess<&reference_audition::AudioPages::readerLock>;
+}
+
+#include "ReferenceBlindCommitRaceFixture.h"
 
 static void testRepeatedVersionWait (const juce::File& sandbox)
 {
@@ -31,10 +60,11 @@ static void testRepeatedVersionWait (const juce::File& sandbox)
              "repeated Version publication");
     ref::ReferenceComparisonController controller (root);
     controller.configure ({ "repeat-post", {}, 42, true }, 48000, 2);
-    controller.setPresented (true);
+    controller.setEditorPresented (true);
     controller.observeTransport (0, true, false);
     control::await ([&] { return ! controller.snapshot().versions.empty(); }, "repeated Version arrives");
     require (controller.selectVersion (controller.snapshot().versions.front().id), "select repeated Version");
+    require (controller.selectVisualSlot (1), "the editor is presenting the chosen V");
     int cursor = 0;
     WholeSongInputClock clock;
     std::cout << "repeated V: awaiting ambiguous passage" << std::endl;
@@ -56,6 +86,24 @@ static void testRepeatedVersionWait (const juce::File& sandbox)
     }
     require (aligned, "a distinct passage establishes Version alignment");
     std::cout << "repeated V: distinct passage aligned" << std::endl;
+    // r6b: ordinary readiness was observed before the worker acquires the
+    // actual reader lock. Only the following start attempt sees no page view.
+    auto& bank = control::currentPagesFor (control::roleFor (controller, {1}), {});
+    auto& readerLock = control::readerLockFor (bank, {});
+    juce::WaitableEvent readerEntered, releaseReader;
+    std::thread refill ([&] {
+        const juce::ScopedLock lock (readerLock);
+        readerEntered.signal();
+        releaseReader.wait (5000);
+    });
+    const bool entered = readerEntered.wait (2000);
+    const bool typedRetry = entered && control::startSeesBusyReader (controller, {});
+    releaseReader.signal();
+    refill.join();
+    require (typedRetry, "the actual busy reader returns retry without a trial");
+    require (controller.snapshot().blindPhase == ref::BlindPhase::inactive
+        && controller.snapshot().pendingAudition.waiting(),
+        "the busy start does not consume the existing V reservation or begin Blind");
     controller.servicePendingAudition (-14, -2, true);
     juce::AudioBuffer<float> block (2, 256);
     const int position = juce::jmin (cursor, fixture.audio.getNumSamples() - 256);
@@ -67,6 +115,82 @@ static void testRepeatedVersionWait (const juce::File& sandbox)
         && controller.renderSelectedB (block, position, true, true, true),
         "queued V plays after the matching position is verified");
     std::cout << "repeated V: PASS after alignment" << std::endl;
+    const auto noStop = controller.snapshot();
+    require (noStop.pendingAudition.intentId == 0 && noStop.versionSelection->selectionGeneration != 0,
+        "a live V has an output generation but no pending intent");
+    using SI = ref::ReferenceStartIntent;
+    auto invalid = blindPress (noStop); ++invalid.identity.sourceSelection;
+    require (!controller.requestBlind (invalid) && controller.snapshot().audibleComparisonSlot == 1,
+        "request captured before another selection cannot seize the output");
+    const auto first = controller.requestBlind (blindPress (noStop));
+    require (first != 0, "the owner adopts the same last-audible V without a stop callback");
+    controller.servicePendingAudition (-14, -2, false);
+    require (controller.startView().id == first && controller.startView().reason == SI::Reason::noHeartbeat
+        && !controller.startView().trial.valid(), "no heartbeat keeps one waiting intent and no trial");
+    require (controller.endBlindRequest (first), "END retires exactly the displayed waiting request");
+    const auto second = controller.requestBlind (blindPress (controller.snapshot()));
+    require (second != 0 && second != first && !controller.endBlindRequest (first)
+        && controller.startView().id == second && controller.endBlindRequest (second),
+        "stale END cannot cancel re-arm without another host block");
+    const int restartAt = juce::jmin (position + 256, fixture.audio.getNumSamples() - 256);
+    block.clear();
+    for (int c = 0; c < 2; ++c) for (int i = 0; i < 256; ++i) block.setSample (c, i, 0.125f);
+    controller.observeTransport (restartAt, true, true);
+    controller.observeAInput (block, restartAt, true, true, true);
+    controller.servicePendingAudition (-14, -2, true);
+    require (!controller.renderSelectedB (block, restartAt, true, true, true), "the first new block after END does not start V");
+    for (int c = 0; c < 2; ++c) for (int i = 0; i < 256; ++i)
+        require (block.getSample (c, i) == 0.125f, "missing-stop recovery preserves all samples of A");
+
+    // Inject exactly one reader conflict after the owner prepared, at the actual start
+    // transaction; no polling of the editor, fake page status or simulated START.
+    cursor = restartAt + 256;
+    require (clock.waitFor (controller, fixture, cursor, [] (const auto& s) {
+        return s.versionReady && s.blindEligible && !s.blindLowerAApprovalRequired;
+    }, 2, 15), "same restored source has a play-ready BLIND mapping");
+    const auto id = controller.requestBlind (blindPress (controller.snapshot()));
+    require (id != 0, "ready press goes through the same owner");
+    juce::WaitableEvent beginConflict, conflictEntered, leaveConflict;
+    bool injected = false;
+    std::thread contender ([&] {
+        if (!beginConflict.wait (5000)) return;
+        const juce::ScopedLock lock (readerLock);
+        conflictEntered.signal(); leaveConflict.wait (5000);
+    });
+    controller.setAtBlindCommitForTest ([&] (bool before) {
+        if (before) { beginConflict.signal(); injected = conflictEntered.wait (2000); }
+        else leaveConflict.signal();
+    });
+    // The first real post-press block is contiguous with the last observed PCM
+    // even when waitFor found the mapping already ready without supplying input.
+    observeWholeSongFixture (controller, fixture, cursor);
+    const auto liveBeforeCommit = controller.snapshot();
+    controller.servicePendingAudition (-14, -2, true);
+    leaveConflict.signal(); beginConflict.signal(); contender.join();
+    controller.setAtBlindCommitForTest ({});
+    const auto retried = controller.startView();
+    if (!injected)
+        std::cerr << "Busy reader fixture before commit: cursor=" << cursor
+            << " versionReady=" << liveBeforeCommit.versionReady << " eligible=" << liveBeforeCommit.blindEligible
+            << " reason=" << static_cast<int> (retried.reason)
+            << " pages=" << static_cast<int> (liveBeforeCommit.versionSelection
+                ? liveBeforeCommit.versionSelection->auditionPages : liveBeforeCommit.auditionPages) << '\n';
+    require (injected && retried.id == id && retried.phase == SI::Phase::waiting
+        && retried.reason == SI::Reason::transient && !retried.trial.valid(),
+        "actual busy start keeps the same request, releases temporary authority");
+    const auto original = block.getSample (0,0);
+    require (!controller.renderSelectedB (block, position, true, true, true) && block.getSample (0,0) == original,
+        "busy commit cannot substitute a sample of comparison audio");
+    controller.servicePendingAudition (-14, -2, true);
+    const auto started = controller.startView();
+    require (started.id == id && started.phase == SI::Phase::running && started.trial.valid()
+        && started.trial.outputGateToken != 0, "released reader starts the original request once with a real gate");
+    controller.servicePendingAudition (-14, -2, true);
+    require (controller.startView().trial.sequence == started.trial.sequence
+        && controller.startView().trial.outputGateToken == started.trial.outputGateToken
+        && !controller.endBlindRequest (first) && controller.endBlindRequest (id),
+        "duplicate readiness cannot create another trial; END is scoped to that trial");
+    verifyBlindCommitRaces (controller, fixture, cursor);
 }
 bool runReferencePendingTests (int argc, char** argv, const juce::File&);
 bool runReferencePendingTests (int argc, char** argv, const juce::File& sandbox)
@@ -139,8 +263,28 @@ void testReferencePendingAudition (const juce::File& sandbox)
         && !controller.snapshot().bSelected, "stopped queue is not audible selection");
     require (controller.selectVisualSlot (1) && controller.snapshot().pendingAudition.slot == 2,
         "display navigation preserves the C intent");
-    controller.selectA(); host (true); controller.servicePendingAudition (-14, -2, true);
+    const auto queuedC = controller.snapshot();
+    const auto vIdentity = queuedC.versionSelection->playbackIdentity;
+    controller.setEditorPresented (true);
+    require (queuedC.pendingAudition.intentId != 0
+        && !controller.requestBlind (blindPress (controller.snapshot()), false, false)
+        && !controller.cancelPendingVersion (queuedC.pendingAudition.intentId, vIdentity)
+        && controller.snapshot().pendingAudition.intentId == queuedC.pendingAudition.intentId,
+        "Blind cannot displace C; only the user's explicit A cancels it");
+    controller.selectA();
+    require (controller.cancelPendingVersion (0, vIdentity), "Blind may arm with no normal audition left");
+    host (true); controller.servicePendingAudition (-14, -2, true);
     require (!controller.pendingAuditionNeedsService() && !host (true), "A cancels before playback");
+    host (false);
+    const auto beforeOffline = controller.snapshot();
+    controller.noteOfflineRender();
+    host (false, true, false);
+    controller.servicePendingAudition (-14, -2, true);
+    require (controller.snapshot().offlineRenderEpoch != beforeOffline.offlineRenderEpoch,
+        "stopped offline processing changes the epoch even after normal service consumes the event");
+    host (true);
+    require (!controller.startBlind (-14, -2, beforeOffline.aWindowTarget.epoch, beforeOffline.offlineRenderEpoch)
+        && !host (true), "a stale stopped Blind request cannot change any A sample after offline export");
     host (false);
     require (controller.requestAudition (2, -14, -2), "queue C again");
     host (true);
@@ -150,6 +294,7 @@ void testReferencePendingAudition (const juce::File& sandbox)
         "the first safe play starts queued C without an editor or another click");
     controller.selectA(); host (false);
     require (!controller.pendingAuditionNeedsService(), "one-shot intent does not rearm on stop");
+    verifyPlayingBlindKeepsQueuedC (controller, host, wait);
     const bool cQueued = controller.requestAudition (2, -14, -2);
     if (!cQueued) { const auto s = controller.snapshot(); std::cerr << "C queue: armable=" << s.checkArmable
         << " playing=" << s.transportPlaying << " state=" << int(s.checkSelection->state)
@@ -163,14 +308,41 @@ void testReferencePendingAudition (const juce::File& sandbox)
     require (bQueued, "stopped B replaces C's pending intent");
     require (controller.snapshot().pendingAudition.slot == 1 && !controller.snapshot().bSelected,
         "only the last explicitly queued source is armed");
+    const auto pendingVersionId = controller.snapshot().pendingAudition.intentId;
+    require (pendingVersionId != 0 && !controller.cancelPendingVersion (pendingVersionId + 1, vIdentity),
+        "a different pending identity cannot be cancelled");
+    require (controller.cancelPendingVersion (pendingVersionId, vIdentity) && !controller.pendingAuditionNeedsService(),
+        "a waiting Blind takes ownership from only its original normal Version request");
+    host (true); controller.servicePendingAudition (-14, -2, true);
+    require (!host (true) && !controller.snapshot().bSelected,
+        "after cancelling the original request a new play keeps A unchanged");
+    host (false);
+    require (controller.requestAudition (1, -14, -2) && !controller.cancelPendingVersion (pendingVersionId, vIdentity),
+        "an explicit new Version request is never cancelled by the old token");
     controller.setPresented (false);
     int cursor = 0;
     WholeSongInputClock clock;
-    require (clock.waitFor (controller, fixture, cursor,
-        [] (const auto& state) { return state.versionReady; }), "Version calibration worker completes");
-    require (controller.snapshot().versionReady, "queued B still requires exact content alignment with its editor closed");
-    controller.servicePendingAudition (-14, -2, true);
-    require (controller.snapshot().audibleComparisonSlot == 1, "verified B starts once");
+    bool sawReadyVersion = false;
+    require (clock.waitFor (controller, fixture, cursor, [&] (const auto& state)
+    {
+        sawReadyVersion |= state.versionReady;
+        if (! sawReadyVersion)
+            require (state.audibleComparisonSlot != 1, "queued Version cannot play before alignment");
+        if (controller.pendingAuditionNeedsService())
+            controller.servicePendingAudition (-14, -2, true);
+        const auto afterService = controller.snapshot();
+        sawReadyVersion |= afterService.versionReady;
+        return afterService.audibleComparisonSlot == 1;
+    }), "closed-editor pending Version becomes audible once the normal service sees readiness");
+    const auto startedVersion = controller.snapshot();
+    require (sawReadyVersion && startedVersion.audibleComparisonSlot == 1
+             && !startedVersion.pendingAudition.waiting(),
+             "verified Version consumes the original pending selection exactly once");
+    verifyStoppedVersionResumeHandoff (controller, fixture, cursor, host);
+    host (true); controller.servicePendingAudition (-14, -2, true);
+    require (!host (true) && !controller.pendingAuditionNeedsService(),
+        "after Blind lets go, normal V does not re-arm and every A PCM sample stays unchanged");
+    verifyLiveCBlindTransfer (controller, fixture);
     controller.selectA(); host (false);
     require (controller.requestAudition (2, -14, -2), "queue C for a missing-clock boundary");
     host (true, false); controller.servicePendingAudition (-14, -2, true);

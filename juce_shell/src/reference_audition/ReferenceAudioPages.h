@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -15,13 +16,16 @@ namespace hypha::reference_audition
 {
     struct RuntimeSource;
     struct RuntimeFileRevision;
+    class RuntimeV2SourceRepository;
+    class DevicePagePreparation;
+    namespace revision_detail { class PinnedSource; }
 
     class AudioPages final : private juce::Thread
     {
     public:
         enum class ServiceMode { background, manual };
         enum class RenderResult { invalid, waitingForPages, rendered };
-        explicit AudioPages (ServiceMode = ServiceMode::background);
+        explicit AudioPages (ServiceMode = ServiceMode::background, bool cancellableVersionRefill = false);
         ~AudioPages() override;
 
         juce::String open (const SourceReceipt&, double hostSampleRate, int hostChannels);
@@ -36,10 +40,41 @@ namespace hypha::reference_audition
                            std::uint64_t initialInvalidation = 0,
                            std::function<bool()> readCheck = {},
                            std::int64_t firstPosition = -1);
+        juce::String openPinned (std::shared_ptr<revision_detail::PinnedSource>, const RuntimeV2SourceRepository&,
+                                 double hostSampleRate, int hostChannels, bool sampleRateConversionApproved,
+                                 std::int64_t firstPosition = -1);
+        struct OpenedPinnedSource
+        {
+            std::shared_ptr<const revision_detail::PinnedSource> owner;
+            std::uint64_t openGeneration;
+        };
+        // Control worker only. Empty means no observation, not proof of an empty bank.
+        std::optional<OpenedPinnedSource> tryOpenedPinnedSource() const;
+        void noteReplacement (std::uint64_t open) noexcept { replacementOpen.store (open); }
+        bool needsReplacement() const noexcept
+        { const auto open = openGeneration(); return open != 0 && open == replacementOpen.load(); }
+        struct VersionPositionView
+        {
+            std::int64_t length;
+            std::uint64_t unavailableReason;
+            bool sourceOpen, ready, persistentReadFailure;
+        };
+        // Non-audio observations: return no view instead of waiting on a refill.
+        std::optional<VersionPositionView> tryInspectVersionPosition (std::uint64_t generation,
+                                                                    std::int64_t position) const noexcept;
+        std::optional<VersionPositionView> tryRequestVersionPosition (std::uint64_t generation,
+                                                                    std::int64_t position) noexcept;
         juce::String installReaderForTest (std::unique_ptr<juce::AudioFormatReader>,
                                            double hostSampleRate, int hostChannels,
                                            bool sampleRateConversionApproved = false);
         void close();
+        void cancelRefillForRetiredOpen (std::uint64_t generation) noexcept { refillRetiredOpen.store (generation); }
+        void cancelRefillForShutdown() noexcept { refillShutdown.store (true, std::memory_order_release); }
+        enum class Retirement { busy, released, stale };
+        Retirement tryRetireVersion (std::uint64_t generation);
+        void suspendNormalRead (std::uint64_t generation) noexcept { suspendedNormal.store (generation); }
+        bool normalReadSuspended (std::uint64_t generation) const noexcept
+        { return generation != 0 && suspendedNormal.load() == generation; }
 
         void request (std::int64_t sourcePosition) noexcept;
         void setPinnedCue (std::int64_t cueStart, std::int64_t cueEnd,
@@ -112,6 +147,13 @@ namespace hypha::reference_audition
         }
 
     private:
+        friend class DevicePagePreparation;
+        friend struct VReaderSwapFixture;
+        // Version handoff only: called from a worker with an exclusive
+        // private donor and the acknowledged inactive embedded destination.
+        bool prepareClosedVersionRefill (std::uint64_t expected) noexcept;
+        std::optional<std::uint64_t> tryStageVersionPages (AudioPages& donor, std::uint64_t expectedDestination,
+            std::uint64_t expectedDonor, std::int64_t position) noexcept;
         void run() override;
         void serviceOnce() { servicePages (pageCount); }
         void servicePages (size_t pageLimit);
@@ -130,6 +172,40 @@ namespace hypha::reference_audition
             std::uint64_t initialInvalidation = 0;
         };
 
+        // Non-RT owner; its address, format manager and verifier stay with the decoder.
+        // Reader destruction precedes format destruction even after moving the handle.
+        struct DecoderPayload
+        {
+            DecoderPayload();
+            std::function<bool (RuntimeFileRevision&)> verifySource;
+            std::function<bool()> verifyReaderIdentity, verifySourceRejection, verifyReadResult;
+            std::shared_ptr<void> sourceAuthority;
+            std::shared_ptr<const revision_detail::PinnedSource> openedPinnedSource;
+            const std::atomic<std::uint64_t>* sourceInvalidation = nullptr;
+            std::uint64_t initialSourceInvalidation = 0;
+            std::uint64_t openedAtGeneration = 0; // Proven origin; moving the handle does not retag the bank.
+            double sourceSampleRate = 0.0, outputSampleRate = 0.0;
+            bool sampleRateConversion = false;
+            juce::AudioFormatManager formats;
+            std::unique_ptr<juce::AudioFormatReader> reader;
+            juce::AudioBuffer<float> conversionInput;
+        };
+        class DecoderOwner final
+        {
+        public:
+            DecoderOwner() : payload (std::make_unique<DecoderPayload>()) {}
+            DecoderOwner (const DecoderOwner&) = delete;
+            DecoderOwner& operator= (const DecoderOwner&) = delete;
+            DecoderPayload* operator->() noexcept { return payload.get(); }
+            const DecoderPayload* operator->() const noexcept { return payload.get(); }
+
+            // A future adoption must exchange owners, not destroy a displaced
+            // decoder on the caller. Both complete packages stay alive.
+            void exchange (DecoderOwner& other) noexcept { payload.swap (other.payload); }
+        private:
+            std::unique_ptr<DecoderPayload> payload;
+        };
+
         juce::String installReader (std::unique_ptr<juce::AudioFormatReader>,
                                     double hostSampleRate, int hostChannels,
                                     bool sampleRateConversionApproved, std::int64_t firstPosition = -1);
@@ -144,36 +220,41 @@ namespace hypha::reference_audition
                            std::int64_t sourcePosition,
                            std::int64_t regionStart, std::int64_t regionEnd,
                            bool loopEnabled, float linearGain, std::uint64_t expectedGeneration = 0) noexcept;
-        bool retirePages();
+        bool retirePages() { return tryRetirePages (200); }
+        bool tryRetirePages (int attempts);
+        bool retiringVersion = false; // readerLock
+        std::optional<VersionPositionView> inspectVersionPositionLocked (std::uint64_t generation,
+                                                                       std::int64_t position) const noexcept;
 
         mutable std::array<Page, pageCount> pages;
         // Non-RT reader owners only: refill/open/close. Control service and cue
         // publication do not wait for decoding. render/request/readyAt take no lock.
         const ServiceMode serviceMode;
-        std::function<bool (RuntimeFileRevision&)> verifySource;
-        std::function<bool()> verifyReaderIdentity, verifySourceRejection, verifyReadResult;
-        std::shared_ptr<void> sourceAuthority;
-        const std::atomic<std::uint64_t>* sourceInvalidation = nullptr;
-        std::uint64_t initialSourceInvalidation = 0;
+        const bool cancellableVersionRefill;
+        std::atomic<bool> refillShutdown {false};
+        std::atomic<std::uint64_t> refillRetiredOpen {0};
         std::atomic<std::uint8_t> sourceVerified { 1 }, readerIdentityValid { 1 }, sourceRejected { 0 };
         std::atomic<std::uint64_t> sourceUnavailableState { 0 };
+        // Open identity has a short publication lock independent of decoder I/O.
+        juce::CriticalSection identityLock;
+        std::weak_ptr<const revision_detail::PinnedSource> publishedOwner;
+        std::uint64_t publishedOpen = 0;
+        std::atomic<std::uint64_t> replacementOpen {0};
         juce::CriticalSection readerLock;
         juce::CriticalSection cueLock;
-        juce::AudioFormatManager formats;
-        std::unique_ptr<juce::AudioFormatReader> reader;
-        juce::AudioBuffer<float> conversionInput;
+        // Swapping this handle alone does not adopt a bank: bank flags and
+        // page slot data stay at their original addresses until separately admitted.
+        DecoderOwner decode; // readerLock only
         std::atomic<std::int64_t> failedPageStart { -1 };
         std::atomic<unsigned> requiredReadFailures { 0 };
         std::atomic<bool> openState { false };
+        std::atomic<std::uint64_t> suspendedNormal {0};
         std::atomic<std::int64_t> requestedPosition { 0 };
         std::atomic<std::uint64_t> activeGeneration { 0 };
         std::atomic<std::int64_t> sourceLength { 0 };
         std::atomic<int> sourceChannels { 0 };   // the track's channels (page layout)
         std::atomic<int> fileChannels { 0 };     // the file's channels (1 or the same as the track)
         std::atomic<int> pageFrames { 0 };
-        double sourceSampleRate = 0.0;
-        double outputSampleRate = 0.0;
-        bool sampleRateConversion = false;
         std::int64_t pinnedCueStart = 0;
         std::int64_t pinnedCueEnd = 0;
         bool pinnedCueLoops = false;

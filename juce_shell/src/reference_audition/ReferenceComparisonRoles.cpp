@@ -15,7 +15,7 @@ bool ReferenceComparisonController::selectB (double loudness, double peak) noexc
     normalOutputSlot.store (selected ? 1 : 0, std::memory_order_release);
     return selected;
 }
-bool ReferenceComparisonController::selectC (double loudness, double peak) noexcept
+bool ReferenceComparisonController::selectC (double loudness, double peak, const juce::String& expectedPlayback) noexcept
 {
     const juce::ScopedLock transaction (targetChoiceLock);
     // The audible C still belongs to the old selection while its replacement prepares.
@@ -23,7 +23,7 @@ bool ReferenceComparisonController::selectC (double loudness, double peak) noexc
     clearPendingAudition(); switchSlot.store (0, std::memory_order_release);
     if (trialActive() || ! snapshot().checkReady) return false;
     reference.selectA(); version.selectA();
-    const bool selected = check.selectB (loudness, peak);
+    const bool selected = check.selectB (loudness, peak, 0, expectedPlayback);
     normalOutputSlot.store (selected ? 2 : 0, std::memory_order_release);
     return selected;
 }
@@ -40,8 +40,12 @@ bool ReferenceComparisonController::selectRef (double loudness, double peak) noe
     normalOutputSlot.store (selected ? 3 : 0, std::memory_order_release);
     return selected;
 }
-void ReferenceComparisonController::selectA() noexcept
-{ clearPendingAudition(); dropResume(); version.selectA(); check.selectA(); reference.selectA(); }
+void ReferenceComparisonController::selectA (bool allowFade, bool explicitPress) noexcept
+{
+    const juce::ScopedLock transaction (targetChoiceLock);
+    invalidateBlindWait(); clearPendingAudition(); dropResume();
+    version.selectA (allowFade, explicitPress); check.selectA (allowFade, explicitPress); reference.selectA (allowFade, explicitPress);
+}
 
 void ReferenceComparisonController::setFollowA (bool follow, double loudness, double peak) noexcept
 {
@@ -90,6 +94,8 @@ bool ReferenceComparisonController::resetFollowOffset (int slot) noexcept
 // 押した役が替わったら、離れた役の手のずらしを 0 に戻す（曲が替わったときは役が自分で戻す）。
 bool ReferenceComparisonController::requestAudition (int slot, double loudness, double peak)
 {
+    const juce::ScopedLock transaction (targetChoiceLock);
+    if (startView().kind == ReferenceStartIntent::Kind::versionBlind) return false;
     if (! requestAuditionOnce (slot, loudness, peak)) return false;
     if (const auto left = followRole.exchange (slot, std::memory_order_acq_rel); left != slot && (left == 2 || left == 3))
         resetFollowOffset (left);
@@ -131,18 +137,70 @@ void ReferenceComparisonController::returnAToNormalLevel()
     heldA.requestReturn();
     for (auto* role : { &version, &check, &reference }) role->setHeldAttenuation (0.0);
 }
-bool ReferenceComparisonController::startBlind (double loudness, double peak) noexcept
+#if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
+bool ReferenceComparisonController::startBlind (double loudness, double peak, std::uint64_t expectedWindowEpoch,
+    std::uint64_t expectedOfflineEpoch, std::pair<int, int>* rejection) noexcept
 {
-    if (trialActive() || ! snapshot().versionReady || !beginBlindGuard()) return false;
-    dropResume(); check.suspendAudition(); reference.suspendAudition(); version.selectA(); viewedSlot.store (1, std::memory_order_release);
-    const bool started=version.startBlind(loudness,peak); if(!started) finishVersionBlindSession(); return started;
+    const auto result = tryStartBlind (loudness, peak, expectedWindowEpoch, expectedOfflineEpoch);
+    if (rejection) *rejection = {static_cast<int> (result.result), static_cast<int> (result.runtimeStage)};
+    return result.result == BlindStartResult::started;
 }
+
+#endif
+ReferenceComparisonController::BlindStartOutcome ReferenceComparisonController::tryStartBlind (
+    double loudness, double peak, std::uint64_t expectedWindowEpoch, std::uint64_t expectedOfflineEpoch,
+    ReferenceBlindApproval approval, bool transfer) noexcept
+{
+    using RS = BlindStartResult;
+    const juce::ScopedLock transaction (targetChoiceLock);
+    const auto state = snapshot();
+    if (expectedWindowEpoch != 0 && (state.aWindowTarget.slot != 1
+        || state.aWindowTarget.epoch != expectedWindowEpoch)) return { RS::staleRequest };
+    if (expectedOfflineEpoch != 0 && state.offlineRenderEpoch != expectedOfflineEpoch) return { RS::unsafe };
+    if (trialActive()) return { RS::busy };
+    const auto& v = state.versionSelection ? *state.versionSelection : state;
+    if (expectedWindowEpoch != 0)
+    {
+        if (!v.transportPlaying) return { RS::waitStopped };
+        if (!v.transportPositionValid) return { RS::waitPosition };
+        if (v.auditionPages == AuditionPageState::outsideSource) return { RS::waitOutside };
+    }
+    if (!(state.versionReady || state.blindEligible))
+    {
+        const auto pages = state.versionSelection ? state.versionSelection->auditionPages : state.auditionPages;
+        if (pages == AuditionPageState::mappingUnstable || pages == AuditionPageState::waiting)
+            return { RS::waitForPages };
+        return { RS::notReady };
+    }
+    const bool retainV = transfer && version.outputSelected();
+    if (!beginBlindGuard()) return { RS::deniedOutput };
+    if (expectedOfflineEpoch != 0 && offlineRenderEpoch.load (std::memory_order_acquire) != expectedOfflineEpoch)
+    { finishVersionBlindSession (retainV); return { RS::unsafe }; }
+    // C/B may yield by their usual return ramp; the already sounding V instead
+    // lends its gate and seeds BLIND from its current blend without an A block.
+    if (!transfer) { dropResume(); check.suspendAudition(); reference.suspendAudition(); }
+    if (!retainV) version.selectA();
+    viewedSlot.store (1, std::memory_order_release);
+    version.blindOwnerSafety.store (0, std::memory_order_release);
+    using Stage = RuntimeV2Controller::BlindRejectStage;
+    auto stage = Stage::none;
+    if (version.startBlindWithApproval (loudness, approval.valid(), &stage, approval, retainV))
+        return { RS::started, version.blind.activeSessionIdentity() };
+    finishVersionBlindSession (retainV);
+    const auto result = stage == Stage::transport ? RS::waitStopped : stage == Stage::position ? RS::waitPosition
+        : stage == Stage::outside ? RS::waitOutside : RS::runtimeRejected;
+    return { result, {}, stage };
+}
+#if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
 bool ReferenceComparisonController::approveBlindLowerAAndStart (double loudness, double peak) noexcept
 {
-    if (trialActive() || !snapshot().versionReady || !beginBlindGuard()) return false;
+    const auto state = snapshot();
+    if (trialActive() || !(state.versionReady || state.blindEligible) || !beginBlindGuard()) return false;
     dropResume(); check.suspendAudition(); reference.suspendAudition(); version.selectA(); viewedSlot.store (1, std::memory_order_release);
+    version.blindOwnerSafety.store (0, std::memory_order_release);
     const bool started=version.approveBlindLowerAAndStart(loudness,peak); if(!started) finishVersionBlindSession(); return started;
 }
+#endif
 bool ReferenceComparisonController::selectBlindStimulus (int value) noexcept { return version.selectBlindStimulus (value); }
 bool ReferenceComparisonController::answerBlind (int value) noexcept { return version.answerBlind (value); }
 bool ReferenceComparisonController::revealBlind() noexcept { return version.revealBlind(); }
@@ -154,7 +212,8 @@ void ReferenceComparisonController::endBlind() noexcept
 }
 void ReferenceComparisonController::suspendAudition() noexcept
 {
-    clearPendingAudition(); dropResume(); version.suspendAudition(); check.suspendAudition(); reference.suspendAudition();
+    const juce::ScopedLock transaction (targetChoiceLock);
+    invalidateBlindWait(); clearPendingAudition(); dropResume(); version.suspendAudition(); check.suspendAudition(); reference.suspendAudition();
     reconcileVersionBlindSession();  // ライセンスを失ったときは定期の処理がここだけを呼ぶ
 }
 

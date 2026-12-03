@@ -342,32 +342,27 @@ bool KirinHyphaProcessorBase::pollAbsoluteBatch (KirinAbsoluteBatch& out) const
     return hyphaHandle != nullptr && kirin_hypha_poll_absolute_batch (hyphaHandle, &out);
 }
 
-bool KirinHyphaProcessorBase::pollAnalysisOwnerNames (juce::String& out) const
+bool KirinHyphaProcessorBase::pollAnalysisSlotLabel (juce::String& out) const
 {
     if (role != Role::Post)
         return false;
+    static_assert (sizeof (KirinAnalysisOwners) == 528u, "Analysis owner ABI must match Rust");
     KirinAnalysisOwners owners {};
     const juce::ScopedLock sl (handleLock);
     if (hyphaHandle == nullptr || ! kirin_hypha_poll_analysis_owners (hyphaHandle, &owners))
         return false;
-    if (owners.count != KIRIN_ANALYSIS_SLOT_COUNT)
-    {
-        out.clear();
-        return true;
-    }
-    // A name that could not be read keeps its slot counted ("another Hypha"); the other name stays
-    // (one unnamed holder used to hide both).
-    juce::StringArray names;
-    for (size_t index = 0u; index < KIRIN_ANALYSIS_SLOT_COUNT; ++index)
-        names.add (juce::String (juce::CharPointer_UTF8 (owners.names[index])));
-    out = hypha::analysis_ui::slotOwnerNames (names);
+    // File-lock observations, not the number of available names, determine fullness.
+    out = hypha::analysis_ui::slotOccupancyLabel (owners.occupied);
     return true;
 }
 
 bool KirinHyphaProcessorBase::pollReferenceLiveMetrics (KirinReferenceLiveMetricFrame& output) const
 {
-    const juce::ScopedLock lock (handleLock);
-    return hyphaHandle != nullptr && kirin_hypha_poll_reference_live_metrics (hyphaHandle, &output);
+    const juce::ScopedTryLock lock (handleLock);
+    return lock.isLocked() && hyphaHandle != nullptr
+        && kirin_hypha_poll_reference_live_metrics (hyphaHandle, &output)
+        && output.version == KIRIN_REFERENCE_LIVE_METRIC_ABI_VERSION
+        && output.struct_size == sizeof (output);
 }
 
 // Deferred: PRE own SHARP exceeded the CPU acceptance budget. These inert entry

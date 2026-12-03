@@ -1,4 +1,5 @@
 #include "ReferenceComparisonController.h"
+#include "ReferenceBlindHandoffMix.h"
 
 namespace hypha::reference_audition
 {
@@ -13,10 +14,13 @@ void ReferenceComparisonController::observeTransport (std::int64_t position, boo
 void ReferenceComparisonController::observeAInput (const juce::AudioBuffer<float>& buffer,
     std::int64_t position, bool valid, bool playing, bool allowed, int clock, std::optional<bool> inputAllowed, AInputClockSignature signature) noexcept
 {
+    const auto request = crossRoleRequest.load (std::memory_order_acquire);
+    const bool validPlayingBlock = valid && playing && allowed && buffer.getNumSamples() > 0;
+    const auto arrived = validPlayingBlock ? blindReceiptClock() : 0;
     if (!rtInputObserved || rtInputAllowed != allowed)
     {
         pendingInputSafety.store (allowed ? 1 : 0, std::memory_order_release);
-        if (!allowed) pendingSafetyEpoch.fetch_add (1, std::memory_order_release);
+        if (!allowed) { blindSafetyEpoch.fetch_add (1, std::memory_order_release); pendingSafetyEpoch.fetch_add (1, std::memory_order_release); }
     }
     rtInputAllowed = allowed;
     rtInputObserved = true;
@@ -26,24 +30,56 @@ void ReferenceComparisonController::observeAInput (const juce::AudioBuffer<float
     version.observeAInput (buffer, position, valid, playing, allowed && versionChosen.load (std::memory_order_acquire), false);
     check.observeAInput (buffer, position, valid, playing, allowed, false);
     reference.observeAInput (buffer, position, valid, playing, allowed, false);
+    if (validPlayingBlock)
+    {
+        const auto previous = playingCallbackSerial.fetch_add (1, std::memory_order_release);
+        if (request && crossRoleArrivalId.load (std::memory_order_relaxed) != request)
+        {
+            crossRoleArrivalMs.store (arrived, std::memory_order_relaxed);
+            crossRoleArrivalGapMs.store (previous ? arrived - lastPlayingCallbackMs : blindHeartbeatWindowMs,
+                                         std::memory_order_relaxed);
+            crossRoleArrivalId.store (request, std::memory_order_release);
+        }
+        // The callback before this one was a playing block that had normal V selected, and it is a
+        // heartbeat window old: the host idled under that V with no stop report.
+        const auto inherited = inheritedVersionRequest.load (std::memory_order_acquire);
+        if (inherited && lastCallbackPlayedVersion && arrived - lastPlayingCallbackMs >= blindHeartbeatWindowMs)
+            inheritedVersionLapse.store (inherited, std::memory_order_release);
+        lastPlayingCallbackMs = arrived;
+    }
+    lastCallbackPlayedVersion = validPlayingBlock && normalOutputSlot.load (std::memory_order_acquire) == 1;
 }
 // Each role with an output path (the selected one, or one still fading back to A) renders from A.
 // Their deviations from A are summed, so a switch between roles crossfades and never sums two full sources.
 bool ReferenceComparisonController::renderSelectedB (juce::AudioBuffer<float>& buffer,
-    std::int64_t position, bool valid, bool allowed, bool returnAllowed) noexcept
+    std::int64_t position, bool valid, bool allowed, bool returnAllowed, BeforeAudioWrite before) noexcept
 {
+    // The host feeds transport and A before this call. Observe at the same
+    // serialized render boundary even when no Version output path was selected.
+    const auto noteExit = [this]() noexcept { version.observeBankRetirementAtComparisonExit(); };
+    struct AtComparisonExit
+    {
+        const decltype (noteExit)& note;
+        ~AtComparisonExit() noexcept { note(); }
+    } retirementObservation {noteExit};
+    const auto safety = blindSafetyEpoch.load (std::memory_order_acquire);
     const int target = normalOutputSlot.load (std::memory_order_acquire);
     RuntimeV2Controller* paths[3] {};
     juce::AudioBuffer<float>* scratch[3] {};
     int slots[3] {}, count = 0;
     const auto add = [&] (RuntimeV2Controller& role, juce::AudioBuffer<float>& space, int slot) noexcept
     { if (role.hasOutputPath()) { paths[count] = &role; scratch[count] = &space; slots[count++] = slot; } };
-    add (version, bScratch, 1); add (check, cScratch, 2); add (reference, rScratch, 3);
+    // The callbacks lapsed under a BLIND wait that still held normal V: from that block V has no
+    // output, even before the service runs. Two atomic reads; the service releases the selection.
+    const auto inherited = inheritedVersionRequest.load (std::memory_order_acquire);
+    if (inherited == 0 || inheritedVersionLapse.load (std::memory_order_acquire) != inherited) add (version, bScratch, 1);
+    add (check, cScratch, 2); add (reference, rScratch, 3);
     bool rendered = false;
     int renderedRole = 0;
+    if (count != 0) before();
     if (count == 1)
     {
-        rendered = paths[0]->renderSelectedB (buffer, position, valid, allowed, returnAllowed, target == slots[0]);
+        rendered = paths[0]->renderSelectedB (buffer, position, valid, allowed, returnAllowed, target == slots[0], safety);
         renderedRole = rendered ? slots[0] : 0;
     }
     else if (count > 1)
@@ -56,12 +92,19 @@ bool ReferenceComparisonController::renderSelectedB (juce::AudioBuffer<float>& b
             renderedSlot.store (0, std::memory_order_relaxed);
             return false;
         }
-        bool audible[3] {};
+        bool audible[3] {}, loweredBlind = false;
+        float* outgoingBlend[3] {};
         for (int index = 0; index < count; ++index)
         {
             for (int c = 0; c < channels; ++c) scratch[index]->copyFrom (c, 0, buffer, c, 0, frames);
             juce::AudioBuffer<float> view (scratch[index]->getArrayOfWritePointers(), channels, frames);
-            audible[index] = paths[index]->renderSelectedB (view, position, valid, allowed, returnAllowed, target == slots[index]);
+            const bool versionPath = slots[index] == 1;
+            // Version is rendered first. Collect the outgoing return weights only
+            // if this exact block actually applied the approved BLIND attenuation.
+            outgoingBlend[index] = loweredBlind && !versionPath
+                ? (slots[index] == 2 ? checkHandoffBlend : referenceHandoffBlend) : nullptr;
+            audible[index] = paths[index]->renderSelectedB (view, position, valid, allowed, returnAllowed,
+                target == slots[index], safety, outgoingBlend[index], versionPath ? &loweredBlind : nullptr);
             rendered = rendered || audible[index];
         }
         int first = -1;
@@ -69,8 +112,27 @@ bool ReferenceComparisonController::renderSelectedB (juce::AudioBuffer<float>& b
         // The role the user chose when it sounds, else the first that still sounds (fading back to A).
         for (int index = 0; index < count; ++index) if (audible[index] && slots[index] == target) renderedRole = slots[index];
         if (renderedRole == 0 && first >= 0) renderedRole = slots[first];
-        // One audible role is copied exactly; more start from the first and add the others' deviations from A.
-        if (rendered) for (int channel = 0; channel < channels; ++channel)
+        // Use the outgoing roles' existing return envelope, but its destination
+        // is the lowered BLIND sample, not dry A. This is one convex handoff.
+        if (loweredBlind && audible[0])
+        {
+            for (int frame = 0; frame < frames; ++frame)
+            {
+                float weights[2] {};
+                for (int index = 1; index < count; ++index)
+                    if (audible[index] && outgoingBlend[index]) weights[index - 1] = outgoingBlend[index][frame];
+                for (int channel = 0; channel < channels; ++channel)
+                {
+                    float returns[2] {};
+                    for (int index = 1; index < count; ++index)
+                        if (weights[index - 1] > 0.0f) returns[index - 1] = scratch[index]->getSample (channel, frame);
+                    buffer.setSample (channel, frame, loweredBlindHandoffSample (buffer.getSample (channel, frame),
+                        scratch[0]->getSample (channel, frame), returns, weights, count - 1));
+                }
+            }
+        }
+        // Normal role switches keep their existing deviation mix.
+        else if (rendered) for (int channel = 0; channel < channels; ++channel)
             for (int frame = 0; frame < frames; ++frame)
             {
                 const auto a = buffer.getSample (channel, frame);
@@ -90,7 +152,7 @@ bool ReferenceComparisonController::renderSelectedB (juce::AudioBuffer<float>& b
     // 承認して A を下げているなら、出力全体（A・鳴っている役・Blind）に掛ける。役の gain は「下げる前の A」に合わせて
     // あるので、掛けた後も A と合う。オフライン書き出し・bypass には掛けない（returnAllowed）。RETURN は、このブロックの
     // 始めに出力を持つ役が無いときに上げ始める（役が自分の音量より大きく鳴らない）。
-    heldA.apply (buffer, returnAllowed, count == 0);
+    heldA.apply (buffer, returnAllowed, count == 0, before);
     // The fact of this block, read by LISTEN's notice: an atomic store only, no wait.
     renderedSlot.store (renderedRole, std::memory_order_relaxed);
     return rendered;

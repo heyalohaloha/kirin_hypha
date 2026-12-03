@@ -51,8 +51,14 @@ static StatusLine composeStatusLine (const State& state, bool returnInFooter)
                          || state.status == "SOURCE UNAVAILABLE / RETRYING" ? StatusKind::waiting
                      : StatusKind::ready,
                  state.status };
+    if (state.separateComparisons && state.comparisonSlot == 1 && state.versionMediaWaiting
+        && state.osAccess != os_access::State::unowned)
+        return { StatusKind::waiting, "A stays live until ready. Press A to cancel." };
     const auto& formatCode = state.comparisonSlot == 1 ? state.versionRejectionCode
         : state.comparisonSlot == 3 ? state.referenceRejectionCode : state.checkRejectionCode;
+    if (state.separateComparisons && state.comparisonSlot == 1 && formatCode == "reference_reattach_choose_source"
+        && state.osAccess != os_access::State::unowned)
+        return {StatusKind::unable, runtime_view::rejectedStatus (formatCode)};
     if (state.readiness == Readiness::rejected
         && runtime_view::formatUnreadableCode (formatCode))
         return {StatusKind::unable, runtime_view::rejectedStatus (formatCode)};
@@ -81,26 +87,26 @@ static StatusLine composeStatusLine (const State& state, bool returnInFooter)
         const auto tag = section.isNotEmpty() ? juce::String() : role + " ";
         const bool rangeLimited = state.tracking == Tracking::following && std::abs (state.rangeShortfallDb) > 0.5 + 1.0e-9;
         const auto range = tag + juce::String (std::abs (state.rangeShortfallDb), 1)
-            + (state.rangeShortfallDb > 0.0 ? " DB UNDER A (FOLLOW LIMIT)" : " DB OVER A (FOLLOW LIMIT)");
+            + (state.rangeShortfallDb > 0.0 ? " dB UNDER A (LEVEL MATCH LIMIT)" : " dB OVER A (LEVEL MATCH LIMIT)");
         // 区間が無い（V、区間の分からない役）ときは今までの短い札（300% の足元で Blind のボタンの横に入る長さ）。
         // FOLLOW A は押した時に曲全体の値と A の ALL の窓で合わせて固定する（追従しない）。
         const auto level = state.originalAudition ? tag + "ORIGINAL LEVEL"
             : state.followA && section.isNotEmpty() && state.tracking == Tracking::fixed ? juce::String ("WHOLE SONG MATCHED TO A (ALL), FIXED")
             : rangeLimited ? range
-            : state.tracking == Tracking::following ? (section.isNotEmpty() ? juce::String ("LEVEL FOLLOWS A (LAST 10 S)") : role + " FOLLOWING A (LAST 10 S)")
+            : state.tracking == Tracking::following ? (section.isNotEmpty() ? juce::String ("LEVEL FOLLOWS A (LAST 10 s)") : role + " FOLLOWING A (LAST 10 s)")
             : state.tracking == Tracking::fixed && state.matchProvisional && state.aWindowNeededBlocks > 0
                 ? (section.isNotEmpty() ? juce::String ("LEVEL MATCHING A ") : role + " MATCHING A ") + juce::String (state.aWindowBlocks / 10)
-                    + " OF " + juce::String (state.aWindowNeededBlocks / 10) + " S"
+                    + " OF " + juce::String (state.aWindowNeededBlocks / 10) + " s"
             : state.tracking == Tracking::fixed ? (section.isNotEmpty() ? juce::String ("LEVEL MATCHED AND FIXED") : role + " MATCHED AND FIXED")
             : section.isNotEmpty() ? juce::String() : role + " AUDITION";
         const auto how = section.isEmpty() ? level : level.isEmpty() ? section : section + "  /  " + level;
         // 承認して A を下げているなら、その量も言う（足元の RETURN で戻すまで下がったまま）。足元に RETURN（+x dB）が
         // 出ていれば言わない（2 度言うと 300% の足元で切れた。2026-10-05）。
         const auto lowered = state.heldAttenuationDb < -0.05 && ! returnInFooter
-            ? "  /  A LOWERED " + juce::String (-state.heldAttenuationDb, 1) + " DB" : juce::String {};
+            ? "  /  A LOWERED " + juce::String (-state.heldAttenuationDb, 1) + " dB" : juce::String {};
         // ピークの上限で届かず、上限まで上げて鳴らしている（0.5 dB を超えれば A を下げるボタンが出る）。
         const auto under = ! rangeLimited && state.peakShortfallDb > 0.05
-            ? "  /  " + juce::String (state.peakShortfallDb, 1) + " DB UNDER A (PEAK LIMIT)" : juce::String {};
+            ? "  /  " + juce::String (state.peakShortfallDb, 1) + " dB UNDER A (PEAK LIMIT)" : juce::String {};
         if (state.comparisonSlot == 2 && state.audibleComparisonSlot == 2 && ! state.originalAudition
             && state.tracking == Tracking::fixed && ! state.matchProvisional && state.heldAttenuationDb >= -0.05
             && std::isfinite (state.appliedGainDb) && songLine (state).isEmpty()
@@ -109,14 +115,31 @@ static StatusLine composeStatusLine (const State& state, bool returnInFooter)
         {
             const auto gain = gainText (state.appliedGainDb);
             if (state.peakShortfallDb > 0.05)
-                return { StatusKind::ready, (state.appliedGainDb > 0.05 ? "C raised to its " : state.appliedGainDb < -0.05 ? "C lowered to its " : "C set to its ") + gain + " dB limit. Still "
+                return { StatusKind::ready, (state.appliedGainDb > 0.05 ? "C raised to its " : state.appliedGainDb < -0.05 ? "C lowered to its " : "C set to its ") + gain + (state.appliedGainDb > 0.05 ? " dB limit. Level still " : " dB limit. Still ")
                     + juce::String (state.peakShortfallDb, 1) + " dB below A" };
             return { StatusKind::ready, "C matched to A at " + gain + " dB" };
         }
         // 大事な順（入りきらなければ後ろから区切りごとに省く、HyphaReferenceStatusRow.cpp）：合わせ方、A との差、
-        // 下げた A、PRE の Δ。A を下げるボタンの横では行が狭いので、ボタンが直す差だけを言う。
+        // 下げた A、PRE の Δ。A を下げるボタンの横では、まず不足量、次に実際に聞こえる B/V を言う。
         if (state.action.kind == ActionKind::lowerAAndPlay && state.peakShortfallDb > 0.05)
-            return { StatusKind::ready, juce::String (std::max (state.peakShortfallDb, state.rangeShortfallDb), 1) + " DB UNDER A" };
+        {
+            const auto difference = juce::String (std::max (state.peakShortfallDb, state.rangeShortfallDb), 1) + " dB UNDER A"
+                + (state.comparisonSlot == 3 && state.publicationIssue.isNotEmpty() ? "  /  " + state.publicationIssue : juce::String {});
+            if (! state.separateComparisons || ! state.audibleHeard || state.comparisonSlot == 2)
+                return { StatusKind::ready, difference };
+            juce::String playback;
+            if (state.audibleComparisonSlot == 1)
+                playback = state.versionPlaying.isNotEmpty() && state.versionPositioning.isNotEmpty()
+                    ? "V plays " + state.versionPlaying + "; positioning " + state.versionPositioning : "V AUDITION";
+            if (state.audibleComparisonSlot == 3)
+            {
+                if (state.followA)
+                    playback = std::abs (state.audibleFollowOffsetSeconds) < 0.005 ? juce::String ("B FOLLOWS A")
+                        : "B FOLLOWS A " + followOffsetText (state.audibleFollowOffsetSeconds);
+                else playback = section.isNotEmpty() ? section : "B AUDITION";
+            }
+            return { StatusKind::ready, playback.isEmpty() ? difference : difference + "  /  " + playback };
+        }
         // B の画面は、Kirin OS の新しい公開を読めず前の公開で鳴らしている理由も言い続ける（2026-11-11）。
         const auto song = songLine (state);
         const bool showSongFirst = song == songUnsupportedNotice && under.isEmpty() && lowered.isEmpty()
@@ -143,7 +166,12 @@ static StatusLine composeStatusLine (const State& state, bool returnInFooter)
     {
         // 自動で進む処理は、長く待っていても待機として表示する。押してからの全体の上限を越えた待ちは、何が鳴っていて
         // 何をすればよいかを先に言う（3 秒の読み込みの遅れの札より先）。
-        const auto letter = juce::String (roleLetter (state.pendingAudition.slot));
+        const auto slot = state.pendingAudition.slot;
+        const auto letter = juce::String (roleLetter (slot));
+        const auto& reason = state.pendingAudition.reasonCode;
+        if (state.pendingAudition.waitingOutsideVersion() || ((slot == 2 || slot == 3) && state.pendingAudition.waiting()
+            && (reason == "reference_follow_past_end" || reason == "reference_follow_before_start")))
+            return { StatusKind::waiting, pending, slot == 3 };
         if (state.pendingAudition.waiting() && state.preparationOverdue == PreparationWatch::pressOverdueLine)
             return { StatusKind::waiting, letter + ": " + state.preparationOverdue };
         if (state.pendingAudition.waiting() && state.pendingAudition.reasonCode == "reference_page_wait_slow")
@@ -190,6 +218,8 @@ static StatusLine composeStatusLine (const State& state, bool returnInFooter)
         if (const auto substitute = cueSubstituteLine (state.cueSubstitute); substitute.isNotEmpty())
             return { kind, substitute };
     }
+    if (step == SourceStep::playDaw && state.playbackWait != PlaybackWait::unknown)
+        return { StatusKind::waiting, playbackWaitText (state.playbackWait) };
     // 文の無い理由は、状態の行にそのコードを出す（2026-10-18：B のページは案内を出さず、コードが見えなかった）。
     const auto& code = slot == 1 ? state.versionRejectionCode : slot == 3 ? state.referenceRejectionCode : state.checkRejectionCode;
     if (step == SourceStep::attention && code.isNotEmpty())
@@ -207,17 +237,20 @@ StatusLine referenceStatusLine (const State& state, bool returnInFooter)
     // 届いていない間（読み込み中・ページの不足）は A が鳴る。文の頭からは推し量らない（保存先の知らせが文を替える）。
     if (state.separateComparisons && state.bSelected && ! isBlindSession (state.blindPhase)
         && state.audibleComparisonSlot >= 1 && state.audibleComparisonSlot != state.comparisonSlot)
+    {
         line.text = pagePlaying (state.comparisonSlot, state.audibleHeard ? state.audibleComparisonSlot : 0)
             + "  /  " + line.text;
+        line.startsWithBPositionWait = false;
+    }
     if (state.heldAttenuationDb < -0.05 && ! returnInFooter)
         line.text = line.text.replace (pagePlaying (state.comparisonSlot, 0),
-                                       pagePlaying (state.comparisonSlot, 0).replace ("A PLAYING", "A LOWERED " + juce::String (-state.heldAttenuationDb, 1) + " DB"));
+                                       pagePlaying (state.comparisonSlot, 0).replace ("A PLAYING", "A LOWERED " + juce::String (-state.heldAttenuationDb, 1) + " dB"));
     if (state.heldAttenuationDb < -0.05)
     {
         if (returnInFooter)  // 足元の RETURN が下げた量を言う
             for (const auto* live : { "  /  A REMAINS LIVE", " / A REMAINS LIVE" })
                 line.text = line.text.replace (live, "");
-        line.text = line.text.replace ("A REMAINS LIVE", "A LOWERED " + juce::String (-state.heldAttenuationDb, 1) + " DB");
+        line.text = line.text.replace ("A REMAINS LIVE", "A LOWERED " + juce::String (-state.heldAttenuationDb, 1) + " dB");
     }
     return line;
 }
@@ -235,7 +268,7 @@ juce::String preparationWord (const reference_audition::RuntimeSongPreparation& 
     if (preparation.step == "resolving") return "CHECKING";
     if (preparation.step == "measuring") return "MEASURING";
     if (preparation.phase == "waiting") return "WAITING";
-    if (preparation.step == "queued") return preparation.ahead > 0 ? juce::String (preparation.ahead) + " AHEAD" : juce::String ("NEXT");
+    if (preparation.step == "queued") return preparation.ahead > 0 ? juce::String (preparation.ahead) + " AHEAD IN QUEUE" : juce::String ("NEXT");
     return {};
 }
 

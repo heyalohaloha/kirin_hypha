@@ -219,6 +219,10 @@ namespace hypha::reference_audition
     {
         bool library = false;
         bool independentVersions = false;
+        // Listing evidence is collected before loading Version descriptors. A listed
+        // entry with a broken descriptor must never look like an omitted entry.
+        bool versionListingUnambiguous = false;
+        std::set<juce::String> listedVersionEntries;
         juce::String publicationHash;
         RuntimeManifest manifest;
         RuntimeGlobalPresetCatalog globalPresetCatalog;
@@ -247,4 +251,22 @@ namespace hypha::reference_audition
 
         bool usable() const noexcept { return workspace != nullptr; }
     };
+
+    // Worker-only publication evidence. Presence in the raw list is distinct
+    // from a successfully parsed descriptor. Omission alone is not proof of
+    // unmount: it can only start a wait, never authorize playback.
+    inline bool referenceVersionOmittedByNewPublication (
+        const RuntimeWorkspace& previous, const RuntimeWorkspaceLoadResult& loaded,
+        const juce::String& entryId)
+    {
+        const auto* next = loaded.workspace.get();
+        return entryId.isNotEmpty()
+            && loaded.state == RuntimeWorkspaceLoadState::updated
+            && next != nullptr && previous.library && next->library
+            && previous.independentVersions && next->independentVersions
+            && previous.versionListingUnambiguous && next->versionListingUnambiguous
+            && previous.listedVersionEntries.count (entryId) == 1
+            && next->listedVersionEntries.count (entryId) == 0
+            && next->manifest.revision > previous.manifest.revision;
+    }
 }

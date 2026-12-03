@@ -196,7 +196,7 @@ void testASongRing()
     ring.enqueue (200, 0.1f);  // 新しい 1 秒
     holds (20, "a replayed second keeps its place, a new one adds to A from the start");
     ring.observation.resetAWindow();
-    holds (0, "RESET A WINDOW empties A from the start");
+    holds (0, "RESET A SPAN empties A from the start");
     ring.enqueue (100, 0.1f);
     holds (5, "A from the start fills again after RESET");
     // 止めている間に形式が替わって戻った（48 → 96 → 48 kHz、次の塊はまだ無い）：その時に空になる。
@@ -323,6 +323,23 @@ void testAWindowTargets (const juce::File& sandbox)
     const auto root = sandbox.getChildFile ("a-window-targets");
     require (root.createDirectory().wasOk(), "A window fixture directory");
     ref::ReferenceComparisonController controller (root, [] (bool) { return true; });
+    controller.setPresented (true);  // preload/observation is not editor ownership
+    require (controller.snapshot().referenceEditorEpoch == 0, "preload does not identify a visible editor");
+    controller.setEditorPresented (true);
+    const auto editorEpoch = controller.snapshot().referenceEditorEpoch;
+    controller.setEditorPresented (true);
+    require (editorEpoch != 0 && controller.snapshot().referenceEditorEpoch == editorEpoch,
+             "repeated layout keeps the same visible editor");
+    controller.setEditorPresented (false);
+    controller.setPresented (true);
+    require (controller.snapshot().referenceEditorEpoch == 0, "hide invalidates editor identity even if preload restarts");
+    controller.setEditorPresented (true);
+    require (controller.snapshot().referenceEditorEpoch > editorEpoch, "reopen owns a different editor generation");
+    controller.setEditorPresented (false);
+    const auto beforeRestore = controller.snapshot().referenceRestoreEpoch;
+    controller.restoreSettings (controller.savedSettings());
+    require (beforeRestore != 0 && controller.snapshot().referenceRestoreEpoch > beforeRestore,
+             "restoring identical settings invalidates previous requests");
     const ref::RuntimeIdentity identity { "a-window", {}, 42, true };
     controller.configure (identity, 48'000, 2);
     testAWindowRestoreCrossing (controller);

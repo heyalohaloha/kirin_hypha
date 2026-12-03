@@ -37,6 +37,9 @@ namespace hypha::reference_audition
         juce::String commitmentSha256;
     };
 
+   #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
+    inline thread_local int nextBlindSideForTest = -1;
+   #endif
     RuntimeV2BlindCommitment createRuntimeV2BlindCommitment();
 
     struct RuntimeV2BlindSnapshot
@@ -50,6 +53,7 @@ namespace hypha::reference_audition
         bool lowerAApprovalRequired = false;
         bool attenuationHeld = false;
         double requiredAAttenuationDb = 0.0;
+        std::uint64_t calibrationGeneration = 0;
         int activeStimulus = 0;
         int pendingStimulus = 0;
         int answeredStimulus = 0;
@@ -100,7 +104,7 @@ namespace hypha::reference_audition
 
         bool start (bool approveLowerA = false) noexcept;
         bool startSession (bool approveLowerA, std::uint64_t auditionEpoch,
-                           std::uint64_t outputGateToken) noexcept;
+                           std::uint64_t outputGateToken, ReferenceBlindApproval expected = {}) noexcept;
         bool cancelUnheardStart() noexcept;
         bool cancelUnheardStart (ReferenceSessionRetirement&) noexcept;
         bool requestStimulus (int) noexcept;
@@ -116,7 +120,11 @@ namespace hypha::reference_audition
                      std::int64_t mappedSourcePosition = -1) noexcept;
         bool renderInvalidatedA (juce::AudioBuffer<float>&,
                                  bool auditionAllowed) noexcept;
-        void seedNormalSourceBlend (float blend) noexcept { pendingNormalBlend.store (blend, std::memory_order_release); }
+        void seedNormalSource (float blend, float gain) noexcept
+        {
+            pendingNormalGain.store (gain, std::memory_order_relaxed);
+            pendingNormalBlend.store (blend, std::memory_order_release);
+        }
         bool renderPausedA (juce::AudioBuffer<float>&) noexcept;
         void confirmStoppedReturn() noexcept;
         std::uint64_t retirableOutputGateToken() const noexcept
@@ -132,6 +140,7 @@ namespace hypha::reference_audition
         bool auditioning() const noexcept;
         ReferenceSessionIdentity activeSessionIdentity() const noexcept;
         bool matchesAuditionEpoch (std::uint64_t) const noexcept;
+        bool renewAuditionEpoch (ReferenceSessionIdentity, std::uint64_t) noexcept;
         std::uint64_t activeOutputGateToken() const noexcept;
         bool holdingAttenuation() const noexcept;
 
@@ -166,8 +175,9 @@ namespace hypha::reference_audition
         double alignmentCorrelation = 0.0;
         std::int64_t alignmentSpreadSamples = 0;
         juce::AudioBuffer<float> liveScratch;
-        std::atomic<float> pendingNormalBlend { -1.0f };
-        float rtSourceBlend = 0.0f;
+        std::atomic<float> pendingNormalBlend { -1.0f }, pendingNormalGain { 1.0f };
+        float rtSourceBlend = 0.0f, rtSourceGainFrom = 1.0f;
+        int rtSourceGainFrames = 0;
         std::vector<float> frozenA;
         std::vector<float> frozenB;
         std::int64_t aStartSample = 0;
@@ -195,6 +205,7 @@ namespace hypha::reference_audition
         juce::String assignmentNonceHex;
 
         std::atomic<int> lifecycle { unavailable };
+        std::uint64_t calibrationSerial = 0; // written in preparing, read by snapshot readers or START
         std::atomic<int> returnLifecycle { unavailable };
         std::atomic<std::uint64_t> nextSessionSequence { 1 };
         std::atomic<std::uint64_t> sessionSequence { 0 };

@@ -4,6 +4,7 @@ function(kirin_reference_visual_measurement_test target)
     target_sources(${target} PRIVATE
         tests/ReferenceMonoVisualTest.cpp
         src/reference_audition/ReferenceVisualObservation.cpp
+        ${KIRIN_REFERENCE_DEVICE_IO_SOURCE}
         src/reference_audition/ReferenceVisualAudio.cpp
         src/reference_audition/ReferenceRuntimeV2Source.cpp
         src/reference_audition/ReferenceKirinSpectrum.cpp

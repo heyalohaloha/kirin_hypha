@@ -237,39 +237,63 @@ namespace hypha::reference_audition
         const auto observation = inputObservationGeneration.load (std::memory_order_acquire);
         const auto hostPosition = latestHostPosition.load (std::memory_order_acquire);
         restartCueAtPlayhead (hostPosition);
-        const auto mapping = mappingGeneration.load (std::memory_order_acquire);
+        const auto versionBank = readVersionBankBinding();
+        if (versionComparison && !versionBank.bank) return StartResult::preparing;
+        const auto mapping = versionComparison ? versionBank.mapping : mappingGeneration.load (std::memory_order_acquire);
         if ((mapping & 1u) != 0) return StartResult::preparing;
         const auto sourcePosition = mappedSourcePosition (hostPosition);
         if (mapping != mappingGeneration.load (std::memory_order_acquire)) return StartResult::preparing;
-        if (sourcePosition < 0 || sourcePosition >= currentPages().lengthInSamples())
+        std::optional<AudioPages::VersionPositionView> versionPosition;
+        if (versionComparison)
+        {
+            if (!versionBankStillCurrent (versionBank)) return StartResult::preparing;
+            versionPosition = versionBank.bank->tryRequestVersionPosition (versionBank.open, sourcePosition);
+            if (!versionPosition || !versionPosition->sourceOpen || versionPosition->unavailableReason != 0
+                || !versionBankStillCurrent (versionBank))
+                return StartResult::preparing;
+        }
+        const auto length = versionComparison ? versionPosition->length : currentPages().lengthInSamples();
+        if (sourcePosition < 0 || sourcePosition >= length)
         {
             if (versionComparison && ((observation & 1u) != 0
                 || ! referenceCopyProofCurrent (versionComparison, copyCorrespondence.load (std::memory_order_acquire),
                     contentMappingContinuity.load (std::memory_order_acquire), aCapture.continuity())
                 || mapping != mappingGeneration.load (std::memory_order_acquire)
-                || observation != inputObservationGeneration.load (std::memory_order_acquire)))
+                || observation != inputObservationGeneration.load (std::memory_order_acquire)
+                || !versionBankStillCurrent (versionBank)))
                 return StartResult::preparing;
             return StartResult::refused;
         }
-        currentPages().request (sourcePosition);
-        if (! currentPages().readyAt (sourcePosition, 1))
+        if (!versionComparison) currentPages().request (sourcePosition);
+        if (!(versionComparison ? versionPosition->ready : currentPages().readyAt (sourcePosition, 1)))
             return StartResult::preparing;
         const auto gateToken = acquireOutputGate();
         if (gateToken == 0)
             return StartResult::refused;
 
+        const juce::ScopedLock adoption (stateLock);
         bool publicationStillValid = false;
+        bool awaitingReattachPublication = false;
+        bool versionBankChanged = false;
+        std::optional<ReferenceVersionReattachIntent::Clock::time_point> reattachDeadline;
         {
-            const juce::ScopedLock lock (stateLock);
-            publicationStillValid = ! dataOnlySelection.load (std::memory_order_acquire) && ready.load (std::memory_order_acquire)
+            versionBankChanged = versionComparison && !versionBankStillCurrent (versionBank);
+            reattachDeadline = preparedNormalSelection.reattachDeadline;
+            awaitingReattachPublication = reattachDeadline && (freshVersionPublicationHash.isEmpty()
+                || freshVersionPublicationHash != preparedNormalSelection.reattachPublicationHash);
+            publicationStillValid = !awaitingReattachPublication && (!reattachDeadline || ReferenceVersionReattachIntent::Clock::now() < *reattachDeadline)
+                && !versionBankChanged && ! dataOnlySelection.load (std::memory_order_acquire)
+                && ready.load (std::memory_order_acquire)
                 && auditionEpoch.load (std::memory_order_acquire) == epoch
                 && normalSelectionGeneration.load (std::memory_order_acquire)
                     == selectionGeneration
                 && preparedNormalSelection.valid
                 && preparedNormalSelection.auditionEpoch == epoch
                 && preparedNormalSelection.selectionGeneration == selectionGeneration;
-            if (! publicationStillValid)
-                preparedNormalSelection.valid = false;
+            if (!publicationStillValid)
+            {
+                if (!versionBankChanged && !awaitingReattachPublication) preparedNormalSelection.valid = false;
+            }
             else
             {
                 bLinearGain.store (preparedNormalSelection.linearGain, std::memory_order_release);
@@ -279,13 +303,28 @@ namespace hypha::reference_audition
         if (! publicationStillValid)
         {
             releaseOutputGate (gateToken);
+            return versionBankChanged || awaitingReattachPublication ? StartResult::preparing : StartResult::stale;
+        }
+        if (versionComparison && !versionBankStillCurrent (versionBank))
+        {
+            releaseOutputGate (gateToken);
+            return StartResult::preparing;
+        }
+        if (reattachDeadline && ReferenceVersionReattachIntent::Clock::now() >= *reattachDeadline)
+        {
+            releaseOutputGate (gateToken);
             return StartResult::stale;
         }
         activeAuditionEpoch.store (epoch, std::memory_order_release);
         normalReturnToken.store (0, std::memory_order_release);
         publicationReturn.store (0, std::memory_order_release);
+        if (reattachDeadline && !heldSelection.facts.reattachAudibleBaseline)
+            heldSelection.facts.reattachAudibleBaseline = bAudibleConfirmations.load (std::memory_order_acquire);
+        firstReattachDeadlineNs.store (reattachDeadline ? std::chrono::duration_cast<std::chrono::nanoseconds> (
+            reattachDeadline->time_since_epoch()).count() : 0, std::memory_order_relaxed);
+        firstReattachBlock.store (reattachDeadline ? gateToken : 0, std::memory_order_release);
         bSelected.store (true, std::memory_order_release);
-        if (! ready.load (std::memory_order_acquire)
+        if ((versionComparison && !versionBankStillCurrent (versionBank)) || ! ready.load (std::memory_order_acquire)
             || auditionEpoch.load (std::memory_order_acquire) != epoch
             || normalSelectionGeneration.load (std::memory_order_acquire)
                 != selectionGeneration)
@@ -337,21 +376,32 @@ namespace hypha::reference_audition
         return result;
     }
 
-    void RuntimeV2Controller::selectA (bool allowFade) noexcept
+    void RuntimeV2Controller::selectA (bool allowFade, bool explicitPress) noexcept
     {
-        normalSelectionGeneration.fetch_add (1, std::memory_order_acq_rel);
-        if (blind.ongoing())
-        {
-            endBlind();
-            return;
-        }
+        bool wasSelected;
         const auto aBaseline = aAudibleConfirmations.load (std::memory_order_acquire);
-        const bool wasSelected = bSelected.exchange (false, std::memory_order_acq_rel);
+        {
+            const juce::ScopedLock lock (stateLock);
+            cancelVReaderSwapLocked();
+            normalSelectionGeneration.fetch_add (1, std::memory_order_acq_rel);
+            if (blind.ongoing()) { endBlind(); return; }
+            wasSelected = bSelected.exchange (false, std::memory_order_acq_rel);
+        }
         const bool fade = allowFade && wasSelected && normalAudible.load (std::memory_order_acquire)
             && ready.load (std::memory_order_acquire) && latestPlaying.load (std::memory_order_acquire);
-        if (fade) normalReturnToken.store (activeOutputGateToken.load (std::memory_order_acquire), std::memory_order_release);
-        else if (allowFade && normalReturnToken.load (std::memory_order_acquire)
-                 && ready.load (std::memory_order_acquire) && latestPlaying.load (std::memory_order_acquire)) return;
+        if (fade)
+        {
+            const auto token = activeOutputGateToken.load (std::memory_order_acquire);
+            explicitAReturnToken.store (explicitPress ? token : 0, std::memory_order_release);
+            normalReturnToken.store (token, std::memory_order_release);
+        }
+        else if (const auto token = normalReturnToken.load (std::memory_order_acquire);
+                 allowFade && token && ready.load (std::memory_order_acquire) && latestPlaying.load (std::memory_order_acquire))
+        {
+            // The explicit A press owns only this already-started return.
+            if (explicitPress) explicitAReturnToken.store (token, std::memory_order_release);
+            return;
+        }
         else { normalReturnToken.store (0, std::memory_order_release); activeAuditionEpoch.store (0, std::memory_order_release); }
         const bool deferredReturn = auditionReturnPending.exchange (
             false, std::memory_order_acq_rel);

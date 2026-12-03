@@ -28,7 +28,7 @@ template struct VersionStopPinAccess<&Runtime::mappingWriteLock, &Runtime::mappi
     &Runtime::bHostAnchor, &Runtime::bSourceAnchor, &Runtime::mappedSourcePosition>;
 }
 
-inline void testReferenceVersionPosition (const juce::File& sandbox)
+inline void testReferenceVersionPosition (const juce::File& sandbox, bool laterCopy = false)
 {
     namespace control = hypha::tests::reference_control;
     const auto root = sandbox.getChildFile ("version-position");
@@ -92,6 +92,25 @@ inline void testReferenceVersionPosition (const juce::File& sandbox)
     require (feed (192000, 192000, true), "positive control: V really renders before relocation");
     const auto chosen = c.snapshot().selectedVersionId;
     const auto gain = c.snapshot().versionSelection->appliedGainDb;
+    if (laterCopy)
+    {
+        auto& runtime = control::roleFor (c, {1});
+        c.observeTransport (192256, true, false);
+        c.observeAInput (input, 192256, true, false, true);
+        c.renderSelectedB (input, 192256, true, true, true);
+        control::service (c);
+        c.servicePendingAudition (-22, -6, true);
+        const auto later = fixture.audio.getNumSamples() + 48000;
+        require (control::mappedVersionPosition (runtime, later, {}) >= fixture.audio.getNumSamples(),
+                 "the earlier map alone puts the later copy outside V");
+        require (!feed (0, later, true) && c.snapshot().pendingAudition.waiting()
+            && c.snapshot().pendingAudition.reasonCode != "reference_resume_outside_version",
+                 "hold V and do not claim outside while the later copy is being confirmed");
+        calibrate (256, later + 256);
+        require (feed (192256, later + 192256, true) && c.snapshot().selectedVersionId == chosen
+            && c.snapshot().versionSelection->appliedGainDb == gain, "the confirmed later copy resumes the same V");
+        return;
+    }
     // A contiguous DAW clock can cross the end of a repeated media item. The old
     // map points four seconds ahead; that block must stay A, not play future V.
     require (! feed (0, 192256, true), "a media splice never plays the old map ahead of A");

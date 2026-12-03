@@ -78,7 +78,7 @@ RuntimeV2Controller::SongSwitch RuntimeV2Controller::switchAudibleSong (Workspac
     match.auditionEpoch = auditionEpoch.load (std::memory_order_acquire);
     match.selectionGeneration = prepared.selection.generation;
     auto completed = std::move (prepared);
-    clearPreparedWorkspace();
+    clearPreparedWorkspace (true);
     finishWorkspaceSelection (std::move (completed), &match);
     return SongSwitch::switched;
 }

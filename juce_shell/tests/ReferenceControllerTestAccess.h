@@ -28,6 +28,25 @@ struct EventFact
     std::int64_t startedAt = 0, completedAt = 0;
     bool startWritten = false, returnRequested = false;
 };
+// Seed the already-accepted deferred intent without taking ordinary queueAudition's Select A route.
+struct PendingProbeTag {};
+std::uint64_t pendingProbe (Comparison&, PendingProbeTag, bool seed);
+template <auto Lock, auto Pending, auto Active> struct PendingProbeAccess
+{
+    friend std::uint64_t pendingProbe (Comparison& c, PendingProbeTag, bool seed)
+    {
+        const juce::ScopedLock lock (c.*Lock);
+        if (seed)
+        {
+            auto& intent = c.*Pending;
+            intent.view = { 3, reference_audition::PendingAuditionView::Stage::checking, "fixture-held-B" };
+            intent.intentId = 73;
+            (c.*Active).store (intent.intentId, std::memory_order_release);
+        }
+        return (c.*Active).load (std::memory_order_acquire);
+    }
+};
+template struct PendingProbeAccess<&Comparison::selectionLock, &Comparison::pendingAudition, &Comparison::activePendingIntent>;
 struct EventsTag {};
 std::vector<EventFact> eventsFor (Runtime&, EventsTag);
 template <auto Member> struct EventsAccess

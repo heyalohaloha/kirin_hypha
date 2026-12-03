@@ -119,6 +119,7 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         serviceACapture (configuration);
         const auto loaded = configuration.identity.library ? repository.refreshLibrary (workspace)
             : repository.refresh (configuration.identity.workId, workspace);
+        if (versionComparison) serviceVersionReattachObservation (configuration, selection, loaded);
         if (loaded.workspace == nullptr || loaded.rejectionCode == "reference_library_rejected"
             || loaded.rejectionCode == "reference_manifest_rejected")
         {
@@ -193,8 +194,8 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         if (reportsLibraryReceived.load (std::memory_order_acquire))
             libraryReceivedWriter.observe (configuration.identity, *workspace, nowMs);
         appliedSelectionGeneration.store (selection.generation, std::memory_order_release);
-        const auto missingSelection = [&] {
-            failClosedToA();
+        const auto missingSelection = [&] (bool libraryVersionOmitted = false) {
+            failClosedToA (libraryVersionOmitted);
             Snapshot next;
             next.state = RuntimeState::waiting;
             next.rejectionCode = "reference_selection_unavailable";
@@ -206,7 +207,8 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         };
         const RuntimePreset* preset = findPreset (*workspace, selection.presetId);
         if (workspace->library && selection.presetId.isNotEmpty() && preset == nullptr)
-        { missingSelection(); return; }
+        { missingSelection (workspace->independentVersions && workspace->versionListingUnambiguous
+            && workspace->listedVersionEntries.count (selection.presetId) == 0); return; }
         if (songsOnly.load (std::memory_order_acquire) && (preset == nullptr || ! preset->songEntry))
         { missingSelection(); return; }  // B は曲を選ぶまで何も準備しない
         if (preset == nullptr)
@@ -348,6 +350,8 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
 
         const auto selectedSource = loadVerifiedSelectionSource (*candidate, selection, next, nowMs);
         if (! selectedSource) return;
+        if (versionComparison && preset->versionEntry)
+            observeVersionRemount (configuration, selection, loaded, *candidate, *selectedSource);
         const auto selectedCueLabel = cue->label;
         RuntimeCue wholeCue;
         if (versionComparison && candidate->sourceKind == "work_version")
@@ -370,7 +374,11 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         if (!keepsAudible && publicationKey != activePublishedSelectionKey)
         {
             revokeAuditionPublication();
-            if (blind.ongoing()) invalidateBlind(); else selectA();
+            if (blind.ongoing())
+            {
+                if (!versionBlindWaiting.load (std::memory_order_acquire)) invalidateBlind();
+            }
+            else selectA();
         }
         next.sourceSampleRateHz = selectedSource->audio.sampleRateHz;
         // OS-prepared display evidence is independent of permission to resample audition audio.
@@ -440,15 +448,18 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
                              || (!ready.load (std::memory_order_acquire) && !openAlready)))
         {
             prepared.staged = true;
+            if (vSwap)
+            {
+                { const juce::ScopedLock lock (stateLock); cancelVReaderSwapLocked(); }
+                if (retireVReaderSwap (vSwap->serial) != AudioPages::Retirement::released) return;
+            }
+            if (!releaseDiscardedBank()) return;
             auto& staging = nextPages();
             const auto pinned = std::make_shared<revision_detail::PinnedSource> (selectedSource);
            #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
             observeReferenceSwitchPages (this, selection.generation, *selectedSource, true);
            #endif
-            const auto failure = staging.open (*selectedSource, configuration.sampleRate, configuration.channels, true,
-                [this, pinned] (RuntimeFileRevision& revision) { return pinned->verified (sourceRepository, revision); }, pinned->input(),
-                [pinned] { return pinned->sameIdentity(); }, [pinned] { return pinned->wasRejected(); },
-                pinned->authorityOwner(), pinned->invalidation(), pinned->initialInvalidation(), [pinned] { return pinned->readSucceeded(); },
+            const auto failure = staging.openPinned (pinned, sourceRepository, configuration.sampleRate, configuration.channels, true,
                 songsOnly.load (std::memory_order_acquire) ? mappedCueStart : std::int64_t { -1 });
            #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
             observeReferenceSwitchPages (this, selection.generation, *selectedSource, false);
@@ -458,6 +469,11 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
                 if (holdSelectionForSourceRetry (failure, failure != "reference_source_revalidating")) return;
                 failClosedToA(); prepared.next.state = failure == "reference_source_revalidating" ? RuntimeState::waiting : RuntimeState::rejected;
                 prepared.next.rejectionCode = failure; publish (std::move (prepared.next)); return;
+            }
+            if (versionComparison)
+            {
+                prepared.stagedBank = &staging;
+                prepared.stagedOpen = staging.openGeneration();
             }
             staging.setPinnedCue (mappedCueStart, mappedCueEnd, true);
             staging.request (mappedCueStart); staging.service();

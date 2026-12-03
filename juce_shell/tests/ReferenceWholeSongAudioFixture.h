@@ -25,10 +25,10 @@ namespace
     [[maybe_unused]] WholeSongFixture makeWholeSongFixture (const juce::File& root, const juce::File& file,
                                             const juce::String& recording, const juce::String& version,
                                             int channels = 2, bool withLoudness = false, bool repeated = false,
-                                            int repeatedSeconds = 12)
+                                            int repeatedSeconds = 12, int distinctSeconds = 8)
     {
         WholeSongFixture result;
-        result.audio.setSize (channels, repeated ? 48000 * repeatedSeconds : result.audio.getNumSamples());
+        result.audio.setSize (channels, 48000 * (repeated ? repeatedSeconds : distinctSeconds));
         std::uint32_t noise = 713, envelope = 239;
         float amplitude = 0.1f;
         for (int frame = 0; frame < result.audio.getNumSamples(); ++frame)

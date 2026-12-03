@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <functional>
@@ -22,10 +23,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
-
 #include "ReferenceSourceFile.h"
 #include "ReferenceSourceSnapshot.h"
-
 namespace hypha::reference_audition::revision_detail
 {
 #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER) || defined(KIRIN_HYPHA_TEST_WALL_CLOCK)
@@ -35,12 +34,28 @@ inline std::atomic<void (*) (const RuntimeSource&)> sourceInitialFormatOpenHookF
 inline std::atomic<std::int64_t> monitorClockOffsetMsForTest { 0 };
 inline std::atomic<void (*)()> sourceServiceStoppingHookForTest { nullptr };
 #endif
-// currentPathRevision must reject links and use the same five-field representation.
-using PathRevision = bool (*) (const juce::File&, RuntimeFileRevision&);
 inline juce::String verify (const RuntimeSource& source, PathRevision pathRevision, RuntimeFileRevision& verified,
-                           bool prepareAudio = false, SourceSnapshotCache& snapshots = snapshotCache())
+                           bool prepareAudio = false, SourceSnapshotCache& snapshots = snapshotCache(),
+                           const RuntimeFileRevision* requested = nullptr, bool bypassCache = false,
+                           std::shared_ptr<SourceSnapshot>* detached = nullptr)
 {
     const juce::File path (source.absolutePath);
+    if (prepareAudio && requested && (bypassCache || mayRevalidateDeviceChange (source.revision, *requested)))
+    {
+        RuntimeFileRevision before, after;
+        if (!pathRevision (path, before)) return "reference_source_read_failed";
+        if (!equal (before, *requested)) return "reference_source_revalidating";
+        // This is a detached full read and decode, not a lookup in the ordinary alias.
+        // Even a successful capture has no authority to publish itself.
+        auto snapshot = std::make_shared<SourceSnapshot> (source, requested, pathRevision);
+        if (!snapshot->available()) return snapshot->reason();
+        if (!pathRevision (path, after)) return "reference_source_read_failed";
+        if (!equal (before, after) || !equal (before, snapshot->revision()))
+            return "reference_source_revalidating";
+        verified = snapshot->revision();
+        if (detached) *detached = std::move (snapshot);
+        return {};
+    }
     if (prepareAudio)
     {
         bool fresh = false;
@@ -74,7 +89,7 @@ inline juce::String verify (const RuntimeSource& source, PathRevision pathRevisi
     OpenFile stream (path); RuntimeFileRevision before, after, pathBefore, pathAfter;
     if (!stream.revision (before) || !pathRevision (path, pathBefore)) return "reference_source_read_failed";
     if (!equal (before, pathBefore)) return "reference_source_revalidating";
-    if (!sameObject (before, source.revision)) return "reference_source_changed";
+    if (!sameObject (before, source.revision) && !mayRevalidateDeviceChange (source.revision, before)) return "reference_source_changed";
 #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
     stream.enableHashHook();
 #endif
@@ -108,21 +123,34 @@ inline juce::String keyFor (const RuntimeSource& s)
         + ":" + juce::String (s.audio.channels) + ":" + juce::String (s.audio.totalSampleFrames)
         + "\n" + s.revision.deviceId + ":" + s.revision.fileId + ":" + s.revision.sizeBytes;
 }
-
 struct Authority
 {
-    std::atomic<std::uint64_t> invalidation { 0 }, unavailable { 0 };
+    std::atomic<std::uint64_t> invalidation { 0 }, unavailable { 0 }, verifiedGeneration { 0 };
+};
+// Consume only in a non-RT owner and compare the authority as well as the epoch.
+struct VerifiedDevice
+{
+    RuntimeFileRevision revision;
+    std::uint64_t generation, invalidation;
+    std::shared_ptr<const Authority> authority;
 };
 class Service final
 {
     struct Entry
     {
-        RuntimeFileRevision revision; juce::String failure, transientFailure;
+        RuntimeFileRevision revision, lastVerified;
+        std::uint64_t deviceGeneration = 0, reattachStamp = 0;
+        juce::String failure, transientFailure;
         std::shared_ptr<Authority> authority = std::make_shared<Authority>();
         bool complete = false, queued = false, failureActive = false;
+        bool requiresFreshPath = false;
         std::int64_t nextMonitorMs = 0, auditAtMs = 0, missingSinceMs = -1;
     };
-    struct Job { juce::String key; RuntimeSource source; RuntimeFileRevision requested; PathRevision path; bool monitor = false; };
+    struct Job {
+        juce::String key; RuntimeSource source; RuntimeFileRevision requested; PathRevision path;
+        bool monitor = false, requiresFreshPath = false;
+        std::function<void()> reattach;
+    };
 public:
     Service()
     {
@@ -138,26 +166,27 @@ public:
         for (auto& worker : workers) if (worker.joinable()) worker.join();
     }
     SourceSnapshotCache& snapshotCache() noexcept { return snapshots; }
+    #include "ReferenceSourceDeviceReadbackMembers.h"
     SourceRevisionResult check (const RuntimeSource& source, const RuntimeFileRevision& now, PathRevision path)
     {
         const auto key = keyFor (source);
         std::lock_guard<std::mutex> l (mutex);
         auto& e = entries[key];
         trim (key);
-        if (!sameObject (source.revision, now))
+        if (!sameObject (source.revision, now) && !mayRevalidateDeviceChange (source.revision, now))
         { return { SourceRevisionState::refused, "reference_source_changed" }; }
         if (e.transientFailure.isNotEmpty()) return { SourceRevisionState::revalidate, e.transientFailure };
         if (e.complete && equal (e.revision, now))
         {
             if (e.failure.isNotEmpty()) return { SourceRevisionState::refused, e.failure };
-            e.failureActive = false; return { SourceRevisionState::matched, {} };
+            if (!needsFreshPath (e)) { e.failureActive = false; return { SourceRevisionState::matched, {} }; }
         }
-        if (equal (source.revision, now))
+        if (!needsFreshPath (e) && equal (source.revision, now))
         { e.failureActive = false; return { SourceRevisionState::matched, {} }; }
         if (!e.queued)
         {
             if (!startWorkers()) return { SourceRevisionState::revalidate, {} };
-            try { jobs.push_back ({ key, source, now, path }); }
+            try { jobs.push_back ({ key, source, now, path, false, needsFreshPath (e), {} }); }
             catch (...) { return { SourceRevisionState::revalidate, {} }; }
             e.queued = true; wake.notify_one();
         }
@@ -173,7 +202,7 @@ public:
         auto& e = entries[key]; trim (key);
         if (!e.queued && now >= e.nextMonitorMs && startWorkers())
         {
-            jobs.push_back ({ key, source, {}, path, true });
+            jobs.push_back ({ key, source, {}, path, true, false, {} });
             e.queued = true; e.nextMonitorMs = now + 1000; wake.notify_one();
         }
         return e.authority->unavailable.load (std::memory_order_acquire);
@@ -211,42 +240,58 @@ public:
     }
     juce::String verifyInitial (const RuntimeSource& source, const RuntimeFileRevision& requested, PathRevision path)
     {
-        if (!sameObject (source.revision, requested)) return "reference_source_changed";
+        if (!sameObject (source.revision, requested) && !mayRevalidateDeviceChange (source.revision, requested)) return "reference_source_changed";
         const auto key = keyFor (source);
+        bool requiresFreshPath = false;
         {
             std::lock_guard<std::mutex> l (mutex);
             auto& e = entries[key];
             trim (key);
             if (e.complete && equal (e.revision, requested))
             {
-                if (e.failure.isEmpty()) markAvailable (e);
-                return e.failure;
+                if (e.failure.isNotEmpty()) return e.failure;
+                if (!needsFreshPath (e)) return {};
             }
             if (e.queued) return "reference_source_revalidating";
+            requiresFreshPath = needsFreshPath (e);
             e.queued = true;
         }
         RuntimeFileRevision verified, current;
+        std::shared_ptr<SourceSnapshot> detached, retired;
         juce::String failure; bool stable = false;
         try
         {
-            failure = verify (source, path, verified, true, snapshots);
-            stable = path (juce::File (source.absolutePath), current) && equal (current, requested);
+            failure = verify (source, path, verified, true, snapshots, &requested, requiresFreshPath, &detached);
+            stable = path (juce::File (source.absolutePath), current) && equal (current, requested)
+                && (failure.isNotEmpty() || equal (verified, current));
         }
         catch (...) { failure = "reference_source_revalidating"; }
         {
             std::lock_guard<std::mutex> l (mutex);
             auto& e = entries[key]; e.queued = false;
+            if (e.requiresFreshPath && !requiresFreshPath) stable = false;
+            if (stable && failure.isEmpty() && detached && !snapshots.publishChecked (source, detached, retired))
+                stable = false;
             if (stable && failure != "reference_source_read_failed" && failure != "reference_source_revalidating")
             {
-                e.revision = current; e.failure = failure; e.complete = true; e.transientFailure.clear();
+                e.revision = current; e.failure = failure; e.complete = true; e.transientFailure.clear(); invalidatePrivateReattachStamp (e);
                 e.auditAtMs = monotonicMs() + auditIntervalMs; e.nextMonitorMs = monotonicMs() + 1000;
-                if (failure.isEmpty()) markAvailable (e);
+                if (failure.isEmpty()) { recordVerifiedDevice (e, current); markAvailable (e); }
+                else if (failure == "reference_source_changed") e.requiresFreshPath = true;
             }
         }
         finished.notify_all();
         return stable || failure == "reference_source_read_failed" ? failure : "reference_source_revalidating";
     }
 #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
+    bool deferMonitorForTest (const RuntimeSource& source)
+    {
+        std::unique_lock<std::mutex> lock (mutex);
+        auto& entry = entries[keyFor (source)];
+        if (!finished.wait_for (lock, std::chrono::seconds (2), [&] { return !entry.queued; })) return false;
+        entry.nextMonitorMs = INT64_MAX;
+        return true;
+    }
     void pollMonitorForTest (const RuntimeSource& source)
     { std::lock_guard<std::mutex> l (mutex); entries[keyFor (source)].nextMonitorMs = 0; }
     void advanceMonitorForTest (const RuntimeSource& source, std::int64_t missingMs = 0, bool rehash = true)
@@ -299,26 +344,43 @@ private:
         else
         {
             { std::lock_guard<std::mutex> l (mutex); const auto& e = entries[job.key];
-              cached = e.complete && e.missingSinceMs < 0 && equal (e.revision, current) && now < e.auditAtMs;
+              // A bounded same-revision refusal only denies; it is never source proof.
+              cached = (!e.requiresFreshPath || e.failure.isNotEmpty()) && e.complete
+                  && e.missingSinceMs < 0 && equal (e.revision, current) && now < e.auditAtMs;
               if (cached) failure = e.failure; }
-            if (!cached) failure = verify (job.source, job.path, verified, false, snapshots);
+            if (!cached)
+            {
+                failure = verify (job.source, job.path, verified, false, snapshots);
+                if (failure.isEmpty() && mayRevalidateDeviceChange (job.source.revision, verified))
+                {
+                    RuntimeFileRevision after;
+                    if (!equal (current, verified) || !job.path (juce::File (job.source.absolutePath), after)
+                        || !equal (verified, after))
+                        failure = "reference_source_revalidating";
+                }
+            }
         }
         const auto completedAt = monotonicMs();
         std::lock_guard<std::mutex> l (mutex);
         auto& e = entries[job.key]; e.queued = false;
         e.nextMonitorMs = completedAt + 1000;
+        if (cached && e.requiresFreshPath && failure.isEmpty()) return;
         if (failure.isEmpty())
         {
             e.revision = cached ? current : verified; e.complete = true;
             e.failure.clear(); e.transientFailure.clear();
-            if (!cached) e.auditAtMs = completedAt + auditIntervalMs;
+            if (!cached)
+            {
+                e.auditAtMs = completedAt + auditIntervalMs;
+                recordVerifiedDevice (e, verified);
+            }
             markAvailable (e);
         }
         else
         {
             // A writer may truncate and restore this path, or change attributes during a
             // hash. Keep verified private PCM through the same short retry window as I/O.
-            if (e.missingSinceMs < 0) e.missingSinceMs = now;
+            if (e.missingSinceMs < 0) { e.missingSinceMs = now; invalidatePrivateReattachStamp (e); }
             if ((e.failureActive && failure == e.failure && equal (current, e.revision))
                 || now - e.missingSinceMs >= 3000)
             {
@@ -333,16 +395,38 @@ private:
             }
         }
     }
+    static bool needsFreshPath (const Entry& e) noexcept
+    {
+        return e.requiresFreshPath || e.missingSinceMs >= 0
+            || e.authority->unavailable.load (std::memory_order_acquire) != 0;
+    }
+    static bool verifiedNow (const Entry& e)
+    {
+        return e.complete && e.failure.isEmpty() && e.transientFailure.isEmpty() && !needsFreshPath (e)
+            && e.deviceGeneration != 0 && e.deviceGeneration != std::numeric_limits<std::uint64_t>::max()
+            && equal (e.revision, e.lastVerified);
+    }
+    static void recordVerifiedDevice (Entry& e, const RuntimeFileRevision& verified)
+    {
+        invalidatePrivateReattachStamp (e); // Different observation, even for the same hardware.
+        if (e.deviceGeneration == 0 || e.lastVerified.deviceId != verified.deviceId)
+            if (e.deviceGeneration != std::numeric_limits<std::uint64_t>::max()) ++e.deviceGeneration;
+        e.lastVerified = verified;
+        e.authority->verifiedGeneration.store (e.deviceGeneration, std::memory_order_release);
+    }
     static void markAvailable (Entry& entry)
     {
         entry.failureActive = false;
+        entry.requiresFreshPath = false;
         entry.missingSinceMs = -1;
         entry.authority->unavailable.store (0, std::memory_order_release);
     }
     static void markFailure (Entry& entry)
     {
+        invalidatePrivateReattachStamp (entry);
         if (!entry.failureActive) entry.authority->invalidation.fetch_add (1, std::memory_order_acq_rel);
         entry.failureActive = true;
+        if (entry.failure == "reference_source_changed") entry.requiresFreshPath = true;
         entry.authority->unavailable.store (sourceFailureValue (entry.failure), std::memory_order_release);
     }
     void trim (const juce::String& preserve)
@@ -365,6 +449,7 @@ private:
 #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
             testStarted.fetch_add (1);
 #endif
+            if (job.reattach) { try { job.reattach(); } catch (...) {} continue; }
             if (job.monitor)
             {
                 try { monitorOnce (job); }
@@ -372,21 +457,28 @@ private:
                 finished.notify_all(); continue;
             }
             RuntimeFileRevision verified, current;
+            std::shared_ptr<SourceSnapshot> detached, retired;
             juce::String failure; bool stable = false;
             try
             {
-                failure = verify (job.source, job.path, verified, true, snapshots);
-                stable = job.path (juce::File (job.source.absolutePath), current) && equal (current, job.requested);
+                failure = verify (job.source, job.path, verified, true, snapshots, &job.requested,
+                                  job.requiresFreshPath, &detached);
+                stable = job.path (juce::File (job.source.absolutePath), current) && equal (current, job.requested)
+                    && (failure.isNotEmpty() || equal (verified, current));
             }
             catch (...) { failure = "reference_source_revalidating"; }
             { std::lock_guard<std::mutex> l (mutex); auto& e = entries[job.key]; e.queued = false;
+              if (e.requiresFreshPath && !job.requiresFreshPath) stable = false;
+              if (stable && failure.isEmpty() && detached && !snapshots.publishChecked (job.source, detached, retired))
+                  stable = false;
               if (stable && failure != "reference_source_read_failed" && failure != "reference_source_revalidating")
               {
-                  e.revision = current; e.failure = failure; e.complete = true; e.transientFailure.clear();
+                  e.revision = current; e.failure = failure; e.complete = true; e.transientFailure.clear(); invalidatePrivateReattachStamp (e);
                 e.auditAtMs = monotonicMs() + auditIntervalMs; e.nextMonitorMs = monotonicMs() + 1000;
                   // Refusing a new reader does not revoke an existing verified copy.
                   // Only monitorOnce may confirm a failure after its retry window.
-                  if (failure.isEmpty()) markAvailable (e);
+                  if (failure.isEmpty()) { recordVerifiedDevice (e, current); markAvailable (e); }
+                  else if (failure == "reference_source_changed") e.requiresFreshPath = true;
               }
               // The worker keeps a read failure until a fresh attempt (Service::retry) drops it, so
               // polls that only wait for that attempt do not queue another hash.
@@ -395,8 +487,7 @@ private:
             finished.notify_all();
         }
     }
-    SourceSnapshotCache snapshots;
-    std::mutex mutex; std::condition_variable wake, finished; std::map<juce::String, Entry> entries;
+    SourceSnapshotCache snapshots; std::mutex mutex; std::condition_variable wake, finished; std::map<juce::String, Entry> entries;
     std::deque<Job> jobs; bool stopping = false;
 #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
     std::atomic<std::uint64_t> testStarted { 0 };

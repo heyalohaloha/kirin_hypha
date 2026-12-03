@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_core/juce_core.h>
+#include <cstdint>
 
 namespace hypha::reference_audition
 {
@@ -12,6 +13,9 @@ struct PendingAuditionView
     int slot = 0;
     Stage stage = Stage::none;
     juce::String reasonCode {}; // Preserve the reason at the stop, even if the next snapshot is ready.
+    std::uint64_t intentId = 0;
+    bool waitingOutsideVersion() const noexcept
+    { return slot == 1 && waiting() && reasonCode == "reference_resume_outside_version"; }
     bool waiting() const noexcept
     {
         return slot != 0 && (stage == Stage::play || stage == Stage::checking || stage == Stage::level);

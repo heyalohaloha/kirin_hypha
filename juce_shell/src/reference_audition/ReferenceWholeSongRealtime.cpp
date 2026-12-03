@@ -44,8 +44,14 @@ namespace hypha::reference_audition
         if (count < 1 || count > liveScratch.getNumSamples() || length <= 0
             || position == std::numeric_limits<std::int64_t>::min())
         { release(); return false; }
+        const auto fadeFrames = juce::jmax (1, sampleRateHz / 200);
         const auto seed = pendingNormalBlend.exchange (-1.0f, std::memory_order_acq_rel);
-        if (seed >= 0.0f) rtSourceBlend = seed;
+        if (seed >= 0.0f)
+        {
+            rtSourceBlend = seed;
+            rtSourceGainFrom = pendingNormalGain.load (std::memory_order_relaxed);
+            rtSourceGainFrames = fadeFrames;
+        }
         const int first = position < 0
             ? (position <= -static_cast<std::int64_t> (count) ? count : static_cast<int> (-position)) : 0;
         const auto sourceFirst = position < 0 ? 0 : position;
@@ -55,15 +61,19 @@ namespace hypha::reference_audition
         const int side = sideForStimulus (stimulus);
         const auto aGain = static_cast<float> (std::pow (10.0, aGainDb / 20.0));
         const auto bGain = static_cast<float> (std::pow (10.0, bGainDb / 20.0));
+        // During the handoff emit raw V once and ramp its last real gain at
+        // sample granularity. On ordinary blocks retain the original gain path.
+        const bool bridged = rtSourceGainFrames > 0;
         for (int channel = 0; channel < channels; ++channel)
             std::memcpy (liveScratch.getWritePointer (channel), buffer.getReadPointer (channel),
                          static_cast<size_t> (count) * sizeof (float));
-        if (available > 0 && (side == 1 || rtSourceBlend > 0.0f))
+        if (available > 0)
         {
             // JUCE keeps the two channel pointers in its inline array. This view
             // neither allocates sample memory nor resizes the prepared scratch.
             juce::AudioBuffer<float> region (buffer.getArrayOfWritePointers(), channels, first, available);
-            const auto pageResult = pages.renderResult (region, sourceFirst, bGain);
+            const auto pageResult = pages.needsReplacement() ? AudioPages::RenderResult::waitingForPages
+                                                            : pages.renderResult (region, sourceFirst, bridged ? 1.0f : bGain);
             if (pageResult != AudioPages::RenderResult::rendered)
             {
                 // A cache miss is a recoverable preparation wait, not evidence that the
@@ -91,7 +101,6 @@ namespace hypha::reference_audition
             if (attenuationHoldActive.load (std::memory_order_acquire)) buffer.applyGain (aGain);
             release(); return true;
         }
-        const auto fadeFrames = juce::jmax (1, sampleRateHz / 200);
         const auto step = 1.0f / static_cast<float> (fadeFrames);
         std::uint64_t confirmedFrames = 0;
         for (int frame = 0; frame < count; ++frame)
@@ -104,14 +113,18 @@ namespace hypha::reference_audition
             const auto rangeGain = inRange ? juce::jlimit (0.0f, 1.0f,
                 static_cast<float> (juce::jmin (sourceFrame + 1, length - sourceFrame)) / fadeFrames) : 0.0f;
             const auto blend = rtSourceBlend * rangeGain;
+            const bool transitioning = inRange && rtSourceGainFrames > 0;
+            const auto sourceGain = transitioning
+                ? rtSourceGainFrom + (bGain - rtSourceGainFrom) * (1.0f - rtSourceGainFrames * step) : bGain;
+            if (transitioning) --rtSourceGainFrames;
             for (int channel = 0; channel < channels; ++channel)
             {
                 const auto liveA = liveScratch.getSample (channel, frame) * aGain;
-                const auto output = blend > 0.0f
-                    ? liveA + (buffer.getSample (channel, frame) - liveA) * blend : liveA;
+                const auto b = buffer.getSample (channel, frame) * (bridged ? sourceGain : 1.0f);
+                const auto output = blend > 0.0f ? liveA + (b - liveA) * blend : liveA;
                 buffer.setSample (channel, frame, output);
             }
-            if (inRange && ((side == 0 && blend == 0.0f) || (side == 1 && blend == 1.0f))) ++confirmedFrames;
+            if (inRange && ((side == 0 && blend == 0.0f) || (side == 1 && blend == 1.0f && !transitioning))) ++confirmedFrames;
         }
         if (aGainDb < 0.0)
         {

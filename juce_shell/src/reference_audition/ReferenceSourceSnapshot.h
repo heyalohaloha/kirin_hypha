@@ -69,9 +69,10 @@ inline bool sourceCopyFailure (const juce::String& code)
 class SourceSnapshot final
 {
 public:
-    explicit SourceSnapshot (const RuntimeSource& source) : original (source.absolutePath)
+    explicit SourceSnapshot (const RuntimeSource& source, const RuntimeFileRevision* expected = nullptr,
+                             PathRevision pathRevision = nullptr) : original (source.absolutePath)
     {
-        valid = prepare (source);
+        valid = prepare (source, expected, pathRevision);
         if (!valid || !copied) { if (temporary.available()) temporary.payload().deleteFile(); storage.release(); }
     }
     std::shared_ptr<juce::InputStream> open() const
@@ -139,12 +140,20 @@ private:
         juce::int64 position = 0;
         bool failed = false;
     };
-    bool prepare (const RuntimeSource& source)
+    bool prepare (const RuntimeSource& source, const RuntimeFileRevision* expected, PathRevision pathRevision)
     {
         OpenFile input (original);
-        RuntimeFileRevision before, after;
+        RuntimeFileRevision before, after, atPath;
         if (!input.revision (before)) return false;
-        if (!sameObject (before, source.revision)) { failure = "reference_source_changed"; return false; }
+        if (expected)
+        {
+            if (!sameObject (source.revision, before) && !mayRevalidateDeviceChange (source.revision, before))
+                { failure = "reference_source_changed"; return false; }
+            if (!pathRevision || !pathRevision (original, atPath)) return false;
+            if (!equal (before, *expected) || !equal (before, atPath))
+                { failure = "reference_source_revalidating"; return false; }
+        }
+        else if (!sameObject (before, source.revision)) { failure = "reference_source_changed"; return false; }
         if (!temporary.available()) notice = "reference_source_copy_failed";
         else if (!storage.reserve (temporary.payload(), input.getTotalLength()))
             notice = "reference_source_cache_full";
@@ -168,7 +177,23 @@ private:
         copied = output != nullptr; output.reset();
         if (!input.complete() || !input.revision (after)) return false;
         if (!equal (before, after)) { failure = "reference_source_revalidating"; return false; }
+        if (expected && (!pathRevision (original, atPath) || !equal (before, atPath)))
+            { failure = "reference_source_revalidating"; return false; }
         if (hash != source.sourceFileSha256) { failure = "reference_source_changed"; return false; }
+        if (expected)
+        {
+            if (!input.setPosition (0)) return false;
+            juce::AudioFormatManager formats; formats.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (std::make_unique<BorrowedInput> (input)));
+            if (input.readFailed()) return false;
+            if (!input.revision (after) || !pathRevision (original, atPath)) return false;
+            if (!equal (before, after) || !equal (before, atPath))
+                { failure = "reference_source_revalidating"; return false; }
+            if (!reader) { failure = "reference_source_decode_failed"; return false; }
+            if (static_cast<std::int64_t> (std::llround (reader->sampleRate)) != source.audio.sampleRateHz
+                || reader->numChannels != source.audio.channels || reader->lengthInSamples != source.audio.totalSampleFrames)
+                { failure = "reference_source_audio_mismatch"; return false; }
+        }
         verifiedRevision = before; return true;
     }
     void abandonCopy (const char* code)
@@ -219,32 +244,77 @@ public:
         const auto found = copies.find (key);
         return found == copies.end() ? nullptr : found->second.copy.lock();
     }
+    // Only a checked reservation may call this. Moving the retired strong reference out
+    // prevents filesystem cleanup while the cache or reservation locks are held.
+    bool publishChecked (const RuntimeSource& source, const std::shared_ptr<SourceSnapshot>& copy,
+                         std::shared_ptr<SourceSnapshot>& retired) noexcept
+    {
+        return publishCheckedIf (source, copy, retired, [] { return true; });
+    }
+
+    template<class Commit>
+    bool publishCheckedIf (const RuntimeSource& source, const std::shared_ptr<SourceSnapshot>& copy,
+                           std::shared_ptr<SourceSnapshot>& retired, Commit commit) noexcept
+    {
+        try
+        {
+            if (!source.preparedAudio || !copy || !copy->available()) return false;
+            auto key = keyFor (source);
+            const std::lock_guard<std::mutex> lock (mutex);
+            auto& alias = copies[key];
+            if (!commit()) return false;
+            alias.copy = copy;
+            retired = std::move (source.preparedAudio->snapshot);
+            *source.preparedAudio = {std::move (key), copy};
+            return true;
+        }
+        catch (...) { return false; }
+    }
 #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
     ~SourceSnapshotCache() { if (auto hook = snapshotCacheDestroyedHookForTest.load()) hook(); }
 #endif
-    std::shared_ptr<SourceSnapshot> get (const RuntimeSource& source, bool* freshlyVerified = nullptr)
+    std::shared_ptr<SourceSnapshot> get (const RuntimeSource& source, bool* freshlyVerified = nullptr,
+                                         const RuntimeFileRevision* expected = nullptr,
+                                         PathRevision pathRevision = nullptr, bool bypassCache = false)
     {
         if (freshlyVerified) *freshlyVerified = false;
         const auto key = keyFor (source);
+        // Verified revisions cannot share a copy for another actual five-field revision.
+        const auto requestKey = expected ? key + "\nexpected:"
+            + expected->deviceId + ":" + expected->fileId + ":" + expected->sizeBytes + ":"
+            + expected->modifiedTimeNs + ":" + expected->changedTimeNs
+            + ":" + juce::String (source.audio.sampleRateHz) + ":" + juce::String (source.audio.channels)
+            + ":" + juce::String (source.audio.totalSampleFrames) : key;
         std::shared_ptr<Request> request;
         {
             const std::lock_guard<std::mutex> lock (mutex);
             const auto& prepared = *source.preparedAudio;
-            if (prepared.snapshot && prepared.key == key) return prepared.snapshot;
+            if (!expected && !bypassCache && prepared.snapshot && prepared.key == key) return prepared.snapshot;
             for (auto i = copies.begin(); i != copies.end();)
                 if (i->second.copy.expired() && i->second.request.expired()) i = copies.erase (i); else ++i;
-            auto& entry = copies[key];
-            if (auto copy = entry.copy.lock()) { *source.preparedAudio = {key, copy}; return copy; }
-            request = entry.request.lock();
-            if (!request) entry.request = request = std::make_shared<Request>();
+            auto& entry = copies[requestKey];
+            if (bypassCache)
+            {
+                // Past copies remain owned by established readers but are not proof of the path now.
+                request = std::make_shared<Request>();
+            }
+            else
+            {
+                if (auto copy = entry.copy.lock(); copy && (!expected || equal (copy->revision(), *expected)))
+                    { *source.preparedAudio = {key, copy}; return copy; }
+                request = entry.request.lock();
+                if (!request) entry.request = request = std::make_shared<Request>();
+            }
         }
         // Only callers for this source wait for its copy. Never hold the cache lock over I/O.
-        std::call_once (request->once, [&] { request->copy = std::make_shared<SourceSnapshot> (source); });
+        std::call_once (request->once, [&] { request->copy = std::make_shared<SourceSnapshot> (source, expected, pathRevision); });
         auto copy = request->copy;
         if (freshlyVerified) *freshlyVerified = true;
         if (copy->available())
         {
             const std::lock_guard<std::mutex> lock (mutex);
+            copies[requestKey].copy = copy;
+            // Keep already playing owners intact. Future opens use the newly checked object.
             copies[key].copy = copy;
             *source.preparedAudio = {key, copy};
         }

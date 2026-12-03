@@ -62,9 +62,11 @@ juce::String Component::requestRole (int slot)
 {
     const auto& button = slot == 1 ? bButton : slot == 2 ? cButton : slot == 3 ? refButton : aButton;
     if (! button.isVisible() || ! button.isEnabled()) return notHere;
+    checkChangeNotice.clear();
+    statusStrip.repaint();
     if (slot == 0) { if (onSelectA) onSelectA(); }
     else if (slot == 3) { if (! explainReference() && onSelectRef) onSelectRef(); }
-    else if (! openLarge (slot) && ! explainUnavailable (slot == 1))
+    else if (! explainUnavailable (slot == 1))
     {
         if (slot == 1 && onSelectB) onSelectB();
         if (slot == 2 && onSelectC) onSelectC();
@@ -77,7 +79,7 @@ juce::String Component::requestCheckMatch()
 {
     if (! current.separateComparisons || current.comparisonSlot != 2) return "Available in C";
     if (current.bSelected && current.audibleComparisonSlot == 2) { if (onMatch) onMatch(); }
-    else if (! openLarge (2) && ! explainUnavailable (false) && onSelectC) onSelectC();
+    else if (! explainUnavailable (false) && onSelectC) onSelectC();
     return {};
 }
 
@@ -97,7 +99,7 @@ juce::String Component::stepSong (int direction)
     }
     if (current.comparisonSlot == 2)
     {
-        checkChangeNotice.clear(); checkChangeTarget.clear();
+        checkChangeNotice.clear();
         const auto groups = checkGroups (current.checks);
         const auto* group = currentGroup (groups, current.checkId);
         return choose (stepIn (group != nullptr ? idsOf (group->songs) : juce::StringArray(), current.checkId, direction), onSelectCheck);
@@ -157,7 +159,7 @@ juce::String Component::stepCue (int direction)
 juce::String Component::stepSet (int direction)
 {
     if (isBlindSession (current.blindPhase) || ! current.separateComparisons) return notHere;
-    if (current.comparisonSlot != 3) { checkChangeNotice.clear(); checkChangeTarget.clear(); return choose (stepIn (idsOf (current.presets), current.presetId, direction), onSelectPreset); }
+    if (current.comparisonSlot != 3) { checkChangeNotice.clear(); return choose (stepIn (idsOf (current.presets), current.presetId, direction), onSelectPreset); }
     return choose (stepIn (idsOf (current.songSets), current.songSetId, direction), onSelectSongSet);
 }
 }

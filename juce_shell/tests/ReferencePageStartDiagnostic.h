@@ -161,6 +161,19 @@ inline void testReferencePageStart (const juce::File& sandbox, bool switching, b
     require (repeated.active == intent.active && repeated.intent == intent.intent
                  && repeated.generation == intent.generation && repeated.switchingSlot == intent.switchingSlot,
              "service cannot consume and recreate an explicit intent while it waits");
+    if (switching && change == PageWaitChange::none && !cancelWait && !startBoundary)
+    {
+        for (int ch = 0; ch < 2; ++ch) input.copyFrom (ch, 0, base.audio, ch, cursor, 256);
+        original.makeCopyOf (input, true);
+        c.observeAInput (input, cursor, true, true, false);
+        require (!c.renderSelectedB (input, cursor, true, false, false), "G5: bypass never emits a comparison");
+        for (int ch = 0; ch < 2; ++ch) for (int f = 0; f < 256; ++f)
+            require (input.getSample (ch,f) == original.getSample (ch,f), "G5: bypass is bit-identical A");
+        c.servicePendingAudition (-22, -6, true);
+        require (c.snapshot().selectedVersionId == ids[1] && c.snapshot().pendingAudition.intentId == intent.intent,
+            "G5: bypass keeps the same V2 switch reservation");
+        c.observeAInput (input, cursor, true, true, true);
+    }
     if (change == PageWaitChange::transportStop)
     {
         c.observeTransport (cursor, true, false);
@@ -193,6 +206,9 @@ inline void testReferencePageStart (const juce::File& sandbox, bool switching, b
         supplied = pages.readyAt (cursor, 256);
         c.servicePendingAudition (-22, -6, true);
         resumed = feed (true, false);
+        if (switching && change == PageWaitChange::none && !cancelWait && !startBoundary)
+            require (resumed && c.snapshot().selectedVersionId == ids[1] && c.snapshot().audibleComparisonSlot == 1,
+                "G5: lifting bypass starts the selected V2 without another press");
     }
     const bool expectedResume = !cancelWait && (change != PageWaitChange::transportStop || switching);
     const auto finishedIntent = control::pageIntentFactsFor (c, {});

@@ -71,8 +71,10 @@ bool ReferenceComparisonController::admit (int slot, bool active)
             && output_owner::decide (output_owner::Activity::audition, outside | ownStatesLocked()).refused())
             return false;
         if ((gateOwners & 2) != 0 && !version.canTransferOutputGate()) return false;
-        if ((gateOwners & 4) != 0 && !check.canTransferOutputGate()) return false;
-        if ((gateOwners & 8) != 0 && !reference.canTransferOutputGate()) return false;
+        // The granted BLIND owns a provisional V gate; normal C/B keep audio until START commits.
+        const bool blindTransfer = slot == 1 && blindGuardOwned;
+        if (!blindTransfer && (gateOwners & 4) != 0 && !check.canTransferOutputGate()) return false;
+        if (!blindTransfer && (gateOwners & 8) != 0 && !reference.canTransferOutputGate()) return false;
         if (gateOwners == 0)
         {
             if(gate && !gate(true)) return false;
@@ -122,10 +124,11 @@ output_owner::Decision ReferenceComparisonController::outputDecision (output_own
 
 void ReferenceComparisonController::configure (RuntimeIdentity identity, double rate, int channels)
 {
-    clearPendingAudition();
+    const juce::ScopedLock transaction (targetChoiceLock);
+    invalidateBlindWait(); clearPendingAudition();
     {
         const juce::ScopedLock lock (selectionLock);
-        ++aWindowEpoch;
+        ++aWindowEpoch; ++restoreEpoch;
         if (receiverId != identity.runtimeInstanceId && ! pendingSettings) versionId.clear();
         receiverId = identity.runtimeInstanceId;
         versionChosen.store (versionId.isNotEmpty(), std::memory_order_release);
@@ -203,6 +206,7 @@ void ReferenceComparisonController::restoreSettings (const ReferenceComparisonSe
     {
         const juce::ScopedLock lock (selectionLock);
         visualPreferences->setAWindows (value.aWindows);
+        ++restoreEpoch;
         ++aWindowEpoch;
         versionId = value.version.candidateId.isEmpty() ? juce::String {} : value.version.target();
         versionAuto = value.versionAuto && versionId.isNotEmpty();
@@ -240,6 +244,13 @@ Snapshot ReferenceComparisonController::snapshot()
     result.visualTimeline = visual.snapshot();
     result.visualPreferences = visualPreferences;
     result.aWindowTarget = { slot, aWindowEpoch };
+    result.referenceRestoreEpoch = restoreEpoch;
+    result.startIntent = startOwner.view();
+    result.expiredCrossRoleBlindId = expiredCrossRoleBlindId; result.expiredCrossRoleSlot = expiredCrossRoleSlot;
+    result.referenceSafetyEpoch = blindSafetyEpoch.load (std::memory_order_acquire);
+    result.offlineRenderEpoch = offlineRenderEpoch.load (std::memory_order_acquire);
+    const auto editor = referenceEditorGeneration.load (std::memory_order_acquire);
+    result.referenceEditorEpoch = (editor & 1u) != 0 ? editor : 0;
     const auto viewedMap = slotController (slot).visualBinding();
     const auto versionMap = version.visualBinding();
     std::int64_t visualPosition = 0;
@@ -292,7 +303,10 @@ Snapshot ReferenceComparisonController::snapshot()
     result.referenceReady = songPublished && r.state == RuntimeState::ready && r.auditionBuffered;
     result.referenceArmable = songPublished && r.playbackIdentity.isNotEmpty() && r.blindPhase == BlindPhase::inactive;
     appendPendingAudition (result, versionMap, slot == 2 ? viewedMap : check.visualBinding());
-    result.blindEligible = slot == 1 && result.versionReady && b.blindEligible;
+    const bool bufferedBlind = b.bSelected && b.sourceKind == "work_version" && b.state == RuntimeState::ready
+        && result.selectedVersionId == b.presetId + "/" + b.checkId + "/" + b.candidateId
+        && b.auditionPages == AuditionPageState::ready && version.normalSwapSession (b.selectionGeneration);
+    result.blindEligible = slot == 1 && (result.versionReady || bufferedBlind) && b.blindEligible;
     if (slot == 1 && versionId.isEmpty())
     {
         result.state = RuntimeState::waiting;
@@ -324,6 +338,7 @@ Snapshot ReferenceComparisonController::snapshot()
 // 押した後の待ちがあるときは何もしない（利用者の選択を崩さない）。
 bool ReferenceComparisonController::selectVersion (const juce::String& id, bool automatic)
 {
+    const juce::ScopedLock transaction (targetChoiceLock);
     if (trialActive()) return false;
     if (automatic)
     {
@@ -332,10 +347,10 @@ bool ReferenceComparisonController::selectVersion (const juce::String& id, bool 
         const juce::ScopedLock lock (selectionLock);
         if (versionId.isNotEmpty() && ! versionAuto) return false;  // 利用者が選んだ Version は替えない
     }
-    if (! version.selectLibraryVersion (id)) return false;
+    if (! version.selectLibraryVersion (id, automatic)) return false;
     { const juce::ScopedLock lock (selectionLock); versionId = id; versionAuto = automatic; }
     versionChosen.store (id.isNotEmpty(), std::memory_order_release);
-    if (! automatic) continueAfterSwitch (1);
+    if (!automatic) { invalidateBlindWait(); continueAfterSwitch (1); }
     setPresented (true);
     return true;
 }
@@ -422,7 +437,9 @@ bool ReferenceComparisonController::removeTarget (const juce::String& id)
 }
 bool ReferenceComparisonController::selectVisualSlot (int slot)
 {
+    const juce::ScopedLock transaction (targetChoiceLock);
     if ((slot != 1 && slot != 2 && slot != 3) || trialActive()) return false;
+    if (slot != 1) invalidateBlindWait();
     {
         const juce::ScopedLock lock (selectionLock);
         if (viewedSlot.exchange (slot, std::memory_order_acq_rel) != slot) ++aWindowEpoch;

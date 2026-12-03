@@ -3,7 +3,8 @@
 // 状態の帯。全ての段階が 聴ける／準備中／できない のどれか 1 つに入り、準備中とできないには進め方か
 // 直し方が 1 つ書いてある。聴いているあいだは合わせ方（追従・固定・上限で保持・原音量）を言う。
 #include "ReferenceGuideContractTest.h"
-
+#include "ReferencePlaybackWaitTextTest.h"
+#include "ReferenceRequestFailureLineTest.h"
 #include "../src/HyphaLanguage.h"
 #include "../src/HyphaReferenceStatusModel.h"
 #include "../src/HyphaReferencePreparationWatch.h"
@@ -17,6 +18,7 @@ namespace hypha::tests
 inline void verifyReferenceStatusLine()
 {
     using namespace reference_guide_contract;
+    reference_playback_wait_text_test::verify (named ("ready"));
     using reference_ui::StatusKind;
     using Step = reference_ui::SourceStep;
     for (auto value = static_cast<int> (Step::ready); value <= static_cast<int> (Step::attention); ++value)
@@ -41,7 +43,7 @@ inline void verifyReferenceStatusLine()
     playing.separateComparisons = true;
     const auto pre = juce::String (juce::CharPointer_UTF8 ("  /  PRE \xce\x94 PAUSED"));
     for (const auto& [slot, tracking, original, expected] : {
-             std::tuple { 1, Tracking::following, false, "V FOLLOWING A (LAST 10 S)" },
+             std::tuple { 1, Tracking::following, false, "V FOLLOWING A (LAST 10 s)" },
              std::tuple { 2, Tracking::fixed, false, "C MATCHED AND FIXED" },
              std::tuple { 2, Tracking::none, true, "C ORIGINAL LEVEL" } })
     {
@@ -51,8 +53,11 @@ inline void verifyReferenceStatusLine()
         const auto line = reference_ui::referenceStatusLine (playing);
         require (line.kind == StatusKind::ready && line.text == juce::String (expected) + pre,
                  "an audible role says how its level is held: " + line.text);
-        require (i18n::translate (line.text, i18n::Language::japanese) != line.text,
-                 "the audible line reads in Japanese: " + line.text);
+        const auto japanese = i18n::translate (line.text, i18n::Language::japanese);
+        require (japanese != line.text, "the audible line reads in Japanese: " + line.text);
+        if (tracking == Tracking::following)
+            require (japanese.startsWith (juce::String::fromUTF8 (u8"V音量をAに合わせ中 ／ 直近10秒")),
+                     "the compact wording keeps the audible role, loudness, A, 10 seconds and continuing match");
     }
     for (const int slot : { 1, 3 })
         for (const double residual : { -2.0, -0.5, 0.0, 0.5, 2.0 })
@@ -61,14 +66,19 @@ inline void verifyReferenceStatusLine()
             limited.comparisonSlot = limited.audibleComparisonSlot = slot; limited.originalAudition = false;
             limited.tracking = Tracking::following; limited.rangeShortfallDb = residual;
             const auto text = reference_ui::referenceStatusLine (limited).text;
-            require (text.contains ("FOLLOW LIMIT") == (std::abs (residual) > 0.5),
+            require (text.contains ("LEVEL MATCH LIMIT") == (std::abs (residual) > 0.5),
                      "only a residual outside tolerance shows the range limit tag");
             if (std::abs (residual) > 0.5)
-                require (text.startsWith (juce::String (reference_ui::roleLetter (slot)) + " 2.0 DB")
+            {
+                const auto role = juce::String (reference_ui::roleLetter (slot));
+                const auto signedJapanese = juce::String::fromUTF8 (residual > 0
+                    ? u8"の音量はAより2.0 dB小さい（調整上限）"
+                    : u8"の音量はAより2.0 dB大きい（調整上限）");
+                require (text.startsWith (role + " 2.0 dB")
                              && text.contains (residual > 0 ? "UNDER A" : "OVER A")
-                             && i18n::translate (text, i18n::Language::japanese).contains (juce::String::fromUTF8 (u8"Aより2.0 dB"))
-                             && i18n::translate (text, i18n::Language::japanese).contains (juce::String::fromUTF8 (u8"追従上限")),
+                             && i18n::translate (text, i18n::Language::japanese).startsWith (role + signedJapanese),
                          "both roles report the signed residual first in both languages");
+            }
         }
     // 2026-11-11：B・C は A の位置を追わず Kirin OS の決めた区間を繰り返す。何を鳴らしているか（区間とループ）を先に、
     // 音量の合わせ方をその後に言う（区間が役の名前を言う）。区間が分からなければ今までどおり役の名前で言う。
@@ -78,9 +88,9 @@ inline void verifyReferenceStatusLine()
         c.cuePart = reference_audition::CuePart::chorus; c.cueStartSeconds = 173.0; c.cueEndSeconds = 187.0; c.cueLoops = true;
         const auto line = reference_ui::referenceStatusLine (c).text;
         const auto japanese = i18n::translate (line, i18n::Language::japanese);
-        require (line == "C CHORUS 2:53-3:07 LOOP  /  LEVEL FOLLOWS A (LAST 10 S)" + pre
+        require (line == "C CHORUS 2:53-3:07 LOOP  /  LEVEL FOLLOWS A (LAST 10 s)" + pre
                      && japanese.contains (juce::String::fromUTF8 (u8"Cサビ 2:53-3:07 繰り返し"))
-                     && japanese.contains (juce::String::fromUTF8 (u8"音量はA直近10秒に追従")),
+                     && japanese.contains (juce::String::fromUTF8 (u8"音量をAに合わせ中  ／  直近10秒")),
                  "C names its looped section, then how its level is held, in both languages: " + line + " / " + japanese);
         auto b = playing;
         b.comparisonSlot = b.audibleComparisonSlot = 3; b.tracking = Tracking::following; b.originalAudition = false; b.rangeShortfallDb = 2.0;
@@ -89,9 +99,9 @@ inline void verifyReferenceStatusLine()
         b.songFacts[0].partStartSeconds = 10.0; b.songFacts[0].partEndSeconds = 25.0;
         const auto bLine = reference_ui::referenceStatusLine (b).text;
         const auto bJapanese = i18n::translate (bLine, i18n::Language::japanese);
-        require (bLine == "B CUE 0:10-0:25 LOOP  /  2.0 DB UNDER A (FOLLOW LIMIT)" + pre
+        require (bLine == "B CUE 0:10-0:25 LOOP  /  2.0 dB UNDER A (LEVEL MATCH LIMIT)" + pre
                      && bJapanese.contains (juce::String::fromUTF8 (u8"BのCue 0:10-0:25 繰り返し"))
-                     && bJapanese.contains (juce::String::fromUTF8 (u8"Aより2.0 dB小さい（追従上限）")) && ! bJapanese.contains ("%"),
+                     && bJapanese.contains (juce::String::fromUTF8 (u8"音量がAより2.0 dB小さい（調整上限）")) && ! bJapanese.contains ("%"),
                  "B names the section of the song that plays, and a follow limit without repeating the role: " + bLine + " / " + bJapanese);
         b.referenceWraps = false; b.rangeShortfallDb = 0.0; b.originalAudition = true;
         require (reference_ui::referenceStatusLine (b).text == "B CUE 0:10-0:25  /  ORIGINAL LEVEL" + pre,
@@ -105,7 +115,7 @@ inline void verifyReferenceStatusLine()
         other.audibleHeard = true;
         const auto line = reference_ui::referenceStatusLine (other).text;
         const auto japanese = i18n::translate (line, i18n::Language::japanese);
-        require (line == juce::String::fromUTF8 (u8"C PAGE · V PLAYING  /  V FOLLOWING A (LAST 10 S)") + pre
+        require (line == juce::String::fromUTF8 (u8"C PAGE · V PLAYING  /  V FOLLOWING A (LAST 10 s)") + pre
                      && japanese.contains (juce::String::fromUTF8 (u8"Cの画面")) && japanese.contains (juce::String::fromUTF8 (u8"Vを再生中")),
                  "a page other than the role that sounds says both, in both languages: " + line + " / " + japanese);
         other.status = "LOADING V AT PLAYHEAD / KEEP PLAYING"; other.audibleHeard = false;
@@ -125,7 +135,7 @@ inline void verifyReferenceStatusLine()
         auto line = reference_ui::referenceStatusLine (returned);
         auto japanese = i18n::translate (line.text, i18n::Language::japanese);
         require (line.text == "B: KIRIN OS CHANGED THE SECTION / PRESS B TO HEAR IT"
-                     && japanese == juce::String::fromUTF8 (u8"B：Kirin OSで区間が変わりました ／ Bを押すと新しい音"),
+                     && japanese == juce::String::fromUTF8 (u8"B：Kirin OSで区間が変わりました ／ Bを押すと聴けます"),
                  "a section Kirin OS changed says why A plays and how to hear it: " + line.text + " / " + japanese);
         returned.comparisonSlot = 2; returned.checkStep = Step::chooseSource; returned.publicationReturn = 2;
         line = reference_ui::referenceStatusLine (returned);
@@ -180,8 +190,8 @@ inline void verifyReferenceStatusLine()
                  "the publication notice on the B page reads as one Japanese sentence: " + issueJapanese);
         // つないで探すのは型の無い 1 文だけ。「A %1 / %2 S」の型が別々の 2 つ（グラフの凡例）を取らない。
         const auto ja = [] (const char* text) { return i18n::translate (text, i18n::Language::japanese); };
-        const auto legend = ja ("A LAST 18 S / C LOUDEST 30 S / TARGET RANGE");
-        require (legend == ja ("A LAST 18 S") + juce::String::fromUTF8 (u8" ／ ") + ja ("C LOUDEST 30 S")
+        const auto legend = ja ("A LAST 18 s / C LOUDEST 30 s / TARGET RANGE");
+        require (legend == ja ("A LAST 18 s") + juce::String::fromUTF8 (u8" ／ ") + ja ("C LOUDEST 30 s")
                                + juce::String::fromUTF8 (u8" ／ ") + ja ("TARGET RANGE")
                      && ! legend.contains ("LAST"),
                  "separate legend facts keep their own translations: " + legend);
@@ -192,18 +202,18 @@ inline void verifyReferenceStatusLine()
     playing.originalAudition = false;
     playing.heldAttenuationDb = -8.04;
     const auto lowered = reference_ui::referenceStatusLine (playing);
-    require (lowered.kind == StatusKind::ready && lowered.text == "B FOLLOWING A (LAST 10 S)  /  A LOWERED 8.0 DB" + pre
+    require (lowered.kind == StatusKind::ready && lowered.text == "B FOLLOWING A (LAST 10 s)  /  A LOWERED 8.0 dB" + pre
                  && i18n::translate (lowered.text, i18n::Language::japanese).contains (juce::CharPointer_UTF8 ("A\xe3\x82\x92" "8.0 dB")),
              "a held attenuation is named while a role plays, in both languages: " + lowered.text);
     // 2026-10-05（300%）：足元の RETURN（+x dB）が下げた量を言っているときは、状態の文では言わない。
-    require (reference_ui::referenceStatusLine (playing, true).text == "B FOLLOWING A (LAST 10 S)" + pre,
+    require (reference_ui::referenceStatusLine (playing, true).text == "B FOLLOWING A (LAST 10 s)" + pre,
              "with RETURN in the footer the line does not say the held attenuation twice");
     // A との差（上限で届かない量）は下げた量より先（入りきらなければ後ろの区切りから省く）。
     {
         auto both = playing;
         both.peakShortfallDb = 0.3;
         require (reference_ui::referenceStatusLine (both).text
-                     == "B FOLLOWING A (LAST 10 S)  /  0.3 DB UNDER A (PEAK LIMIT)  /  A LOWERED 8.0 DB" + pre,
+                     == "B FOLLOWING A (LAST 10 s)  /  0.3 dB UNDER A (PEAK LIMIT)  /  A LOWERED 8.0 dB" + pre,
                  "the line keeps its parts in order of importance");
     }
     playing.heldAttenuationDb = 0.0;
@@ -215,7 +225,7 @@ inline void verifyReferenceStatusLine()
     heldReady.status = "READY / A REMAINS LIVE";
     heldReady.heldAttenuationDb = -7.24;
     const auto heldLine = reference_ui::referenceStatusLine (heldReady);
-    require (heldLine.text == juce::String::fromUTF8 (u8"C PAGE · A LOWERED 7.2 DB / PRESS C")
+    require (heldLine.text == juce::String::fromUTF8 (u8"C PAGE · A LOWERED 7.2 dB / PRESS C")
                  && i18n::translate (heldLine.text, i18n::Language::japanese).contains (juce::CharPointer_UTF8 ("A\xe3\x82\x92" "7.2 dB")),
              "A lowered after a role still says how far, in both languages: " + heldLine.text);
     require (reference_ui::referenceStatusLine (heldReady, true).text == juce::String::fromUTF8 (u8"C PAGE · A PLAYING / PRESS C"),
@@ -229,12 +239,12 @@ inline void verifyReferenceStatusLine()
     offered.peakShortfallDb = 7.0;
     offered.action = { reference_ui::ActionKind::lowerAAndPlay, { 3, -8.0, "b-song", 1, 1 } };
     const auto offerLine = reference_ui::referenceStatusLine (offered);
-    require (offerLine.kind == StatusKind::ready && offerLine.text.contains ("7.0 DB UNDER A")
-                 && i18n::translate ("LOWER A 8.0 DB", i18n::Language::japanese) != "LOWER A 8.0 DB",
+    require (offerLine.kind == StatusKind::ready && offerLine.text.contains ("7.0 dB UNDER A")
+                 && i18n::translate ("LOWER A 8.0 dB", i18n::Language::japanese) != "LOWER A 8.0 dB",
              "a role short of A keeps playing, says how far short, and its button says the fix: " + offerLine.text);
 
     offered.rangeShortfallDb = 9.0;
-    require (reference_ui::referenceStatusLine (offered).text == "9.0 DB UNDER A",
+    require (reference_ui::referenceStatusLine (offered).text == "9.0 dB UNDER A",
              "when both limits apply the compact approval line reports the actual remaining difference");
 
     // 2026-10-04：上限で 0.5 dB 以下だけ届かず、上限まで上げて鳴らしているときは、その量を言う。
@@ -242,11 +252,15 @@ inline void verifyReferenceStatusLine()
         auto under = playing;
         under.peakShortfallDb = 0.3;
         const auto line = reference_ui::referenceStatusLine (under).text;
-        require (line.contains ("0.3 DB UNDER A (PEAK LIMIT)")
-                     && i18n::translate (line, i18n::Language::japanese).contains (juce::String::fromUTF8 (u8"Aより0.3 dB小さい（Peak上限）")),
-                 "a role played at the ceiling short of A says by how much, in both languages");
+        const auto japanese = i18n::translate (line, i18n::Language::japanese);
+        require (line.contains ("0.3 dB UNDER A (PEAK LIMIT)")
+                     && japanese.contains (juce::String::fromUTF8 (u8"音量はAより0.3 dB小・ピーク上限")),
+                 "a role played at the ceiling short of A says by how much, in both languages: " + line + " / " + japanese);
         under.peakShortfallDb = 0.0;
-        require (! reference_ui::referenceStatusLine (under).text.contains ("UNDER A"), "a full match says nothing about it");
+        const auto matched = reference_ui::referenceStatusLine (under).text;
+        require (! matched.contains ("UNDER A")
+                     && ! i18n::translate (matched, i18n::Language::japanese).contains (juce::String::fromUTF8 (u8"ピーク上限")),
+                 "a full match says nothing about it in either language");
     }
     // gain の読みは鳴っている役の値だけ（合わせ方は状態の文が言う。2 度言うと状態の文が切れる）。下げた A は足す。
     playing.originalAudition = false;
@@ -340,12 +354,12 @@ inline void verifyReferenceStatusLine()
         require (reference_ui::referenceStatusLine (preparing).text == juce::String::fromUTF8 (u8"B PAGE · A PLAYING / PRESS B"),
                  "a ready song names the page, that A plays, and the press that plays it");
         using P = reference_audition::RuntimeSongPreparation;
-        require (reference_ui::preparationWord (P { "pending", "queued", {}, {}, "working", 3 }) == "3 AHEAD"
+        require (reference_ui::preparationWord (P { "pending", "queued", {}, {}, "working", 3 }) == "3 AHEAD IN QUEUE"
                      && reference_ui::preparationWord (P { "pending", "resolving", {}, {}, "working", 0 }) == "CHECKING"
                      && reference_ui::preparationWord (P { "pending", {}, "source_unavailable", "automatic", "idle", 0 }) == "NOT FOUND"
                      && reference_ui::preparationWord (P { "playable", "queued", {}, {}, "working", 0 }).isEmpty()
                      && reference_ui::preparationWord (P {}).isEmpty()
-                     && i18n::translate ("3 AHEAD", i18n::Language::japanese) != "3 AHEAD",
+                     && i18n::translate ("3 AHEAD IN QUEUE", i18n::Language::japanese) != "3 AHEAD IN QUEUE",
                  "the B list says what Kirin OS is doing for a song that cannot play yet");
     }
 
@@ -414,7 +428,7 @@ inline void verifyReferenceStatusLine()
         require (watch.observe (1, Step::aligning, false, true, now > 230.0, now).isEmpty(),
                  "aligning counts only the time the DAW plays");
     // 30 秒再生しても合わないときは、黙って待たせず 1.1.53 の文で何が起きているかと直し方を言う（待ちは続ける）。
-    require (watch.observe (1, Step::aligning, false, true, true, 261.0) == "NO MATCH IN 30 S OF PLAY / CHOOSE THE VERSION AGAIN",
+    require (watch.observe (1, Step::aligning, false, true, true, 261.0) == "NO MATCH IN 30 s OF PLAY / CHOOSE THE VERSION AGAIN",
              "30 s of play without a match says so and what to do");
     // 合わない音では 4 秒の録りごとに「一致未確認」と「位置合わせ中」が入れ替わる。段が入れ替わっても再生 30 秒の
     // 数えは続き、超えたらどちらの段でも同じ文を出したまま待つ（2026-10-31 Mac REAPER V3：案内が一度も出なかった）。
@@ -426,10 +440,10 @@ inline void verifyReferenceStatusLine()
                      "under 30 s of play neither step is overdue");
         for (double now = 29.5; now <= 30.0; now += 0.5) alternating.observe (1, Step::aligning, false, true, true, now);
         require (alternating.observe (1, Step::noMatchingPassage, false, true, true, 30.5)
-                     == "NO MATCH IN 30 S OF PLAY / CHOOSE THE VERSION AGAIN",
+                     == "NO MATCH IN 30 s OF PLAY / CHOOSE THE VERSION AGAIN",
                  "a transient no-match does not restart the 30 s count");
         require (alternating.observe (1, Step::aligning, false, true, true, 31.0)
-                     == "NO MATCH IN 30 S OF PLAY / CHOOSE THE VERSION AGAIN",
+                     == "NO MATCH IN 30 s OF PLAY / CHOOSE THE VERSION AGAIN",
                  "the alignment overdue stays while the steps keep alternating");
         auto flipped = named ("ready");
         flipped.separateComparisons = true;
@@ -438,7 +452,7 @@ inline void verifyReferenceStatusLine()
         flipped.preparationOverdue = reference_ui::stageOf (Step::aligning).overdue;
         const auto flippedLine = reference_ui::referenceStatusLine (flipped);
         require (flippedLine.kind == StatusKind::waiting
-                     && flippedLine.text == "V: NO MATCH IN 30 S OF PLAY / CHOOSE THE VERSION AGAIN",
+                     && flippedLine.text == "V: NO MATCH IN 30 s OF PLAY / CHOOSE THE VERSION AGAIN",
                  "the status line keeps the overdue text during the no-match step instead of flipping");
     }
     require (watch.observe (2, Step::waitingForKirinOs, false, false, false, 300.0).isEmpty()
@@ -458,7 +472,7 @@ inline void verifyReferenceStatusLine()
     require (watch.observe (2, Step::playDaw, false, true, false, 400.0).isEmpty()
                  && watch.observe (2, Step::playDaw, false, true, false, 900.0).isEmpty(),
              "waiting for the user's own action has no time limit");
-    for (const auto* reason : { "CHECKING", "NO MATCH IN 30 S OF PLAY / CHOOSE THE VERSION AGAIN" })
+    for (const auto* reason : { "CHECKING", "NO MATCH IN 30 s OF PLAY / CHOOSE THE VERSION AGAIN" })
         require (i18n::translate (juce::String ("V: ") + reason, i18n::Language::japanese) != juce::String ("V: ") + reason
                      && ! i18n::translate (juce::String ("V: ") + reason, i18n::Language::japanese).containsIgnoreCase ("NOT"),
                  "every overdue text reads in Japanese");
@@ -474,26 +488,9 @@ inline void verifyReferenceStatusLine()
     overdue.preparationOverdue = reference_ui::stageOf (Step::aligning).overdue;
     const auto alignmentOverdue = reference_ui::referenceStatusLine (overdue);
     require (alignmentOverdue.kind == StatusKind::waiting
-                 && alignmentOverdue.text == "V: NO MATCH IN 30 S OF PLAY / CHOOSE THE VERSION AGAIN",
+                 && alignmentOverdue.text == "V: NO MATCH IN 30 s OF PLAY / CHOOSE THE VERSION AGAIN",
              "an overdue alignment says what happened and what to do, and keeps waiting");
     overdue.preparationOverdue = "CHECKING";
-    for (const bool preset : { false, true })
-    for (const auto* failure : { "timed_out", "storage_unavailable", "publication_failed" })
-    {
-        reference_audition::Snapshot runtime;
-        if (preset) runtime.presetSelectionStatus = failure;
-        else runtime.candidatePreparationStatus = failure;
-        const auto request = reference_ui::runtimeStatus (runtime, overdue);
-        auto failed = overdue;
-        failed.kirinOsRequest = request.request; failed.status = request.status; failed.action = request.action;
-        require (request.action.kind == (preset ? reference_ui::ActionKind::retryPresetPreparation
-                                                : reference_ui::ActionKind::retryCandidatePreparation)
-                     && reference_ui::referenceStatusLine (failed).text == request.status,
-                 "Kirin OS request failure remains visible instead of overdue checking");
-        failed.pendingAudition.slot = 1;
-        failed.pendingAudition.stage = reference_audition::PendingAuditionView::Stage::checking;
-        require (reference_ui::referenceStatusLine (failed).text == request.status,
-                 "Kirin OS request failure remains visible while an audition waits");
-    }
+    verifyKirinOsRequestFailureStaysVisible (overdue);
 }
 }
