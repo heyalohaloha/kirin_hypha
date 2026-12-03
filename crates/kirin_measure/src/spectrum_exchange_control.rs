@@ -187,6 +187,7 @@ impl SpectrumCoordinator {
             last_presented_at: None,
             last_presented_end_samples: None,
             post_spectrum_receipt: None,
+            spectrum_wrap: None,
             analysis_mode: self.runtime.analysis_mode(),
             channel_mode: self.runtime.channel_mode(),
             spectrum_scope: self.runtime.spectrum_scope(),

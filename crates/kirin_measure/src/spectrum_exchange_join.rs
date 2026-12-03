@@ -121,6 +121,37 @@ impl SpectrumCoordinator {
     }
 }
 
+/// Which side's newest endpoint has left the endpoint that was last presented. After a missed
+/// read drops the lease, the same endpoint is exact again only if neither side moved or both did:
+/// one side alone may have wrapped a loop and come back while the other is still the lap before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SidesSincePresented {
+    presented_end_samples: i64,
+    post_moved: bool,
+    pre_moved: bool,
+}
+
+fn same_lap_since_presented(session: &mut PostSession, latest: Option<(i64, i64)>) -> bool {
+    let Some(presented) = session.last_presented_end_samples else {
+        session.spectrum_wrap = None;
+        return true;
+    };
+    let mut sides = session
+        .spectrum_wrap
+        .filter(|sides| sides.presented_end_samples == presented)
+        .unwrap_or(SidesSincePresented {
+            presented_end_samples: presented,
+            post_moved: false,
+            pre_moved: false,
+        });
+    if let Some((post, pre)) = latest {
+        sides.post_moved |= post != presented;
+        sides.pre_moved |= pre != presented;
+    }
+    session.spectrum_wrap = Some(sides);
+    sides.post_moved == sides.pre_moved
+}
+
 fn joined_spectrum_status(
     coordinator: &SpectrumCoordinator,
     session: &PostSession,
@@ -146,12 +177,13 @@ pub(super) fn store_joined_spectrum(
     let differences = local.zip(remote).map_or_else(Vec::new, |(post, pre)| {
         exact_spectrum_differences(post, pre)
     });
+    let latest_endpoints = local
+        .and_then(|history| history.newest())
+        .zip(remote.and_then(|history| history.newest()))
+        .map(|(post, pre)| (post.presentation_end_samples, pre.presentation_end_samples));
+    let same_lap = same_lap_since_presented(session, latest_endpoints);
     if let Some(difference) = differences.last() {
         let endpoint = difference.presentation_end_samples;
-        let latest_endpoints = local
-            .and_then(|history| history.newest())
-            .zip(remote.and_then(|history| history.newest()))
-            .map(|(post, pre)| (post.presentation_end_samples, pre.presentation_end_samples));
         let exact_endpoint_is_current =
             latest_endpoints.is_some_and(|(post, pre)| post == endpoint && pre == endpoint);
         if session.last_presented_end_samples != Some(endpoint) {
@@ -190,10 +222,11 @@ pub(super) fn store_joined_spectrum(
             session.last_presented_end_samples = Some(endpoint);
             return;
         }
-        if exact_endpoint_is_current {
+        if exact_endpoint_is_current && (same_lap || session.last_presented_at.is_some()) {
             if session.last_presented_at.is_none() {
                 coordinator.store_spectrum_sequence(&differences, local, false);
                 session.last_presented_at = Some(now);
+                session.spectrum_wrap = None;
             }
             return;
         }

@@ -16,6 +16,7 @@ fn confirmed_backwards_transport_boundary_restarts_the_freq_timeline() {
         last_presented_at: None,
         last_presented_end_samples: None,
         post_spectrum_receipt: None,
+        spectrum_wrap: None,
         analysis_mode: AnalysisViewMode::Spectrum,
         channel_mode: SpectrumChannelMode::Lr,
         spectrum_scope: SpectrumScope::Full,
@@ -71,6 +72,129 @@ fn confirmed_backwards_transport_boundary_restarts_the_freq_timeline() {
     runtime.shutdown_and_join();
 }
 
+// A short loop: after a missed history read dropped the lease, POST alone wraps and comes back
+// to the endpoint that was shown, while the PRE publication is still the previous lap.
+#[test]
+fn one_sided_loop_wrap_waits_for_the_other_side_before_showing_the_same_endpoint() {
+    let runtime = SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
+    let coordinator = SpectrumCoordinator::new(48_000, Arc::clone(&runtime));
+    let mut session = PostSession {
+        request_id: Uuid::new_v4(),
+        authority_revision: 1,
+        attack_origin: None,
+        target: None,
+        last_renewed: None,
+        last_renewal_attempt: None,
+        started_at: Some(Instant::now() - WARMUP_LIMIT),
+        last_presented_at: None,
+        last_presented_end_samples: None,
+        post_spectrum_receipt: None,
+        spectrum_wrap: None,
+        analysis_mode: AnalysisViewMode::Spectrum,
+        channel_mode: SpectrumChannelMode::Lr,
+        spectrum_scope: SpectrumScope::Full,
+        state_epoch_samples: None,
+    };
+    let now = Instant::now();
+    let tick = |n: u32| now + Duration::from_millis(34 * u64::from(n));
+    let mut pre = SpectrumHistory::with_capacity();
+    let mut post = SpectrumHistory::with_capacity();
+    // Previous lap: both sides carry the same level, so the chain difference is 0 dB.
+    for end in [8_000, 9_600] {
+        pre.push(frame(end, -20.0));
+        post.push(frame(end, -20.0));
+    }
+    store_joined_spectrum(&coordinator, &mut session, now, Some(&post), Some(&pre));
+    let shown = coordinator.try_view().unwrap().difference.unwrap();
+    assert_eq!(shown.presentation_end_samples, 9_600);
+    assert!(shown.raw_db.iter().all(|value| value.abs() < 1.0e-3));
+
+    // The missed read: the lease is dropped, the rollback boundary stays.
+    session.last_presented_at = None;
+    coordinator.store_spectrum_view(SpectrumViewStatus::Unavailable, None, Some(&post));
+
+    // Next lap, 6 dB lower on both sides. Only POST has arrived.
+    post.push(frame(8_000, -26.0));
+    store_joined_spectrum(&coordinator, &mut session, tick(1), Some(&post), Some(&pre));
+    assert!(coordinator.try_view().unwrap().difference.is_none());
+    post.push(frame(9_600, -26.0));
+    store_joined_spectrum(&coordinator, &mut session, tick(2), Some(&post), Some(&pre));
+    assert!(
+        coordinator.try_view().unwrap().difference.is_none(),
+        "this lap's POST must not be compared with the previous lap's PRE"
+    );
+    // Asking again changes nothing while PRE has published nothing new.
+    store_joined_spectrum(&coordinator, &mut session, tick(3), Some(&post), Some(&pre));
+    assert!(coordinator.try_view().unwrap().difference.is_none());
+
+    // PRE publishes the new lap. The same endpoint is now one lap on both sides.
+    pre.push(frame(8_000, -26.0));
+    store_joined_spectrum(&coordinator, &mut session, tick(4), Some(&post), Some(&pre));
+    assert!(coordinator.try_view().unwrap().difference.is_none());
+    pre.push(frame(9_600, -26.0));
+    store_joined_spectrum(&coordinator, &mut session, tick(5), Some(&post), Some(&pre));
+    let view = coordinator.try_view().unwrap();
+    assert_eq!(view.status, SpectrumViewStatus::Active);
+    let joined = view.difference.unwrap();
+    assert_eq!(joined.presentation_end_samples, 9_600);
+    assert!(joined.raw_db.iter().all(|value| value.abs() < 1.0e-3));
+    assert!(joined
+        .post_dbfs
+        .iter()
+        .all(|value| (value + 26.0).abs() < 1.0e-3));
+    assert!(joined
+        .pre_dbfs
+        .iter()
+        .all(|value| (value + 26.0).abs() < 1.0e-3));
+
+    coordinator.shutdown();
+    runtime.shutdown_and_join();
+}
+
+// A missed read alone moves neither side: the same exact pair comes back.
+#[test]
+fn contention_without_a_wrap_shows_the_same_endpoint_again() {
+    let runtime = SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
+    let coordinator = SpectrumCoordinator::new(48_000, Arc::clone(&runtime));
+    let mut session = PostSession {
+        request_id: Uuid::new_v4(),
+        authority_revision: 1,
+        attack_origin: None,
+        target: None,
+        last_renewed: None,
+        last_renewal_attempt: None,
+        started_at: Some(Instant::now() - WARMUP_LIMIT),
+        last_presented_at: None,
+        last_presented_end_samples: None,
+        post_spectrum_receipt: None,
+        spectrum_wrap: None,
+        analysis_mode: AnalysisViewMode::Spectrum,
+        channel_mode: SpectrumChannelMode::Lr,
+        spectrum_scope: SpectrumScope::Full,
+        state_epoch_samples: None,
+    };
+    let now = Instant::now();
+    let mut pre = SpectrumHistory::with_capacity();
+    let mut post = SpectrumHistory::with_capacity();
+    pre.push(frame(9_600, -20.0));
+    post.push(frame(9_600, -14.0));
+    store_joined_spectrum(&coordinator, &mut session, now, Some(&post), Some(&pre));
+    session.last_presented_at = None;
+    coordinator.store_spectrum_view(SpectrumViewStatus::Unavailable, None, Some(&post));
+    store_joined_spectrum(
+        &coordinator,
+        &mut session,
+        now + Duration::from_millis(34),
+        Some(&post),
+        Some(&pre),
+    );
+    let view = coordinator.try_view().unwrap();
+    assert_eq!(view.difference.unwrap().presentation_end_samples, 9_600);
+
+    coordinator.shutdown();
+    runtime.shutdown_and_join();
+}
+
 #[test]
 fn staggered_backwards_transport_workers_restart_freq_at_their_exact_intersection() {
     let runtime = SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
@@ -86,6 +210,7 @@ fn staggered_backwards_transport_workers_restart_freq_at_their_exact_intersectio
         last_presented_at: None,
         last_presented_end_samples: None,
         post_spectrum_receipt: None,
+        spectrum_wrap: None,
         analysis_mode: AnalysisViewMode::Spectrum,
         channel_mode: SpectrumChannelMode::Lr,
         spectrum_scope: SpectrumScope::Full,
@@ -149,6 +274,7 @@ fn one_sided_lower_freq_result_cannot_move_the_presentation_backwards() {
         last_presented_at: None,
         last_presented_end_samples: None,
         post_spectrum_receipt: None,
+        spectrum_wrap: None,
         analysis_mode: AnalysisViewMode::Spectrum,
         channel_mode: SpectrumChannelMode::Lr,
         spectrum_scope: SpectrumScope::Full,
@@ -209,6 +335,7 @@ fn repeated_stale_sharpness_endpoint_does_not_extend_the_gap_hold() {
         last_presented_at: None,
         last_presented_end_samples: None,
         post_spectrum_receipt: None,
+        spectrum_wrap: None,
         analysis_mode: AnalysisViewMode::Perceptual,
         channel_mode: SpectrumChannelMode::Lr,
         spectrum_scope: SpectrumScope::Full,

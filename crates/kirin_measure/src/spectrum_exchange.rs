@@ -167,6 +167,7 @@ struct PostSession {
     last_presented_at: Option<Instant>,
     last_presented_end_samples: Option<i64>,
     post_spectrum_receipt: Option<PostSpectrumReceipt>,
+    spectrum_wrap: Option<joining::SidesSincePresented>,
     analysis_mode: AnalysisViewMode,
     channel_mode: SpectrumChannelMode,
     spectrum_scope: SpectrumScope,
