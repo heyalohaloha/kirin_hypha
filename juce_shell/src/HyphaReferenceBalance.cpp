@@ -1,7 +1,10 @@
 #include "HyphaReferenceBalance.h"
+#include "HyphaReferenceBalanceScale.h"
+#include "HyphaLanguage.h"
 
 #include "HyphaReferenceAWindowControl.h"
 #include "HyphaReferenceChartReading.h"
+#include "HyphaReferenceChartFirstGeometry.h"
 #include "HyphaReferenceComponent.h"
 #include "HyphaReferenceOverlay.h"
 #include "HyphaReferencePreviewGain.h"
@@ -17,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 // B（REF）の画面の右の Balance。ONE は A（金）に、選んでいる B の曲（水色）と、REFERENCE SET の曲全体の分布
 // （p10〜p90 の薄い帯）を重ねる。ALL は A に、一覧の番号で出した曲と目標の線を、出した時に決めた色で重ねる
@@ -28,41 +32,21 @@ namespace hypha::reference_ui
 {
 namespace
 {
-constexpr double minimumHz = 20.0, maximumHz = 20'000.0, minimumDb = -90.0, maximumDb = -6.0;
-
-float xFor (double hz, juce::Rectangle<float> area)
-{
-    const auto normalized = std::log (juce::jlimit (minimumHz, maximumHz, hz) / minimumHz) / std::log (maximumHz / minimumHz);
-    return area.getX() + static_cast<float> (normalized) * area.getWidth();
-}
-
-float yFor (double db, juce::Rectangle<float> area)
-{
-    return area.getBottom() - static_cast<float> ((juce::jlimit (minimumDb, maximumDb, db) - minimumDb)
-                                                  / (maximumDb - minimumDb)) * area.getHeight();
-}
-
-double percentile (std::vector<double> values, double fraction)
-{
-    std::sort (values.begin(), values.end());
-    const auto position = fraction * static_cast<double> (values.size() - 1);
-    const auto lower = static_cast<size_t> (std::floor (position));
-    const auto upper = std::min (values.size() - 1, lower + 1);
-    return values[lower] + (values[upper] - values[lower]) * (position - static_cast<double> (lower));
-}
+using namespace balance_scale;
 
 // 図に載る物。凡例も、A の窓のボタンの場所も、ここから決める。
 struct BalanceSources
 {
     const SongFact* chosen = nullptr;
     const reference_audition::MeasuredTarget* target = nullptr;
-    std::vector<const SongFact*> comparable;  // 同じ帯域の並びの曲
+    std::vector<std::pair<const SongFact*, double>> range;  // all comparable curves must have known draw gain
+    bool hasComparable = false;
     std::vector<double> centers;
     bool aShown = false;
     std::vector<OverlayItem> shown;  // ALL：出している線（一覧の順）
     bool linesOn = false;            // ALL：番号で出した線がある（値がまだ無い線を含む）
     OverlayShape shape;              // ALL の SHAPE：出した線の平均と範囲
-    bool rangeShown (const State& state) const noexcept { return ! state.overlay.all && comparable.size() >= 2; }  // 帯は 2 曲から
+    bool rangeShown() const noexcept { return range.size() >= 2; }  // 帯は 2 曲から
 };
 
 BalanceSources balanceSources (const State& state, bool allowStandaloneA = false)
@@ -80,7 +64,20 @@ BalanceSources balanceSources (const State& state, bool allowStandaloneA = false
     if (sources.target != nullptr) sources.centers = sources.target->spectrum.centersHz;
     else if (sources.chosen != nullptr) sources.centers = sources.chosen->centersHz;
     else if (! set.empty()) sources.centers = set.front()->centersHz;
-    for (const auto* fact : set) if (fact->centersHz == sources.centers) sources.comparable.push_back (fact);
+    if (! state.overlay.all)
+        for (const auto* fact : set)
+        {
+            if (fact->centersHz != sources.centers) continue;
+            sources.hasComparable = true;
+            const auto gain = balanceSongGainDb (state, *fact, fact == sources.chosen);
+            if (! std::isfinite (gain))
+            {
+                // An incomplete percentile would look like the range of the whole set.
+                sources.range.clear();
+                break;
+            }
+            sources.range.emplace_back (fact, gain);
+        }
     // 曲が無い時は目標の帯域の並びで A を描く（目標だけでも A と比べられる）。
     if (sources.centers.empty() && state.targetsEnabled && ! state.targets.collection.items.empty())
         sources.centers = state.targets.collection.items.front().spectrum.centersHz;
@@ -95,7 +92,7 @@ BalanceSources balanceSources (const State& state, bool allowStandaloneA = false
     if (state.overlay.all && state.overlay.drawing == Drawing::allShape) sources.shape = overlayShape (overlayItems (state), true);
     const bool comparing = state.overlay.all
         ? (state.overlay.drawing == Drawing::lines ? ! sources.shown.empty() : sources.shape.count > 0)
-        : sources.chosen != nullptr || sources.target != nullptr || sources.rangeShown (state);
+        : sources.chosen != nullptr || sources.target != nullptr || sources.rangeShown();
     const auto aligned = [&state] (const auto& compared)
     { return reference_audition::blauertBandsAligned (state.aKirin->centersHz, compared); };
     sources.aShown = state.aKirin && state.aKirin->frames >= 30 && state.aKirin->centersHz.size() >= 2
@@ -139,7 +136,7 @@ std::vector<LegendEntry> legendEntries (const BalanceSources& sources, const Sta
     entries.push_back ({ sources.target != nullptr ? sources.target->name
                          : chosen != nullptr ? cuePartLegend ("B", chosen->part, chosen->partStartSeconds, chosen->partEndSeconds, true)
                                            : juce::String ("B"), COL_SPECTRUM_DELTA, 1.6f });
-    if (sources.rangeShown (state)) entries.push_back ({ targetRangeLegend, COL_NORMAL.withAlpha (0.28f), 8.0f });  // 帯が無いときは言わない
+    if (sources.rangeShown()) entries.push_back ({ targetRangeLegend, COL_NORMAL.withAlpha (0.28f), 8.0f });  // 帯が無いときは言わない
     return entries;
 }
 
@@ -337,7 +334,7 @@ void paintOverlay (juce::Graphics& g, juce::Rectangle<float> chart, const State&
 }
 
 bool paintBalancePlot (juce::Graphics& g, juce::Rectangle<float> chart, const State& state,
-                       const BalanceSources& sources, presentation::Context context)
+                       const BalanceSources& sources, presentation::Context context, bool showSummaryAtTop = true)
 {
     if (chart.isEmpty()) return false;
     g.saveState(); g.reduceClipRegion (chart.toNearestInt());
@@ -345,27 +342,20 @@ bool paintBalancePlot (juce::Graphics& g, juce::Rectangle<float> chart, const St
     const bool shaped = state.overlay.all && state.overlay.drawing != reference_audition::BalanceOverlay::Drawing::lines;
     const auto* chosen = sources.chosen;
     const auto& centers = sources.centers;
-    const auto& comparable = sources.comparable;
     const bool aShown = sources.aShown;
     // Chart gain is independent of MATCH: before A, align references to each other.
     bool unmatched = false;
-    const auto shift = [&state, &unmatched] (const SongFact& fact, bool chosenSong)
-    {
-        if (const auto gain = balanceSongGainDb (state, fact, chosenSong); std::isfinite (gain)) return gain;
-        unmatched = true;
-        return 0.0;
-    };
     if (shaped) paintShape (g, chart, state, sources, context, unmatched);
     else if (state.overlay.all) paintOverlay (g, chart, state, sources, context, unmatched);
     std::vector<float> rangeLow, rangeHigh;
-    if (sources.rangeShown (state))
+    if (sources.rangeShown())
     {
         juce::Path band;
         std::vector<juce::Point<float>> lower;
         for (size_t bin = 0; bin < centers.size(); ++bin)
         {
             std::vector<double> values;
-            for (const auto* fact : comparable) values.push_back (fact->medianDb[bin] + shift (*fact, fact == chosen));
+            for (const auto& [fact, gain] : sources.range) values.push_back (fact->medianDb[bin] + gain);
             rangeLow.push_back (static_cast<float> (percentile (values, 0.1)));
             rangeHigh.push_back (static_cast<float> (percentile (values, 0.9)));
             const juce::Point<float> top { xFor (centers[bin], chart), yFor (rangeHigh.back(), chart) };
@@ -389,7 +379,10 @@ bool paintBalancePlot (juce::Graphics& g, juce::Rectangle<float> chart, const St
     if (chosen != nullptr && ! state.overlay.all)
     {
         std::vector<float> shifted;
-        for (const auto value : chosen->medianDb) shifted.push_back (value + static_cast<float> (shift (*chosen, true)));
+        const auto gain = balanceSongGainDb (state, *chosen, true);
+        unmatched = unmatched || ! std::isfinite (gain);
+        const auto offset = static_cast<float> (std::isfinite (gain) ? gain : 0.0);
+        for (const auto value : chosen->medianDb) shifted.push_back (value + offset);
         g.setColour (COL_SPECTRUM_DELTA.withAlpha (0.95f));
         g.strokePath (linePath (chosen->centersHz, shifted, 0.0f, chart), juce::PathStrokeType (1.4f));
         readings.push_back (drawnCurve ("B", COL_SPECTRUM_DELTA, chosen->centersHz, shifted, 0.0, minimumHz, maximumHz));
@@ -411,18 +404,18 @@ bool paintBalancePlot (juce::Graphics& g, juce::Rectangle<float> chart, const St
     const bool reserveBlauert = context.referenceCompact && chart.getWidth() >= 160.0f && chart.getHeight() >= 40.0f
         && std::isfinite (contrasts.aMinusOther());
     bool blauertInCaption = false;
-    if (! readings.empty() || sources.rangeShown (state))
+    if (! readings.empty() || sources.rangeShown())
     {
-        const auto headroom = context.referenceCompact && ! reserveBlauert && (chart.getHeight() < 40.0f || sources.rangeShown (state)) ? 14.0f : 0.0f;
+        const auto headroom = context.referenceCompact && ! reserveBlauert && (chart.getHeight() < 40.0f || sources.rangeShown()) ? 14.0f : 0.0f;
         const ReadRange range { drawnCurve ("", COL_NORMAL, centers, rangeLow, 0.0, minimumHz, maximumHz),
                                 drawnCurve ("", COL_NORMAL, centers, rangeHigh, 0.0, minimumHz, maximumHz),
-                                ! context.referenceCompact || reserveBlauert ? blauertReadoutHeight : 0.0f, headroom, reserveBlauert };
+                                showSummaryAtTop && (! context.referenceCompact || reserveBlauert) ? blauertReadoutHeight : 0.0f, headroom, reserveBlauert && showSummaryAtTop };
         const juce::Graphics::ScopedSaveState readout (g);
         g.reduceClipRegion (chartReadingClip (chart, headroom));
         blauertInCaption = paintChartReading (g, chart, minimumHz, maximumHz, state.chartPointer, readings,
                                               [chart] (float level) { return yFor (level, chart); }, context, &range, " dB");
     }
-    paintBlauertReadout (g, chart, 'B', contrasts, minimumHz, maximumHz, context, blauertInCaption);
+    if (showSummaryAtTop) paintBlauertReadout (g, chart, 'B', contrasts, minimumHz, maximumHz, context, blauertInCaption);
     return unmatched;
 }
 }
@@ -432,69 +425,5 @@ void paintCompactBalanceChart (juce::Graphics& g, juce::Rectangle<float> chart, 
     (void) paintBalancePlot (g, chart, state, balanceSources (state, true), context);
 }
 
-juce::Rectangle<int> referenceBalanceAWindowArea (juce::Rectangle<float> bounds, const State& state, presentation::Context context)
-{
-    const auto entries = legendEntries (balanceSources (state), state);
-    const auto font = labelFont (context, typography::TextRole::legend, typography::Composition::visualization);
-    bounds.removeFromTop (26.0f);
-    const auto legend = takeLegend (bounds, entries, font, state.overlay.all);
-    return legend.withHeight (legendRowHeight).withWidth (juce::jmin (legend.getWidth(),
-        legendItemExtra + referenceTextWidth (font, entries[0].text) + AWindowControl::arrowWidth));
-}
-
-void paintReferenceBalance (juce::Graphics& g, juce::Rectangle<float> bounds, const State& state,
-                            presentation::Context context)
-{
-    surface_material::paintPanel (g, bounds, 0.72f);
-    const bool shaped = state.overlay.all && state.overlay.drawing != reference_audition::BalanceOverlay::Drawing::lines;
-    help::note (bounds, ! state.overlay.all ? help_text::balance : shaped ? help_text::balanceShape : help_text::balanceAll);
-    auto header = bounds.removeFromTop (26.0f).reduced (9.0f, 2.0f).toNearestInt();
-    g.setColour (COL_NORMAL.withAlpha (0.92f));
-    g.setFont (labelFont (context, typography::TextRole::metricLabel, typography::Composition::visualization));
-    const auto titleFont = labelFont (context, typography::TextRole::metricLabel, typography::Composition::visualization);
-    text_style::drawEllipsized (g, "BALANCE", header.removeFromLeft (juce::jmin (header.getWidth() / 3,
-                                referenceTextWidth (titleFont, "BALANCE") + 12)), juce::Justification::centredLeft);
-    header.removeFromRight (OverlaySwitch::widthFor (state.overlay.all, context) + 10);  // 描き方・ONE／ALL（REF が置く部品）
-    const auto sources = balanceSources (state);
-    const auto* chosen = sources.chosen;
-    const auto& comparable = sources.comparable;
-    const auto entries = legendEntries (sources, state);
-    const auto legendFont = labelFont (context, typography::TextRole::legend, typography::Composition::visualization);
-    auto legend = takeLegend (bounds, entries, legendFont, state.overlay.all);
-    auto chart = bounds.reduced (10.0f, 6.0f);
-    const bool unmatched = paintBalancePlot (g, chart, state, sources, context);
-    g.setColour (unmatched ? COL_FLORA : COL_TEXT_TERTIARY);
-    g.setFont (labelFont (context, typography::TextRole::legend, typography::Composition::visualization));
-    // ALL の描き方の切り替えで見出しに入らない時は、図の右上に（ALL は Blauert の読みを出さないので空いている）。
-    const juce::String rangeText (balanceLevelText (state, unmatched));
-    const bool headerFits = text_style::shownWidth (legendFont, rangeText) <= static_cast<float> (header.getWidth());
-    text_style::drawEllipsized (g, rangeText, headerFits ? header : chart.toNearestInt().removeFromTop (16).reduced (4, 0),
-                                juce::Justification::centredRight);
-    if (chosen == nullptr && sources.target == nullptr && comparable.empty() && ! state.overlay.all)
-    {
-        g.setColour (COL_TEXT_SECONDARY.withAlpha (0.92f));
-        g.setFont (labelFont (context, typography::TextRole::status, typography::Composition::visualization));
-        // 曲が無い時は理由と次の手を 2 行で（1 行に入らない）。
-        auto parts = juce::StringArray::fromTokens (state.songs.empty() ? noSongsText : "REFERENCE VALUES ARRIVE FROM KIRIN OS", "/", "");
-        parts.trim();
-        auto lines = chart.toNearestInt().withSizeKeepingCentre (juce::roundToInt (chart.getWidth()), 20 * parts.size());
-        for (const auto& part : parts)
-            text_style::drawEllipsized (g, part, lines.removeFromTop (20), juce::Justification::centred);
-    }
-    // 凡例：A の窓（金、右に窓を選ぶ矢印）・B の鳴らす部分（水色、「Bサビ 1:02-1:24」）・目標の範囲（薄い帯）。
-    // ALL は A と、出している線の番号と名前（出した時の色）。
-    g.setFont (labelFont (context, typography::TextRole::legend, typography::Composition::visualization));
-    for (const auto& cell : legendCells (entries, legendFont, legend, state.overlay.all))
-    {
-        auto area = cell.area;
-        if (cell.thickness > 0.0f)
-        {
-            g.setColour (cell.colour);
-            g.fillRect (area.removeFromLeft (14).toFloat().withSizeKeepingCentre (14.0f, cell.thickness));
-            area.removeFromLeft (4);
-        }
-        g.setColour (COL_TEXT_SECONDARY);
-        text_style::drawEllipsized (g, cell.text, area, juce::Justification::centredLeft);
-    }
-}
+#include "HyphaReferenceBalanceDisplay.inc"
 }

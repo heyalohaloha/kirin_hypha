@@ -237,6 +237,8 @@ juce::Image render (hypha::reference_ui::State state, bool japanese, int width, 
     if (juce::SystemStats::getEnvironmentVariable ("KIRIN_PREVIEW_CHECK_CHANGED", {}) == "1")
     {
         const auto bounds = reference.getBounds();
+        double noticeTimeMs = 0.0;
+        reference.checkChangeClock = [&noticeTimeMs] { return noticeTimeMs; };
         reference.setPresentationContext (hypha::presentation::forOutput (900, 600, hypha::presentation::OutputTarget::referencePreview));
         reference.setSize (888, 470);
         auto* chooser = dynamic_cast<juce::ComboBox*> (reference.findChildWithID ("reference-check-choice"));
@@ -249,8 +251,17 @@ juce::Image render (hypha::reference_ui::State state, bool japanese, int width, 
         reference.setState (std::move (next)); reference.onSelectCheck = {};
         reference.setPresentationContext (hypha::presentation::forOutput (width, height, hypha::presentation::OutputTarget::referencePreview));
         reference.setBounds (bounds);
-        if (! reference.statusTextLayout (reference.footerStatusStrip().getLocalBounds()).line.text.contains ("SONG CHANGED"))
-            fail ("reference-preview-change-reason-missing");
+        const auto note = reference.statusTextLayout (reference.footerStatusStrip().getLocalBounds()).line.text;
+        const auto phrase = hypha::i18n::tr ("%1 is not in this Check; C now uses %2")
+            .fromFirstOccurrenceOf ("%1", false, false).upToFirstOccurrenceOf ("%2", false, false);
+        const auto alternative = hypha::i18n::tr ("This Check has another song; C now uses %1").upToFirstOccurrenceOf ("%1", false, false);
+        if (! note.contains (phrase) && ! note.contains (alternative)) fail ("reference-preview-change-reason-missing");
+        noticeTimeMs += 6100.0;
+        const auto laterNote = reference.statusTextLayout (reference.footerStatusStrip().getLocalBounds()).line.text;
+        if (laterNote.contains (phrase) || laterNote.contains (alternative))
+            fail ("reference-preview-change-reason-not-expired");
+        const bool expired = juce::SystemStats::getEnvironmentVariable ("KIRIN_PREVIEW_CHECK_CHANGED_EXPIRED", {}) == "1";
+        reference.checkChangeClock = [expired] { return expired ? 6100.0 : 0.0; };
     }
     if (details)
     {

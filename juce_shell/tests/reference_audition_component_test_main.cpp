@@ -1,6 +1,7 @@
 #include "ReferenceAuditionComponentContractTest.h"
 #include "ReferenceMissingCheckTest.h"
 #include "ReferenceGuideContractTest.h"
+#include "ReferenceVersionOutsideWaitUiTest.h"
 #include "ReferenceTextRepairsTest.h"
 #include "ReferenceAWindowTest.h"
 #include "ReferenceFollowViewContract.h"
@@ -10,6 +11,7 @@
 #include "ReferenceCompactBalanceFitTest.h"
 #include "ReferenceCompactCheckFitTest.h"
 #include "ReferenceVersionCompactTest.h"
+#include "ReferenceBPublicationReadoutTest.h"
 #include "../src/reference_audition/ReferenceLiveWindowLoudness.cpp"
 #include "ValidationStorageSandbox.h"
 
@@ -30,6 +32,8 @@ int main (int argc, char** argv)
     if (argc == 3 && juce::String (argv[1]) == "--balance-alignment-snapshots")
     { hypha::tests::balance_alignment::exportImages (juce::File (argv[2])); return 0; }
     const juce::String mode (argc == 2 ? argv[1] : "");
+    if (mode == "--reference-version-outside-wait-only") { hypha::tests::verifyVersionOutsideWaitUi(); return 0; }
+    if (mode == "--b-publication-readout-only") { hypha::tests::reference_b_publication_readout::verify(); return 0; }
     if (mode == "--balance-alignment-only") { hypha::tests::balance_alignment::verify(); return 0; }
     if (mode == "--unused-overlay-roundtrip-only") { hypha::tests::reference_overlay::verifyUnusedOverlayRoundTrip(); return 0; }
     if (mode == "--listening-check-sizes-only") { hypha::tests::reference_a_window::verifyListeningAtSizes(); return 0; }

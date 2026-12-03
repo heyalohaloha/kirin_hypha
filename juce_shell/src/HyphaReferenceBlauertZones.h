@@ -48,11 +48,12 @@ inline AVersus blauertVersus (const std::vector<double>& aCentersHz, const std::
 }
 
 // 「1k vs 300-400·3-4k / A 1.2 dB LOWER」。どちらかが出せなければ空。
-inline juce::String blauertReadout (char role, AVersus contrasts)
+inline juce::String blauertReadout (char role, AVersus contrasts, bool fullUnits = false, bool wideFallback = false)
 {
     const auto comparison = compareA (contrasts, 1, " dB", AWords::level, role);
     if (! comparison.shown()) return {};
-    return juce::String::fromUTF8 (u8"1k vs 300-400·3-4k") + " / " + comparison.text;
+    return juce::String::fromUTF8 (fullUnits ? u8"1 kHz vs 300–400 Hz·3–4 kHz" : (wideFallback ? u8"1k vs 300–400·3–4k Hz" : u8"1k vs 300-400·3-4k"))
+        + " / " + comparison.text;
 }
 
 inline constexpr float blauertReadoutHeight = 15.0f;  // 図の一番上の段（読みの札はこの下に）
@@ -61,14 +62,20 @@ inline void paintBlauertReadout (juce::Graphics& g, juce::Rectangle<float> chart
                                  double minimumHz, double maximumHz, const presentation::Context& context,
                                  bool useCaption = false)
 {
-    const auto text = blauertReadout (role, contrasts);
+    auto text = blauertReadout (role, contrasts, false, ! context.referenceCompact);
     if (text.isEmpty() || ! blauertShown (minimumHz, maximumHz) || chart.getWidth() < 160.0f || chart.getHeight() < 40.0f) return;
     g.setFont (labelFont (context, typography::TextRole::unit, typography::Composition::visualization));
     const auto row = chart.withY (chart.getY() - (useCaption ? 14.0f : 0.0f)).withHeight (14.0f);
     const auto line = row.reduced (4.0f, 0.0f);
+    const auto width = static_cast<float> (line.toNearestInt().getWidth());
+    if (!context.referenceCompact)
+    {
+        const auto full = blauertReadout (role, contrasts, true);
+        if (text_style::shownWidth (g.getCurrentFont(), full) <= width) text = full;
+    }
     const auto shownWidth = text_style::shownWidth (g.getCurrentFont(), text);
     // Compact BALANCE suppresses this explanation rather than drawing a fragment.
-    if (context.referenceCompact && role == 'B' && shownWidth > static_cast<float> (line.toNearestInt().getWidth()))
+    if (context.referenceCompact && role == 'B' && shownWidth > width)
         return;
     if (useCaption) { g.setColour (BG); g.fillRect (row); } // replace only this plot's own caption while pointing
     g.setColour (context.referenceCheck ? COL_NORMAL : COL_TEXT_SECONDARY.withAlpha (0.92f));

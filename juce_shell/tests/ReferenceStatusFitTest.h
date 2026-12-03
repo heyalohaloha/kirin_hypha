@@ -14,6 +14,7 @@
 #include "../src/HyphaReferenceStages.h"
 #include "../src/HyphaTextStyle.h"
 #include "../src/HyphaTheme.h"
+#include <cmath>
 
 namespace hypha::tests
 {
@@ -49,7 +50,7 @@ inline void verifyReferenceStatusFits()
         offer.bSelected = true; offer.audibleComparisonSlot = 3; offer.tracking = Tracking::following;
         offer.peakShortfallDb = 0.8;
         offer.action = { reference_ui::ActionKind::lowerAAndPlay, { 3, -0.8, "b-song", 1, 1 } };
-        offer.actionText = "LOWER A 0.8 DB";
+        offer.actionText = "LOWER A 0.8 dB";
         cases.push_back ({ "B approval", offer });
         offer.rangeShortfallDb = 4.0;
         cases.push_back ({ "B range limit with approval", offer });
@@ -107,11 +108,11 @@ inline void verifyReferenceStatusFits()
         limited.rangeShortfallDb = 4.0;
         limited.status = "LOW DISK SPACE / REFERENCE AVAILABLE";
         const auto both = reference_ui::referenceStatusLine (limited).text;
-        require (both.startsWith ("V 4.0 DB UNDER A (FOLLOW LIMIT)  /  LOW DISK SPACE") && both.endsWith ("positioning Mix 4"),
+        require (both.startsWith ("V 4.0 dB UNDER A (LEVEL MATCH LIMIT)  /  LOW DISK SPACE") && both.endsWith ("positioning Mix 4"),
                  "a follow limit and a storage notice stay ahead of the Version switch line: " + both);
         cases.push_back ({ "V switch with follow limit and storage", limited });
         limited.rangeShortfallDb = 0.0; limited.peakShortfallDb = 0.8; limited.status = {};
-        require (reference_ui::referenceStatusLine (limited).text.startsWith ("0.8 DB UNDER A (PEAK LIMIT)  /  V plays"),
+        require (reference_ui::referenceStatusLine (limited).text.startsWith ("0.8 dB UNDER A (PEAK LIMIT)  /  V plays"),
                  "a peak limit stays ahead of the Version switch line");
         // V が選ばれていても、ページが足りず A が鳴っている間は「V が鳴る」と言わない（読み込みの案内のまま）。
         playing->auditionBuffered = false;
@@ -217,6 +218,25 @@ inline void verifyReferenceStatusFits()
     }
     const auto readout = labelFont (context, typography::TextRole::readout, typography::Composition::information);
     const auto action = labelFont (context, typography::TextRole::action, typography::Composition::information);
+    {
+        const i18n::ScopedLanguage scoped (i18n::Language::japanese);
+        auto state = base;
+        state.comparisonSlot = 2;
+        state.checkStep = reference_ui::SourceStep::ready;
+        state.bSelected = false;
+        panel.setState (state);
+        const auto raw = reference_ui::referenceStatusLine (state).text;
+        const auto compact = text_style::shownText (raw);
+        const auto polite = juce::String::fromUTF8 (u8"Cを押してください");
+        require (raw.endsWith (" / PRESS C") && compact.endsWith (juce::String::fromUTF8 (u8"Cを押す")),
+                 "the synthetic C footer exercises the existing ready instruction");
+        const auto wide = panel.statusTextLayout (strip);
+        const auto tightWidth = juce::roundToInt (std::ceil (text_style::shownWidth (readout, compact)))
+                              + strip.getWidth() - wide.textArea.getWidth();
+        const auto tight = panel.statusTextLayout (strip.withWidth (tightWidth));
+        require (!wide.cut && wide.text.endsWith (polite) && !tight.cut && tight.text == compact,
+                 "C uses the polite instruction only if every status fact still fits");
+    }
     for (const auto language : { i18n::Language::english, i18n::Language::japanese })
     {
         const i18n::ScopedLanguage scoped (language);
@@ -233,15 +253,21 @@ inline void verifyReferenceStatusFits()
             require (first.isNotEmpty() && layout.text.startsWith (first)
                          && text_style::shownWidth (readout, first) <= static_cast<float> (layout.textArea.getWidth()),
                      "the footer status shows at least its first part whole at 300% (" + juce::String (item.name) + ", "
-                         + tag + "): " + shown);
+                         + tag + "): " + shown + " (first phrase width "
+                         + juce::String (text_style::shownWidth (readout, first), 1) + ", room "
+                         + juce::String (layout.textArea.getWidth()) + ")");
             require (text_style::shownWidth (readout, layout.text) <= static_cast<float> (layout.textArea.getWidth()),
                      "complete English and Japanese status segments fit the footer before painting (" + tag + "): " + layout.text);
             const auto count = [&] (const char* marks) { return layout.text.length() - layout.text.removeCharacters (juce::String::fromUTF8 (marks)).length(); };
             require (count (u8"(（") == count (u8")）"),
                      "the footer status is never cut inside brackets (" + juce::String (item.name) + ", " + tag + "): " + layout.text);
+            if (language == i18n::Language::japanese && juce::String (item.name) == "V following, Blind needs headroom")
+                require (layout.text.startsWith (juce::String::fromUTF8 (u8"V音量をAに合わせ中"))
+                             && shown.startsWith (juce::String::fromUTF8 (u8"V音量をAに合わせ中 ／ 直近10秒")),
+                         "the untruncated first fact and the full 10-second basis survive beside the BLIND controls");
             if (juce::String (item.name).endsWith ("level is matched"))
                 require (layout.text.contains (language == i18n::Language::japanese ? juce::String::fromUTF8 (u8"音量をAに合わせ中（18/25秒）")
-                                                                                       : juce::String ("LEVEL MATCHING A 18 OF 25 S")),
+                                                                                       : juce::String ("LEVEL MATCHING A 18 OF 25 s")),
                          "the level match's progress is said whole at 300% (" + juce::String (item.name) + ", " + tag + "): " + layout.text);
             require (! layout.line.text.contains ("A LOWERED"),
                      "the held attenuation is said by RETURN in the footer, not twice (" + juce::String (item.name) + ")");

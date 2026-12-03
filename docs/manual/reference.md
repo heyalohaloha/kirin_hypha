@@ -57,7 +57,7 @@ pages; one choice serves both, and the project remembers it.
   When A's position with the offset is outside the song, A plays and the status line says why, for example
   **B PAST SONG END, A PLAYING / MOVE A BACK OR CHOOSE LOOP**; a role that was playing comes back by itself
   when A is inside the song again. Pressing B or C there is remembered: A keeps playing, the status line says
-  what the press waits for (**A is past the song's end; B starts when A is in the song**), and B or C starts
+  what the press waits for (**Playhead past the end of B's song; move it back to play**), and B or C starts
   by itself once A's position enters the song, matched with A's level at the press. Pressing A or another role, or leaving REF, cancels it, as
   with any waiting press.
 
@@ -106,7 +106,7 @@ max(−1 dBTP, A's maximum true peak, the source's maximum true peak): at the ce
 keeps following and says how far under A it plays. Following stays within 6 dB of the gain of
 that MATCH (the same range as AUTO in the live PRE/POST compare), except lower when the ceiling
 requires it. At either edge it keeps following; a difference over 0.5 dB appears as a short status
-tag (2.0 DB UNDER A / OVER A (FOLLOW LIMIT)). It automatically matches again when the level returns
+tag (2.0 DB UNDER A / OVER A (LEVEL MATCH LIMIT)). It automatically matches again when the level returns
 within range, using the same MATCH. Only the audition gain changes: A, measurements and Record stay
 unchanged. C compares A's gated loudness over
 the Cue's length (at least 10 s, at most 10 minutes) with the Cue's Integrated loudness. Pressing C
@@ -180,9 +180,9 @@ instead. Ten seconds after the press the line says **A PLAYS UNTIL READY / PRESS
 (準備できるまでAを鳴らします / Aで待つのをやめる): A plays meanwhile, pressing A stops the wait, and the
 role still plays by itself once it is ready.
 
-**Pages.** Each role has its page at 300% (900×600) and above. At 100%, C works in the current window:
-choose its Check and press C or MATCH to listen. Above 100% and below 300%, pressing C opens 300% without changing the
-sound (press again to listen). V works at the selected size, including 100%: choose a Version and press V to listen. Starting Version Blind opens its full-window screen. At every size,
+**Pages.** Each role has its page at 300% (900×600) and above. C works at every size without changing the
+window: choose a Check and press C once to listen. If C is not ready, the status explains why. V also works at every
+size: choose a Version and press V to listen. Starting Version Blind opens its separate full-window screen. At every size,
 the B page chooses the Reference set and the song, also while A plays. At 100%, open DETAILS for LOOP and FOLLOW A;
 above 100% and below 300%, FOLLOW A sits beside the song. At 300% LOOP and FOLLOW A sit above the B song list and in C's Cue row. On C, open DETAILS to adjust the FOLLOW A offset.
 
@@ -223,20 +223,24 @@ above 100% and below 300%, FOLLOW A sits beside the song. At 300% LOOP and FOLLO
   selectors, MATCH, LUFS-I, MAX TP and one status line remain on the page. Open DETAILS for LOOP, FOLLOW A,
   Cue selection and CUE / SONG; close it to return to the simpler view. C uses only the song, Cue and bands chosen in Kirin OS; measured targets belong to B. C's status line stays at the bottom of its own page. At 300%, the first view in the Check definition
   fills the main area; DETAILS opens its other views, the FOLLOW A offset and the timeline without
-  changing sound or comparison. At 100% the one-line description and Cue caption are omitted; at 125–150%, the description is omitted for a spectrum or while a compact guide is shown; the guide explains the next step. At 200%, when an approval notice needs extra lines, the description is temporarily hidden to keep the chart legible. The comparison is the Cue, with its p10–p90 band as TARGET RANGE, against
+  changing sound or comparison. Where space allows, one line says what C will play, even while A is playing.
+  It distinguishes a looped Cue from FOLLOW A, and names the measured comparison separately when available.
+  The line is hidden at 100% and during Blind. If a new Check requires a different song, the status names the
+  change for six seconds, then returns to the current status. Important warnings keep priority. The comparison is
+  the Cue, with its p10–p90 band as TARGET RANGE, against
   A over its window, the Cue's length unless you choose another; below it, the four-band Balance difference (20–250 Hz, 250 Hz–2 kHz, 2–8 kHz, 8–20 kHz) under
-  the heading A VS C (dB) (CよりA（dB） in Japanese), read as 3.7 LESS or 0.5 MORE (3.7少ない, 0.5多い),
+  the heading A - C (dB) (A − C（dB） in Japanese), read as 3.7 LESS or 0.5 MORE (3.7少ない, 0.5多い),
   and the Cue's place in the song with its loop and the playing position (in FOLLOW A, the whole song with
   FOLLOW A and the offset). **CUE / SONG** at the right end of the Cue row chooses what C is compared
   over; it changes neither what plays nor MATCH. CUE is the comparison above. SONG compares C's whole song
-  (the whole-song range Kirin OS 1.7.0 and later publishes for every song) with A FROM START: what A played
+  (the whole-song range Kirin OS 1.7.0 and later publishes for every song) with FROM START: what A played
   in each 100 ms step of the DAW timeline, counted from its start, where playing a step again replaces it,
   so a loop or a seek does not count a passage twice (after a start or a seek, A is taken from the next step
-  boundary, and the loudness joins only steps played in one go). The legend reads A FROM START 2:41 (how
+  boundary, and the loudness joins only steps played in one go). The legend reads FROM START 2:41 (how
   much of the timeline A holds) and C SONG 0:00-4:55, the chart and the four bands set both whole songs to
   the same loudness, and the time bar frames the whole song in gold with the Cue C plays as the inner box.
-  A FROM START keeps the first 30 minutes of the timeline, is not saved with the project, and is emptied
-  by RESET A WINDOW, the one item of A's list in SONG; a new sample rate or channel count empties it too, a
+  FROM START keeps the first 30 minutes of the timeline, is not saved with the project, and is emptied
+  by RESET A SPAN, the one item of A's list in SONG; a new sample rate or channel count empties it too, a
   new C song does not. Changing Check keeps the selected source when that Check includes it. Otherwise C
   selects the first available source and the status line explains why. SONG compares Checks whose charts
   are spectra; on a Check with range strips SONG remains selected, but C compares its Cue and says why.
@@ -259,7 +263,7 @@ above 100% and below 300%, FOLLOW A sits beside the song. At 300% LOOP and FOLLO
   Every difference on B, C and V is said with A as the subject and a word instead of a sign:
   A 0.12 LOWER,
   A 10 pt NARROWER, A 1.2 LU QUIETER (Aが0.12低い, Aが10 pt狭い, Aが1.2 LU小さい), and A SAME AS C
-  (AはCと同じ) when it rounds to zero. The metric cards read A, C and A VS C (CよりA) with the size of
+  (AはCと同じ) when it rounds to zero. The metric cards read A, C and A - C (A − C) with the size of
   the difference and its unit and word under it (1.2 / LU QUIETER); at 200 % and below each card is one
   line, LUFS-I A 1.2 LU QUIETER.
 - **V**: choose the Version and see the main same-section TONE comparison. DETAILS is closed at first;
@@ -305,7 +309,7 @@ the length of the Cue the role plays, up to 10 minutes, even when MATCH uses a l
 10 seconds; ALL is everything held, up to 10 minutes. The list changes only how A's line
 is summed: what you hear, MATCH, tracking and the range strips stay as they are, nothing measured is dropped,
 and the new window shows at once. The level the songs are aligned to on these charts stays that of MATCH, so
-over a long window a quiet passage in A can sit below them. RESET A WINDOW in the same list drops what A holds
+over a long window a quiet passage in A can sit below them. RESET A SPAN in the same list drops what A holds
 for this line, including sound still on its way to the meter, so sound from before a change does not mix in; a seek or a gap in the audio does that by itself, and so does leaving the
 Reference page. The legend gives what is really held (A LAST 4 S, A LAST 4:05), and under 3 seconds A has
 no line (A WAITING).

@@ -107,7 +107,8 @@ juce::String listeningGuide (char role)
 
 void paintVersionSameSection (juce::Graphics& g, juce::Rectangle<int> area, const reference_audition::VisualTimeline* timeline,
                               const juce::String& checkLabel, double gainDb, const std::vector<juce::String>& views,
-                              bool listening, presentation::Context context, juce::Point<float> pointer, bool primaryOnly)
+                              bool listening, presentation::Context context, juce::Point<float> pointer, bool primaryOnly,
+                              const juce::String& versionPlays)
 {
     // 耳で聴き比べる Check（Kirin OS の audition_only）は図を出さず案内（Tone と同じ図を出していた）。表示の分からない
     // Check（古い Kirin OS が表示を送らない）は今までどおり全帯域のスペクトル。
@@ -168,20 +169,40 @@ void paintVersionSameSection (juce::Graphics& g, juce::Rectangle<int> area, cons
         return;
     }
     const auto frame = area.toFloat();  // V の画面は REF の主役の窓：塗った面の上に枠の内側の影を戻す
-    auto bands = primaryOnly ? juce::Rectangle<int>() : area.removeFromBottom (40);
+    // Give the identity its own line; the four band names need the full width.
+    auto bands = primaryOnly ? juce::Rectangle<int>() : area.removeFromBottom (58);
     if (! primaryOnly) area.removeFromBottom (6);
     surface_material::paintPanel (g, area.toFloat(), 0.72f);
     window_material::paintInterior (g, frame, area.toFloat());
     auto header = area.removeFromTop (28).reduced (9, 1);
     g.setColour (COL_NORMAL.withAlpha (0.92f));
     g.setFont (labelFont (context, typography::TextRole::metricLabel, typography::Composition::visualization));
-    text_style::drawEllipsized (g, checkLabel, header.removeFromLeft (header.getWidth() * 2 / 5), juce::Justification::centredLeft);
+    const auto titleWidth = juce::roundToInt (std::ceil (text_style::shownWidth (g.getCurrentFont(), checkLabel))) + 12;
+    text_style::drawEllipsized (g, checkLabel, header.removeFromLeft (juce::jmin (titleWidth, header.getWidth() * 2 / 5)),
+                                juce::Justification::centredLeft);
     g.setFont (labelFont (context, typography::TextRole::legend, typography::Composition::visualization));
     g.setColour (COL_TEXT_TERTIARY);
-    const auto legend = ready ? "SAME SECTION " + juce::String (juce::roundToInt (timeline->aPairKirin->frames / 10.0)) + " S"
+    const auto legend = ready ? "SAME SECTION " + juce::String (juce::roundToInt (timeline->aPairKirin->frames / 10.0)) + " s"
                                     + (lowOnly ? juce::String (" / 20-250 HZ") : juce::String {})
                                     + (std::isfinite (gainDb) ? juce::String {} : juce::String (" / LEVEL NOT MATCHED"))
                               : juce::String ("PLAY A WITH V ALIGNED");
+    if (ready && versionPlays.isNotEmpty())
+    {
+        const auto abbreviated = i18n::tr ("V plays aligned to A");
+        const auto full = i18n::tr ("V plays %1 aligned to A").replace ("%1", versionPlays);
+        const auto font = displayTextFont (full, context, typography::TextRole::legend, typography::Composition::visualization);
+        const auto legendWidth = juce::roundToInt (std::ceil (text_style::shownWidth (g.getCurrentFont(), legend)));
+        const auto room = header.getWidth() - legendWidth - 96;
+        const auto fits = [&] (const auto& line) { return font.getStringWidthFloat (line) + 10.0f <= room; };
+        const auto shown = fits (full) ? full : fits (abbreviated) ? abbreviated : juce::String();
+        if (shown.isNotEmpty())
+        {
+            juce::Graphics::ScopedSaveState save (g);
+            g.setFont (minimumLabelFont (font, font.getHeight())); g.setColour (COL_NORMAL);
+            const auto cell = header.removeFromRight (juce::roundToInt (std::ceil (font.getStringWidthFloat (shown))) + 10);
+            text_style::drawText (g, shown, cell.toFloat(), juce::Justification::centredRight, false, text_style::LabelPolicy::fixed);
+        }
+    }
     text_style::drawEllipsized (g, legend, header, juce::Justification::centredRight);
     if (ready && (spectral || strips))  // 凡例の色（A は金の太い線、V は水色の細い線。図と同じ）
     {
@@ -249,9 +270,9 @@ void paintVersionSameSection (juce::Graphics& g, juce::Rectangle<int> area, cons
     help::note (bands, help_text::versionBands);
     g.setColour (COL_TEXT_TERTIARY);
     g.setFont (labelFont (context, typography::TextRole::unit, typography::Composition::information));
-    const juce::String heading { "A VS V (dB)" };
-    const auto headingWidth = juce::roundToInt (std::ceil (text_style::shownWidth (g.getCurrentFont(), heading))) + 10;
-    text_style::drawEllipsized (g, heading, bands.removeFromLeft (headingWidth), juce::Justification::centredLeft);
+    const auto heading = i18n::tr ("Band level difference  A - V (dB)");
+    const auto headingRow = bands.removeFromTop (18).withTrimmedLeft (8);
+    text_style::drawText (g, heading, headingRow.toFloat(), juce::Justification::centredLeft, false, text_style::LabelPolicy::fixed);
     constexpr int gap = 6;
     const auto width = (bands.getWidth() - gap * 3) / 4;
     for (size_t band = 0; band < 4; ++band)
@@ -260,17 +281,21 @@ void paintVersionSameSection (juce::Graphics& g, juce::Rectangle<int> area, cons
         bands.removeFromLeft (gap);
         surface_material::paintPanel (g, cell.toFloat(), 0.6f);
         window_material::paintInterior (g, frame, cell.toFloat());
-        auto inner = cell.reduced (8, 3);
+        auto inner = cell.reduced (4, 3);
         g.setColour (COL_TEXT_TERTIARY);
         g.setFont (labelFont (context, typography::TextRole::unit, typography::Composition::information));
         text_style::drawEllipsized (g, names[band], inner.removeFromTop (inner.getHeight() / 2), juce::Justification::centredLeft);
         const auto a = ready ? timeline->aPairKirin->balanceDb[band] : std::numeric_limits<double>::quiet_NaN();
         const auto v = ready ? timeline->vPairKirin->balanceDb[band] : std::numeric_limits<double>::quiet_NaN();
         const bool shown = std::isfinite (v) && a > -200.0 && std::isfinite (gainDb);
-        const auto comparison = shown ? compareBand ({ a, v + shift }) : AComparison {};
-        if (comparison.shown())
-            paintAComparison (g, comparison, inner.toFloat(), juce::Justification::centredLeft, context, COL_TEXT_SECONDARY,
-                              COL_OBSERVATORY_VALUE);
+        const auto difference = shown ? a - (v + shift) : std::numeric_limits<double>::quiet_NaN();
+        if (std::isfinite (difference))
+        {
+            g.setColour (COL_OBSERVATORY_VALUE);
+            g.setFont (monoFont (context, typography::TextRole::readout, typography::Composition::information));
+            const auto value = (difference >= 0.05 ? juce::String ("+") : juce::String()) + juce::String (difference, 1);
+            text_style::drawText (g, value, inner.toFloat(), juce::Justification::centredLeft, false, text_style::LabelPolicy::fixed);
+        }
         else
         {
             g.setColour (COL_MUTED);

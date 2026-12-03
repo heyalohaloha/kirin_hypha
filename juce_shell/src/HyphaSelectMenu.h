@@ -87,7 +87,7 @@ struct Row
 };
 
 inline void paintRow (juce::Graphics& g, juce::Rectangle<int> area, const Row& row,
-                      const juce::Font& font)
+                      const juce::Font& font, text_style::LabelPolicy policy = text_style::LabelPolicy::localized)
 {
     const auto bounds = area.toFloat();
     if (row.separator)
@@ -120,7 +120,10 @@ inline void paintRow (juce::Graphics& g, juce::Rectangle<int> area, const Row& r
                               juce::Justification::centredRight);
     }
     g.setColour (colour.withMultipliedAlpha (row.active ? 1.0f : 0.4f));
-    text_style::drawText (g, row.text, text, juce::Justification::centredLeft);
+    if (policy == text_style::LabelPolicy::localized)
+        text_style::drawText (g, row.text, text, juce::Justification::centredLeft);
+    else
+        text_style::drawText (g, row.text, text.toFloat(), juce::Justification::centredLeft, true, policy);
     const auto end = bounds.withLeft (bounds.getRight() - (float) trailing);
     if (row.submenu) paintArrow (g, end);
     else if (row.chosen) paintCheck (g, end);

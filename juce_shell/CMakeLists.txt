@@ -200,11 +200,13 @@ set(KIRIN_REFERENCE_AUDITION_SOURCES
     src/reference_audition/ReferenceRuntimeV2Tracking.cpp
     src/reference_audition/ReferenceComparisonTracking.cpp
     src/reference_audition/ReferenceRuntimeV2Resume.cpp
+    src/reference_audition/ReferenceVersionMountProbe.cpp
     src/reference_audition/ReferenceResumePolicy.cpp
     src/reference_audition/ReferenceLibraryRecovery.cpp
     src/reference_audition/ReferenceRuntimeV2PresetParsing.cpp
     src/reference_audition/ReferenceRuntimeV2Controller.cpp
     src/reference_audition/ReferenceComparisonController.cpp
+    src/reference_audition/ReferenceComparisonStartIntent.cpp
     src/reference_audition/ReferenceComparisonPending.cpp
     src/reference_audition/ReferenceComparisonRoles.cpp
     src/reference_audition/ReferenceComparisonRealtime.cpp
@@ -217,6 +219,7 @@ set(KIRIN_REFERENCE_AUDITION_SOURCES
     src/reference_audition/ReferenceRuntimeSongSwitch.cpp
     src/reference_audition/ReferenceRuntimeV2BlindPreparation.cpp
     src/reference_audition/ReferenceRuntimeV2Lifecycle.cpp
+    src/reference_audition/ReferenceVReaderSwap.cpp
     src/reference_audition/ReferenceVisualAudio.cpp
     src/reference_audition/ReferenceVisualBinding.cpp
     src/reference_audition/ReferenceVisualObservation.cpp
@@ -253,6 +256,7 @@ set(KIRIN_REFERENCE_AUDITION_SOURCES
     src/reference_audition/ReferenceRuntimeV2Presentation.cpp
     src/reference_audition/ReferenceRuntimeV2Source.cpp
     src/reference_audition/ReferenceRuntimeV2SourceCache.cpp)
+include(cmake/ReferenceDeviceReader.cmake)
 
 # B-070: PRE and POST are two plugin targets sharing one role-parameterized base
 # (KirinHyphaProcessorBase). They link the same kirin_hypha_ffi staticlib and compile the
@@ -337,6 +341,7 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
         src/PluginEditor.cpp
         ${KIRIN_HYPHA_SHORTCUT_EDITOR_SOURCES} src/PluginEditorFeedback.cpp
         src/PluginEditorLifecycle.cpp
+        src/PluginEditorWatchRequest.cpp
         src/PluginEditorHelpLine.cpp
         src/PluginEditorLanguage.cpp
         src/PluginEditorPairPreview.cpp
@@ -450,13 +455,17 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
             src/HyphaReferenceRuntimeStatus.cpp
             src/HyphaReferenceCheckTabs.cpp
             src/HyphaReferenceCheckPage.cpp
+            src/HyphaReferenceChartMenu.cpp
+            src/HyphaReferencePaint.cpp
             src/HyphaReferenceNavigation.cpp
             src/HyphaReferenceAComparison.cpp
-            src/HyphaReferenceCueSummary.cpp
+            src/HyphaReferenceCueSummary.cpp src/HyphaReferenceCueText.cpp
+            src/HyphaReferenceCheckNow.cpp
             src/HyphaReferenceVersionPage.cpp
             src/HyphaReferencePreparationWatch.cpp
             src/HyphaReferenceMetricPainter.cpp
             src/HyphaReferenceVisuals.cpp
+            src/HyphaReferenceCBandPlot.cpp
             src/HyphaReferenceRangeStrips.cpp
 
             src/HyphaReferenceComparisonView.cpp
@@ -547,6 +556,13 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
             juce::juce_recommended_warning_flags)
 
     if(APPLE)
+        foreach(format IN LISTS KIRIN_PLUGIN_FORMATS)
+            if("${TARGET}" STREQUAL "KirinHyphaPOST")
+                kirin_embed_device_reader(${TARGET}_${format})
+            endif()
+            target_link_options(${TARGET}_${format} PRIVATE
+                "LINKER:-unexported_symbol,_kirin_hypha_private_confirm_current_watch")
+        endforeach()
         hypha_au_resource_usage(${TARGET})
     endif()
 endfunction()
@@ -617,13 +633,17 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_PREVIEW_RENDERER)
         src/HyphaReferenceRuntimeStatus.cpp
         src/HyphaReferenceCheckTabs.cpp
         src/HyphaReferenceCheckPage.cpp
+        src/HyphaReferenceChartMenu.cpp
+        src/HyphaReferencePaint.cpp
         src/HyphaReferenceNavigation.cpp
         src/HyphaReferenceAComparison.cpp
-        src/HyphaReferenceCueSummary.cpp
+        src/HyphaReferenceCueSummary.cpp src/HyphaReferenceCueText.cpp
+        src/HyphaReferenceCheckNow.cpp
         src/HyphaReferenceVersionPage.cpp
         src/HyphaReferencePreparationWatch.cpp
         src/HyphaReferenceMetricPainter.cpp
         src/HyphaReferenceVisuals.cpp
+        src/HyphaReferenceCBandPlot.cpp
         src/HyphaReferenceRangeStrips.cpp
         src/reference_audition/ReferenceDynamicsRange.cpp
 
@@ -699,6 +719,7 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
         tests/SpectrumPresentationContractTest.cpp
         tests/GuideFrequencyOverlayContractTest.cpp
         tests/HybridVuContractTest.cpp
+        tests/IvoryVuContractTest.cpp
         tests/LuNeedleContractTest.cpp
         tests/LuNeedleFaceContractTest.cpp
         tests/MetricFaceContractTest.cpp
@@ -784,13 +805,17 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
         src/HyphaReferenceRuntimeStatus.cpp
         src/HyphaReferenceCheckTabs.cpp
         src/HyphaReferenceCheckPage.cpp
+        src/HyphaReferenceChartMenu.cpp
+        src/HyphaReferencePaint.cpp
         src/HyphaReferenceNavigation.cpp
         src/HyphaReferenceAComparison.cpp
-        src/HyphaReferenceCueSummary.cpp
+        src/HyphaReferenceCueSummary.cpp src/HyphaReferenceCueText.cpp
+        src/HyphaReferenceCheckNow.cpp
         src/HyphaReferenceVersionPage.cpp
         src/HyphaReferencePreparationWatch.cpp
         src/HyphaReferenceMetricPainter.cpp
         src/HyphaReferenceVisuals.cpp
+        src/HyphaReferenceCBandPlot.cpp
         src/HyphaReferenceRangeStrips.cpp
         src/reference_audition/ReferenceDynamicsRange.cpp
         src/reference_audition/ReferenceLiveWindowLoudness.cpp
@@ -1035,6 +1060,7 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_AUDITION_TESTS)
         tests/reference_dynamics_range_test.cpp
         tests/reference_kirin_fingerprint_test.cpp
         tests/reference_pending_audition_test.cpp
+        tests/ReferenceStartIntentTableTest.cpp
         tests/reference_calibration_regression_test.cpp
         tests/reference_content_alignment_test.cpp tests/reference_mono_version_test.cpp
         tests/reference_real_content_alignment_test.cpp
@@ -1063,6 +1089,11 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_AUDITION_TESTS)
         ${KIRIN_RUST_NATIVE_LIBS}
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
+    if(APPLE)
+        # Exercise the production status row with the actual two-cycle V resume fixture.
+        target_sources(KirinReferenceAuditionRuntimeTests PRIVATE
+            src/HyphaReferenceStatusModel.cpp src/HyphaReferenceStages.cpp src/HyphaReferenceCueText.cpp)
+    endif()
     include(cmake/ReferenceSwitchTests.cmake)
     add_test(NAME kirin_reference_audition_runtime
         COMMAND KirinReferenceAuditionRuntimeTests)
@@ -1072,6 +1103,7 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_AUDITION_TESTS)
     target_sources(KirinReferenceAudioPagesTests PRIVATE
         tests/reference_audio_pages_test.cpp
         src/reference_audition/ReferenceAudioPages.cpp
+        ${KIRIN_REFERENCE_DEVICE_IO_SOURCE}
         src/reference_audition/ReferenceVisualAudio.cpp
         src/reference_audition/ReferenceAudioPageRender.cpp
         src/reference_audition/ReferenceAuditionProtocol.cpp)
@@ -1093,7 +1125,7 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_AUDITION_TESTS)
     target_sources(KirinReferenceAuditionComponentTests PRIVATE
         ${KIRIN_HYPHA_TIME_SNAPSHOT_SOURCES}
         tests/reference_audition_component_test_main.cpp
-        tests/ReferenceAuditionComponentContractTest.cpp src/HyphaVersionBlindScreen.cpp
+        tests/ReferenceAuditionComponentContractTest.cpp src/HyphaVersionBlindScreen.cpp src/HyphaBlindScreen.cpp
 
         src/HyphaCaptureHistoryAnalysis.cpp
         src/HyphaCaptureHistoryPainter.cpp
@@ -1110,13 +1142,17 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_AUDITION_TESTS)
         src/HyphaReferenceRuntimeStatus.cpp
         src/HyphaReferenceCheckTabs.cpp
         src/HyphaReferenceCheckPage.cpp
+        src/HyphaReferenceChartMenu.cpp
+        src/HyphaReferencePaint.cpp
         src/HyphaReferenceNavigation.cpp
         src/HyphaReferenceAComparison.cpp
-        src/HyphaReferenceCueSummary.cpp
+        src/HyphaReferenceCueSummary.cpp src/HyphaReferenceCueText.cpp
+        src/HyphaReferenceCheckNow.cpp
         src/HyphaReferenceVersionPage.cpp
         src/HyphaReferencePreparationWatch.cpp
         src/HyphaReferenceMetricPainter.cpp
         src/HyphaReferenceVisuals.cpp
+        src/HyphaReferenceCBandPlot.cpp
         src/HyphaReferenceRangeStrips.cpp
         src/reference_audition/ReferenceDynamicsRange.cpp
         src/HyphaReferenceComparisonView.cpp

@@ -67,7 +67,6 @@ struct Spy
         component.onSelectCheck = [this] (const juce::String& id) { calls.add ("check " + id); };
         component.onSelectCue = [this] (const juce::String& id) { calls.add ("cue " + id); };
         component.onSelectPreset = [this] (const juce::String& id) { calls.add ("preset " + id); };
-        component.onOpenLarge = [this] (int slot) { calls.add ("open " + juce::String (slot)); };
         component.onSelectVisualSlot = [] (int) {};
         component.onExplain = [this] (const juce::String&) { calls.add ("explain"); };
     }
@@ -120,11 +119,12 @@ void verifyRolesFromKeys()
     rig.pressShift ('A'); spy.expect ("version a1", "Shift+A is the Version before");
     rig.press ('D'); spy.expect ("version b1", "D is the next song's first Version");
 
-    // Small windows: C opens first; V plays at the selected size.
+    // Both roles play on the first shortcut at the selected size.
+    rig.editor->setSize (600, 400);
     state = readyState();
     state.blindLargeScreen = false;
     reference.setState (state);
-    rig.press ('3'); spy.expect ("open 2", "a small C opens and stays silent");
+    rig.press ('3'); spy.expect ("C", "a small C plays without resizing");
     rig.press ('4'); spy.expect ("V", "a small V plays without resizing");
 
     // BLIND shuts all of it.
