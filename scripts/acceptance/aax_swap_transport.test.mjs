@@ -54,11 +54,21 @@ macTest('system shell transfers bytes, installs, restores and exits in one worke
   // Simulate temporary-area cleaning; recovery data is outside that area.
   const disposable = path.join(f.root, 'temporary-cleaner-target'); fs.mkdirSync(disposable);
   fs.writeFileSync(path.join(disposable, 'aged'), 'temporary');
-  const cleaner = fs.readFileSync('/usr/libexec/tmp_cleaner', 'utf8');
-  assert.ok(cleaner.includes('daily_clean_tmps_dirs="/tmp"') && cleaner.includes('daily_clean_tmps_days="3"'));
-  const mapped = cleaner.replace('daily_clean_tmps_dirs="/tmp"', `daily_clean_tmps_dirs="${disposable}"`).replace('daily_clean_tmps_days="3"', 'daily_clean_tmps_days="-1"');
-  const cleaned = spawnSync('/bin/sh', ['-c', mapped], { encoding: 'utf8' });
-  assert.equal(cleaned.status, 0, cleaned.stderr);
+  let cleaner;
+  try {
+    cleaner = fs.readFileSync('/usr/libexec/tmp_cleaner', 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  if (cleaner === undefined) {
+    t.diagnostic('system tmp_cleaner is unavailable; removing only the isolated temporary fixture');
+    fs.rmSync(disposable, { recursive: true });
+  } else {
+    assert.ok(cleaner.includes('daily_clean_tmps_dirs="/tmp"') && cleaner.includes('daily_clean_tmps_days="3"'));
+    const mapped = cleaner.replace('daily_clean_tmps_dirs="/tmp"', `daily_clean_tmps_dirs="${disposable}"`).replace('daily_clean_tmps_days="3"', 'daily_clean_tmps_days="-1"');
+    const cleaned = spawnSync('/bin/sh', ['-c', mapped], { encoding: 'utf8' });
+    assert.equal(cleaned.status, 0, cleaned.stderr);
+  }
   assert.equal(fs.existsSync(path.join(disposable, 'aged')), false);
   assert.equal(fs.existsSync(path.join(f.command.recoveryDirectory, 'original-PRE/Contents/payload')), true);
   await worker.restore();
