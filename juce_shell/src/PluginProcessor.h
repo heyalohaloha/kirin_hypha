@@ -339,7 +339,7 @@ public:
     hypha::pair_preview::Ticket createPairPreview() const;
     bool pairPreviewMatches (const KirinPairPreview*) const;
     bool automaticPairNeedsService() const;
-    KirinPairCandidateResult tryAutomaticPair (const KirinPairPreview*, const KirinPairPreviewValue&);
+    KirinPairCandidateResult tryAutomaticPair (const KirinPairPreview*, const KirinPairPreviewValue&, bool& manualTrackChoice);
     juce::Array<PreCandidate> enumeratePreCandidates() const; juce::Array<PreCandidate> enumeratePreCandidatesForMenu() const;
     juce::Array<PostPairClaim> enumeratePostPairClaims() const; // FFI kirin_hypha_enumerate_post_pair_claims
     int keepReadyCount() const;                               // FFI kirin_hypha_count_keep_ready (egui n_ready)
