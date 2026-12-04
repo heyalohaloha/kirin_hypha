@@ -5,6 +5,7 @@
 #include "AlignOutboardProductTest.h"
 #include "BlindAnswerabilityProductTest.h"
 #include "BlindReceiptParityProductTest.h"
+#include "BlindReceiptPublicObservationTest.h"
 
 using namespace aax_analysis_product;
 
@@ -183,7 +184,7 @@ try
     const auto answerabilityRow = isAnswerability ? scenario.getLastCharacters (1).getIntValue() : 0;
     const auto knownAnswerability = answerabilityRow >= 1 && answerabilityRow <= 5
         && scenario == juce::String ("alignment_blind_answerability_") + juce::String (answerabilityRow);
-    if (knownAnswerability || scenario == "alignment_blind_clock_credit" || scenario == "alignment_restart" || scenario == "alignment_publication" || scenario == "alignment_recovery"
+    if (knownAnswerability || scenario == "alignment_blind_public_receipt" || scenario == "alignment_blind_clock_credit" || scenario == "alignment_restart" || scenario == "alignment_publication" || scenario == "alignment_recovery"
         || scenario == "alignment_chain" || scenario == "alignment_outboard" || scenario == "alignment_blind_repeat" || scenario == "alignment_blind_fallback" || scenario == "alignment_blind_bypass")
     {
         ReferenceValidationStorageSandbox sandbox;
@@ -195,6 +196,8 @@ try
             blindClockProofPrecedesTheNotice (channels);
             mirroredBlindReceiptTiming (channels);
         }
+        if (scenario == "alignment_blind_public_receipt")
+            mirroredPublicBlindReceiptTiming (layout == "mono" ? 1 : 2);
         if (scenario == "alignment_blind_repeat") blindRepeatedCorrectionRestartsHearing (layout == "mono" ? 1 : 2);
         if (scenario == "alignment_blind_fallback" || scenario == "alignment_blind_bypass") blindFallbackDoesNotCountAsHeard (layout == "mono" ? 1 : 2, scenario == "alignment_blind_bypass");
         if (scenario == "alignment_restart") restartingConfirmsNewContent (layout == "mono" ? 1 : 2);

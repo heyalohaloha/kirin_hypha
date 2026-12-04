@@ -135,10 +135,11 @@ void verifySmallPreferenceLayout (Require require, const juce::File& root, const
             require(h.accepted==0 && !h.view.screen().guessOpen,tag + " one heard source cannot vote");
         }
         h.heard(3);
-        if (width == 450 && rounds != 1 && !migrated)
+        if (rounds != 1 && !migrated)
         {
-            // 450 is the existing compact size that keeps the action/selector
-            // rows. Check both questions there without a visibility escape.
+            // 375 and 450 are supported compact surfaces. At vote-ready,
+            // an absent question is a failure, not a skipped fit check.
+            require(h.view.screen().guessOpen, tag + " vote is available after both sources");
             auto* question = dynamic_cast<juce::Label*>(h.view.findChildWithID("live-blind-guess-question"));
             const auto expected = lang == "ja" ? juce::String::fromUTF8 (u8"どちらが好みですか？")
                                                : juce::String ("Which do you prefer?");
