@@ -2,6 +2,8 @@ use super::*;
 use crate::record::RecordState;
 use crate::record_expected::ExpectedWavMetadata;
 use crate::record_signal::{RecordSignal, SignalStatus};
+#[cfg(feature = "keep-starts-test-open")]
+use crate::record_writer::parse_iso8601_to_epoch_ms;
 use crate::RecordDisplayStatus;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -100,6 +102,7 @@ fn exact_generation_member_accepts_instance_scoped_au_vst_daw_ids() {
     ));
 }
 
+#[cfg(feature = "keep-starts-test-open")]
 #[test]
 fn acknowledged_signal_waits_until_started_at_barrier() {
     let base = isolated_base("future");
@@ -136,6 +139,7 @@ fn acknowledged_signal_waits_until_started_at_barrier() {
     );
 }
 
+#[cfg(feature = "keep-starts-test-open")]
 #[test]
 fn acknowledged_without_expected_metadata_enters_degraded_record_path() {
     let base = isolated_base("degraded");
@@ -161,6 +165,7 @@ fn acknowledged_without_expected_metadata_enters_degraded_record_path() {
     );
 }
 
+#[cfg(feature = "keep-starts-test-open")]
 #[test]
 fn second_keep_retries_after_prior_record_lane_finishes_draining() {
     let base = isolated_base("record-lane-drain-retry");
@@ -200,6 +205,7 @@ fn second_keep_retries_after_prior_record_lane_finishes_draining() {
     assert_eq!(sm.current(), RecordState::Record);
 }
 
+#[cfg(feature = "keep-starts-test-open")]
 #[test]
 fn duplicate_post_state_machines_same_ack_only_one_enters_record() {
     let base = isolated_base("duplicate-post-entry");
@@ -286,7 +292,26 @@ fn a_post_that_entered_an_aborted_keep_returns_to_watch() {
         )
     };
     poll();
+    #[cfg(feature = "keep-starts-test-open")]
     assert_eq!(sm.current(), RecordState::Record, "the ACK arms this POST");
+    #[cfg(not(feature = "keep-starts-test-open"))]
+    {
+        assert_eq!(
+            sm.current(),
+            RecordState::Watch,
+            "closed POST rejects even a current authorized ACK"
+        );
+        // Seed the already-running state explicitly so the same abort path still runs in closed mode.
+        sm.try_enter_record_started_at_clock_window_transaction(
+            crate::License::Os,
+            generation.started_at_ms,
+            None,
+            None,
+            member.record_session_id.clone(),
+        )
+        .unwrap();
+        *pair_label.lock().unwrap() = "PRE".into();
+    }
     let display_generation = sm.generation();
     // The readiness deadline passed: the uncommitted transaction aborts its generation.
     drop(transaction);
@@ -309,4 +334,29 @@ fn a_post_that_entered_an_aborted_keep_returns_to_watch() {
     // A later poll of the same released signal never re-arms it.
     poll();
     assert_eq!(sm.current(), RecordState::Watch);
+}
+
+/// A restored POST instance can encounter a legacy ACK with no active lease or closed marker.
+#[cfg(not(feature = "keep-starts-test-open"))]
+#[test]
+fn closed_keep_legacy_ack_never_arms_restored_post() {
+    let base = isolated_base("closed-restored-legacy-ack");
+    write_ack(&base, "2026-07-05T00:00:00Z");
+    let sm = Arc::new(RecordStateMachine::new());
+    let pair_label = Arc::new(Mutex::new(String::new()));
+    let record_ingress = crate::RecordIngress::new(16);
+    poll_record_signal_ack_with_base(
+        &base,
+        TEST_PH,
+        TEST_POST_IID,
+        48_000,
+        &sm,
+        &pair_label,
+        &record_ingress,
+    );
+    assert_eq!(
+        sm.current(),
+        RecordState::Watch,
+        "closed POST must not arm from an old ACK"
+    );
 }

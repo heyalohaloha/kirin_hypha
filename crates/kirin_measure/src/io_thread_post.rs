@@ -45,8 +45,6 @@ use crate::record::RecordStateMachine;
 use crate::record_signal;
 #[cfg(test)]
 use crate::record_signal::{SignalStatus, SIGNALS_SUBDIR};
-#[cfg(test)]
-use crate::record_writer::parse_iso8601_to_epoch_ms;
 use crate::record_writer::RecordingCtx;
 use crate::{load_signal_state, MeasureResult, RecordTakeTracker, RecordTraceQueue, SignalState};
 
