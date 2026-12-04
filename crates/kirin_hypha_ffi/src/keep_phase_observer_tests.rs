@@ -368,3 +368,86 @@ fn fully_ready_receivers_retire_at_publication_deadline_and_reconcile_the_same_o
     );
     assert_eq!(post.phase.load(Ordering::Acquire), KIRIN_KEEP_PHASE_ARMED);
 }
+
+#[test]
+fn first_project_can_reconcile_after_second_projects_late_broadcast() {
+    use kirin_measure::plugin_data::Role;
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path();
+    let generation = CaptureGeneration::new_for_members(
+        "post-a".into(),
+        "daw".into(),
+        std::process::id(),
+        ["a", "b"]
+            .into_iter()
+            .map(|id| CaptureGenerationMember {
+                project_hash: format!("project-{id}"),
+                post_instance_id: format!("post-{id}"),
+                pre_instance_id: format!("pre-{id}"),
+                record_session_id: String::new(),
+            })
+            .collect(),
+    );
+    let mut transaction = CaptureGenerationTransaction::begin(base, &generation).unwrap();
+    transaction.stage().unwrap();
+    let prepare = |member: &CaptureGenerationMember| {
+        kirin_measure::all_keep_signal::write_broadcast_for_generation(
+            base,
+            &member.project_hash,
+            "post-a",
+            generation.daw_session_id.clone(),
+            generation.host_process_id,
+            &generation,
+        )
+        .unwrap();
+        let mut signal = write_pending_claiming_expected_and_clock_for_generation(
+            base,
+            &member.project_hash,
+            &member.post_instance_id,
+            member.pre_instance_id.clone(),
+            generation.daw_session_id.clone(),
+            None,
+            &generation,
+        )
+        .unwrap();
+        signal.status = SignalStatus::Acknowledged;
+        write_signal(
+            base,
+            &member.project_hash,
+            &member.post_instance_id,
+            &signal,
+        )
+        .unwrap();
+        [
+            __keep_fixture_ready_writer(base, &generation, member, Role::Pre),
+            __keep_fixture_ready_writer(base, &generation, member, Role::Post),
+        ]
+    };
+    let _first_claims = prepare(&generation.members[0]);
+    let first = observer(base, &generation, &generation.members[0]);
+    let start = Instant::now();
+    let elapsed = Cell::new(0_u64);
+    let outcome = first.observe(
+        || start + Duration::from_secs(elapsed.get()),
+        || elapsed.set(elapsed.get() + 1),
+    );
+    assert_eq!(elapsed.get(), 3);
+    assert_eq!(outcome, CapturePublication::Stalled);
+    assert_eq!(first.phase.load(Ordering::Acquire), KIRIN_KEEP_PHASE_IDLE);
+    let _second_claims = prepare(&generation.members[1]);
+    let second = observer(base, &generation, &generation.members[1]);
+    transaction
+        .commit_when_ready(kirin_measure::CAPTURE_PRODUCER_READY_TIMEOUT)
+        .unwrap();
+    assert_eq!(
+        second.observe(|| start, || panic!("already active")),
+        CapturePublication::Active
+    );
+    if KeepPhaseObserver::should_reconcile(outcome) {
+        assert!(!first.reconcile(), "activation ends reconciliation");
+    }
+    assert_eq!(
+        first.phase.load(Ordering::Acquire), KIRIN_KEEP_PHASE_ARMED,
+        "a first project stalled before the next broadcast must recover on the same successful operation",
+    );
+}

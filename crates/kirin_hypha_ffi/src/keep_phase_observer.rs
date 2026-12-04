@@ -79,6 +79,13 @@ impl KeepPhaseObserver {
             outcome
         }
     }
+    fn should_reconcile(outcome: CapturePublication) -> bool {
+        matches!(
+            outcome,
+            CapturePublication::PublicationTimedOut | CapturePublication::Stalled
+        )
+    }
+
     // IDLE is visible after the deadline. A slow reconciliation is restricted to the original
     // operation, exact roster/ACK, and existing lock. Stop or a new operation invalidates its CAS.
     fn reconcile(&self) -> bool {
@@ -122,7 +129,7 @@ pub(super) fn spawn_keep_phase_observer(
             let outcome = observer.observe(Instant::now, || {
                 std::thread::sleep(Duration::from_millis(10))
             });
-            if outcome == CapturePublication::PublicationTimedOut {
+            if KeepPhaseObserver::should_reconcile(outcome) {
                 while observer.reconcile() {
                     std::thread::sleep(Duration::from_millis(250));
                 }
