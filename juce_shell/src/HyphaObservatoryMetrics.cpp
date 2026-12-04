@@ -490,7 +490,8 @@ void View::paintLevelWithHistory (juce::Graphics& g, juce::Rectangle<int> area)
                                 ? &levelInspection.chainPoints
                                 : chainSnapshotAvailable && ! held ? &chainPoints : nullptr,
                             &chainGeometry,
-                            held && ! levelInspection.index ? levelInspection.selectedChain() : nullptr);
+                            held && ! levelInspection.index ? levelInspection.selectedChain() : nullptr,
+                            ! held && ! captureFrame && nowReadout.mask (target() == ObservationTarget::delta));
     if (! channelStrips.isEmpty())
         paintChannelStrips (g, channelStrips);
 }

@@ -285,6 +285,7 @@ void View::clearGuide()
 
 void View::setHistory (std::vector<KirinMeterHistoryEntry> entries)
 {
+    if (! entries.empty()) observeLatestHistoryEntry (entries.back());
     if (history.size() == entries.size()
         && std::equal (history.begin(), history.end(), entries.begin(),
                        [] (const auto& a, const auto& b) { return observation_equality::same (a, b); }))

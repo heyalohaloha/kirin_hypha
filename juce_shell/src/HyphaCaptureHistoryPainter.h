@@ -80,5 +80,6 @@ void paint (juce::Graphics&,
             const KirinChainSnapshot* chain = nullptr,
             const std::vector<KirinChainPoint>* chainPoints = nullptr,
             chain_action::GeometryCache* chainCache = nullptr,
-            const KirinChainPoint* selectedChain = nullptr);
+            const KirinChainPoint* selectedChain = nullptr,
+            bool suppressLiveValue = false);
 }

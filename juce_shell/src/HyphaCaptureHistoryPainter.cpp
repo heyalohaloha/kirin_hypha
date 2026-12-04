@@ -43,18 +43,19 @@ void paintCurrentLoudness (juce::Graphics& g,
                            juce::Rectangle<float> plot,
                            const std::vector<KirinMeterHistoryEntry>& history,
                            bool delta,
-                           bool held,
+                           bool held, bool suppressLiveValue,
                            presentation::Context presentation)
 {
     if (history.empty())
         return;
     const auto value = history.back().lufs_m.mean;
-    if (! std::isfinite (value))
+    const auto hidden = suppressLiveValue && ! held;
+    if (! hidden && ! std::isfinite (value))
         return;
-    const auto y = yForLoudness (plot, value, delta);
+    const auto y = hidden ? plot.getY() + 10.0f : yForLoudness (plot, value, delta);
     const auto inspection = plot.getWidth() >= 650.0f;
     const auto belowFloor = ! delta && value < absoluteLoudnessMinimum;
-    const auto valueText = belowFloor
+    const auto valueText = hidden ? juce::String ("---") : belowFloor
         ? juce::String ("< -36")
         : (delta && value >= 0.0 ? "+" : "") + juce::String (value, 1);
     const auto text = juce::String (held ? "HOLD  " : "NOW  ") + valueText;
@@ -306,7 +307,8 @@ void paint (juce::Graphics& g,
             const KirinChainSnapshot* chain,
             const std::vector<KirinChainPoint>* chainPoints,
             chain_action::GeometryCache* chainCache,
-            const KirinChainPoint* selectedChain)
+            const KirinChainPoint* selectedChain,
+            bool suppressLiveValue)
 {
     surface_material::paintPanel (g, area.toFloat(), 0.62f);
     main_frame::paint (g, area.toFloat()); // Keep LEVEL's recessed shadow above its glass fill.
@@ -444,7 +446,7 @@ void paint (juce::Graphics& g,
         paintClipPips (g, loudnessPlot, history, axis, sampleRate, meter);
     }
     paintCurrentLoudness (g, loudnessPlot, history, delta,
-                          contextFact == "HOLD", presentation);
+                          contextFact == "HOLD", suppressLiveValue, presentation);
     g.setColour (COL_MUTED.withAlpha (0.64f));
     g.setFont (monoFont (presentation, typography::TextRole::historyAxis,
                          typography::Composition::visualization));

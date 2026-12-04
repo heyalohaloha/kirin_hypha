@@ -256,6 +256,7 @@ void KirinHyphaEditor::refreshObservatory()
         setObservatoryDomain (hypha::observatory::Domain::level);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     syncAnalysisDemand();
+    observatoryView.setCandidateMeasurementIsolated (processorRef.candidateMeasurementIsolated());
     if (liveBlindOpen) { refreshLiveBlind(); return; }
     if (localBlindOpen)
     {
