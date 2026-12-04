@@ -32,6 +32,10 @@ pub(crate) fn resolve_and_enter_keep(
     started_at_position_samples: Option<i64>,
     capture_generation: Option<&CaptureGeneration>,
 ) -> bool {
+    // Shared by direct Keep and incoming All Keep, including an older peer.
+    if !kirin_measure::NEW_KEEP_STARTS_ENABLED {
+        return false;
+    }
     // B-071 double-keep guard: 既に Record 中なら no-op（既存 linkage 温存）。
     if record_sm.is_recording() {
         return false;

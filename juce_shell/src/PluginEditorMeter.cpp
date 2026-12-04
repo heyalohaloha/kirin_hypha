@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "HyphaKeepPreWait.h"
+#include "HyphaKeepAvailability.h"
 #include "HyphaChainTimingPreference.h"
 #include "HyphaChainTimingText.h"
 #include "HyphaRecordBindingNotice.h"
@@ -155,6 +156,7 @@ void KirinHyphaEditor::updatePost()
 // 待たせて 0.5 秒ごとに確かめ、応答したら始める。上限まで応答しない時だけ「選び直して」と言う。retry は timer から。
 void KirinHyphaEditor::requestKeepAll (std::optional<std::uint64_t> ticket, bool resume, double since)
 {
+    if (! hypha::keep_release::newStartsEnabled()) return;
     const auto pair = processorRef.pairWaitSnapshot();
     if (! pair.stable || (ticket && *ticket != pair.ticket))
     { showToast ("All Keep targets changed or unavailable. Try again."); return; }
@@ -183,6 +185,7 @@ void KirinHyphaEditor::requestKeepAll (std::optional<std::uint64_t> ticket, bool
 
 void KirinHyphaEditor::requestKeepPair (bool retry, std::optional<std::uint64_t> ticket)
 {
+    if (! hypha::keep_release::newStartsEnabled()) { keepPreWaitSince = 0.0; return; }
     const auto now = nowSecs();
     if (retry && (keepPreWaitSince <= 0.0 || now < keepPreWaitNextAt)) return;
     if (retry && waitingPairKey() != keepPreWaitPair) { keepPreWaitSince = 0.0; return; }  // PRE が替わった

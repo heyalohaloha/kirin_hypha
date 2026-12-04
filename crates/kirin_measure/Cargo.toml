@@ -5,6 +5,7 @@ edition = "2021"
 
 [features]
 test-support = []
+keep-starts-test-open = []
 
 [dependencies]
 ebur128 = "0.1"

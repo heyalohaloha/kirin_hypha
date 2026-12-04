@@ -1102,12 +1102,12 @@ fn poll_record_signal(
         }
     }
 
-    // One PRE has one direct inbox and one reservation owner. All Keep rejects duplicate PRE
-    // members before publication, so a PRE never needs to enumerate or arbitrate N POST files.
+    // One direct PRE inbox, with duplicates rejected before All Keep publication. Gate only new
+    // Pending here (including older POSTs); current-partner and authorized Stop ran above.
     let pending_signals: Vec<(String, record_signal::RecordSignal)> = matching
         .into_iter()
         .filter(|(post_iid, signal)| {
-            signal.status == SignalStatus::Pending
+            matches!(signal.status, SignalStatus::Pending if crate::NEW_KEEP_STARTS_ENABLED)
                 && signal_generation_is_authorized(
                     &base,
                     &signal_project_hash,

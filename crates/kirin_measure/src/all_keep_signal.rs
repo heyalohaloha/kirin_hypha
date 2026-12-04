@@ -48,6 +48,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// Temporary release policy for new direct or remote Keep handshakes.
+pub const NEW_KEEP_STARTS_ENABLED: bool = cfg!(feature = "keep-starts-test-open");
+
 /// `all_keep_signal/` ディレクトリ名。`exclusion::check_record_exclusion_at` の
 /// 予約名 list に追加して instance_id dir 走査から除外する (α-7-4-B)。
 pub const ALL_KEEP_SIGNAL_SUBDIR: &str = "all_keep_signal";
