@@ -77,7 +77,7 @@ inline void verifyReferenceRejectionReasons()
                      "the Japanese status line keeps the code and reads the rest in Japanese: " + japanese (line));
         }
     }
-    // HYP-424: reattached V keeps the selected id but needs an explicit choice.
+    // Reattached V keeps the selected id but needs an explicit choice.
     auto retained = std::make_shared<reference_audition::Snapshot>();
     retained->libraryReceived = true; retained->state = reference_audition::RuntimeState::rejected;
     retained->presetId = "p"; retained->checkId = "c"; retained->candidateId = "v";
