@@ -140,6 +140,18 @@ int main() {
   juce::Time::nowMs = 1000; editor.refreshObservatory();
   assert(editor.observatoryView.watchDisplay.current.lufs_m == -8);
   assert(!editor.observatoryView.haveSessionCoverage);
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+  // Compile and exercise the shipping refresh, not a second resize policy.
+  editor.editorSizeWritten = { 600, 400 };
+  editor.processorRef.editorSizePreference = hypha::observatory::packEditorSize ({ 600, 400 });
+  editor.setSize (900, 600);
+  editor.referenceSizeHeld = true;
+  editor.refreshObservatory(); editor.refreshObservatory();
+  assert(editor.getWidth() == 900 && editor.getHeight() == 600);
+  editor.processorRef.editorSizePreference = hypha::observatory::packEditorSize ({ 450, 300 });
+  editor.refreshObservatory();
+  assert(editor.getWidth() == 450 && editor.getHeight() == 300);
+#endif
 }
 `);
     const compiler = process.env.CXX || (process.platform === 'win32' ? 'clang++' : 'c++');
