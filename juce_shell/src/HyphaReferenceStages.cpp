@@ -114,6 +114,9 @@ const std::array<Stage, stageCount> stages { {
       "A is past the end of %1's song", "FOLLOW A plays the song at A's position. Move A back into the song, or choose LOOP." },
     { K::waiting, W::none, "%1 BEFORE SONG START, A PLAYING / KEEP PLAYING", "", "Before the song's start; keep playing",
       "A is before the start of %1's song", "The offset moves the song after A. It starts when A reaches it." },
+    // reattachChooseSource: a retained V needs an explicit choice, not another publication.
+    { K::unable, W::none, "A stays live. Choose the source again.", "", "Choose again", "Choose again",
+      "A stays live. Choose the source again." },
     // attention：Hypha に文の無い理由。直し方を推測せず、案内に理由のコードを残す（2026-10-18）
     { K::unable, W::none, "SOURCE NOT USABLE IN HYPHA / SEE THE REASON CODE", "", "Not usable in Hypha",
       "%1's source is not usable in Hypha", "The reason is not available. A stays live." },

@@ -50,6 +50,7 @@ enum class SourceStep
     publicationInvalid,     // Kirin OS's Reference publication (Preset, Work, catalog) was not read
     pastSongEnd,            // FOLLOW A: A's position (with the offset) is past the end of the song
     beforeSongStart,        // FOLLOW A: A's position (with the offset) is before the start of the song
+    reattachChooseSource,   // matching media requires an explicit choice before V may resume
     attention,              // a reason Hypha has no message for: said with its code, never guessed
 };
 
