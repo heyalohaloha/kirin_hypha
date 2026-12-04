@@ -300,6 +300,7 @@ phase_rust() {
 # xtask checks the patched wrapper source even when this phase runs on its own runner.
 run bash scripts/apply_juce_patches.sh
 run cargo test -p kirin_hypha_ffi --locked native_keep_
+run cargo test -p kirin_measure --locked closed_keep_legacy_ack_never_arms_restored_post
 run cargo test -p kirin_measure --locked --features keep-starts-test-open
 run cargo test -p kirin_hypha_ffi --locked --features keep-starts-test-open
 # Keep legacy VST3 identity and Record styling covered without using these editors as shipping
