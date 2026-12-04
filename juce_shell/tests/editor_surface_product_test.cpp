@@ -471,7 +471,7 @@ int main (int argc, char** argv)
     hypha::i18n::holdLanguage (true);
     if (argc > 1 && juce::String (argv[1]) == "--keep-tail-timeout-only") { hypha::tests::editor_product::verifyWaitingRequests(); return EXIT_SUCCESS; } if (argc > 1 && juce::String (argv[1]) == "--header-reference-only") { hypha::tests::editor_product::verifyHeaderReferenceExitProduct (sandbox.directory()); return EXIT_SUCCESS; }
     if (argc > 1 && juce::String (argv[1]) == "--automatic-notice-only") return hypha::tests::editor_product::runAutomaticNoticeDelivery(); if (argc > 1 && juce::String (argv[1]) == "--reference-compact-notice-only") { hypha::tests::editor_product::verifyCompactReferenceNotices(); return EXIT_SUCCESS; }
-    if (argc > 1 && juce::String (argv[1]) == "--reference-room-size-only") { hypha::tests::editor_product::verifyReferenceRoomSize(); return EXIT_SUCCESS; }
+    if (argc > 1 && juce::String (argv[1]) == "--reference-room-size-only") { hypha::tests::editor_product::verifyReferenceRoomSize(); hypha::tests::editor_product::verifyReferenceHostShrinkNotice(); return EXIT_SUCCESS; }
     if (argc > 1 && juce::String (argv[1]) == "--shell-repairs-only")
     {
         verifyEditorShellRepairs();
