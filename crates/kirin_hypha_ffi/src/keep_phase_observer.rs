@@ -2,8 +2,8 @@
 use super::phase_cell::{KeepPhaseCell, ReceiverKeepOperation};
 use crate::{KIRIN_KEEP_PHASE_ARMED, KIRIN_KEEP_PHASE_IDLE};
 use kirin_measure::capture_generation_tx::{
-    try_activate_capture_publication, wait_for_capture_publication, CaptureActivation,
-    CapturePublication,
+    capture_publication_still_pending, try_activate_capture_publication,
+    wait_for_capture_publication, CaptureActivation, CapturePublication,
 };
 use kirin_measure::{read_signal, CaptureGeneration, SignalStatus};
 use std::path::PathBuf;
@@ -34,11 +34,22 @@ impl KeepPhaseObserver {
         })
     }
 
-    fn observe(&self, now: impl FnMut() -> Instant, mut pause: impl FnMut()) -> CapturePublication {
+    fn observe(
+        &self,
+        mut now: impl FnMut() -> Instant,
+        mut pause: impl FnMut(),
+    ) -> CapturePublication {
         let current = || self.phase.is_receiver_preparing(self.operation);
-        let outcome =
-            wait_for_capture_publication(&self.base, &self.generation, current, now, &mut pause);
+        let outcome = wait_for_capture_publication(
+            &self.base,
+            &self.generation,
+            current,
+            &mut now,
+            &mut pause,
+        );
         if outcome == CapturePublication::Active {
+            let lock_deadline =
+                now() + kirin_measure::capture_contract::CAPTURE_PRODUCER_READY_LIMIT;
             while current() && self.exact_acknowledgement() {
                 // The observer owns neither local Keep control nor the publisher's exclusive
                 // lock. Disk reads are outside Keep control; the only mutation is the CAS for
@@ -48,7 +59,12 @@ impl KeepPhaseObserver {
                         .finish_receiver(self.operation, KIRIN_KEEP_PHASE_ARMED)
                 }) {
                     CaptureActivation::Applied => return CapturePublication::Active,
-                    CaptureActivation::Retry => pause(),
+                    CaptureActivation::Retry if now() < lock_deadline => pause(),
+                    CaptureActivation::Retry => {
+                        self.phase
+                            .finish_receiver(self.operation, KIRIN_KEEP_PHASE_IDLE);
+                        return CapturePublication::PublicationTimedOut;
+                    }
                     CaptureActivation::Ended => break,
                 }
             }
@@ -62,6 +78,25 @@ impl KeepPhaseObserver {
         } else {
             outcome
         }
+    }
+    // IDLE is visible after the deadline. A slow reconciliation is restricted to the original
+    // operation, exact roster/ACK, and existing lock. Stop or a new operation invalidates its CAS.
+    fn reconcile(&self) -> bool {
+        if !self.phase.is_receiver_idle(self.operation)
+            || !capture_publication_still_pending(&self.base, &self.generation)
+        {
+            return false;
+        }
+        if self.exact_acknowledgement() {
+            if try_activate_capture_publication(&self.base, &self.generation, || {
+                self.phase
+                    .reconcile_receiver(self.operation, KIRIN_KEEP_PHASE_ARMED)
+            }) == CaptureActivation::Applied
+            {
+                return false;
+            }
+        }
+        self.phase.is_receiver_idle(self.operation)
     }
 }
 
@@ -84,9 +119,14 @@ pub(super) fn spawn_keep_phase_observer(
     std::thread::Builder::new()
         .name("hypha-arm-observer".to_string())
         .spawn(move || {
-            observer.observe(Instant::now, || {
+            let outcome = observer.observe(Instant::now, || {
                 std::thread::sleep(Duration::from_millis(10))
             });
+            if outcome == CapturePublication::PublicationTimedOut {
+                while observer.reconcile() {
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            }
         })
         .map(|_| ())
 }

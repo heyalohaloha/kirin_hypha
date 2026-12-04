@@ -319,3 +319,52 @@ fn unavailable_storage_retires_only_the_same_operation_even_after_the_path_retur
     assert!(engine.keep_phase.is_receiver_preparing(replacement));
     drop(transaction);
 }
+
+#[test]
+fn fully_ready_receivers_retire_at_publication_deadline_and_reconcile_the_same_operation() {
+    use kirin_measure::plugin_data::Role;
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path();
+    let (generation, mut transaction) = staged(base);
+    let post = observer(base, &generation, &generation.members[1]);
+    let start = Instant::now();
+    let elapsed = Cell::new(0_u64);
+    let claims: Vec<_> = generation
+        .members
+        .iter()
+        .flat_map(|member| {
+            [Role::Pre, Role::Post]
+                .into_iter()
+                .map(|role| __keep_fixture_ready_writer(base, &generation, member, role))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let result = post.observe(
+        || start + Duration::from_secs(elapsed.get()),
+        || {
+            elapsed.set(elapsed.get() + 1);
+            assert_eq!(claims.len(), 6);
+            if elapsed.get() == 11 {
+                transaction
+                    .commit_when_ready(kirin_measure::CAPTURE_PRODUCER_READY_TIMEOUT)
+                    .unwrap();
+            }
+        },
+    );
+    assert_eq!(
+        elapsed.get(),
+        10,
+        "ready writers cannot keep PREPARING forever without publication"
+    );
+    assert_eq!(post.phase.load(Ordering::Acquire), KIRIN_KEEP_PHASE_IDLE);
+    assert_eq!(result, CapturePublication::PublicationTimedOut);
+    assert!(post.reconcile(), "pending publication is not an activation");
+    transaction
+        .commit_when_ready(kirin_measure::CAPTURE_PRODUCER_READY_TIMEOUT)
+        .unwrap();
+    assert!(
+        !post.reconcile(),
+        "a completed recheck no longer needs to poll"
+    );
+    assert_eq!(post.phase.load(Ordering::Acquire), KIRIN_KEEP_PHASE_ARMED);
+}

@@ -38,8 +38,8 @@ mod publication;
 #[doc(hidden)]
 pub use publication::__keep_fixture_ready_writer;
 pub use publication::{
-    try_activate_capture_publication, wait_for_capture_publication, CaptureActivation,
-    CapturePublication,
+    capture_publication_still_pending, try_activate_capture_publication,
+    wait_for_capture_publication, CaptureActivation, CapturePublication,
 };
 
 const PUBLISH_LOCK_FILENAME: &str = ".publish.lock";

@@ -1,12 +1,13 @@
 //! Non-RT receiver observation of the exact publisher's existing durable progress.
 use super::*;
-use crate::capture_contract::CAPTURE_PRODUCER_READY_TIMEOUT;
+use crate::capture_contract::{CAPTURE_PRODUCER_READY_LIMIT, CAPTURE_PRODUCER_READY_TIMEOUT};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CapturePublication {
     Active,
     Ended,
     Stalled,
+    PublicationTimedOut,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,7 +75,7 @@ pub fn wait_for_capture_publication(
     base: &Path,
     expected: &CaptureGeneration,
     mut still_current: impl FnMut() -> bool,
-    now: impl FnMut() -> Instant,
+    mut now: impl FnMut() -> Instant,
     mut pause: impl FnMut(),
 ) -> CapturePublication {
     use CapturePublication::{Active, Ended, Stalled};
@@ -108,7 +109,7 @@ pub fn wait_for_capture_publication(
             }
         },
         1,
-        now,
+        &mut now,
         &mut pause,
     );
     match finished {
@@ -129,6 +130,7 @@ pub fn wait_for_capture_publication(
             }
         }
     }
+    let publication_deadline = now() + CAPTURE_PRODUCER_READY_LIMIT;
     loop {
         if !still_current() {
             return Ended;
@@ -144,9 +146,19 @@ pub fn wait_for_capture_publication(
                     Ended
                 };
             }
-            PublicationState::Preparing => pause(),
+            PublicationState::Preparing => {
+                if now() >= publication_deadline {
+                    return CapturePublication::PublicationTimedOut;
+                }
+                pause();
+            }
         }
     }
+}
+
+/// A low-frequency control-side reconciliation must leave replaced or terminal operations alone.
+pub fn capture_publication_still_pending(base: &Path, expected: &CaptureGeneration) -> bool {
+    publication_state(base, expected) != PublicationState::Ended
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

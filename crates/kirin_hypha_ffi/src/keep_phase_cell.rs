@@ -66,6 +66,21 @@ impl KeepPhaseCell {
         self.0.load(Ordering::Acquire) == operation.preparing()
     }
 
+    pub(crate) fn is_receiver_idle(&self, operation: ReceiverKeepOperation) -> bool {
+        self.0.load(Ordering::Acquire) == operation.0 | u64::from(KIRIN_KEEP_PHASE_IDLE)
+    }
+
+    pub(crate) fn reconcile_receiver(&self, operation: ReceiverKeepOperation, phase: u8) -> bool {
+        self.0
+            .compare_exchange(
+                operation.0 | u64::from(KIRIN_KEEP_PHASE_IDLE),
+                operation.0 | u64::from(phase),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+    }
+
     // Linearizes a verified receiver result against Stop/replacement without taking keep_control.
     pub(crate) fn finish_receiver(&self, operation: ReceiverKeepOperation, phase: u8) -> bool {
         self.0
