@@ -122,26 +122,27 @@ impl KirinHyphaEngine {
                     Ok(active) => active,
                     Err(error) => {
                         eprintln!("All Stop generation lookup failed: {error}");
-                        return None;
+                        None
                     }
                 };
                 match std::thread::Builder::new()
                     .name("hypha-all-stop".into())
                     .spawn(move || {
-                        if let Some(generation) = active {
+                        let sent = active.as_ref().is_some_and(|generation| {
                             if let Err(error) = mark_generation_terminal(
                                 &base,
-                                &generation,
+                                generation,
                                 GenerationTerminalReason::AllStop,
                             ) {
                                 eprintln!("All Stop terminal write failed: {error}");
-                                return;
+                                return false;
                             }
                             let projects = generation
                                 .members
                                 .iter()
                                 .map(|member| member.project_hash.as_str())
                                 .collect::<std::collections::BTreeSet<_>>();
+                            let mut sent = true;
                             for ph in projects {
                                 if let Err(error) = write_stop_broadcast_for_generation(
                                     &base,
@@ -149,12 +150,15 @@ impl KirinHyphaEngine {
                                     &post_iid,
                                     generation.daw_session_id.clone(),
                                     generation.host_process_id,
-                                    &generation,
+                                    generation,
                                 ) {
                                     eprintln!("All Stop generation broadcast failed: {error}");
+                                    sent = false;
                                 }
                             }
-                        } else {
+                            sent
+                        });
+                        if !sent {
                             let _ = write_stop_broadcast(&base, &project_hash, &post_iid, daw);
                         }
                     }) {
