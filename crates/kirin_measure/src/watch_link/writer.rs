@@ -104,7 +104,7 @@ impl Writer {
         self.append_with_reverse(legacy, owner, frame, facets, (false, &[]), false)
     }
 
-    #[cfg(any(not(windows), test))]
+    #[cfg(test)]
     pub(super) fn append_with_reverse(
         &mut self,
         legacy: &str,

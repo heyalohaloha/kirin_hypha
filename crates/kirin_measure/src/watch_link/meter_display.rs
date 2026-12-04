@@ -149,6 +149,11 @@ pub(super) struct WatchMeterClock {
 }
 
 impl WatchMeterClock {
+    pub(super) fn retire_observation(&mut self) {
+        self.retired = true;
+        self.reusing = false;
+    }
+
     pub(super) fn read(
         &mut self,
         source: WatchRead,

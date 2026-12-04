@@ -27,15 +27,10 @@ fn watch_writer_suppresses_path_shaped_labels_but_keeps_plain_track_titles() {
         (r#"合成"\試"#, json!(r#"合成"\試"#)),
     ] {
         metadata.set_name(Some(label));
-        #[cfg(windows)]
-        let wire = {
-            display
-                .write_windows_watch(BASE.into(), crate::SignalState::Active, &path, OWNER, true)
-                .unwrap();
-            std::fs::read_to_string(&path).unwrap()
-        };
-        #[cfg(not(windows))]
-        let wire = display.extend_post(BASE.into(), crate::SignalState::Active, &path, OWNER);
+        display
+            .write_watch(BASE.into(), crate::SignalState::Active, &path, OWNER, true)
+            .unwrap();
+        let wire = std::fs::read_to_string(&path).unwrap();
         let (legacy, _) = wire.split_once(",\"link\":").unwrap();
         assert!(legacy.starts_with("{\"v\":2,"));
         assert_eq!(

@@ -358,18 +358,11 @@ pub(super) fn run_tick(
             watch_owner_id,
             &paired_pre_instance_id,
         );
-        #[cfg(windows)]
         if let Some(d) = display {
             return d
-                .write_windows_watch(json, state, post_file, watch_owner_id, true)
+                .write_watch(json, state, post_file, watch_owner_id, true)
                 .map_err(|e| format!("atomic write: {e}"));
         }
-        #[cfg(not(windows))]
-        let json = if let Some(d) = display {
-            d.extend_post(json, state, post_file, watch_owner_id)
-        } else {
-            json
-        };
         crate::atomic_file::write_bytes_atomic(post_file, json.as_bytes())
             .map_err(|e| format!("atomic write: {e}"))?;
         return Ok(());
@@ -462,18 +455,11 @@ pub(super) fn run_tick(
         watch_owner_id,
         &paired_pre_instance_id,
     );
-    #[cfg(windows)]
     if let Some(d) = display {
         return d
-            .write_windows_watch(json, state, post_file, watch_owner_id, true)
+            .write_watch(json, state, post_file, watch_owner_id, true)
             .map_err(|e| format!("atomic write: {e}"));
     }
-    #[cfg(not(windows))]
-    let json = if let Some(d) = display {
-        d.extend_post(json, state, post_file, watch_owner_id)
-    } else {
-        json
-    };
     crate::atomic_file::write_bytes_atomic(post_file, json.as_bytes())
         .map_err(|e| format!("atomic write: {e}"))?;
 

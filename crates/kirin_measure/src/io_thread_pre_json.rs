@@ -45,18 +45,11 @@ pub(super) fn write_json(
         )
     };
 
-    #[cfg(windows)]
     if let Some(d) = display {
         return d
-            .write_windows_watch(json, state, file_path, watch_owner_id, false)
+            .write_watch(json, state, file_path, watch_owner_id, false)
             .map_err(|e| format!("atomic write: {e}"));
     }
-    #[cfg(not(windows))]
-    let json = if let Some(d) = display {
-        d.extend(json, state, file_path, watch_owner_id)
-    } else {
-        json
-    };
     crate::atomic_file::write_bytes_atomic(file_path, json.as_bytes())
         .map_err(|e| format!("atomic write: {e}"))?;
 
@@ -210,4 +203,52 @@ fn watch_wire_publishes_additive_pre_snapshot() {
             );
         }
     }
+}
+
+#[test]
+fn watch_pre_failed_atomic_rename_does_not_spend_a_publication_number() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("fixture-pre");
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("pre.json");
+    let metadata = Arc::new(crate::watch_link::WatchMetadata::default());
+    let display = crate::watch_link::LocalWatchDisplay::new(None, Arc::clone(&metadata), 1);
+    let result = Arc::new(Mutex::new(MeasureResult::default()));
+    let signal = Arc::new(AtomicU8::new(SignalState::Inactive as u8));
+    let layout = crate::channel_layout::ChannelLayout::mono();
+    let write = |label: &str| {
+        metadata.set_name(Some(label));
+        write_json(
+            &file,
+            "fixture-pre",
+            "PRE",
+            "fixture-daw",
+            "fixture-owner",
+            &result,
+            &signal,
+            layout,
+            Some(&display),
+        )
+    };
+    let read =
+        || -> serde_json::Value { serde_json::from_slice(&fs::read(&file).unwrap()).unwrap() };
+    write("First published").unwrap();
+    let initial = read()["link"]["seq"].as_u64().unwrap();
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap(); // Replacing a nonempty directory cannot publish a file.
+    fs::write(file.join("sentinel"), b"isolated fixture").unwrap();
+    assert!(write("Not published").is_err());
+    assert_eq!(
+        fs::read(file.join("sentinel")).unwrap(),
+        b"isolated fixture"
+    );
+    fs::remove_dir_all(&file).unwrap();
+    write("Second published").unwrap();
+    let published = read();
+    assert_eq!(published["meter_display"]["track_name"], "Second published");
+    assert_eq!(
+        published["link"]["seq"].as_u64(),
+        Some(initial + 1),
+        "failed atomic rename must not spend a visible Watch number"
+    );
 }

@@ -4,20 +4,16 @@ use std::path::Path;
 use std::time::{Instant, SystemTime};
 
 enum Output {
-    #[cfg(any(not(windows), test))]
+    #[cfg(test)]
     Render,
-    #[cfg(windows)]
     Publish,
 }
 
 impl Output {
     fn legacy(self, path: &Path, legacy: String) -> std::io::Result<String> {
-        #[cfg(windows)]
         if matches!(self, Self::Publish) {
             crate::atomic_file::write_bytes_atomic(path, legacy.as_bytes())?;
         }
-        #[cfg(not(windows))]
-        let _ = path;
         Ok(legacy)
     }
 }
@@ -61,7 +57,7 @@ impl LocalWatchDisplay {
     }
 
     // Only invoke from the already admitted local atomic Watch writer, for no other destination.
-    #[cfg(any(not(windows), test))]
+    #[cfg(test)]
     pub(crate) fn extend(
         &self,
         legacy: String,
@@ -74,7 +70,7 @@ impl LocalWatchDisplay {
     }
 
     /// The caller is the admitted POST Watch writer, not a role supplied by JSON.
-    #[cfg(any(not(windows), test))]
+    #[cfg(test)]
     pub(crate) fn extend_post(
         &self,
         legacy: String,
@@ -85,8 +81,7 @@ impl LocalWatchDisplay {
         self.render_or_write(legacy, signal, watch_path, owner, true, Output::Render)
             .expect("Watch render does not write")
     }
-    #[cfg(windows)]
-    pub(crate) fn write_windows_watch(
+    pub(crate) fn write_watch(
         &self,
         legacy: String,
         signal: SignalState,
@@ -127,8 +122,10 @@ impl LocalWatchDisplay {
             WatchRead::Known(observation) => Some(*observation),
             _ => None,
         };
-        if writer.owner != owner {
-            writer.meter_clock = WatchMeterClock::default();
+        if !writer.owner.is_empty() && writer.owner != owner {
+            // A successor may still see the prior writer's last shelf observation.
+            // Do not timestamp it again under the new ownership.
+            writer.meter_clock.retire_observation();
             writer.mix_cache = mix_display::Cache::default();
         }
         let monotonic = Instant::now();
@@ -236,7 +233,7 @@ impl LocalWatchDisplay {
         };
         let defer_view = tick.defer_view && reverse_enabled && !blind && !offline;
         let written: std::io::Result<_> = match output {
-            #[cfg(any(not(windows), test))]
+            #[cfg(test)]
             Output::Render => Ok(writer.append_with_reverse(
                 &legacy,
                 owner,
@@ -245,7 +242,6 @@ impl LocalWatchDisplay {
                 (offer, acks),
                 defer_view,
             )),
-            #[cfg(windows)]
             Output::Publish => (|| {
                 // Commit the link sequence only after the single atomic publication succeeds.
                 let next = writer.render_with_reverse(

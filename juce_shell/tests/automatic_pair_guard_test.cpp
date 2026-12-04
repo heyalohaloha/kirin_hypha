@@ -15,6 +15,8 @@ struct PlayingField { using Type = std::atomic<bool> KirinHyphaProcessorBase::*;
 template <class Tag, typename Tag::Type Member> struct PlayingAccess
 { friend typename Tag::Type fixturePlaying (Tag) { return Member; } };
 template struct PlayingAccess<PlayingField, &KirinHyphaProcessorBase::lastPlaying>;
+struct EnableHeadlessWrites { using Type = void (KirinHyphaProcessorBase::*) (); friend Type fixturePlaying (EnableHeadlessWrites); };
+template struct PlayingAccess<EnableHeadlessWrites, &KirinHyphaProcessorBase::enableWritesNow>;
 struct LiveField { using Type = hypha::live_compare::ProcessorState KirinHyphaProcessorBase::*; friend Type fixtureLive (LiveField); };
 template <class Tag, typename Tag::Type Member> struct LiveAccess
 { friend typename Tag::Type fixtureLive (Tag) { return Member; } };
@@ -484,6 +486,47 @@ int main (int argc, char** argv)
    #endif
     juce::ScopedJuceInitialiser_GUI init;
     hypha::tests::editor_product::ScopedChainTimingStorage chainTimingStorage (sandbox.directory());
+    if (std::string (argv[1]) == "headless-watch-context-restore")
+    {
+        const auto root = sandbox.directory().getChildFile ("tmp/kirin");
+        using Context = hypha::meter_context::MeterContext;
+        for (const auto mode : { Context::trackStem, Context::twoMix })
+        {
+            juce::MemoryBlock state;
+            {
+                Processor saving (Processor::Role::Post);
+                saving.setMeterContextPreference (mode, false);
+                saving.getStateInformation (state);
+            }
+            Processor restored (Processor::Role::Post);
+            restored.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+            hypha::tests::prepareFixtureProcessor (restored, 48'000, 512);
+            (restored.*fixturePlaying (hypha::tests::EnableHeadlessWrites {})) ();
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (8);
+            bool found = false;
+            while (std::chrono::steady_clock::now() < deadline && ! found)
+            {
+                for (const auto& path : root.findChildFiles (juce::File::findFiles, true, "post.json"))
+                {
+                    if (! path.isAChildOf (root) || path.isSymbolicLink()) return 2;
+                    const auto wire = juce::JSON::parse (path.loadFileAsString());
+                    if (wire["instance_id"].toString() == restored.instanceId() && restored.instanceId().isNotEmpty())
+                    {
+                        const auto expected = mode == Context::trackStem ? "track" : "2mix";
+                        found = wire["context"]["measurement"].toString() == expected;
+                        if (wire["context"].isObject() && ! found)
+                        {
+                            std::cerr << "headless Watch restore published the wrong context\n";
+                            return 1;
+                        }
+                    }
+                }
+                if (! found) juce::Thread::sleep (25);
+            }
+            if (! found) { std::cerr << "headless Watch restore produced no matching context\n"; return 1; }
+        }
+        return 0;
+    }
     if (std::string (argv[1]) == "restore-without-host-dirty")
     {
         struct DirtyListener final : juce::AudioProcessorListener
