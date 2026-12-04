@@ -339,30 +339,21 @@ void KirinHyphaEditor::refreshObservatory()
     if (processorRef.scaleModePreference() != observatoryView.scaleMode())
         observatoryView.setScaleMode (processorRef.scaleModePreference());
     updateResizeLimits();
-    const auto restoredSize = juce::jmin (
-        (size_t) processorRef.spectrumSizePreference(),
-        hypha::observatory::sizePresets.size() - 1u);
-    auto restoredEditorSize = hypha::observatory::unpackEditorSize (
-        processorRef.observatoryEditorSizePreference());
-    // REF's temporary enlargement is not saved. The last size we wrote is not
-    // a host restore, and reapplying it would cancel a waiting VERSION BLIND.
-    bool applyRestoredEditorSize = true;
-   #if ! KIRIN_HYPHA_PRE_DISPLAY
-    applyRestoredEditorSize = ! referenceHoldsEditorSize()
-        || restoredEditorSize.width != editorSizeWritten.width
-        || restoredEditorSize.height != editorSizeWritten.height;
-   #endif
-    if (hypha::observatory::validEditorSize (restoredEditorSize.width, restoredEditorSize.height))
-        restoredEditorSize = sizeConstrainer.allowedSize (restoredEditorSize);
-    if (applyRestoredEditorSize && hypha::observatory::validEditorSize (
-            restoredEditorSize.width, restoredEditorSize.height)
-        && (restoredEditorSize.width != getWidth()
-            || restoredEditorSize.height != getHeight()))
+    const auto restoredSize = juce::jmin ((size_t) processorRef.spectrumSizePreference(),
+                                         hypha::observatory::sizePresets.size() - 1u);
+    const auto stored = hypha::observatory::unpackEditorSize (processorRef.observatoryEditorSizePreference());
+    const auto size = hypha::observatory::validEditorSize (stored.width, stored.height)
+        ? sizeConstrainer.allowedSize (stored) : stored;
+    if (hypha::observatory::validEditorSize (size.width, size.height)
+       #if ! KIRIN_HYPHA_PRE_DISPLAY
+        // The old saved size is not a new host restore while REF holds its temporary window.
+        && (! referenceHoldsEditorSize() || stored.width != editorSizeWritten.width || stored.height != editorSizeWritten.height)
+       #endif
+        && (size.width != getWidth() || size.height != getHeight()))
     {
         observatorySizeIndex = restoredSize;
-        setSize (restoredEditorSize.width, restoredEditorSize.height);
+        setSize (size.width, size.height);
     }
-
     KirinObservatoryFrame frame = observatoryView.frameForPoll();
     KirinLevelSnapshot levelSnapshot {};
     levelSnapshot.frame = frame;
