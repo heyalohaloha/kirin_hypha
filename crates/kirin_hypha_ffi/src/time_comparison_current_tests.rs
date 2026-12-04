@@ -180,3 +180,47 @@ fn reference_reconstruction_uses_one_confirmed_boundary_through_publication_lag(
         assert!(level::paired_boundary_for_current(&view, span, &other, start).is_none());
     }
 }
+#[test]
+fn reference_psr_wait_remains_qualified_during_one_same_run_publication_gap() {
+    let start = Instant::now();
+    let (point, _, mut view) = tests::joined(start);
+    let span = point.wire.span;
+    view.reference_window_pending = true;
+    let mut pending = point.clone();
+    pending.wire.values[3] = None;
+    pending.wire.crest = Some(9.0);
+    let mut next = pending.clone();
+    next.wire.observed += 4_800;
+    next.wire.endpoint = next.wire.endpoint.map(|end| end + 4_800);
+    let now = start + Duration::from_millis(100);
+    let confirmed = level::paired_boundary_for_current(&view, span, &[pending.clone()], start)
+        .expect("same-boundary warm-up is known");
+    assert!(confirmed.reference_window_pending);
+    let lagging =
+        level::paired_boundary_for_current(&view, span, &[pending.clone(), next.clone()], now)
+            .expect("a 100 ms continuous same-run publication gap keeps the qualified comparison");
+    assert!(lagging.reference_window_pending);
+    assert!(lagging.own.0[3].is_none() && lagging.difference.0[3].is_none());
+    let mut further = next.clone();
+    further.wire.observed += 4_800;
+    further.wire.endpoint = further.wire.endpoint.map(|end| end + 4_800);
+    let stale_wait =
+        level::paired_boundary_for_current(&view, span, &[pending.clone(), further], now)
+            .expect("qualified numerical values have their own longer deadline");
+    assert!(!stale_wait.reference_window_pending);
+    let mut no_signal = next.clone();
+    no_signal.wire.crest = None;
+    let silent =
+        level::paired_boundary_for_current(&view, span, &[pending.clone(), no_signal], now)
+            .expect("the old comparison may exist without a new visible warm-up");
+    assert!(!silent.reference_window_pending);
+    assert!(level::paired_boundary_for_current(
+        &view,
+        span,
+        &[pending.clone(), next.clone()],
+        start + Duration::from_millis(1_000)
+    )
+    .is_none());
+    next.wire.run += 1;
+    assert!(level::paired_boundary_for_current(&view, span, &[pending, next], now).is_none());
+}

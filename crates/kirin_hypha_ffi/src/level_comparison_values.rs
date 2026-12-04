@@ -156,10 +156,15 @@ pub(super) fn paired_boundary_for_current(
     }
     Some(PairedBoundary {
         until: now + point.comparison_remaining(now),
+        // One ordinary 100 ms POST publication can lead the newest shared boundary.
+        // Retain the proven warm-up message on that same live axis, not a PSR value.
+        // A seek/source change was already rejected by values_for_current above.
         reference_window_pending: view.reference_window_pending
-            && tail
-                .last()
-                .is_some_and(|latest| latest.wire.observed == point.wire.observed)
+            && tail.last().is_some_and(|latest| {
+                latest.wire.crest.is_some()
+                    && latest.wire.observed.saturating_sub(point.wire.observed)
+                        <= (u64::from(span.sample_rate) + 5) / 10
+            })
             && !own.remaining(now).is_zero(),
         own: (own.wire.values, own.wire.crest),
         difference,
