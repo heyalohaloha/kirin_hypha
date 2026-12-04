@@ -33,8 +33,7 @@ newly computed Watch result; that result returns the grid to Watch without showi
 in between. Multiple pairs record independently.
 
 Saved `.kirin` records and their `plugin_data` JSON remain available as files. Kirin OS 1.8.0
-does not display earlier Keep records in Drop Result. To record measurements to a song's Version
-in Kirin OS, use **Lens → Hypha** and select the action to record to that Version.
+does not display earlier Keep records in Drop Result.
 
 If measurement samples are ever dropped during a recording (for example, on a buffer overflow), the dropped-sample count and an integrity flag are written into the session data. Incomplete measurement is recorded as incomplete, never presented as complete.
 
