@@ -221,11 +221,22 @@ bool ReferenceComparisonController::serviceBlindIntent (double loudness, double 
     {
         // C/B keeps its output and reservation unless a new playing block is
         // observed before the existing 400 ms heartbeat window can lap.
-        const bool hasReceipt = crossRoleArrivalId.load (std::memory_order_acquire) == view.id;
-        const auto at = hasReceipt ? crossRoleArrivalMs.load (std::memory_order_relaxed)
+        bool hasReceipt = crossRoleArrivalId.load (std::memory_order_acquire) == view.id;
+       #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
+        if (!hasReceipt && afterCrossRoleReceiptRead) afterCrossRoleReceiptRead();
+       #endif
+        auto at = hasReceipt ? crossRoleArrivalMs.load (std::memory_order_relaxed)
                                    : blindReceiptClock();
         if (pendingSafetyEpoch.load (std::memory_order_acquire) != blindCrossRoleSafetyEpoch || !v.transportPlaying)
         { invalidateBlindWait(); return true; }
+        // The callback may have published a timely receipt between the initial absent read
+        // and sampling the service clock. Resolve that race at the expiry decision, not at press.
+        if (!hasReceipt && at - blindCrossRolePressedMs >= blindHeartbeatWindowMs
+            && crossRoleArrivalId.load (std::memory_order_acquire) == view.id)
+        {
+            hasReceipt = true;
+            at = crossRoleArrivalMs.load (std::memory_order_relaxed);
+        }
         const bool heartbeatBroke = hasReceipt
             ? crossRoleArrivalGapMs.load (std::memory_order_relaxed) >= blindHeartbeatWindowMs
                 || crossRoleArrivalRun.load (std::memory_order_relaxed) != blindCrossRolePressedRun

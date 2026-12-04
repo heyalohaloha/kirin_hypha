@@ -189,15 +189,23 @@ inline void verifyLiveCBlindTransfer (ref::ReferenceComparisonController& contro
         && controller.snapshot().expiredCrossRoleBlindId == straddled, "The straddled press does not start later");
     const auto fresh = controller.requestBlind (blindPress (controller.snapshot()), false, true);
     require (fresh > straddled, "A new explicit live press is accepted");
-    controller.setBlindReceiptClockForTest (2621);
-    observeWholeSongFixture (controller, fixture, position);
-    render (position - frames);
-    controller.setBlindReceiptClockForTest (3061);
+    int readWithoutReceipt = 0;
+    controller.setAfterCrossRoleReceiptReadForTest ([&] {
+        ++readWithoutReceipt;
+        controller.setBlindReceiptClockForTest (3007); // 396ms since the press.
+        observeWholeSongFixture (controller, fixture, position);
+        render (position - frames);
+        controller.setBlindReceiptClockForTest (3011);
+    });
+    controller.setBlindReceiptClockForTest (3006); // Read absent at 395ms.
+    controller.servicePendingAudition (-14, -2, true);
+    controller.setAfterCrossRoleReceiptReadForTest ({});
+    require (readWithoutReceipt == 1, "expiry race: a real timely receipt crossed the stale read");
     controller.servicePendingAudition (-14, -2, true);
     const auto trial = controller.startView();
     require (trial.id == fresh && trial.phase == SI::Phase::running && trial.trial.valid()
         && !controller.snapshot().expiredCrossRoleBlindId,
-        "Timely PCM confirms the live transfer despite a late service; the previous expiry does not repeat");
+        "A receipt published before the deadline cannot be discarded by the earlier absent read");
     controller.servicePendingAudition (-14, -2, true);
     require (controller.startView().trial.sequence == trial.trial.sequence && controller.endBlindRequest (fresh),
         "F5: repeat notifications cannot duplicate START");

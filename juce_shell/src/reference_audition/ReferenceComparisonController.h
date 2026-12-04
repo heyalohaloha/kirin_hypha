@@ -54,6 +54,7 @@ public:
     void setBeforeBlindOutputForTest (std::function<void()> probe) { beforeBlindOutput = std::move (probe); }
     void setBlindReceiptClockForTest (std::uint32_t ms) noexcept { blindReceiptTestMs.store (ms, std::memory_order_relaxed); }
     void setAtBlindCommitForTest (std::function<void(bool)> probe) { atBlindCommit = std::move (probe); }
+    void setAfterCrossRoleReceiptReadForTest (std::function<void()> probe) { afterCrossRoleReceiptRead = std::move (probe); }
     void setAfterBlindPressTimeForTest (std::function<void()> probe) { afterBlindPressTime = std::move (probe); }
     void setAfterInheritedWaitReadForTest (std::function<void()> probe) { afterInheritedWaitRead = std::move (probe); }
     void setAfterPlayingArrivalForTest (std::function<void()> probe) { afterPlayingArrival = std::move (probe); }
@@ -224,7 +225,7 @@ private:
     std::function<void()> beforeCheckCommit;
     std::function<void(bool)> atBlindCommit;
     std::function<void()> beforeBlindOutput;
-    std::function<void()> afterBlindPressTime;
+    std::function<void()> afterBlindPressTime, afterCrossRoleReceiptRead;
     std::function<void()> afterPlayingArrival, afterInheritedWaitRead;
     std::function<void()> beforeInheritedCancel, beforeInheritedLapse;
    #endif
