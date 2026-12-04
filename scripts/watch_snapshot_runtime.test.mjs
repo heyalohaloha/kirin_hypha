@@ -96,6 +96,9 @@ int main() {
   }
   assert(editor.observatoryView.paints == 2);
 #if ! KIRIN_HYPHA_PRE_DISPLAY
+  editor.processorRef.pairState = 2;
+  editor.refreshObservatory();
+  assert(editor.observedReferencePairState == 2);
   editor.processorRef.available = true;
   editor.processorRef.next.current.lufs_m = -45.0;
   editor.refreshWatchSnapshot();

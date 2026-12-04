@@ -89,7 +89,8 @@ struct Processor {
     int scaleModePreference() const { return 0; } int spectrumSizePreference() const { return 0; }
     uint32_t editorSizePreference = 0;
     uint32_t observatoryEditorSizePreference() const { return editorSizePreference; } bool useShortTermLoudness() const { return false; }
-    int pairStatus() const { return 0; } juce::String pairDisplayName() const { return {}; }
+    int pairState = 0;
+    int pairStatus() const { return pairState; } juce::String pairDisplayName() const { return {}; }
     juce::String preName() const { return {}; }
     template <typename... T> bool pollMeterDeltaHistory(T&&...) { return false; }
     bool localBlindProductSupported() const { return true; }
@@ -126,7 +127,9 @@ struct KirinHyphaEditor {
     void updateResizeLimits() {} int getWidth() const { return editorSize.width; } int getHeight() const { return editorSize.height; }
     void setSize(int width, int height) { editorSize = { width, height }; }
     void refreshComparisonNotice(const KirinObservatoryFrame&) {}
-    void refreshReferenceAudition(const KirinObservatoryFrame&, bool) {} void refreshTimeSnapshot() {}
+    int observedReferencePairState = -1;
+    void refreshReferenceAudition(const KirinObservatoryFrame&, bool, int pairState) { observedReferencePairState = pairState; }
+    void refreshTimeSnapshot() {}
 };
 
 namespace hypha::observatory { using View = ::View; }
