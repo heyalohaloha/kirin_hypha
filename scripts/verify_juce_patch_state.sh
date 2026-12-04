@@ -45,6 +45,7 @@ PATCHES=(
   "0013-vst3-custom-editor-size-constraint.patch::--ignore-whitespace"
   "0014-au-reset-transport-evidence.patch::--ignore-whitespace"
   "0015-vst3-host-offered-escape.patch::--ignore-whitespace"
+  "0016-au-transport-report-presence.patch::--ignore-whitespace"
 )
 
 die() {

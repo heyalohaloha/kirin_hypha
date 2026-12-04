@@ -136,3 +136,5 @@ apply_patch_idempotent \
   "0015" \
   "0015-vst3-host-offered-escape.patch" \
   --ignore-whitespace
+
+apply_patch_idempotent "0016" "0016-au-transport-report-presence.patch" --ignore-whitespace

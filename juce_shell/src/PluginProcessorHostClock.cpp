@@ -30,6 +30,11 @@ hypha::HostProcessClock KirinHyphaProcessorBase::readHostProcessClock() const
         if (const auto pos = ph->getPosition())
         {
             transportReported = true;
+           #if KIRIN_HYPHA_AU_CLOCK_PROVENANCE
+            // AU supplies a render timestamp even when the transport callback fails.
+            if (wrapperType == juce::AudioProcessor::wrapperType_AudioUnit)
+                transportReported = pos->getKirinPlayingReported();
+           #endif
             playing = pos->getIsPlaying();
             recording = pos->getIsRecording();
             looping = pos->getIsLooping();

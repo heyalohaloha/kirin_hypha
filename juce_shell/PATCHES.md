@@ -326,3 +326,11 @@ release gate.
   such host question and keep the native key path. The editor sends the press down its usual focus
   path, so the native and the offered press share one handler; native tests cover both. The
   behaviour of each host's own Escape command needs host acceptance.
+
+## 0016 — AU playback status is distinct from a render timestamp
+
+The Audio Unit wrapper calls PositionInfo::setIsPlaying only when the host's transport query
+succeeds. Preserve that fact in a spare flag, including an explicit false (stopped).
+A failed query can still provide valid render samples, which continue to reach timing analysis
+but cannot instruct VERSION BLIND to ask for playback. Other wrappers' transport decisions
+and all timing thresholds are unchanged.
