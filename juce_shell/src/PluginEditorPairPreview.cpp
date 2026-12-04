@@ -63,7 +63,7 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
                 const auto id = juce::String::fromUTF8 (value.candidate.instance_id);
                 const auto name = juce::String::fromUTF8 (value.candidate.name);
                 bool manualTrackChoice = false;
-                const auto pairing = processorRef.tryAutomaticPair (pairPreview.get(), value, manualTrackChoice);
+                const auto pairing = processorRef.tryAutomaticPair (pairPreview.get(), value, &manualTrackChoice);
                 if (pairing == KIRIN_PAIR_CANDIDATE_SELECTED)
                 {
                     pairPreview.reset();
