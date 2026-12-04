@@ -19,8 +19,8 @@ only what is drawn; plug-in names shown by the host, Record, `plugin_data`, the 
 Kirin OS, and every measurement stay the same.
 
 A control that cannot be used now is greyed. Clicking it, or pressing its key, shows why on the
-notice line and what makes it usable, for example **Choose the PRE first** or **Finish Keep / Record
-before PRE / POST Blind**. A greyed menu item has its reason on the line under it. When Hypha changes
+notice line and what makes it usable, for example **Choose the PRE first**. A greyed menu item has
+its reason on the line under it. When Hypha changes
 the view by itself, the notice line says why, for example **2MIX has no DRUM; showing TIME / HISTORY**.
 
 ## Meter finish
@@ -54,4 +54,4 @@ the on-screen buttons to do the same thing instead.
 | V, Shift+F, Shift+V | Hybrid VU, TP / Clip CLEAR, RESET (asks first) |
 | Tab, Return, Esc | Next control, press it, close the list |
 
-Approving a level change, Record / Keep and the pair have no key of their own: Tab reaches them.
+Approving a level change and selecting the pair have no key of their own: Tab reaches them.
