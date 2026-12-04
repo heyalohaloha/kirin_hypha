@@ -97,15 +97,32 @@ inline void verifyReferenceRoomSize()
     require (editor != nullptr && editor->getWidth() == 600, "a new editor opens at 200% before REF");
     auto& domain = editor.get()->*privateMember (EditorDomain {});
     domain = observatory::Domain::reference;
+    processor.setObservatoryDomainPreference (observatory::stateValue (domain));
     require ((editor.get()->*privateMember (EnsureReferenceRoom {})) ()
                  && editor->getWidth() == 900 && editor->getHeight() == 600, "the BLIND-specific room helper widens to 900 x 600");
     require (savesEditorSize (processor, 600, 400), "the size the REF page widened to is not saved as the user's");
     (editor.get()->*privateMember (LayoutLocalBlind {})) ();
-    require (editor->getWidth() == 900, "the widened size stays while the REF page is shown");
+    for (int update = 0; update < 2; ++update)
+    {
+        // The production timer refreshes Observatory, not just the Blind layout.
+        (editor.get()->*privateMember (RefreshObservatory {})) ();
+        require (editor->getWidth() == 900 && editor->getHeight() == 600
+                 && savesEditorSize (processor, 600, 400),
+                 "REF retains temporary 300% across refreshes without overwriting saved 200%");
+    }
     domain = observatory::Domain::level;
     (editor.get()->*privateMember (LayoutLocalBlind {})) ();
     require (editor->getWidth() == 600 && editor->getHeight() == 400, "leaving the REF page returns to the size before");
     require (savesEditorSize (processor, 600, 400), "and the user's size stays saved");
+
+    domain = observatory::Domain::reference;
+    processor.setObservatoryDomainPreference (observatory::stateValue (domain));
+    require ((editor.get()->*privateMember (EnsureReferenceRoom {})) (), "REF can hold the size again");
+    const auto restored = editorSizeState (5, domain, 2, 450, 300);
+    processor.setStateInformation (restored.getData(), static_cast<int> (restored.getSize()));
+    (editor.get()->*privateMember (RefreshObservatory {})) ();
+    require (editor->getWidth() == 450 && editor->getHeight() == 300
+             && savesEditorSize (processor, 450, 300), "a different host-restored size still wins while REF holds room");
 
     editor->setSize (1350, 900);
     require (savesEditorSize (processor, 1350, 900), "a user enlargement is saved");

@@ -344,9 +344,17 @@ void KirinHyphaEditor::refreshObservatory()
         hypha::observatory::sizePresets.size() - 1u);
     auto restoredEditorSize = hypha::observatory::unpackEditorSize (
         processorRef.observatoryEditorSizePreference());
+    // REF's temporary enlargement is not saved. The last size we wrote is not
+    // a host restore, and reapplying it would cancel a waiting VERSION BLIND.
+    bool applyRestoredEditorSize = true;
+   #if ! KIRIN_HYPHA_PRE_DISPLAY
+    applyRestoredEditorSize = ! referenceHoldsEditorSize()
+        || restoredEditorSize.width != editorSizeWritten.width
+        || restoredEditorSize.height != editorSizeWritten.height;
+   #endif
     if (hypha::observatory::validEditorSize (restoredEditorSize.width, restoredEditorSize.height))
         restoredEditorSize = sizeConstrainer.allowedSize (restoredEditorSize);
-    if (hypha::observatory::validEditorSize (
+    if (applyRestoredEditorSize && hypha::observatory::validEditorSize (
             restoredEditorSize.width, restoredEditorSize.height)
         && (restoredEditorSize.width != getWidth()
             || restoredEditorSize.height != getHeight()))
