@@ -90,6 +90,18 @@ inline void verifyVersionBlindScreen()
                  && reference_ui::versionBlindWaitFor (reference_ui::PlaybackWait::dawStopped, false, false)
                      == reference_ui::PlaybackWait::dawStopped,
                  "a bypassed POST and a live stopped report keep their own guidance");
+        // A render-only AU still runs callbacks and provides a coordinate. It supplies
+        // no positive stop fact, despite the default false in its playback field.
+        auto renderOnly = stopped;
+        renderOnly.audibleComparisonSlot = 0;
+        renderOnly.transportPlaying = false;
+        const auto positionOnly = reference_ui::playbackWaitFor (true, true, false, 0);
+        renderOnly.playbackWait = reference_ui::versionBlindWaitFor (positionOnly, false, false, false);
+        require (reference_ui::versionBlindScreen (renderOnly).instruction == "WAITING FOR POST",
+                 "render-only AU callback is not a stopped DAW during a numbered wait");
+        renderOnly.playbackWait = reference_ui::versionBlindWaitFor (positionOnly, false, true, true);
+        require (reference_ui::versionBlindScreen (renderOnly).instruction == "Play the DAW to begin",
+                 "an explicit AU stop still asks for Play");
         // A reserved C refuses the press on any transport; an audible C only while the DAW is stopped.
         auto held = stopped;
         held.blindPhase = {}; held.versionBlindArmed = false; held.versionStep = {};

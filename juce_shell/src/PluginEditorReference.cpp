@@ -285,9 +285,10 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
     const bool blindActive = runtime.blindPhase == hypha::reference_audition::BlindPhase::active;
     state.blindPaused = hypha::reference_ui::versionBlindHostStopped (
         blindActive, report == KirinHyphaProcessorBase::HostTransportReport::stopped);
-    if (blindActive && report == KirinHyphaProcessorBase::HostTransportReport::absent
-        && state.playbackWait == hypha::reference_ui::PlaybackWait::unknown)
-        state.playbackWait = hypha::reference_ui::PlaybackWait::postNotReporting;
+    const bool hostTransportReported = report != KirinHyphaProcessorBase::HostTransportReport::absent;
+    if (blindActive && ! hostTransportReported)
+        state.playbackWait = hypha::reference_ui::versionBlindWaitFor (
+            state.playbackWait, false, false, hostTransportReported);
     state.blindOutsideSong = runtime.blindPhase == hypha::reference_audition::BlindPhase::active && runtime.transportPlaying && runtime.activeBlindStimulus == 0;
     const bool liveA = frameAvailable
         && frame.meter.state != KIRIN_METER_SESSION_EMPTY
@@ -399,7 +400,7 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
         state.blindPhase = hypha::reference_ui::BlindPhase::starting;
         state.playbackWait = hypha::reference_ui::versionBlindWaitFor (state.playbackWait,
             runtime.startIntent.reason == SI::Reason::noHeartbeat,
-            report == KirinHyphaProcessorBase::HostTransportReport::stopped);
+            report == KirinHyphaProcessorBase::HostTransportReport::stopped, hostTransportReported);
         if (runtime.startIntent.reason == SI::Reason::outside) state.versionStep = hypha::reference_ui::SourceStep::outsideVersion;
     }
     referenceView.setState (std::move (state));

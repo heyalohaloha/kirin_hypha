@@ -24,8 +24,11 @@ inline const char* versionBlindHeldNotice (const State& state) noexcept
 
 // The numbered wait keeps the host's last explicit stop once POST callbacks idle: Play resumes
 // it. A report that lapsed while still playing keeps waiting for POST.
-inline PlaybackWait versionBlindWaitFor (PlaybackWait shown, bool noHeartbeat, bool explicitHostStop) noexcept
+inline PlaybackWait versionBlindWaitFor (PlaybackWait shown, bool noHeartbeat, bool explicitHostStop, bool hostTransportReported = true) noexcept
 {
+    // Render samples and a recent callback do not establish playing or stopped transport.
+    if (! hostTransportReported && shown != PlaybackWait::postBypassed)
+        return PlaybackWait::postNotReporting;
     if (explicitHostStop && shown != PlaybackWait::postBypassed
         && (noHeartbeat || shown == PlaybackWait::postNotReporting))
         return PlaybackWait::dawStopped;
