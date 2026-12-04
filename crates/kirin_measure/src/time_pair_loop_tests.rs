@@ -480,3 +480,74 @@ fn aux_outage_requires_two_complete_cells_and_return_requires_recalibration() {
         assert!(read(&mut state, &mut history, &[cell(9, true, 11)]));
     }
 }
+#[test]
+fn short_cycle_first_wrap_never_joins_two_passes_when_one_publication_is_late() {
+    let short = 33_600; // 0.7 s; enough for M/TP, not for a 3 s PSR reading.
+    for pre_ahead in [false, true] {
+        let mut pre = MeterSession::new_in_epoch(48000, ChannelLayout::mono(), 1).unwrap();
+        let mut post = MeterSession::new_in_epoch(48000, ChannelLayout::mono(), 2).unwrap();
+        let mut state = TimeComparisonState::default();
+        feed(&mut pre, 0, short, 1, 0.1);
+        feed(&mut post, 0, short, 1, 0.1);
+        join(&pre, &post, &mut state);
+        assert!(state.point.is_some(), "prove pass 1 on both sides");
+        if pre_ahead {
+            feed(&mut pre, 0, short, 2, 0.5);
+        } else {
+            feed(&mut post, 0, short, 2, 0.5);
+        }
+        join(&pre, &post, &mut state);
+        assert!(
+            state.point.is_none(),
+            "no output while the matched endpoint crosses the first wrap on only one side"
+        );
+        if pre_ahead {
+            feed(&mut post, 0, short, 2, 0.5);
+        } else {
+            feed(&mut pre, 0, short, 2, 0.5);
+        }
+        join(&pre, &post, &mut state);
+        assert!(
+            state.point.is_some(),
+            "new proof from both sides resumes the short loop"
+        );
+        assert_same_pass(&state, "short synchronized pass 2");
+    }
+}
+
+#[test]
+fn sub_grid_first_wrap_does_not_advance_a_time_comparison_without_a_complete_aperture() {
+    let mut pre = MeterSession::new_in_epoch(48000, ChannelLayout::mono(), 1).unwrap();
+    let mut post = MeterSession::new_in_epoch(48000, ChannelLayout::mono(), 2).unwrap();
+    let mut state = TimeComparisonState::default();
+    let prior = 48_000;
+    let loop_start = 24_000;
+    let loop_end = loop_start + 3_840; // 80 ms is below even one 100 ms publication slot.
+    feed(&mut pre, 0, prior, 1, 0.1);
+    feed(&mut post, 0, prior, 1, 0.1);
+    join(&pre, &post, &mut state);
+    let cutoff = state
+        .point
+        .as_ref()
+        .expect("prove a prior comparison")
+        .wire
+        .observed;
+    for pass in 2..=9 {
+        feed(&mut post, loop_start, loop_end, pass, 0.5);
+        join(&pre, &post, &mut state);
+        if let Some(point) = state.point.as_ref() {
+            assert!(
+                point.wire.observed <= cutoff,
+                "did not publish a new comparison with one side on a different short pass"
+            );
+        }
+        feed(&mut pre, loop_start, loop_end, pass, 0.5);
+        join(&pre, &post, &mut state);
+        if let Some(point) = state.point.as_ref() {
+            assert!(
+                point.wire.observed <= cutoff,
+                "no new fact without one completed aperture"
+            );
+        }
+    }
+}
