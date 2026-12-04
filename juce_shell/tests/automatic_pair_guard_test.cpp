@@ -484,6 +484,121 @@ int main (int argc, char** argv)
    #endif
     juce::ScopedJuceInitialiser_GUI init;
     hypha::tests::editor_product::ScopedChainTimingStorage chainTimingStorage (sandbox.directory());
+    if (std::string (argv[1]) == "restore-without-host-dirty")
+    {
+        struct DirtyListener final : juce::AudioProcessorListener
+        {
+            int count = 0;
+            void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
+            void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& details) override
+            {
+                if (details.nonParameterStateChanged) ++count;
+            }
+        };
+        Processor restored (Processor::Role::Post);
+        juce::XmlElement xml ("KirinHyphaState");
+        xml.setAttribute ("display_state_version", 5);
+        xml.setAttribute ("observatory_width", 3600);
+        xml.setAttribute ("observatory_height", 2400);
+        juce::MemoryBlock state; juce::AudioProcessor::copyXmlToBinary (xml, state);
+        restored.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+        DirtyListener listener;
+        restored.addListener (&listener);
+        std::unique_ptr<juce::AudioProcessorEditor> editor (restored.createEditorIfNeeded());
+        if (! editor || editor->getWidth() >= 3600)
+        {
+            restored.removeListener (&listener);
+            std::cerr << "invalid restore fixture: no display-constrained editor\n";
+            return 2;
+        }
+        editor.reset();  // Closing flushes the same host dirty event as waiting for the size timer.
+        restored.removeListener (&listener);
+        if (listener.count != 0)
+        {
+            std::cerr << "read-only project reopen marked the host dirty: " << listener.count << '\n';
+            return 1;
+        }
+        const auto present = hypha::observatory::unpackEditorSize (restored.observatoryEditorSizePreference());
+        if (present.width != 3600 || present.height != 2400)
+        {
+            std::cerr << "read-only project reopen changed the stored size\n";
+            return 1;
+        }
+        return 0;
+    }
+    if (std::string (argv[1]) == "freq-project-state")
+    {
+        const auto stereo = [] (Processor& processor)
+        {
+            auto layout = processor.getBusesLayout();
+            layout.inputBuses.set (0, juce::AudioChannelSet::stereo());
+            layout.outputBuses.set (0, juce::AudioChannelSet::stereo());
+            return processor.setBusesLayout (layout);
+        };
+        const auto checkRoundTrip = [&] (uint8_t selection, const char* label)
+        {
+            juce::MemoryBlock state;
+            {
+                Processor source (Processor::Role::Post);
+                if (! stereo (source) || ! source.setSpectrumDisplaySelection (selection, true)
+                    || source.spectrumDisplaySelection() != selection)
+                {
+                    std::cerr << "invalid FREQ state fixture before save: " << label << '\n';
+                    return false;
+                }
+                source.getStateInformation (state);
+            }
+            Processor reopened (Processor::Role::Post);
+            reopened.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+            if (! stereo (reopened)) return false;
+            hypha::tests::prepareFixtureProcessor (reopened, 48'000, 512);
+            if (reopened.spectrumDisplaySelection() != selection)
+            {
+                std::cerr << "FREQ project restore lost " << label << "; restored selection="
+                          << static_cast<int> (reopened.spectrumDisplaySelection()) << '\n';
+                return false;
+            }
+            return true;
+        };
+        const bool midSide = checkRoundTrip (KIRIN_SPECTRUM_SELECTION_MID_SIDE, "M/S");
+        const bool side = checkRoundTrip (KIRIN_SPECTRUM_CHANNEL_SIDE, "Side");
+        juce::XmlElement legacy ("KirinHyphaState");
+        juce::MemoryBlock oldState;
+        juce::AudioProcessor::copyXmlToBinary (legacy, oldState);
+        Processor reopened (Processor::Role::Post);
+        reopened.setStateInformation (oldState.getData(), static_cast<int> (oldState.getSize()));
+        const bool legacyLr = reopened.spectrumDisplaySelection() == KIRIN_SPECTRUM_CHANNEL_LR;
+        if (! legacyLr) std::cerr << "FREQ legacy project state must restore LR\n";
+        const auto rejectsUnavailable = [] (const char* stored, bool delta, bool mono)
+        {
+            Processor reopened (Processor::Role::Post);
+            if (mono)
+            {
+                auto layout = reopened.getBusesLayout();
+                layout.inputBuses.set (0, juce::AudioChannelSet::mono());
+                layout.outputBuses.set (0, juce::AudioChannelSet::mono());
+                if (! reopened.setBusesLayout (layout)) return false;
+            }
+            juce::XmlElement invalid ("KirinHyphaState");
+            invalid.setAttribute ("display_state_version", 5);
+            invalid.setAttribute ("observatory_target", delta ? 1 : 0);
+            invalid.setAttribute ("freq_display_selection", stored);
+            invalid.setAttribute ("freq_single_channel", stored);
+            juce::MemoryBlock bytes; juce::AudioProcessor::copyXmlToBinary (invalid, bytes);
+            reopened.setStateInformation (bytes.getData(), static_cast<int> (bytes.getSize()));
+            hypha::tests::prepareFixtureProcessor (reopened, 48'000, 512);
+            if (reopened.spectrumDisplaySelection() != KIRIN_SPECTRUM_CHANNEL_LR
+                || reopened.spectrumSingleChannelMode() != KIRIN_SPECTRUM_CHANNEL_LR)
+            {
+                std::cerr << "FREQ project restore did not fall back to LR: " << stored << '\n';
+                return false;
+            }
+            return true;
+        };
+        return midSide && side && legacyLr && rejectsUnavailable ("invalid", false, false)
+            && rejectsUnavailable ("3", true, false)
+            && rejectsUnavailable ("2", false, true) ? 0 : 1;
+    }
     if (std::string (argv[1]) == "late")
     {
         Processor fresh (Processor::Role::Post);

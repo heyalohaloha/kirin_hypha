@@ -15,11 +15,17 @@ void KirinHyphaEditor::configureSpectrumCallbacks()
     spectrumView.onAverageChange = [this] (auto value) { processorRef.setSpectrumAveragePreference (value); };
     spectrumView.onChannelModeChange = [this] (uint8_t channelMode)
     {
+        const auto previous = processorRef.spectrumDisplaySelection();
+        const auto previousSingle = processorRef.spectrumSingleChannelMode();
         const bool accepted = processorRef.setSpectrumDisplaySelection (
             channelMode,
             observatoryView.target() == hypha::observatory::ObservationTarget::absolute);
         if (accepted)
         {
+            if (previous != processorRef.spectrumDisplaySelection()
+                || previousSingle != processorRef.spectrumSingleChannelMode())
+                processorRef.updateHostDisplay (
+                    juce::AudioProcessorListener::ChangeDetails {}.withNonParameterStateChanged (true));
             observatoryView.setDeltaTargetEnabled (
                 channelMode != KIRIN_SPECTRUM_SELECTION_MID_SIDE);
             syncAnalysisDemand();

@@ -82,8 +82,11 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     const auto allowedInitial = sizeConstrainer.allowedSize ({ initialWidth, initialHeight });
     initialWidth = allowedInitial.width;
     initialHeight = allowedInitial.height;
-    editorSizePersistenceReady = true;
+    // Opening a saved window on a smaller display is presentation, not a user resize.
+    // Keep the stored dimensions intact and do not mark the host project dirty.
+    editorSizeWritten = { initialWidth, initialHeight };
     setSize (initialWidth, initialHeight);
+    editorSizePersistenceReady = true;
     observatoryView.onBodyLayoutChanged = [this] { layoutBodyAndFeedback(); };
     observatoryView.setHybridVuOnRecordEnabled (processorRef.hybridVuOnRecordPreference());
     observatoryView.setManualHybridVuVisible (processorRef.manualHybridVuSelection());

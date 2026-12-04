@@ -16,11 +16,9 @@ void KirinHyphaProcessorBase::normalizeSpectrumSelectionForInputChannels (int ch
             == KIRIN_SPECTRUM_CHANNEL_SIDE)
         preferredSpectrumChannelMode.store (
             KIRIN_SPECTRUM_CHANNEL_LR, std::memory_order_release);
-    if (preferredSpectrumDisplaySelection.load (std::memory_order_acquire)
-            == KIRIN_SPECTRUM_SELECTION_MID_SIDE)
-        preferredSpectrumDisplaySelection.store (
-            preferredSpectrumChannelMode.load (std::memory_order_acquire),
-            std::memory_order_release);
+    const auto displayed = preferredSpectrumDisplaySelection.load (std::memory_order_acquire);
+    if (displayed == KIRIN_SPECTRUM_CHANNEL_SIDE || displayed == KIRIN_SPECTRUM_SELECTION_MID_SIDE)
+        preferredSpectrumDisplaySelection.store (KIRIN_SPECTRUM_CHANNEL_LR, std::memory_order_release);
 
     auto demand = requestedAnalysisDemand();
     if (demand.kind == hypha::analysis::Kind::midSideSpectrum)

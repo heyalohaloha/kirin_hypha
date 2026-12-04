@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "HyphaObservatoryResizeContract.h"
+#include "HyphaObservatoryContract.h"
 
 void KirinHyphaProcessorBase::getStateInformation (juce::MemoryBlock& destData)
 {
@@ -28,6 +29,15 @@ void KirinHyphaProcessorBase::getStateInformation (juce::MemoryBlock& destData)
     xml.setAttribute ("loudness_view",
                       persistShortTermLoudness.load (std::memory_order_acquire) ? "S" : "M");
     spectrumAverage.write (xml);
+    if (role == Role::Post)
+    {
+        const auto selection = spectrumDisplaySelection();
+        const auto single = spectrumSingleChannelMode();
+        if (selection != KIRIN_SPECTRUM_CHANNEL_LR)
+            xml.setAttribute ("freq_display_selection", static_cast<int> (selection));
+        if (single != KIRIN_SPECTRUM_CHANNEL_LR)
+            xml.setAttribute ("freq_single_channel", static_cast<int> (single));
+    }
     displaySettings.write (xml);
     xml.setAttribute ("display_state_version", 5);
     xml.setAttribute ("observatory_domain", (int) observatoryDomainPreference());
@@ -75,6 +85,8 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
     juce::String restoredName, restoredPairName, restoredPairInstanceId, restoredPairProjectHash;
     hypha::display_settings::Values restoredDisplaySettings;
     auto restoredSpectrumAverage = hypha::spectrum_average::Choice::live;
+    uint8_t restoredFreqDisplay = KIRIN_SPECTRUM_CHANNEL_LR;
+    uint8_t restoredFreqSingle = KIRIN_SPECTRUM_CHANNEL_LR;
     bool restoredShortTermLoudness = false;
     uint8_t restoredObservatoryDomain = 0;
     uint8_t restoredObservatoryTarget = 0;
@@ -100,6 +112,16 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
            #endif
             restoredDisplaySettings = hypha::display_settings::Preference::read (*xml);
             restoredSpectrumAverage = hypha::spectrum_average::Preference::read (*xml);
+            const auto freqValue = [&] (const auto* field, uint8_t max)
+            {
+                const auto value = xml->getStringAttribute (field);
+                if (value.length() != 1 || ! value.containsOnly ("0123"))
+                    return uint8_t { KIRIN_SPECTRUM_CHANNEL_LR };
+                const auto decoded = static_cast<uint8_t> (value.getIntValue());
+                return decoded <= max ? decoded : uint8_t { KIRIN_SPECTRUM_CHANNEL_LR };
+            };
+            restoredFreqDisplay = freqValue ("freq_display_selection", KIRIN_SPECTRUM_SELECTION_MID_SIDE);
+            restoredFreqSingle = freqValue ("freq_single_channel", KIRIN_SPECTRUM_CHANNEL_SIDE);
             automaticPair.disconnected.store (xml->getBoolAttribute ("pair_explicitly_disconnected", false));
             restoredInstanceId     = xml->getStringAttribute ("instance_id");
             restoredProjectUuid    = xml->getStringAttribute ("project_uuid");
@@ -171,6 +193,23 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
     if (restored)
     {
         spectrumAverage.set (restoredSpectrumAverage);
+        if (role == Role::Post)
+        {
+            // Hosts may restore the chunk before negotiating stereo; the constructor's
+            // provisional mono bus is not an incompatible project layout. Format prepare
+            // normalises the selection once the actual layout is known.
+            const bool knownNonStereo = getSampleRate() > 0.0 && getTotalNumInputChannels() != 2;
+            if (knownNonStereo && restoredFreqSingle == KIRIN_SPECTRUM_CHANNEL_SIDE)
+                restoredFreqSingle = KIRIN_SPECTRUM_CHANNEL_LR;
+            if ((knownNonStereo && (restoredFreqDisplay == KIRIN_SPECTRUM_CHANNEL_SIDE
+                           || restoredFreqDisplay == KIRIN_SPECTRUM_SELECTION_MID_SIDE))
+                || (restoredFreqDisplay == KIRIN_SPECTRUM_SELECTION_MID_SIDE
+                    && restoredObservatoryTarget != hypha::observatory::stateValue (
+                        hypha::observatory::ObservationTarget::absolute)))
+                restoredFreqDisplay = KIRIN_SPECTRUM_CHANNEL_LR;
+            preferredSpectrumChannelMode.store (restoredFreqSingle, std::memory_order_release);
+            preferredSpectrumDisplaySelection.store (restoredFreqDisplay, std::memory_order_release);
+        }
         displaySettings.set (restoredDisplaySettings);
         liveCompare.autoAlign.store (restoredAutoAlign, std::memory_order_release);
         liveCompare.wholeMatchPreferred.store (restoredWholeMatch, std::memory_order_release);
