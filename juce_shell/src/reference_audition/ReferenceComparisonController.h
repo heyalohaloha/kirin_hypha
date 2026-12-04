@@ -55,6 +55,7 @@ public:
     void setBlindReceiptClockForTest (std::uint32_t ms) noexcept { blindReceiptTestMs.store (ms, std::memory_order_relaxed); }
     void setAtBlindCommitForTest (std::function<void(bool)> probe) { atBlindCommit = std::move (probe); }
     void setAfterBlindPressTimeForTest (std::function<void()> probe) { afterBlindPressTime = std::move (probe); }
+    void setAfterInheritedWaitReadForTest (std::function<void()> probe) { afterInheritedWaitRead = std::move (probe); }
     void setAfterPlayingArrivalForTest (std::function<void()> probe) { afterPlayingArrival = std::move (probe); }
     void setBeforeInheritedCancelForTest (std::function<void()> probe) { beforeInheritedCancel = std::move (probe); }
     void setBeforeInheritedLapseForTest (std::function<void()> probe) { beforeInheritedLapse = std::move (probe); }
@@ -224,7 +225,7 @@ private:
     std::function<void(bool)> atBlindCommit;
     std::function<void()> beforeBlindOutput;
     std::function<void()> afterBlindPressTime;
-    std::function<void()> afterPlayingArrival;
+    std::function<void()> afterPlayingArrival, afterInheritedWaitRead;
     std::function<void()> beforeInheritedCancel, beforeInheritedLapse;
    #endif
     juce::String versionId, receiverId;
@@ -298,7 +299,8 @@ private:
     // window with none, whether or not a request is waiting, and stamps each receipt with its run.
     std::atomic<std::uint64_t> playingRunGeneration { 0 }, crossRoleArrivalRun { 0 };
     std::uint64_t blindCrossRolePressedRun = 0; // targetChoiceLock; the run the press was made in.
-    bool lastCallbackPlayedVersion = false;  // Audio thread only.
+    bool lastCallbackPlayedVersion = false, resumedUnderVersion = false; // Audio thread only.
+    std::atomic<std::uint64_t> lastInheritedGapSerial { 0 };
     // Zero, a waiting ID, or the same ID with its lapse bit set. Only non-RT retires it.
     static constexpr auto lapseBit = ReferenceStartIntent::maxId + 1;
     static_assert (std::atomic<std::uint64_t>::is_always_lock_free);

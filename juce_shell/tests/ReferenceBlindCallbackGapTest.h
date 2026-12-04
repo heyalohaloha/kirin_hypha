@@ -86,6 +86,37 @@ bool renderGapBlock (C& c, const Dry& dry, Block& block, int& cursor)
     return sounded;
 }
 
+inline void vBlindPressDuringGapReservationRead (const juce::File& root)
+{
+    withVersion (root, true, [] (auto& c, R&, Device&, const auto& dry, auto& block, int& cursor, auto& feed)
+    {
+        std::uint32_t clock = 1000;
+        for (int n = 0; n < 14; ++n)
+        {
+            c.setBlindReceiptClockForTest (clock += 5);
+            require (feed (true, false), "gap race: settled normal V plays");
+        }
+        c.setEditorPresented (true);
+        require (c.selectVisualSlot (1), "gap race: the Version page owns the press");
+        const auto press = blindPress (c.snapshot());
+        int calls = 0;
+        ref::ReferenceStartIntent::Id id = 0;
+        c.setAfterInheritedWaitReadForTest ([&] {
+            ++calls;
+            c.setBlindReceiptClockForTest (clock + 399);
+            id = c.requestBlind (press, false, true);
+            c.setBlindReceiptClockForTest (clock + 401);
+        });
+        c.setBlindReceiptClockForTest (clock + 401);
+        const bool firstV = renderGapBlock (c, dry, block, cursor);
+        c.setAfterInheritedWaitReadForTest ({});
+        c.setBlindReceiptClockForTest (clock + 406);
+        const bool secondV = renderGapBlock (c, dry, block, cursor);
+        require (calls == 1 && id != 0, "gap race: the reservation published after the callback read");
+        require (!firstV && !secondV, "gap race: neither resumed block may emit the previously playing V");
+    }, false);
+}
+
 inline void vBlindAudioResumesBeforeLapseService (const juce::File& root, bool serviceInside = false)
 {
     withLapsedBlindWait (root, [serviceInside] (auto& c, R& r, const auto& dry, auto& block, int& cursor,

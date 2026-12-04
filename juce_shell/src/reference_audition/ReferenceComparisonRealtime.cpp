@@ -30,6 +30,7 @@ void ReferenceComparisonController::observeAInput (const juce::AudioBuffer<float
     version.observeAInput (buffer, position, valid, playing, allowed && versionChosen.load (std::memory_order_acquire), false);
     check.observeAInput (buffer, position, valid, playing, allowed, false);
     reference.observeAInput (buffer, position, valid, playing, allowed, false);
+    resumedUnderVersion = false;
     if (validPlayingBlock)
     {
         const auto previous = playingCallbackSerial.load (std::memory_order_relaxed);
@@ -49,7 +50,14 @@ void ReferenceComparisonController::observeAInput (const juce::AudioBuffer<float
         // heartbeat window old: the host idled under that V with no stop report.
         if (lastCallbackPlayedVersion && arrived - lastPlayingCallbackMs >= blindHeartbeatWindowMs)
         {
-            auto waiting = inheritedVersionState.load (std::memory_order_acquire);
+            // Publish before reading the request: either this read sees the reservation or its
+            // publisher sees the newer gap serial. The completed serial still follows the lapse.
+            resumedUnderVersion = true;
+            lastInheritedGapSerial.store (previous + 1, std::memory_order_seq_cst);
+            auto waiting = inheritedVersionState.load (std::memory_order_seq_cst);
+           #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
+            if (afterInheritedWaitRead) afterInheritedWaitRead();
+           #endif
             if (waiting && !(waiting & lapseBit))
             {
                #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
@@ -90,7 +98,8 @@ bool ReferenceComparisonController::renderSelectedB (juce::AudioBuffer<float>& b
     { if (role.hasOutputPath()) { paths[count] = &role; scratch[count] = &space; slots[count++] = slot; } };
     // The callbacks lapsed under a BLIND wait that still held normal V: from that block V has no
     // output until the control thread has retired its selection and resume claim.
-    if (!(inheritedVersionState.load (std::memory_order_acquire) & lapseBit)) add (version, bScratch, 1);
+    const auto inherited = inheritedVersionState.load (std::memory_order_acquire);
+    if (!(inherited & lapseBit) && !(resumedUnderVersion && inherited != 0)) add (version, bScratch, 1);
     add (check, cScratch, 2); add (reference, rScratch, 3);
     bool rendered = false;
     int renderedRole = 0;

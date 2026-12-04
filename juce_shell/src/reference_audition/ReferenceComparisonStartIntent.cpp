@@ -145,7 +145,12 @@ ReferenceStartIntent::Id ReferenceComparisonController::requestBlind (ReferenceS
     crossRoleRequest.store (crossRole ? id : 0, std::memory_order_release);
     blindCrossRoleSafetyEpoch = pendingSafety;
     const bool inheritV = live && normalOutputSlot.load (std::memory_order_acquire) == 1;
-    inheritedVersionState.store (inheritV ? id : 0, std::memory_order_release);
+    inheritedVersionState.store (inheritV ? id : 0, std::memory_order_seq_cst);
+    if (inheritV && lastInheritedGapSerial.load (std::memory_order_seq_cst) > pressedAt)
+    {
+        auto waiting = id;
+        inheritedVersionState.compare_exchange_strong (waiting, id | lapseBit, std::memory_order_acq_rel);
+    }
     return id;
 }
 
