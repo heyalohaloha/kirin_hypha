@@ -95,7 +95,9 @@ inline void verifyReferenceRejectionReasons()
              "the V row and hover keep the existing recovery action");
     require (reference_ui::notice::roleUnavailable (1, SourceStep::attention, reference_audition::MatchFailure::none,
                                                    retained->rejectionCode) == "V: Choose again"
-                 && reference_ui::referenceStatusLine (page, false).text == "A stays live. Choose the source again.",
+                 && reference_ui::referenceStatusLine (page, false).text == "A STAYS LIVE / CHOOSE THE SOURCE AGAIN"
+                 && japanese (reference_ui::referenceStatusLine (page, false).text)
+                       == juce::String::fromUTF8 (u8"音はAのままです ／ 音源を選び直してください"),
              "the V press and status agree without saying its saved choice vanished");
     retained->rejectionCode = "reference_source_changed";
     view::setSourceSteps (page, received);
