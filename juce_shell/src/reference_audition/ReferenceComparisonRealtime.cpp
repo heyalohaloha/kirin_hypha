@@ -99,7 +99,11 @@ bool ReferenceComparisonController::renderSelectedB (juce::AudioBuffer<float>& b
     // The callbacks lapsed under a BLIND wait that still held normal V: from that block V has no
     // output until the control thread has retired its selection and resume claim.
     const auto inherited = inheritedVersionState.load (std::memory_order_acquire);
-    if (!(inherited & lapseBit) && !(resumedUnderVersion && inherited != 0)) add (version, bScratch, 1);
+    // START's provisional-output gate still identifies the transaction after the inherited
+    // reservation CAS cleared its ID. A gap during that interval cannot fall back to normal V.
+    const bool resumedDuringVersionStart = resumedUnderVersion
+        && (inherited != 0 || version.blindOwnerCommitPending.load (std::memory_order_acquire));
+    if (!(inherited & lapseBit) && !resumedDuringVersionStart) add (version, bScratch, 1);
     add (check, cScratch, 2); add (reference, rScratch, 3);
     bool rendered = false;
     int renderedRole = 0;

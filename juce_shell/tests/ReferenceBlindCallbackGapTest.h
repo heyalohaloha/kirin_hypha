@@ -147,6 +147,38 @@ inline void vBlindAudioResumesBeforeLapseService (const juce::File& root, bool s
     });
 }
 
+inline void vBlindProvisionalStartMustNotLeakVersionAfterGap (const juce::File& root)
+{
+    withVersion (root, true, [] (auto& c, R& r, Device&, const auto& dry, auto& block, int& cursor, auto& feed)
+    {
+        std::uint32_t clock = 1000;
+        for (int n = 0; n < 14; ++n)
+        {
+            c.setBlindReceiptClockForTest (clock += 5);
+            require (feed (true, false), "commit gap: settled normal V plays");
+        }
+        c.setEditorPresented (true);
+        require (c.selectVisualSlot (1), "commit gap: select Version");
+        const auto id = c.requestBlind (blindPress (c.snapshot()), false, true);
+        require (id != 0, "commit gap: numbered request");
+        int injected = 0;
+        c.setBeforeBlindOutputForTest ([&] {
+            ++injected;
+            c.setBlindReceiptClockForTest (clock += 401);
+            require (!renderGapBlock (c, dry, block, cursor),
+                     "commit gap: before owner output, the resumed block must be original A");
+        });
+        for (int n = 0; n < 1200 && injected == 0; ++n)
+        {
+            c.setBlindReceiptClockForTest (clock += 5);
+            feed (true);
+            ctl::waitBehindWorkerFor (r, {});
+        }
+        c.setBeforeBlindOutputForTest ({});
+        require (injected == 1, "commit gap: reached the output boundary once");
+    }, false);
+}
+
 enum class BlindCloseOrder { duringCancel, afterBlock, beforeLapse };
 
 inline void vBlindCloseOnResume (const juce::File& root, BlindCloseOrder order)

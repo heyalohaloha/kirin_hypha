@@ -11,6 +11,7 @@ inline void runVReaderSwapTest (const juce::File& root, const juce::String& mode
     else if (mode == "--v-direct-press")
     {
         vDirectPressAfterRemount (root); vDirectOutsidePress (root.getChildFile ("outside"));
+        vBlindProvisionalStartMustNotLeakVersionAfterGap (root.getChildFile ("commit-gap"));
         vBlindPressDuringGapReservationRead (root.getChildFile ("press-during-gap-read"));
         vBlindPressBeforeCallbackLapse (root.getChildFile ("lapse"));
         vBlindAudioResumesBeforeLapseService (root.getChildFile ("audio-first"));
