@@ -28,6 +28,19 @@ use ready::{generation_producers_ready, wait_for_producers_report};
 use ready::{acknowledged_member_count, wait_for_producers};
 #[path = "capture_generation_diagnostics.rs"]
 mod diagnostics;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use diagnostics::__keep_fixture_writer_summary;
+
+#[path = "capture_generation_publication.rs"]
+mod publication;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use publication::__keep_fixture_ready_writer;
+pub use publication::{
+    try_activate_capture_publication, wait_for_capture_publication, CaptureActivation,
+    CapturePublication,
+};
 
 const PUBLISH_LOCK_FILENAME: &str = ".publish.lock";
 

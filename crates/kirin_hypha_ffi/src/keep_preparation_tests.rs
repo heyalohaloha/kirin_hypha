@@ -6,7 +6,7 @@ fn feedback(all: bool) -> KeepPreparationFeedback {
     KeepPreparationFeedback {
         control: Arc::new(Mutex::new(())),
         notice: Arc::new(RwLock::new(None)),
-        phase: Arc::new(AtomicU8::new(KIRIN_KEEP_PHASE_PREPARING)),
+        phase: Arc::new(KeepPhaseCell::new(KIRIN_KEEP_PHASE_PREPARING)),
         phase_generation: Arc::new(AtomicI64::new(7)),
         generation_started_at_ms: 7,
         all,

@@ -407,7 +407,7 @@ pub struct KirinHyphaEngine {
     keep_control: Arc<Mutex<()>>,
     /// User-facing Keep control state. Record capture may enter before all 1–12 members are ready;
     /// only `Armed` authorizes the user to start an offline bounce.
-    keep_phase: Arc<AtomicU8>,
+    keep_phase: Arc<keep_entry::KeepPhaseCell>,
     keep_phase_generation_started_at_ms: Arc<AtomicI64>,
     /// State-machine generation reserved by the current Keep. ARMED may precede the first ACK,
     /// therefore a UI read can retire it only after this exact generation entered and closed.
@@ -659,7 +659,7 @@ impl KirinHyphaEngine {
         // 実 RecordStateMachine（既定 Watch）。FFI が enter/exit で flip する。
         let record_sm = Arc::new(RecordStateMachine::new());
         let keep_control = Arc::new(Mutex::new(()));
-        let keep_phase = Arc::new(AtomicU8::new(KIRIN_KEEP_PHASE_IDLE));
+        let keep_phase = Arc::new(keep_entry::KeepPhaseCell::new(KIRIN_KEEP_PHASE_IDLE));
         let keep_phase_generation_started_at_ms = Arc::new(AtomicI64::new(0));
         let keep_record_generation = Arc::new(AtomicU64::new(0));
 
@@ -1391,6 +1391,7 @@ impl KirinHyphaEngine {
 
 impl Drop for KirinHyphaEngine {
     fn drop(&mut self) {
+        self.keep_phase.close(); // Retire display-only Keep observers before I/O teardown.
         // Stop renewing the exact PRE request before either IO generation is signalled. Runtime
         // join happens after the watchdog has joined IO/measure, so no worker can observe freed
         // engine state and no request survives a closed POST editor/instance.
@@ -1438,7 +1439,6 @@ impl Drop for KirinHyphaEngine {
         identity_instance_detach(clear_role_scoped_cells);
     }
 }
-
 // ─────────────────────────────────────────────────────────────────────────────
 // C ABI（§3 の契約。Option<f64> は NaN sentinel で表す）
 // ─────────────────────────────────────────────────────────────────────────────

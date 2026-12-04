@@ -1,5 +1,5 @@
 //! Completion feedback for the Keep preparation worker, shared by Keep and All Keep.
-use super::*;
+use super::{keep_entry::KeepPhaseCell, *};
 use kirin_measure::CaptureGenerationError;
 
 #[path = "keep_notice.rs"]
@@ -10,7 +10,7 @@ pub(super) use notice::KeepFailure;
 struct KeepPreparationFeedback {
     control: Arc<Mutex<()>>,
     notice: Arc<RwLock<Option<String>>>,
-    phase: Arc<AtomicU8>,
+    phase: Arc<KeepPhaseCell>,
     phase_generation: Arc<AtomicI64>,
     generation_started_at_ms: i64,
     all: bool,
@@ -38,6 +38,9 @@ impl KeepPreparationFeedback {
             &self.phase_generation,
             self.generation_started_at_ms,
             || {
+                if !self.phase.accepts_owner_feedback() {
+                    return;
+                }
                 #[cfg(test)]
                 if let Some(after_check) = &self.after_generation_check {
                     after_check();
@@ -69,7 +72,9 @@ impl KeepPreparationFeedback {
         _control: &std::sync::MutexGuard<'_, ()>,
     ) {
         // Dispatch runs inside the Keep entry's control section; never acquire it recursively.
-        if self.phase_generation.load(Ordering::Acquire) == self.generation_started_at_ms {
+        if self.phase_generation.load(Ordering::Acquire) == self.generation_started_at_ms
+            && self.phase.accepts_owner_feedback()
+        {
             self.fail_current(KeepFailure::WorkerUnavailable, error);
         }
     }
@@ -81,7 +86,7 @@ pub(super) fn start_keep_preparation(
     held_control: &std::sync::MutexGuard<'_, ()>,
     control: &Arc<Mutex<()>>,
     notice: &Arc<RwLock<Option<String>>>,
-    phase: &Arc<AtomicU8>,
+    phase: &Arc<KeepPhaseCell>,
     phase_generation: &Arc<AtomicI64>,
     generation_started_at_ms: i64,
     all: bool,

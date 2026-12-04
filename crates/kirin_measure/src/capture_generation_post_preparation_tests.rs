@@ -181,3 +181,93 @@ fn a_writer_still_creating_its_artifacts_keeps_the_barrier_alive_but_never_arms_
         );
     }
 }
+
+/// The readiness contract is not an absolute 8 s or 10 s timer. Six exact writers are ready at
+/// virtual 2/4/6/8/10/11 s; nothing may be published before the sixth.
+#[test]
+fn six_progressing_writers_publish_the_exact_generation_at_eleven_seconds() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path();
+    let generation = CaptureGeneration::new_for_members(
+        "post-a".into(),
+        "daw".into(),
+        std::process::id(),
+        ["a", "b", "c"]
+            .into_iter()
+            .map(|suffix| crate::CaptureGenerationMember {
+                project_hash: "project".into(),
+                post_instance_id: format!("post-{suffix}"),
+                pre_instance_id: format!("pre-{suffix}"),
+                record_session_id: String::new(),
+            })
+            .collect(),
+    );
+    let mut transaction = CaptureGenerationTransaction::begin(base, &generation).unwrap();
+    transaction.stage().unwrap();
+    for member in &generation.members {
+        let mut signal =
+            crate::record_signal::write_pending_claiming_expected_and_clock_for_generation(
+                base,
+                &member.project_hash,
+                &member.post_instance_id,
+                member.pre_instance_id.clone(),
+                generation.daw_session_id.clone(),
+                None,
+                &generation,
+            )
+            .unwrap();
+        signal.status = crate::record_signal::SignalStatus::Acknowledged;
+        crate::record_signal::write_signal(
+            base,
+            &member.project_hash,
+            &member.post_instance_id,
+            &signal,
+        )
+        .unwrap();
+    }
+    let origin = Instant::now();
+    let elapsed = Cell::new(0_u64);
+    let mut claims = Vec::new();
+    transaction
+        .commit_when_ready_observing(
+            TIMEOUT,
+            || origin + Duration::from_secs(elapsed.get()),
+            || {
+                let seconds = elapsed.get() + 1;
+                elapsed.set(seconds);
+                if let Some(writer) = [2, 4, 6, 8, 10, 11].iter().position(|&at| at == seconds) {
+                    let member = &generation.members[writer / 2];
+                    let (role, instance) = if writer % 2 == 0 {
+                        (Role::Pre, &member.pre_instance_id)
+                    } else {
+                        (Role::Post, &member.post_instance_id)
+                    };
+                    let mut claim = claim_writer_for_generation(
+                        base,
+                        &member.project_hash,
+                        &member.record_session_id,
+                        role,
+                        instance,
+                        &generation.capture_generation_id,
+                        generation.started_at_ms,
+                    )
+                    .unwrap();
+                    claim.mark_ready().unwrap();
+                    claims.push(claim);
+                }
+                assert!(crate::read_active_generation(base).unwrap().is_none());
+                assert_eq!(
+                    crate::read_preparing_generation(base).unwrap().as_ref(),
+                    Some(&generation)
+                );
+            },
+        )
+        .expect("the unchanged no-progress rule accepts these exact writer milestones");
+    assert_eq!(elapsed.get(), 11);
+    assert_eq!(claims.len(), 6);
+    assert_eq!(
+        crate::read_active_generation(base).unwrap().as_ref(),
+        Some(&generation)
+    );
+    assert!(crate::read_preparing_generation(base).unwrap().is_none());
+}
