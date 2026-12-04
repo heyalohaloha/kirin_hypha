@@ -42,6 +42,8 @@ struct View {
     void repaint(int) { ++paints; }
     bool setWatchDisplay(const KirinWatchDisplay&, bool);
     void setSurroundMeasurementOnly(bool) {} void setMeasurementFormatHeld(bool) {}
+    bool candidateIsolated = false;
+    void setCandidateMeasurementIsolated(bool value) { candidateIsolated = value; }
     bool setHybridVuOnRecordEnabled(bool) { return false; } bool setHostRecording(bool) { return false; }
     void setVuCalibration(int, bool) {} bool hybridVuVisible() const { return false; } void toFront(bool) {}
     bool isReferenceOwned() const { return false; } void setReferenceOwned(bool) {}
@@ -67,6 +69,8 @@ struct Processor {
     struct DisplayOptions { double ms = 200; double numericMs() const { return ms; } };
     struct DisplayPreference { DisplayOptions options; DisplayOptions get() const { return options; } } displaySettings;
     KirinWatchDisplay next {}; bool available = false, levelReady = false;
+    bool isolation = false;
+    bool candidateMeasurementIsolated() const { return isolation; }
     Target preferredTarget = Target::absolute;
     KirinObservatoryFrame frame {};
     KirinMeterSessionV2 coverage {}; unsigned coverageStatus = KIRIN_SNAPSHOT_BUSY;

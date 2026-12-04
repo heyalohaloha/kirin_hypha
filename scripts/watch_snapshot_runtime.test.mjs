@@ -101,12 +101,16 @@ int main() {
   editor.refreshWatchSnapshot();
   for (bool live : {true, false}) {
     editor.liveBlindOpen = live; editor.localBlindOpen = !live;
+    editor.processorRef.isolation = true;
     editor.refreshObservatory();
+    assert(editor.observatoryView.candidateIsolated);
     assert(editor.observatoryView.watchDisplay.current.lufs_m == -31.0);
     assert(editor.observatoryView.paints == 2);
   }
   editor.liveBlindOpen = editor.localBlindOpen = false;
+  editor.processorRef.isolation = false;
   editor.refreshObservatory();
+  assert(!editor.observatoryView.candidateIsolated);
   assert(editor.observatoryView.watchDisplay.current.lufs_m == -45.0);
   assert(editor.observatoryView.paints == 3);
 #endif
