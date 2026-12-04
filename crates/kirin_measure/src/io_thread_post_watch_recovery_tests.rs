@@ -41,7 +41,7 @@ fn active_watch_tick_recovers_poisoned_result_locks() {
     assert!(post_result.is_poisoned());
     assert!(delta_result.is_poisoned());
 
-    let state = Arc::new(AtomicU8::new(SignalState::Active as u8));
+    let state = Arc::new(crate::SignalStateWord::new(SignalState::Active));
     let latched = Mutex::new(None);
     run_tick(
         &project_dir,

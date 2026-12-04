@@ -14,7 +14,7 @@ use kirin_measure::{
 };
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -64,7 +64,7 @@ pub struct HyphaPre {
     watchdog_handle: Option<JoinHandle<()>>,
     measure_alive: Arc<AtomicBool>,
 
-    signal_state: Arc<AtomicU8>,
+    signal_state: Arc<kirin_measure::SignalStateWord>,
     heartbeat: Arc<AtomicU32>,
     process_mode_offline: AtomicBool,
     /// Audio-thread-local host mode edge. Unlike Record state, this survives the PRE notification
@@ -194,7 +194,7 @@ impl Default for HyphaPre {
             watchdog_shutdown: Arc::new(AtomicBool::new(false)),
             watchdog_handle: None,
             measure_alive: Arc::new(AtomicBool::new(true)),
-            signal_state: Arc::new(AtomicU8::new(SignalState::Inactive as u8)),
+            signal_state: Arc::new(kirin_measure::SignalStateWord::new(SignalState::Inactive)),
             heartbeat,
             process_mode_offline: AtomicBool::new(false),
             capture_last_offline: false,

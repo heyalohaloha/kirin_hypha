@@ -96,7 +96,7 @@ fn blocked_instance_directory_leaves_io_delta_active_until_storage_recovers() {
     let post_file = instance_dir.join("post.json");
     let post_result = Arc::new(Mutex::new(MeasureResult::default()));
     let delta_result = Arc::new(Mutex::new(active_delta_fixture()));
-    let signal = Arc::new(AtomicU8::new(SignalState::Inactive as u8));
+    let signal = Arc::new(crate::SignalStateWord::new(SignalState::Inactive));
     let latched = Mutex::new(Some(LatchedPre {
         name: "mix".into(),
         instance_id: "pre".into(),
@@ -198,7 +198,7 @@ fn run_non_active_tick(
         ..Default::default()
     }));
     let delta_result = Arc::new(Mutex::new(active_delta_fixture()));
-    let signal_state = Arc::new(AtomicU8::new(state as u8));
+    let signal_state = Arc::new(crate::SignalStateWord::new(state));
     let latched = Mutex::new((!pair_pre_name.is_empty()).then(|| LatchedPre {
         name: pair_pre_name.into(),
         instance_id: "pre".into(),
@@ -323,7 +323,7 @@ fn reference_b_clears_pre_delta_without_releasing_exact_pair() {
         mode: DeltaMode::Active,
         ..Default::default()
     }));
-    let signal_state = Arc::new(AtomicU8::new(SignalState::Active as u8));
+    let signal_state = Arc::new(crate::SignalStateWord::new(SignalState::Active));
     let latched = Mutex::new(Some(LatchedPre {
         name: "Mix".to_string(),
         instance_id: "pre-exact".to_string(),

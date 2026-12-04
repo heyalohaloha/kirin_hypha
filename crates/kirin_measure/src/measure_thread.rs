@@ -71,7 +71,7 @@ use watch_lane_clock::{after_keep_resume, resume_watch_index, watch_chunk_limit,
 /// delay trim + finish で同じ 100 ms slot に結合する。
 const ENGINE_SR: u32 = 48_000;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -197,7 +197,7 @@ pub fn spawn_measure_thread(
     watch_ring_cursor_epoch: Arc<AtomicU64>,
     watch_ring_cursor_pass_id: Arc<AtomicU64>,
     watch_ring_cursor_samples: Arc<AtomicU64>,
-    signal_state: Arc<AtomicU8>,
+    signal_state: Arc<crate::SignalStateWord>,
     shutdown: Arc<AtomicBool>,
     evaluator: Arc<LivenessEvaluator>,
     record_sm: Arc<RecordStateMachine>,

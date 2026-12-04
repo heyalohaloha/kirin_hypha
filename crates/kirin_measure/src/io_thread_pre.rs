@@ -25,7 +25,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -585,7 +585,7 @@ pub fn spawn_io_thread_pre(
     record_acknowledged: Arc<AtomicBool>,
     license: impl Into<crate::LiveLicense>,
     result: Arc<Mutex<MeasureResult>>,
-    signal_state: Arc<AtomicU8>,
+    signal_state: Arc<crate::SignalStateWord>,
     shutdown: Arc<AtomicBool>,
     name: Arc<RwLock<String>>,
     // io_thread → GUI ステータス行への通知 channel。
@@ -953,7 +953,7 @@ fn poll_record_signal(
     license: &LiveLicense,
     partner: &mut Option<PartnerInfo>,
     paired_pre_name: &str,
-    signal_state: &Arc<AtomicU8>,
+    signal_state: &Arc<crate::SignalStateWord>,
     sample_rate: u32,
     record_ingress: &crate::RecordIngress,
 ) {
@@ -3932,7 +3932,7 @@ mod tests {
         .join();
         assert!(result.is_poisoned());
 
-        let signal_state = Arc::new(AtomicU8::new(SignalState::Active as u8));
+        let signal_state = Arc::new(crate::SignalStateWord::new(SignalState::Active));
         write_json(
             &file,
             "pre-instance",

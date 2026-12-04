@@ -54,7 +54,7 @@ use nih_plug_egui::{
     egui::{self, Grid, Key, Label, RichText, Sense, Stroke, TextEdit, TextStyle, Vec2},
     EguiState,
 };
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
 use std::time::Duration;
 
@@ -292,7 +292,7 @@ pub struct PostEditorState {
     pub measure: Arc<Mutex<MeasureResult>>,
     pub delta: Arc<Mutex<DeltaResult>>,
     pub measure_alive: Arc<AtomicBool>,
-    pub signal_state: Arc<AtomicU8>,
+    pub signal_state: Arc<kirin_measure::SignalStateWord>,
     /// Record 状態機械（サブ2-B: ボタンから操作）。
     pub record_sm: Arc<RecordStateMachine>,
     /// Record 信号が PRE から ACK されたか（false = Standby, true = Active）
@@ -493,7 +493,7 @@ pub struct PostEditorArgs {
     pub measure: Arc<Mutex<MeasureResult>>,
     pub delta: Arc<Mutex<DeltaResult>>,
     pub measure_alive: Arc<AtomicBool>,
-    pub signal_state: Arc<AtomicU8>,
+    pub signal_state: Arc<kirin_measure::SignalStateWord>,
     pub record_sm: Arc<RecordStateMachine>,
     pub record_acknowledged: Arc<AtomicBool>,
     pub pair_label: Arc<Mutex<String>>,

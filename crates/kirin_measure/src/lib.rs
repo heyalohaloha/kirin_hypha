@@ -329,7 +329,7 @@ pub use spectrum_runtime::{
     PERCEPTUAL_HISTORY_CAPACITY, SPECTRUM_HISTORY_CAPACITY,
 };
 use std::sync::{
-    atomic::{AtomicU8, AtomicUsize, Ordering},
+    atomic::{AtomicU64, AtomicUsize, Ordering},
     Arc, Mutex, OnceLock, RwLock,
 };
 pub use stereo_meter::{
@@ -641,7 +641,7 @@ pub fn ensure_legacy_cleanup_done() {
 
 /// Audio Thread が宣言する信号状態。パイプライン全体がこの値に従う。
 ///
-/// - Audio Thread が毎 `process()` で `AtomicU8` に書き込む（ロックフリー）
+/// - Audio Thread が毎 `process()` で状態と世代を同じ原子へ書き込む（ロックフリー）
 /// - Measure Thread が毎サイクル先頭で読み取り、Watch は Active 以外なら compute() スキップ
 /// - Record 中は RecordStateMachine / capture clock が admission を所有し、無音も継続計測
 /// - IO Thread が JSON に `"signal_state"` として出力
@@ -657,7 +657,7 @@ pub enum SignalState {
 }
 
 impl SignalState {
-    /// `AtomicU8` の値から変換。未知の値は `Inactive`（安全側に倒す）。
+    /// 低位2 bitの値から変換。未知の値は `Inactive`（安全側に倒す）。
     pub fn from_u8(v: u8) -> Self {
         match v {
             0 => Self::Active,
@@ -676,14 +676,48 @@ impl SignalState {
     }
 }
 
-/// `AtomicU8` から `SignalState` を読み取るヘルパー。
-pub fn load_signal_state(atom: &AtomicU8) -> SignalState {
-    SignalState::from_u8(atom.load(Ordering::Relaxed))
+/// The physical signal bits and their single audio publisher's sequence share
+/// one ownership word. A non-audio classifier can never match a later
+/// same-value audio publication by accident. No layout change crosses the C ABI.
+pub struct SignalStateWord(AtomicU64);
+
+impl SignalStateWord {
+    const STATE_MASK: u64 = 3;
+
+    pub const fn new(state: SignalState) -> Self {
+        Self(AtomicU64::new(state as u64))
+    }
+
+    pub(crate) fn snapshot(&self) -> u64 {
+        self.0.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn state_of(word: u64) -> SignalState {
+        SignalState::from_u8((word & Self::STATE_MASK) as u8)
+    }
+
+    pub(crate) fn set_if_unchanged(&self, expected: u64, replacement: u64) -> bool {
+        self.0
+            .compare_exchange(expected, replacement, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+
+    pub(crate) fn with_classification(word: u64, state: SignalState) -> u64 {
+        (word & !Self::STATE_MASK) | state as u64
+    }
 }
 
-/// `AtomicU8` に `SignalState` を書き込むヘルパー。
-pub fn store_signal_state(atom: &AtomicU8, state: SignalState) {
-    atom.store(state as u8, Ordering::Relaxed);
+pub fn load_signal_state(atom: &SignalStateWord) -> SignalState {
+    SignalStateWord::state_of(atom.snapshot())
+}
+
+/// The Audio Thread is the only explicit publisher for this instance. The
+/// non-audio classifiers never mutate the sequence, so this is exactly one
+/// load and one store (no retries, lock, or timing service on the callback).
+pub fn store_signal_state(atom: &SignalStateWord, state: SignalState) {
+    let old = atom.0.load(Ordering::Relaxed);
+    let next_owner = (old & !SignalStateWord::STATE_MASK).wrapping_add(4);
+    atom.0.store(next_owner | state as u64, Ordering::Release);
 }
 
 // ── 計測結果型 ───────────────────────────────────────────────────────────────

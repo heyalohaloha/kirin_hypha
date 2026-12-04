@@ -26,7 +26,7 @@ use crate::{
     spawn_measure_thread, LivenessEvaluator, MeasureResult, MeterSession, MeterSessionPublication,
     RecordTakeTracker, RecordTraceQueue,
 };
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -101,7 +101,7 @@ pub struct WatchdogParams {
     /// Watchdog が新 ring を作成済みで、Audio Thread の producer swap を待っている間 true。
     pub watch_ring_replacing: Arc<AtomicBool>,
     /// SignalState 共有（再起動した Measure Thread に渡す）
-    pub signal_state: Arc<AtomicU8>,
+    pub signal_state: Arc<crate::SignalStateWord>,
     /// B-118: 単一鮮度評価器（再起動した Measure Thread が同一評価器を読み続ける）。
     /// heartbeat は評価器が内部で観測するため、再 spawn 引数としては評価器のみ渡す。
     pub evaluator: Arc<LivenessEvaluator>,

@@ -375,7 +375,7 @@ pub struct KirinHyphaEngine {
     /// UI Thread → POST IO writer. PRE engines keep the queue empty.
     record_mark_queue: RecordMarkQueue,
     /// Audio Thread が宣言する信号状態（Measure Thread が読む）。
-    signal_state: Arc<AtomicU8>,
+    signal_state: Arc<kirin_measure::SignalStateWord>,
     /// Measure Thread 停止フラグ（destroy でセット → join）。
     shutdown: Arc<AtomicBool>,
     /// process() 相当の heartbeat（push_samples が進める）。
@@ -641,7 +641,7 @@ impl KirinHyphaEngine {
         let record_trace_queue = new_record_trace_queue();
         let record_take_tracker = new_record_take_tracker();
         let record_mark_queue = new_record_mark_queue();
-        let signal_state = Arc::new(AtomicU8::new(SignalState::Inactive as u8));
+        let signal_state = Arc::new(kirin_measure::SignalStateWord::new(SignalState::Inactive));
         let shutdown = Arc::new(AtomicBool::new(false));
         let heartbeat = Arc::new(AtomicU32::new(0));
         let watch_playback_pass_id = Arc::new(AtomicU64::new(1));

@@ -1,7 +1,7 @@
 //! Confirmed conflict handling for one engine-owned POST pair binding.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -32,7 +32,7 @@ impl PairSelfCheckState {
         kirin_root: &Path,
         record_sm: &RecordStateMachine,
         is_playing: &AtomicBool,
-        signal_state: &AtomicU8,
+        signal_state: &crate::SignalStateWord,
         paired_pre_instance_id: Option<&str>,
         pair_pre_name: &str,
         pair_binding_generation: u64,

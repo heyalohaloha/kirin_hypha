@@ -23,7 +23,7 @@ fn the_shipping_writer_states_the_layout_it_measured() {
         lufs_m: Some(-14.0),
         ..MeasureResult::default()
     }));
-    let signal_state = Arc::new(AtomicU8::new(SignalState::Active as u8));
+    let signal_state = Arc::new(crate::SignalStateWord::new(SignalState::Active));
 
     for (layout, expected_name, expected_channels) in [
         (crate::channel_layout::ChannelLayout::mono(), "mono", 1),
@@ -57,7 +57,7 @@ fn the_shipping_writer_states_the_layout_it_measured() {
     }
 
     // Bypassed / Inactive の最小 JSON は配置を名乗らない（測っていないため）。
-    signal_state.store(SignalState::Bypassed as u8, Ordering::Release);
+    crate::store_signal_state(&signal_state, SignalState::Bypassed);
     write_json(
         &file,
         "pre-instance",

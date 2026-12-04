@@ -12,8 +12,8 @@ fn queued(samples: usize) -> MeasureSampleConsumer {
     }
     MeasureSampleConsumer::watch(consumer)
 }
-fn inactive() -> AtomicU8 {
-    let state = AtomicU8::new(0);
+fn inactive() -> crate::SignalStateWord {
+    let state = crate::SignalStateWord::new(crate::SignalState::Active);
     crate::store_signal_state(&state, SignalState::Inactive);
     state
 }

@@ -13,7 +13,7 @@ pub(super) fn write_json(
     daw_session_id: &str,
     watch_owner_id: &str,
     result: &Arc<Mutex<MeasureResult>>,
-    signal_state: &Arc<AtomicU8>,
+    signal_state: &Arc<crate::SignalStateWord>,
     layout: crate::channel_layout::ChannelLayout,
     display: Option<&crate::watch_link::LocalWatchDisplay>,
 ) -> Result<(), String> {
@@ -150,7 +150,7 @@ fn watch_wire_publishes_additive_pre_snapshot() {
         SignalState::Bypassed,
         SignalState::Inactive,
     ] {
-        let signal = Arc::new(AtomicU8::new(state as u8));
+        let signal = Arc::new(crate::SignalStateWord::new(state));
         write_json(
             &path,
             "fixture-pre",
@@ -214,7 +214,7 @@ fn watch_pre_failed_atomic_rename_does_not_spend_a_publication_number() {
     let metadata = Arc::new(crate::watch_link::WatchMetadata::default());
     let display = crate::watch_link::LocalWatchDisplay::new(None, Arc::clone(&metadata), 1);
     let result = Arc::new(Mutex::new(MeasureResult::default()));
-    let signal = Arc::new(AtomicU8::new(SignalState::Inactive as u8));
+    let signal = Arc::new(crate::SignalStateWord::new(SignalState::Inactive));
     let layout = crate::channel_layout::ChannelLayout::mono();
     let write = |label: &str| {
         metadata.set_name(Some(label));

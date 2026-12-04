@@ -1,6 +1,5 @@
 //! POST-owned idle Record stop policy and its explicit user-facing result.
 
-use std::sync::atomic::AtomicU8;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -44,7 +43,7 @@ impl IdleRecordStop {
         &mut self,
         now: Instant,
         record_sm: &Arc<RecordStateMachine>,
-        signal_state: &Arc<AtomicU8>,
+        signal_state: &Arc<crate::SignalStateWord>,
         writer_exists: bool,
         completion_notice: &Arc<RwLock<Option<String>>>,
         paired_pre_target: &Arc<Mutex<Option<String>>>,

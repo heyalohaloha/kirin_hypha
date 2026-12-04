@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::AtomicU8;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -303,7 +302,7 @@ pub(super) fn run_tick(
     // この POST が測っている配置。PRE と同じ map で測ったときだけ Δ を出す（B-976）。
     post_layout: &crate::plugin_data::MeasurementLayout,
     delta_result: &Arc<Mutex<DeltaResult>>,
-    signal_state_atom: &Arc<AtomicU8>,
+    signal_state_atom: &Arc<crate::SignalStateWord>,
     pair_pre_name: &str,
     pair_claimed_at: f64,
     pair_binding_generation: u64,

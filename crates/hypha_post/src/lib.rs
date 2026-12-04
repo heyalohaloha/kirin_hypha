@@ -18,7 +18,7 @@ use kirin_measure::{
 };
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -96,7 +96,7 @@ pub struct HyphaPost {
     capture_last_offline: bool,
 
     // ── SignalState（SS-1）────────────────────────────────────────────
-    signal_state: Arc<AtomicU8>,
+    signal_state: Arc<kirin_measure::SignalStateWord>,
 
     // ── Heartbeat（SS-3 代替: process() 停止検出）────────────────────
     heartbeat: Arc<AtomicU32>,
@@ -270,7 +270,7 @@ impl Default for HyphaPost {
             measure_alive: Arc::new(AtomicBool::new(true)),
             process_mode_offline: AtomicBool::new(false),
             capture_last_offline: false,
-            signal_state: Arc::new(AtomicU8::new(SignalState::Inactive as u8)),
+            signal_state: Arc::new(kirin_measure::SignalStateWord::new(SignalState::Inactive)),
             heartbeat,
             last_process_pos_samples: i64::MIN,
             liveness,

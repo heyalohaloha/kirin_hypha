@@ -123,7 +123,7 @@ impl LivenessEvaluator {
     /// older host classification after a newer generation has been installed.
     pub fn publish_host_component(
         &self,
-        signal_state: &AtomicU8,
+        signal_state: &crate::SignalStateWord,
         active: bool,
         stamp: Option<(u64, u64, bool)>,
         injected_clock: impl FnOnce() -> Option<u64>,
@@ -139,7 +139,7 @@ impl LivenessEvaluator {
 
     fn publish_host_component_before_store(
         &self,
-        signal_state: &AtomicU8,
+        signal_state: &crate::SignalStateWord,
         active: bool,
         stamp: Option<(u64, u64, bool)>,
         injected_clock: impl FnOnce() -> Option<u64>,
@@ -148,13 +148,14 @@ impl LivenessEvaluator {
         let Ok(mut host) = self.host_component.lock() else {
             return;
         };
+        let previous = signal_state.snapshot();
         let now = injected_clock().unwrap_or_else(|| self.component_elapsed_nanos());
         if !host.set(active, stamp, now) {
             return;
         }
         let classified = host.stalled_state(now);
         let heartbeat_at_decision = self.heartbeat.load(Ordering::Relaxed);
-        let before_first_callback = self.before_first_callback();
+        let before_first_callback = self.before_first_callback() && previous >> 2 == 0;
         let fresh_off = before_first_callback
             && stamp.is_some_and(|(_, _, restore)| restore)
             && classified == SignalState::Bypassed;
@@ -163,13 +164,12 @@ impl LivenessEvaluator {
         let retract_restored = before_first_callback && active && host.published_bypass;
         if fresh_off || retract_restored || !self.is_live_at(now) {
             before_store();
-            let previous = signal_state.swap(classified as u8, Ordering::AcqRel);
-            if !self.restore_after_callback(
-                signal_state,
-                heartbeat_at_decision,
-                classified,
-                previous,
-            ) {
+            let written = crate::SignalStateWord::with_classification(previous, classified);
+            if !signal_state.set_if_unchanged(previous, written) {
+                return; // A newer explicit audio publication, including the same signal value.
+            }
+            if !self.restore_after_callback(signal_state, heartbeat_at_decision, written, previous)
+            {
                 host.published_bypass = classified == SignalState::Bypassed;
             }
         }
@@ -178,7 +178,7 @@ impl LivenessEvaluator {
     #[cfg(test)]
     fn publish_host_component_at(
         &self,
-        signal_state: &AtomicU8,
+        signal_state: &crate::SignalStateWord,
         active: bool,
         stamp: Option<(u64, u64, bool)>,
         now: u64,
@@ -189,7 +189,7 @@ impl LivenessEvaluator {
     // Not used by either RT signal-state ABI.
     pub(super) fn publish_stalled_signal_state(
         &self,
-        signal_state: &AtomicU8,
+        signal_state: &crate::SignalStateWord,
         initial_only: bool,
     ) -> SignalState {
         self.publish_worker_stall(signal_state, initial_only, || None)
@@ -197,7 +197,7 @@ impl LivenessEvaluator {
 
     fn publish_worker_stall(
         &self,
-        signal_state: &AtomicU8,
+        signal_state: &crate::SignalStateWord,
         initial_only: bool,
         injected_clock: impl FnOnce() -> Option<u64>,
     ) -> SignalState {
@@ -206,7 +206,7 @@ impl LivenessEvaluator {
 
     fn publish_worker_stall_before_store(
         &self,
-        signal_state: &AtomicU8,
+        signal_state: &crate::SignalStateWord,
         initial_only: bool,
         injected_clock: impl FnOnce() -> Option<u64>,
         before_store: impl FnOnce(),
@@ -214,34 +214,26 @@ impl LivenessEvaluator {
         let Ok(mut host) = self.host_component.lock() else {
             return load_signal_state(signal_state);
         };
+        let previous = signal_state.snapshot();
         let now = injected_clock().unwrap_or_else(|| self.component_elapsed_nanos());
         let state = host.stalled_state(now);
         let heartbeat_at_decision = self.heartbeat.load(Ordering::Relaxed);
-        let previous = if initial_only {
-            if !self.before_first_callback() || state != SignalState::Bypassed {
-                return load_signal_state(signal_state);
-            }
-            before_store();
-            if signal_state
-                .compare_exchange(
-                    SignalState::Inactive as u8,
-                    SignalState::Bypassed as u8,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                )
-                .is_err()
+        if initial_only {
+            if !self.before_first_callback()
+                || previous >> 2 != 0
+                || crate::SignalStateWord::state_of(previous) != SignalState::Inactive
+                || state != SignalState::Bypassed
             {
                 return load_signal_state(signal_state);
             }
-            SignalState::Inactive as u8
-        } else {
-            if self.is_live_at(now) {
-                return load_signal_state(signal_state);
-            }
-            before_store();
-            signal_state.swap(state as u8, Ordering::AcqRel)
-        };
-        if self.restore_after_callback(signal_state, heartbeat_at_decision, state, previous) {
+        } else if self.is_live_at(now) {
+            return load_signal_state(signal_state);
+        }
+        before_store();
+        let written = crate::SignalStateWord::with_classification(previous, state);
+        if !signal_state.set_if_unchanged(previous, written)
+            || self.restore_after_callback(signal_state, heartbeat_at_decision, written, previous)
+        {
             return load_signal_state(signal_state);
         }
         host.published_bypass = state == SignalState::Bypassed;
@@ -253,21 +245,16 @@ impl LivenessEvaluator {
     // signal has already changed again, never replace that different, newer state.
     fn restore_after_callback(
         &self,
-        signal_state: &AtomicU8,
+        signal_state: &crate::SignalStateWord,
         heartbeat_at_decision: u32,
-        classified: SignalState,
-        previous: u8,
+        written: u64,
+        previous: u64,
     ) -> bool {
         if self.heartbeat.load(Ordering::Acquire) == heartbeat_at_decision {
             return false;
         }
-        if previous != classified as u8 {
-            let _ = signal_state.compare_exchange(
-                classified as u8,
-                previous,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            );
+        if previous != written {
+            let _ = signal_state.set_if_unchanged(written, previous);
         }
         true
     }
@@ -275,7 +262,7 @@ impl LivenessEvaluator {
     #[cfg(test)]
     fn publish_worker_stall_at(
         &self,
-        signal_state: &AtomicU8,
+        signal_state: &crate::SignalStateWord,
         initial_only: bool,
         now: u64,
     ) -> SignalState {
@@ -339,7 +326,7 @@ mod tests {
     fn worker_and_host_classify_the_same_stale_epoch() {
         let heartbeat = Arc::new(AtomicU32::new(0));
         let ev = LivenessEvaluator::new(heartbeat, live_window());
-        let state = AtomicU8::new(SignalState::Inactive as u8);
+        let state = crate::SignalStateWord::new(SignalState::Inactive);
         let off = 1_000_000_000;
         ev.publish_host_component_at(&state, false, Some((2, 0, false)), off);
         assert_eq!(load_signal_state(&state), SignalState::Inactive);
@@ -361,7 +348,7 @@ mod tests {
     #[test]
     fn both_non_rt_publishers_read_the_clock_while_serialized() {
         let ev = LivenessEvaluator::new(Arc::new(AtomicU32::new(0)), live_window());
-        let state = AtomicU8::new(SignalState::Inactive as u8);
+        let state = crate::SignalStateWord::new(SignalState::Inactive);
         let injected_clock = || {
             assert!(matches!(
                 ev.host_component.try_lock(),
@@ -377,7 +364,7 @@ mod tests {
     #[test]
     fn delayed_worker_cannot_roll_back_mature_off_generation() {
         let ev = LivenessEvaluator::new(Arc::new(AtomicU32::new(0)), live_window());
-        let state = AtomicU8::new(SignalState::Inactive as u8);
+        let state = crate::SignalStateWord::new(SignalState::Inactive);
         let off = 1_000_000_000;
         let generation = Some((2, 0, false));
         ev.publish_host_component_at(&state, false, generation, off);
@@ -405,7 +392,7 @@ mod tests {
     fn reprepare_started_below_threshold_finishes_grace_without_waiting_for_heartbeat() {
         let heartbeat = Arc::new(AtomicU32::new(0));
         let ev = LivenessEvaluator::new(Arc::clone(&heartbeat), live_window());
-        let state = AtomicU8::new(SignalState::Inactive as u8);
+        let state = crate::SignalStateWord::new(SignalState::Inactive);
         ev.publish_host_component_at(&state, false, Some((7, 199_999_999, true)), 10);
         assert_eq!(
             ev.publish_worker_stall_at(&state, true, 10),
@@ -431,7 +418,7 @@ mod tests {
         let now = 1_000_000_000;
         let heartbeat = Arc::new(AtomicU32::new(0));
         let ev = LivenessEvaluator::new(Arc::clone(&heartbeat), live_window());
-        let state = AtomicU8::new(SignalState::Inactive as u8);
+        let state = crate::SignalStateWord::new(SignalState::Inactive);
         let callback = || {
             // Shipping order: signal-state ABI precedes push_samples' heartbeat.
             store_signal_state(&state, callback_state);
@@ -475,6 +462,55 @@ mod tests {
     #[test]
     fn host_explicit_bypass_wins_over_stale_store() {
         assert_callback_wins(true, SignalState::Bypassed);
+    }
+
+    #[test]
+    fn audio_state_store_wins_before_its_heartbeat_reaches_host_and_worker() {
+        let now = 1_000_000_000;
+        for host_publish in [false, true] {
+            for explicit in [SignalState::Active, SignalState::Bypassed] {
+                let heartbeat = Arc::new(AtomicU32::new(0));
+                let ev = LivenessEvaluator::new(Arc::clone(&heartbeat), live_window());
+                let state = crate::SignalStateWord::new(SignalState::Inactive);
+                // This hook models exactly the gap between the production setter and push_samples.
+                let audio = || store_signal_state(&state, explicit);
+                if host_publish {
+                    ev.publish_host_component_before_store(
+                        &state,
+                        true,
+                        Some((2, 0, false)),
+                        || Some(now),
+                        audio,
+                    );
+                } else {
+                    ev.publish_worker_stall_before_store(&state, false, || Some(now), audio);
+                }
+                let before_heartbeat = load_signal_state(&state);
+                heartbeat.fetch_add(1, Ordering::Relaxed);
+                assert_eq!(before_heartbeat, explicit,
+                    "the signal is already audio-owned while heartbeat is pending (host={host_publish})");
+                assert_eq!(load_signal_state(&state), explicit);
+            }
+        }
+    }
+
+    #[test]
+    fn rollback_never_replaces_same_value_from_a_new_audio_owner() {
+        let heartbeat = Arc::new(AtomicU32::new(0));
+        let ev = LivenessEvaluator::new(Arc::clone(&heartbeat), live_window());
+        let state = crate::SignalStateWord::new(SignalState::Active);
+        let prior = state.snapshot();
+        let written = crate::SignalStateWord::with_classification(prior, SignalState::Bypassed);
+        assert!(state.set_if_unchanged(prior, written));
+        store_signal_state(&state, SignalState::Bypassed);
+        heartbeat.fetch_add(1, Ordering::Relaxed);
+        assert!(ev.restore_after_callback(&state, 0, written, prior));
+        assert_eq!(load_signal_state(&state), SignalState::Bypassed);
+        assert_ne!(
+            state.snapshot(),
+            written,
+            "same bits are a different audio owner"
+        );
     }
 
     #[test]

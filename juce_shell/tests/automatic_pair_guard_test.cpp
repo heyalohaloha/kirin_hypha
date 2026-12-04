@@ -7,6 +7,8 @@
 #include <chrono>
 #include <cstring>
 #include <iostream>
+#include <future>
+#include <thread>
 #include <memory>
 #include <string>
 namespace hypha::tests
@@ -17,6 +19,8 @@ template <class Tag, typename Tag::Type Member> struct PlayingAccess
 template struct PlayingAccess<PlayingField, &KirinHyphaProcessorBase::lastPlaying>;
 struct EnableHeadlessWrites { using Type = void (KirinHyphaProcessorBase::*) (); friend Type fixturePlaying (EnableHeadlessWrites); };
 template struct PlayingAccess<EnableHeadlessWrites, &KirinHyphaProcessorBase::enableWritesNow>;
+struct FormatHandleLock { using Type = juce::CriticalSection KirinHyphaProcessorBase::*; friend Type fixturePlaying (FormatHandleLock); };
+template struct PlayingAccess<FormatHandleLock, &KirinHyphaProcessorBase::handleLock>;
 struct LiveField { using Type = hypha::live_compare::ProcessorState KirinHyphaProcessorBase::*; friend Type fixtureLive (LiveField); };
 template <class Tag, typename Tag::Type Member> struct LiveAccess
 { friend typename Tag::Type fixtureLive (Tag) { return Member; } };
@@ -486,6 +490,37 @@ int main (int argc, char** argv)
    #endif
     juce::ScopedJuceInitialiser_GUI init;
     hypha::tests::editor_product::ScopedChainTimingStorage chainTimingStorage (sandbox.directory());
+    if (std::string (argv[1]) == "metric-try-read-format-lock")
+    {
+        // A stale UI poll must return while a different thread still owns the
+        // same lock a sample-rate/host format change takes in prepareToPlay.
+        Processor processor (Processor::Role::Post);
+        std::promise<void> owned, unblock;
+        auto allow = unblock.get_future();
+        auto ready = owned.get_future();
+        std::thread writer ([&]
+        {
+            const juce::ScopedLock lock (processor.*fixturePlaying (hypha::tests::FormatHandleLock {}));
+            owned.set_value();
+            allow.wait();
+        });
+        ready.wait();
+        auto reading = std::async (std::launch::async, [&]
+        {
+            KirinReferenceLiveMetricFrame frame {};
+            return processor.pollReferenceLiveMetrics (frame);
+        });
+        const bool immediate = reading.wait_for (std::chrono::seconds (2)) == std::future_status::ready;
+        unblock.set_value();
+        writer.join();
+        const bool gotFrame = reading.get();
+        if (! immediate || gotFrame)
+        {
+            std::cerr << "PSR/CREST reader blocked on or borrowed a changing format\n";
+            return 1;
+        }
+        return 0;
+    }
     if (std::string (argv[1]) == "headless-watch-context-restore")
     {
         const auto root = sandbox.directory().getChildFile ("tmp/kirin");
