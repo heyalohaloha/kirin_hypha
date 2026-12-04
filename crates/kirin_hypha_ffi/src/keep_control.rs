@@ -62,6 +62,7 @@ impl KirinHyphaEngine {
             &self.keep_record_generation,
             None,
             generation,
+            generation.is_some(),
         )
     }
 

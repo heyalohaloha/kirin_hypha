@@ -147,6 +147,7 @@ impl KirinHyphaEngine {
                         &keep_record_generation,
                         None,
                         Some(generation),
+                        false,
                     )
                 },
             )

@@ -184,6 +184,48 @@ pub fn try_activate_capture_publication(
 #[cfg(feature = "test-support")]
 impl CaptureGenerationTransaction {
     #[doc(hidden)]
+    pub fn __keep_fixture_timeout_one_writer(&mut self) -> Result<(), CaptureGenerationError> {
+        let mut claims = Vec::new();
+        for (index, member) in self.generation.members.iter().enumerate() {
+            let mut signal = crate::read_signal(
+                &self.base_dir,
+                &member.project_hash,
+                &member.post_instance_id,
+            )
+            .expect("production Keep staged a request");
+            signal.status = crate::record_signal::SignalStatus::Acknowledged;
+            crate::record_signal::write_signal(
+                &self.base_dir,
+                &member.project_hash,
+                &member.post_instance_id,
+                &signal,
+            )
+            .expect("fixture acknowledges existing request");
+            claims.push(__keep_fixture_ready_writer(
+                &self.base_dir,
+                &self.generation,
+                member,
+                crate::plugin_data::Role::Pre,
+            ));
+            if index != 0 {
+                claims.push(__keep_fixture_ready_writer(
+                    &self.base_dir,
+                    &self.generation,
+                    member,
+                    crate::plugin_data::Role::Post,
+                ));
+            }
+        }
+        let clock = std::cell::Cell::new(Instant::now());
+        let timeout = Duration::from_secs(10);
+        self.commit_when_ready_observing(
+            timeout,
+            || clock.get(),
+            || clock.set(clock.get() + timeout),
+        )
+    }
+
+    #[doc(hidden)]
     pub fn __keep_fixture_commit_at_active(
         &mut self,
         at_active: impl FnOnce(),

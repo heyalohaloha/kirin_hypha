@@ -3,10 +3,10 @@
 use super::keep_preparation::KeepFailure;
 use super::*;
 
-#[path = "keep_phase_observer.rs"]
-mod phase_observer;
 #[path = "keep_phase_cell.rs"]
 mod phase_cell;
+#[path = "keep_phase_observer.rs"]
+mod phase_observer;
 pub(crate) use phase_cell::KeepPhaseCell;
 
 /// B-102: keep の解決本体（`keep()` と broadcast 受信 closure が共有する単一実装）。
@@ -37,6 +37,7 @@ pub(crate) fn resolve_and_enter_keep(
     keep_record_generation: &Arc<AtomicU64>,
     started_at_position_samples: Option<i64>,
     capture_generation: Option<&CaptureGeneration>,
+    is_originating_all_keep: bool,
 ) -> bool {
     // B-071 double-keep guard: 既に Record 中なら no-op（既存 linkage 温存）。
     if record_sm.is_recording() {
@@ -230,16 +231,22 @@ pub(crate) fn resolve_and_enter_keep(
             ) {
                 return false;
             }
-        } else if let Err(error) = phase_observer::spawn_keep_phase_observer(
-            base.clone(),
-            project_hash.to_owned(),
-            post_iid.to_owned(),
-            generation.clone(),
-            Arc::clone(keep_phase),
-        ) {
-            keep_phase.store(KIRIN_KEEP_PHASE_IDLE, Ordering::Release);
-            KeepFailure::WorkerUnavailable.report(keep_action_notice, "observer dispatch", &error);
-            return false;
+        } else if !is_originating_all_keep {
+            if let Err(error) = phase_observer::spawn_keep_phase_observer(
+                base.clone(),
+                project_hash.to_owned(),
+                post_iid.to_owned(),
+                generation.clone(),
+                Arc::clone(keep_phase),
+            ) {
+                keep_phase.store(KIRIN_KEEP_PHASE_IDLE, Ordering::Release);
+                KeepFailure::WorkerUnavailable.report(
+                    keep_action_notice,
+                    "observer dispatch",
+                    &error,
+                );
+                return false;
+            }
         }
         true
     } else {

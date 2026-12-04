@@ -80,6 +80,11 @@ impl KeepPreparationFeedback {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static FORCE_ONE_MISSING_WRITER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn start_keep_preparation(
     transaction: CaptureGenerationTransaction,
@@ -102,6 +107,18 @@ pub(super) fn start_keep_preparation(
         after_generation_check: None,
     };
     let completion = feedback.clone();
+    #[cfg(test)]
+    if FORCE_ONE_MISSING_WRITER.with(|force| force.replace(false)) {
+        let mut transaction = transaction;
+        return std::thread::Builder::new()
+            .name("hypha-test-keep-timeout".into())
+            .spawn(move || {
+                let result = transaction.__keep_fixture_timeout_one_writer();
+                completion.complete(result);
+            })
+            .is_ok();
+    }
+
     match transaction.commit_when_ready_async(CAPTURE_PRODUCER_READY_TIMEOUT, move |result| {
         completion.complete(result);
     }) {

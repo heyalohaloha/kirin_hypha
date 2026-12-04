@@ -268,3 +268,30 @@ fn all_stop_returns_while_the_receivers_generation_lock_is_held() {
     .unwrap()
     .is_some());
 }
+
+#[test]
+fn all_keep_originator_delivers_timeout_notice_exactly_once() {
+    let temporary = tempfile::tempdir().unwrap();
+    let _storage = StorageRoot(std::env::var_os(kirin_measure::TEST_STORAGE_ROOT_ENV));
+    std::env::set_var(kirin_measure::TEST_STORAGE_ROOT_ENV, temporary.path());
+    let paths = PlatformPaths::default_current().unwrap();
+    let engine = paired_engine(&paths);
+    crate::keep_preparation::FORCE_ONE_MISSING_WRITER.with(|force| force.set(true));
+    assert!(
+        engine.keep_all(),
+        "fixture must invoke the real All Keep entry"
+    );
+    wait_for_preparation_worker(
+        paths.storage.plugin_data_dir(),
+        &engine,
+        true,
+        "one writer missing",
+    );
+    assert_eq!(
+        engine.drain_keep_action_notice().as_deref(),
+        Some("PRE and POST timed out. Try Keep again."),
+        "the All Keep originator must receive the existing timeout notice",
+    );
+    assert_eq!(engine.keep_phase(), KIRIN_KEEP_PHASE_IDLE);
+    assert_eq!(engine.drain_keep_action_notice(), None);
+}
