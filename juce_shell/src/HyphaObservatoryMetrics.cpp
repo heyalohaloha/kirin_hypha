@@ -6,6 +6,7 @@
 #include "HyphaComparisonPresentation.h"
 #include "HyphaCompactLevelRows.h"
 #include "HyphaLevelMetricContract.h"
+#include "HyphaLevelValueText.h"
 #include "HyphaBoundedText.h"
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaTextStyle.h"
@@ -18,12 +19,8 @@ namespace hypha::observatory
 {
 namespace
 {
-juce::String valueText (double value, int decimals, bool signedValue)
-{
-    if (! std::isfinite (value))
-        return "---";
-    return (signedValue && value >= 0.0 ? "+" : "") + juce::String (value, decimals);
-}
+using level_value_text::valueText;
+using level_value_text::levelDeltaDisplayValue;
 
 void paintChainSummary (juce::Graphics& g, juce::Rectangle<int> area,
                         const KirinChainSnapshot& snapshot,
@@ -307,7 +304,7 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
                     index == 0 ? (selectedShortTermLoudness ? level_metrics::Metric::shortTerm : level_metrics::Metric::momentary)
                                : index == 1 ? level_metrics::Metric::truePeak : level_metrics::Metric::crest);
                 const auto label = hypha::delta() + labels[(size_t) index];
-                const auto value = optionValue (values[(size_t) index], levelDeltaAvailable);
+                const auto value = optionValue (levelDeltaDisplayValue (values[(size_t) index]), levelDeltaAvailable);
                 if (onePanel) compact_level_rows::paintRow (g, row, label, valueText (value, 1, true),
                     units[(size_t) index], {}, std::isfinite (value), context);
                 else drawMetric (g, row, label, value, units[(size_t) index], family, context, true);
@@ -325,7 +322,7 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
                         std::array { level_metrics::Metric::momentary, level_metrics::Metric::shortTerm,
                             level_metrics::Metric::truePeak, level_metrics::Metric::crest }[(size_t) index]),
                         hypha::delta() + labels[(size_t) index],
-                        optionValue (values[(size_t) index], levelDeltaAvailable),
+                        optionValue (levelDeltaDisplayValue (values[(size_t) index]), levelDeltaAvailable),
                         units[(size_t) index], family, context, true);
         return;
     }
