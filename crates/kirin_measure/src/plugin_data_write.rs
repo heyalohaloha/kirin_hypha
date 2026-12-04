@@ -6,6 +6,8 @@ use super::{
 use hmac::Mac;
 use std::path::{Path, PathBuf};
 
+use super::plugin_data_root_from_final_path;
+
 impl PluginDataWriter {
     pub(super) fn write_atomic(&mut self, target_path: PathBuf) -> Result<(), WriterError> {
         self.write_atomic_with_tmp(target_path, self.paths.tmp_path.clone())
@@ -16,6 +18,18 @@ impl PluginDataWriter {
         target_path: PathBuf,
         tmp_path: PathBuf,
     ) -> Result<(), WriterError> {
+        let root = plugin_data_root_from_final_path(&self.paths.final_path)
+            .filter(|root| !root.as_os_str().is_empty())
+            .ok_or_else(|| std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "record save is missing its configured root",
+            ))?;
+        for file in [&target_path, &tmp_path] {
+            let parent = file.parent().ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "record save requires a parent")
+            })?;
+            crate::atomic_file::durable::validate_record_parent(&root, parent)?;
+        }
         if let Some(parent) = target_path.parent() {
             if !parent.is_dir() {
                 crate::atomic_file::durable::create_dir_all(parent)?;

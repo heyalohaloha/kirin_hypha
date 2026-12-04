@@ -35,6 +35,47 @@ static DURABLE_DIRECTORIES: std::sync::Mutex<
     std::collections::BTreeMap<std::path::PathBuf, (u64, u64)>,
 > = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
+/// Validate the configured save boundary before creating a directory or file.
+/// Above the configured root, the OS and the user may use path aliases. Below it,
+/// each existing component must name a directory in that boundary, not a link.
+pub(crate) fn validate_record_parent(root: &Path, parent: &Path) -> io::Result<()> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "invalid record save parent");
+    let relative = parent.strip_prefix(root).map_err(|_| invalid())?;
+    let mut current = root.to_path_buf();
+    for part in relative.components() {
+        let std::path::Component::Normal(name) = part else {
+            return Err(invalid());
+        };
+        current.push(name);
+        match fs::symlink_metadata(&current) {
+            Ok(meta) if is_direct_record_directory(&meta) => {}
+            Ok(_) => return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "record save parent is not a directory owned by the configured root",
+            )),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
+}
+
+fn is_direct_record_directory(meta: &fs::Metadata) -> bool {
+    if !meta.file_type().is_dir() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
+}
+
 /// `fs::write`, with the bytes synced before the file is closed.
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = File::create(path)?;

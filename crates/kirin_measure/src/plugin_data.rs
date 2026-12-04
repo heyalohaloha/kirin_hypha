@@ -525,6 +525,13 @@ impl PluginDataWriter {
         pair_pre_name: Option<String>,
     ) -> Result<Self, WriterError> {
         if let Some(parent) = paths.final_path.parent() {
+            let root = plugin_data_root_from_final_path(&paths.final_path)
+                .filter(|root| !root.as_os_str().is_empty())
+                .ok_or_else(|| std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "record save is missing its configured root",
+                ))?;
+            crate::atomic_file::durable::validate_record_parent(&root, parent)?;
             crate::atomic_file::durable::create_dir_all(parent)?;
         }
         let data = PluginDataFile::new(
