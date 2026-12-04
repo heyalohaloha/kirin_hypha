@@ -451,3 +451,45 @@ fn first_project_can_reconcile_after_second_projects_late_broadcast() {
         "a first project stalled before the next broadcast must recover on the same successful operation",
     );
 }
+
+#[test]
+fn late_reconciliation_exits_after_deadline_or_post_shutdown() {
+    use kirin_measure::capture_contract::CAPTURE_PRODUCER_READY_LIMIT;
+    for close_post in [false, true] {
+        let temporary = tempfile::tempdir().unwrap();
+        let base = temporary.path();
+        let (generation, _transaction) = staged(base);
+        let mut engine = Some(KirinHyphaEngine::new(48_000, ChannelLayout::stereo()));
+        let phase = Arc::clone(&engine.as_ref().unwrap().keep_phase);
+        phase.store(KIRIN_KEEP_PHASE_PREPARING, Ordering::Release);
+        let post = observer_with_phase(base, &generation, &generation.members[1], phase);
+        assert!(post
+            .phase
+            .finish_receiver(post.operation, KIRIN_KEEP_PHASE_IDLE));
+        let start = Instant::now();
+        let elapsed = Cell::new(Duration::ZERO);
+        post.follow_late_publication(
+            || start + elapsed.get(),
+            || {
+                elapsed.set(elapsed.get() + Duration::from_secs(1));
+                if close_post || elapsed.get() > CAPTURE_PRODUCER_READY_LIMIT {
+                    drop(engine.take());
+                }
+            },
+        );
+        assert_eq!(
+            elapsed.get(),
+            if close_post {
+                Duration::from_secs(1)
+            } else {
+                CAPTURE_PRODUCER_READY_LIMIT
+            },
+            "the reconcile loop must quit when its own budget ends or the POST closes",
+        );
+        assert_eq!(
+            read_preparing_generation(base).unwrap().as_ref(),
+            Some(&generation)
+        );
+        assert_eq!(post.phase.load(Ordering::Acquire), KIRIN_KEEP_PHASE_IDLE);
+    }
+}

@@ -86,6 +86,15 @@ impl KeepPhaseObserver {
         )
     }
 
+    fn follow_late_publication(&self, mut now: impl FnMut() -> Instant, mut pause: impl FnMut()) {
+        // Allow one bounded publisher-ready window after returning the visible phase to IDLE.
+        // Reconcile also checks the same operation, so POST teardown/replacement stops it early.
+        let deadline = now() + kirin_measure::capture_contract::CAPTURE_PRODUCER_READY_LIMIT;
+        while now() < deadline && self.reconcile() {
+            pause();
+        }
+    }
+
     // IDLE is visible after the deadline. A slow reconciliation is restricted to the original
     // operation, exact roster/ACK, and existing lock. Stop or a new operation invalidates its CAS.
     fn reconcile(&self) -> bool {
@@ -94,14 +103,13 @@ impl KeepPhaseObserver {
         {
             return false;
         }
-        if self.exact_acknowledgement() {
-            if try_activate_capture_publication(&self.base, &self.generation, || {
+        if self.exact_acknowledgement()
+            && try_activate_capture_publication(&self.base, &self.generation, || {
                 self.phase
                     .reconcile_receiver(self.operation, KIRIN_KEEP_PHASE_ARMED)
             }) == CaptureActivation::Applied
-            {
-                return false;
-            }
+        {
+            return false;
         }
         self.phase.is_receiver_idle(self.operation)
     }
@@ -130,9 +138,9 @@ pub(super) fn spawn_keep_phase_observer(
                 std::thread::sleep(Duration::from_millis(10))
             });
             if KeepPhaseObserver::should_reconcile(outcome) {
-                while observer.reconcile() {
+                observer.follow_late_publication(Instant::now, || {
                     std::thread::sleep(Duration::from_millis(250));
-                }
+                });
             }
         })
         .map(|_| ())

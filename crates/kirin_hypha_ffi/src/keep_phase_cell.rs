@@ -28,9 +28,16 @@ impl KeepPhaseCell {
     /// Existing owner/Stop/close transitions invalidate any receiver operation as one write.
     /// Only destruction is irreversible; a late I/O callback cannot re-open a closed cell.
     pub(crate) fn store(&self, phase: u8, order: Ordering) {
-        let _ = self.0.fetch_update(order, Ordering::Relaxed, |old| {
-            (old != CLOSED).then_some(u64::from(phase))
-        });
+        let mut old = self.0.load(Ordering::Relaxed);
+        while old != CLOSED {
+            match self
+                .0
+                .compare_exchange_weak(old, u64::from(phase), order, Ordering::Relaxed)
+            {
+                Ok(_) => return,
+                Err(value) => old = value,
+            }
+        }
     }
 
     pub(crate) fn close(&self) {
@@ -45,11 +52,16 @@ impl KeepPhaseCell {
     pub(crate) fn begin_receiver(&self) -> std::io::Result<ReceiverKeepOperation> {
         // Never reuse an id, including if a later generation shares the old millisecond.
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        let id = NEXT
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
-                (id < (CLOSED >> PHASE_BITS)).then_some(id + 1)
-            })
-            .map_err(|_| std::io::Error::other("Keep operation identity exhausted"))?;
+        let mut id = NEXT.load(Ordering::Relaxed);
+        loop {
+            if id >= CLOSED >> PHASE_BITS {
+                return Err(std::io::Error::other("Keep operation identity exhausted"));
+            }
+            match NEXT.compare_exchange_weak(id, id + 1, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => break,
+                Err(value) => id = value,
+            }
+        }
         let operation = ReceiverKeepOperation(id << PHASE_BITS);
         self.0
             .compare_exchange(
@@ -67,7 +79,7 @@ impl KeepPhaseCell {
     }
 
     pub(crate) fn is_receiver_idle(&self, operation: ReceiverKeepOperation) -> bool {
-        self.0.load(Ordering::Acquire) == operation.0 | u64::from(KIRIN_KEEP_PHASE_IDLE)
+        self.0.load(Ordering::Acquire) == (operation.0 | u64::from(KIRIN_KEEP_PHASE_IDLE))
     }
 
     pub(crate) fn reconcile_receiver(&self, operation: ReceiverKeepOperation, phase: u8) -> bool {

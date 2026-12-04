@@ -1391,10 +1391,10 @@ impl KirinHyphaEngine {
 
 impl Drop for KirinHyphaEngine {
     fn drop(&mut self) {
-        self.keep_phase.close(); // Retire display-only Keep observers before I/O teardown.
-        // Stop renewing the exact PRE request before either IO generation is signalled. Runtime
-        // join happens after the watchdog has joined IO/measure, so no worker can observe freed
-        // engine state and no request survives a closed POST editor/instance.
+        // Retire display-only observers before I/O teardown. Stop renewing the PRE request
+        // before either IO generation is signalled; the runtime joins after the watchdog.
+        self.keep_phase.close();
+
         self.spectrum.shutdown();
         let is_post = self.write_role.lock().ok().and_then(|g| *g) == Some(PluginDataRole::Post);
         if is_post {
