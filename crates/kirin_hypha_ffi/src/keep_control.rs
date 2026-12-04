@@ -15,8 +15,11 @@ static KEEP_POLICY_MARKER: [u8; KEEP_POLICY_MARKER_LEN] = if kirin_measure::NEW_
 // Private native-shell link symbol, not a setting or the public C header ABI.
 #[no_mangle]
 pub extern "C" fn kirin_hypha_native_keep_starts_enabled() -> bool {
-    // SAFETY: the last byte is in the immutable, live, statically sized array.
-    unsafe { std::ptr::read_volatile(&KEEP_POLICY_MARKER[KEEP_POLICY_MARKER_LEN - 1]) == b'E' }
+    catch_unwind(|| {
+        // SAFETY: the last byte is in the immutable, live, statically sized array.
+        unsafe { std::ptr::read_volatile(&KEEP_POLICY_MARKER[KEEP_POLICY_MARKER_LEN - 1]) == b'E' }
+    })
+    .unwrap_or(false)
 }
 
 #[cfg(test)]
