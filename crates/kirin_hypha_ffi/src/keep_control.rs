@@ -91,6 +91,10 @@ impl KirinHyphaEngine {
 
     /// Retire local preparation, broadcast All Stop, and release this pair.
     pub fn stop_all(&self) {
+        let _ = self.stop_all_dispatch();
+    }
+
+    pub(super) fn stop_all_dispatch(&self) -> Option<std::thread::JoinHandle<()>> {
         let control = self
             .keep_control
             .lock()
@@ -102,51 +106,65 @@ impl KirinHyphaEngine {
         };
         let project_hash = read_shared_id(&self.project_hash_cell);
         let daw = read_shared_id(&self.daw_session_id_cell);
-        if !project_hash.is_empty() && !post_iid.is_empty() {
-            if let Ok(p) = StoragePaths::default_platform() {
+        let dispatch = if project_hash.is_empty() || post_iid.is_empty() {
+            None
+        } else {
+            StoragePaths::default_platform().ok().and_then(|p| {
                 let base = p.plugin_data_dir();
-                let active =
-                    kirin_measure::read_stop_target_generation(&base, &project_hash, &post_iid)
-                        .ok()
-                        .flatten();
-                let mut wrote_generation_stop = false;
-                if let Some(generation) = active {
-                    if mark_generation_terminal(
-                        &base,
-                        &generation,
-                        GenerationTerminalReason::AllStop,
-                    )
-                    .is_ok()
-                    {
-                        let projects = generation
-                            .members
-                            .iter()
-                            .map(|member| member.project_hash.as_str())
-                            .collect::<std::collections::BTreeSet<_>>();
-                        wrote_generation_stop = true;
-                        for ph in projects {
-                            if write_stop_broadcast_for_generation(
+                // Capture the exact target before releasing the local control lease. A queued
+                // Stop may never resolve a newer generation on the worker.
+                let active = match kirin_measure::read_stop_target_generation(
+                    &base,
+                    &project_hash,
+                    &post_iid,
+                ) {
+                    Ok(active) => active,
+                    Err(error) => {
+                        eprintln!("All Stop generation lookup failed: {error}");
+                        return None;
+                    }
+                };
+                match std::thread::Builder::new()
+                    .name("hypha-all-stop".into())
+                    .spawn(move || {
+                        if let Some(generation) = active {
+                            if let Err(error) = mark_generation_terminal(
                                 &base,
-                                ph,
-                                &post_iid,
-                                generation.daw_session_id.clone(),
-                                generation.host_process_id,
                                 &generation,
-                            )
-                            .is_err()
-                            {
-                                wrote_generation_stop = false;
+                                GenerationTerminalReason::AllStop,
+                            ) {
+                                eprintln!("All Stop terminal write failed: {error}");
+                                return;
                             }
+                            let projects = generation
+                                .members
+                                .iter()
+                                .map(|member| member.project_hash.as_str())
+                                .collect::<std::collections::BTreeSet<_>>();
+                            for ph in projects {
+                                if let Err(error) = write_stop_broadcast_for_generation(
+                                    &base,
+                                    ph,
+                                    &post_iid,
+                                    generation.daw_session_id.clone(),
+                                    generation.host_process_id,
+                                    &generation,
+                                ) {
+                                    eprintln!("All Stop generation broadcast failed: {error}");
+                                }
+                            }
+                        } else {
+                            let _ = write_stop_broadcast(&base, &project_hash, &post_iid, daw);
                         }
+                    }) {
+                    Ok(worker) => Some(worker),
+                    Err(error) => {
+                        eprintln!("All Stop worker dispatch failed: {error}");
+                        None
                     }
                 }
-                // Legacy/no-active fallback is deliberately one known shelf. New producers never
-                // rediscover an All Stop group by scanning live/history directories.
-                if !wrote_generation_stop {
-                    let _ = write_stop_broadcast(&base, &project_hash, &post_iid, daw.clone());
-                }
-            }
-        }
+            })
+        };
         let (project_hash, post_iid) = match self.identity.lock() {
             Ok(id) => (id.project_hash.clone(), id.instance_id.clone()),
             Err(_) => (String::new(), String::new()),
@@ -160,6 +178,7 @@ impl KirinHyphaEngine {
             &post_iid,
             Some(ReleaseReason::AllStop),
         );
+        dispatch
     }
 
     fn clear_keep_preparation(&self, _control: &std::sync::MutexGuard<'_, ()>) {

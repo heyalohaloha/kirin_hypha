@@ -213,3 +213,58 @@ fn accepted_keep_and_all_keep_with_repeated_controls_and_generation_changes_fini
         assert!(engine.drain_keep_action_notice().is_none());
     }
 }
+
+#[test]
+fn all_stop_returns_while_the_receivers_generation_lock_is_held() {
+    let temporary = tempfile::tempdir().unwrap();
+    let _storage = StorageRoot(std::env::var_os(kirin_measure::TEST_STORAGE_ROOT_ENV));
+    std::env::set_var(kirin_measure::TEST_STORAGE_ROOT_ENV, temporary.path());
+    let paths = PlatformPaths::default_current().unwrap();
+    let engine = paired_engine(&paths);
+    let base = paths.storage.plugin_data_dir();
+    let generation = CaptureGeneration::new_single_named(
+        "project".into(),
+        "post".into(),
+        "pre".into(),
+        "session".into(),
+        current_host_process_id(),
+        Some("mix".into()),
+    );
+    let mut transaction = CaptureGenerationTransaction::begin(&base, &generation).unwrap();
+    transaction.stage().unwrap();
+    let lock_path =
+        kirin_measure::generation_terminal_path(&base, &generation.capture_generation_id)
+            .with_extension("lock");
+    std::fs::create_dir_all(lock_path.parent().unwrap()).unwrap();
+    let shared = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)
+        .unwrap();
+    shared.lock_shared().unwrap();
+
+    let (entered, entered_rx) = mpsc::channel();
+    let (returned, returned_rx) = mpsc::channel();
+    let task = std::thread::spawn(move || {
+        entered.send(()).unwrap();
+        let worker = engine.stop_all_dispatch();
+        returned.send(worker).ok();
+    });
+    entered_rx.recv_timeout(TIMEOUT).unwrap();
+    let returned_while_held = returned_rx.recv_timeout(Duration::from_secs(2));
+    drop(shared);
+    task.join().unwrap();
+    let worker = returned_while_held
+        .expect("All Stop must return before the shared generation lock is released")
+        .expect("the exact Stop worker must start");
+    worker.join().unwrap();
+    assert!(kirin_measure::read_generation_terminal(
+        &base,
+        &generation.capture_generation_id,
+        generation.started_at_ms,
+    )
+    .unwrap()
+    .is_some());
+}
