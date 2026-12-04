@@ -401,12 +401,11 @@ void KirinHyphaEditor::refreshObservatory()
     if (! retainPacket && (! levelAbsolute || levelReady))
         observatoryView.setWatchDisplay (observatoryWatchDisplay, haveObservatoryWatchDisplay);
     observatoryView.setShortTermLoudness (processorRef.useShortTermLoudness());
+    const auto pairStatus = processorRef.pairStatus();
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (isPost)
-        refreshReferenceAudition (frame, frameAvailable);
+        refreshReferenceAudition (frame, frameAvailable, pairStatus);
    #endif
-
-    const auto pairStatus = processorRef.pairStatus();
 
     if (observatoryDomain == hypha::observatory::Domain::time
         && observatoryView.capabilities().historyRange)

@@ -25,7 +25,7 @@ inline void configure (observatory::View& view, KirinHyphaProcessorBase& process
 }
 
 inline void refreshPost (observatory::View& view, KirinHyphaProcessorBase& processor,
-                         const reference_audition::Snapshot& runtime)
+                         const reference_audition::Snapshot& runtime, int observedPairState)
 {
     syncChoice (view, processor);
     // The same condition that lets B and C list Kirin OS's sets.
@@ -34,7 +34,7 @@ inline void refreshPost (observatory::View& view, KirinHyphaProcessorBase& proce
     view.lu().setFacts (facts);
     const auto face = processor.metricFacePreference();
     processor.setReferenceMetricObservationEnabled (readable && metric_needle::metric (face));
-    view.setMetricFrame (metric_editor::facts (processor, runtime, face));
+    view.setMetricFrame (metric_editor::facts (processor, runtime, face, observedPairState));
 }
 
 inline void refreshPre (observatory::View& view, KirinHyphaProcessorBase& processor)

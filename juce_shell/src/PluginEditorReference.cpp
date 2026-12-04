@@ -218,10 +218,10 @@ void KirinHyphaEditor::showReferenceInformationMenu()
         [safe] (int selected) { if (safe != nullptr) safe->handleInformationMenu (selected); });
 }
 void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& frame,
-                                                  bool frameAvailable)
+                                                  bool frameAvailable, int observedPairState)
 {
     auto runtime = processorRef.referenceAuditionSnapshot();
-    hypha::lu_editor::refreshPost (observatoryView, processorRef, runtime); // the VU's LU face reads its 0 here
+    hypha::lu_editor::refreshPost (observatoryView, processorRef, runtime, observedPairState); // the VU's LU face reads its 0 here
     const auto& checkSelection = runtime.checkSelection ? *runtime.checkSelection : runtime;
     const auto& versionSelection = runtime.versionSelection ? *runtime.versionSelection : runtime;
     const auto& referenceSelection = runtime.referenceSelection ? *runtime.referenceSelection : runtime;

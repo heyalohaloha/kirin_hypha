@@ -290,7 +290,7 @@ public:
     uint8_t luChoicePreference() const noexcept { return preferredLuChoice.load (std::memory_order_acquire); }
     hypha::metric_needle::Face metricFacePreference() const noexcept;
     void setMetricFacePreference (hypha::metric_needle::Face);
-    hypha::metric_needle::ReadStatus pollReferenceLiveMetrics (KirinReferenceLiveMetricFrame&, int&, std::uint64_t&) const;
+    hypha::metric_needle::ReadStatus pollReferenceLiveMetrics (KirinReferenceLiveMetricFrame&, std::uint64_t&) const;
     void setReferenceMetricObservationEnabled (bool); void serviceReferenceMetrics();
     void setLuChoicePreference (uint8_t packed); // the VU's LU face and its window, saved with the project
     void setPreSharpObservationEnabled (bool); bool pollPreSharp (KirinPreSharpFrame&) const;

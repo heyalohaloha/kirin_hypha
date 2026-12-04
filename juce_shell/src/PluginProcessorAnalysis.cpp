@@ -357,7 +357,7 @@ bool KirinHyphaProcessorBase::pollAnalysisSlotLabel (juce::String& out) const
 }
 
 hypha::metric_needle::ReadStatus KirinHyphaProcessorBase::pollReferenceLiveMetrics (
-    KirinReferenceLiveMetricFrame& output, int& pairState, std::uint64_t& pairRevision) const
+    KirinReferenceLiveMetricFrame& output, std::uint64_t& pairRevision) const
 {
     using Status = hypha::metric_needle::ReadStatus;
     const juce::ScopedTryLock lock (handleLock);
@@ -368,7 +368,6 @@ hypha::metric_needle::ReadStatus KirinHyphaProcessorBase::pollReferenceLiveMetri
         || output.version != KIRIN_REFERENCE_LIVE_METRIC_ABI_VERSION
         || output.struct_size != sizeof (output))
         return Status::missing;
-    pairState = static_cast<int> (kirin_hypha_pair_status (hyphaHandle));
     return Status::ready;
 }
 
