@@ -332,5 +332,6 @@ inline void verifyEditorSizeRestore()
         processor.releaseResources();
     }
     verifyReferenceRoomSize();
+    verifyReferenceHostShrinkNotice();
 }
 }
