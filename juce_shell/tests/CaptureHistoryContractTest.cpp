@@ -153,7 +153,7 @@ void verifyLiveReadoutIsolation (const std::vector<KirinMeterHistoryEntry>& hist
 {
     capture_history::LiveReadout now;
     auto& newest = history.back();
-    now.accept (false, 17, newest.last_observed_frames);
+    now.accept (false, 17, 1, newest.last_observed_frames);
     text_style::ShownTextLog shown;
     const auto seen = [&] (const auto& entries, bool mask, bool hold) {
         shown.clear();
@@ -167,13 +167,19 @@ void verifyLiveReadoutIsolation (const std::vector<KirinMeterHistoryEntry>& hist
     KIRIN_CAPTURE_HISTORY_REQUIRE (seen (history, now.mask (false), true).contains ("HOLD  " + juce::String (newest.lufs_m.mean, 1)));
     KIRIN_CAPTURE_HISTORY_REQUIRE (! seen (std::vector<KirinMeterHistoryEntry>{}, now.mask (false), false).contains ("NOW  ---"));
     now.setIsolation (false);
-    now.accept (false, 17, newest.last_observed_frames); // Retained packet after END.
+    now.accept (false, 17, 1, newest.last_observed_frames); // Retained packet after END.
     KIRIN_CAPTURE_HISTORY_REQUIRE (seen (history, now.mask (false), false).contains ("NOW  ---"));
     auto fresh = history;
     fresh.back().last_observed_frames += 4'800;
     fresh.back().lufs_m = { -19.5, -19.5, -19.5 };
-    now.accept (false, 17, fresh.back().last_observed_frames);
+    now.accept (false, 17, 1, fresh.back().last_observed_frames);
     KIRIN_CAPTURE_HISTORY_REQUIRE (seen (fresh, now.mask (false), false).contains (text (-19.5)));
+    now.setIsolation (true);
+    now.setIsolation (false);
+    now.accept (false, 17, 0, fresh.back().last_observed_frames + 4800);
+    KIRIN_CAPTURE_HISTORY_REQUIRE (now.mask (false)); // A stale generation must not clear the mask.
+    now.accept (false, 17, 2, 4800); // Meter reset advances generation, not the measurement epoch.
+    KIRIN_CAPTURE_HISTORY_REQUIRE (! now.mask (false));
 }
 }
 
