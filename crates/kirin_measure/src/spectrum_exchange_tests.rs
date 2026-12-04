@@ -45,16 +45,22 @@ fn fixed_snapshot_roundtrip_preserves_history_and_request() {
     history.push(frame(4_800, -20.0));
     history.push(frame(9_600, -18.0));
     let bytes = encode_snapshot(request_id, SpectrumClockKind::Presentation, &history);
-    assert_eq!(bytes.len(), 44 + 2 * (36 + SPECTRUM_BAND_COUNT * 4));
+    assert_eq!(bytes.len(), 52 + 2 * (36 + SPECTRUM_BAND_COUNT * 4));
     assert!(
-        44 + SPECTRUM_HISTORY_CAPACITY * (36 + SPECTRUM_BAND_COUNT * 4)
+        52 + SPECTRUM_HISTORY_CAPACITY * (36 + SPECTRUM_BAND_COUNT * 4)
             <= SNAPSHOT_MAX_BYTES as usize
     );
     let decoded = decode_snapshot(&bytes).unwrap();
     assert_eq!(decoded.request_id, request_id);
     assert_eq!(decoded.history.frames().count(), 2);
     assert_eq!(decoded.history.newest().unwrap(), &frame(9_600, -18.0));
+    assert_eq!(decoded.history.transport_lap(), history.transport_lap());
     let mut old = bytes;
+    old.truncate(old.len() - 8);
+    old[..8].copy_from_slice(b"KHSPEC05");
+    let legacy = decode_snapshot(&old).unwrap();
+    assert_eq!(legacy.history, history);
+    assert_eq!(legacy.history.transport_lap(), None);
     old[..8].copy_from_slice(b"KHSPEC03");
     assert!(decode_snapshot(&old).is_none());
 }

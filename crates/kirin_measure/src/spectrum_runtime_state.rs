@@ -61,6 +61,7 @@ pub struct SpectrumHistory {
     frames: VecDeque<SpectrumFrame>,
     continuity: u64,
     continuity_start: i64,
+    transport_lap: Option<u64>,
 }
 
 // Equality remains measurement equality: local presentation identity is not in the wire format.
@@ -114,12 +115,21 @@ impl SpectrumHistory {
             frames: VecDeque::with_capacity(SPECTRUM_HISTORY_CAPACITY),
             continuity: 0,
             continuity_start: 0,
+            transport_lap: Some(0),
         }
     }
 
     pub(crate) fn push(&mut self, frame: SpectrumFrame) -> bool {
         if !frame.has_valid_layout() {
             return false;
+        }
+        if self
+            .frames
+            .back()
+            .is_some_and(|newest| frame.presentation_end_samples < newest.presentation_end_samples)
+        {
+            // Remains visible when the rollback point itself has already left the reader's view.
+            self.transport_lap = Some(crate::spectrum_mid_side::next_mid_side_continuity());
         }
         if self.frames.back().is_some_and(|newest| {
             !newest.same_analysis_layout(&frame) || newest.generation != frame.generation
@@ -140,6 +150,13 @@ impl SpectrumHistory {
         }
         self.frames.push_back(frame);
         true
+    }
+
+    pub(crate) fn transport_lap(&self) -> Option<u64> {
+        self.transport_lap
+    }
+    pub(crate) fn set_wire_transport_lap(&mut self, lap: Option<u64>) {
+        self.transport_lap = lap;
     }
 
     /// Presentation identity retained beyond the short recovery ring. Never a measurement value.

@@ -129,9 +129,14 @@ pub(super) struct SidesSincePresented {
     presented_end_samples: i64,
     post_moved: bool,
     pre_moved: bool,
+    presented_laps: (Option<u64>, Option<u64>),
 }
 
-fn same_lap_since_presented(session: &mut PostSession, latest: Option<(i64, i64)>) -> bool {
+fn same_lap_since_presented(
+    session: &mut PostSession,
+    latest: Option<(i64, i64)>,
+    laps: (Option<u64>, Option<u64>),
+) -> bool {
     let Some(presented) = session.last_presented_end_samples else {
         session.spectrum_wrap = None;
         return true;
@@ -143,10 +148,11 @@ fn same_lap_since_presented(session: &mut PostSession, latest: Option<(i64, i64)
             presented_end_samples: presented,
             post_moved: false,
             pre_moved: false,
+            presented_laps: laps,
         });
     if let Some((post, pre)) = latest {
-        sides.post_moved |= post != presented;
-        sides.pre_moved |= pre != presented;
+        sides.post_moved |= post != presented || laps.0 != sides.presented_laps.0;
+        sides.pre_moved |= pre != presented || laps.1 != sides.presented_laps.1;
     }
     session.spectrum_wrap = Some(sides);
     sides.post_moved == sides.pre_moved
@@ -181,7 +187,11 @@ pub(super) fn store_joined_spectrum(
         .and_then(|history| history.newest())
         .zip(remote.and_then(|history| history.newest()))
         .map(|(post, pre)| (post.presentation_end_samples, pre.presentation_end_samples));
-    let same_lap = same_lap_since_presented(session, latest_endpoints);
+    let laps = (
+        local.and_then(SpectrumHistory::transport_lap),
+        remote.and_then(SpectrumHistory::transport_lap),
+    );
+    let same_lap = same_lap_since_presented(session, latest_endpoints, laps);
     if let Some(difference) = differences.last() {
         let endpoint = difference.presentation_end_samples;
         let exact_endpoint_is_current =
@@ -220,13 +230,27 @@ pub(super) fn store_joined_spectrum(
             }
             session.last_presented_at = Some(now);
             session.last_presented_end_samples = Some(endpoint);
+            session.spectrum_wrap = Some(SidesSincePresented {
+                presented_end_samples: endpoint,
+                post_moved: false,
+                pre_moved: false,
+                presented_laps: laps,
+            });
             return;
         }
-        if exact_endpoint_is_current && (same_lap || session.last_presented_at.is_some()) {
+        let can_republish_same_endpoint = same_lap && laps.0.is_some() && laps.1.is_some();
+        if exact_endpoint_is_current
+            && (can_republish_same_endpoint || session.last_presented_at.is_some())
+        {
             if session.last_presented_at.is_none() {
                 coordinator.store_spectrum_sequence(&differences, local, false);
                 session.last_presented_at = Some(now);
-                session.spectrum_wrap = None;
+                session.spectrum_wrap = Some(SidesSincePresented {
+                    presented_end_samples: endpoint,
+                    post_moved: false,
+                    pre_moved: false,
+                    presented_laps: laps,
+                });
             }
             return;
         }

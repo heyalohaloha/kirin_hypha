@@ -14,7 +14,8 @@ use crate::spectrum::{
 use crate::spectrum_runtime::{SpectrumClockKind, SpectrumHistory, SPECTRUM_HISTORY_CAPACITY};
 
 // Old readers must reject project-clock facts instead of assuming presentation coordinates.
-const SNAPSHOT_MAGIC: &[u8; 8] = b"KHSPEC05";
+const SNAPSHOT_MAGIC: &[u8; 8] = b"KHSPEC06";
+const LEGACY_SNAPSHOT_MAGIC: &[u8; 8] = b"KHSPEC05";
 pub(super) const SNAPSHOT_MAX_BYTES: u64 = 16_384;
 
 pub(super) struct DecodedSnapshot {
@@ -62,7 +63,7 @@ pub(super) fn encode_snapshot(
     history: &SpectrumHistory,
 ) -> Vec<u8> {
     let frame_count = history.frames().len().min(u16::MAX as usize) as u16;
-    let mut bytes = Vec::with_capacity(44 + frame_count as usize * (36 + SPECTRUM_BAND_COUNT * 4));
+    let mut bytes = Vec::with_capacity(52 + frame_count as usize * (36 + SPECTRUM_BAND_COUNT * 4));
     bytes.extend_from_slice(SNAPSHOT_MAGIC);
     bytes.extend_from_slice(&SPECTRUM_SCHEMA_VERSION.to_le_bytes());
     bytes.extend_from_slice(&(SPECTRUM_BAND_COUNT as u16).to_le_bytes());
@@ -104,12 +105,15 @@ pub(super) fn encode_snapshot(
             bytes.extend_from_slice(&value.to_le_bytes());
         }
     }
+    bytes.extend_from_slice(&history.transport_lap().unwrap_or(u64::MAX).to_le_bytes());
     bytes
 }
 
 pub(super) fn decode_snapshot(bytes: &[u8]) -> Option<DecodedSnapshot> {
     let mut cursor = Cursor::new(bytes);
-    (cursor.take(8)? == SNAPSHOT_MAGIC).then_some(())?;
+    let magic = cursor.take(8)?;
+    let has_lap = magic == SNAPSHOT_MAGIC;
+    (has_lap || magic == LEGACY_SNAPSHOT_MAGIC).then_some(())?;
     (cursor.u16()? == SPECTRUM_SCHEMA_VERSION).then_some(())?;
     (cursor.u16()? as usize == SPECTRUM_BAND_COUNT).then_some(())?;
     let sample_rate = cursor.u32()?;
@@ -178,6 +182,12 @@ pub(super) fn decode_snapshot(bytes: &[u8]) -> Option<DecodedSnapshot> {
             dbfs,
         });
     }
+    let lap = if has_lap {
+        Some(cursor.u64()?).filter(|lap| *lap != u64::MAX)
+    } else {
+        None
+    };
+    history.set_wire_transport_lap(lap);
     (cursor.remaining() == 0).then_some(DecodedSnapshot {
         request_id,
         clock_kind,

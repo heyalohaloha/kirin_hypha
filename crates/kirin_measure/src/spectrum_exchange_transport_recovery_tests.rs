@@ -76,6 +76,15 @@ fn confirmed_backwards_transport_boundary_restarts_the_freq_timeline() {
 // to the endpoint that was shown, while the PRE publication is still the previous lap.
 #[test]
 fn one_sided_loop_wrap_waits_for_the_other_side_before_showing_the_same_endpoint() {
+    verify_one_sided_wrap(true);
+}
+
+#[test]
+fn one_sided_loop_wrap_between_reads_cannot_reuse_the_previous_pair() {
+    verify_one_sided_wrap(false);
+}
+
+fn verify_one_sided_wrap(read_midpoint: bool) {
     let runtime = SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
     let coordinator = SpectrumCoordinator::new(48_000, Arc::clone(&runtime));
     let mut session = PostSession {
@@ -115,8 +124,10 @@ fn one_sided_loop_wrap_waits_for_the_other_side_before_showing_the_same_endpoint
 
     // Next lap, 6 dB lower on both sides. Only POST has arrived.
     post.push(frame(8_000, -26.0));
-    store_joined_spectrum(&coordinator, &mut session, tick(1), Some(&post), Some(&pre));
-    assert!(coordinator.try_view().unwrap().difference.is_none());
+    if read_midpoint {
+        store_joined_spectrum(&coordinator, &mut session, tick(1), Some(&post), Some(&pre));
+        assert!(coordinator.try_view().unwrap().difference.is_none());
+    }
     post.push(frame(9_600, -26.0));
     store_joined_spectrum(&coordinator, &mut session, tick(2), Some(&post), Some(&pre));
     assert!(
@@ -132,7 +143,16 @@ fn one_sided_loop_wrap_waits_for_the_other_side_before_showing_the_same_endpoint
     store_joined_spectrum(&coordinator, &mut session, tick(4), Some(&post), Some(&pre));
     assert!(coordinator.try_view().unwrap().difference.is_none());
     pre.push(frame(9_600, -26.0));
-    store_joined_spectrum(&coordinator, &mut session, tick(5), Some(&post), Some(&pre));
+    // PRE comes through the real snapshot codec; a worker-local identity alone is insufficient.
+    let wire = encode_snapshot(session.request_id, SpectrumClockKind::Presentation, &pre);
+    let remote = codec::decode_snapshot(&wire).unwrap();
+    store_joined_spectrum(
+        &coordinator,
+        &mut session,
+        tick(5),
+        Some(&post),
+        Some(&remote.history),
+    );
     let view = coordinator.try_view().unwrap();
     assert_eq!(view.status, SpectrumViewStatus::Active);
     let joined = view.difference.unwrap();
