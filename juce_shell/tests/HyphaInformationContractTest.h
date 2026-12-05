@@ -2,6 +2,7 @@
 
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaUpdateContract.h"
+#include "HyphaFeedbackLinkContract.h"
 #include <cstdlib>
 #include <iostream>
 
@@ -13,6 +14,7 @@ inline void verifyInformationContract()
     {
         if (! value) { std::cerr << "Information: " << message << '\n'; std::exit (1); }
     };
+    verifyFeedbackLinkContract (require);
     using namespace update_information;
     int launched = 0, copied = 0;
     const auto launch = [&] (std::string_view value)

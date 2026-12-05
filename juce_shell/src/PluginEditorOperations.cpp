@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "HyphaFeedbackLink.h"
 #include "HyphaMeterMaterialPreference.h"
 #include "HyphaMeterMaterialMenu.h"
 
@@ -92,6 +93,9 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
     if (appearanceSnapshot.activationSeen)
         menu.addItem (jungleModeMenuAction, "Jungle Mode", true,
                       observatoryView.jungleAppearanceEnabled());
+    if (hypha::feedback_link::available (
+            hypha::i18n::current() == hypha::i18n::Language::japanese, informationBlockedByBlind()))
+        menu.addItem (hypha::feedback_link::menuAction, juce::String::fromUTF8 ("ご意見・ご要望"));
     return menu;
 }
 
@@ -101,6 +105,11 @@ void KirinHyphaEditor::handleOperationsMenu (int result)
     if (liveBlindOpen || localBlindOpen) return;
     if (handleLiveCompareMenu (result)) return;
    #endif
+    if (result == hypha::feedback_link::menuAction)
+    {
+        openProductFeedback();
+        return;
+    }
     if (handleOsTrialMenu (result)) return;
     if (handleLanguageMenu (result)) return;
     if (const auto material = hypha::meter_material::menuChoice (result))

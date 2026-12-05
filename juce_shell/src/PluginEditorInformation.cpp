@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "HyphaFeedbackLink.h"
 #include "HyphaBuildIdentity.h"
 #include "HyphaChainTimingPreference.h"
 #include "HyphaChainTimingText.h"
@@ -52,6 +53,20 @@ bool KirinHyphaEditor::informationBlockedByBlind() const
         != hypha::reference_audition::BlindPhase::inactive
         || (processorRef.localBlindProductSupported()
             && hypha::local_blind_ui::blocksDisclosure (processorRef.localBlindProductView())));
+}
+
+void KirinHyphaEditor::openProductFeedback()
+{
+    const bool japanese = hypha::i18n::current() == hypha::i18n::Language::japanese;
+    if (! hypha::feedback_link::available (japanese, informationBlockedByBlind()))
+        return;
+    const auto system = operatingSystem();
+    // Do not guess a host version. The product has no portable authoritative DAW version.
+    const auto os = system.note.empty() ? system.line.substr (0, system.line.find (" (")) : std::string {};
+    const auto destination = hypha::feedback_link::url (
+        japanese, { JucePlugin_VersionString, os, {}, hypha::plugin_format::name (processorRef.wrapperType) });
+    if (! juce::URL (toString (destination)).launchInDefaultBrowser())
+        showToast (juce::String::fromUTF8 ("ブラウザーを開けませんでした"));
 }
 
 void KirinHyphaEditor::addOsTrialMenuItem (juce::PopupMenu& menu, bool osOwned,

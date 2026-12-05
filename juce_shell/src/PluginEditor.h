@@ -289,6 +289,7 @@ private:
     void showGuideInformationMenu();
     void showFeedbackInformationMenu();
     void handleOperationsMenu (int result);
+    void openProductFeedback();
     void showInformationMenu();
     juce::PopupMenu informationMenu();
     void handleInformationMenu (int result);
