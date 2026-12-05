@@ -54,7 +54,9 @@ inline void verifyVersionOutsideWaitUi()
     state.versionMediaWaiting = false;
     state.blindPhase = reference_ui::BlindPhase::available;
     state.versionRejectionCode = "reference_reattach_choose_source";
-    require (reference_ui::referenceStatusLine (state).text == choose,
+    const auto recovery = reference_ui::referenceStatusLine (state);
+    require (recovery.kind == reference_ui::StatusKind::unable
+                 && recovery.text == reference_ui::stageLine (Step::reattachChooseSource, 1),
              "manual recovery takes precedence over an older position/prepare notice");
     state.blindPhase = reference_ui::BlindPhase::invalidated;
     require (reference_ui::versionBlindScreen (state).instruction == "Blind stopped; A plays", "expiry is a distinct state");
