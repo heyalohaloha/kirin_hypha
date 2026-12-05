@@ -869,6 +869,7 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     add_test(NAME kirin_ui_render_contract COMMAND KirinUiRenderContractTests)
     add_test(NAME kirin_p07_notice_language_contract COMMAND KirinUiRenderContractTests --language-only)
     add_test(NAME kirin_p07_notice_footer_contract COMMAND KirinUiRenderContractTests --footer-short-notice-only)
+    add_test(NAME kirin_ui_feedback_link_contract COMMAND KirinUiRenderContractTests --feedback-link-only)
     add_test(NAME kirin_spectrum_path_reuse COMMAND KirinUiRenderContractTests --freq-path-reuse-only)
     include(cmake/SnapshotContracts.cmake)
     add_test(NAME kirin_product_entry_contract

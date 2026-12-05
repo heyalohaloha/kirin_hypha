@@ -67,6 +67,14 @@ namespace hypha::tests
 {
 inline bool verifyUiFeatureContracts (int argc, char** argv)
 {
+    if (argc == 2 && std::string_view (argv[1]) == "--feedback-link-only")
+    {
+        verifyFeedbackLinkContract ([] (bool ok, const char* message)
+        {
+            if (! ok) { std::cerr << "Feedback Link: " << message << '\n'; std::exit (1); }
+        });
+        return true;
+    }
     if (argc == 2 && std::string_view (argv[1]) == "--footer-short-notice-only")
     { verifyFooterShortNoticeBoundary(); return true; }
     if (argc == 2 && std::string_view (argv[1]) == "--name-select-all-only")

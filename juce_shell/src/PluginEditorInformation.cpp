@@ -61,10 +61,13 @@ void KirinHyphaEditor::openProductFeedback()
     if (! hypha::feedback_link::available (japanese, informationBlockedByBlind()))
         return;
     const auto system = operatingSystem();
-    // Do not guess a host version. The product has no portable authoritative DAW version.
+    // JUCE recognizes hosts, but does not report a verified installed host version.
+    const juce::PluginHostType host;
+    const std::string_view daw = host.type != juce::PluginHostType::UnknownHost
+        ? std::string_view (host.getHostDescription()) : std::string_view {};
     const auto os = system.note.empty() ? system.line.substr (0, system.line.find (" (")) : std::string {};
     const auto destination = hypha::feedback_link::url (
-        japanese, { JucePlugin_VersionString, os, {}, hypha::plugin_format::name (processorRef.wrapperType) });
+        japanese, { JucePlugin_VersionString, os, daw, hypha::plugin_format::name (processorRef.wrapperType) });
     if (! juce::URL (toString (destination)).launchInDefaultBrowser())
         showToast (juce::String::fromUTF8 ("ブラウザーを開けませんでした"));
 }
