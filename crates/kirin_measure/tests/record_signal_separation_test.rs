@@ -34,16 +34,22 @@ fn record_signal_does_not_reexport_pairing_or_pre_candidates() {
 
 #[test]
 fn public_root_exports_pairing_and_candidates_directly() {
-    let src = read("src/lib.rs");
+    let root = read("src/lib.rs");
+    assert!(
+        root.contains("pub use public_exports::*;"),
+        "crate root must expose the public_exports facade"
+    );
+
+    let exports = read("src/public_exports.rs");
     for required in [
-        "pub use pairing_scope::",
-        "pub use pre_candidates::",
+        "pub use crate::pairing_scope::",
+        "pub use crate::pre_candidates::",
         "select_target_pre_for_arm_for_post_project",
         "enumerate_active_pre_pair_candidates_for_post_project",
     ] {
         assert!(
-            src.contains(required),
-            "crate root must expose `{required}` directly without record_signal facade"
+            exports.contains(required),
+            "public_exports.rs must expose `{required}` without the record_signal facade"
         );
     }
 }
