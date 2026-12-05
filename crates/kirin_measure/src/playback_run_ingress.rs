@@ -14,6 +14,15 @@ struct Receipt {
     lost_before: bool,
 }
 
+/// Outcome of the authoritative callback, not an estimate inferred from
+/// meter activity or a playback position. The producer receives exactly one
+/// outcome per callback.
+pub enum CallbackAdmission<'a> {
+    Pcm(&'a [f32]),
+    NoPcm,
+    Rejected,
+}
+
 pub struct PlaybackIngressTx {
     receipts: Producer<Receipt>,
     pcm: Producer<f32>,
@@ -65,6 +74,40 @@ impl PlaybackIngressTx {
     /// if the missing callback had no samples. The next receipt owns the loss.
     pub fn note_discontinuity(&mut self) {
         self.lost = true;
+    }
+
+    /// Keep stopped/unknown transport observations even without PCM. While a
+    /// host says it is playing, a missing render is a discontinuity, not a
+    /// zero-amplitude render and not evidence of a complete run.
+    pub fn observe_callback(
+        &mut self,
+        mut block: HostBlock,
+        admission: CallbackAdmission<'_>,
+    ) -> bool {
+        match admission {
+            CallbackAdmission::Pcm(pcm) => self.push(pcm, block),
+            CallbackAdmission::Rejected => {
+                self.skip_callback_frames(block.frames);
+                false
+            }
+            CallbackAdmission::NoPcm => {
+                if block.frames != 0 && !block.offline && block.playing == Some(true) {
+                    self.skip_callback_frames(block.frames);
+                }
+                block.frames = 0;
+                self.push(&[], block)
+            }
+        }
+    }
+
+    fn skip_callback_frames(&mut self, frames: usize) {
+        self.note_discontinuity();
+        if let Some(end) = u64::try_from(frames)
+            .ok()
+            .and_then(|frames| self.cursor.checked_add(frames))
+        {
+            self.cursor = end;
+        }
     }
 
     pub fn push(&mut self, pcm: &[f32], block: HostBlock) -> bool {

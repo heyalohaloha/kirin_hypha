@@ -57,3 +57,28 @@ fn a_full_sample_queue_does_not_publish_a_metadata_only_block() {
     assert!(tx.push(&[], block(false, 0, 0)));
     assert!(rx.consume_next(&mut meter, |_| {}).unwrap());
 }
+
+#[test]
+fn rejected_capture_and_playing_without_pcm_never_finalize_as_complete() {
+    for rejected in [false, true] {
+        let (mut tx, mut rx) = playback_ingress(4, 4, 1, 4).unwrap();
+        let mut meter = HostPlaybackMeter::new(1, 1, ChannelLayout::mono());
+        let mut runs = Vec::new();
+        assert!(tx.observe_callback(block(false, 0, 128), CallbackAdmission::NoPcm));
+        assert!(tx.observe_callback(block(true, 10, 2), CallbackAdmission::Pcm(&[0.1; 2])));
+        let accepted = tx.observe_callback(
+            block(true, 12, 2),
+            if rejected {
+                CallbackAdmission::Rejected
+            } else {
+                CallbackAdmission::NoPcm
+            },
+        );
+        assert_eq!(accepted, !rejected);
+        assert!(tx.observe_callback(block(false, 0, 128), CallbackAdmission::NoPcm));
+        while rx.consume_next(&mut meter, |r| runs.push(r)).unwrap() {}
+        assert_eq!(runs.len(), 1);
+        assert_eq!((runs[0].begin, runs[0].end), (0, 4));
+        assert!(runs[0].incomplete);
+    }
+}
