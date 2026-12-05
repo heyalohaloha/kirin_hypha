@@ -142,7 +142,6 @@ impl KirinHyphaEngine {
                                 .iter()
                                 .map(|member| member.project_hash.as_str())
                                 .collect::<std::collections::BTreeSet<_>>();
-                            let mut sent = true;
                             for ph in projects {
                                 if let Err(error) = write_stop_broadcast_for_generation(
                                     &base,
@@ -153,10 +152,11 @@ impl KirinHyphaEngine {
                                     generation,
                                 ) {
                                     eprintln!("All Stop generation broadcast failed: {error}");
-                                    sent = false;
                                 }
                             }
-                            sent
+                            // The exact terminal fact is committed. Never replace a
+                            // partially delivered generation notice with an unscoped one.
+                            true
                         });
                         if !sent {
                             let _ = write_stop_broadcast(&base, &project_hash, &post_iid, daw);

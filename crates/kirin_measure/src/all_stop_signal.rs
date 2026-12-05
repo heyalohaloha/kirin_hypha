@@ -27,7 +27,7 @@
 //! # originator 側ライフサイクル
 //! 1. All Stop ボタン押下 → [`write_stop_broadcast`] 配置
 //! 2. originator 自身の `trigger_stop_internal` も同 frame で発火
-//! 3. `Drop` / IO Thread shutdown で [`delete_stop_broadcast`] 呼出
+//! 3. Originator終了で取り消さない。受信側が世代／旧版の期限を検証する。
 //! 4. generation-addressed broadcast は永続 terminal fact で判定し、30秒では失効しない。
 //!    generation を持たない旧版 broadcast だけ30秒 stale fallbackでignoreする。
 
@@ -297,7 +297,7 @@ pub fn read_current_stop_broadcast(
 
 /// broadcast file を削除。不在は成功扱い (R-28 機能的沈黙)。
 ///
-/// 統合点: trigger_stop / HyphaPost::drop / IO Thread shutdown の 3 site で並列呼出。
+/// 明示的な保守用。発信元のDrop／I/O終了からは呼ばない。
 pub fn delete_stop_broadcast(
     base_dir: &Path,
     project_hash: &str,

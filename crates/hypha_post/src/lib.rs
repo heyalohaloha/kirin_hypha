@@ -1,10 +1,10 @@
 mod editor;
 mod vst3_identity;
 use kirin_measure::{
-    add_watch_ring_cursor_samples, daw_session_id, delete_broadcast, delete_stop_broadcast,
-    ensure_legacy_cleanup_done, identity_instance_attach, identity_instance_detach, live_window,
-    load_installation_id_safe, load_license_safe, mark_released, new_record_mark_queue,
-    new_record_take_tracker, new_record_trace_queue, peek_project_uuid, process_project_hash,
+    add_watch_ring_cursor_samples, daw_session_id, delete_broadcast, ensure_legacy_cleanup_done,
+    identity_instance_attach, identity_instance_detach, live_window, load_installation_id_safe,
+    load_license_safe, mark_released, new_record_mark_queue, new_record_take_tracker,
+    new_record_trace_queue, peek_project_uuid, process_project_hash,
     publish_watch_playback_pass_boundary, record_ring_capacity_samples,
     record_window_for_record_capture, reservation, reset_watch_ring_cursor, sanitize_name,
     set_daw_session_id, set_project_uuid, spawn_io_thread_post, spawn_measure_thread,
@@ -424,21 +424,7 @@ impl Drop for HyphaPost {
                     }
                 }
 
-                // α-7' All Stop: own all_stop_signal/{POST_iid}.json も並列削除。
-                match delete_stop_broadcast(
-                    &paths.plugin_data_dir(),
-                    &project_hash_owned,
-                    &instance_id_owned,
-                ) {
-                    Ok(()) => log::info!(
-                        "[POST drop #3 stop_broadcast] delete_stop_broadcast succeeded: instance={}",
-                        instance_id_owned
-                    ),
-                    Err(e) => log::warn!(
-                        "[POST drop #3 stop_broadcast] delete_stop_broadcast failed: {:?}",
-                        e
-                    ),
-                }
+                // Peer Stop delivery outlives this instance (see POST I/O shutdown).
             }
             Err(e) => log::warn!("[POST cleanup #3] StoragePaths error: {:?}", e),
         }

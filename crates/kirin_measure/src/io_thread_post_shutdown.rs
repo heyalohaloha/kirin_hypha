@@ -3,7 +3,6 @@
 use std::sync::{Arc, Mutex, RwLock};
 
 use crate::all_keep_signal;
-use crate::all_stop_signal;
 use crate::engine::SessionSummary;
 use crate::record::RecordStateMachine;
 use crate::record_signal;
@@ -91,20 +90,9 @@ pub(super) fn shutdown_post_io(
                 ),
             }
 
-            match all_stop_signal::delete_stop_broadcast(
-                &paths.plugin_data_dir(),
-                &final_project_hash,
-                &final_iid,
-            ) {
-                Ok(()) => log::info!(
-                    "[POST shutdown #4 stop_broadcast] delete_stop_broadcast succeeded: instance={}",
-                    final_iid
-                ),
-                Err(error) => log::warn!(
-                    "[POST shutdown #4 stop_broadcast] delete_stop_broadcast failed: {:?}",
-                    error
-                ),
-            }
+            // A Stop is an instruction for peers, not an originator-owned live lease.
+            // Leave it readable after this instance exits. Receivers independently check
+            // the exact generation (or the existing bounded legacy freshness interval).
         }
         Err(error) => log::warn!("[POST cleanup #4] StoragePaths error: {:?}", error),
     }

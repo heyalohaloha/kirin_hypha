@@ -326,3 +326,45 @@ fn all_stop_uses_legacy_shelf_when_terminal_write_fails() {
         .expect("terminal write failure must still notify the known legacy shelf");
     assert!(fallback.capture_generation_id.is_empty());
 }
+
+#[test]
+fn all_stop_partial_delivery_preserves_the_generation_address_on_reachable_shelves() {
+    let temporary = tempfile::tempdir().unwrap();
+    let _storage = StorageRoot(std::env::var_os(kirin_measure::TEST_STORAGE_ROOT_ENV));
+    std::env::set_var(kirin_measure::TEST_STORAGE_ROOT_ENV, temporary.path());
+    let paths = PlatformPaths::default_current().unwrap();
+    let engine = paired_engine(&paths);
+    let base = paths.storage.plugin_data_dir();
+    let generation = CaptureGeneration::new_for_members(
+        "post".into(),
+        "session".into(),
+        current_host_process_id(),
+        vec![
+            CaptureGenerationMember {
+                project_hash: "project".into(),
+                post_instance_id: "post".into(),
+                pre_instance_id: "pre".into(),
+                record_session_id: String::new(),
+            },
+            CaptureGenerationMember {
+                project_hash: "other-project".into(),
+                post_instance_id: "other-post".into(),
+                pre_instance_id: "other-pre".into(),
+                record_session_id: String::new(),
+            },
+        ],
+    );
+    let mut transaction = CaptureGenerationTransaction::begin(&base, &generation).unwrap();
+    transaction.stage().unwrap();
+    // A directory at the per-originator file path refuses the atomic publication on one shelf.
+    let blocked = kirin_measure::all_stop_signal_path(&base, "other-project", "post");
+    std::fs::create_dir_all(&blocked).unwrap();
+    engine.stop_all_dispatch().unwrap().join().unwrap();
+    assert!(blocked.is_dir());
+    let delivered = kirin_measure::read_stop_broadcast(&base, "project", "post").unwrap();
+    assert_eq!(
+        delivered.capture_generation_id,
+        generation.capture_generation_id
+    );
+    assert_eq!(delivered.generation_started_at_ms, generation.started_at_ms);
+}
