@@ -1,6 +1,9 @@
 //! Translate a host callback observation into at most two slice-relative edges.
 //! This does not transport PCM, publish a Watch field, or own a DAW callback.
-use crate::playback_run_meter::{Change, Edge};
+use crate::{
+    channel_layout::ChannelLayout,
+    playback_run_meter::{Change, Edge, FinalizedRun, InputError, PlaybackRunMeter},
+};
 
 #[derive(Clone, Copy, Debug)]
 pub struct HostBlock {
@@ -38,13 +41,14 @@ impl HostEdges {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct HostPlaybackEdges {
     // A mid-play attach cannot prove the beginning of a complete run.
     armed: bool,
     prior: Option<Prior>,
 }
 
+#[derive(Clone)]
 struct Prior {
     position: i64,
     expected: i64,
@@ -99,6 +103,48 @@ impl HostPlaybackEdges {
         };
         self.prior = Some(next);
         HostEdges::new(change.as_slice())
+    }
+}
+
+/// Measurement-side adapter. The caller supplies complete accepted PCM blocks
+/// in producer order, after verifying their transport receipt. A dropped
+/// receipt must not be replaced with an inferred transport state.
+pub struct HostPlaybackMeter {
+    edges: HostPlaybackEdges,
+    meter: PlaybackRunMeter,
+    channels: usize,
+}
+
+impl HostPlaybackMeter {
+    pub fn new(source: u64, epoch: u64, layout: ChannelLayout) -> Self {
+        Self {
+            edges: HostPlaybackEdges::default(),
+            meter: PlaybackRunMeter::new(source, epoch, layout),
+            channels: layout.channel_count(),
+        }
+    }
+
+    pub fn consume(
+        &mut self,
+        first_input_frame: u64,
+        pcm: &[f64],
+        block: HostBlock,
+        emit: impl FnMut(FinalizedRun),
+    ) -> Result<(), InputError> {
+        let expected_samples = block
+            .frames
+            .checked_mul(self.channels)
+            .ok_or(InputError::Overflow)?;
+        if pcm.len() != expected_samples {
+            return Err(InputError::Misaligned);
+        }
+        // A malformed/replayed block must not advance the host classifier.
+        let mut next = self.edges.clone();
+        let edges = next.update(block);
+        self.meter
+            .consume(first_input_frame, pcm, edges.as_slice(), emit)?;
+        self.edges = next;
+        Ok(())
     }
 }
 
