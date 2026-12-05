@@ -184,3 +184,36 @@ fn prepared_playback_ingress_rejects_partial_receipts_and_joins_before_prepare_a
         );
     }
 }
+
+#[test]
+fn finished_owner_rejects_callbacks_and_release_preserves_the_worker_error() {
+    use std::{
+        sync::{atomic::AtomicBool, Arc},
+        thread,
+        time::{Duration, Instant},
+    };
+    let (tx, _rx) = playback_ingress(5, 8, 1, 4).unwrap();
+    let worker = thread::spawn(|| Err(InputError::Misaligned));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !worker.is_finished() {
+        assert!(Instant::now() < deadline);
+        thread::yield_now();
+    }
+    let mut owner = PreparedPlaybackIngress {
+        tx,
+        close: Arc::new(AtomicBool::new(false)),
+        worker: Some(worker),
+    };
+    let native = NativeHostObservation {
+        project_frame: 10,
+        frames: 2,
+        sample_rate: 48_000,
+        transport: 2,
+        position_valid: 1,
+        offline: 0,
+    };
+    let free_samples = owner.tx.pcm.slots();
+    assert!(!owner.observe_native_callback(native, 2, &[0.1; 2]));
+    assert_eq!(owner.tx.pcm.slots(), free_samples);
+    assert!(matches!(owner.release(), Ok(Err(InputError::Misaligned))));
+}

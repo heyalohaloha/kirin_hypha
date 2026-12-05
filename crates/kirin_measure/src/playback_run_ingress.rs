@@ -263,6 +263,14 @@ impl PreparedPlaybackIngress {
         admission: u8,
         samples: &[f32],
     ) -> bool {
+        // Completion is a nonblocking state check, never a join on the callback.
+        if self
+            .worker
+            .as_ref()
+            .is_none_or(std::thread::JoinHandle::is_finished)
+        {
+            return false;
+        }
         self.tx.observe_native_callback(native, admission, samples)
     }
 
