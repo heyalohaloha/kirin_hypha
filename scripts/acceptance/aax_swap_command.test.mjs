@@ -24,6 +24,10 @@ test('fixed system script uses env-i, a fixed PATH and one standard authorizatio
   assert.doesNotMatch(command.shellScript, /\b(?:python\d*|perl|node)\b/i);
   assert.ok(!command.shellScript.includes(command.payload));
   assert.doesNotMatch(command.recoveryDirectory, /\/tmp|\/var\/folders/);
+  for (const temporary of ['/tmp', '/private/tmp', os.tmpdir()]) {
+    const relative = path.relative(temporary, command.recoveryDirectory);
+    assert.ok(relative === '..' || relative.startsWith(`..${path.sep}`), 'recovery stays outside temporary cleanup');
+  }
   assert.equal(verifyAuthorization(command), true);
 });
 
