@@ -14,6 +14,7 @@ fn append(
         legacy,
         "fixture-owner",
         &Frame {
+            playback_passes: None,
             mix_display: None,
             sampled_at_ms,
             channels,
