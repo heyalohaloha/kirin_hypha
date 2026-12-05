@@ -8,9 +8,10 @@
 
 namespace hypha::footer_notice_font
 {
-inline bool needsAuditionEndInstruction (const juce::String& text)
+inline bool needsTwoLineNotice (const juce::String& text)
 {
-    return text == "C is active or queued. Press A before starting Blind Compare."
+    return text == "Could not confirm whether this PRE is in use. Select it again."
+        || text == "C is active or queued. Press A before starting Blind Compare."
         || text == "An audition is active or queued. Press A before starting Blind Compare.";
 }
 

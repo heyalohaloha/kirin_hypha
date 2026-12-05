@@ -67,7 +67,7 @@ public:
 
     juce::Rectangle<int> boundsFor (juce::Rectangle<int> room) const
     {
-        if (!footer_notice_font::needsAuditionEndInstruction (feedback)) return room;
+        if (!footer_notice_font::needsTwoLineNotice (feedback)) return room;
         const auto width = juce::jmax (1, room.getWidth() - 12 - (actionButton.isVisible() ? 72 : 0));
         const auto height = footer_notice_font::wrappedHeight (context, feedback, width) + 2;
         return room.withTop (juce::jmin (room.getY(), room.getBottom() - height));

@@ -217,9 +217,10 @@ inline void verifyWidths()
             const auto limit = notice ? 270.0f
                              : capitals ? englishFont.getStringWidthFloat (english) + 2.0f * character + 1.0f
                                         : std::numeric_limits<float>::max();
-            if (notice && footer_notice_font::needsAuditionEndInstruction (english))
+            if (notice && footer_notice_font::needsTwoLineNotice (english))
             {
-                const auto expected = english.startsWith ("C is")
+                const auto expected = english == "Could not confirm whether this PRE is in use. Select it again."
+                    ? utf8 (u8"このPREが使用中か確かめられませんでした。もう一度選んでください。") : english.startsWith ("C is")
                     ? utf8 (u8"Cを試聴中です。先にAを押してください") : utf8 (u8"試聴中です。先にAを押してください");
                 const auto lines = text_style::japaneseLines (translation, japaneseFont, limit);
                 KIRIN_LANGUAGE_REQUIRE (translation == expected && lines.size() >= 1 && lines.size() <= 2
