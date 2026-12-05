@@ -11,7 +11,7 @@ crates/kirin_measure/src/io_thread_pre.rs	4636
 crates/kirin_measure/src/measure_thread.rs	2486
 crates/kirin_measure/src/pairing_scope.rs	1013
 crates/kirin_measure/src/pairing_scope/tests.rs	1573
-crates/kirin_measure/src/plugin_data.rs	8816
+crates/kirin_measure/src/plugin_data.rs	8818
 crates/kirin_measure/src/post_candidates.rs	563
 crates/kirin_measure/src/record_drop_commit_tests.rs	616
 crates/kirin_measure/src/record_expected.rs	575

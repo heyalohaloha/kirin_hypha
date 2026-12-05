@@ -41,6 +41,7 @@ pub mod meter_delta_history;
 pub mod meter_history;
 mod meter_history_decimation;
 pub mod meter_session;
+mod meter_session_public;
 pub mod mono_sum;
 pub mod pair_claim_index;
 pub mod pair_commit_budget;
@@ -62,6 +63,7 @@ pub mod preset;
 pub mod preset_dispatch;
 pub mod preset_v2;
 mod project_audition_lease;
+mod public_exports;
 mod raw_pre_roll;
 pub mod record;
 pub mod record_clock;
@@ -103,8 +105,6 @@ pub mod watch_playback_pass;
 mod watch_snapshot_lease;
 pub mod watchdog;
 mod watchdog_handoff;
-mod meter_session_public;
-mod public_exports;
 pub use public_exports::*;
 use std::sync::{
     atomic::{AtomicU64, AtomicUsize, Ordering},

@@ -16,7 +16,9 @@ pub use crate::all_stop_signal::{
     write_stop_broadcast_for_generation, write_stop_broadcast_signal, AllStopBroadcast,
     AllStopError, ALL_STOP_BROADCAST_STALE_SECS, ALL_STOP_SCHEMA_VERSION, ALL_STOP_SIGNAL_SUBDIR,
 };
-pub use crate::analysis_lease::{AuditionAdmission, ANALYSIS_OWNER_NAME_MAX_BYTES, ANALYSIS_SLOT_COUNT};
+pub use crate::analysis_lease::{
+    AuditionAdmission, ANALYSIS_OWNER_NAME_MAX_BYTES, ANALYSIS_SLOT_COUNT,
+};
 pub use crate::attack_perception::{
     AttackPerceptualFeatures, ATTACK_BIN_MICROS, ATTACK_BODY_BINS, ATTACK_HEAD_BINS,
     ATTACK_LEVEL_FLOOR_DBFS, ATTACK_MIN_BODY_BINS, ATTACK_SHAPE_LEAD_BINS, ATTACK_SHARPNESS_BINS,
@@ -103,7 +105,9 @@ pub use crate::pair_operation_group::{
     enumerate_ready_post_pair_candidates_for_operation_group,
     live_post_project_uuids_for_operation_group,
 };
-pub use crate::pair_ownership_lease::{pair_owner_instance_dir, PairOwnershipBinding, PairOwnershipLease};
+pub use crate::pair_ownership_lease::{
+    pair_owner_instance_dir, PairOwnershipBinding, PairOwnershipLease,
+};
 pub use crate::pair_status::{
     pair_status_for_post, pair_status_from_owned_binding,
     pair_status_from_owned_binding_with_intent, pair_status_or_last_known, paired_pre_instance_id,
@@ -203,7 +207,9 @@ pub use crate::record_take::{
 pub use crate::record_writer::{
     new_record_trace_queue, RecordTraceKind, RecordTraceQueue, RecordTraceSample,
 };
-pub use crate::reference_gain::{analyze_reference_gain, ReferenceGainFacts, MINIMUM_PAIRED_BLOCKS};
+pub use crate::reference_gain::{
+    analyze_reference_gain, ReferenceGainFacts, MINIMUM_PAIRED_BLOCKS,
+};
 pub use crate::spectrum::{
     difference_post_minus_pre, AnalysisViewMode, SpectrumAnalyzer, SpectrumChannelMode,
     SpectrumDifference, SpectrumError, SpectrumFrame, SpectrumLayout, SPECTRUM_APPROXIMATE_CYCLES,
@@ -258,5 +264,7 @@ pub use crate::watch_playback_pass::{
     watch_playback_block_duration_secs, watch_playback_pass_should_start,
     watch_ring_cursor_samples_for_pass,
 };
-pub use crate::watchdog::{spawn_watchdog, IoThreadHandle, RestartIoFn, WatchdogIo, WatchdogParams};
+pub use crate::watchdog::{
+    spawn_watchdog, IoThreadHandle, RestartIoFn, WatchdogIo, WatchdogParams,
+};
 pub use crate::watchdog_handoff::WatchProducerHandoff;
