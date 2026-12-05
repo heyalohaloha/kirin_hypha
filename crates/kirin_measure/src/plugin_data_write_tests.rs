@@ -274,7 +274,11 @@ fn durable_record_save_rejects_a_parent_outside_its_configured_test_root() {
     fs::create_dir(&root).unwrap();
     fs::create_dir(&separate).unwrap();
     let paths = super::super::WriterPaths::build(
-        &root, "synthetic-project", "synthetic-instance", Role::Post, "2026-10-08T00:00:00Z",
+        &root,
+        "synthetic-project",
+        "synthetic-instance",
+        Role::Post,
+        "2026-10-08T00:00:00Z",
     );
     let parent = paths.final_path.parent().unwrap();
     fs::create_dir_all(parent.parent().unwrap()).unwrap();
@@ -283,8 +287,14 @@ fn durable_record_save_rejects_a_parent_outside_its_configured_test_root() {
     fs::write(&expected, b"unchanged record fixture").unwrap();
 
     let target = paths.final_path.clone();
-    let mut writer = PluginDataWriter { paths, data: data(Role::Post) };
-    assert!(writer.write_atomic(target).is_err(), "only the configured record root may receive a save");
+    let mut writer = PluginDataWriter {
+        paths,
+        data: data(Role::Post),
+    };
+    assert!(
+        writer.write_atomic(target).is_err(),
+        "only the configured record root may receive a save"
+    );
     assert_eq!(fs::read(expected).unwrap(), b"unchanged record fixture");
     assert_eq!(fs::read_dir(separate).unwrap().count(), 1);
 }
@@ -305,7 +315,10 @@ fn durable_record_save_accepts_the_configured_root_under_an_existing_os_alias() 
         "2026-10-08T00:00:00Z",
     );
     let target = paths.final_path.clone();
-    let mut writer = PluginDataWriter { paths, data: data(Role::Post) };
+    let mut writer = PluginDataWriter {
+        paths,
+        data: data(Role::Post),
+    };
     writer.write_atomic(target.clone()).unwrap();
     let saved: PluginDataFile = serde_json::from_slice(&fs::read(target).unwrap()).unwrap();
     assert!(super::super::verify_checksum(&saved));

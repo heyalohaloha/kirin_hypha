@@ -151,7 +151,8 @@ fn pre_psr_and_crest_stay_through_publication_delay_and_share_one_moment() {
         position += FRAMES;
         let due = start + Duration::from_secs_f64(position as f64 / 48000.0);
         sleep(due.saturating_duration_since(Instant::now()));
-        worst_feed_lateness = worst_feed_lateness.max(Instant::now().saturating_duration_since(due));
+        worst_feed_lateness =
+            worst_feed_lateness.max(Instant::now().saturating_duration_since(due));
     }
     let (best, mixed, worst_poll_lateness, late_polls) = display.join().unwrap();
     assert!(mixed.is_none(), "two moments were mixed at {mixed:?}");

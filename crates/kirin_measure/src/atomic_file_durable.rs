@@ -49,10 +49,12 @@ pub(crate) fn validate_record_parent(root: &Path, parent: &Path) -> io::Result<(
         current.push(name);
         match fs::symlink_metadata(&current) {
             Ok(meta) if is_direct_record_directory(&meta) => {}
-            Ok(_) => return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "record save parent is not a directory owned by the configured root",
-            )),
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "record save parent is not a directory owned by the configured root",
+                ))
+            }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             Err(err) => return Err(err),
         }

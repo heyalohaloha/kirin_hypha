@@ -20,13 +20,18 @@ impl PluginDataWriter {
     ) -> Result<(), WriterError> {
         let root = plugin_data_root_from_final_path(&self.paths.final_path)
             .filter(|root| !root.as_os_str().is_empty())
-            .ok_or_else(|| std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "record save is missing its configured root",
-            ))?;
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "record save is missing its configured root",
+                )
+            })?;
         for file in [&target_path, &tmp_path] {
             let parent = file.parent().ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::InvalidInput, "record save requires a parent")
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "record save requires a parent",
+                )
             })?;
             crate::atomic_file::durable::validate_record_parent(&root, parent)?;
         }
