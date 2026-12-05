@@ -239,6 +239,35 @@ fn delayed_call_is_not_a_hard_deadline_but_prevents_further_io() {
 }
 
 #[test]
+fn cancelled_scope_does_not_probe_another_path_or_report_a_single() {
+    use std::cell::Cell;
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    let _pre = pre(root, "eligible-pre", "Eligible PRE");
+    let cancelled = Cell::new(false);
+    let check_cancelled = || cancelled.get();
+    let mut budget = Budget::new(&check_cancelled);
+    assert_eq!(
+        budget.operation(|| {
+            // Ownership or the POST identity may change while an operation is in flight.
+            cancelled.set(true);
+            Ok(())
+        }),
+        Err(Stop::Cancelled)
+    );
+    let before = budget.stats.operations;
+    assert!(matches!(
+        budget.json(&root.join("must-not-open")),
+        Err(Stop::Cancelled)
+    ));
+    assert_eq!(budget.stats.operations, before);
+    let snapshot = scan(scope(root), &|| cancelled.get());
+    assert_eq!(snapshot.stopped, Some(Stop::Cancelled));
+    assert_eq!(snapshot.stats.operations, 0);
+    assert!(snapshot.single_available().is_none());
+}
+
+#[test]
 fn fresh_post_single_pre_with_1947_history_and_200_stale_pre_json() {
     let temp = TempDir::new().unwrap();
     let root = temp.path();
