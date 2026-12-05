@@ -51,26 +51,17 @@ macTest('system shell transfers bytes, installs, restores and exits in one worke
   const worker = await f.connect();
   await worker.install();
   assert.equal(f.content('PRE'), 'candidate-PRE');
-  // Simulate temporary-area cleaning; recovery data is outside that area.
-  const disposable = path.join(f.root, 'temporary-cleaner-target'); fs.mkdirSync(disposable);
-  fs.writeFileSync(path.join(disposable, 'aged'), 'temporary');
-  let cleaner;
-  try {
-    cleaner = fs.readFileSync('/usr/libexec/tmp_cleaner', 'utf8');
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+  // Model temporary-area cleanup without depending on a macOS private helper.
+  // Delete only the file and directory created by this test, not a tree.
+  const disposable = fs.mkdtempSync(path.join(f.root, 'temporary-cleaner-target-'));
+  const aged = path.join(disposable, 'aged');
+  fs.writeFileSync(aged, 'temporary', { flag: 'wx' });
+  fs.unlinkSync(aged);
+  fs.rmdirSync(disposable);
+  assert.equal(fs.existsSync(disposable), false);
+  for (const role of ['PRE', 'POST']) {
+    assert.equal(fs.readFileSync(path.join(f.command.recoveryDirectory, `original-${role}/Contents/payload`), 'utf8'), `original-${role}`);
   }
-  if (cleaner === undefined) {
-    t.diagnostic('system tmp_cleaner is unavailable; removing only the isolated temporary fixture');
-    fs.rmSync(disposable, { recursive: true });
-  } else {
-    assert.ok(cleaner.includes('daily_clean_tmps_dirs="/tmp"') && cleaner.includes('daily_clean_tmps_days="3"'));
-    const mapped = cleaner.replace('daily_clean_tmps_dirs="/tmp"', `daily_clean_tmps_dirs="${disposable}"`).replace('daily_clean_tmps_days="3"', 'daily_clean_tmps_days="-1"');
-    const cleaned = spawnSync('/bin/sh', ['-c', mapped], { encoding: 'utf8' });
-    assert.equal(cleaned.status, 0, cleaned.stderr);
-  }
-  assert.equal(fs.existsSync(path.join(disposable, 'aged')), false);
-  assert.equal(fs.existsSync(path.join(f.command.recoveryDirectory, 'original-PRE/Contents/payload')), true);
   await worker.restore();
   assert.equal(f.content('PRE'), 'original-PRE'); assert.equal(f.content('POST'), 'original-POST');
   assert.equal(fs.readFileSync(path.join(f.live, 'Other.aaxplugin/keep'), 'utf8'), 'outside');
