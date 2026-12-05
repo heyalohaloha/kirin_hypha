@@ -97,8 +97,10 @@ fn pre_only_hit_measures_silent_post_with_no_post_detector_event() {
             .filter(|snapshot| snapshot.source.is_some_and(|s| s.pcm_end >= 48_000))
     });
     let post_source = post_snapshot.source.unwrap();
-    assert!(post.try_history().unwrap().frames().len() > 0);
-    assert_eq!(post.try_history().unwrap().events().len(), 0);
+    // Take both assertions from one acquired snapshot; a busy writer is not a failed assertion.
+    let post_history = wait(|| post.try_history());
+    assert!(post_history.frames().len() > 0);
+    assert_eq!(post_history.events().len(), 0);
     assert_ne!(
         pre_snapshot.source.unwrap().source.generation,
         post_source.source.generation
