@@ -112,9 +112,16 @@ fn pre_psr_and_crest_stay_through_publication_delay_and_share_one_moment() {
             let mut refresh = Instant::now();
             let (mut recent, mut best) = (std::collections::VecDeque::new(), 0);
             let mut mixed = None;
+            let mut worst_poll_lateness = Duration::ZERO;
+            let mut late_polls = 0;
             while Instant::now() < deadline && best < SHOWN && mixed.is_none() {
                 refresh += REFRESH;
                 sleep(refresh.saturating_duration_since(Instant::now()));
+                let lateness = Instant::now().saturating_duration_since(refresh);
+                worst_poll_lateness = worst_poll_lateness.max(lateness);
+                if lateness >= REFRESH {
+                    late_polls += 1;
+                }
                 let mut frame = Frame::default();
                 let shown = unsafe {
                     kirin_hypha_poll_reference_live_metrics(handle as *mut c_void, &mut frame)
@@ -133,18 +140,25 @@ fn pre_psr_and_crest_stay_through_publication_delay_and_share_one_moment() {
                 best = best.max(recent.iter().filter(|shown| **shown).count());
             }
             finished.store(true, Ordering::Release);
-            (best, mixed)
+            (best, mixed, worst_poll_lateness, late_polls)
         })
     };
     let (start, mut position) = (Instant::now(), 0);
+    let mut worst_feed_lateness = Duration::ZERO;
     while !finished.load(Ordering::Acquire) {
         block(&pre, position, 0.5);
         block(&post, position, 0.25);
         position += FRAMES;
         let due = start + Duration::from_secs_f64(position as f64 / 48000.0);
         sleep(due.saturating_duration_since(Instant::now()));
+        worst_feed_lateness = worst_feed_lateness.max(Instant::now().saturating_duration_since(due));
     }
-    let (best, mixed) = display.join().unwrap();
+    let (best, mixed, worst_poll_lateness, late_polls) = display.join().unwrap();
     assert!(mixed.is_none(), "two moments were mixed at {mixed:?}");
-    assert!(best >= SHOWN, "PRE was shown in {best} of 30 polls at best");
+    assert!(
+        best >= SHOWN,
+        "PRE was shown in {best} of 30 polls at best (need {SHOWN}); schedule diagnostic: \
+         {late_polls} polls at least one 33 ms tick late, worst poll delay {worst_poll_lateness:?}, \
+         worst audio feed delay {worst_feed_lateness:?}"
+    );
 }
