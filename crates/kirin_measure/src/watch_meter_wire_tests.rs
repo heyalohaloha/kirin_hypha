@@ -16,6 +16,7 @@ fn append(
         &Frame {
             playback_passes: None,
             mix_display: None,
+            playback_passes: None,
             sampled_at_ms,
             channels,
             levels,
