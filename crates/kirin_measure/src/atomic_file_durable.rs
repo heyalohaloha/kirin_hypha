@@ -14,7 +14,7 @@
 
 use std::fs::{self, File};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Component, Path};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[path = "atomic_directory_mutation.rs"]
@@ -43,7 +43,7 @@ pub(crate) fn validate_record_parent(root: &Path, parent: &Path) -> io::Result<(
     let relative = parent.strip_prefix(root).map_err(|_| invalid())?;
     let mut current = root.to_path_buf();
     for part in relative.components() {
-        let std::path::Component::Normal(name) = part else {
+        let Component::Normal(name) = part else {
             return Err(invalid());
         };
         current.push(name);
