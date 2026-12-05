@@ -127,6 +127,42 @@ pub unsafe extern "C" fn kirin_playback_ingress_release(
     .unwrap_or(false)
 }
 
+/// # Safety
+/// Non-RT and exclusive. A non-null slot stores either null or the live
+/// handle owned by the caller; it must not be accessed by active callbacks.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_playback_ingress_prepare_slot(
+    slot: *mut *mut PlaybackIngressHandle,
+    source: u64,
+    epoch: u64,
+    channels: u32,
+    max_frames: u32,
+) -> bool {
+    let Some(slot) = (unsafe { slot.as_mut() }) else {
+        return false;
+    };
+    if !slot.is_null() {
+        return false; // The caller must explicitly release the old epoch.
+    }
+    *slot = kirin_playback_ingress_prepare(source, epoch, channels, max_frames);
+    !slot.is_null()
+}
+
+/// # Safety
+/// Non-RT and exclusive, after all callbacks quiesce. Non-null output is a
+/// writable summary. Clears the slot before draining so release is idempotent.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_playback_ingress_release_slot(
+    slot: *mut *mut PlaybackIngressHandle,
+    output: *mut PlaybackIngressSummary,
+) -> bool {
+    let Some(slot) = (unsafe { slot.as_mut() }) else {
+        return false;
+    };
+    let owner = std::mem::replace(slot, ptr::null_mut());
+    unsafe { kirin_playback_ingress_release(owner, output) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,5 +214,150 @@ mod tests {
         }
         assert!(kirin_playback_ingress_prepare(1, 1, 0, 2).is_null());
         assert!(kirin_playback_ingress_prepare(1, 1, 2, u32::MAX).is_null());
+    }
+
+    fn playing_observation() -> NativeHostObservation {
+        NativeHostObservation {
+            project_frame: 100,
+            frames: 2,
+            sample_rate: 48_000,
+            transport: 2,
+            position_valid: 1,
+            offline: 0,
+        }
+    }
+
+    #[test]
+    fn playback_ingress_ffi_null_and_repeat_lifecycle_leave_the_slot_safe() {
+        let mut slot = ptr::null_mut();
+        let mut untouched = PlaybackIngressSummary {
+            finalized: 99,
+            ..Default::default()
+        };
+        unsafe {
+            assert!(!kirin_playback_ingress_prepare_slot(
+                ptr::null_mut(),
+                1,
+                1,
+                1,
+                2
+            ));
+            assert!(!kirin_playback_ingress_observe(
+                slot,
+                playing_observation(),
+                0,
+                ptr::null(),
+                0
+            ));
+            assert!(!kirin_playback_ingress_release_slot(
+                &mut slot,
+                &mut untouched
+            ));
+            assert_eq!(untouched.finalized, 99);
+            assert!(kirin_playback_ingress_prepare_slot(&mut slot, 1, 1, 1, 2));
+            let first = slot;
+            assert!(!kirin_playback_ingress_prepare_slot(&mut slot, 1, 2, 1, 2));
+            assert_eq!(slot, first);
+            assert!(kirin_playback_ingress_release_slot(
+                &mut slot,
+                &mut untouched
+            ));
+            assert!(slot.is_null());
+            assert_eq!(untouched.finalized, 0);
+            assert!(!kirin_playback_ingress_release_slot(
+                &mut slot,
+                &mut untouched
+            ));
+            assert!(!kirin_playback_ingress_prepare_slot(&mut slot, 1, 2, 3, 2));
+            assert!(slot.is_null());
+            assert!(kirin_playback_ingress_prepare_slot(&mut slot, 1, 2, 2, 2));
+            assert!(kirin_playback_ingress_release_slot(
+                &mut slot,
+                ptr::null_mut()
+            ));
+        }
+    }
+
+    #[test]
+    fn playback_ingress_ffi_rejects_bad_geometry_and_malformed_observations() {
+        let h = kirin_playback_ingress_prepare(1, 1, 2, 2);
+        assert!(!h.is_null());
+        let pcm = [0.2; 4];
+        let playing = playing_observation();
+        unsafe {
+            assert!(!kirin_playback_ingress_observe(
+                h,
+                playing,
+                2,
+                ptr::null(),
+                4
+            ));
+            assert!(!kirin_playback_ingress_observe(
+                h,
+                playing,
+                2,
+                ptr::null(),
+                0
+            ));
+            // Two stereo frames require four samples. Neither the mono-sized
+            // payload nor a three-sample partial payload may pass.
+            for count in [1, 2, 3] {
+                assert!(!kirin_playback_ingress_observe(
+                    h,
+                    playing,
+                    2,
+                    pcm.as_ptr(),
+                    count
+                ));
+            }
+            assert!(!kirin_playback_ingress_observe(
+                h,
+                playing,
+                2,
+                pcm.as_ptr(),
+                usize::MAX
+            ));
+            assert!(!kirin_playback_ingress_observe(
+                h,
+                playing,
+                0,
+                pcm.as_ptr(),
+                4
+            ));
+            assert!(!kirin_playback_ingress_observe(
+                h,
+                playing,
+                99,
+                pcm.as_ptr(),
+                4
+            ));
+            for bad in [
+                NativeHostObservation {
+                    transport: 3,
+                    ..playing
+                },
+                NativeHostObservation {
+                    position_valid: 2,
+                    ..playing
+                },
+                NativeHostObservation {
+                    offline: 2,
+                    ..playing
+                },
+                NativeHostObservation {
+                    sample_rate: 0,
+                    ..playing
+                },
+            ] {
+                assert!(!kirin_playback_ingress_observe(h, bad, 2, pcm.as_ptr(), 4));
+            }
+            let stop = NativeHostObservation {
+                transport: 1,
+                frames: 0,
+                ..playing
+            };
+            assert!(kirin_playback_ingress_observe(h, stop, 0, ptr::null(), 0));
+            assert!(kirin_playback_ingress_release(h, ptr::null_mut()));
+        }
     }
 }

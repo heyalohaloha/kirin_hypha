@@ -29,6 +29,13 @@ bool kirin_playback_ingress_observe(
 /* Non-RT; requires quiescent audio producer and consumes the handle. */
 bool kirin_playback_ingress_release(KirinPlaybackIngress*, KirinPlaybackIngressSummary*);
 
+/* Slot lifecycle requires exclusive, non-RT ownership and quiescent callbacks.
+ * Prepare refuses to replace a live epoch. Release clears the slot first. */
+bool kirin_playback_ingress_prepare_slot(
+    KirinPlaybackIngress**, uint64_t source, uint64_t epoch, uint32_t channels,
+    uint32_t max_frames);
+bool kirin_playback_ingress_release_slot(KirinPlaybackIngress**, KirinPlaybackIngressSummary*);
+
 #ifdef __cplusplus
 }
 #endif
