@@ -80,6 +80,7 @@ pub fn wait_for_capture_publication(
 ) -> CapturePublication {
     use CapturePublication::{Active, Ended, Stalled};
     let mut finished = None;
+    let mut producer_progress = ready::ProducerProgress::default();
     let _ = wait_for_producers_report(
         CAPTURE_PRODUCER_READY_TIMEOUT,
         || {
@@ -90,7 +91,7 @@ pub fn wait_for_capture_publication(
             };
             match state {
                 PublicationState::Preparing => {
-                    let (ready, progress) = ready::producer_readiness_observation(base, expected);
+                    let (ready, progress) = producer_progress.observe(base, expected);
                     if ready == expected.members.len() * 2 && ready != 0 {
                         finished = Some(ReadinessResult::AllWritersReady);
                         (1, 0)

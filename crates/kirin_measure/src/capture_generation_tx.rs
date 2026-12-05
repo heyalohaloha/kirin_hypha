@@ -183,9 +183,10 @@ impl CaptureGenerationTransaction {
             )));
         }
         let total = self.generation.members.len() * 2;
+        let mut progress = ready::ProducerProgress::default();
         let report = wait_for_producers_report(
             timeout,
-            || ready::producer_readiness_observation(&self.base_dir, &self.generation),
+            || progress.observe(&self.base_dir, &self.generation),
             total,
             now,
             pause,
