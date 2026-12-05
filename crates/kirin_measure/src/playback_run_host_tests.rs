@@ -139,6 +139,30 @@ fn host_playback_meter_uses_input_coordinates_not_host_positions() {
 }
 
 #[test]
+fn first_playing_callback_starts_only_an_incomplete_run_until_a_known_boundary() {
+    let mut meter = HostPlaybackMeter::new(3, 5, ChannelLayout::mono());
+    let mut runs = Vec::new();
+    let mut consume = |first, playing, pos| {
+        let pcm = [0.2; 64];
+        let mut block = clock(playing, pos);
+        block.frames = if playing { 64 } else { 0 };
+        meter.consume(first, &pcm[..block.frames], block, |run| runs.push(run))
+    };
+    consume(0, true, Some(100)).unwrap();
+    consume(64, true, Some(164)).unwrap();
+    consume(128, false, None).unwrap();
+    consume(128, true, Some(0)).unwrap();
+    consume(192, false, None).unwrap();
+    assert_eq!(
+        runs.iter()
+            .map(|r| (r.begin, r.end, r.incomplete))
+            .collect::<Vec<_>>(),
+        [(0, 128, true), (128, 192, false)]
+    );
+    assert_eq!(runs[0].true_peak, None);
+}
+
+#[test]
 fn host_playback_meter_does_not_measure_through_lost_transport_or_offline() {
     let mut meter = HostPlaybackMeter::new(3, 5, ChannelLayout::mono());
     let mut runs = Vec::new();

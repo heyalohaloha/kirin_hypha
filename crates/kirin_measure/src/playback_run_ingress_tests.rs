@@ -100,9 +100,6 @@ fn native_callback_rejects_malformed_codes_and_short_pcm_without_orphan_samples(
         position_valid: 0,
         ..native
     };
-    // A first callback during playback cannot establish the start of a run.
-    // Observe a real stopped callback before asserting the rejected run.
-    assert!(tx.observe_native_callback(stop, 0, &[]));
     assert!(tx.observe_native_callback(native, 2, &[0.1; 2]));
     assert!(!tx.observe_native_callback(
         NativeHostObservation {

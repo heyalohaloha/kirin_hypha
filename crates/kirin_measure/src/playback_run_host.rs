@@ -43,7 +43,7 @@ impl HostEdges {
 
 #[derive(Clone, Default)]
 pub struct HostPlaybackEdges {
-    // A mid-play attach cannot prove the beginning of a complete run.
+    observed: bool,
     armed: bool,
     prior: Option<Prior>,
 }
@@ -60,6 +60,8 @@ impl HostPlaybackEdges {
     /// interface. A loop inside a block cannot be dated from the next block.
     /// A genuine stop is valid even if the host supplies no stopped position.
     pub fn update(&mut self, b: HostBlock) -> HostEdges {
+        let first = !self.observed;
+        self.observed = true;
         if !b.offline && b.playing == Some(false) {
             self.armed = true;
             return if self.prior.take().is_some() {
@@ -85,6 +87,14 @@ impl HostPlaybackEdges {
             };
         };
         if !self.armed {
+            if first {
+                // Watch starts on the first playing callback. Preserve that
+                // boundary without calling the unobserved prefix complete.
+                let rate = next.rate;
+                self.prior = Some(next);
+                self.armed = true;
+                return HostEdges::new(&[Change::Start(rate), Change::Missing]);
+            }
             return HostEdges::new(&[]);
         }
         let change = match self.prior.as_ref() {
@@ -144,7 +154,10 @@ impl HostPlaybackMeter {
             ],
             emit,
         )?;
-        self.edges = HostPlaybackEdges::default();
+        self.edges = HostPlaybackEdges {
+            observed: true,
+            ..HostPlaybackEdges::default()
+        };
         Ok(())
     }
 
