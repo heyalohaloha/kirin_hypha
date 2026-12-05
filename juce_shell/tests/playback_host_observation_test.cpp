@@ -20,6 +20,14 @@ int main()
     constexpr auto offline = observe (Transport::playing, Timeline::project, true,
                                      -50, 256, 96000, true);
     static_assert (offline.offline == 1 && offline.projectFrame == -50);
+    static_assert (classifyAdmission (playing, PcmFeed::accepted, 0, 256) == Admission::pcm);
+    static_assert (classifyAdmission (playing, PcmFeed::accepted, 0, 128) == Admission::rejected);
+    static_assert (classifyAdmission (playing, PcmFeed::accepted, 32, 224) == Admission::rejected);
+    static_assert (classifyAdmission (playing, PcmFeed::rejected, 0, 0) == Admission::rejected);
+    static_assert (classifyAdmission (playing, PcmFeed::notRequested, 0, 0) == Admission::noPcm);
+    static_assert (classifyAdmission (stopped, PcmFeed::notRequested, 0, 0) == Admission::noPcm);
+    static_assert (classifyAdmission (absent, PcmFeed::accepted, 0, 128) == Admission::noPcm);
+    static_assert (classifyAdmission (offline, PcmFeed::accepted, 0, 256) == Admission::noPcm);
     const auto seek = observe (Transport::playing, Timeline::project, true, 0, 256, 44100, false);
     assert (seek.projectFrame == 0 && seek.positionValid == 1);
 }

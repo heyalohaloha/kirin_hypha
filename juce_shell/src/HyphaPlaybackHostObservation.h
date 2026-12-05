@@ -20,6 +20,23 @@ struct Observation
 };
 static_assert (std::is_trivial_v<Observation> && std::is_standard_layout_v<Observation>);
 
+enum class PcmFeed : std::uint8_t { notRequested, rejected, accepted };
+enum class Admission : std::uint8_t { noPcm, rejected, pcm };
+
+// Only a fully admitted native callback owns a contiguous PCM span. A
+// clipped Record window is not proof of the missing callback frames.
+constexpr Admission classifyAdmission (Observation host, PcmFeed feed,
+                                       std::uint32_t firstAcceptedFrame,
+                                       std::uint32_t acceptedFrames) noexcept
+{
+    if (host.transport != Transport::playing || host.offline != 0 || host.frames == 0
+        || feed == PcmFeed::notRequested)
+        return Admission::noPcm;
+    if (feed == PcmFeed::rejected || firstAcceptedFrame != 0 || acceptedFrames != host.frames)
+        return Admission::rejected;
+    return Admission::pcm;
+}
+
 constexpr Observation observe (Transport transport, Timeline timeline,
                                bool hasPosition, std::int64_t position,
                                std::uint32_t frames, std::uint32_t rate,
