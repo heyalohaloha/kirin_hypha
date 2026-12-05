@@ -1,0 +1,59 @@
+use super::*;
+use crate::channel_layout::ChannelLayout;
+
+fn block(playing: bool, pos: i64, frames: usize) -> HostBlock {
+    HostBlock {
+        playing: Some(playing),
+        position: playing.then_some(pos),
+        frames,
+        sample_rate: 48_000,
+        offline: false,
+        loop_points: None,
+    }
+}
+
+#[test]
+fn zero_sample_stop_is_committed_after_its_own_pcm() {
+    let (mut tx, mut rx) = playback_ingress(3, 4, 1, 4).unwrap();
+    let mut meter = HostPlaybackMeter::new(1, 1, ChannelLayout::mono());
+    let mut runs = Vec::new();
+    assert!(tx.push(&[], block(false, 0, 0)));
+    assert!(tx.push(&[0.1; 4], block(true, 10, 4)));
+    assert!(tx.push(&[], block(false, 0, 0)));
+    while rx.consume_next(&mut meter, |r| runs.push(r)).unwrap() {}
+    assert_eq!(runs.len(), 1);
+    assert_eq!((runs[0].begin, runs[0].end), (0, 4));
+    assert!(!runs[0].incomplete);
+}
+
+#[test]
+fn a_full_receipt_queue_drops_pcm_and_marks_even_a_lost_empty_edge() {
+    let (mut tx, mut rx) = playback_ingress(1, 4, 1, 4).unwrap();
+    let mut meter = HostPlaybackMeter::new(1, 1, ChannelLayout::mono());
+    let mut runs = Vec::new();
+    assert!(tx.push(&[], block(false, 0, 0)));
+    assert!(rx.consume_next(&mut meter, |r| runs.push(r)).unwrap());
+    assert!(tx.push(&[0.1], block(true, 10, 1)));
+    assert!(!tx.push(&[], block(false, 0, 0)));
+    assert!(!tx.push(&[0.9], block(true, 0, 1)));
+    assert_eq!(tx.pcm.slots(), 3); // no orphan PCM
+    assert!(rx.consume_next(&mut meter, |r| runs.push(r)).unwrap());
+    assert!(tx.push(&[], block(false, 0, 0)));
+    assert!(rx.consume_next(&mut meter, |r| runs.push(r)).unwrap());
+    assert_eq!(runs.len(), 1);
+    assert_eq!((runs[0].begin, runs[0].end), (0, 2));
+    assert!(runs[0].incomplete);
+}
+
+#[test]
+fn a_full_sample_queue_does_not_publish_a_metadata_only_block() {
+    let (mut tx, mut rx) = playback_ingress(3, 2, 1, 2).unwrap();
+    let mut meter = HostPlaybackMeter::new(1, 1, ChannelLayout::mono());
+    assert!(tx.push(&[0.1; 2], block(false, 0, 2)));
+    assert!(!tx.push(&[0.9], block(true, 0, 1)));
+    assert_eq!(tx.receipts.slots(), 2);
+    assert!(rx.consume_next(&mut meter, |_| {}).unwrap());
+    assert!(!rx.consume_next(&mut meter, |_| {}).unwrap());
+    assert!(tx.push(&[], block(false, 0, 0)));
+    assert!(rx.consume_next(&mut meter, |_| {}).unwrap());
+}

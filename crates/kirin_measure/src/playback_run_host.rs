@@ -124,6 +124,30 @@ impl HostPlaybackMeter {
         }
     }
 
+    pub(crate) fn invalidate_at(
+        &mut self,
+        first_input_frame: u64,
+        emit: impl FnMut(FinalizedRun),
+    ) -> Result<(), InputError> {
+        self.meter.consume(
+            first_input_frame,
+            &[],
+            &[
+                Edge {
+                    offset: 0,
+                    change: Change::Missing,
+                },
+                Edge {
+                    offset: 0,
+                    change: Change::Stop,
+                },
+            ],
+            emit,
+        )?;
+        self.edges = HostPlaybackEdges::default();
+        Ok(())
+    }
+
     pub fn consume(
         &mut self,
         first_input_frame: u64,
