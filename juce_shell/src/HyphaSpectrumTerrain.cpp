@@ -391,12 +391,18 @@ juce::Rectangle<int> paintInstrumentNotes (juce::Graphics& g, juce::Rectangle<fl
                            const KirinSpectrumView& view, bool delta,
                            presentation::Context context, bool shape, bool backgroundOnly)
 {
-    if (plot.getWidth() < minimumPlotWidth || plot.getHeight() < 140.0f)
+    const bool showDecorations = plot.getHeight() >= 140.0f;
+    // A long footer notice may make a wide plot short without covering it. Keep its
+    // actual band readout independently of the decorative corners and formula.
+    constexpr float compactReadoutMinWidth = 400.0f;
+    constexpr int remainingPlotMinHeight = 72;
+    if (plot.getWidth() < minimumPlotWidth
+        || (! showDecorations && plot.getWidth() < compactReadoutMinWidth))
         return {};
     const auto inner = plot.reduced (2.0f);
     const auto notes = inner.reduced (10.0f, 6.0f).toNearestInt();
     g.setFont (monoFont (context, typography::TextRole::axis, typography::Composition::visualization));
-    if (! backgroundOnly)
+    if (! backgroundOnly && showDecorations)
     {
         // Corner marks frame the measuring field like the reticle of an instrument.
         constexpr float corner = 7.0f;
@@ -427,8 +433,11 @@ juce::Rectangle<int> paintInstrumentNotes (juce::Graphics& g, juce::Rectangle<fl
                         + juce::String ((int) KIRIN_SPECTRUM_BAND_COUNT) + " BANDS   "
                         + juce::String (ui_contract::spectrumPresentationHz) + " Hz";
         const auto height = juce::jmax (14, (int) std::ceil (g.getCurrentFont().getHeight()) + 2);
-        const auto width = juce::jmin (notes.getWidth(),
-            (int) std::ceil (text_style::shownWidth (g.getCurrentFont(), text)) + 2);
+        const auto textWidth = (int) std::ceil (text_style::shownWidth (g.getCurrentFont(), text)) + 2;
+        if (! showDecorations && (notes.getWidth() < textWidth
+                                  || notes.getHeight() - height < remainingPlotMinHeight))
+            return {};
+        const auto width = juce::jmin (notes.getWidth(), textWidth);
         const auto label = notes.withTop (notes.getBottom() - height).withWidth (width);
         if (backgroundOnly)
         {
