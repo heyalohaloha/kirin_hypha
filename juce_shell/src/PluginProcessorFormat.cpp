@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "HyphaHostBlockGeometry.h"
 #include "ChannelRoles.h"
 #include "PluginEditor.h"
 #include "HyphaChainClockPolicy.h"
@@ -24,7 +25,6 @@ namespace
     // prepareToPlay allocation bounded at 262144 * numCh * sizeof(float) (≈2 MB stereo).
     // Pathological blocks beyond this ceiling are not reallocated; their frames are counted as
     // oversized drops (B-125 (c) / kirin_hypha_note_oversized_drop) while audio passes through.
-    constexpr int kOversizeHeadroomFrames = 262144;
 } // namespace
 
 void KirinHyphaProcessorBase::prepareToPlay (double sampleRate, int samplesPerBlock)
@@ -41,7 +41,7 @@ void KirinHyphaProcessorBase::prepareEngineForHost (double sampleRate, int sampl
     // B-125 (b): prealloc-max — size to max(declared block, kOversizeHeadroomFrames) frames
     // so realistic variable / offline-render blocks above the realtime maximum are absorbed
     // without an audio-thread realloc. This .assign runs in prepareToPlay (non-RT) — allowed.
-    const int   maxFrames = juce::jmax (juce::jmax (0, samplesPerBlock), kOversizeHeadroomFrames);
+    const int   maxFrames = hypha::preparedHostBlockFrames (samplesPerBlock);
     interleaveScratch.assign ((size_t) maxFrames * (size_t) juce::jmax (1, numCh), 0.0f);
     // B-125: cache the prepared capacity so processBlock re-checks against it (the oversized
     // fallback fires only for blocks beyond this) without re-deriving from samplesPerBlock.

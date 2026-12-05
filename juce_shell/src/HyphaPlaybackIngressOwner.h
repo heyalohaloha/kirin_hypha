@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HyphaHostBlockGeometry.h"
 #include "kirin_hypha_playback_ingress.h"
 #include <algorithm>
 #include <atomic>
@@ -28,7 +29,11 @@ public:
         if (! std::isfinite (rateHz) || rateHz < 8000 || rateHz > 384000
             || std::floor (rateHz) != rateHz || channelCount < 1 || channelCount > 2)
             return;
-        const auto frames = std::clamp (maximumBlock, 1, 65536);
+        const auto frames = preparedHostBlockFrames (maximumBlock);
+        // Keep one explicit ceiling for the capture ring; the normal meter
+        // keeps its existing behaviour for a host declaring a larger size.
+        if (frames > kOversizeHeadroomFrames)
+            return;
         auto storage = std::unique_ptr<float[]> (new (std::nothrow) float[static_cast<size_t> (frames) * channelCount]);
         if (! storage)
             return;

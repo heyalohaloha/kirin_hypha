@@ -9,7 +9,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-const MAX_FRAMES: usize = 65_536;
+// Keep in sync with hypha::kOversizeHeadroomFrames, covered at the FFI boundary.
+const MAX_FRAMES: usize = 262_144;
 const RECEIPTS: usize = 32;
 const BLOCKS_OF_PCM: usize = 8;
 
@@ -359,5 +360,20 @@ mod tests {
             assert!(kirin_playback_ingress_observe(h, stop, 0, ptr::null(), 0));
             assert!(kirin_playback_ingress_release(h, ptr::null_mut()));
         }
+    }
+}
+
+#[cfg(test)]
+mod headroom_contract {
+    use super::*;
+
+    #[test]
+    fn native_block_limit_matches_shell_headroom() {
+        assert!(kirin_playback_ingress_prepare(1, 1, 2, 262_145).is_null());
+        let mut handle = ptr::null_mut();
+        assert!(unsafe { kirin_playback_ingress_prepare_slot(&mut handle, 1, 1, 2, 262_144) });
+        assert!(!handle.is_null());
+        assert!(unsafe { kirin_playback_ingress_release_slot(&mut handle, ptr::null_mut()) });
+        assert!(handle.is_null());
     }
 }
