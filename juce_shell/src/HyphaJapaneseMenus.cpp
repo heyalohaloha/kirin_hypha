@@ -93,6 +93,7 @@ const Entry entries[] = {
     { "Show Hybrid VU while recording", u8"記録中はHybrid VUを表示" },
     { "Show selected view for this recording", u8"この記録では選んだ表示に戻す" },
     { "Show hover help", u8"ホバーで説明を表示" },
+    { "Feedback & Requests", u8"ご意見・ご要望" },
     { "Allow Kirin OS to open pages here", u8"Kirin OSからの画面の操作を許可" },
     { "Pages change here only when you press Open in Hypha in Kirin OS.",
       u8"Kirin OSで「この画面をHyphaで開く」を押した時だけ切り替わります。" },

@@ -6,6 +6,7 @@
 namespace hypha::feedback_link
 {
 constexpr int menuAction = 50961;
+constexpr const char* menuLabel = "Feedback & Requests";
 struct Facts { std::string_view version, os, daw, format; };
 
 inline std::string url (bool japanese, Facts facts)
@@ -47,7 +48,6 @@ inline std::string url (bool japanese, Facts facts)
     return result;
 }
 
-// English menu wording is not approved yet. Both the item and a stale click
-// must use the same eligibility rule. Nothing here performs network I/O.
-constexpr bool available (bool japanese, bool blind) noexcept { return japanese && ! blind; }
+// The menu item and a stale click use the same Blind gate in both languages.
+constexpr bool available (bool blind) noexcept { return ! blind; }
 }

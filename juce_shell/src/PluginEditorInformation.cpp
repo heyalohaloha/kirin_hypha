@@ -58,7 +58,7 @@ bool KirinHyphaEditor::informationBlockedByBlind() const
 void KirinHyphaEditor::openProductFeedback()
 {
     const bool japanese = hypha::i18n::current() == hypha::i18n::Language::japanese;
-    if (! hypha::feedback_link::available (japanese, informationBlockedByBlind()))
+    if (! hypha::feedback_link::available (informationBlockedByBlind()))
         return;
     const auto system = operatingSystem();
     // JUCE recognizes hosts, but does not report a verified installed host version.
@@ -69,7 +69,7 @@ void KirinHyphaEditor::openProductFeedback()
     const auto destination = hypha::feedback_link::url (
         japanese, { JucePlugin_VersionString, os, daw, hypha::plugin_format::name (processorRef.wrapperType) });
     if (! juce::URL (toString (destination)).launchInDefaultBrowser())
-        showToast (juce::String::fromUTF8 ("ブラウザーを開けませんでした"));
+        showToast ("Could not open the browser");
 }
 
 void KirinHyphaEditor::addOsTrialMenuItem (juce::PopupMenu& menu, bool osOwned,
