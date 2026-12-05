@@ -47,7 +47,20 @@ inline void verifyVersionBlindScreen()
         stopped.blindPhase = BlindPhase::starting; stopped.versionBlindArmed = true;
         const auto waiting = reference_ui::versionBlindScreen (stopped);
         require (!waiting.sourcesShown && waiting.endEnabled
-                    && waiting.detail == "END cancels waiting", "waiting hides sources and exposes only cancellation");
+                    && waiting.detail == "END cancels waiting"
+                    && waiting.endTitle == "Cancel the pending Blind Compare.",
+                 "waiting hides sources and describes END as cancellation, not a return");
+        {
+            i18n::ScopedLanguage japanese (i18n::Language::japanese);
+            require (i18n::tr (waiting.endTitle) == juce::String::fromUTF8 (u8"Blind Compareの開始待ちを取り消します。"),
+                     "the waiting cancellation announces its purpose in Japanese");
+        }
+        auto active = stopped;
+        active.versionBlindArmed = false;
+        active.blindPhase = BlindPhase::active;
+        const auto playing = reference_ui::versionBlindScreen (active);
+        require (playing.endTitle == "End Blind Compare and return to live A." && playing.detail == "END returns to A",
+                 "an active comparison retains the return-to-A guidance");
         stopped.transportPlaying = true;
         stopped.playbackWait = reference_ui::PlaybackWait::postNotReporting;
         require (reference_ui::versionBlindScreen (stopped).instruction == "WAITING FOR POST",

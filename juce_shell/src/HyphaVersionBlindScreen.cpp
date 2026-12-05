@@ -50,7 +50,8 @@ blind_ui::Screen versionBlindScreen (const State& state)
     screen.revealShown = active;
     if (state.versionMediaWaiting) screen.revealReason = "CHECKING";
     screen.revealEnabled = bothHeard && !state.versionMediaWaiting && !state.blindOutsideSong;
-    screen.endTitle = "End Blind Compare and return to live A.";
+    screen.endTitle = state.versionBlindArmed ? "Cancel the pending Blind Compare."
+                                              : "End Blind Compare and return to live A.";
     return screen;
 }
 
