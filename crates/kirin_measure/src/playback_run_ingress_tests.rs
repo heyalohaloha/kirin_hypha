@@ -124,3 +124,63 @@ fn native_callback_rejects_malformed_codes_and_short_pcm_without_orphan_samples(
     assert_eq!(runs.len(), 1);
     assert!(runs[0].incomplete);
 }
+
+#[test]
+fn prepared_playback_ingress_rejects_partial_receipts_and_joins_before_prepare_again() {
+    use std::sync::{Arc, Mutex};
+    let finalized = Arc::new(Mutex::new(Vec::new()));
+    let playing = NativeHostObservation {
+        project_frame: 10,
+        frames: 2,
+        sample_rate: 48_000,
+        transport: 2,
+        position_valid: 1,
+        offline: 0,
+    };
+    let stopped = NativeHostObservation {
+        frames: 0,
+        transport: 1,
+        position_valid: 0,
+        ..playing
+    };
+    for epoch in 1..=2 {
+        let recorded = Arc::clone(&finalized);
+        let mut owner = PreparedPlaybackIngress::prepare(
+            8,
+            8,
+            1,
+            epoch,
+            ChannelLayout::mono(),
+            4,
+            move |run| {
+                recorded.lock().unwrap().push((
+                    epoch,
+                    run.begin,
+                    run.end,
+                    run.measured_frames,
+                    run.incomplete,
+                ));
+            },
+        )
+        .unwrap();
+        let observations = [
+            owner.observe_native_callback(stopped, 0, &[]),
+            owner.observe_native_callback(playing, 2, &[0.2, 0.2]),
+            owner.observe_native_callback(
+                NativeHostObservation {
+                    project_frame: 12,
+                    ..playing
+                },
+                2,
+                &[0.7],
+            ),
+            owner.observe_native_callback(stopped, 0, &[]),
+        ];
+        assert_eq!(observations, [true, true, false, true]);
+        owner.release().unwrap().unwrap();
+        assert_eq!(
+            *finalized.lock().unwrap(),
+            (1..=epoch).map(|n| (n, 0, 4, 2, true)).collect::<Vec<_>>()
+        );
+    }
+}

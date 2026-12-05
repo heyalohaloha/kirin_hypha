@@ -196,6 +196,96 @@ impl PlaybackIngressRx {
     }
 }
 
+/// Owns one prepared stream. The producer is borrowed serially by the audio
+/// callback; prepare, release and Drop must run off the audio thread after
+/// host callback activity is quiescent. No callback wakes or joins the worker.
+pub struct PreparedPlaybackIngress {
+    tx: PlaybackIngressTx,
+    close: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    worker: Option<std::thread::JoinHandle<Result<(), InputError>>>,
+}
+
+impl PreparedPlaybackIngress {
+    pub fn prepare(
+        receipt_capacity: usize,
+        sample_capacity: usize,
+        source: u64,
+        epoch: u64,
+        layout: crate::channel_layout::ChannelLayout,
+        max_frames: usize,
+        mut emit: impl FnMut(FinalizedRun) + Send + 'static,
+    ) -> Option<Self> {
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+        use std::{thread, time::Duration};
+        let (tx, mut rx) = playback_ingress(
+            receipt_capacity,
+            sample_capacity,
+            layout.channel_count(),
+            max_frames,
+        )?;
+        let mut meter = HostPlaybackMeter::new(source, epoch, layout);
+        let close = Arc::new(AtomicBool::new(false));
+        let closing = Arc::clone(&close);
+        let worker = thread::Builder::new()
+            .name("hypha-playback-ingress".into())
+            .spawn(move || {
+                while !closing.load(Ordering::Acquire) {
+                    // Observe shutdown even while the producer is busy.
+                    for _ in 0..64 {
+                        if closing.load(Ordering::Acquire) {
+                            break;
+                        }
+                        if !rx.consume_next(&mut meter, &mut emit)? {
+                            thread::park_timeout(Duration::from_millis(4));
+                            break;
+                        }
+                    }
+                }
+                // Release has exclusive ownership and no callback can add to
+                // the finite queue. Drain committed receipts only.
+                while rx.consume_next(&mut meter, &mut emit)? {}
+                Ok(())
+            })
+            .ok()?;
+        Some(Self {
+            tx,
+            close,
+            worker: Some(worker),
+        })
+    }
+
+    pub fn observe_native_callback(
+        &mut self,
+        native: NativeHostObservation,
+        admission: u8,
+        samples: &[f32],
+    ) -> bool {
+        self.tx.observe_native_callback(native, admission, samples)
+    }
+
+    pub fn release(mut self) -> std::thread::Result<Result<(), InputError>> {
+        self.stop()
+    }
+
+    fn stop(&mut self) -> std::thread::Result<Result<(), InputError>> {
+        let Some(worker) = self.worker.take() else {
+            return Ok(Ok(()));
+        };
+        self.close.store(true, std::sync::atomic::Ordering::Release);
+        worker.thread().unpark();
+        worker.join()
+    }
+}
+
+impl Drop for PreparedPlaybackIngress {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
 #[cfg(test)]
 #[path = "playback_run_ingress_tests.rs"]
 mod tests;
