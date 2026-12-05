@@ -114,6 +114,53 @@ pub unsafe extern "C" fn kirin_hypha_watch_set_measurement(
     }));
 }
 
+/// Non-audio producer only. A zero revision or unsupported code retires the optional field.
+///
+/// # Safety
+/// The engine must be null or live and serialized against destruction. If non-null
+/// and len is 1..=320, label must cover that many readable bytes for this call.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_watch_set_reference_lu(
+    handle: *mut KirinHyphaEngine,
+    window: u8,
+    zero: u8,
+    delta_lu: f64,
+    zero_lufs: f64,
+    revision: u64,
+    label: *const u8,
+    len: usize,
+) {
+    use kirin_measure::watch_link::{ReferenceLu, ReferenceLuWindow, ReferenceLuZero};
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(engine) = (unsafe { handle.as_ref() }) else {
+            return;
+        };
+        let sample = (|| {
+            let window = match window {
+                0 => ReferenceLuWindow::Momentary,
+                1 => ReferenceLuWindow::ShortTerm,
+                2 => ReferenceLuWindow::Integrated,
+                _ => return None,
+            };
+            let zero = match zero {
+                0 => ReferenceLuZero::NoSong,
+                1 => ReferenceLuZero::NoValue,
+                2 => ReferenceLuZero::Ready,
+                _ => return None,
+            };
+            let name = if len == 0 {
+                ""
+            } else if !label.is_null() && len <= 320 {
+                std::str::from_utf8(unsafe { std::slice::from_raw_parts(label, len) }).ok()?
+            } else {
+                return None;
+            };
+            ReferenceLu::new(window, zero, delta_lu, zero_lufs, revision, name)
+        })();
+        engine.watch_share.set_reference_lu(sample);
+    }));
+}
+
 /// Message-thread only. A zero time means closed; unsupported tuples carry no view.
 ///
 /// # Safety
