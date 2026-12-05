@@ -86,7 +86,8 @@ int main (int argc, char** argv)
                         }
                     }
                 }
-                if (! found) juce::Thread::sleep (25);
+                // Poll publication every 100 ms within the eight-second deadline.
+                if (! found) juce::Thread::sleep (100);
             }
             if (! found) { std::cerr << "headless Watch restore produced no matching context\n"; return 1; }
         }
