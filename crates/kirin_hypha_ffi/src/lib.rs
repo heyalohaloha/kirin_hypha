@@ -90,6 +90,7 @@ mod identity_registry;
 mod legacy_nih_state;
 mod meter_observation_ffi;
 mod meter_session_ffi;
+mod playback_ingress_ffi;
 mod observatory_progress;
 pub use meter_observation_ffi::*;
 mod pair_binding;
