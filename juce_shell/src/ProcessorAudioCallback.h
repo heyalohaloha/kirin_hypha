@@ -34,7 +34,19 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
           outputPresentationSamples, looping, auxiliaryClock, callbackNanos] = processClock;
     juce::ignoreUnused (looping, callbackNanos); // Used by the comparison paths below.
     lastPlaying.store (playing, std::memory_order_release); // POST pair lock reads this
-    if (role == Role::Post && candidateMeasurementIsolated())
+    const bool measurementIsolated = role == Role::Post && candidateMeasurementIsolated();
+    if (role == Role::Post)
+    {
+        using Transport = hypha::PlaybackIngressOwner::Transport;
+        const auto report = lastHostTransport.load (std::memory_order_acquire);
+        const auto transport = report == HostTransportReport::playing ? Transport::playing
+            : report == HostTransportReport::stopped ? Transport::stopped : Transport::unknown;
+        playbackIngress.observe (buffer.getArrayOfReadPointers(), numCh, numFrames, transport,
+            hasPosition && clockSource == KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE, positionSamples,
+            isNonRealtime(), bypassed || measurementIsolated || numCh > buffer.getNumChannels()
+                || formatChangeHeld.load (std::memory_order_acquire));
+    }
+    if (measurementIsolated)
     {
         // A/B changes the upstream B input. No normal history, Record, Keep, capture or
         // Reference observer may consume it, including fallback and the downstream return.

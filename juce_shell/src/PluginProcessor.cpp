@@ -75,7 +75,8 @@ void KirinHyphaProcessorBase::releaseResources()
     // editor fall back to Watch/Keep mid-bounce. Keep the handle alive until destructor or an
     // incompatible prepareToPlay rebuild.
     // Offline bounce end is not user intent either. Record stop authority stays with explicit
-    // Stop/All Stop and the IO-thread idle timeout; this callback intentionally does nothing.
+    // Stop/All Stop and the IO-thread idle timeout. Drain only the independent playback ingress.
+    playbackIngress.release();
 }
 
 void KirinHyphaProcessorBase::updateTrackProperties (const TrackProperties& properties)

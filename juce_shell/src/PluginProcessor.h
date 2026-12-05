@@ -12,6 +12,7 @@
 #include "AutomaticPairState.h"
 #include "HyphaCaptureStateNotification.h"
 #include "HostProcessClock.h"
+#include "HyphaPlaybackIngressOwner.h"
 #include "local_blind/LocalBlindCaptureService.h"
 #include "local_blind/LocalBlindProductSession.h"
 #include "local_blind/LocalBlindAdmission.h"
@@ -419,6 +420,8 @@ private:
     std::atomic<int> localBlindPdcValidationIssue { 0 };
 #endif
 
+    void prepareEngineForHost (double sampleRate, int samplesPerBlock);
+    hypha::PlaybackIngressOwner playbackIngress; // host-quiescent lifecycle; no Watch publication
     juce::AudioParameterBool* bypassParam = nullptr;   // owned by AudioProcessor (addParameter)
     std::vector<float> interleaveScratch;              // pre-allocated in prepareToPlay (RT-safe; no alloc in processBlock)
     size_t scratchCapacitySamples = 0;                 // B-125: cached interleaveScratch capacity (prealloc-max); processBlock's oversized guard

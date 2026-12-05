@@ -29,6 +29,13 @@ namespace
 
 void KirinHyphaProcessorBase::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    if (role == Role::Post)
+        playbackIngress.prepare (sampleRate, getTotalNumInputChannels(), samplesPerBlock);
+    prepareEngineForHost (sampleRate, samplesPerBlock);
+}
+
+void KirinHyphaProcessorBase::prepareEngineForHost (double sampleRate, int samplesPerBlock)
+{
     const int numCh = getTotalNumInputChannels();
     // Pre-allocate the interleave scratch so processBlock never allocates (RT-safe).
     // B-125 (b): prealloc-max — size to max(declared block, kOversizeHeadroomFrames) frames
@@ -177,5 +184,5 @@ void KirinHyphaProcessorBase::applyHeldFormatIfRecordReleased()
     // suspendProcessing() is NOT the alternative here: it makes the host emit an empty buffer,
     // which would mute the user's audio. Blocking briefly keeps A passing (R-12).
     const juce::ScopedLock audioCallback (getCallbackLock());
-    prepareToPlay (sampleRate, blockFrames);
+    prepareEngineForHost (sampleRate, blockFrames); // no ingress join under the callback lock
 }
