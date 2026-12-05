@@ -82,3 +82,45 @@ fn rejected_capture_and_playing_without_pcm_never_finalize_as_complete() {
         assert!(runs[0].incomplete);
     }
 }
+
+#[test]
+fn native_callback_rejects_malformed_codes_and_short_pcm_without_orphan_samples() {
+    let (mut tx, mut rx) = playback_ingress(5, 8, 1, 4).unwrap();
+    let mut meter = HostPlaybackMeter::new(1, 1, ChannelLayout::mono());
+    let native = NativeHostObservation {
+        project_frame: 10,
+        frames: 2,
+        sample_rate: 48_000,
+        transport: 2,
+        position_valid: 1,
+        offline: 0,
+    };
+    let stop = NativeHostObservation {
+        transport: 1,
+        position_valid: 0,
+        ..native
+    };
+    assert!(tx.observe_native_callback(native, 2, &[0.1; 2]));
+    assert!(!tx.observe_native_callback(
+        NativeHostObservation {
+            project_frame: 12,
+            ..native
+        },
+        2,
+        &[0.4]
+    ));
+    assert!(!tx.observe_native_callback(
+        NativeHostObservation {
+            project_frame: 14,
+            ..native
+        },
+        99,
+        &[]
+    ));
+    assert!(tx.observe_native_callback(stop, 0, &[]));
+    assert_eq!(tx.pcm.slots(), 6, "rejected callbacks left no PCM");
+    let mut runs = Vec::new();
+    while rx.consume_next(&mut meter, |r| runs.push(r)).unwrap() {}
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].incomplete);
+}

@@ -1,6 +1,7 @@
 //! Fixed-capacity internal PCM/host-event handoff. A descriptor is the commit
 //! record for its sample span. Stop observations may commit with no samples.
 use crate::{
+    playback_host_observation::NativeHostObservation,
     playback_run_host::{HostBlock, HostPlaybackMeter},
     playback_run_meter::{FinalizedRun, InputError},
 };
@@ -74,6 +75,29 @@ impl PlaybackIngressTx {
     /// if the missing callback had no samples. The next receipt owns the loss.
     pub fn note_discontinuity(&mut self) {
         self.lost = true;
+    }
+
+    /// Map the native callback's single admission code to the bounded handoff.
+    /// The input slice is borrowed only for this call. An inconsistent receipt
+    /// cannot manufacture valid samples or preserve a run across a gap.
+    pub fn observe_native_callback(
+        &mut self,
+        native: NativeHostObservation,
+        admission: u8,
+        samples: &[f32],
+    ) -> bool {
+        let Some(block) = native.into_host_block() else {
+            self.note_discontinuity();
+            return false;
+        };
+        let admission = match admission {
+            0 if samples.is_empty() => CallbackAdmission::NoPcm,
+            2 if block.playing == Some(true) && !block.offline && block.frames != 0 => {
+                CallbackAdmission::Pcm(samples)
+            }
+            _ => CallbackAdmission::Rejected,
+        };
+        self.observe_callback(block, admission)
     }
 
     /// Keep stopped/unknown transport observations even without PCM. While a

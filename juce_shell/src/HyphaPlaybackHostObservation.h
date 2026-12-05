@@ -21,7 +21,7 @@ struct Observation
 static_assert (std::is_trivial_v<Observation> && std::is_standard_layout_v<Observation>);
 
 enum class PcmFeed : std::uint8_t { notRequested, rejected, accepted };
-enum class Admission : std::uint8_t { noPcm, rejected, pcm };
+enum class Admission : std::uint8_t { noPcm = 0, rejected = 1, pcm = 2 };
 
 // Only a fully admitted native callback owns a contiguous PCM span. A
 // clipped Record window is not proof of the missing callback frames.
