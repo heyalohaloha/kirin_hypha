@@ -1,0 +1,107 @@
+//! Translate a host callback observation into at most two slice-relative edges.
+//! This does not transport PCM, publish a Watch field, or own a DAW callback.
+use crate::playback_run_meter::{Change, Edge};
+
+#[derive(Clone, Copy, Debug)]
+pub struct HostBlock {
+    pub playing: Option<bool>,
+    pub position: Option<i64>,
+    pub frames: usize,
+    pub sample_rate: u32,
+    pub offline: bool,
+    /// Active loop bounds in host frames, if explicitly reported, [start,end).
+    pub loop_points: Option<(i64, i64)>,
+}
+
+pub struct HostEdges {
+    entries: [Edge; 2],
+    len: usize,
+}
+
+impl HostEdges {
+    fn new(changes: &[Change]) -> Self {
+        let mut entries = [Edge {
+            offset: 0,
+            change: Change::Stop,
+        }; 2];
+        for (slot, change) in entries.iter_mut().zip(changes) {
+            slot.change = *change;
+        }
+        Self {
+            entries,
+            len: changes.len(),
+        }
+    }
+
+    pub fn as_slice(&self) -> &[Edge] {
+        &self.entries[..self.len]
+    }
+}
+
+#[derive(Default)]
+pub struct HostPlaybackEdges {
+    // A mid-play attach cannot prove the beginning of a complete run.
+    armed: bool,
+    prior: Option<Prior>,
+}
+
+struct Prior {
+    position: i64,
+    expected: i64,
+    rate: u32,
+}
+
+impl HostPlaybackEdges {
+    /// Hosts can signal boundaries only at the block start through this
+    /// interface. A loop inside a block cannot be dated from the next block.
+    /// A genuine stop is valid even if the host supplies no stopped position.
+    pub fn update(&mut self, b: HostBlock) -> HostEdges {
+        if !b.offline && b.playing == Some(false) {
+            self.armed = true;
+            return if self.prior.take().is_some() {
+                HostEdges::new(&[Change::Stop])
+            } else {
+                HostEdges::new(&[])
+            };
+        }
+        let next = b.position.and_then(|pos| {
+            let n = i64::try_from(b.frames).ok()?;
+            Some(Prior {
+                position: pos,
+                expected: pos.checked_add(n)?,
+                rate: b.sample_rate,
+            })
+        });
+        let Some(next) = next.filter(|_| !b.offline && b.playing == Some(true)) else {
+            self.armed = false;
+            return if self.prior.take().is_some() {
+                HostEdges::new(&[Change::Missing, Change::Stop])
+            } else {
+                HostEdges::new(&[])
+            };
+        };
+        if !self.armed {
+            return HostEdges::new(&[]);
+        }
+        let change = match self.prior.as_ref() {
+            None => Some(Change::Start(next.rate)),
+            Some(prev) if prev.rate != next.rate => Some(Change::Rate(next.rate)),
+            Some(prev) if prev.expected != next.position => {
+                let wrap = b.loop_points.is_some_and(|(start, end)| {
+                    start < end
+                        && (start..end).contains(&prev.position)
+                        && prev.expected == end
+                        && next.position == start
+                });
+                Some(if wrap { Change::Loop } else { Change::Seek })
+            }
+            Some(_) => None,
+        };
+        self.prior = Some(next);
+        HostEdges::new(change.as_slice())
+    }
+}
+
+#[cfg(test)]
+#[path = "playback_run_host_tests.rs"]
+mod host_contract;

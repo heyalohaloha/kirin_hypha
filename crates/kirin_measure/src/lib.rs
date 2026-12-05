@@ -72,6 +72,7 @@ pub mod record_drop_commit;
 mod record_entry_lock;
 pub mod record_expected;
 pub mod record_ingress;
+pub mod playback_run_host;
 pub mod playback_run_meter;
 pub mod record_mark;
 mod record_measure_engines;
