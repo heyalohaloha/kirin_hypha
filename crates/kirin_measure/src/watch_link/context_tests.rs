@@ -80,6 +80,7 @@ fn watch_context_contract_budget_omits_focus_then_context_and_legacy_still_reads
         crest: f64,
     }
     let frame = Frame {
+        playback_passes: None,
         mix_display: None,
         name: None,
         measurement: Some(Measurement::Track),

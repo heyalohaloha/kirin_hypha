@@ -228,10 +228,28 @@ impl Writer {
             (link, count, "")
         };
         let mut wire = format!("{prefix},\"link\":{link}{alias}");
+        let mut mix_insert_at = None;
         for (name, json) in &selected[..count] {
+            if *name == "mix_display" && json.starts_with('{') && json.len() > 2 {
+                mix_insert_at = Some(wire.len() + ",\"mix_display\":{".len());
+            }
             wire.push_str(&format!(",\"{name}\":{json}"));
         }
         wire.push('}');
+        if let Some((passes, stamp)) = frame.playback_passes {
+            let omitted_mix = facets.iter().any(|facet| facet.name == "mix_display")
+                && frame.mix_display.is_some()
+                && mix_insert_at.is_none();
+            playback_passes::add_to_watch(
+                &mut wire,
+                mix_insert_at,
+                omitted_mix,
+                next,
+                stamp,
+                passes,
+                MAX_WATCH_BYTES,
+            );
+        }
         let reverse = (!defer_view).then(|| ReverseProjection {
             published_view: if selected[..count].iter().any(|(name, _)| *name == "view") {
                 frame
@@ -267,6 +285,7 @@ fn watch_unselected_name_candidate_never_advances_the_published_meter_sequence()
     let legacy = r#"{"v":2}"#;
     let owner = "synthetic-owner";
     let hidden = Frame {
+        playback_passes: None,
         mix_display: None,
         name: None,
         measurement: None,
@@ -321,6 +340,7 @@ fn watch_selected_privacy_projection_preserves_deferred_view_receipt() {
     };
     let hidden = Frame {
         name: None,
+        playback_passes: None,
         mix_display: None,
         measurement: None,
         channels: 2,

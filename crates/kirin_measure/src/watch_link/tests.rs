@@ -12,6 +12,7 @@ fn read(wire: &str) -> Value {
 }
 fn frame<'a>() -> Frame<'a> {
     Frame {
+        playback_passes: None,
         mix_display: None,
         name: None,
         measurement: None,

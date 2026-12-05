@@ -8,6 +8,10 @@ mod meter_display;
 mod mix_display;
 mod owned_file;
 mod permission;
+mod playback_passes;
+pub use playback_passes::{
+    PlaybackPassEdge, PlaybackPassEnd, PlaybackPassEvent, PlaybackPassMetrics, PlaybackPasses,
+};
 mod reference_lu;
 pub use reference_lu::{ReferenceLu, ReferenceLuWindow, ReferenceLuZero};
 mod request;
@@ -73,6 +77,7 @@ struct Metadata {
     name: Option<String>,
     measurement: Option<Measurement>,
     reference_lu: Option<ReferenceLu>,
+    playback_passes: Option<Arc<PlaybackPasses>>,
     opened: Option<u64>,
     touched: Option<u64>,
     view: Option<WatchView>,
@@ -96,6 +101,13 @@ pub struct WatchMetadata {
     reverse: Mutex<reverse::Reverse>,
 }
 impl WatchMetadata {
+    /// Non-audio producer only; omit or retire observations that do not belong to this owner.
+    pub fn set_playback_passes(&self, pass: Option<Arc<PlaybackPasses>>) {
+        if let Ok(mut current) = self.inner.lock() {
+            Arc::make_mut(&mut current).playback_passes = pass;
+        }
+    }
+
     pub fn set_name(&self, input: Option<&str>) {
         let name = input.and_then(sanitize_track_name);
         if let Ok(mut current) = self.inner.lock() {
@@ -170,6 +182,7 @@ impl WatchMetadata {
 }
 
 struct Frame<'a> {
+    playback_passes: Option<(&'a PlaybackPasses, u64)>,
     mix_display: Option<&'a mix_display::Cached>,
     name: Option<&'a str>,
     measurement: Option<Measurement>,

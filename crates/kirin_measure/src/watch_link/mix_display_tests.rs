@@ -64,6 +64,7 @@ fn decode(wire: String) -> Value {
 
 fn frame(cached: &Cached) -> Frame<'_> {
     Frame {
+        playback_passes: None,
         mix_display: Some(cached),
         name: None,
         measurement: Some(Measurement::TwoMix),

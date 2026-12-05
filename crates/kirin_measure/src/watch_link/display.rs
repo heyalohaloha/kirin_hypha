@@ -234,6 +234,15 @@ impl LocalWatchDisplay {
                 .then_some(row.name.as_deref())
                 .flatten(),
             mix_display,
+            playback_passes: if measurement == Some(Measurement::TwoMix) && !blind && !offline {
+                row.playback_passes.as_deref().zip(
+                    now.duration_since(SystemTime::UNIX_EPOCH)
+                        .ok()
+                        .and_then(|duration| u64::try_from(duration.as_millis()).ok()),
+                )
+            } else {
+                None
+            },
             measurement: row.measurement,
             channels: self.channels,
             sampled_at_ms: meter.as_ref().map(|m| m.1),

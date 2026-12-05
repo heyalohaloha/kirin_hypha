@@ -137,6 +137,7 @@ fn watch_mix_display_cpu_benchmark() {
                 None
             };
             let frame = Frame {
+                playback_passes: None,
                 mix_display: cached,
                 name: None,
                 measurement: Some(Measurement::TwoMix),
