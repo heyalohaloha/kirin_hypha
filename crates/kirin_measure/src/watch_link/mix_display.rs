@@ -1,5 +1,5 @@
 //! Optional POST Watch facts: 2MIX LEVEL/SPACE/FREQ, or TRACK FREQ alone.
-use super::{Facet, FacetBody, Frame, Measurement};
+use super::{Facet, FacetBody, Frame, Measurement, ReferenceLu};
 use crate::channel_layout::ChannelRole;
 use crate::meter_session::{MeterSessionPublication, MeterSessionSnapshot, WatchObservation};
 use crate::spectrum_runtime::{SpectrumRuntime, WatchSpectrumProof};
@@ -19,6 +19,7 @@ pub(super) struct Cache {
     measurement: Option<Measurement>,
     revision: u64,
     cached: Option<Cached>,
+    reference_lu: Option<ReferenceLu>,
 }
 
 pub(super) struct Cached {
@@ -44,6 +45,28 @@ impl Cache {
             // Within either shape the existing rate limit remains 5 Hz.
             self.last_build = None;
         }
+    }
+
+    pub(super) fn select_reference_lu(&mut self, value: Option<&ReferenceLu>) -> Option<()> {
+        if self.reference_lu.as_ref() == value {
+            return Some(());
+        }
+        self.reference_lu = value.cloned();
+        if let Some(cached) = self.cached.as_mut() {
+            // Redact an old song/window/availability immediately, before the next 5 Hz build.
+            if cached
+                .sample
+                .reference_lu
+                .as_ref()
+                .is_some_and(|old| value.is_none_or(|new| !old.same_source(new)))
+            {
+                self.revision = self.revision.checked_add(1)?;
+                cached.revision = self.revision;
+                cached.sample.reference_lu = None;
+                cached.encoded.get_mut().take();
+            }
+        }
+        Some(())
     }
 
     pub(super) fn clear(&mut self) {
@@ -132,6 +155,9 @@ impl Cache {
                 Measurement::TwoMix => Sample::from(fresh.as_ref()?),
                 Measurement::Track => Sample::track(),
             };
+            if measurement == Measurement::TwoMix {
+                sample.reference_lu = self.reference_lu.clone();
+            }
             let spectrum_proof = spectrum_read.and_then(|(proof, _, frames)| {
                 sample.spectrum = Spectrum::from_frames(&frames?);
                 sample.spectrum.as_ref().map(|_| proof)
@@ -208,6 +234,8 @@ struct Sample {
     #[serde(skip_serializing_if = "Option::is_none")]
     space: Option<Space>,
     spectrum: Option<Spectrum>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reference_lu: Option<ReferenceLu>,
 }
 
 impl Sample {
@@ -216,6 +244,7 @@ impl Sample {
             level: None,
             space: None,
             spectrum: None,
+            reference_lu: None,
         }
     }
 }
@@ -306,6 +335,7 @@ impl From<&MeterSessionSnapshot> for Sample {
                 ),
             }),
             spectrum: None,
+            reference_lu: None,
         }
     }
 }

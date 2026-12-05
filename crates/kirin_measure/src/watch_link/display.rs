@@ -198,7 +198,19 @@ impl LocalWatchDisplay {
             .zip(self.publication.as_deref())
             .zip(meter.as_ref().map(|meter| meter.1));
         let spectrum = (!blind).then_some(self.spectrum.as_deref()).flatten();
-        let mix_display = match (measurement, mix_inputs, spectrum, view) {
+        let reference_lu = (measurement == Some(Measurement::TwoMix) && !blind && !offline)
+            .then_some(row.reference_lu.as_ref())
+            .flatten();
+        let valid_reference = mix_cache.select_reference_lu(reference_lu).is_some();
+        if !valid_reference {
+            mix_cache.clear();
+        }
+        let mix_display = match (
+            measurement.filter(|_| valid_reference),
+            mix_inputs,
+            spectrum,
+            view,
+        ) {
             (Some(Measurement::TwoMix), Some(((observation, publication), stamp)), spectrum, _) => {
                 // BLIND keeps ordinary 2MIX LEVEL/SPACE, but not FREQ.
                 mix_cache.read_with_spectrum(publication, observation, stamp, monotonic, spectrum)

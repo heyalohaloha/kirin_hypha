@@ -8,6 +8,8 @@ mod meter_display;
 mod mix_display;
 mod owned_file;
 mod permission;
+mod reference_lu;
+pub use reference_lu::{ReferenceLu, ReferenceLuWindow, ReferenceLuZero};
 mod request;
 #[cfg(all(test, target_os = "macos"))]
 mod request_contention_tests;
@@ -70,6 +72,7 @@ impl Serialize for Cause {
 struct Metadata {
     name: Option<String>,
     measurement: Option<Measurement>,
+    reference_lu: Option<ReferenceLu>,
     opened: Option<u64>,
     touched: Option<u64>,
     view: Option<WatchView>,
@@ -105,6 +108,15 @@ impl WatchMetadata {
         if let Ok(mut current) = self.inner.lock() {
             if current.measurement != measurement {
                 Arc::make_mut(&mut current).measurement = measurement;
+            }
+        }
+    }
+
+    /// Non-audio producer only. None clears the optional Watch Reference field.
+    pub fn set_reference_lu(&self, observation: Option<ReferenceLu>) {
+        if let Ok(mut current) = self.inner.lock() {
+            if current.reference_lu != observation {
+                Arc::make_mut(&mut current).reference_lu = observation;
             }
         }
     }
