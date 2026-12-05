@@ -188,7 +188,11 @@ impl KirinHyphaEngine {
             // An unavailable owner observation cannot authorize selection.
             if !automatic {
                 if let Ok(mut notice) = self.keep_action_notice.write() {
-                    *notice = Some("PRE already in use".to_string());
+                    let message = match observation {
+                        ManualPairSelection::OwnedByOther => "PRE already in use",
+                        _ => "Could not confirm whether this PRE is in use. Select it again.",
+                    };
+                    *notice = Some(message.to_string());
                 }
             }
             return PairCandidateResult::Rejected;

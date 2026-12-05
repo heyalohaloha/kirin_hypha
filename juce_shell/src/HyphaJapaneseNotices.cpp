@@ -80,6 +80,7 @@ const Entry entries[] = {
     { "PRE changed", u8"PREが変わりました" },
     // Sent up by the Rust engine when a pair cannot be taken or armed.
     { "PRE already in use", u8"このPREは使用中です" },
+    { "Could not confirm whether this PRE is in use. Select it again.", u8"このPREが使用中か確かめられませんでした。もう一度選んでください。" },
     { "PRE or Blind Compare already in use", u8"PREかBlind Compareが使用中です" },
     { "Maximum 12 pairs reached", u8"ペアは最大12組です" },
     { "PRE and POST timed out. Try Keep again.", u8"PRE/POST時間切れ。Keepを押し直してください。" },

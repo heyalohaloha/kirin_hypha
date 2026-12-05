@@ -87,11 +87,20 @@ fn manual_pair_selection_during_contention_preserves_the_current_binding() {
     assert_eq!(second.pair_binding.generation(), generation);
     assert_eq!(
         second.keep_action_notice.read().unwrap().as_deref(),
-        Some("PRE already in use")
+        Some("Could not confirm whether this PRE is in use. Select it again.")
     );
     assert!(
         second.select_pair_candidate_at("pre-a", root, true) == PairCandidateResult::Rejected,
         "a proven foreign owner still rejects selection"
+    );
+    assert_eq!(
+        second.keep_action_notice.read().unwrap().as_deref(),
+        Some("Could not confirm whether this PRE is in use. Select it again."),
+        "automatic rejection must not overwrite a manual notice"
+    );
+    assert_eq!(
+        second.select_pair_candidate_at("pre-a", root, false),
+        PairCandidateResult::Rejected
     );
     assert_eq!(
         second.keep_action_notice.read().unwrap().as_deref(),
@@ -111,9 +120,13 @@ fn manual_pair_selection_during_contention_preserves_the_current_binding() {
     )
     .unwrap();
     assert_eq!(
-        second.select_pair_candidate_at("pre-unreadable", root, true),
+        second.select_pair_candidate_at("pre-unreadable", root, false),
         PairCandidateResult::Rejected
     );
     assert_eq!(second.paired_pre_locator().unwrap(), saved);
     assert_eq!(second.pair_binding.generation(), generation);
+    assert_eq!(
+        second.keep_action_notice.read().unwrap().as_deref(),
+        Some("Could not confirm whether this PRE is in use. Select it again.")
+    );
 }
