@@ -193,15 +193,14 @@ fn rejects_replay_and_bad_edges_without_moving_cursor() {
     m.consume(0, &[0.1; 8], &[edge(0, start(48_000))], |_| panic!())
         .unwrap();
     assert!(m.consume(7, &[0.1; 2], &[], |_| panic!()).is_err());
-    assert!(
-        m.consume(
+    assert!(m
+        .consume(
             8,
             &[0.1; 2],
             &[edge(2, Change::Stop), edge(1, Change::Seek)],
             |_| panic!()
         )
-        .is_err()
-    );
+        .is_err());
     m.consume(8, &[0.1; 2], &[edge(2, Change::Stop)], |s| {
         assert_eq!(s.end, 10)
     })
