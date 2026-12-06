@@ -14,11 +14,11 @@ static uint32_t channelsSeen = 0;
 static size_t samplesSeen = 0;
 
 extern "C" bool kirin_playback_ingress_prepare_slot (
-    KirinPlaybackIngress** slot, uint64_t, uint64_t, uint32_t channels, uint32_t maxFrames)
+    KirinPlaybackIngress** slot, uint64_t, uint64_t, uint32_t channels, uint32_t declaredFrames)
 {
     ++prepared;
     assert (slot && !*slot && (channels == 1 || channels == 2)
-            && maxFrames == hypha::kOversizeHeadroomFrames);
+            && declaredFrames > 0 && declaredFrames <= hypha::kOversizeHeadroomFrames);
     channelsSeen = channels;
     if (!allowPrepare) return false;
     *slot = &fake;

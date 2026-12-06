@@ -40,7 +40,8 @@ public:
         if (source == 0)
             source = nextSource.fetch_add (1, std::memory_order_relaxed);
         if (epoch == UINT64_MAX || ! kirin_playback_ingress_prepare_slot (
-                &owner, source, ++epoch, static_cast<uint32_t> (channelCount), static_cast<uint32_t> (frames)))
+                &owner, source, ++epoch, static_cast<uint32_t> (channelCount),
+                static_cast<uint32_t> (std::max (1, maximumBlock))))
             return;
         channels = channelCount;
         rate = static_cast<uint32_t> (rateHz);

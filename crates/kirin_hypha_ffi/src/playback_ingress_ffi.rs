@@ -12,7 +12,13 @@ use std::{
 // Keep in sync with hypha::kOversizeHeadroomFrames, covered at the FFI boundary.
 const MAX_FRAMES: usize = 262_144;
 const RECEIPTS: usize = 32;
+// The receipt ring stores metadata only; the PCM ring is one shared stream.
 const BLOCKS_OF_PCM: usize = 8;
+
+fn capture_geometry(declared_frames: usize, channels: usize) -> (usize, usize) {
+    let ring_frames = (declared_frames * BLOCKS_OF_PCM).max(MAX_FRAMES);
+    (MAX_FRAMES * channels, ring_frames * channels)
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -43,16 +49,17 @@ pub extern "C" fn kirin_playback_ingress_prepare(
         let Some(layout) = ChannelLayout::mono_or_stereo_by_count(channels as usize) else {
             return ptr::null_mut();
         };
-        let max_samples = max_frames as usize * layout.channel_count();
+        let (max_samples, ring_samples) =
+            capture_geometry(max_frames as usize, layout.channel_count());
         let summary = Arc::new(Mutex::new(PlaybackIngressSummary::default()));
         let worker_summary = Arc::clone(&summary);
         let owner = PreparedPlaybackIngress::prepare(
             RECEIPTS,
-            max_samples * BLOCKS_OF_PCM,
+            ring_samples,
             source,
             epoch,
             layout,
-            max_frames as usize,
+            MAX_FRAMES,
             move |run| {
                 // Only the non-RT worker writes. The caller reads after join.
                 let mut out = worker_summary.lock().unwrap();
@@ -215,6 +222,32 @@ mod tests {
         }
         assert!(kirin_playback_ingress_prepare(1, 1, 0, 2).is_null());
         assert!(kirin_playback_ingress_prepare(1, 1, 2, u32::MAX).is_null());
+    }
+
+    #[test]
+    fn playback_ingress_ffi_shared_pcm_ring_keeps_depth_and_headroom() {
+        assert_eq!(capture_geometry(512, 2), (524_288, 524_288));
+        assert_eq!(capture_geometry(32_768, 2), (524_288, 524_288));
+        assert_eq!(capture_geometry(65_536, 2), (524_288, 1_048_576));
+
+        use kirin_measure::playback_run_ingress::playback_ingress;
+        const DECLARED: usize = 32_768;
+        let (_, ring_samples) = capture_geometry(DECLARED, 1);
+        let mut declared = playing_observation();
+        declared.frames = DECLARED as u32;
+        let mut largest = declared;
+        largest.frames = MAX_FRAMES as u32;
+        let (mut tx, _rx) = playback_ingress(RECEIPTS, ring_samples, 1, MAX_FRAMES).unwrap();
+        let samples = vec![0.2; DECLARED];
+        assert!((0..BLOCKS_OF_PCM).all(|_| tx.observe_native_callback(declared, 2, &samples)));
+        assert!(!tx.observe_native_callback(declared, 2, &samples));
+        let (mut tx, _rx) = playback_ingress(RECEIPTS, ring_samples, 1, MAX_FRAMES).unwrap();
+        assert!(tx.observe_native_callback(declared, 2, &samples));
+        assert!(!tx.observe_native_callback(largest, 2, &vec![0.3; MAX_FRAMES]));
+        // A rejected maximum-size transfer must not consume any sample space.
+        assert!((1..BLOCKS_OF_PCM).all(|_| tx.observe_native_callback(declared, 2, &samples)));
+        let (mut tx, _rx) = playback_ingress(RECEIPTS, ring_samples, 1, MAX_FRAMES).unwrap();
+        assert!(tx.observe_native_callback(largest, 2, &vec![0.4; MAX_FRAMES]));
     }
 
     fn playing_observation() -> NativeHostObservation {
