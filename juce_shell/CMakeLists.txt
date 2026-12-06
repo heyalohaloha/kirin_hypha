@@ -601,6 +601,28 @@ if(KIRIN_HYPHA_BUILD_AUDIO_TRANSPARENCY_TESTS)
         juce::juce_recommended_warning_flags)
 endif()
 
+option(KIRIN_HYPHA_BUILD_SURROUND_ADMISSION_TEST
+    "Build the isolated surround admission contract, without loading a host" ON)
+if(KIRIN_HYPHA_BUILD_SURROUND_ADMISSION_TEST)
+    enable_testing()
+    juce_add_console_app(KirinSurroundProductAdmissionContractTests
+        PRODUCT_NAME "Kirin Surround Product Admission Contract Tests")
+    target_sources(KirinSurroundProductAdmissionContractTests PRIVATE
+        tests/SurroundProductAdmissionContractTest.cpp)
+    target_include_directories(KirinSurroundProductAdmissionContractTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../crates/kirin_hypha_ffi/include)
+    target_compile_definitions(KirinSurroundProductAdmissionContractTests PRIVATE
+        JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_compile_options(KirinSurroundProductAdmissionContractTests PRIVATE
+        ${KIRIN_SOURCE_ENCODING_ARGS})
+    target_link_libraries(KirinSurroundProductAdmissionContractTests PRIVATE
+        juce::juce_audio_processors
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+    add_test(NAME kirin_surround_product_admission_contract
+        COMMAND KirinSurroundProductAdmissionContractTests)
+endif()
+
 option(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS
     "Build the native-font and fixed-geometry UI render contract test" OFF)
 include(cmake/LocalBlind.cmake)

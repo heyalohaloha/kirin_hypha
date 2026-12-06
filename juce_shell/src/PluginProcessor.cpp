@@ -1,3 +1,4 @@
+#include "SurroundProductAdmission.h"
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "HyphaPluginFormat.h"
@@ -108,14 +109,8 @@ void KirinHyphaProcessorBase::hostComponentActivationChanged (bool active)
 
 bool KirinHyphaProcessorBase::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-    const auto& mainIn  = layouts.getMainInputChannelSet();
-    const auto& mainOut = layouts.getMainOutputChannelSet();
-
-    if (mainIn != mainOut)
-        return false;
-
-    // Exact 5.1 stays in the measurement core; hosts are not offered it until surround acceptance.
-    return mainOut == juce::AudioChannelSet::mono() || mainOut == juce::AudioChannelSet::stereo();
+    // No authoritative wrapper witness is passed by the product. Keep 5.1 closed.
+    return kirin::surround_product_admission::supports (layouts);
 }
 
 #include "chain_trace/ChainTraceScope.h"
