@@ -62,7 +62,11 @@ void KirinHyphaEditor::configureLiveBlind()
     {
         if (liveBlindView.preferenceTrial().planned() > 0)
             processorRef.revealLiveBlindPreference (liveBlindView.state().generation, liveBlindView.state().trial.epoch);
-        else processorRef.revealLiveBlind();
+        else
+        {
+            refreshLiveBlind(); // a new settled position can revoke a GUESS before the next editor timer
+            if (liveBlindView.screen().revealEnabled) processorRef.revealLiveBlind();
+        }
         refreshLiveBlind();
     };
 }

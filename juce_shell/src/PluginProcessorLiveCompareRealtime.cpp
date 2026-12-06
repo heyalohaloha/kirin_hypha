@@ -238,7 +238,7 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
     { return levelSame ? target * levelShift : levelHeld ? std::min (target, levelCap) : target; };
     const float levelGain = levelSame ? 1.0f : gain; // the ratio is 1/gain: PRE exactly at unity
     const bool blindLive = blindCommand.active() && ! blindRejected && ! finishing;
-    bool rendered = false, preRemaining = false, hearingCommon = false, hearingActual = false, hearingChecked = false, hearingBounded = false;
+    bool rendered = false, preRemaining = false, hearingCommon = false, hearingActual = false, hearingChecked = false, hearingBounded = false, hearingObservedK = false;
     liveCompare.ring.withRealtime ([&] (SharedRingMapping& mapping)
     {
         auto* ring = mapping.ring();
@@ -357,7 +357,7 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
                                                    cycleUnverified ? Reason::cycleUnverified : Reason::none,
                                                    trace != nullptr ? &trace->decision : nullptr,
                                                    { liveCompare.alignContext (ring), liveCompareAutoAlign(), preSelected && ! compensationOff, true,
-                                                     { candidateToken != 0 && ! candidateReturning, liveCompare.alignPeer.load (std::memory_order_acquire), liveCompare.alignConditions.load (std::memory_order_acquire), compensationRevision } },
+                                                     { candidateToken != 0 && ! candidateReturning, liveCompare.alignPeer.load (std::memory_order_acquire), liveCompare.alignConditions.load (std::memory_order_acquire), compensationRevision }, blindCommand.word },
                                                    // END releases proof authority while the audio return still needs its fade.
                                                    candidateReturning ? 0 : candidateToken, candidateToken != 0,
                                                    blindLive, spanToken);
@@ -423,7 +423,7 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
             {
                 using Source = hypha::live_compare::RenderReport::AudibleSource;
                 const auto requested = blindCommand.pre() ? Source::pre : Source::post;
-                hearingClock = liveCompare.renderer.alignRevision();
+                hearingClock = liveCompare.renderer.alignRevision(); hearingObservedK = report.observedK;
                 const bool path = blindLive && timingEligible && block.playing && gainCurrent && liveCompare.renderer.alignState().pathProven();
                 const bool samePosition = hearingClock == hearingClockAtEntry && (hearingGeneration & 1u) == 0
                     && hearingGeneration == liveCompare.blindHearing.generation();
@@ -447,7 +447,7 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
     const auto fadeFrames = std::max (1, static_cast<int> (preparedFormat.sampleRate * 0.005 + 0.5));
     if (blindCommand.active()) liveCompare.blind.observeAnswer (blindCommand, (hearingChecked || hearingBounded)
         && hearingGeneration == liveCompare.blindHearing.generation() && liveCompare.gainRevision.load (std::memory_order_acquire) == revision,
-        hearingActual, hearingBounded, hearingGeneration, hearingClock, frames, fadeFrames, std::max (1, static_cast<int> (preparedFormat.sampleRate * hypha::live_compare::BlindHeardBoth::minimumSeconds)), liveCompare.blindAnswerPosition (hearingGeneration));
+        hearingActual, hearingBounded, hearingGeneration, hearingClock, frames, fadeFrames, std::max (1, static_cast<int> (preparedFormat.sampleRate * hypha::live_compare::BlindHeardBoth::minimumSeconds)), liveCompare.blindAnswerPosition (hearingGeneration), hearingObservedK ? frames : 0);
     liveCompare.blindHearing.observe (hearingGeneration, blindCommand.word, frames, fadeFrames,
         hearingCommon && liveCompare.blind.valid (blindCommand) && liveCompare.blind.command().word == blindCommand.word,
         hearingActual, hearingClock, hearingNotice);

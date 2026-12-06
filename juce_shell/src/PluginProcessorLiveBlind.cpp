@@ -328,7 +328,7 @@ LiveBlindStatus KirinHyphaProcessorBase::liveBlindStatus() const
     status.prolongedWait = state.prolongedWait || status.signalWait;
     status.observation = state.observation;
     status.contentHeld = state.contentHeld;
-    status.contentUnmeasured = state.contentUnmeasured;
+    status.contentUnmeasured = state.contentUnmeasured || (status.trial.answerPosition.moving && !status.trial.revealed);
     status.contentNotRemeasured = state.contentNotRemeasured;
     status.contentUnapplied = state.contentUnapplied || status.trial.needsRelisten;
     status.contentLagFrames = state.contentJumpLagFrames;

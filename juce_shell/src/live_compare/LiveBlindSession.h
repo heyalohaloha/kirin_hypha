@@ -36,10 +36,13 @@ struct BlindView
     bool active = false, revealed = false, invalidated = false, firstPre = false;
     int audible = 0, played = 0, selected = 0;
     bool needsRelisten = false, creditCoherent = true;
+    BlindAnswerPosition answerPosition;
     bool usedPostFallback = false; // while listening; an accepted answer, then REVEAL, fixes it (told)
     bool fallbackForTiming = false, fallbackForCeiling = false, timingNotRelistened = false; // why, after REVEAL
     std::uint32_t epoch = 0;
     RecoveryReason reason = RecoveryReason::none;
+    bool acceptsGuessAt (BlindAnswerPosition saved) const noexcept
+    { return creditCoherent && !needsRelisten && (answerPosition.moving || answerPosition == saved); }
 };
 
 // The command is one atomic word, sampled once per audio block. Receipts retain that exact word.
@@ -57,7 +60,7 @@ public:
 
     void start (bool firstPre) noexcept
     {
-        preferenceAnswers = 0; answeredEpoch = 0; publishVotePosition ({}, false);
+        preferenceAnswers = 0; answeredEpoch = 0; publishVotePosition ({}, false); motionSeries.fetch_add (1, std::memory_order_release);
         const auto next = (static_cast<std::uint64_t> (++serial) << 32);
         terminal.store (next, std::memory_order_release);
         request.store (next | 1u | (firstPre ? 4u : 0u), std::memory_order_release);
@@ -65,7 +68,7 @@ public:
 
     void reset() noexcept // a new preparation, or acknowledged END; message thread only
     {
-        preferenceAnswers = 0; answeredEpoch = 0; publishVotePosition ({}, false);
+        preferenceAnswers = 0; answeredEpoch = 0; publishVotePosition ({}, false); motionSeries.fetch_add (1, std::memory_order_release);
         const auto next = static_cast<std::uint64_t> (++serial) << 32;
         terminal.store (next, std::memory_order_release);
         request.store (next, std::memory_order_release);
@@ -90,7 +93,7 @@ public:
         // if its callback sees the request before the message-thread witness is published.
         pressedCommand.store (0);
         pressedHost.store (position.host); pressedCorrection.store (position.correction);
-        pressedFrom.store (previous); pressedMoving.store (movingFor (current.epoch()));
+        pressedFrom.store (previous); pressedMoving.store (movingForTrial());
         pressedCommand.store ((!position.hostPending && (position.correction & 1u) == 0) ? next : 0);
         return true;
     }
@@ -120,11 +123,11 @@ public:
     // answer but does not prove a position or remove the re-listening notice.
     void observeAnswer (BlindCommand cmd, bool scoped, bool actual, bool bounded,
                         std::uint64_t generation, std::uint64_t clock, int frames,
-                        int transition, int interval, BlindAnswerPosition position = {}) noexcept
+                        int transition, int interval, BlindAnswerPosition position = {}, int observedMotionFrames = -1) noexcept
     {
         if (!valid (cmd) || command().word != cmd.word) { answerWarmFrames = answerFrames = 0; return; }
-        updateHostMotion (cmd, position, frames, interval);
-        position.moving = movingFor (cmd.epoch());
+        updateHostMotion (position, observedMotionFrames < 0 ? frames : observedMotionFrames, interval);
+        position.moving = movingForTrial();
         if (position.hostPending || !updateAnswerPosition (cmd, position)) return;
         if (relistenStartingSource != 0)
         {
@@ -202,7 +205,7 @@ public:
     // true means PRE (A in candidate comparison), false means POST (B).
     std::optional<bool> acceptPreference (int source, std::uint32_t expectedEpoch, BlindAnswerPosition position = {}) noexcept
     {
-        const auto cmd = command(); position.moving = movingFor (cmd.epoch());
+        const auto cmd = command(); position.moving = movingForTrial();
         const auto state = view (position);
         if (source < 1 || source > 2 || cmd.epoch() != expectedEpoch || !valid (cmd)
             || state.revealed || state.played != 3 || answeredEpoch == expectedEpoch
@@ -248,7 +251,7 @@ public:
 
     void end() noexcept
     {
-        preferenceAnswers = 0; answeredEpoch = 0; publishVotePosition ({}, false);
+        preferenceAnswers = 0; answeredEpoch = 0; publishVotePosition ({}, false); motionSeries.fetch_add (1, std::memory_order_release);
         const auto cmd = command();
         auto value = terminal.load (std::memory_order_acquire);
         for (int attempt = 0; attempt < 2 && (value >> 32) == cmd.epoch(); ++attempt)
@@ -286,7 +289,8 @@ public:
     {
         auto result = view();
         if (result.revealed) return result; // disclosed history does not change
-        position.moving = movingFor (result.epoch);
+        position.moving = movingForTrial();
+        result.answerPosition = position;
         const bool positionPending = position.hostPending && !position.moving;
         const auto before = playedSequence.load (std::memory_order_acquire);
         const auto word = played.load (std::memory_order_relaxed);
@@ -317,32 +321,34 @@ private:
     static constexpr std::uint64_t usedBit = 1u << 16, timingBit = 1u << 17, ceilingBit = 1u << 18;
     static constexpr std::uint64_t unlistenedBit = 1u << 19, toldBits = usedBit | timingBit | ceilingBit | unlistenedBit;
     static constexpr std::uint64_t relistenBit = 1u << 20;
-    bool movingFor (std::uint32_t trial) const noexcept
+    bool movingForTrial() const noexcept
     {
-        return motionReceipt.load (std::memory_order_acquire) == ((static_cast<std::uint64_t> (trial) << 1) | 1u);
+        const auto owner = motionSeries.load (std::memory_order_acquire) << 1;
+        return motionReceipt.load (std::memory_order_acquire) == (owner | 1u)
+            && owner == (motionSeries.load (std::memory_order_acquire) << 1);
     }
-    // Only repeated proved host steps qualify. The first real step and a settled host still need
-    // both new credits. Use the existing half-second as the minimum step spacing and three such
-    // intervals as its expiry, not as permission to credit a shorter listen.
-    void updateHostMotion (BlindCommand cmd, BlindAnswerPosition p, int frames, int interval) noexcept
+    // Two proved steps, even if too rapid to hear either anew, show a moving clock.
+    // Only observed playing frames age this evidence. A new vote gets a new anonymous
+    // draw, not a new timing history; END and a new trial still end the motion series.
+    void updateHostMotion (BlindAnswerPosition p, int frames, int interval) noexcept
     {
-        const auto owner = static_cast<std::uint64_t> (cmd.epoch()) << 1;
+        const auto owner = motionSeries.load (std::memory_order_acquire) << 1;
         const auto limit = std::max<std::int64_t> (1, 3LL * interval);
-        if (motionTrial != cmd.epoch())
+        if (motionOwner != owner)
         {
-            motionTrial = cmd.epoch(); motionHost = p.host; motionAge = limit + 1; haveMotionStep = false;
+            motionOwner = owner; motionHost = p.host; motionAge = limit + 1; haveMotionStep = false; parkedMotionCredits = 0;
             motionReceipt.store (owner, std::memory_order_release);
         }
         motionAge = std::min (limit + 1, motionAge + std::max (0, frames));
         if (!p.hostPending && p.host != motionHost)
         {
-            const bool recurring = haveMotionStep && motionAge >= interval && motionAge <= limit;
+            const bool recurring = haveMotionStep && motionAge <= limit;
             motionReceipt.store (owner | static_cast<std::uint64_t> (recurring), std::memory_order_release);
             motionHost = p.host; motionAge = 0; haveMotionStep = true;
         }
         else if (motionAge > limit && haveMotionStep)
         {
-            haveMotionStep = false;
+            haveMotionStep = false; parkedMotionCredits = 0;
             motionReceipt.store (owner, std::memory_order_release);
         }
     }
@@ -398,7 +404,10 @@ private:
         const bool departedMotion = sameTrial && answerPosition.moving && !position.moving;
         const bool settlingSameHost = sameTrial && relistening && !departedMotion && answerPosition.host == position.host
             && answerPosition.correction != position.correction && (old & 3u) == 0;
-        const bool carryMotionCredit = sameTrial && position.moving;
+        if (!sameTrial || departedMotion) parkedMotionCredits = 0;
+        else if (!answerPosition.moving && answerPosition.host != position.host && (old & relistenBit) == 0)
+            parkedMotionCredits = old & (3u | unlistenedBit);
+        const auto movingCredits = sameTrial && position.moving ? (old | parkedMotionCredits) & (3u | unlistenedBit) : 0u;
         relistening = !position.moving && (departedMotion || vote.changed (position)
             || (sameTrial && (old & (3u | relistenBit)) != 0));
         if (!settlingSameHost || position.moving)
@@ -406,7 +415,7 @@ private:
         answerEpoch = cmd.epoch(); answerPosition = position;
         answerWarmFrames = answerFrames = 0;
         publishCredit ((static_cast<std::uint64_t> (cmd.epoch()) << 32)
-            | (carryMotionCredit ? old & (3u | unlistenedBit) : 0u) | (relistening ? relistenBit : 0));
+            | movingCredits | (movingCredits ? unlistenedBit : 0u) | (relistening ? relistenBit : 0));
         return true;
     }
     void earn (BlindCommand cmd, std::uint64_t mark) noexcept
@@ -451,10 +460,9 @@ private:
     std::atomic<std::uint64_t> answeredTold { 0 }; // written by the message thread only
     std::atomic<std::uint64_t> voteSequence { 0 }, voteHost { 0 }, voteCorrection { 0 };
     std::atomic<bool> votePresent { false }, voteMoving { false }, playedMoving { false }, pressedMoving { false };
-    std::atomic<std::uint64_t> motionReceipt { 0 };
-    std::uint64_t motionHost = 0; // Audio Thread only
+    std::atomic<std::uint64_t> motionReceipt { 0 }, motionSeries { 1 };
+    std::uint64_t motionHost = 0, motionOwner = 0, parkedMotionCredits = 0; // Audio Thread only
     std::int64_t motionAge = 0;
-    std::uint32_t motionTrial = 0;
     bool haveMotionStep = false;
 };
 static_assert (std::atomic<std::uint64_t>::is_always_lock_free, "Blind receipts must be lock-free");

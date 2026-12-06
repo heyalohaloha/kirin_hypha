@@ -190,6 +190,48 @@ inline void blindReportedLatencyChangesDoNotEarnHearing (int channels)
 }
 // Keep the non-RT content service paused while the renderer changes clocks and is
 // handed a fresh estimate. Playing the held address is not a receipt for that estimate.
+inline void blindBoundarySwitchIntoPreUsesNewCorrection (int channels)
+{
+    using namespace hypha::live_compare;
+    for (const bool firstPre : { false, true })
+    {
+        ChunkedPost chain (channels); chain.setDelay (512); chain.contentK = 512;
+        auto& post = *chain.post;
+        selectPreparedPair (chain, "C16 new-correction boundary pair");
+        require (post.beginLiveBlind() == StartResult::started, "C16 new-correction trial starts");
+        chain.until (400, [&] { return post.liveBlindStatus().stage == BlindStage::active; },
+                     "C16 new-correction trial prepares");
+        LiveTimingFixtureAccess::assignBlind (post, firstPre);
+        const auto hear = [&] (int source, int expectedMask, bool fadeFromOldPre = false) {
+            require (post.selectLiveBlind (source), "C16 selects an actual anonymous path");
+            if (fadeFromOldPre)
+            {
+                chain.requireContentPosition = false; chain.chunk(); // the retiring old address still has its fade oracle
+                chain.requireContentPosition = true;
+            }
+            chain.until (180, [&] {
+                const auto trial = post.liveBlindStatus().trial;
+                return trial.audible == source && trial.played == expectedMask;
+            }, "C16 waits for current-position receipt and active source");
+        };
+        hear (2, 2); hear (1, 3);
+        LiveTimingFixtureAccess::deferContentMonitorForTest (post);
+        require (LiveTimingFixtureAccess::confirmAlignmentForTest (post, 1200), "C16 confirms the measured correction");
+        chain.contentK += 1200; chain.requireContentPosition = true;
+        // No audio callback between publication and this opposite SOURCE request.
+        hear (2, 2, firstPre);
+        const auto intermediate = post.liveBlindStatus();
+        require (intermediate.trial.needsRelisten && !post.revealLiveBlind(),
+                 "C16 either initial assignment has the same notice and cannot disclose after one side");
+        if (!firstPre)
+            require (post.liveCompareAlignFrames() == 1200, "first PRE after full POST uses the published address");
+        hear (1, 3);
+        require (post.liveCompareAlignFrames() == 1200 && post.revealLiveBlind(), "C16 either mapping reveals only after both new sides");
+        chain.clean ("the first PRE and all stable audio preserve the real sample oracle");
+        std::cout << "C16 correction-before-switch: firstPre=" << firstPre
+                  << " firstNewMask=" << intermediate.trial.played << " finalMask=3 wrongPCM=0" << '\n';
+    }
+}
 inline void blindClockProofPrecedesTheNotice (int channels)
 {
     using namespace hypha::live_compare;

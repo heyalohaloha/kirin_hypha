@@ -11,8 +11,10 @@ void Component::resetPreference()
     const auto answer = memory->answer;
     const auto answerGeneration = memory->answerGeneration;
     const auto answerEpoch = memory->answerEpoch;
+    const auto answerPosition = memory->answerPosition;
     *memory = {};
     memory->answer = answer; memory->answerGeneration = answerGeneration; memory->answerEpoch = answerEpoch;
+    memory->answerPosition = answerPosition;
 }
 bool Component::canChangePreferenceRounds() const noexcept
 {

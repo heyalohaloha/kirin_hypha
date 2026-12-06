@@ -125,7 +125,8 @@ int main()
             fillOld (trial);
             constexpr BlindAnswerPosition oneMove { 1, 0 }, settledCorrection { 1, 2 };
             actual (trial, oneMove);
-            require (!trial.reveal (oneMove), "row 5 a single move rejects the old decision");
+            require (!trial.reveal (oneMove) && !trial.view (oneMove).acceptsGuessAt ({}),
+                     "row 5 one settled move holds REVEAL and rejects the old plain GUESS");
             require (trial.select (1, oneMove), "row 5 choose the opposite before the correction settles");
             // A later correction changes the effective read position; no sample at the intermediate
             // address carries over, but the already established anonymous source switch need not repeat.
@@ -134,11 +135,16 @@ int main()
                      "row 5 one new actual source after the correction gets one bit");
             require (trial.select (2, settledCorrection), "row 5 now hear the other source");
             actual (trial, settledCorrection);
-            require (trial.reveal (settledCorrection), "row 5 both real new receipts permit reveal");
+            require (!trial.view (settledCorrection).acceptsGuessAt ({})
+                     && trial.view (settledCorrection).acceptsGuessAt (settledCorrection)
+                     && trial.reveal (settledCorrection),
+                     "row 5 both new receipts permit only a GUESS made at the new position");
         }
         {
             BlindSession trial;
-            fillOld (trial);
+            trial.start (firstPre);
+            require (trial.select (1, {}), "row 4 start with exactly one previously earned source");
+            actual (trial, {});
             constexpr BlindAnswerPosition first { 1, 0 }, second { 2, 0 }, third { 3, 0 };
             clockOnly (trial, first, 188); // one-second fixture clock, no attested audio
             require (!trial.reveal (first), "row 4 the first step alone is not evidence of ongoing motion");
@@ -157,8 +163,22 @@ int main()
             BlindSession trial;
             fillOld (trial);
             constexpr BlindAnswerPosition first { 1, 0 }, second { 2, 0 }, third { 3, 0 };
-            actual (trial, first, 19); actual (trial, second, 19); actual (trial, third, 19);
-            require (!trial.reveal (third), "row 3 rapid 100ms steps never make a stale decision revealable");
+            clockOnly (trial, first, 19);
+            require (!trial.reveal (first), "one unconfirmed step must not release any previously earned result");
+            clockOnly (trial, second, 19); clockOnly (trial, third, 19);
+            const auto moving = trial.view (third);
+            require (moving.played == 3 && moving.timingNotRelistened && moving.answerPosition.moving,
+                     "proved 100ms motion restores only the genuine two already heard sources");
+            for (int i = 0; i < 400; ++i)
+                trial.observeAnswer (trial.command(), false, false, false, 0, third.host, 256, 240, 24000, third, 0);
+            require (trial.view (third).played == 3, "two seconds of stopped callbacks do not make K stationary");
+            const auto round = trial.command().epoch();
+            require (trial.acceptPreference (1, round, third).has_value()
+                     && trial.nextPreferenceWith (round, [] { return true; }) == BlindSession::NextPreference::started,
+                     "a motion-scope vote advances to another anonymous draw");
+            const auto next = trial.command().epoch();
+            require (trial.view (third).played == 0 && trial.view (third).answerPosition.moving
+                     && trial.revealPreference (next, third), "new round keeps timing but starts without heard bits; partial reveal still works");
         }
         {
             BlindSession trial;

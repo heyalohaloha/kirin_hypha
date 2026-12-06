@@ -188,7 +188,10 @@ try
     {
         ReferenceValidationStorageSandbox sandbox;
         hypha::tests::editor_product::ScopedChainTimingStorage preferences (sandbox.directory());
-        if (knownAnswerability) blindAnswerabilityAtUncertainClock (layout == "mono" ? 1 : 2, answerabilityRow);
+        if (knownAnswerability) {
+            blindAnswerabilityAtUncertainClock (layout == "mono" ? 1 : 2, answerabilityRow);
+            if (answerabilityRow == 4) blindAnswerabilityAtUncertainClock (layout == "mono" ? 1 : 2, answerabilityRow, false);
+        }
         if (scenario == "alignment_blind_clock_credit")
         {
             const int channels = layout == "mono" ? 1 : 2;
@@ -223,6 +226,7 @@ try
             blindHoldTellsBothSourcesAlike (layout == "mono" ? 1 : 2);
             blindTellsAddedDelayUntilApplied (layout == "mono" ? 1 : 2);
             blindReportedLatencyChangesDoNotEarnHearing (layout == "mono" ? 1 : 2);
+            blindBoundarySwitchIntoPreUsesNewCorrection (layout == "mono" ? 1 : 2);
             wideSearchReadsEachChannel (layout == "mono" ? 1 : 2);
             wideSearchWeighsEveryCandidate (layout == "mono" ? 1 : 2);
             wideSearchFollowsHypotheses (layout == "mono" ? 1 : 2);
