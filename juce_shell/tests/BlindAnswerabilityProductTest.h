@@ -349,11 +349,14 @@ inline void blindAnswerabilityAtUncertainClock (int channels, int row)
         }
         const auto end = status();
         const auto proof = LiveTimingFixtureAccess::alignmentHearingForTest (post);
+        const auto answerGate = LiveTimingFixtureAccess::answerEvidenceForTest (post);
         std::cout << "Blind answerability row=" << row << " layout=" << channels << " quiet=" << quiet
                   << " syntheticAssignment=" << firstPre << " stage=" << static_cast<int> (end.stage)
                   << " played=" << end.trial.played << " audible=" << end.trial.audible
                   << " answered=" << answered << " revealed=" << revealed << " Kchanges=" << changes
                   << " provedChanges=" << provedChanges << " actualPreFrames=" << chain.answerabilityPreFrames
+                  << " relistenStart=" << answerGate.relistenStart << " creditClock=" << answerGate.clock
+                  << " creditGeneration=" << answerGate.generation << "/" << answerGate.hearingNow
                   << " rapidCredit=" << rapidCredit << " rapidStep=" << rapidStep << " rapidFrame=" << rapidFrame
                   << " rapidBounded=" << rapidBounded << " rapidAgeFrames=" << rapidAge
                   << " rapidSameClock=" << rapidSameClock << " rapidAtExpectedK=" << rapidAtExpectedK

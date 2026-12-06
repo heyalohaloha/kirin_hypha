@@ -189,13 +189,13 @@ public:
     static auto alignmentHearingForTest (const KirinHyphaProcessorBase& processor)
     { return processor.liveCompare.blindHearing.read(); }
    #if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
-    struct AnswerEvidence { std::uint64_t command, generation, clock, hearingNow; int fade, frames; bool bounded; };
+    struct AnswerEvidence { std::uint64_t command, generation, clock, hearingNow; int fade, frames; bool bounded; int relistenStart; };
     // The synthetic host is the sole Audio writer and calls this only outside its callback.
     static AnswerEvidence answerEvidenceForTest (const KirinHyphaProcessorBase& processor)
     {
         const auto& blind = processor.liveCompare.blind;
         return { blind.answerCommand, blind.answerGeneration, blind.answerClock,
-                 processor.liveCompare.blindHearing.generation(), blind.answerWarmFrames, blind.answerFrames, blind.answerBounded };
+                 processor.liveCompare.blindHearing.generation(), blind.answerWarmFrames, blind.answerFrames, blind.answerBounded, blind.relistenStartingSource };
     }
    #endif
     static std::uint64_t blindCorrectionGenerationForTest (const KirinHyphaProcessorBase& processor)

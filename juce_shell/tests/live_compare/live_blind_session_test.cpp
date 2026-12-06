@@ -101,6 +101,79 @@ int main()
         require (trial.view (changed).played == 3 && trial.revealPreference (fresh, changed),
                  "both newly heard sides restore partial reveal without changing the recorded vote");
     }
+    for (const auto firstPre : { false, true })
+    {
+        const auto actual = [&] (BlindSession& trial, BlindAnswerPosition position, int n = 3, bool bounded = false) {
+            for (int i = 0; i < n; ++i)
+                trial.observeAnswer (trial.command(), true, true, bounded, position.correction, position.host,
+                                     256, 240, 24000, position);
+        };
+        const auto clockOnly = [] (BlindSession& trial, BlindAnswerPosition position, int n = 1) {
+            for (int i = 0; i < n; ++i)
+                trial.observeAnswer (trial.command(), false, false, false, position.correction, position.host,
+                                     256, 240, 24000, position);
+        };
+        const auto fillOld = [&] (BlindSession& trial) {
+            trial.start (firstPre);
+            require (trial.select (1), "row 4/5 prepare first label");
+            actual (trial, {});
+            require (trial.select (2), "row 4/5 prepare second label");
+            actual (trial, {});
+        };
+        {
+            BlindSession trial;
+            fillOld (trial);
+            constexpr BlindAnswerPosition oneMove { 1, 0 }, settledCorrection { 1, 2 };
+            actual (trial, oneMove);
+            require (!trial.reveal (oneMove), "row 5 a single move rejects the old decision");
+            require (trial.select (1, oneMove), "row 5 choose the opposite before the correction settles");
+            // A later correction changes the effective read position; no sample at the intermediate
+            // address carries over, but the already established anonymous source switch need not repeat.
+            actual (trial, settledCorrection);
+            require (trial.view (settledCorrection).played == 1 && !trial.reveal (settledCorrection),
+                     "row 5 one new actual source after the correction gets one bit");
+            require (trial.select (2, settledCorrection), "row 5 now hear the other source");
+            actual (trial, settledCorrection);
+            require (trial.reveal (settledCorrection), "row 5 both real new receipts permit reveal");
+        }
+        {
+            BlindSession trial;
+            fillOld (trial);
+            constexpr BlindAnswerPosition first { 1, 0 }, second { 2, 0 }, third { 3, 0 };
+            clockOnly (trial, first, 188); // one-second fixture clock, no attested audio
+            require (!trial.reveal (first), "row 4 the first step alone is not evidence of ongoing motion");
+            clockOnly (trial, second);
+            require (trial.select (1, second), "row 4 choose a source while the host keeps moving");
+            actual (trial, second, 96, true); // 24,320 frames beyond transition, not shorter than 0.5 s
+            require (!trial.reveal (second), "row 4 one real bounded source still cannot reveal");
+            clockOnly (trial, third);
+            require (trial.select (2, third), "row 4 switch to the other source at a successive clock");
+            actual (trial, third, 96, true);
+            require (trial.view (third).played == 3 && trial.view (third).timingNotRelistened,
+                     "row 4 ongoing motion keeps two real receipts with the existing uncertainty fact");
+            require (trial.reveal (third), "row 4 ongoing motion can reveal after both real sources");
+        }
+        {
+            BlindSession trial;
+            fillOld (trial);
+            constexpr BlindAnswerPosition first { 1, 0 }, second { 2, 0 }, third { 3, 0 };
+            actual (trial, first, 19); actual (trial, second, 19); actual (trial, third, 19);
+            require (!trial.reveal (third), "row 3 rapid 100ms steps never make a stale decision revealable");
+        }
+        {
+            BlindSession trial;
+            fillOld (trial);
+            constexpr BlindAnswerPosition first { 1, 0 }, second { 2, 0 };
+            clockOnly (trial, first, 188); clockOnly (trial, second);
+            require (trial.select (1, second), "row 4 stationarity transition first active label");
+            actual (trial, second);
+            require (trial.select (2, second), "row 4 stationarity transition second active label");
+            actual (trial, second);
+            require (trial.view (second).played == 3, "two real labels before settling");
+            actual (trial, second, 320);
+            require (!trial.reveal (second), "confirmed stable K ends moving authority; re-listen at the settled K");
+        }
+    }
     NamedSelection selection;
     selection.select (true);
     const auto old = selection.command();
