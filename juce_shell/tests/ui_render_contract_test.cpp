@@ -7,6 +7,8 @@
 #include "../src/HyphaHoverHelpPreference.h"
 #include "../src/HyphaSpectrumComponent.h"
 #include "../src/HyphaSpectrumGeometry.h"
+#include "../src/HyphaSpectrumTerrain.h"
+#include "../src/HyphaMetricReferenceState.h"
 #include "../src/HyphaSurfaceMaterial.h"
 #include "../src/HyphaTooltipLookAndFeel.h"
 #include "PerceptualHistoryContractTest.h"
@@ -140,6 +142,75 @@ namespace
                     ++count;
         return count;
     }
+    void verifyReferencePreparationStates()
+    {
+        using namespace hypha;
+        using reference_audition::RuntimeState;
+        using reference_audition::AuditionPageState;
+        reference_audition::Snapshot role {};
+        role.state = RuntimeState::verifying;
+        const auto preparing = metric_needle::unmeasured (role, role);
+        KIRIN_REQUIRE (preparing.status == metric_needle::Status::measuring);
+        KIRIN_REQUIRE (preparing.reason == "preparing");
+        role.state = RuntimeState::waiting;
+        role.rejectionCode = "reference_version_unselected";
+        const auto noSelection = metric_needle::unmeasured (role, role);
+        KIRIN_REQUIRE (noSelection.reason == "select_reference_post");
+        role.state = RuntimeState::ready;
+        role.rejectionCode = {};
+        role.auditionPages = AuditionPageState::readFailed;
+        const auto failed = metric_needle::unmeasured (role, role);
+        KIRIN_REQUIRE (failed.status == metric_needle::Status::unavailable);
+        KIRIN_REQUIRE (failed.reason == "read_failed");
+        role.auditionPages = AuditionPageState::waiting;
+        KIRIN_REQUIRE (metric_needle::unmeasured (role, role).status == metric_needle::Status::measuring);
+    }
+
+    void verifySpectrumApertureRow()
+    {
+        KirinSpectrumView frame {};
+        frame.status = KIRIN_SPECTRUM_ACTIVE;
+        frame.has_data = 1;
+        frame.sample_rate = 48'000;
+        frame.aperture_samples = 4'096;
+        frame.fft_size = 8'192;
+        const auto context = hypha::presentation::forEditor (ui::editorWidth, ui::editorHeight);
+
+        for (const auto height : { 139.0f, 140.0f, 160.0f })
+        {
+            const juce::Rectangle<float> plot (12.0f, 12.0f, 380.0f, height);
+            juce::Image backing (juce::Image::ARGB, 408, 184, true);
+            juce::Graphics back (backing);
+            const auto reserved = hypha::spectrum_terrain::paintInstrumentNotes (
+                back, plot, frame, true, context, false, true);
+            if (height < 140.0f)
+            {
+                KIRIN_REQUIRE (reserved.isEmpty());
+                juce::Image empty (juce::Image::ARGB, 408, 184, true);
+                KIRIN_REQUIRE (countDifferentPixels (backing, empty) == 0);
+                continue;
+            }
+            KIRIN_REQUIRE (! reserved.isEmpty());
+            KIRIN_REQUIRE (plot.toNearestInt().contains (reserved));
+            KIRIN_REQUIRE (reserved.getY() > plot.getCentreY());
+            auto rendered = backing.createCopy();
+            {
+                juce::Graphics ink (rendered);
+                hypha::spectrum_terrain::paintInstrumentNotes (ink, plot, frame, true, context);
+            }
+            KIRIN_REQUIRE (countDifferentPixels (backing.getClippedImage (reserved),
+                                                rendered.getClippedImage (reserved)) > 0);
+            auto changedFrame = frame;
+            changedFrame.aperture_samples *= 2;
+            auto changed = backing.createCopy();
+            {
+                juce::Graphics ink (changed);
+                hypha::spectrum_terrain::paintInstrumentNotes (ink, plot, changedFrame, true, context);
+            }
+            KIRIN_REQUIRE (countDifferentPixels (rendered.getClippedImage (reserved),
+                                                changed.getClippedImage (reserved)) > 0);
+        }
+    }
 }
 namespace hypha::tests { void verifyMetricFaceContract(); } using hypha::tests::renderSpectrumAtSize;
 using hypha::tests::renderMidSideSpectrumAtSize;
@@ -147,6 +218,16 @@ int main (int argc, char** argv)
 {
     if (const auto child = hypha::tests::shell_repairs::preferenceWriter (argc, argv); child >= 0) return child;
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
+    if (argc == 2 && std::string_view (argv[1]) == "--reference-preparation-only")
+    {
+        verifyReferencePreparationStates();
+        return 0;
+    }
+    if (argc == 2 && std::string_view (argv[1]) == "--freq-aperture-row-only")
+    {
+        verifySpectrumApertureRow();
+        return 0;
+    }
     if (argc == 3 && std::string_view(argv[1]) == "--prior-freq") return hypha::tests::prior_freq::run(juce::File(argv[2]));
     if (const auto result=hypha::tests::dispatchSpectrumBenchmark(argc,argv); result>=0) return result;
     hypha::tests::verifyMetricFaceContract(); if (std::getenv ("HYPHA_METRIC_FACE_ONLY") != nullptr) return 0;
