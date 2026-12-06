@@ -1,6 +1,51 @@
 //! Serialized, non-audio Keep and Stop controls.
 use super::*;
 
+// A failed read is not evidence that there is no scoped generation.
+#[derive(Debug, PartialEq, Eq)]
+enum StopTarget<T, E> {
+    Exact(T),
+    LegacyAbsent,
+    Unresolved(E),
+}
+
+fn classify_stop_target<T, E>(result: Result<Option<T>, E>) -> StopTarget<T, E> {
+    match result {
+        Ok(Some(generation)) => StopTarget::Exact(generation),
+        Ok(None) => StopTarget::LegacyAbsent,
+        Err(error) => StopTarget::Unresolved(error),
+    }
+}
+
+#[cfg(test)]
+mod stop_target_route_tests {
+    use super::{classify_stop_target, StopTarget};
+
+    #[test]
+    fn exact_authority_is_retained_without_fallback() {
+        assert_eq!(
+            classify_stop_target::<_, &str>(Ok(Some(17))),
+            StopTarget::Exact(17)
+        );
+    }
+
+    #[test]
+    fn successful_absence_alone_offers_legacy_compatibility() {
+        assert_eq!(
+            classify_stop_target::<u64, &str>(Ok(None)),
+            StopTarget::LegacyAbsent
+        );
+    }
+
+    #[test]
+    fn failed_lookup_does_not_offer_unscoped_write() {
+        assert_eq!(
+            classify_stop_target::<u64, _>(Err("read failed")),
+            StopTarget::Unresolved("read failed")
+        );
+    }
+}
+
 impl KirinHyphaEngine {
     /// Prepare this POST's selected PRE pair without blocking the host on writer readiness.
     pub fn keep(&self) -> bool {
@@ -114,52 +159,49 @@ impl KirinHyphaEngine {
                 let base = p.plugin_data_dir();
                 // Capture the exact target before releasing the local control lease. A queued
                 // Stop may never resolve a newer generation on the worker.
-                let active = match kirin_measure::read_stop_target_generation(
+                let active = classify_stop_target(kirin_measure::read_stop_target_generation(
                     &base,
                     &project_hash,
                     &post_iid,
-                ) {
-                    Ok(active) => active,
-                    Err(error) => {
-                        eprintln!("All Stop generation lookup failed: {error}");
-                        None
-                    }
-                };
+                ));
                 match std::thread::Builder::new()
                     .name("hypha-all-stop".into())
                     .spawn(move || {
-                        let sent = active.as_ref().is_some_and(|generation| {
-                            if let Err(error) = mark_generation_terminal(
+                        let generation = match active {
+                            StopTarget::Exact(generation) => generation,
+                            StopTarget::LegacyAbsent => {
+                                let _ = write_stop_broadcast(&base, &project_hash, &post_iid, daw);
+                                return;
+                            }
+                            StopTarget::Unresolved(error) => {
+                                eprintln!("All Stop generation lookup failed: {error}");
+                                return;
+                            }
+                        };
+                        if let Err(error) = mark_generation_terminal(
+                            &base,
+                            &generation,
+                            GenerationTerminalReason::AllStop,
+                        ) {
+                            eprintln!("All Stop terminal write failed: {error}");
+                            return; // exact target known; unscoped fallback would overreach
+                        }
+                        let projects = generation
+                            .members
+                            .iter()
+                            .map(|member| member.project_hash.as_str())
+                            .collect::<std::collections::BTreeSet<_>>();
+                        for ph in projects {
+                            if let Err(error) = write_stop_broadcast_for_generation(
                                 &base,
-                                generation,
-                                GenerationTerminalReason::AllStop,
+                                ph,
+                                &post_iid,
+                                generation.daw_session_id.clone(),
+                                generation.host_process_id,
+                                &generation,
                             ) {
-                                eprintln!("All Stop terminal write failed: {error}");
-                                return false;
+                                eprintln!("All Stop generation broadcast failed: {error}");
                             }
-                            let projects = generation
-                                .members
-                                .iter()
-                                .map(|member| member.project_hash.as_str())
-                                .collect::<std::collections::BTreeSet<_>>();
-                            for ph in projects {
-                                if let Err(error) = write_stop_broadcast_for_generation(
-                                    &base,
-                                    ph,
-                                    &post_iid,
-                                    generation.daw_session_id.clone(),
-                                    generation.host_process_id,
-                                    generation,
-                                ) {
-                                    eprintln!("All Stop generation broadcast failed: {error}");
-                                }
-                            }
-                            // The exact terminal fact is committed. Never replace a
-                            // partially delivered generation notice with an unscoped one.
-                            true
-                        });
-                        if !sent {
-                            let _ = write_stop_broadcast(&base, &project_hash, &post_iid, daw);
                         }
                     }) {
                     Ok(worker) => Some(worker),
