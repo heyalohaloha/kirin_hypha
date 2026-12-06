@@ -379,7 +379,7 @@ bool KirinHyphaProcessorBase::selectLiveBlind (int stimulus)
 {
     return liveCompare.authority.permitted() && liveCompare.blindStage == BlindStage::active
         && currentBlindReceipt (liveCompare)
-        && liveCompare.blind.select (stimulus);
+        && liveCompare.blind.select (stimulus, liveCompare.blindAnswerPosition());
 }
 
 bool KirinHyphaProcessorBase::revealLiveBlind()

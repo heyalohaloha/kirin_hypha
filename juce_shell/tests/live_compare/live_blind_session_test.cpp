@@ -14,6 +14,93 @@ int main()
 {
     runBlindPreferenceSessionTests();
     using namespace hypha::live_compare;
+    // C16: a proved disagreement can invalidate authority before a replacement K is known.
+    for (const auto firstPre : { false, true })
+    {
+        BlindSession trial;
+        trial.start (firstPre);
+        for (const auto label : { 1, 2 })
+        {
+            require (trial.select (label), "select old source for disagreement regression");
+            trial.observe (trial.command(), true);
+        }
+        const auto round = trial.command().epoch();
+        const BlindAnswerPosition unresolved { 0, 0, true };
+        require (trial.view().played == 3 && !trial.reveal (unresolved)
+                 && !trial.acceptPreference (1, round, unresolved),
+                 "clock disagreement blocks old two-side proof before a replacement K");
+        require (trial.acceptPreference (1, round).has_value(), "same-K reproof restores previous receipts");
+        require (!trial.revealPreference (round, unresolved) && trial.revealPreference (round),
+                 "partial preference disclosure waits for reproof too");
+    }
+    for (const auto firstPre : { false, true })
+    for (const auto pressBeforeAudio : { false, true })
+    {
+        BlindSession trial;
+        trial.start (firstPre);
+        constexpr BlindAnswerPosition old { 0, 0 }, changed { 1, 0 };
+        const auto render = [&] (BlindAnswerPosition position) {
+            for (int i = 0; i < 3; ++i)
+                trial.observeAnswer (trial.command(), true, true, false, 0, position.host, 256, 240, 24000, position);
+        };
+        for (const auto source : { 2, 1 })
+        {
+            require (trial.select (source, old), "C16 earns both old anonymous sources");
+            render (old);
+        }
+        require (trial.view (old).played == 3, "C16 second boundary test begins with both credits");
+        if (pressBeforeAudio)
+        {
+            require (trial.select (2, changed), "C16 selects the opposite side before the first new receipt");
+            render (changed);
+        }
+        else
+        {
+            require (trial.select (1, changed), "C16 tries same anonymous SOURCE after the change");
+            render (changed);
+            require (trial.view (changed).played == 0 && !trial.reveal (changed),
+                     "C16 same-side repress cannot reveal which assignment was chosen");
+            require (trial.select (2, changed), "C16 opposite side opens the new receipt window");
+            render (changed);
+        }
+        require (trial.view (changed).played == 2 && !trial.reveal (changed),
+                 "C16 credits exactly the new opposite side, even at the callback boundary");
+        require (trial.select (1, changed), "C16 returns to the original side");
+        render (changed);
+        require (trial.view (changed).played == 3 && trial.reveal (changed),
+                 "C16 both directions earn credits without exposing the first side");
+    }
+    for (const auto doChange : { false, true })
+    {
+        BlindSession trial;
+        trial.start (true);
+        constexpr BlindAnswerPosition old { 0, 0 }, changed { 1, 0 };
+        const auto play = [&] (int source, BlindAnswerPosition position) {
+            require (trial.select (source, position), "C16 progressed preference source selects");
+            for (int i = 0; i < 3; ++i)
+                trial.observeAnswer (trial.command(), true, true, false, 0, position.host, 256, 240, 24000, position);
+        };
+        play (1, old); play (2, old);
+        const auto first = trial.command().epoch();
+        require (trial.acceptPreference (1, first, old).has_value(), "C16 first vote actually earned");
+        require (trial.nextPreferenceWith (first, [] { return false; }) == BlindSession::NextPreference::started,
+                 "C16 starts a new, uncredited round");
+        const auto fresh = trial.command().epoch();
+        require (trial.view (old).played == 0, "a new round begins without any credited side");
+        if (!doChange)
+        {
+            require (trial.revealPreference (fresh, old), "same timing permits the ordinary partial reveal");
+            continue;
+        }
+        require (trial.view (changed).needsRelisten && !trial.revealPreference (fresh, changed),
+                 "changed timing blocks partial reveal even before either new-round receipt");
+        play (1, changed);
+        require (trial.view (changed).played == 1 && !trial.revealPreference (fresh, changed),
+                 "one freshly heard side still cannot disclose prior votes and the current assignment");
+        play (2, changed);
+        require (trial.view (changed).played == 3 && trial.revealPreference (fresh, changed),
+                 "both newly heard sides restore partial reveal without changing the recorded vote");
+    }
     NamedSelection selection;
     selection.select (true);
     const auto old = selection.command();

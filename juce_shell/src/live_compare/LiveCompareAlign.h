@@ -177,8 +177,9 @@ public:
     // of K from its last session to this one is still watched: the host may have taken the delay over.
     void carryInto (std::uint64_t format) const noexcept { carried.store (format); }
     bool carriesInto (std::uint64_t format) const noexcept { return carried.load() == format; }
-    void observe (bool enabled, bool playing, bool validK, std::int64_t k) noexcept
+    void observe (bool enabled, bool playing, bool validK, std::int64_t k, bool disagreement = false) noexcept
     {
+        if (disagreement) hearingPending.store (true, std::memory_order_release);
         if (! playing) return;
         // Monitoring uses K even when the listener has disabled automatic correction.
         if (validK) observedK.store (k); // publish the mapping before exposing its new revision
@@ -210,7 +211,7 @@ public:
                 if (amounts.next != amounts.kept && hostTookOver ({ AlignWatch::frames (amounts.next) }, previousK, k, agreement)) watch.notify (amounts.next, watchScope, AlignWatch::takeover);
             }
             previousK = k;
-            haveK = everK = true;
+            haveK = everK = true; hearingPending.store (false, std::memory_order_release);
         }
         takeoverChecked.store (revision.load(), std::memory_order_release);
     }
@@ -230,6 +231,7 @@ public:
     { return takeoverChecked.load (std::memory_order_acquire) == target && ! watch.takeoverInFlight(); }
     std::uint64_t moves() const noexcept { return clockMoves; }
     std::uint64_t hearingPosition() const noexcept { return hearingSteps.load (std::memory_order_acquire); }
+    bool hearingProofPending() const noexcept { return hearingPending.load (std::memory_order_acquire); }
     bool movesTo (std::int64_t k) const noexcept { return haveK && k != previousK; }
     std::int64_t clockK() const noexcept { return observedK.load(); }
     // INV-LC28, the owner of PRE's alignment state (non-RT): the kept amount to watch for from now on
@@ -260,6 +262,7 @@ public:
 private:
     std::atomic<std::uint64_t> revision { 0 }, confirmed { 0 }, ambiguousRevision { 0 };
     std::atomic<std::uint64_t> takeoverChecked { 0 }, hearingSteps { 0 };
+    std::atomic<bool> hearingPending { false };
     mutable std::atomic<std::uint64_t> provisionalRevision { 0 }, retryRevision { 0 };
     std::atomic<std::int64_t> observedK { 0 };
     mutable AlignWatch watch;

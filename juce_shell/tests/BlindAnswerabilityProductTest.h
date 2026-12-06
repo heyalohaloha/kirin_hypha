@@ -294,9 +294,26 @@ inline void blindAnswerabilityAtUncertainClock (int channels, int row)
                 require (clock.generation() != beforeFirstClock && clock.clockK() == 4096,
                          "the first real clock move reaches 4096 before relying on a label");
                 ++provedChanges;
-                require ((sawUncertain || (!quiet && sawRepeated)) && status().trial.played == earned,
-                         "standing notice or verified repetition retains earned decision bits");
-                answer(); // prove REVEAL while the label still stands
+                const auto rejectOldDecision = [&] {
+                    const auto trial = status();
+                    require (trial.trial.played != 3 && !post.revealLiveBlind()
+                             && !post.acceptLiveBlindPreference (1, trial.generation, trial.trial.epoch),
+                             "C16 old or one-sided current receipts grant neither answer nor REVEAL");
+                };
+                require (sawUncertain || (!quiet && sawRepeated), "unconfirmed content or checked repetition stays visible");
+                rejectOldDecision(); // no source was selected after the new K became valid
+                choose (preSource); // the opposite of the choice made before the move
+                if (quiet) {
+                    listen (chunksFor (oneSecond / 4));
+                    require (status().trial.played == 0, "C16 quiet bounded hearing cannot earn half a second in a quarter");
+                }
+                listen (chunksFor (3 * oneSecond));
+                require (status().trial.played == (1 << (preSource - 1)),
+                         "C16 only one current source has earned real audio credit");
+                rejectOldDecision();
+                choose (postSource);
+                listen (chunksFor (3 * oneSecond));
+                answer(); // two current-source receipts, even when content cannot be remeasured
                 chain.answerabilityBroadFrom = chain.unwritten(); // no rewrite of already published PRE samples
                 chain.setDelay (0); ++changes;
                 const auto afterSwitchClock = clock.generation();

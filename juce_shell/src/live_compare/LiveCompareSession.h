@@ -272,7 +272,7 @@ public:
         const auto aligned = alignment.update (align, blind, preSelected, weight, readable, static_cast<std::int64_t> (sampleRate),
                                           block.playing ? block.frames : 0);
         const auto decision = consumer.process (ring, pairKey, sampleRate, block, scratch, 2, alignment.value(), { &alignment, &weight });
-        if (align.verify) alignment.readiness.observe (align.enabled, block.playing, decision.kValid, decision.k);
+        if (align.verify) alignment.readiness.observe (align.enabled, block.playing, decision.kValid, decision.k, decision.invalidatedByDisagreement);
         alignment.observed (decision.verdict == Verdict::accepted, alignClockProven (decision), aligned);
         if (diagnosticDecision != nullptr) *diagnosticDecision = decision;
         std::int64_t inputStart = 0, inputEnd = 0;

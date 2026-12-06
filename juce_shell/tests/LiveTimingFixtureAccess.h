@@ -198,9 +198,15 @@ public:
                  processor.liveCompare.blindHearing.generation(), blind.answerWarmFrames, blind.answerFrames, blind.answerBounded };
     }
    #endif
+    static std::uint64_t blindCorrectionGenerationForTest (const KirinHyphaProcessorBase& processor)
+    { return processor.liveCompare.blindHearing.generation(); }
+   #if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
+    static void advanceBlindCreditSequenceForTest (KirinHyphaProcessorBase& processor)
+    { processor.liveCompare.blind.playedSequence.fetch_add (1, std::memory_order_acq_rel); }
+   #endif
     static auto alignmentHearingCommandForTest (const KirinHyphaProcessorBase& processor)
     { return processor.liveCompare.blind.command().word; }
-    static bool confirmAlignmentForTest (KirinHyphaProcessorBase& processor, std::int64_t frames)
+    static bool confirmAlignmentForTest (KirinHyphaProcessorBase& processor, std::int64_t frames, bool verifySamples = false)
     {
         using namespace hypha::live_compare;
         OffsetEstimate estimate;
@@ -209,7 +215,7 @@ public:
         estimate.alignRevision = processor.liveCompare.renderer.alignRevision();
         estimate.stopGeneration = processor.liveCompare.contentHold.generation();
         estimate.timelineGeneration = processor.liveCompare.timelineGeneration.load();
-        OffsetMonitor::Step step; step.settled = true; step.sampleRate = 48000; step.lagFrames = -frames;
+        OffsetMonitor::Step step; step.settled = true; step.sampleRate = 48000; step.lagFrames = -frames; step.verifySamples = verifySamples;
         return processor.alignLiveCompare (step, estimate);
     }
     static void deferContentMonitorForTest (KirinHyphaProcessorBase& processor)

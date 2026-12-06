@@ -165,6 +165,22 @@ inline void blindReportedLatencyChangesDoNotEarnHearing (int channels)
         chain.run (40);
         require (!post.liveBlindStatus().contentUnapplied && post.liveCompareAlignFrames() == to,
                  "both freshly heard sources clear the notice without moving under PRE");
+        const auto originalMask = post.liveBlindStatus().trial.played;
+        const auto correction = LiveTimingFixtureAccess::blindCorrectionGenerationForTest (post);
+        require (originalMask == 3 && LiveTimingFixtureAccess::confirmAlignmentForTest (post, to, true),
+                 "both sides were heard before the same-address verification change");
+        require (LiveTimingFixtureAccess::blindCorrectionGenerationForTest (post) == correction
+                 && post.liveBlindStatus().trial.played == 3,
+                 "same K and correction retain both credits when per-block verification changes");
+        require (LiveTimingFixtureAccess::prepareAlignmentForTest (post)
+                     .requestFor (LiveTimingFixtureAccess::alignmentContextForTest (post)).verifySamples,
+                 "same-position repeated audio still requests per-block verification");
+        LiveTimingFixtureAccess::advanceBlindCreditSequenceForTest (post);
+        const auto torn = post.liveBlindStatus().trial;
+        require (!torn.creditCoherent && !torn.needsRelisten && torn.played == 0 && !post.revealLiveBlind(),
+                 "transient receipt publication refuses REVEAL without announcing a change");
+        LiveTimingFixtureAccess::advanceBlindCreditSequenceForTest (post);
+        require (post.liveBlindStatus().trial.played == 3, "coherent receipts return without new audition");
         require (LiveTimingFixtureAccess::confirmAlignmentForTest (post, from)
                  && post.liveBlindStatus().contentUnapplied && ! post.revealLiveBlind(),
                  "a newly confirmed correction revokes both old-position credits");

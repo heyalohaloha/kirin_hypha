@@ -190,7 +190,7 @@ void Component::decoratePreference (blind_ui::Screen& screen) const
     }
     if (singleListen) return; // Preserve the ordinary listen/reveal surface.
     screen.votingComplete = memory->preference.phase() == blind_preference::Phase::awaitingReveal;
-    screen.revealEnabled = memory->preference.canReveal() && !current.trial.needsRelisten;
+    screen.revealEnabled = memory->preference.canReveal() && current.trial.creditCoherent && !current.trial.needsRelisten;
     screen.revealTitle = "Reveal the results after at least one answer";
     if (screen.revealEnabled) screen.alignOffShown = false;
     if (screen.votingComplete)
