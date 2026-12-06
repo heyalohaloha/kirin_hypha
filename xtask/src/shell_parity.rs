@@ -445,7 +445,12 @@ mod tests {
     #[test]
     fn juce_prepare_to_play_reuses_record_engine_for_same_format() {
         // B-961: the decision moved into kirin::decidePrepare and compares roles, not a count.
-        let body = cpp_body(PLUGIN_PROCESSOR_CPP, "::prepareToPlay (double sampleRate");
+        let entry = cpp_body(PLUGIN_PROCESSOR_CPP, "::prepareToPlay (double sampleRate");
+        assert!(entry.contains("prepareEngineForHost (sampleRate, samplesPerBlock);"));
+        let body = cpp_body(
+            PLUGIN_PROCESSOR_CPP,
+            "::prepareEngineForHost (double sampleRate",
+        );
         assert!(body.contains("kirin::decidePrepare (hyphaHandle != nullptr,"));
         assert!(body.contains("kirin_hypha_is_recording (hyphaHandle)"));
         assert!(
@@ -458,7 +463,16 @@ mod tests {
         );
         // B-964: our own re-prepare has no host suspension, so it takes the callback lock.
         let apply = cpp_body(PLUGIN_PROCESSOR_CPP, "::applyHeldFormatIfRecordReleased");
-        assert!(apply.contains("ScopedLock audioCallback (getCallbackLock())"));
+        let lock = apply
+            .find("ScopedLock audioCallback (getCallbackLock())")
+            .expect("callback lock");
+        let apply_engine = apply
+            .find("prepareEngineForHost (sampleRate, blockFrames);")
+            .expect("deferred reprepare");
+        assert!(
+            lock < apply_engine,
+            "the callback lock must cover deferred reprepare"
+        );
         let reuse = body.find("PrepareAction::reuse").expect("reuse gate");
         let destroy = body.find("kirin_hypha_destroy").expect("destroy path");
         assert!(reuse < destroy, "reuse gate must precede any destroy path");

@@ -167,23 +167,28 @@
 
     #[test]
     fn juce_prealloc_absorbs_large_offline_blocks_without_audio_thread_realloc() {
+        let geometry = include_str!("../../../juce_shell/src/HyphaHostBlockGeometry.h");
         assert!(
-            PLUGIN_PROCESSOR_CPP.contains("constexpr int kOversizeHeadroomFrames = 262144;"),
+            geometry.contains("constexpr int kOversizeHeadroomFrames = 262144;")
+                && geometry.contains(
+                    "return declaredFrames > kOversizeHeadroomFrames ? declaredFrames : kOversizeHeadroomFrames;"
+                ),
             "JUCE shell should absorb large offline-render blocks before falling back to oversized_drop"
         );
 
         let prepare = cpp_body(PLUGIN_PROCESSOR_CPP, "void KirinHyphaProcessorBase::prepareToPlay");
+        assert!(prepare.contains("prepareEngineForHost (sampleRate, samplesPerBlock);"));
+        let engine = cpp_body(PLUGIN_PROCESSOR_CPP, "void KirinHyphaProcessorBase::prepareEngineForHost");
         assert!(
-            prepare.contains("interleaveScratch.assign")
-                && prepare.contains("kOversizeHeadroomFrames")
-                && prepare.contains("scratchCapacitySamples = interleaveScratch.size();"),
+            engine.contains("maxFrames = hypha::preparedHostBlockFrames (samplesPerBlock);")
+                && engine.contains("interleaveScratch.assign ((size_t) maxFrames")
+                && engine.contains("scratchCapacitySamples = interleaveScratch.size();"),
             "offline block scratch must be allocated once in prepareToPlay, not on the audio thread"
         );
 
-        let process = between(
-            PLUGIN_PROCESSOR_CPP,
+        let process = cpp_body(
+            include_str!("../../../juce_shell/src/ProcessorAudioCallback.h"),
             "void KirinHyphaProcessorBase::processBlock",
-            "juce::AudioProcessorEditor* KirinHyphaProcessorBase::createEditor",
         );
         assert!(process.contains("feedMeasurementInput (buffer,"));
         let process = process.to_string()
