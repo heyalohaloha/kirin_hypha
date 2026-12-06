@@ -9,7 +9,7 @@ void verifyBlindGuessRelisten (MakeTrial trial, Require require, const juce::Fil
     // A settled new K revokes the old GUESS answer without changing the trial identity.
     for (bool candidate : { false, true })
     {
-        auto old = trial (candidate, false, true);
+        auto old = trial (candidate, false, true, 3);
         live_blind_ui::Component scoped;
         scoped.setPreferenceFile (preferenceFixture); scoped.setGuessing (true);
         scoped.setState (old, true, 1.0f); scoped.onGuess (1);
