@@ -36,6 +36,8 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+# Enable the isolated root for integration-test builds of this crate.
+kirin_measure = { path = ".", features = ["test-support"] }
 symphonia = { version = "0.5", features = ["wav", "pcm"] }
 hound = "3.5"
 # G-79-01 (2026-04-24 決定): MoSQITo tolerance assertions.

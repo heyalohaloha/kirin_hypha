@@ -1242,6 +1242,7 @@ dependencies = [
  "hex",
  "hmac",
  "hound",
+ "kirin_measure",
  "libc",
  "log",
  "rtrb",

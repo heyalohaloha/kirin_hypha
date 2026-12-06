@@ -1707,7 +1707,7 @@ fn capstone_paired_record_output_and_linkage() {
 
 /// keep() が PRE 選定 + try_enter_record 成功の**後**で StoragePaths 解決に失敗した時、
 /// 本 keep が行った Record 遷移を巻き戻して false を返す（record_sm が Record で残らない）。
-/// platform storage env を一時的に外して StoragePaths::default_platform() を強制失敗させる（⑤経路）。
+/// 試験用の home を一時的に file で塞いで StoragePaths::default_platform() を強制失敗させる（⑤経路）。
 /// positive control（platform env 復帰で同 PRE が keep 成功）により、失敗時に select=Some まで
 /// 到達していた＝②の select-None 早期 return ではなく⑤の post-enter 失敗だったことを立証。
 #[test]
@@ -1788,11 +1788,13 @@ fn keep_failure_after_enter_reverts_record_state() {
         // 直前に PRE を押して Active/heartbeat を確実に保つ。
         pre.push_samples(&[], 2);
 
-        // ── 失敗ケース: platform storage env を外して StoragePaths::default_platform() を強制失敗（⑤経路）──
-        let kept_fail = {
-            let _missing_storage = storage_sandbox::unresolvable();
-            post.keep()
-        };
+        // ── 失敗ケース: 試験用の home を一時的に file で塞いで StoragePaths::default_platform() を強制失敗（⑤経路）──
+        let held_home = test_root.join("hold-home");
+        std::fs::rename(&home, &held_home).unwrap();
+        std::fs::write(&home, b"blocking file in the test sandbox").unwrap();
+        let kept_fail = post.keep();
+        std::fs::remove_file(&home).unwrap();
+        std::fs::rename(&held_home, &home).unwrap();
 
         assert!(!kept_fail, "StoragePaths 失敗 → keep()=false");
         assert!(

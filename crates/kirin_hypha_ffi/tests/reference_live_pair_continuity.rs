@@ -35,6 +35,10 @@ extern "C" {
 const FRAMES: i64 = 512;
 const SHOWN: usize = 20;
 
+#[path = "support/live_pair_poll_window.rs"]
+mod live_pair_poll_window;
+use live_pair_poll_window::PollWindow;
+
 fn block(engine: &KirinHyphaEngine, position: i64, gain: f32) {
     engine.set_signal_state(1);
     engine.note_record_block(RecordTakeBlock {
@@ -108,16 +112,26 @@ fn pre_psr_and_crest_stay_through_publication_delay_and_share_one_moment() {
             // when a poll happens to meet the exact boundary stays far below.
             const WINDOW: usize = 30;
             const REFRESH: Duration = Duration::from_millis(33);
-            let deadline = Instant::now() + Duration::from_secs(60);
-            let mut refresh = Instant::now();
-            let (mut recent, mut best) = (std::collections::VecDeque::new(), 0);
+            let epoch = Instant::now();
+            let deadline = epoch + Duration::from_secs(60);
+            let mut next_tick = 1;
+            let mut polls = PollWindow::<WINDOW>::new();
             let mut mixed = None;
             let mut worst_poll_lateness = Duration::ZERO;
             let mut late_polls = 0;
-            while Instant::now() < deadline && best < SHOWN && mixed.is_none() {
-                refresh += REFRESH;
+            while polls.best() < SHOWN && mixed.is_none() {
+                let refresh = epoch + REFRESH * next_tick;
                 sleep(refresh.saturating_duration_since(Instant::now()));
-                let lateness = Instant::now().saturating_duration_since(refresh);
+                let sampled = Instant::now();
+                if sampled < refresh {
+                    continue;
+                }
+                if sampled >= deadline {
+                    break;
+                }
+                let lateness = sampled.saturating_duration_since(refresh);
+                let tick = (sampled.duration_since(epoch).as_millis() / REFRESH.as_millis()) as u32;
+                next_tick = tick + 1;
                 worst_poll_lateness = worst_poll_lateness.max(lateness);
                 if lateness >= REFRESH {
                     late_polls += 1;
@@ -133,14 +147,10 @@ fn pre_psr_and_crest_stay_through_publication_delay_and_share_one_moment() {
                 {
                     mixed = Some(frame.observed_frames);
                 }
-                recent.push_back(shown);
-                if recent.len() > WINDOW {
-                    recent.pop_front();
-                }
-                best = best.max(recent.iter().filter(|shown| **shown).count());
+                polls.observe(tick, shown);
             }
             finished.store(true, Ordering::Release);
-            (best, mixed, worst_poll_lateness, late_polls)
+            (polls.best(), mixed, worst_poll_lateness, late_polls)
         })
     };
     let (start, mut position) = (Instant::now(), 0);
