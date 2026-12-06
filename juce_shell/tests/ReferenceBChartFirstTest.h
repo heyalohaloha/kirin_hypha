@@ -206,15 +206,20 @@ inline void verifyReferenceBChartFirst()
             withRange.aWindowLoudness = -18.0;
             withRange.bSelected = withRange.transportPlaying = withRange.audibleHeard = withRange.referenceWraps = true;
             withRange.audibleComparisonSlot = 3;
+            withRange.audibleSongId = withRange.songId;
+            withRange.appliedGainDb = 0.0;
             withRange.songFacts[0].part = reference_audition::CuePart::chorus;
             withRange.songFacts[0].partStartSeconds = 72.0;
             withRange.songFacts[0].partEndSeconds = 100.0;
-            const auto checkRange = [&] (bool expected)
+            const auto checkRange = [&] (bool expected, bool unmatched = false)
             {
                 juce::Image pixels (juce::Image::ARGB, view.getWidth(), view.getHeight(), true);
                 juce::Graphics graphics (pixels);
                 text_style::ShownTextLog labels;
                 view.paintEntireComponent (graphics, true);
+                if (unmatched)
+                    require (labels.texts().contains (text_style::shownText ("LEVEL NOT MATCHED")),
+                             "a missing applied gain still labels the selected trace unmatched");
                 const auto rangeText = reference_ui::chartFirstAudibleB (view.state());
                 require (rangeText.isNotEmpty() && labels.texts().contains (rangeText),
                          "B paints the full audible loop wording with and without the legend at " + juce::String (size.width));
@@ -224,6 +229,9 @@ inline void verifyReferenceBChartFirst()
                          + juce::String (size.width) + " / " + labels.texts().joinIntoString (" | "));
             };
             view.setState (withRange); checkRange (true);
+            withRange.appliedGainDb = std::numeric_limits<double>::quiet_NaN();
+            view.setState (withRange); checkRange (true, true);
+            withRange.appliedGainDb = 0.0;
             withRange.songs.pop_back(); withRange.songFacts.pop_back();
             view.setState (withRange); checkRange (false);
         }

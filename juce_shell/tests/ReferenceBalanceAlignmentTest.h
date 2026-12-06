@@ -58,7 +58,7 @@ inline void verify()
     fallback = fixture (false); fallback.songFacts[0].lufsI = std::numeric_limits<double>::quiet_NaN();
     require (std::abs (balanceReferenceLevel (fallback) + 17.8) < 1e-9, "selected missing loudness uses other valid songs");
     fallback = fixture (false); fallback.songFacts[0].loudnessOffsetLu = 3.0;
-    require (balanceReferenceLevel (fallback) == -4.5 && balanceSongGainDb (fallback, fallback.songFacts[0], true) == 0,
+    require (balanceReferenceLevel (fallback) == -4.5 && balanceSongGainDb (fallback, fallback.songFacts[0], fallback.songs[0].id, true) == 0,
              "reference anchor includes the existing channel loudness correction");
     auto ready = fixture (true); const auto shifted = overlayItems (ready);
     for (size_t i = 0; i < items.size(); ++i)
@@ -87,6 +87,7 @@ inline void verify()
     followPlot.bSelected = true;
     followPlot.audibleComparisonSlot = 3;
     followPlot.appliedGainDb = -4.0;
+    followPlot.audibleSongId = followPlot.songId;
     for (const auto language : { i18n::Language::english, i18n::Language::japanese })
     {
         const i18n::ScopedLanguage scoped (language);
@@ -105,9 +106,24 @@ inline void verify()
         reference_text_repairs::requireWhole (a_direction::drawnTexts (panel), "LEVEL NOT MATCHED");
     }
     auto playing = ready; playing.bSelected = true; playing.audibleComparisonSlot = 3; playing.appliedGainDb = -2.25;
+    playing.audibleSongId = playing.songId;
     require (overlayItems (playing)[0].drawGainDb == -2.25 && overlayItems (playing)[0].gainDb == -2.25
         && overlayItems (playing)[1].drawGainDb == shifted[1].drawGainDb,
-        "A-ready B playback preserves applied gain only for the selected song");
+        "A-ready B playback preserves the applied gain for the audible song");
+    auto beforeA = playing;
+    beforeA.aWindowLoudness = std::numeric_limits<double>::quiet_NaN();
+    require (overlayItems (beforeA)[0].drawGainDb == items[0].drawGainDb
+        && overlayItems (beforeA)[0].gainDb == -2.25,
+        "before A, drawing uses set alignment without changing the actual audible gain");
+    playing.songId = playing.songs[1].id;
+    const auto switching = overlayItems (playing);
+    require (switching[0].drawGainDb == -2.25 && switching[0].gainDb == -2.25
+        && switching[1].drawGainDb == songPreviewGainDb (playing, playing.songFacts[1], true),
+        "while B switches, the selected trace does not inherit the old audible gain");
+    playing.appliedGainDb = std::numeric_limits<double>::quiet_NaN();
+    require (!std::isfinite (overlayItems (playing)[0].drawGainDb)
+        && std::isfinite (overlayItems (playing)[1].drawGainDb),
+        "missing applied gain does not manufacture a matched audible trace");
     require (std::string (balanceLevelText (ready, false)) == "20 Hz - 20 kHz", "A-matched header remains unchanged");
     waiting.followA = true;
     require (overlayItems (waiting)[1].drawGainDb == items[1].drawGainDb, "FOLLOW A waiting uses same reference level");

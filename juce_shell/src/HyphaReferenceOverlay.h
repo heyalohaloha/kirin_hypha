@@ -52,7 +52,6 @@ inline double targetOverlayGainDb (const State& state, const reference_audition:
 inline std::vector<OverlayItem> overlayItems (const State& state)
 {
     std::vector<OverlayItem> items;
-    const bool bPlaying = state.bSelected && state.audibleComparisonSlot == 3;
     for (size_t index = 0; index < state.songs.size(); ++index)
     {
         const auto& song = state.songs[index];
@@ -64,9 +63,9 @@ inline std::vector<OverlayItem> overlayItems (const State& state)
             item.centers = &fact.centersHz;
             item.medians = &fact.medianDb;
             // Keep MATCH/playback preview separate from chart-only alignment before A arrives.
-            item.gainDb = chosen && bPlaying && std::isfinite (state.appliedGainDb) ? state.appliedGainDb
-                                                                                    : songPreviewGainDb (state, fact, chosen);
-            item.drawGainDb = balanceSongGainDb (state, fact, chosen);
+            item.gainDb = isAudibleBalanceSong (state, song.id) ? state.appliedGainDb
+                                                               : songPreviewGainDb (state, fact, chosen);
+            item.drawGainDb = balanceSongGainDb (state, fact, song.id, chosen);
         }
         items.push_back (std::move (item));
     }

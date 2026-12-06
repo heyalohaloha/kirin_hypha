@@ -53,23 +53,24 @@ BalanceSources balanceSources (const State& state, bool allowStandaloneA = false
 {
     BalanceSources sources;
     if (state.targetsEnabled) sources.target = state.targets.collection.find (state.targets.collection.selected);
-    std::vector<const SongFact*> set;
+    std::vector<size_t> set;
     for (size_t index = 0; index < state.songFacts.size() && index < state.songs.size(); ++index)
     {
         const auto& fact = state.songFacts[index];
         if (fact.medianDb.empty()) continue;
         if (sources.target == nullptr && state.songs[index].id == state.songId) sources.chosen = &fact;
-        set.push_back (&fact);
+        set.push_back (index);
     }
     if (sources.target != nullptr) sources.centers = sources.target->spectrum.centersHz;
     else if (sources.chosen != nullptr) sources.centers = sources.chosen->centersHz;
-    else if (! set.empty()) sources.centers = set.front()->centersHz;
+    else if (! set.empty()) sources.centers = state.songFacts[set.front()].centersHz;
     if (! state.overlay.all)
-        for (const auto* fact : set)
+        for (const auto index : set)
         {
+            const auto* fact = &state.songFacts[index];
             if (fact->centersHz != sources.centers) continue;
             sources.hasComparable = true;
-            const auto gain = balanceSongGainDb (state, *fact, fact == sources.chosen);
+            const auto gain = balanceRangeSongGainDb (state, *fact, state.songs[index].id, fact == sources.chosen);
             if (! std::isfinite (gain))
             {
                 // An incomplete percentile would look like the range of the whole set.
@@ -379,7 +380,7 @@ bool paintBalancePlot (juce::Graphics& g, juce::Rectangle<float> chart, const St
     if (chosen != nullptr && ! state.overlay.all)
     {
         std::vector<float> shifted;
-        const auto gain = balanceSongGainDb (state, *chosen, true);
+        const auto gain = balanceSongGainDb (state, *chosen, state.songId, true);
         unmatched = unmatched || ! std::isfinite (gain);
         const auto offset = static_cast<float> (std::isfinite (gain) ? gain : 0.0);
         for (const auto value : chosen->medianDb) shifted.push_back (value + offset);
