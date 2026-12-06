@@ -447,7 +447,7 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
     const auto fadeFrames = std::max (1, static_cast<int> (preparedFormat.sampleRate * 0.005 + 0.5));
     if (blindCommand.active()) liveCompare.blind.observeAnswer (blindCommand, (hearingChecked || hearingBounded)
         && hearingGeneration == liveCompare.blindHearing.generation() && liveCompare.gainRevision.load (std::memory_order_acquire) == revision,
-        hearingActual, hearingBounded, hearingGeneration, hearingClock, frames, fadeFrames, std::max (1, static_cast<int> (preparedFormat.sampleRate * hypha::live_compare::BlindHeardBoth::minimumSeconds)));
+        hearingActual, hearingBounded, hearingGeneration, hearingClock, frames, fadeFrames, std::max (1, static_cast<int> (preparedFormat.sampleRate * hypha::live_compare::BlindHeardBoth::minimumSeconds)), { liveCompare.blindAnswerPosition().host, hearingGeneration });
     liveCompare.blindHearing.observe (hearingGeneration, blindCommand.word, frames, fadeFrames,
         hearingCommon && liveCompare.blind.valid (blindCommand) && liveCompare.blind.command().word == blindCommand.word,
         hearingActual, hearingClock, hearingNotice);

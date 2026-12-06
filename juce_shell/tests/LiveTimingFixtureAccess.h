@@ -161,6 +161,9 @@ public:
     static hypha::live_compare::OffsetEstimate jumpFacts (const KirinHyphaProcessorBase& processor)
     { return processor.liveCompare.contentJumpFacts; }
     // Each new clock mapping (or a block that fails its sample check) opens a new content check.
+    static std::uint64_t blindHostPosition (const KirinHyphaProcessorBase& processor) noexcept
+    { return processor.liveCompare.blindAnswerPosition().host; }
+
     static std::uint64_t alignRevision (const KirinHyphaProcessorBase& processor) noexcept
     { return processor.liveCompare.renderer.alignRevision(); }
     static void clearContent (KirinHyphaProcessorBase& processor)

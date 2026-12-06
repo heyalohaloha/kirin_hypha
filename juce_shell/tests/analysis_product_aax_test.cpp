@@ -192,6 +192,7 @@ try
         if (scenario == "alignment_blind_clock_credit")
         {
             const int channels = layout == "mono" ? 1 : 2;
+            blindHostPdcStepRequiresRelistening (channels);
             blindClockProofPrecedesTheNotice (channels);
             mirroredBlindReceiptTiming (channels);
         }

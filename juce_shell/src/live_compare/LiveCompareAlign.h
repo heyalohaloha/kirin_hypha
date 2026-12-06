@@ -197,6 +197,7 @@ public:
             // After the revision: the owner reads the revision again once it has handed an estimate down.
             if (stepped)
             {
+                hearingSteps.fetch_add (1, std::memory_order_release);
                 const auto amounts = watch.snapshot();
                #ifdef KIRIN_ALIGN_WATCH_TEST
                 if (afterAlignWatchReadForTest) afterAlignWatchReadForTest (*this);
@@ -228,6 +229,7 @@ public:
     bool takeoverCheckedFor (std::uint64_t target) const noexcept
     { return takeoverChecked.load (std::memory_order_acquire) == target && ! watch.takeoverInFlight(); }
     std::uint64_t moves() const noexcept { return clockMoves; }
+    std::uint64_t hearingPosition() const noexcept { return hearingSteps.load (std::memory_order_acquire); }
     bool movesTo (std::int64_t k) const noexcept { return haveK && k != previousK; }
     std::int64_t clockK() const noexcept { return observedK.load(); }
     // INV-LC28, the owner of PRE's alignment state (non-RT): the kept amount to watch for from now on
@@ -257,7 +259,7 @@ public:
     bool ambiguous() const noexcept { return pending() && revision.load() != 0 && ambiguousRevision.load() == revision.load(); }
 private:
     std::atomic<std::uint64_t> revision { 0 }, confirmed { 0 }, ambiguousRevision { 0 };
-    std::atomic<std::uint64_t> takeoverChecked { 0 };
+    std::atomic<std::uint64_t> takeoverChecked { 0 }, hearingSteps { 0 };
     mutable std::atomic<std::uint64_t> provisionalRevision { 0 }, retryRevision { 0 };
     std::atomic<std::int64_t> observedK { 0 };
     mutable AlignWatch watch;

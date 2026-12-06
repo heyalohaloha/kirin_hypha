@@ -222,6 +222,8 @@ struct ProcessorState
     hypha::live_compare::PreAlignState preAlign;
     hypha::live_compare::BlindHeardBoth blindHeard; // message thread
     hypha::live_compare::BlindHearingFrames blindHearing; // actual audio receipts, tied to request generations
+    hypha::live_compare::BlindAnswerPosition blindAnswerPosition() const noexcept
+    { return { renderer.alignState().readiness.hearingPosition(), blindHearing.generation() }; }
     std::atomic<std::uint64_t> alignConditions { 0 }; // Audio Thread: the A/B host conditions' fingerprint
     std::int64_t offsetCenter = 0;                // message thread: where the fine search looks (INV-LC7)
     std::uint64_t wideSearchNext = 0;             // message thread: at most one wide search a second

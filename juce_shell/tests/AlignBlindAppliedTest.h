@@ -166,8 +166,8 @@ inline void blindReportedLatencyChangesDoNotEarnHearing (int channels)
         require (!post.liveBlindStatus().contentUnapplied && post.liveCompareAlignFrames() == to,
                  "both freshly heard sources clear the notice without moving under PRE");
         require (LiveTimingFixtureAccess::confirmAlignmentForTest (post, from)
-                 && post.liveBlindStatus().contentUnapplied && post.revealLiveBlind(),
-                 "already-earned REVEAL still succeeds during a renewed delay notice");
+                 && post.liveBlindStatus().contentUnapplied && ! post.revealLiveBlind(),
+                 "a newly confirmed correction revokes both old-position credits");
         chain.run (10);
         chain.clean ("the existing renderer keeps exact stable samples and the fade oracle in every case");
     }

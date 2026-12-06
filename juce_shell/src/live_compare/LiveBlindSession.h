@@ -22,10 +22,16 @@ struct BlindCommand
     bool pre() const noexcept { return (stimulus() == 1) == firstPre(); }
 };
 
+struct BlindAnswerPosition
+{
+    std::uint64_t host = 0, correction = 0;
+    bool operator== (BlindAnswerPosition that) const noexcept { return host == that.host && correction == that.correction; }
+};
 struct BlindView
 {
     bool active = false, revealed = false, invalidated = false, firstPre = false;
     int audible = 0, played = 0, selected = 0;
+    bool needsRelisten = false;
     bool usedPostFallback = false; // while listening; an accepted answer, then REVEAL, fixes it (told)
     bool fallbackForTiming = false, fallbackForCeiling = false, timingNotRelistened = false; // why, after REVEAL
     std::uint32_t epoch = 0;
@@ -102,8 +108,10 @@ public:
     // answer but does not prove a position or remove the re-listening notice.
     void observeAnswer (BlindCommand cmd, bool scoped, bool actual, bool bounded,
                         std::uint64_t generation, std::uint64_t clock, int frames,
-                        int transition, int interval) noexcept
+                        int transition, int interval, BlindAnswerPosition position = {}) noexcept
     {
+        if (valid (cmd) && command().word == cmd.word) updateAnswerPosition (cmd, position);
+        if (relistenBeforeCommand != 0 && cmd.word == relistenBeforeCommand) return;
         if (!scoped || frames <= 0 || !valid (cmd) || command().word != cmd.word)
         { answerWarmFrames = answerFrames = 0; return; }
         if (cmd.word != answerCommand || clock != answerClock || generation != answerGeneration || bounded != answerBounded)
@@ -118,6 +126,7 @@ public:
         }
         if (!actual) { answerFrames = 0; return; }
         if (!bounded) { earn (cmd, 0); return; }
+        if (relistening) { answerFrames = 0; return; } // only a confirmed new position can replace prior credit
         answerFrames += frames >= interval - answerFrames ? interval - answerFrames : frames;
         if (answerFrames >= interval) earn (cmd, unlistenedBit);
     }
@@ -160,10 +169,10 @@ public:
         }
     }
 
-    bool reveal() noexcept
+    bool reveal (BlindAnswerPosition position = {}) noexcept
     {
         const auto cmd = command();
-        const auto state = view();
+        const auto state = view (position);
         if (! valid (cmd) || state.played != 3) return false;
         auto expected = static_cast<std::uint64_t> (cmd.epoch()) << 32;
         return terminal.compare_exchange_strong (expected, expected | revealedBit | told (cmd.epoch()),
@@ -172,9 +181,9 @@ public:
 
     // Non-RT preference path only. No UI-provided answer count authorises REVEAL.
     // true means PRE (A in candidate comparison), false means POST (B).
-    std::optional<bool> acceptPreference (int source, std::uint32_t expectedEpoch) noexcept
+    std::optional<bool> acceptPreference (int source, std::uint32_t expectedEpoch, BlindAnswerPosition position = {}) noexcept
     {
-        const auto cmd = command(); const auto state = view();
+        const auto cmd = command(); const auto state = view (position);
         if (source < 1 || source > 2 || cmd.epoch() != expectedEpoch || !valid (cmd)
             || state.revealed || state.played != 3 || answeredEpoch == expectedEpoch
             || preferenceAnswers >= 10) return std::nullopt;
@@ -206,10 +215,10 @@ public:
                        std::memory_order_release);
         return NextPreference::started;
     }
-    bool revealPreference (std::uint32_t expectedEpoch) noexcept
+    bool revealPreference (std::uint32_t expectedEpoch, BlindAnswerPosition position = {}) noexcept
     {
         const auto cmd = command();
-        if (!valid (cmd) || cmd.epoch() != expectedEpoch || preferenceAnswers == 0) return false;
+        if (!valid (cmd) || cmd.epoch() != expectedEpoch || preferenceAnswers == 0 || view (position).needsRelisten) return false;
         auto expected = static_cast<std::uint64_t> (cmd.epoch()) << 32;
         return terminal.compare_exchange_strong (expected, expected | revealedBit | told (cmd.epoch()),
                                                  std::memory_order_acq_rel);
@@ -251,6 +260,24 @@ public:
         return result;
     }
 
+    BlindView view (BlindAnswerPosition position) const noexcept
+    {
+        auto result = view();
+        if (result.revealed) return result; // disclosed history does not change
+        const auto before = playedSequence.load (std::memory_order_acquire);
+        const auto word = played.load (std::memory_order_relaxed);
+        const BlindAnswerPosition heard { playedHost.load (std::memory_order_relaxed),
+                                         playedCorrection.load (std::memory_order_relaxed) };
+        std::atomic_thread_fence (std::memory_order_acquire);
+        const bool stable = (before & 1u) == 0 && before == playedSequence.load (std::memory_order_acquire);
+        const bool sameTrial = result.active && !result.invalidated && (word >> 32) == result.epoch;
+        const bool exact = stable && sameTrial && heard == position && (position.correction & 1u) == 0;
+        result.played = exact ? static_cast<int> (word & 3u) : 0;
+        result.needsRelisten = sameTrial && result.played != 3
+            && ((word & relistenBit) != 0 || (!exact && (word & 3u) != 0));
+        return result;
+    }
+
 private:
    #if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
     friend class ::LiveTimingFixtureAccess; // synchronous test-only observation of the Audio receipt
@@ -261,12 +288,32 @@ private:
     // Above the reason's byte: which POST stood in, and why, as of REVEAL (or of the accepted answer).
     static constexpr std::uint64_t usedBit = 1u << 16, timingBit = 1u << 17, ceilingBit = 1u << 18;
     static constexpr std::uint64_t unlistenedBit = 1u << 19, toldBits = usedBit | timingBit | ceilingBit | unlistenedBit;
+    static constexpr std::uint64_t relistenBit = 1u << 20;
+    void publishCredit (std::uint64_t word) noexcept
+    {
+        playedSequence.fetch_add (1, std::memory_order_acq_rel);
+        playedHost.store (answerPosition.host, std::memory_order_relaxed);
+        playedCorrection.store (answerPosition.correction, std::memory_order_relaxed);
+        played.store (word, std::memory_order_relaxed);
+        playedSequence.fetch_add (1, std::memory_order_release);
+    }
+    void updateAnswerPosition (BlindCommand cmd, BlindAnswerPosition position) noexcept
+    {
+        if (answerEpoch == cmd.epoch() && answerPosition == position) return;
+        const auto old = played.load (std::memory_order_relaxed);
+        const bool sameTrial = answerEpoch == cmd.epoch() && (old >> 32) == cmd.epoch();
+        relistening = sameTrial && (old & (3u | relistenBit)) != 0;
+        relistenBeforeCommand = relistening ? cmd.word : 0;
+        answerEpoch = cmd.epoch(); answerPosition = position;
+        answerWarmFrames = answerFrames = 0;
+        publishCredit ((static_cast<std::uint64_t> (cmd.epoch()) << 32) | (relistening ? relistenBit : 0));
+    }
     void earn (BlindCommand cmd, std::uint64_t mark) noexcept
     {
         const auto prior = played.load (std::memory_order_relaxed);
-        const auto mask = (prior >> 32) == cmd.epoch() ? (prior & (3u | unlistenedBit)) : 0u;
-        played.store ((static_cast<std::uint64_t> (cmd.epoch()) << 32)
-                      | mask | (cmd.stimulus() == 1 ? 1u : 2u) | mark, std::memory_order_release);
+        const auto mask = (prior >> 32) == cmd.epoch() ? (prior & (3u | unlistenedBit | relistenBit)) : 0u;
+        const auto next = (static_cast<std::uint64_t> (cmd.epoch()) << 32) | mask | (cmd.stimulus() == 1 ? 1u : 2u) | mark;
+        if (prior != next) publishCredit (next);
     }
     // The audio thread stores the causes before the fact, so a read fact always has its causes.
     std::uint64_t disclosure (std::uint32_t epoch) const noexcept
@@ -286,7 +333,11 @@ private:
     std::atomic<std::uint32_t> fallbackEpoch { 0 }, timingFallbackEpoch { 0 }, ceilingFallbackEpoch { 0 };
     std::uint64_t answerCommand = 0, answerClock = 0, answerGeneration = 0;
     int answerWarmFrames = 0, answerFrames = 0; // Audio Thread only, saturating.
-    bool answerBounded = false;
+    bool answerBounded = false, relistening = false;
+    std::uint32_t answerEpoch = 0;
+    BlindAnswerPosition answerPosition {}; // Audio Thread only
+    std::uint64_t relistenBeforeCommand = 0;
+    std::atomic<std::uint64_t> playedSequence { 0 }, playedHost { 0 }, playedCorrection { 0 };
     std::int64_t fallbackRun = 0; // audio thread only: contiguous POST frames while PRE was requested
     std::uint32_t fallbackRunEpoch = 0; // audio thread only
     bool fallbackRunTiming = false, fallbackRunCeiling = false; // audio thread only: what filled this run
