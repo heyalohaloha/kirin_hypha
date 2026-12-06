@@ -242,6 +242,7 @@ impl KirinHyphaEngine {
                                     generation,
                                     GenerationTerminalReason::AllStop,
                                 )
+                                .map(|_| ())
                             },
                             |generation| {
                                 let projects = generation
