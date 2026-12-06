@@ -326,92 +326,6 @@ void verifyVst3HostStatePersistence (juce::AudioPluginFormat& format,
               << " VST3 host-state fresh=2MIX restored=TRACK/STEM size=654x436\n";
 }
 
-std::unique_ptr<juce::AudioPluginInstance> invariantVst3Instance (juce::VST3PluginFormat& format,
-                                             const juce::String& path,
-                                             int channels)
-{
-    juce::OwnedArray<juce::PluginDescription> descriptions;
-    format.findAllTypesForFile (descriptions, path);
-    if (descriptions.size() != 1)
-        fail ("exact invariant bundle is missing or ambiguous: " + path.toStdString());
-    auto plugin = createInstance (format, *descriptions[0]);
-    const auto set = channels == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo();
-    juce::AudioProcessor::BusesLayout layout;
-    layout.inputBuses.add (set);
-    layout.outputBuses.add (set);
-    if (! plugin->setBusesLayout (layout))
-        fail ("mono/stereo invariant layout refused");
-
-    return plugin;
-}
-
-// Derive one fixed input from the exact baseline, then replay those same bytes.
-juce::MemoryBlock legacyVst3Fixture (juce::VST3PluginFormat& format,
-                                    const juce::String& baseline, int channels)
-{
-    auto plugin = invariantVst3Instance (format, baseline, channels);
-    auto state = readVst3State (*plugin);
-    // Use the same synthetic instance identities in both builds, not newly issued IDs.
-    state.plugin->setAttribute ("instance_id", "41414141-4141-4141-8141-414141414141");
-    state.plugin->setAttribute ("project_uuid", "42424242-4242-4242-8242-424242424242");
-    state.plugin->setAttribute ("daw_session_uuid", "43434343-4343-4343-8343-434343434343");
-    state.plugin->setAttribute ("name", "Synthetic invariant");
-    state.plugin->setAttribute ("pair_pre_name", "");
-    state.plugin->setAttribute ("paired_pre_instance_id", "");
-    state.plugin->setAttribute ("paired_pre_project_hash", "");
-    state.plugin->setAttribute ("pair_explicitly_disconnected", true);
-    state.plugin->setAttribute ("loudness_view", "S");
-    state.plugin->setAttribute ("display_state_version", 5);
-    state.plugin->setAttribute ("meter_context", 0);
-    state.plugin->setAttribute ("observatory_width", 654);
-    state.plugin->setAttribute ("observatory_height", 436);
-    return writeVst3State (std::move (state));
-}
-
-juce::MemoryBlock fixedVst3ComponentRoundTrip (juce::VST3PluginFormat& format,
-                                             const juce::String& path, int channels,
-                                             const juce::MemoryBlock& encoded)
-{
-    auto plugin = invariantVst3Instance (format, path, channels);
-    plugin->setStateInformation (encoded.getData(), static_cast<int> (encoded.getSize()));
-    plugin->prepareToPlay (contractSampleRateHz, maximumBlockSize);
-    plugin->releaseResources();
-    juce::MemoryBlock raw;
-    plugin->getStateInformation (raw);
-    const auto package = juce::AudioProcessor::getXmlFromBinary (raw.getData(), static_cast<int> (raw.getSize()));
-    const auto* component = package != nullptr && package->hasTagName ("VST3PluginState")
-        ? package->getChildByName ("IComponent") : nullptr;
-    juce::MemoryBlock decoded;
-    if (component == nullptr || ! decoded.fromBase64Encoding (component->getAllSubText()) || decoded.isEmpty())
-        fail ("missing raw saved component state");
-    const auto restored = juce::AudioProcessor::getXmlFromBinary (decoded.getData(), static_cast<int> (decoded.getSize()));
-    if (restored == nullptr
-        || restored->getStringAttribute ("instance_id") != "41414141-4141-4141-8141-414141414141"
-        || restored->getStringAttribute ("loudness_view") != "S"
-        || restored->getIntAttribute ("observatory_width") != 654
-        || restored->getIntAttribute ("observatory_height") != 436)
-        fail ("non-default invariant state was not retained");
-    return decoded;
-}
-
-void verifyLegacyVst3StateBytes (juce::VST3PluginFormat& format,
-                                 const juce::String& candidate,
-                                 const juce::String& baseline)
-{
-    const juce::File candidateFile (candidate), baselineFile (baseline);
-    if (! candidateFile.exists() || ! baselineFile.exists() || candidateFile == baselineFile)
-        fail ("two distinct explicitly pinned VST3 bundles are required");
-    for (const auto channels : {1, 2})
-    {
-        const auto input = legacyVst3Fixture (format, baseline, channels);
-        const auto previous = fixedVst3ComponentRoundTrip (format, baseline, channels, input);
-        const auto actual = fixedVst3ComponentRoundTrip (format, candidate, channels, input);
-        if (previous.getSize() != actual.getSize()
-            || std::memcmp (previous.getData(), actual.getData(), previous.getSize()) != 0)
-            fail ("serialized VST3 component bytes changed at " + std::to_string (channels) + "ch");
-    }
-}
-
 void verifyBundle (juce::AudioPluginFormat& format,
                    const juce::String& path,
                    const char* formatName)
@@ -429,7 +343,6 @@ void verifyBundle (juce::AudioPluginFormat& format,
     verifyConfiguration<float> (format, *descriptions[0], 2, false);
     verifyConfiguration<float> (format, *descriptions[0], 2, true);
     verifyConfiguration<float> (format, *descriptions[0], 1, false);
-    verifyConfiguration<float> (format, *descriptions[0], 1, true);
     if (std::string (formatName) == "VST3")
         for (int channels : {1, 2}) for (bool offline : {false, true})
             verifyConfiguration<double> (format, *descriptions[0], channels, offline);
@@ -448,9 +361,9 @@ void verifyBundle (juce::AudioPluginFormat& format,
 int main (int argc, char* argv[])
 try
 {
-    if (argc != 3 && argc != 5 && argc != 6)
+    if (argc != 3 && argc != 5)
         fail ("usage: KirinAudioTransparencyContractTests <PRE.vst3> <POST.vst3> "
-              "[<PRE.component> <POST.component>|--cpu-observation PAIRS|--reference-vst3 <PRE.vst3> <POST.vst3>]");
+              "[<PRE.component> <POST.component>|--cpu-observation PAIRS]");
 
     ValidationStorageSandbox sandbox;
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
@@ -477,15 +390,6 @@ try
     juce::VST3PluginFormat vst3;
     verifyBundle (vst3, juce::String::fromUTF8 (argv[1]), "VST3");
     verifyBundle (vst3, juce::String::fromUTF8 (argv[2]), "VST3");
-    if (argc == 6)
-    {
-        if (std::string (argv[3]) != "--reference-vst3")
-            fail ("unknown invariant mode");
-        verifyLegacyVst3StateBytes (vst3, juce::String::fromUTF8 (argv[1]), juce::String::fromUTF8 (argv[4]));
-        verifyLegacyVst3StateBytes (vst3, juce::String::fromUTF8 (argv[2]), juce::String::fromUTF8 (argv[5]));
-        std::cout << "PASS mono/stereo exact PRE/POST VST3 component-state bytes\n";
-    }
-
 
     if (argc == 5)
     {

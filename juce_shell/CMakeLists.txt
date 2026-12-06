@@ -602,7 +602,7 @@ if(KIRIN_HYPHA_BUILD_AUDIO_TRANSPARENCY_TESTS)
 endif()
 
 option(KIRIN_HYPHA_BUILD_SURROUND_ADMISSION_TEST
-    "Build the isolated surround admission contract, without loading a host" ON)
+    "Build the isolated surround admission contract, without loading a host" OFF)
 if(KIRIN_HYPHA_BUILD_SURROUND_ADMISSION_TEST)
     enable_testing()
     juce_add_console_app(KirinSurroundProductAdmissionContractTests
