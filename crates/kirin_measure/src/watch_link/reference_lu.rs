@@ -173,6 +173,9 @@ mod tests {
         sample.active_frames = 14_400;
         sample.observed_frames = 14_400;
         sample.current.computed = true;
+        // The 2MIX projection requires a finite, current stereo observation.
+        sample.stereo.vu_dbfs[0] = Some(-18.0);
+        sample.stereo.vu_dbfs[1] = Some(-18.0);
         let publisher = MeterSessionPublication::new(sample.clone());
         publisher.publish_meter_feed(sample, true);
         let WatchRead::Known(observation) = publisher.try_watch_observation() else {
