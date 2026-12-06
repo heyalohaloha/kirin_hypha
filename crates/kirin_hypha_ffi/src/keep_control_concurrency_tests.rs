@@ -297,7 +297,7 @@ fn all_keep_originator_delivers_timeout_notice_exactly_once() {
 }
 
 #[test]
-fn all_stop_uses_legacy_shelf_when_terminal_write_fails() {
+fn all_stop_does_not_publish_unscoped_broadcast_when_terminal_write_fails() {
     let temporary = tempfile::tempdir().unwrap();
     let _storage = StorageRoot(std::env::var_os(kirin_measure::TEST_STORAGE_ROOT_ENV));
     std::env::set_var(kirin_measure::TEST_STORAGE_ROOT_ENV, temporary.path());
@@ -322,9 +322,15 @@ fn all_stop_uses_legacy_shelf_when_terminal_write_fails() {
         .expect("worker must start")
         .join()
         .unwrap();
-    let fallback = kirin_measure::read_stop_broadcast(&base, "project", "post")
-        .expect("terminal write failure must still notify the known legacy shelf");
-    assert!(fallback.capture_generation_id.is_empty());
+    assert!(
+        kirin_measure::read_stop_broadcast(&base, "project", "post").is_none(),
+        "a failed exact terminal write must not publish an originator broadcast",
+    );
+    assert!(
+        kirin_measure::read_current_stop_broadcast(&base, "project").is_none(),
+        "a failed exact terminal write must not replace the receiver's current broadcast",
+    );
+    assert_eq!(engine.keep_phase(), KIRIN_KEEP_PHASE_IDLE);
 }
 
 #[test]
