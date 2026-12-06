@@ -77,7 +77,7 @@ pub extern "C" fn kirin_playback_ingress_prepare(
             }))
         })
     })
-    .unwrap_or(ptr::null_mut())
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// # Safety
@@ -146,14 +146,17 @@ pub unsafe extern "C" fn kirin_playback_ingress_prepare_slot(
     channels: u32,
     max_frames: u32,
 ) -> bool {
-    let Some(slot) = (unsafe { slot.as_mut() }) else {
-        return false;
-    };
-    if !slot.is_null() {
-        return false; // The caller must explicitly release the old epoch.
-    }
-    *slot = kirin_playback_ingress_prepare(source, epoch, channels, max_frames);
-    !slot.is_null()
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(slot) = (unsafe { slot.as_mut() }) else {
+            return false;
+        };
+        if !slot.is_null() {
+            return false; // The caller must explicitly release the old epoch.
+        }
+        *slot = kirin_playback_ingress_prepare(source, epoch, channels, max_frames);
+        !slot.is_null()
+    }))
+    .unwrap_or(false)
 }
 
 /// # Safety
@@ -164,11 +167,14 @@ pub unsafe extern "C" fn kirin_playback_ingress_release_slot(
     slot: *mut *mut PlaybackIngressHandle,
     output: *mut PlaybackIngressSummary,
 ) -> bool {
-    let Some(slot) = (unsafe { slot.as_mut() }) else {
-        return false;
-    };
-    let owner = std::mem::replace(slot, ptr::null_mut());
-    unsafe { kirin_playback_ingress_release(owner, output) }
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(slot) = (unsafe { slot.as_mut() }) else {
+            return false;
+        };
+        let owner = std::mem::replace(slot, ptr::null_mut());
+        unsafe { kirin_playback_ingress_release(owner, output) }
+    }))
+    .unwrap_or(false)
 }
 
 #[cfg(test)]

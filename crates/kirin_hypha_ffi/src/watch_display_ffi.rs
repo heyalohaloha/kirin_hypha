@@ -130,8 +130,8 @@ pub unsafe extern "C" fn kirin_hypha_watch_set_reference_lu(
     label: *const u8,
     len: usize,
 ) {
-    use kirin_measure::watch_link::{ReferenceLu, ReferenceLuWindow, ReferenceLuZero};
     let _ = catch_unwind(AssertUnwindSafe(|| {
+        use kirin_measure::watch_link::{ReferenceLu, ReferenceLuWindow, ReferenceLuZero};
         let Some(engine) = (unsafe { handle.as_ref() }) else {
             return;
         };
