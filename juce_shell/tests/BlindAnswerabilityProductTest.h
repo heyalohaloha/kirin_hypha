@@ -286,7 +286,10 @@ inline void blindAnswerabilityAtUncertainClock (int channels, int row, bool auto
                             listeningPre = true;
                             choose (preSource);
                         }
-                        else if (!answered && i >= 1 && s.played == 3)
+                        // A report sent is not a proved clock step. ALIGN OFF can earn both
+                        // sources before the second report has reached the calibrated clock.
+                        else if (!answered && provedChanges >= 1 && s.played == 3
+                                 && clock.generation() != previousRevision && clock.clockK() == k)
                         {
                             movingBothFrame = chain.engine - motionStart;
                             if (!automatic)
@@ -297,6 +300,8 @@ inline void blindAnswerabilityAtUncertainClock (int channels, int row, bool auto
                         }
                     }
                     if (clock.generation() != previousRevision && clock.clockK() == k) ++provedChanges;
+                    if (i == 1)
+                        require (provedChanges == 2, "moving-clock answer requires two distinct proved K steps: 4096 then 0");
                 }
                 require (provedChanges == 12, "each ongoing report reached the product's real K");
                 require (chain.answerabilityPreFrames > 0, "PRE actually sounded during K motion; POST cannot earn its bit");
