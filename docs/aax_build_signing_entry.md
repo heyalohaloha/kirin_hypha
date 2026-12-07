@@ -125,7 +125,8 @@ A3 freeze → A4 → A5）。Windows実機検証をA3と呼ばない。
 4. A4開始前とA5再開前: 両artifactの期限をGETし直す。A5に間に合わなければA4に進まない。
 
 署名済みAAXと未署名VST3は各3日、同run内の未署名AAXは1日で保持する。
-candidateとsigned-fullはupload時のrepo設定を使う。build_onlyは未署名buildだけのgroupでAAX署名と並べてよい。
+candidateとsigned-fullはupload時のrepo設定を使う。build_onlyは未署名buildだけのgroup。
+build_onlyとAAX署名は同時にdispatchせず、前のrunが終わってから次をdispatchする。
 AAX署名・candidate署名・requalify・promotionは署名のgroupで直列なので、前のrunが終わってから次をdispatchする。A5前にartifactを削除せず、期限切れを再署名の理由にしない。
 
 private workflowのソース確認は、現在のGitHub Secret登録やjob成功の確認ではない。
