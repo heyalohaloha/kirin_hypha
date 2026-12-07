@@ -177,7 +177,7 @@ test('initial source phase wait has release selection, build target and updated 
   assert.equal(targets.filter(name => name === 'KirinInitialSourcePhaseWaitTests').length, 1);
   assert.ok(selection.test('kirin_automatic_pair_contention'));
   assert.equal(targets.filter(name => name === 'KirinAutomaticPairContentionTests').length, 1);
-  assert.match(source, /^JUCE_TEST_COUNT=406$/m);
+  assert.match(source, /^JUCE_TEST_COUNT=419$/m);
 });
 
 
@@ -189,7 +189,7 @@ test('Version reattachment has portable policy coverage and Mac runtime cases', 
   assert.ok(source.includes(policy) && ci.includes(policy) && cmake.includes(policy));
   for (const name of ['blind-callback-gap-past-end', 'blind-manifest-omission', 'blind-reattach-same', 'blind-reattach-other', 'blind-reattach-expired', 'blind-reattach-retained', 'blind-reattach-closed', 'blind-reattach-read-retry', 'reattach-normal-resume', 'reattach-normal-late', 'reattach-normal-repeat', 'reattach-normal-retained', 'reattach-first-expired', 'reattach-first-closed', 'reattach-next-publication', 'reattach-new-path', 'reattach-copy-blocked', 'reattach-failure-lifetime', 'reattach-stale-proof', 'reattach-reuse-copy', 'reattach-copy-required', 'blind-reattach-end', 'reattach-blocked-reader'])
     assert.ok(source.includes(name) && cmake.includes(name), name);
-  assert.match(source, /^  JUCE_TEST_COUNT=450$/m);
+  assert.match(source, /^  JUCE_TEST_COUNT=463$/m);
 });
 
 test('all LISTEN layout shards use fixed CTest count, arguments, timeout and release selectors', () => {
@@ -213,7 +213,7 @@ test('all LISTEN layout shards use fixed CTest count, arguments, timeout and rel
   assert.equal(releaseArgs.filter(target => target === 'KirinListenTextLayoutTests').length, 1);
   const w5LinearCaseCount = 3; // Independent W5 tests selected alongside the LISTEN layout shards.
   const autoPairContentionCaseCount = 1;
-  assert.match(source, new RegExp(`^JUCE_TEST_COUNT=${366 + expected.size - 1 + w5LinearCaseCount + 2 + autoPairContentionCaseCount}$`, 'm'));
+  assert.match(source, new RegExp(`^JUCE_TEST_COUNT=${379 + expected.size - 1 + w5LinearCaseCount + 2 + autoPairContentionCaseCount}$`, 'm'));
 
   const parent = path.join(process.cwd(), 'target', 'native-inventory-fixtures');
   mkdirSync(parent, { recursive: true });
@@ -281,4 +281,21 @@ test('all four known roles must exist with their own property, even if required 
   assert.throws(() => checkStorageFixtures([]), /empty/);
   assert.throws(() => main(['--fixtures-only']), /required/);
   assert.throws(() => main(['--fixtures-only', '--build-dir', 'x', '--config', 'Release', '--group', '1', '^a$']), /no selection/);
+});
+
+test('merged release contracts have exact selectors and clean-build targets', () => {
+  const source = readFileSync(new URL('./test_release_source.sh', import.meta.url), 'utf8');
+  const regex = new RegExp(source.match(/JUCE_TEST_REGEX='([^']+)'/)[1]);
+  const targets = source.match(/JUCE_TEST_TARGETS=\(([\s\S]*?)\n\)/)[1].trim().split(/\s+/);
+  for (const name of ['surround_product_admission_contract', 'b17_live_delta_restart',
+    'p07_notice_language_contract', 'p07_notice_footer_contract', 'ui_feedback_link_contract',
+    'spectrum_aperture_row', 'reference_preparation_status']) {
+    assert.match('kirin_' + name, regex);
+    assert.doesNotMatch('kirin_' + name + '_unregistered', regex);
+  }
+  for (const target of ['KirinSurroundProductAdmissionContractTests',
+    'KirinB17LiveDeltaRestartTests', 'KirinUiRenderContractTests']) {
+    assert.equal(targets.filter(entry => entry === target).length, 1);
+  }
+  assert.match(source, /^  -DKIRIN_HYPHA_BUILD_SURROUND_ADMISSION_TEST=ON$/m);
 });
