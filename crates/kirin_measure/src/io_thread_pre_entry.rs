@@ -148,7 +148,8 @@ pub(super) fn enter_pre_record_if_barrier_ready(
             crate::cleanup::retire_failed_record_entry(record_sm, record_ingress, next_generation);
             let entered = record_sm.is_recording();
             recording.store(entered, Ordering::Relaxed);
-            entered
+            // The concurrent entrant might be another session or still awaiting Measure.
+            entered && wait_for_entry_measure(&ctx, record_sm, signal, record_sm.generation())
         }
         Err(e) => {
             crate::cleanup::retire_failed_record_entry(record_sm, record_ingress, next_generation);
