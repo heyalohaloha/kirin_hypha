@@ -6,6 +6,7 @@
 #include "HyphaChainActionPainter.h"
 #include "HyphaChannelClipText.h"
 #include "HyphaDisplayNumber.h"
+#include "HyphaLevelValueText.h"
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaTextStyle.h"
 #include "HyphaTheme.h"
@@ -55,9 +56,10 @@ void paintCurrentLoudness (juce::Graphics& g,
     const auto y = hidden ? plot.getY() + 10.0f : yForLoudness (plot, value, delta);
     const auto inspection = plot.getWidth() >= 650.0f;
     const auto belowFloor = ! delta && value < absoluteLoudnessMinimum;
+    const auto displayValue = delta ? observatory::level_value_text::levelDeltaDisplayValue (value) : value;
     const auto valueText = hidden ? juce::String ("---") : belowFloor
         ? juce::String ("< -36")
-        : (delta && value >= 0.0 ? "+" : "") + juce::String (value, 1);
+        : observatory::level_value_text::valueText (displayValue, 1, delta);
     const auto text = juce::String (held ? "HOLD  " : "NOW  ") + valueText;
     const auto font = monoFont (presentation, typography::TextRole::readout,
                                typography::Composition::visualization);

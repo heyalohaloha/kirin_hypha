@@ -122,15 +122,19 @@ inline void blindRecheckDoesNotRevealAssignment (int channels)
         LiveTimingFixtureAccess::assignBlind (post, assignment != 0);
         require (post.selectLiveBlind (1), "select the first anonymous source");
         chain.run (4);
-        require (post.liveBlindStatus().trial.played == 1, "only the first source earned an audio receipt");
+        const auto old = post.liveBlindStatus().trial;
+        require (old.played == 1, "only the first source earned an audio receipt");
         chain.unrelatedPost = true;
         chain.setDelay (512);
         chain.until (90, [&] { return post.liveCompareAlignPending(); }, "the new clock mapping starts a content recheck");
         require (post.selectLiveBlind (2), "select the unheard source during the recheck");
         chain.run (4);
-        require (post.liveBlindStatus().trial.played == 1 && !post.revealLiveBlind(),
-                 "neither assignment earns the second receipt from substitute POST");
         const auto state = post.liveBlindStatus();
+        require ((state.trial.played & 2) == 0 && !post.revealLiveBlind(),
+                 "neither assignment earns the second receipt from substitute POST");
+        require (state.trial.played == 0 && !state.trial.answerPosition.moving
+                     && (state.trial.answerPosition.hostPending || state.trial.answerPosition.host != old.answerPosition.host),
+                 "a pending or changed clock never authorizes the old first receipt");
         require (state.stage == BlindStage::active && !state.prolongedWait && post.liveCompareAlignPending(),
                  "real changed K and ambiguous content start a short anonymous recheck");
         auto invalidated = state;
@@ -150,14 +154,27 @@ inline void blindRecheckDoesNotRevealAssignment (int channels)
         screens[assignment] = hypha::live_blind_ui::screenFor (resumed, true, post.liveCompareStatus().postActual);
         require (!resumed.prolongedWait && !screens[assignment].guidanceShown && !screens[assignment].alignOffShown,
                  "both assignments resume without a timing notice");
-        chain.unrelatedPost = false;
+        // Keep the already-reproduced ambiguous content through both fresh receipts.
         require (post.liveBlindStatus().trial.epoch == state.trial.epoch && post.liveBlindStatus().trial.selected == 2
                  && std::abs (post.liveCompareStatus().gain - gain) < 1.0e-9f,
                  "rechecking keeps the same anonymous assignment, selection and approved gain");
         chain.clean ("anonymous recovery uses only the newly confirmed address");
-        chain.run (28); // without a confirmed position either source is heard for the same half second
-        require (post.liveBlindStatus().trial.played == 3 && post.revealLiveBlind(),
-                 "both assignments can reveal after the requested source actually sounded");
+        // The earlier press was made during recheck; first make an opposite press at the new K.
+        // The existing 28 host packets still cover the half-second hearing rule for each source.
+        const auto atNew = post.liveBlindStatus().trial.answerPosition;
+        require (!atNew.hostPending && !atNew.moving && atNew.host != old.answerPosition.host,
+                 "both re-listens take place at one new proved K");
+        require (post.selectLiveBlind (1), "select the first source at the new clock");
+        chain.run (28);
+        require (post.liveBlindStatus().trial.played == 1 && !post.revealLiveBlind(),
+                 "one current source cannot reveal");
+        require (post.selectLiveBlind (2), "select the second source at the same new clock");
+        chain.run (28);
+        const auto heard = post.liveBlindStatus().trial;
+        require (heard.answerPosition == atNew && !heard.answerPosition.hostPending
+                     && heard.played == 3 && post.revealLiveBlind(),
+                 "both current receipts permit reveal only at the same new clock");
+        chain.clean ("both re-listens still use exact source PCM and the approved fade");
     }
     require (screens[0] == screens[1], "every visible BLIND field is identical under the opposite actual assignment");
 }
