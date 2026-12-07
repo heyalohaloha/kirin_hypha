@@ -119,14 +119,23 @@ bool RuntimeV2Controller::sourceCheckSlotFreed()
 // 探すのは別の thread。作れなければ空を返す（作業スレッドで探さず、次の周期にやり直す）。
 std::future<RuntimeContentAlignment> RuntimeV2Controller::searchAlignment (
     std::shared_ptr<const RuntimeACaptureAudio> capture, std::shared_ptr<const RuntimeSource> source,
-    std::shared_ptr<const RuntimeDetailedMeasurement> measurement, std::optional<std::int64_t> expected)
+    std::shared_ptr<const RuntimeDetailedMeasurement> measurement, std::optional<std::int64_t> expected,
+    chain_trace::VersionSearch branch)
 {
+    const bool traced = captureTrace.enabled.load (std::memory_order_acquire);
+    if (traced) captureTrace.publishSearch (branch, chain_trace::SearchState::requested);
     try
     {
-        return std::async (stagedSearchLaunch, [capture = std::move (capture), source = std::move (source), measurement = std::move (measurement), expected]
+        auto result = std::async (stagedSearchLaunch, [capture = std::move (capture), source = std::move (source), measurement = std::move (measurement), expected]
             { return alignReferenceContent (*capture, *source, *measurement, true, expected); });
+        if (traced) captureTrace.publishSearch (branch, chain_trace::SearchState::launched);
+        return result;
     }
-    catch (const std::system_error&) { return {}; }
+    catch (const std::system_error&)
+    {
+        if (traced) captureTrace.publishSearch (branch, chain_trace::SearchState::launchFailed);
+        return {};
+    }
 }
 
 bool RuntimeV2Controller::releaseDiscardedBank()
@@ -275,7 +284,7 @@ bool RuntimeV2Controller::stagedVersionReady (WorkspaceSelection& prepared, Audi
         const auto capture = aCapture.currentAudio();
         if (capture == nullptr || capture->continuity != continuity || capture == staged.capture) return false;
         staged.capture = capture;
-        staged.search = searchAlignment (capture, prepared.source, prepared.next.detailedMeasurement, std::nullopt);
+        staged.search = searchAlignment (capture, prepared.source, prepared.next.detailedMeasurement, std::nullopt, chain_trace::VersionSearch::staged);
         if (!staged.search.valid()) staged.capture.reset();
         return false;
     }
