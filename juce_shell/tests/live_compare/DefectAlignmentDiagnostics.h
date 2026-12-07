@@ -21,14 +21,14 @@ inline double seconds (int chunks) noexcept
 // An actual Ring/renderer, wide candidate and strong fine windows; no host, UI, or elapsed wall clock.
 // PreAlignState is the existing non-RT owner gate, not a substitute for the full message-thread cadence.
 template <typename Require>
-void stagedDelay215 (Require require)
+void stagedContentDelay (std::int64_t delayFrames, Require require)
 {
     using namespace live_compare;
     aax_chunk_test::Options options;
     options.k = 512;
     options.postCarriesPre = true;
     options.verifyAlign = true;
-    options.contentK = options.k + delay215; // POST lags PRE by 2.15 s beyond the reported clock.
+    options.contentK = options.k + delayFrames; // POST lags PRE beyond the reported clock.
     aax_chunk_test::Chain chain (options);
     OffsetMonitor monitor;
     PreAlignState owner;
@@ -43,7 +43,7 @@ void stagedDelay215 (Require require)
         if (center == 0)
         {
             const auto wide = searchWideOffset (chain.sharedRing(), chain.postRenderer());
-            if (! wide.found || std::llabs (wide.lagFrames + delay215) > 32) continue;
+            if (! wide.found || std::llabs (wide.lagFrames + delayFrames) > 32) continue;
             center = wide.lagFrames;
             proposed = chunks;
         }
@@ -53,11 +53,11 @@ void stagedDelay215 (Require require)
         fine.alignRevision = mapping;
         if (! fine.windowReady || fine.window == previous) continue;
         previous = fine.window;
-        const bool correct = offsetCanVote (fine) && fine.lagFrames == -delay215 && ! fine.verifySamples;
+        const bool correct = offsetCanVote (fine) && fine.lagFrames == -delayFrames && ! fine.verifySamples;
         const auto step = monitor.observe (fine, false);
         if (correct && firstStrong == 0) firstStrong = chunks;
         if (! step.settled) continue;
-        require (correct && step.lagFrames == -delay215 && firstStrong < chunks,
+        require (correct && step.lagFrames == -delayFrames && firstStrong < chunks,
                  "A1: only two distinct strong windows at the exact displacement confirm");
         confirmed = chunks;
         PreAlignInput input;
@@ -73,13 +73,17 @@ void stagedDelay215 (Require require)
         ++stale.revision;
         require (! owner.transition (stale).request && owner.keptValue().frames == 0,
                  "A1: stale permission cannot publish the right estimate");
+        auto wrongClock = input;
+        ++wrongClock.measuredK;
+        require (! owner.transition (wrongClock).request && owner.keptValue().frames == 0,
+                 "A1: current generation alone cannot publish a measurement from a different K");
         const auto accepted = owner.transition (input);
         std::printf ("A1 owner: request=%d frames=%lld kept=%lld revision=%llu/%llu/%llu k=%lld/%lld kept=%lld chain=%lld\n",
             accepted.request ? 1 : 0, static_cast<long long> (accepted.value.frames), static_cast<long long> (owner.keptValue().frames),
             static_cast<unsigned long long> (accepted.revision), static_cast<unsigned long long> (input.measuredRevision),
             static_cast<unsigned long long> (input.revision), static_cast<long long> (input.measuredK), static_cast<long long> (input.k),
             static_cast<long long> (owner.keptK()), static_cast<long long> (options.k));
-        require (accepted.request && accepted.value.frames == delay215 && owner.keptValue().frames == delay215
+        require (accepted.request && accepted.value.frames == delayFrames && owner.keptValue().frames == delayFrames
                  && accepted.revision == input.revision && owner.keptK() == options.k,
                  "A1: the current revision and K accept the already-proven amount");
         owned = chunks;
@@ -88,12 +92,12 @@ void stagedDelay215 (Require require)
         {
             chain.chunk();
             if (chain.report.stableSource && chain.report.preAudible
-                && chain.postRenderer().alignFrames (alignOwner ({}, chain.sharedRing())) == delay215)
+                && chain.postRenderer().alignFrames (alignOwner ({}, chain.sharedRing())) == delayFrames)
                 keptLive = chunks + i;
         }
     }
-    std::printf ("A1 2.15 s/48k: wide=%d (%.3fs) first-strong=%d (%.3fs) two-window=%d (%.3fs) owner=%d (%.3fs) stable-read=%d (%.3fs)\n",
-        proposed, seconds (proposed), firstStrong, seconds (firstStrong), confirmed, seconds (confirmed),
+    std::printf ("A1 %.2f s/48k: wide=%d (%.3fs) first-strong=%d (%.3fs) two-window=%d (%.3fs) owner=%d (%.3fs) stable-read=%d (%.3fs)\n",
+        static_cast<double> (delayFrames) / rate, proposed, seconds (proposed), firstStrong, seconds (firstStrong), confirmed, seconds (confirmed),
         owned, seconds (owned), keptLive, seconds (keptLive));
     require (proposed > 0 && firstStrong >= proposed && confirmed > firstStrong && owned >= confirmed,
              "A1: discovery, first window, two-window confirmation and ownership are separate observations");
