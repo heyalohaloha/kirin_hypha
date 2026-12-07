@@ -138,11 +138,24 @@ inline void verifyVersionBlindScreen()
                      && shown != notice && ! shown.contains (juce::String::fromUTF8 (u8"試聴中")),
                      "a refused reservation asks for A in REF and never says an audition is active");
         }
+        // A role kept by a timed-out START does not by itself prove it is sounding.
+        {
+            i18n::ScopedLanguage japanese (i18n::Language::japanese);
+            const juce::String notice = reference_ui::versionBlindExpiredCrossRoleNotice (held, 2);
+            require (notice == "Press A in REF first"
+                     && ! i18n::tr (notice).contains (juce::String::fromUTF8 (u8"試聴中")),
+                     "an expired START with a C reservation never calls it sounding");
+        }
+        held.pendingAudition = {};
+        require (juce::String (reference_ui::versionBlindExpiredCrossRoleNotice (held, 2)) == "Press A in REF first",
+                 "a stale C role alone cannot assert playback");
         held.transportPlaying = false;
         held.pendingAudition = {}; held.audibleComparisonSlot = 2;
         require (reference_ui::versionBlindHeldByOtherRole (held), "a stopped audible C refuses the press");
         require (juce::String (reference_ui::versionBlindHeldNotice (held)).startsWith ("C is active"),
                  "an audible C keeps its own notice");
+        require (juce::String (reference_ui::versionBlindExpiredCrossRoleNotice (held, 2)).startsWith ("C is active"),
+                 "an expired START can still identify C when it really is sounding");
         held.transportPlaying = true;
         require (! reference_ui::versionBlindHeldByOtherRole (held), "a live press may take over an audible C");
     }

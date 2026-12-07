@@ -22,6 +22,14 @@ inline const char* versionBlindHeldNotice (const State& state) noexcept
                                             : "An audition is active or queued. Press A before starting Blind Compare.";
 }
 
+// A timed-out START records the previous C/B role, not proof of current output.
+inline const char* versionBlindExpiredCrossRoleNotice (const State& state, int expiredSlot) noexcept
+{
+    if (expiredSlot <= 1 || state.audibleComparisonSlot != expiredSlot)
+        return "Press A in REF first";
+    return versionBlindHeldNotice (state);
+}
+
 // The numbered wait keeps the host's last explicit stop once POST callbacks idle: Play resumes
 // it. A report that lapsed while still playing keeps waiting for POST.
 inline PlaybackWait versionBlindWaitFor (PlaybackWait shown, bool noHeartbeat, bool explicitHostStop, bool hostTransportReported = true) noexcept
