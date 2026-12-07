@@ -18,6 +18,8 @@ struct WaitStart {
     post: u64,
     /// PRE's published meter progress when this wait first read it.
     pre: Option<u64>,
+    /// PRE's last readable progress; a decrease retires the old run even above the baseline.
+    last_pre: Option<u64>,
 }
 
 /// One comparison binding on one meter run; a new one restarts the wait.
@@ -46,16 +48,24 @@ impl ComparisonWait {
                 key,
                 post: post_frames,
                 pre: None,
+                last_pre: None,
             },
         };
         // PRE's count starts at its first reading in this wait and again after its meter restarts;
         // a busy read neither starts nor clears it.
-        let pre = match (start.pre, pre_frames) {
-            (Some(first), Some(now)) if now < first => Some(now),
-            (Some(first), _) => Some(first),
-            (None, now) => now,
+        let restarted = pre_frames
+            .zip(start.last_pre)
+            .is_some_and(|(now, last)| now < last);
+        let pre = if restarted {
+            pre_frames
+        } else {
+            start.pre.or(pre_frames)
         };
-        self.since = Some(WaitStart { pre, ..start });
+        self.since = Some(WaitStart {
+            pre,
+            last_pre: pre_frames.or(start.last_pre),
+            ..start
+        });
         let bound = JOIN_STALL_AFTER_SECONDS * u64::from(sample_rate.max(1));
         post_frames - start.post >= bound
             && pre_frames
@@ -169,5 +179,35 @@ mod tests {
         assert!(!restarted.observe(true, KEY, 150_000, Some(1_000), RATE));
         assert!(!restarted.observe(true, KEY, 160_000, Some(144_999), RATE));
         assert!(restarted.observe(true, KEY, 170_000, Some(145_000), RATE));
+    }
+
+    #[test]
+    fn a_pre_restart_still_above_the_wait_baseline_does_not_prove_three_seconds() {
+        let mut wait = ComparisonWait::default();
+        assert!(!wait.observe(true, KEY, 10_000, Some(10_000), RATE));
+        assert!(!wait.observe(true, KEY, 40_000, Some(200_000), RATE));
+        // After restarting, PRE's first observed count has already advanced above its
+        // original wait baseline. It is below its own last valid observation, however.
+        assert!(!wait.observe(true, KEY, 44_000, Some(100_000), RATE));
+        assert!(!wait.observe(true, KEY, 160_000, None, RATE));
+        assert!(
+            !wait.observe(true, KEY, 180_000, Some(154_000), RATE),
+            "only 54,000 frames since the observable PRE reset, not 144,000"
+        );
+        assert!(!wait.observe(true, KEY, 185_000, Some(243_999), RATE));
+        assert!(
+            wait.observe(true, KEY, 186_000, Some(244_000), RATE),
+            "3 seconds at 48 kHz after the latest PRE restart"
+        );
+    }
+
+    #[test]
+    fn identical_pre_frame_count_and_a_busy_read_do_not_restart_a_continuing_wait() {
+        let mut wait = ComparisonWait::default();
+        assert!(!wait.observe(true, KEY, 10_000, Some(100_000), RATE));
+        assert!(!wait.observe(true, KEY, 43_000, Some(100_000), RATE));
+        assert!(!wait.observe(true, KEY, 160_000, None, RATE));
+        assert!(!wait.observe(true, KEY, 171_000, Some(243_999), RATE));
+        assert!(wait.observe(true, KEY, 172_000, Some(244_000), RATE));
     }
 }
