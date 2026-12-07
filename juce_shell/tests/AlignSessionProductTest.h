@@ -219,6 +219,48 @@ inline void waitingBlindResumesAtItsClock (int channels)
     }
 }
 
+// C16: both labels earned at the old position, then the host compensates
+// a 479-frame insert added during playback. Do not reselect before trying REVEAL.
+inline void blindHostPdcStepRequiresRelistening (int channels)
+{
+    using namespace hypha::live_compare;
+    for (const auto firstPre : { false, true })
+    {
+        ChunkedPost chain (channels);
+        chain.setDelay (0); chain.contentK = 0; chain.requireContentPosition = true;
+        auto& post = *chain.post;
+        selectPreparedPair (chain, "C16 pair prepares without inserted delay");
+        require (post.beginLiveBlind() == StartResult::started, "C16 Blind starts");
+        chain.until (400, [&] { return post.liveBlindStatus().stage == BlindStage::active; }, "C16 starts both sources");
+        LiveTimingFixtureAccess::assignBlind (post, firstPre);
+        const auto hear = [&] (int source)
+        {
+            require (post.selectLiveBlind (source), "C16 select an anonymous source");
+            chain.until (180, [&] { return (post.liveBlindStatus().trial.played & (1 << (source - 1))) != 0; },
+                         "C16 requested source earns current-position credit");
+        };
+        hear (1); hear (2);
+        const auto old = post.liveBlindStatus().trial;
+        require (old.played == 3 && ! old.revealed, "C16 setup earns both labels before PDC changes");
+        const auto oldClock = LiveTimingFixtureAccess::blindHostPosition (post);
+        chain.setDelay (479); chain.contentK = 479;
+        chain.until (90, [&] { return LiveTimingFixtureAccess::blindHostPosition (post) != oldClock; },
+                     "C16 observes the new host mapping without a source press");
+        const auto changed = post.liveBlindStatus();
+        const auto screen = hypha::live_blind_ui::screenFor (changed, true, post.liveCompareStatus().postActual);
+        require (changed.trial.needsRelisten && !screen.revealEnabled && screen.trialNotice.contains (hypha::live_compare_ui::unappliedNotice())
+                 && ! post.revealLiveBlind(), "C16 both assignments share the notice and stale REVEAL is refused");
+        chain.run (140);
+        require (! post.revealLiveBlind(), "C16 settling alone does not re-earn both labels");
+        hear (1);
+        require (! post.revealLiveBlind(), "C16 only one explicitly reselected source cannot reveal");
+        hear (2);
+        require (post.liveBlindStatus().trial.epoch == old.epoch && post.revealLiveBlind(),
+                 "C16 both current-position labels can reveal the original assignment");
+        chain.clean ("C16 authorization must not change audio rendering or fades");
+    }
+}
+
 inline void heardSourcesCanRevealDuringRecheck (int channels)
 {
     using namespace hypha::live_compare;
@@ -244,8 +286,9 @@ inline void heardSourcesCanRevealDuringRecheck (int channels)
         const auto gain = post.liveCompareStatus().gain;
         require (heard.trial.played == 3 && !heard.trial.revealed, "REVEAL is earned before timing changes");
         chain.unrelatedPost = !late;
-        chain.setDelay (late ? 1024 : 512);
-        chain.until (90, [&] { return post.liveCompareAlignPending(); }, "changed clocks start a real content recheck");
+        if (late) chain.setDelay (1024);
+        else LiveTimingFixtureAccess::prepareAlignmentForTest (post).readiness.recheck();
+        chain.until (90, [&] { return post.liveCompareAlignPending(); }, "mapping or content starts a real recheck");
         require (!post.liveBlindStatus().prolongedWait, "the recheck is short");
         auto editor = std::unique_ptr<KirinHyphaEditor> (dynamic_cast<KirinHyphaEditor*> (post.createEditorIfNeeded()));
         require (editor != nullptr, "earned REVEAL uses the shipping editor");
@@ -261,23 +304,24 @@ inline void heardSourcesCanRevealDuringRecheck (int channels)
             {
                 editor->setSize (width, width * 2 / 3);
                 (editor.get()->*privateMember (RefreshBlind {}))();
-                require (reveal->isVisible() && reveal->isEnabled() && !reveal->getBounds().intersects (end->getBounds()),
-                         "earned REVEAL stays reachable during a recheck in each language and size");
-                require (reveal->getParentComponent()->getComponentAt (reveal->getBounds().getCentre()) == reveal,
-                         "earned REVEAL receives its click during the recheck");
+                require (reveal->isVisible() && reveal->isEnabled() != late && !reveal->getBounds().intersects (end->getBounds()),
+                         "REVEAL is gated only by the changed mapping, in both languages and all sizes");
+                if (!late) require (reveal->getParentComponent()->getComponentAt (reveal->getBounds().getCentre()) == reveal,
+                                    "same-position recheck does not intercept REVEAL");
             }
         }
         reveal->onClick();
         const auto revealed = post.liveBlindStatus();
-        require (revealed.trial.revealed && revealed.trial.played == 3 && revealed.trial.epoch == heard.trial.epoch
-                 && revealed.trial.firstPre == firstPre && revealed.trial.selected == heard.trial.selected
+        require (revealed.trial.revealed != late && revealed.trial.epoch == heard.trial.epoch
+                 && (late || (revealed.trial.played == 3 && revealed.trial.firstPre == firstPre))
+                 && revealed.trial.selected == heard.trial.selected
                  && post.liveCompareStatus().gain == gain && post.liveCompareAutoAlign(),
-                 "REVEAL keeps the same assignment, choice, gains and automatic alignment setting");
+                 "a stale click reveals nothing; either path keeps the choice, gains and alignment");
         require (post.liveCompareAlignPending() && !post.liveCompareStatus().preAudible,
                  "REVEAL grants no unconfirmed PRE output");
-        if (late) chain.setDelay (512);
-        chain.until (90, [&] { return !post.liveCompareAlignPending(); }, "revealed comparison still recovers automatically");
+        if (late) chain.setDelay (-512);
         chain.unrelatedPost = false;
+        chain.until (90, [&] { return !post.liveCompareAlignPending(); }, "comparison still recovers automatically");
         chain.clean ("earned REVEAL never authorizes an unconfirmed address");
         post.editorBeingDeleted (editor.get());
         editor.reset();

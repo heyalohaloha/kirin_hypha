@@ -187,7 +187,7 @@ test('README states the product facts first and links every manual page', () => 
     /\| macOS \| macOS 12 or later, Universal \(Apple Silicon and Intel\): AU, VST3 and AAX Native/,
     /\| Windows \| Windows 10 or 11, x64: VST3 and AAX Native/,
     /\| DAWs \| /,
-    /\| Kirin OS \| Not required\./,
+    /\| Kirin OS \| Not required for Watch or local comparison\. Reference needs a Kirin OS license /,
   ]) assert.match(facts, row);
   assert.match(facts, /PRE Kirin Hypha {2}→ {2}your processors {2}→ {2}POST Kirin Hypha/);
 

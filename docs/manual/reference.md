@@ -130,10 +130,9 @@ it. While A is lowered, pressing LISTEN or BLIND returns it first and then start
 twice.
 
 **One comparison takes POST at a time.** Every button and every internal start asks the same rule:
-a Blind or Keep waits while B, C or V plays (press A in REF first); other auditions wait while the live
+a Blind waits while B, C or V plays (press A in REF first); other auditions wait while the live
 PRE/POST compare holds or returns POST; and B, C, V or a Blind takes over a running live compare
-session, whose PRE then needs selecting again. Keep remains available during held LISTEN attenuation
-when no Blind owns the output; it records the canonical measurements before that attenuation.
+session, whose PRE then needs selecting again. Kirin Hypha 1.1.60 does not start new Keep sessions.
 A refused start says why and changes nothing.
 
 A stop or seek keeps the selection: the same source returns at the same gain once it is ready again,

@@ -182,7 +182,7 @@ void KirinHyphaProcessorBase::serviceLiveContentTiming()
    #endif
     if (const auto fallback = liveCompare.preAlign.transition (tick); fallback.request)
     {
-        const bool changed = tick.blind && fallback.value != liveCompare.renderer.alignRequested (context);
+        const bool changed = tick.blind && fallback.value.frames != liveCompare.renderer.alignRequested (context).frames;
         if (changed) { liveCompare.blindHeard.restart(); liveCompare.blindHearing.beginChange(); }
         liveCompare.renderer.requestAlign (fallback.value, context, fallback.revision, fallback.resend, fallback.hearing);
         if (changed) liveCompare.blindHearing.endChange();
@@ -332,7 +332,7 @@ bool KirinHyphaProcessorBase::alignLiveCompare (const hypha::live_compare::Offse
         confirmed.measuredK = estimate.windowReady ? estimate.clockK : confirmed.k;
         if (const auto publish = liveCompare.preAlign.transition (confirmed); publish.request)
         {
-            const bool changed = confirmed.blind && publish.value != requested;
+            const bool changed = confirmed.blind && publish.value.frames != requested.frames;
             if (changed) { liveCompare.blindHeard.restart(); liveCompare.blindHearing.beginChange(); }
             liveCompare.renderer.requestAlign (publish.value, estimate.alignContext, publish.revision);
             if (changed) liveCompare.blindHearing.endChange();

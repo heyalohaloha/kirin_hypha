@@ -98,9 +98,63 @@ mod stop_target_route_tests {
     }
 }
 
+// A post-link receipt can check which FFI was actually linked. Reading the
+// witness prevents link-time optimisation from removing it from the shell.
+const KEEP_POLICY_MARKER_LEN: usize = b"KIRIN_HYPHA_KEEP_V1:CLOSED".len();
+#[used]
+static KEEP_POLICY_MARKER: [u8; KEEP_POLICY_MARKER_LEN] = if kirin_measure::NEW_KEEP_STARTS_ENABLED
+{
+    *b"KIRIN_HYPHA_KEEP_V1:ACTIVE"
+} else {
+    *b"KIRIN_HYPHA_KEEP_V1:CLOSED"
+};
+
+// Private native-shell link symbol, not a setting or the public C header ABI.
+#[no_mangle]
+pub extern "C" fn kirin_hypha_native_keep_starts_enabled() -> bool {
+    catch_unwind(|| {
+        // SAFETY: the last byte is in the immutable, live, statically sized array.
+        unsafe { std::ptr::read_volatile(&KEEP_POLICY_MARKER[KEEP_POLICY_MARKER_LEN - 1]) == b'E' }
+    })
+    .unwrap_or(false)
+}
+
+#[cfg(test)]
+#[test]
+fn native_keep_start_policy_matches_build_feature() {
+    assert_eq!(
+        kirin_hypha_native_keep_starts_enabled(),
+        cfg!(feature = "keep-starts-test-open")
+    );
+}
+
+#[cfg(all(test, not(feature = "keep-starts-test-open")))]
+#[test]
+fn native_keep_closed_rejects_single_stage_and_resume_without_changing_roster() {
+    let engine = KirinHyphaEngine::new(48_000, ChannelLayout::stereo());
+    let old_roster = vec![(
+        "fixture-project".into(),
+        "fixture-post".into(),
+        "fixture-pre".into(),
+    )];
+    *engine.audition.tail_group.lock().unwrap() = Some(old_roster.clone());
+    assert!(!engine.keep());
+    assert!(!engine.keep_all());
+    assert!(!engine.keep_all_impl(true));
+    assert!(!engine.stage_all_keep_roster());
+    assert_eq!(
+        *engine.audition.tail_group.lock().unwrap(),
+        Some(old_roster)
+    );
+    assert!(!engine.record_sm.is_recording());
+}
+
 impl KirinHyphaEngine {
     /// Prepare this POST's selected PRE pair without blocking the host on writer readiness.
     pub fn keep(&self) -> bool {
+        if !kirin_measure::NEW_KEEP_STARTS_ENABLED {
+            return false;
+        }
         let control = self
             .keep_control
             .lock()

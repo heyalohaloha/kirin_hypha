@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "HyphaFeedbackLink.h"
+#include "HyphaKeepAvailability.h"
 #include "HyphaMeterMaterialPreference.h"
 #include "HyphaMeterMaterialMenu.h"
 
@@ -33,7 +34,7 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
     const int nReady = processorRef.keepReadyCount();
     juce::PopupMenu menu;
     menu.setLookAndFeel (&pairMenuLookAndFeel());
-    if (isPost && stereoWorkflows)
+    if (isPost && stereoWorkflows && (keepActive || hypha::keep_release::newStartsEnabled()))
     {
         menu.addSectionHeader ("Keep");
         if (keepActive)
@@ -52,11 +53,14 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
         }
         menu.addSeparator();
     }
-    else if (isPost)
+    else if (isPost && ! stereoWorkflows)
     {
-        menu.addSectionHeader ("Keep");
-        menu.addItem (3, "Record / Keep: mono / stereo only", false, false);
-        menu.addSeparator();
+        if (hypha::keep_release::newStartsEnabled())
+        {
+            menu.addSectionHeader ("Keep");
+            menu.addItem (3, "Record / Keep: mono / stereo only", false, false);
+            menu.addSeparator();
+        }
     }
     menu.addSectionHeader ("Measurement");
     menu.addItem (20, "Reset Meter Session");

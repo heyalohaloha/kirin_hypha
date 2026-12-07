@@ -1,4 +1,5 @@
 #include "BlindPreferenceSessionTest.h"
+#include "../../src/live_compare/LiveBlindReaperDelay.h"
 #include "../../src/live_compare/LiveBlindSession.h"
 #include "../../src/live_compare/LiveCompareRecovery.h"
 #include "../../src/HyphaLiveCompareRecoveryText.h"
@@ -13,7 +14,219 @@ static void require (bool value, const char* message)
 int main()
 {
     runBlindPreferenceSessionTests();
+    // C16 REAPER: a certified PDC change after a fresh trial can happen without a
+    // replacement K. The old answer must be fenced even in that exact condition.
+    for (bool firstPre : { false, true })
+    {
+        using namespace hypha::live_compare;
+        BlindSession trial;
+        BlindReaperDelay delay;
+        trial.start (firstPre);
+        const auto epoch = trial.command().epoch();
+        const auto position = [&] { return BlindAnswerPosition { 42, delay.correction (0) }; };
+        const auto hear = [&] (int source)
+        {
+            require (trial.select (source, position()), "select on current host delay receipt");
+            for (int i = 0; i < 3; ++i)
+                trial.observeAnswer (trial.command(), true, true, false, 0, 42, 256, 240, 24000, position());
+        };
+        require (!delay.observe (epoch, true, 0), "fresh trial captures zero as a real delay");
+        hear (1); hear (2);
+        require (trial.view (position()).played == 3, "fixture has two old receipts");
+        require (!delay.observe (epoch, false, 479) && trial.view (position()).played == 3,
+                 "missing token is not a trusted delay change");
+        require (delay.observe (epoch, true, 479), "certified delay change with same K");
+        require (!trial.reveal (position()) && trial.view (position()).needsRelisten,
+                 "changed PDC revokes both old credits before a replacement K");
+        require (!delay.observe (epoch, true, 479), "same delay does not renew the fence");
+        hear (1);
+        require (!trial.reveal (position()), "one new receipt cannot reveal either mirror assignment");
+        hear (2);
+        require (trial.reveal (position()), "both fresh receipts permit reveal");
+        require (!delay.observe (epoch + 1, true, 0), "a fresh trial establishes its own baseline");
+    }
+
     using namespace hypha::live_compare;
+    // C16: a proved disagreement can invalidate authority before a replacement K is known.
+    for (const auto firstPre : { false, true })
+    {
+        BlindSession trial;
+        trial.start (firstPre);
+        for (const auto label : { 1, 2 })
+        {
+            require (trial.select (label), "select old source for disagreement regression");
+            trial.observe (trial.command(), true);
+        }
+        const auto round = trial.command().epoch();
+        const BlindAnswerPosition unresolved { 0, 0, true };
+        require (trial.view().played == 3 && !trial.reveal (unresolved)
+                 && !trial.acceptPreference (1, round, unresolved),
+                 "clock disagreement blocks old two-side proof before a replacement K");
+        require (trial.acceptPreference (1, round).has_value(), "same-K reproof restores previous receipts");
+        require (!trial.revealPreference (round, unresolved) && trial.revealPreference (round),
+                 "partial preference disclosure waits for reproof too");
+    }
+    for (const auto firstPre : { false, true })
+    for (const auto pressBeforeAudio : { false, true })
+    {
+        BlindSession trial;
+        trial.start (firstPre);
+        constexpr BlindAnswerPosition old { 0, 0 }, changed { 1, 0 };
+        const auto render = [&] (BlindAnswerPosition position) {
+            for (int i = 0; i < 3; ++i)
+                trial.observeAnswer (trial.command(), true, true, false, 0, position.host, 256, 240, 24000, position);
+        };
+        for (const auto source : { 2, 1 })
+        {
+            require (trial.select (source, old), "C16 earns both old anonymous sources");
+            render (old);
+        }
+        require (trial.view (old).played == 3, "C16 second boundary test begins with both credits");
+        if (pressBeforeAudio)
+        {
+            require (trial.select (2, changed), "C16 selects the opposite side before the first new receipt");
+            render (changed);
+        }
+        else
+        {
+            require (trial.select (1, changed), "C16 tries same anonymous SOURCE after the change");
+            render (changed);
+            require (trial.view (changed).played == 0 && !trial.reveal (changed),
+                     "C16 same-side repress cannot reveal which assignment was chosen");
+            require (trial.select (2, changed), "C16 opposite side opens the new receipt window");
+            render (changed);
+        }
+        require (trial.view (changed).played == 2 && !trial.reveal (changed),
+                 "C16 credits exactly the new opposite side, even at the callback boundary");
+        require (trial.select (1, changed), "C16 returns to the original side");
+        render (changed);
+        require (trial.view (changed).played == 3 && trial.reveal (changed),
+                 "C16 both directions earn credits without exposing the first side");
+    }
+    for (const auto doChange : { false, true })
+    {
+        BlindSession trial;
+        trial.start (true);
+        constexpr BlindAnswerPosition old { 0, 0 }, changed { 1, 0 };
+        const auto play = [&] (int source, BlindAnswerPosition position) {
+            require (trial.select (source, position), "C16 progressed preference source selects");
+            for (int i = 0; i < 3; ++i)
+                trial.observeAnswer (trial.command(), true, true, false, 0, position.host, 256, 240, 24000, position);
+        };
+        play (1, old); play (2, old);
+        const auto first = trial.command().epoch();
+        require (trial.acceptPreference (1, first, old).has_value(), "C16 first vote actually earned");
+        require (trial.nextPreferenceWith (first, [] { return false; }) == BlindSession::NextPreference::started,
+                 "C16 starts a new, uncredited round");
+        const auto fresh = trial.command().epoch();
+        require (trial.view (old).played == 0, "a new round begins without any credited side");
+        if (!doChange)
+        {
+            require (trial.revealPreference (fresh, old), "same timing permits the ordinary partial reveal");
+            continue;
+        }
+        require (trial.view (changed).needsRelisten && !trial.revealPreference (fresh, changed),
+                 "changed timing blocks partial reveal even before either new-round receipt");
+        play (1, changed);
+        require (trial.view (changed).played == 1 && !trial.revealPreference (fresh, changed),
+                 "one freshly heard side still cannot disclose prior votes and the current assignment");
+        play (2, changed);
+        require (trial.view (changed).played == 3 && trial.revealPreference (fresh, changed),
+                 "both newly heard sides restore partial reveal without changing the recorded vote");
+    }
+    for (const auto firstPre : { false, true })
+    {
+        const auto actual = [&] (BlindSession& trial, BlindAnswerPosition position, int n = 3, bool bounded = false) {
+            for (int i = 0; i < n; ++i)
+                trial.observeAnswer (trial.command(), true, true, bounded, position.correction, position.host,
+                                     256, 240, 24000, position);
+        };
+        const auto clockOnly = [] (BlindSession& trial, BlindAnswerPosition position, int n = 1) {
+            for (int i = 0; i < n; ++i)
+                trial.observeAnswer (trial.command(), false, false, false, position.correction, position.host,
+                                     256, 240, 24000, position);
+        };
+        const auto fillOld = [&] (BlindSession& trial) {
+            trial.start (firstPre);
+            require (trial.select (1), "row 4/5 prepare first label");
+            actual (trial, {});
+            require (trial.select (2), "row 4/5 prepare second label");
+            actual (trial, {});
+        };
+        {
+            BlindSession trial;
+            fillOld (trial);
+            constexpr BlindAnswerPosition oneMove { 1, 0 }, settledCorrection { 1, 2 };
+            actual (trial, oneMove);
+            require (!trial.reveal (oneMove) && !trial.view (oneMove).acceptsGuessAt ({}),
+                     "row 5 one settled move holds REVEAL and rejects the old plain GUESS");
+            require (trial.select (1, oneMove), "row 5 choose the opposite before the correction settles");
+            // A later correction changes the effective read position; no sample at the intermediate
+            // address carries over, but the already established anonymous source switch need not repeat.
+            actual (trial, settledCorrection);
+            require (trial.view (settledCorrection).played == 1 && !trial.reveal (settledCorrection),
+                     "row 5 one new actual source after the correction gets one bit");
+            require (trial.select (2, settledCorrection), "row 5 now hear the other source");
+            actual (trial, settledCorrection);
+            require (!trial.view (settledCorrection).acceptsGuessAt ({})
+                     && trial.view (settledCorrection).acceptsGuessAt (settledCorrection)
+                     && trial.reveal (settledCorrection),
+                     "row 5 both new receipts permit only a GUESS made at the new position");
+        }
+        {
+            BlindSession trial;
+            trial.start (firstPre);
+            require (trial.select (1, {}), "row 4 start with exactly one previously earned source");
+            actual (trial, {});
+            constexpr BlindAnswerPosition first { 1, 0 }, second { 2, 0 }, third { 3, 0 };
+            clockOnly (trial, first, 188); // one-second fixture clock, no attested audio
+            require (!trial.reveal (first), "row 4 the first step alone is not evidence of ongoing motion");
+            clockOnly (trial, second);
+            require (trial.select (1, second), "row 4 choose a source while the host keeps moving");
+            actual (trial, second, 96, true); // 24,320 frames beyond transition, not shorter than 0.5 s
+            require (!trial.reveal (second), "row 4 one real bounded source still cannot reveal");
+            clockOnly (trial, third);
+            require (trial.select (2, third), "row 4 switch to the other source at a successive clock");
+            actual (trial, third, 96, true);
+            require (trial.view (third).played == 3 && trial.view (third).timingNotRelistened,
+                     "row 4 ongoing motion keeps two real receipts with the existing uncertainty fact");
+            require (trial.reveal (third), "row 4 ongoing motion can reveal after both real sources");
+        }
+        {
+            BlindSession trial;
+            fillOld (trial);
+            constexpr BlindAnswerPosition first { 1, 0 }, second { 2, 0 }, third { 3, 0 };
+            clockOnly (trial, first, 19);
+            require (!trial.reveal (first), "one unconfirmed step must not release any previously earned result");
+            clockOnly (trial, second, 19); clockOnly (trial, third, 19);
+            const auto moving = trial.view (third);
+            require (moving.played == 3 && moving.timingNotRelistened && moving.answerPosition.moving,
+                     "proved 100ms motion restores only the genuine two already heard sources");
+            for (int i = 0; i < 400; ++i)
+                trial.observeAnswer (trial.command(), false, false, false, 0, third.host, 256, 240, 24000, third, 0);
+            require (trial.view (third).played == 3, "two seconds of stopped callbacks do not make K stationary");
+            const auto round = trial.command().epoch();
+            require (trial.acceptPreference (1, round, third).has_value()
+                     && trial.nextPreferenceWith (round, [] { return true; }) == BlindSession::NextPreference::started,
+                     "a motion-scope vote advances to another anonymous draw");
+            const auto next = trial.command().epoch();
+            require (trial.view (third).played == 0 && trial.view (third).answerPosition.moving
+                     && trial.revealPreference (next, third), "new round keeps timing but starts without heard bits; partial reveal still works");
+        }
+        {
+            BlindSession trial;
+            fillOld (trial);
+            constexpr BlindAnswerPosition first { 1, 0 }, second { 2, 0 };
+            clockOnly (trial, first, 188); clockOnly (trial, second);
+            require (trial.select (1, second), "row 4 stationarity transition first active label");
+            actual (trial, second);
+            require (trial.select (2, second), "row 4 stationarity transition second active label");
+            actual (trial, second);
+            require (trial.view (second).played == 3, "two real labels before settling");
+            actual (trial, second, 320);
+            require (!trial.reveal (second), "confirmed stable K ends moving authority; re-listen at the settled K");
+        }
+    }
     NamedSelection selection;
     selection.select (true);
     const auto old = selection.command();

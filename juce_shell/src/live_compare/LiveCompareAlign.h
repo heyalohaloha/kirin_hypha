@@ -66,7 +66,7 @@ struct AlignPlayback
 {
     AlignContext context;
     bool enabled = true, outputAllowed = true, verify = false;
-    PreAlignHost host {};
+    PreAlignHost host {}; std::uint64_t blindCommand = 0; bool firstPreFromPost = false;
 };
 
 #ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
@@ -177,8 +177,9 @@ public:
     // of K from its last session to this one is still watched: the host may have taken the delay over.
     void carryInto (std::uint64_t format) const noexcept { carried.store (format); }
     bool carriesInto (std::uint64_t format) const noexcept { return carried.load() == format; }
-    void observe (bool enabled, bool playing, bool validK, std::int64_t k) noexcept
+    void observe (bool enabled, bool playing, bool validK, std::int64_t k, bool disagreement = false) noexcept
     {
+        if (disagreement) hearingPending.store (true, std::memory_order_release);
         if (! playing) return;
         // Monitoring uses K even when the listener has disabled automatic correction.
         if (validK) observedK.store (k); // publish the mapping before exposing its new revision
@@ -197,6 +198,7 @@ public:
             // After the revision: the owner reads the revision again once it has handed an estimate down.
             if (stepped)
             {
+                hearingSteps.fetch_add (1, std::memory_order_release);
                 const auto amounts = watch.snapshot();
                #ifdef KIRIN_ALIGN_WATCH_TEST
                 if (afterAlignWatchReadForTest) afterAlignWatchReadForTest (*this);
@@ -209,7 +211,7 @@ public:
                 if (amounts.next != amounts.kept && hostTookOver ({ AlignWatch::frames (amounts.next) }, previousK, k, agreement)) watch.notify (amounts.next, watchScope, AlignWatch::takeover);
             }
             previousK = k;
-            haveK = everK = true;
+            haveK = everK = true; hearingPending.store (false, std::memory_order_release);
         }
         takeoverChecked.store (revision.load(), std::memory_order_release);
     }
@@ -228,6 +230,8 @@ public:
     bool takeoverCheckedFor (std::uint64_t target) const noexcept
     { return takeoverChecked.load (std::memory_order_acquire) == target && ! watch.takeoverInFlight(); }
     std::uint64_t moves() const noexcept { return clockMoves; }
+    std::uint64_t hearingPosition() const noexcept { return hearingSteps.load (std::memory_order_acquire); }
+    bool hearingProofPending() const noexcept { return hearingPending.load (std::memory_order_acquire); }
     bool movesTo (std::int64_t k) const noexcept { return haveK && k != previousK; }
     std::int64_t clockK() const noexcept { return observedK.load(); }
     // INV-LC28, the owner of PRE's alignment state (non-RT): the kept amount to watch for from now on
@@ -257,7 +261,8 @@ public:
     bool ambiguous() const noexcept { return pending() && revision.load() != 0 && ambiguousRevision.load() == revision.load(); }
 private:
     std::atomic<std::uint64_t> revision { 0 }, confirmed { 0 }, ambiguousRevision { 0 };
-    std::atomic<std::uint64_t> takeoverChecked { 0 };
+    std::atomic<std::uint64_t> takeoverChecked { 0 }, hearingSteps { 0 };
+    std::atomic<bool> hearingPending { false };
     mutable std::atomic<std::uint64_t> provisionalRevision { 0 }, retryRevision { 0 };
     std::atomic<std::int64_t> observedK { 0 };
     mutable AlignWatch watch;
@@ -344,8 +349,9 @@ public:
         const bool atK = unknown && (expired || (blind && path.frames == 0));
         if ((beyond && ! result.deferred) || atK) wanted = {};
         const bool unreadable = applied.frames > 0 && (applied.frames > readableFrames || (blind && atK)); // BLIND may leave it while PRE is silent
+        const bool startsSilentPre = playback.firstPreFromPost && result.current && result.whole && !result.deferred && !beyond;
         if (wanted != applied && weight <= 0.0f
-            && (! blind || ! preSelected || ! playback.enabled || applied.verifySamples || unreadable)) adopt (wanted);
+            && (! blind || ! preSelected || ! playback.enabled || applied.verifySamples || unreadable || startsSilentPre)) adopt (wanted);
         result.fading = wanted != applied && ! blind;
         if (playback.verify && result.current && appliedRevision != result.revision && weight <= 0.0f)
             adopt (wanted); // only a freshly confirmed clock mapping can move BLIND here
@@ -480,7 +486,6 @@ private:
     mutable std::atomic<std::uint64_t> armed { 0 }; // written by the content service only
     std::atomic<std::int64_t> reach { std::numeric_limits<std::int64_t>::max() };
 };
-
 // Settle the address at the point where this block's K is known, never by reading twice.
 struct AlignLate
 {

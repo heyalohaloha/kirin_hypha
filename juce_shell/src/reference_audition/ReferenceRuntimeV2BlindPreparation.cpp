@@ -26,7 +26,7 @@ namespace hypha::reference_audition
         if (running.search.valid() && running.expected != expected) retirePositionSearch();  // 探している間に写像が替わった
         if (!running.search.valid())
         {
-            running.search = searchAlignment (capture, source, measurement, expected);
+            running.search = searchAlignment (capture, source, measurement, expected, chain_trace::VersionSearch::first);
             if (!running.search.valid()) return false;  // thread を作れない。次の周期にやり直す
             running.capture = capture; running.expected = expected; running.announced = false;
         }

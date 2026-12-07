@@ -202,6 +202,9 @@ void KirinHyphaEditor::showReferenceInformationMenu()
     menu.addItem (static_cast<int> (Action::osEnglish), "About Kirin OS (English)");
     menu.addItem (static_cast<int> (Action::osJapanese),
                   juce::String::fromUTF8 ("Kirin OSについて（日本語）"));
+    menu.addItem (static_cast<int> (Action::referralEnglish), "Get a referral code (English)");
+    menu.addItem (static_cast<int> (Action::referralJapanese),
+                  juce::String::fromUTF8 ("紹介コードを受け取る"));
     menu.addSeparator();
     menu.addItem (static_cast<int> (Action::copyOsEnglish), "Copy official URL (English)");
     menu.addItem (static_cast<int> (Action::copyOsJapanese), "Copy official URL (Japanese)");
@@ -218,10 +221,10 @@ void KirinHyphaEditor::showReferenceInformationMenu()
         [safe] (int selected) { if (safe != nullptr) safe->handleInformationMenu (selected); });
 }
 void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& frame,
-                                                  bool frameAvailable)
+                                                  bool frameAvailable, int observedPairState)
 {
     auto runtime = processorRef.referenceAuditionSnapshot();
-    hypha::lu_editor::refreshPost (observatoryView, processorRef, runtime); // the VU's LU face reads its 0 here
+    hypha::lu_editor::refreshPost (observatoryView, processorRef, runtime, observedPairState); // the VU's LU face reads its 0 here
     const auto& checkSelection = runtime.checkSelection ? *runtime.checkSelection : runtime;
     const auto& versionSelection = runtime.versionSelection ? *runtime.versionSelection : runtime;
     const auto& referenceSelection = runtime.referenceSelection ? *runtime.referenceSelection : runtime;

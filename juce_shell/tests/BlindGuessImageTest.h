@@ -17,6 +17,7 @@
 #include <set>
 #include "BlindPreferenceComponentTest.h"
 #include "BlindGainResultTest.h"
+#include "BlindGuessRelistenTest.h"
 
 namespace hypha::tests
 {
@@ -159,6 +160,8 @@ void verifyBlindGuessAndImage (Require check)
         const auto stopped = [&] { auto s = trial (candidate, false, true); s.stage = live_compare::BlindStage::invalidated; return s; }();
         require (! live_blind_ui::screenFor (stopped, true, 1.0f, false, { true, 1 }).guessShown, "a stopped Blind asks nothing");
     }
+
+    verifyBlindGuessRelisten (trial, require, preferenceFixture);
 
     // The component: pixels before REVEAL are identical for both assignments; answers reset per trial.
     live_blind_ui::Component view;

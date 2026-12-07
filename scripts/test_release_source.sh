@@ -299,8 +299,10 @@ return "$failed"
 phase_rust() {
 # xtask checks the patched wrapper source even when this phase runs on its own runner.
 run bash scripts/apply_juce_patches.sh
-run cargo test -p kirin_measure --locked
-run cargo test -p kirin_hypha_ffi --locked
+run cargo test -p kirin_hypha_ffi --locked native_keep_
+run cargo test -p kirin_measure --locked closed_keep_legacy_ack_never_arms_restored_post
+run cargo test -p kirin_measure --locked --features keep-starts-test-open
+run cargo test -p kirin_hypha_ffi --locked --features keep-starts-test-open
 # Keep legacy VST3 identity and Record styling covered without using these editors as shipping
 # AU/VST3 bundles. Their compatibility modules remain separate from the JUCE product surface.
 run cargo test -p hypha_pre -p hypha_post -p hypha_gui --locked
@@ -368,15 +370,15 @@ run assert_ignored_count pair_common_start 1
 run assert_ignored_count pair_resume_after_bypass 1
 run assert_ignored_count keep_pass_end_slots 1
 run assert_ignored_count keep_offline_after_loop 1
-run cargo test -p kirin_hypha_ffi --test parity --locked -- --ignored --test-threads=1
-run cargo test -p kirin_hypha_ffi --test pairing_candidates --locked -- --ignored --test-threads=1
-run cargo test -p kirin_hypha_ffi --test record_auxiliary_cuts --locked -- --ignored --test-threads=1
-run cargo test -p kirin_hypha_ffi --test keep_loop_wrap --locked -- --ignored --test-threads=1
-run cargo test -p kirin_hypha_ffi --test keep_stop_display --locked -- --ignored --test-threads=1
-run cargo test -p kirin_hypha_ffi --test pair_common_start --locked -- --ignored --test-threads=1
-run cargo test -p kirin_hypha_ffi --test pair_resume_after_bypass --locked -- --ignored --test-threads=1
-run cargo test -p kirin_hypha_ffi --test keep_pass_end_slots --locked -- --ignored --test-threads=1
-run cargo test -p kirin_hypha_ffi --test keep_offline_after_loop --locked -- --ignored --test-threads=1
+run cargo test -p kirin_hypha_ffi --test parity --locked --features keep-starts-test-open -- --ignored --test-threads=1
+run cargo test -p kirin_hypha_ffi --test pairing_candidates --locked --features keep-starts-test-open -- --ignored --test-threads=1
+run cargo test -p kirin_hypha_ffi --test record_auxiliary_cuts --locked --features keep-starts-test-open -- --ignored --test-threads=1
+run cargo test -p kirin_hypha_ffi --test keep_loop_wrap --locked --features keep-starts-test-open -- --ignored --test-threads=1
+run cargo test -p kirin_hypha_ffi --test keep_stop_display --locked --features keep-starts-test-open -- --ignored --test-threads=1
+run cargo test -p kirin_hypha_ffi --test pair_common_start --locked --features keep-starts-test-open -- --ignored --test-threads=1
+run cargo test -p kirin_hypha_ffi --test pair_resume_after_bypass --locked --features keep-starts-test-open -- --ignored --test-threads=1
+run cargo test -p kirin_hypha_ffi --test keep_pass_end_slots --locked --features keep-starts-test-open -- --ignored --test-threads=1
+run cargo test -p kirin_hypha_ffi --test keep_offline_after_loop --locked --features keep-starts-test-open -- --ignored --test-threads=1
 
 }
 

@@ -1,5 +1,7 @@
 //! A real paired Keep auto-stop reports a consumable result without latching a fault.
 //! This binary has one test so its private storage/timeout environment is process-isolated.
+#![cfg(feature = "keep-starts-test-open")]
+
 use kirin_hypha_ffi::{channel_abi::ChannelLayout, KirinHyphaEngine, KIRIN_KEEP_PHASE_ARMED};
 use kirin_measure::{
     AuxiliaryClockSamples, CaptureClockSource, PresentationLatencySamples, RecordTakeBlock,

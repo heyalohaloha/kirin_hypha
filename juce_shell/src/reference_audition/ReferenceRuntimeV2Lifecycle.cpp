@@ -286,6 +286,12 @@ namespace hypha::reference_audition
             juce::Time::currentTimeMillis(),
             versionComparison && configuration.identity.library
                 ? configuration.identity.runtimeInstanceId : juce::String {});
+        if (versionComparison && captureTrace.enabled.load (std::memory_order_acquire))
+        {
+            const auto observed = aCapture.currentAudio();
+            captureTrace.publishCapture (observed ? observed->continuity : 0,
+                                         observed ? static_cast<std::uint64_t> (observed->frameCount) : 0);
+        }
     }
 
     bool RuntimeV2Controller::holdVersionBlindDuringCallbackGap (std::uint64_t heartbeat) const

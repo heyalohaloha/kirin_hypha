@@ -1,5 +1,6 @@
 #include "HyphaPairLabels.h"
 #include "PluginEditor.h"
+#include "HyphaKeepAvailability.h"
 #include "HyphaGuideInformationFacts.h"
 #include "HyphaSurfacePresentation.h"
 #include <algorithm>
@@ -257,6 +258,7 @@ void KirinHyphaEditor::showFeedbackInformationMenu()
 void KirinHyphaEditor::handleCandidateMenu (
     int result, const juce::Array<KirinHyphaProcessorBase::PreCandidate>& candidates)
 {
+    if (! hypha::keep_release::newStartsEnabled() && hypha::keep_release::isStartAction (result)) return;
     if (result == 4 && processorRef.pairStatus() == KIRIN_PAIR_STATUS_UNPAIRED)
     {
         showToast (hypha::pair_labels::choose);

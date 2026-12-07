@@ -84,6 +84,14 @@ namespace hypha::reference_audition
                             bool positionValid,
                             bool playing,
                             bool auditionAllowed, bool confirmAudible = true) noexcept;
+        void enableCaptureTrace() noexcept { captureTrace.enabled.store (true, std::memory_order_release); }
+        chain_trace::VersionTraceRow captureTraceRow (bool chosen) const noexcept
+        {
+            return { true, chosen, contentObservationDemands.load (std::memory_order_relaxed),
+                captureTrace.captureStatus, appliedSelectionGeneration.load (std::memory_order_acquire),
+                aCapture.continuity(), captureTrace.accepted, captureTrace.dropped,
+                captureTrace.capture.load (std::memory_order_relaxed), captureTrace.search.load (std::memory_order_relaxed) };
+        }
         void confirmAOutput() noexcept { aAudibleConfirmations.fetch_add (1, std::memory_order_release); }
         enum class StartResult { started, preparing, stale, refused };
         StartResult startB (double aIntegratedLoudness, double aMaximumTruePeakDbtp,
@@ -448,6 +456,7 @@ namespace hypha::reference_audition
         void setContentObservationDemand (unsigned bit, bool enabled) noexcept;
         std::atomic<unsigned> contentObservationDemands { 0 }; // 1: view/capture, 2: queued B.
         std::atomic<bool> contentRefreshRequested { false };
+        chain_trace::VersionTraceProbe captureTrace; // diagnostic only; never grants capture or rendering
         std::atomic<float> bLinearGain { 1.0f };
         std::atomic<bool> trackingEnabled { false };
         std::atomic<double> heldAttenuationDb { 0.0 };

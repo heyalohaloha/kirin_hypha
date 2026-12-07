@@ -1,5 +1,7 @@
 //! Public Keep controls report missing pairing without waiting for any producer or timer.
 //! This binary has one test, so its disposable storage environment is process-isolated.
+#![cfg(feature = "keep-starts-test-open")]
+
 use kirin_hypha_ffi::{channel_abi::ChannelLayout, KirinHyphaEngine, KIRIN_KEEP_PHASE_IDLE};
 use kirin_measure::{PlatformPaths, TEST_STORAGE_ROOT_ENV};
 use std::ffi::OsString;

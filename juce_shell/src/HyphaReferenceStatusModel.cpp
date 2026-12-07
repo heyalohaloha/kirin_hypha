@@ -58,7 +58,7 @@ static StatusLine composeStatusLine (const State& state, bool returnInFooter)
         : state.comparisonSlot == 3 ? state.referenceRejectionCode : state.checkRejectionCode;
     if (state.separateComparisons && state.comparisonSlot == 1 && formatCode == "reference_reattach_choose_source"
         && state.osAccess != os_access::State::unowned)
-        return {StatusKind::unable, runtime_view::rejectedStatus (formatCode)};
+        return {StatusKind::unable, stageLine (SourceStep::reattachChooseSource, 1)};
     if (state.readiness == Readiness::rejected
         && runtime_view::formatUnreadableCode (formatCode))
         return {StatusKind::unable, runtime_view::rejectedStatus (formatCode)};

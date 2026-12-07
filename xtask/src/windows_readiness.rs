@@ -189,8 +189,8 @@ fn readiness_checks() -> Vec<Check> {
                     &[
                         "assert_ignored_count parity 20",
                         "assert_ignored_count pairing_candidates 6",
-                        "cargo test -p kirin_hypha_ffi --test parity --locked -- --ignored --test-threads=1",
-                        "cargo test -p kirin_hypha_ffi --test pairing_candidates --locked -- --ignored --test-threads=1",
+                        "cargo test -p kirin_hypha_ffi --test parity --locked --features keep-starts-test-open -- --ignored --test-threads=1",
+                        "cargo test -p kirin_hypha_ffi --test pairing_candidates --locked --features keep-starts-test-open -- --ignored --test-threads=1",
                     ][..],
                 ),
                 (

@@ -77,9 +77,18 @@ bool KirinHyphaProcessorBase::automaticPairNeedsService() const
 }
 
 KirinPairCandidateResult KirinHyphaProcessorBase::tryAutomaticPair (const KirinPairPreview* preview,
-                                                 const KirinPairPreviewValue& observed)
+                                                 const KirinPairPreviewValue& observed,
+                                                 bool* manualTrackChoice)
 {
+    if (manualTrackChoice) *manualTrackChoice = false;
     if (! automaticPairNeedsService()) return KIRIN_PAIR_CANDIDATE_REJECTED;
+    // REAPER's host API is message-thread only; never call it under the pairing or FFI locks.
+    if (hypha::live_compare::deferAutomaticPair (
+            nativeHostContext.reaper.automaticPairTrackFor (juce::String::fromUTF8 (observed.candidate.instance_id))))
+    {
+        if (manualTrackChoice) *manualTrackChoice = true;
+        return KIRIN_PAIR_CANDIDATE_REJECTED;
+    }
     auto result = KIRIN_PAIR_CANDIDATE_REJECTED;
     {
         const juce::ScopedLock pairLock (automaticPair.lock);

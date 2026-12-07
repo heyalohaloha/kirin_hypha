@@ -15,6 +15,8 @@ inline juce::String roleUnavailable (int slot, SourceStep step, reference_auditi
 {
     if (const auto text = runtime_view::matchFailureText (failure); text.isNotEmpty()) return text;
     const juce::String letter (roleLetter (slot));
+    if (slot == 1 && rejectionCode == "reference_reattach_choose_source")
+        return letter + ": " + stepText (SourceStep::reattachChooseSource);
     if (step == SourceStep::attention && rejectionCode.isNotEmpty())  // 文の無い理由はコードで言う（2026-10-18）
         return letter + ": " + juce::String ("Not usable in Hypha (%1)").replace ("%1", rejectionCode);
     return step == SourceStep::ready ? letter + " could not switch at this playhead. A remains live; retry when " + letter + " is ready."

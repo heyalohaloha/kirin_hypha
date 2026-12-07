@@ -81,6 +81,7 @@ const Entry entries[] = {
     { "Prepare this source in Kirin OS. A stays live.", u8"Kirin OSで音源を再準備してください。音はAのままです。" },
     { "A stays live until ready. Press A to cancel.", u8"準備が整うまで音はAのままです。Aを押すと取り消せます。" },
     { "A stays live. Choose the source again.", u8"音はAのままです。音源を選び直してください。" },
+    { "A STAYS LIVE / CHOOSE THE SOURCE AGAIN", u8"音はAのままです ／ 音源を選び直してください" },
     { "Queue V for DAW playback. A stays live until ready; press A to cancel.",
       u8"DAW再生後にVへ切り替えます。準備が整うまで音はAのままです。Aを押すと取り消せます。" },
     { "Queue C for DAW playback. A stays live until ready; press A to cancel.",
@@ -333,6 +334,7 @@ const Entry entries[] = {
       u8"Kirin OSに登録した音源と聴き比べます。\n「Kirin OSについて」：製品、試用、購入の情報です。" },
     { "Kirin OS / Product, trial and purchase", u8"Kirin OS / 製品、試用、購入" },
     { "About Kirin OS (English)", u8"Kirin OSについて（英語）" },
+    { "Get a referral code (English)", u8"紹介コードを受け取る（英語）" },
     { "Copy official URL (English)", u8"公式URLをコピー（英語）" },
     { "Copy official URL (Japanese)", u8"公式URLをコピー（日本語）" },
 };

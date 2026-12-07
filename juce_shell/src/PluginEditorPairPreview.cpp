@@ -62,7 +62,8 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
             {
                 const auto id = juce::String::fromUTF8 (value.candidate.instance_id);
                 const auto name = juce::String::fromUTF8 (value.candidate.name);
-                const auto pairing = processorRef.tryAutomaticPair (pairPreview.get(), value);
+                bool manualTrackChoice = false;
+                const auto pairing = processorRef.tryAutomaticPair (pairPreview.get(), value, &manualTrackChoice);
                 if (pairing == KIRIN_PAIR_CANDIDATE_SELECTED)
                 {
                     pairPreview.reset();
@@ -81,13 +82,13 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
                     updateFeedback (nowSecs(), false, {});
                     return;
                 }
-                if (pairing == KIRIN_PAIR_CANDIDATE_CONTENDED)
+                if (pairing == KIRIN_PAIR_CANDIDATE_CONTENDED || manualTrackChoice)
                 {
-                    // A fresh generation must recheck the owner; do not expose this receipt.
+                    // Ownership or track evidence invalidates the automatic receipt, not the manual menu.
                     pairPreviewShown = {};
                     nameField.setSelectionPreview ({}, 0);
                     pairPreviewRetrySeconds = firstRetrySeconds;
-                    pairPreviewNextDemandAt = now + firstRetrySeconds;
+                    pairPreviewNextDemandAt = now + (manualTrackChoice ? exactCandidateRefreshSeconds : firstRetrySeconds);
                     nameField.setEnabledTooltip (hypha::pair_labels::choose);
                     return;
                 }

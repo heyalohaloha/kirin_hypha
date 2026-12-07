@@ -2,6 +2,7 @@
 #include "ReaperPdcMailbox.h"
 #include "ReaperChainStatus.h"
 #include "ReaperCandidateNames.h"
+#include "ReaperAutomaticPairTrack.h"
 #include <memory>
 namespace Steinberg { class FUnknown; }
 
@@ -23,6 +24,7 @@ public:
     std::uint64_t currentW5Control (std::uint64_t now) const noexcept
     { return active.load (std::memory_order_acquire) ? mailbox.currentW5Control (now) : 0; }
     std::vector<ReaperCandidateName> candidateNames() const; // explicit menu read, including stopped transport
+    AutomaticPairTrack automaticPairTrackFor (const juce::String& instanceId) const;
     void observe (BlockClock& block, double rate, bool usable) noexcept
     { if (active.load (std::memory_order_relaxed)) mailbox.observe (block, rate, usable); }
 private:

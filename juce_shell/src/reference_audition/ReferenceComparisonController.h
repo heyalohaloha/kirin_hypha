@@ -141,6 +141,9 @@ public:
     // allowed：ライセンスを含めて A を聞く・測る。inputAllowed：バイパス・書き出しでない（無ければ allowed）。
     void observeAInput (const juce::AudioBuffer<float>&, std::int64_t, bool, bool, bool, int clock = 0,
                         std::optional<bool> inputAllowed = {}, AInputClockSignature = {}) noexcept;
+    void enableVersionTrace() noexcept { version.enableCaptureTrace(); }
+    chain_trace::VersionTraceRow versionTraceRow() const noexcept
+    { return version.captureTraceRow (versionChosen.load (std::memory_order_relaxed)); }
     bool hasW5Output() const noexcept {
         return auditionHeld() || version.hasOutputPath() || check.hasOutputPath()
             || reference.hasOutputPath() || heldA.held() || heldA.returning();

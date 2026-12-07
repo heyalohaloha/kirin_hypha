@@ -14,16 +14,25 @@ void require (bool value, const char* text)
 {
     if (! value) { std::cerr << "FAIL: " << text << '\n'; std::exit (1); }
 }
+// The workers are real threads; a loaded or slow host can take seconds to start one. Wait by wall
+// clock and return as soon as the condition holds, so a fast host is not slowed down.
+template <typename Ready>
+bool waitFor (Ready&& ready)
+{
+    const auto until = juce::Time::getMillisecondCounterHiRes() + 10000.0;
+    while (! ready())
+    {
+        if (juce::Time::getMillisecondCounterHiRes() >= until) return false;
+        juce::Thread::sleep (1);
+    }
+    return true;
+}
 Snapshot settled (Checker& checker, std::uint64_t before)
 {
-    for (int i = 0; i < 500; ++i)
-    {
-        const auto state = checker.snapshot();
-        if (! state.busy && state.revision > before) return state;
-        juce::Thread::sleep (2);
-    }
-    require (false, "worker completed within fixture deadline");
-    return {};
+    Snapshot state;
+    require (waitFor ([&] { state = checker.snapshot(); return ! state.busy && state.revision > before; }),
+             "worker completed within fixture deadline");
+    return state;
 }
 Snapshot request (Checker& checker, bool manual)
 {
@@ -34,14 +43,10 @@ Snapshot request (Checker& checker, bool manual)
 Snapshot enable (Checker& checker, bool value)
 {
     const auto token = checker.setEnabled (value);
-    for (int i = 0; i < 500; ++i)
-    {
-        const auto state = checker.snapshot();
-        if (! state.busy && state.preferenceCompletion >= token) return state;
-        juce::Thread::sleep (2);
-    }
-    require (false, "own preference action completed");
-    return {};
+    Snapshot state;
+    require (waitFor ([&] { state = checker.snapshot(); return ! state.busy && state.preferenceCompletion >= token; }),
+             "own preference action completed");
+    return state;
 }
 void seed (const juce::File& root, const Store::State& state)
 {
@@ -174,15 +179,14 @@ int main (int argc, char** argv)
     {
         Checker checker (config);
         const auto manualToken = checker.request (true);
-        for (int i = 0; i < 500 && ! fetching; ++i) juce::Thread::sleep (1);
+        waitFor ([&] { return fetching.load(); });
         require (fetching, "cancellable mock communication began");
         const auto offToken = checker.setEnabled (false);
         const auto oldJob = checker.snapshot();
         require (oldJob.preferenceCompletion < offToken && oldJob.manualCompletion < manualToken,
                  "an active older job cannot acknowledge queued preference/manual actions");
         mayReturn = true;
-        for (int i = 0; i < 500 && checker.snapshot().preferenceCompletion < offToken; ++i)
-            juce::Thread::sleep (2);
+        waitFor ([&] { return checker.snapshot().preferenceCompletion >= offToken; });
         const auto completed = checker.snapshot();
         require (completed.preferenceCompletion == offToken && completed.preferenceSaved
             && ! completed.preferenceValue && ! completed.enabled
@@ -316,7 +320,7 @@ int main (int argc, char** argv)
         });
         {
             auto editor = processor.get ("VST3"); editor->request (true);
-            for (int i = 0; i < 500 && ! lifetimeEntered; ++i) juce::Thread::sleep (1);
+            waitFor ([&] { return lifetimeEntered.load(); });
             require (lifetimeEntered, "processor-owned communication fixture began");
         }
         require (! weakService.expired() && ! lifetimeDrained,
@@ -332,7 +336,7 @@ int main (int argc, char** argv)
         Checker first (config), second (config);
         const auto before = calls.load(); const auto revision = first.snapshot().revision;
         first.request (true);
-        for (int i = 0; i < 500 && ! entered; ++i) juce::Thread::sleep (1);
+        waitFor ([&] { return entered.load(); });
         require (entered, "first worker started a disposable mock request");
         request (second, true); settled (first, revision); request (second, true);
         require (calls == before + 1, "multiple module services share one attempt budget");
@@ -347,7 +351,7 @@ int main (int argc, char** argv)
     {
         Checker first (config), second (config);
         first.setEnabled (true);
-        for (int i = 0; i < 500 && ! entered; ++i) juce::Thread::sleep (1);
+        waitFor ([&] { return entered.load(); });
         require (entered, "ON owner holds one reserved fixture communication");
         const auto before = calls.load();
         const auto contender = request (second, false);
@@ -355,7 +359,7 @@ int main (int argc, char** argv)
             && calls == before,
             "contending new module observes saved ON and schedules daily wake WITHOUT retry/HTTP");
         finishOwner = true;
-        for (int i = 0; i < 500 && first.snapshot().busy; ++i) juce::Thread::sleep (1);
+        waitFor ([&] { return ! first.snapshot().busy; });
         require (second.snapshot().enabled,
                  "contending service remains ON without a second request after owner completes");
     }
@@ -382,7 +386,7 @@ int main (int argc, char** argv)
         committed.enabled = true; committed.lastAttempt = initialNow + checkIntervalSeconds;
         require (owner.save (committed), "owner commits ON after contender's first observation");
         owner.release();
-        for (int i = 0; i < 1500 && ! contender.snapshot().enabled; ++i) juce::Thread::sleep (2);
+        waitFor ([&] { return contender.snapshot().enabled; });
         require (contender.snapshot().enabled && deferredCalls == 0,
                  "daily state refresh recovers delayed ON without replaying an action or HTTP");
         require (contender.snapshot().preferenceCompletion == 0,

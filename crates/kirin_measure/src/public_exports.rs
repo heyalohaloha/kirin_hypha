@@ -7,7 +7,7 @@ pub use crate::all_keep_signal::{
     delete_broadcast, is_broadcast_stale, read_broadcast, read_current_broadcast,
     signal_path as all_keep_signal_path, signals_dir as all_keep_signals_dir,
     write_broadcast_for_generation, AllKeepBroadcast, AllKeepError, ALL_KEEP_BROADCAST_STALE_SECS,
-    ALL_KEEP_SCHEMA_VERSION, ALL_KEEP_SIGNAL_SUBDIR,
+    ALL_KEEP_SCHEMA_VERSION, ALL_KEEP_SIGNAL_SUBDIR, NEW_KEEP_STARTS_ENABLED,
 };
 pub use crate::all_stop_signal::{
     delete_stop_broadcast, is_stop_broadcast_stale, read_current_stop_broadcast,

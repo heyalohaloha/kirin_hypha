@@ -2,6 +2,7 @@
 #include "W5LinearPdcGenerationTest.h"
 #include "../ProductTestClock.h"
 #include "../../src/live_compare/ReaperChainReader.h"
+#include "../../src/live_compare/ReaperAutomaticPairTrack.h"
 #include <string>
 #include <thread>
 using namespace reaper_fixture;
@@ -250,5 +251,16 @@ int main()
 {
     reader(); mailbox(); atomicSnapshot();
     w5_linear_pdc_test::w5_reaper_linear_pdc_generation();
+    using hypha::live_compare::AutomaticPairTrack;
+    using hypha::live_compare::automaticPairTrack;
+    using hypha::live_compare::deferAutomaticPair;
+    require (automaticPairTrack (1, 0, true, true) == AutomaticPairTrack::same, "exact ID on same track pairs normally");
+    require (deferAutomaticPair (automaticPairTrack (0, 1, true, true)), "same-named remote exact ID does not pair automatically");
+    require (! deferAutomaticPair (automaticPairTrack (0, 0, true, true)), "no witness keeps ordinary automatic behavior");
+    require (deferAutomaticPair (automaticPairTrack (0, 1, false, true)), "a changing track scan leaves manual choice");
+    require (! deferAutomaticPair (automaticPairTrack (0, 1, true, false)), "incomplete scans cannot claim another track");
+    require (! deferAutomaticPair (automaticPairTrack (1, 1, true, true)), "ambiguous cloned identity stays unknown");
+    require (! deferAutomaticPair (AutomaticPairTrack::unknown), "unsupported host keeps ordinary automatic behavior");
+
     std::puts ("REAPER API negatives, chain identity, callback mailbox, expiry and atomic coherence PASS");
 }

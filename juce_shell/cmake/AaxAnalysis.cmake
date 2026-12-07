@@ -1,5 +1,9 @@
 if(KIRIN_HYPHA_BUILD_LIVE_COMPARE_TESTS OR KIRIN_HYPHA_BUILD_LOCAL_BLIND_TESTS
    OR KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
+    add_executable(KirinB17LiveDeltaRestartTests tests/b17_live_delta_restart_test.cpp)
+    target_compile_features(KirinB17LiveDeltaRestartTests PRIVATE cxx_std_17)
+    target_include_directories(KirinB17LiveDeltaRestartTests PRIVATE ../crates/kirin_hypha_ffi/include)
+    add_test(NAME kirin_b17_live_delta_restart COMMAND KirinB17LiveDeltaRestartTests)
     add_executable(KirinReaperAnalysisClockTests tests/analysis_clock_reaper_test.cpp)
     target_compile_features(KirinReaperAnalysisClockTests PRIVATE cxx_std_17)
     add_test(NAME kirin_reaper_analysis_clock COMMAND KirinReaperAnalysisClockTests)
