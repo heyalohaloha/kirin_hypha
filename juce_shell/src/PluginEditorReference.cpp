@@ -202,6 +202,9 @@ void KirinHyphaEditor::showReferenceInformationMenu()
     menu.addItem (static_cast<int> (Action::osEnglish), "About Kirin OS (English)");
     menu.addItem (static_cast<int> (Action::osJapanese),
                   juce::String::fromUTF8 ("Kirin OSについて（日本語）"));
+    menu.addItem (static_cast<int> (Action::referralEnglish), "Get a referral code (English)");
+    menu.addItem (static_cast<int> (Action::referralJapanese),
+                  juce::String::fromUTF8 ("紹介コードを受け取る"));
     menu.addSeparator();
     menu.addItem (static_cast<int> (Action::copyOsEnglish), "Copy official URL (English)");
     menu.addItem (static_cast<int> (Action::copyOsJapanese), "Copy official URL (Japanese)");
