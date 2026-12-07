@@ -202,7 +202,8 @@ namespace hypha::tests
 {
 void verifyLiveCompareOffset()
 {
-    defect_alignment_diagnostics::stagedDelay215 (require);
+    defect_alignment_diagnostics::stagedContentDelay (defect_alignment_diagnostics::delay215, require);
+    defect_alignment_diagnostics::stagedContentDelay (120000, require);
     defect_alignment_diagnostics::coarseCallbackMatrix (require);
     chunkedPostKeepsItsWindows();
     wideDelaysAreFound();

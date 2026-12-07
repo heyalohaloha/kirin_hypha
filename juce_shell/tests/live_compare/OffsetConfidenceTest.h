@@ -58,6 +58,31 @@ void verifyOffsetConfidence (Require require)
                  "a narrow window keeps consecutive votes; an ambiguous one breaks them");
         ++cases;
     }
+    // L-007, 48 kHz, FX changes from no delay to 2.5 s during one playback run.
+    // Feed equal tick counts to both monitors: only the agreeing observations differ.
+    const auto delay = at (48000, 120000);
+    OffsetMonitor evidenced, contradicted;
+    for (auto* monitor : { &evidenced, &contradicted })
+    {
+        monitor->observe (at (48000, 0), false);
+        require (monitor->observe (at (48000, 0), false).settled,
+                 "zero-delay baseline is known before the FX change");
+        require (! monitor->observe (delay, false).jumped,
+                 "one 2.5-second candidate is not enough");
+    }
+    auto noContentMeasurement = delay;
+    noContentMeasurement.determined = false;
+    const auto stable = evidenced.observe (delay, false);
+    require (stable.jumped && stable.settled && stable.lagFrames == 120000,
+             "exactly two matching strong reports recognize the 2.5-second change");
+    const auto unproved = contradicted.observe (noContentMeasurement, false);
+    require (! unproved.jumped && ! unproved.settled,
+             "at the same tick, an undetermined content estimate cannot recognize the change");
+    require (! contradicted.observe (delay, false).jumped,
+             "a new isolated report cannot reuse the vote from before the undetermined estimate");
+    require (contradicted.observe (delay, false).jumped,
+             "two fresh strong reports recognize the change after the undetermined estimate");
+    ++cases;
     OffsetMonitor changedRate;
     changedRate.observe (at (48000, 0), false); changedRate.observe (at (48000, 0), false);
     require (! changedRate.observe (at (96000, 96), false).jumped
