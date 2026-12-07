@@ -38,13 +38,14 @@ int main (int argc, char** argv)
         auto reading = std::async (std::launch::async, [&]
         {
             KirinReferenceLiveMetricFrame frame {};
-            return processor.pollReferenceLiveMetrics (frame);
+            std::uint64_t pairRevision {};
+            return processor.pollReferenceLiveMetrics (frame, pairRevision);
         });
         const bool immediate = reading.wait_for (std::chrono::seconds (2)) == std::future_status::ready;
         unblock.set_value();
         writer.join();
-        const bool gotFrame = reading.get();
-        if (! immediate || gotFrame)
+        const auto status = reading.get();
+        if (! immediate || status != hypha::metric_needle::ReadStatus::busy)
         {
             std::cerr << "PSR/CREST reader blocked on or borrowed a changing format\n";
             return 1;
