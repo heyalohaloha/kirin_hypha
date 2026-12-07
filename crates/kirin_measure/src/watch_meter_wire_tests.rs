@@ -19,6 +19,7 @@ fn append(
             sampled_at_ms,
             channels,
             levels,
+            surround_5_1: None,
             name,
             measurement: None,
             opened,

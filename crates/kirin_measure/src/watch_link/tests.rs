@@ -19,6 +19,7 @@ fn frame<'a>() -> Frame<'a> {
         channels: 2,
         sampled_at_ms: Some(1200),
         levels: Some(&[Some(-25.0), Some(-23.0)]),
+        surround_5_1: None,
         opened: Some(1100),
         touched: Some(1150),
         view: WatchView::from_codes(2, 3, 1, 1).map(|v| (v, Cause::User)),
@@ -493,3 +494,136 @@ fn watch_product_opt_in_binds_atomic_ack_to_exact_tempfile_readback() {
 
 #[path = "facet_tests.rs"]
 mod facets;
+
+#[test]
+fn p31_five_one_roles_nulls_and_legacy_compatibility() {
+    use crate::channel_layout::ChannelRole::*;
+    use crate::meter_session::WatchSurround51;
+    let ordered = [RightSurround, Lfe, Left, Centre, LeftSurround, Right];
+    let data = WatchSurround51::from_roles(
+        &ordered,
+        &[
+            Some(-6.0),
+            Some(-4.0),
+            Some(-1.0),
+            None,
+            Some(f64::NAN),
+            Some(-2.0),
+        ],
+        &[6, 4, 1, 3, 5, 2],
+        true,
+        Some(-23.0),
+        None,
+    )
+    .unwrap();
+    assert!(WatchSurround51::from_roles(&[], &[], &[], false, None, None).is_none());
+    assert!(WatchSurround51::from_roles(&ordered[..5], &[], &[], false, None, None).is_none());
+    assert!(WatchSurround51::from_roles(
+        &[Right, Lfe, Left, Centre, LeftSurround, Right],
+        &[],
+        &[],
+        false,
+        None,
+        None
+    )
+    .is_none());
+    let mut f = frame();
+    f.surround_5_1 = Some(data);
+    assert!(
+        read(&Writer::default().append(BASE, OWNER, &f, FACETS).unwrap())["meter_display"]
+            .get("surround_5_1")
+            .is_none()
+    );
+    f.channels = 1;
+    assert!(
+        read(&Writer::default().append(BASE, OWNER, &f, FACETS).unwrap())["meter_display"]
+            .get("surround_5_1")
+            .is_none()
+    );
+    f.channels = 6;
+    f.levels = Some(&[Some(-20.0); 6]);
+    let wire = read(&Writer::default().append(BASE, OWNER, &f, FACETS).unwrap());
+    let ext = &wire["meter_display"]["surround_5_1"];
+    assert_eq!(ext["layout"], "5.1");
+    assert_eq!(
+        ext["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["role"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["L", "R", "C", "LFE", "Ls", "Rs"]
+    );
+    assert_eq!(ext["channels"][0]["sample_peak_dbfs"], -1.0);
+    assert_eq!(ext["channels"][3]["sample_peak_dbfs"], -4.0);
+    assert_eq!(ext["channels"][3]["clip_events"], 4);
+    assert!(ext["channels"][2]["sample_peak_dbfs"].is_null());
+    assert!(ext["channels"][4]["sample_peak_dbfs"].is_null());
+    assert_eq!(ext["program"]["lfe_included_in_loudness"], false);
+    assert_eq!(ext["program"]["lufs_m"], -23.0);
+    assert!(ext["program"]["lufs_s"].is_null());
+    f.sampled_at_ms = None;
+    assert!(
+        read(&Writer::default().append(BASE, OWNER, &f, FACETS).unwrap())["meter_display"]
+            .get("surround_5_1")
+            .is_none()
+    );
+}
+
+#[test]
+fn p31_budget_drops_only_the_new_extension() {
+    use crate::channel_layout::{ChannelLayout, LayoutId};
+    use crate::meter_session::WatchSurround51;
+    let layout = ChannelLayout::by_id(LayoutId::Surround5_1);
+    let mut f = frame();
+    f.channels = 6;
+    f.levels = Some(&[Some(-20.0); 6]);
+    let plain = Writer::default().append(BASE, OWNER, &f, FACETS).unwrap();
+    let padded = format!(
+        "{{\"v\":2,\"role\":\"POST\",\"crest\":2.300,\"pad\":\"{}\"}}",
+        "x".repeat(MAX_WATCH_BYTES - plain.len() - 12)
+    );
+    let expected = Writer::default()
+        .append(&padded, OWNER, &f, FACETS)
+        .unwrap();
+    assert!(read(&expected).get("meter_display").is_some());
+    f.surround_5_1 =
+        WatchSurround51::from_roles(layout.roles(), &[Some(-20.0); 6], &[0; 6], true, None, None);
+    assert_eq!(
+        Writer::default()
+            .append(&padded, OWNER, &f, FACETS)
+            .unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn p31_lfe_only_keeps_channel_peak_without_program_loudness() {
+    use crate::channel_layout::{ChannelLayout, LayoutId};
+    use crate::meter_session::{MeterSession, MeterSessionPublication, WatchRead};
+    let layout = ChannelLayout::by_id(LayoutId::Surround5_1);
+    let mut session = MeterSession::new(48_000, layout).unwrap();
+    let publication = MeterSessionPublication::new(session.snapshot());
+    for chunk in 0..10 {
+        let samples: Vec<_> = (0..4_800)
+            .flat_map(|i| {
+                let peak = 0.6
+                    * (2.0 * std::f64::consts::PI * 120.0 * (chunk * 4800 + i) as f64 / 48_000.0)
+                        .sin();
+                [0.0, 0.0, 0.0, peak, 0.0, 0.0]
+            })
+            .collect();
+        assert!(session.push_active(&samples));
+        publication.publish_meter_feed(session.snapshot(), true);
+    }
+    let WatchRead::Known(sample) = publication.try_watch_observation() else {
+        panic!("validated observation missing")
+    };
+    let ext = sample.surround_5_1.unwrap();
+    assert!(ext.peak_dbfs[3].is_some());
+    assert!(
+        ext.lufs_m.is_none(),
+        "LFE must not contribute to program loudness"
+    );
+    assert!(ext.lufs_s.is_none());
+}

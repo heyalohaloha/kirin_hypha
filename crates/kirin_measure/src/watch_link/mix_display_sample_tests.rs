@@ -144,6 +144,7 @@ fn watch_mix_display_cpu_benchmark() {
                 channels: 2,
                 sampled_at_ms: Some(stamp),
                 levels: Some(&observed.levels),
+                surround_5_1: None,
                 opened: None,
                 touched: None,
                 view: None,

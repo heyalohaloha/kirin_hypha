@@ -1,5 +1,5 @@
 use super::{Facet, FacetBody, Frame, WatchLevels};
-use crate::meter_session::{WatchObservation, WatchRead, METER_STALL_AFTER};
+use crate::meter_session::{WatchObservation, WatchRead, WatchSurround51, METER_STALL_AFTER};
 use serde::Serialize;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -154,6 +154,10 @@ impl WatchMeterClock {
         self.reusing = false;
     }
 
+    pub(super) fn surround_5_1(&self) -> Option<WatchSurround51> {
+        self.latest?.0.surround_5_1
+    }
+
     pub(super) fn read(
         &mut self,
         source: WatchRead,
@@ -249,6 +253,63 @@ pub(super) fn facet<'a>(frame: &Frame<'a>) -> Option<Facet<'a>> {
     )
 }
 
+#[derive(Serialize)]
+struct SurroundChannel {
+    role: &'static str,
+    sample_peak_dbfs: Option<f64>,
+    clip_events: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct SurroundProgram {
+    lfe_included_in_loudness: bool,
+    lufs_m: Option<f64>,
+    lufs_s: Option<f64>,
+}
+
+#[derive(Serialize)]
+struct SurroundWire {
+    v: u8,
+    layout: &'static str,
+    channels: [SurroundChannel; 6],
+    program: SurroundProgram,
+}
+
+/// A lowest-priority addition to the already selected legacy meter facet.
+pub(super) fn surround_extension(frame: &Frame<'_>) -> Option<String> {
+    if frame.channels != 6 || frame.sampled_at_ms.filter(|at| *at != 0).is_none() {
+        return None;
+    }
+    // Preserve the existing sampled_at_ms admission: consumers can associate the
+    // extra facts only with a meter observation that the legacy facet identifies.
+    if !frame
+        .levels?
+        .get(..6)?
+        .iter()
+        .flatten()
+        .any(|v| v.is_finite())
+    {
+        return None;
+    }
+    let observation = frame.surround_5_1?;
+    let payload = SurroundWire {
+        v: 1,
+        layout: "5.1",
+        channels: std::array::from_fn(|i| SurroundChannel {
+            role: ["L", "R", "C", "LFE", "Ls", "Rs"][i],
+            sample_peak_dbfs: observation.peak_dbfs[i],
+            clip_events: observation.clip_events[i],
+        }),
+        program: SurroundProgram {
+            lfe_included_in_loudness: false,
+            lufs_m: observation.lufs_m,
+            lufs_s: observation.lufs_s,
+        },
+    };
+    let json = serde_json::to_string(&payload).ok()?;
+    Some(format!(",\"surround_5_1\":{json}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,6 +326,7 @@ mod tests {
             measurement_epoch: 1,
             frames: 14_400,
             levels: [Some(-24.0); crate::channel_layout::MAX_ABI_CHANNELS],
+            surround_5_1: None,
         };
         let age = Duration::from_millis(80);
         let first = clock
@@ -319,6 +381,7 @@ mod retired_observation_tests {
             frames: 14_400,
             measured_at: at,
             levels: [Some(-20.0); crate::channel_layout::MAX_ABI_CHANNELS],
+            surround_5_1: None,
         };
         assert!(clock.read(WatchRead::Known(old), at, wall).is_some());
         assert!(clock.read(WatchRead::Unknown, at, wall).is_none());

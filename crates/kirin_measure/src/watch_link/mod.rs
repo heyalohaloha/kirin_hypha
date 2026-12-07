@@ -189,6 +189,7 @@ struct Frame<'a> {
     channels: usize,
     sampled_at_ms: Option<u64>,
     levels: Option<&'a [Option<f64>]>,
+    surround_5_1: Option<crate::meter_session::WatchSurround51>,
     opened: Option<u64>,
     touched: Option<u64>,
     view: Option<(WatchView, Cause)>,

@@ -71,6 +71,7 @@ fn frame(cached: &Cached) -> Frame<'_> {
         channels: 2,
         sampled_at_ms: None,
         levels: None,
+        surround_5_1: None,
         opened: Some(13),
         touched: Some(29),
         view: WatchView::from_codes(1, 1, 1, 0).map(|value| (value, super::super::Cause::User)),
