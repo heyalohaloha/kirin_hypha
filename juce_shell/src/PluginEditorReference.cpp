@@ -391,9 +391,7 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
         runtime.aWindowTarget.epoch, runtime.pendingAudition.intentId,
         { versionSelection.blindCalibrationGeneration, state.blindRequiredAAttenuationDb } };
     if (displayedBlindId && displayedBlindId == runtime.expiredCrossRoleBlindId)
-        showToast (runtime.expiredCrossRoleSlot == 2
-            ? "C is active or queued. Press A before starting Blind Compare."
-            : "An audition is active or queued. Press A before starting Blind Compare.");
+        showToast (hypha::reference_ui::versionBlindExpiredCrossRoleNotice (state, runtime.expiredCrossRoleSlot));
     const auto id = runtime.startIntent.kind == SI::Kind::versionBlind ? runtime.startIntent.id : 0;
     if (displayedBlindId != id) versionBlindNotice = {};
     displayedBlindId = id;
