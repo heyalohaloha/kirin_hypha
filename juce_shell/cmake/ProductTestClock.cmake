@@ -54,6 +54,11 @@ foreach(property SOURCES INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS
         set_property(TARGET KirinNativeTestProcessor PROPERTY ${property} "${value}")
     endif()
 endforeach()
+# The Exact 4 S PIN entry was removed from the UI. Preserve its dedicated
+# regression (and the shared ring fixtures), but do not link this bridge into AU/VST3/AAX.
+target_sources(KirinNativeTestProcessor PRIVATE
+    src/PluginProcessorLiveComparePin.cpp
+    src/live_compare/LiveComparePin.cpp)
 get_target_property(_test_links KirinHyphaPOST LINK_LIBRARIES)
 list(REMOVE_ITEM _test_links "${KIRIN_FFI_LIB}")
 target_link_libraries(KirinNativeTestProcessor PRIVATE ${_test_links} "${_test_ffi}")

@@ -153,7 +153,8 @@ Mac製造の並列数は同時に動く処理を考慮して`CMAKE_BUILD_PARALLE
 
 署名済みAAXと未署名VST3は各3日、同run内の未署名AAXは1日で保持する。
 candidateとsigned-fullはupload時のrepo設定を使う。build_onlyは未署名buildだけのgroup、AAX署名・candidate署名・
-requalify・promotionは署名のgroupで直列に動く。build_onlyとAAX署名は同時にdispatchしてよい（runnerが1台なら空きを待つ）。
+requalify・promotionは署名のgroupで直列に動く。
+build_onlyとAAX署名は同時にdispatchせず、前のrunが終わってから次をdispatchする。
 署名のgroupでは前のrunが終わってから次をdispatchする。A5前にartifactを削除せず、期限切れを再署名の理由にしない。
 
 Mac両producerとWindowsの全formatを同じ鍵へ揃える。ただし現在の正式なWindows経路は、
