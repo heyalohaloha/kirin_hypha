@@ -247,6 +247,9 @@ impl LocalWatchDisplay {
             channels: self.channels,
             sampled_at_ms: meter.as_ref().map(|m| m.1),
             levels: meter.as_ref().map(|m| m.0.as_slice()),
+            surround_5_1: meter
+                .as_ref()
+                .and_then(|_| writer.meter_clock.surround_5_1()),
             opened,
             touched,
             view,

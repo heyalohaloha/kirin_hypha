@@ -1,6 +1,7 @@
 //! Shared completed meter snapshot for UI and an independent, best-effort Watch projection.
 
 use super::{MeterSessionSnapshot, MeterSessionState};
+use crate::channel_layout::ChannelRole;
 use crate::watch_link::WatchLevels;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock, TryLockError};
@@ -19,10 +20,57 @@ pub const METER_STALL_AFTER: Duration = Duration::from_secs(1);
 #[derive(Clone, Copy)]
 pub(crate) struct WatchObservation {
     pub(crate) levels: WatchLevels,
+    pub(crate) surround_5_1: Option<WatchSurround51>,
     pub(crate) measured_at: Instant,
     pub(crate) generation: u64,
     pub(crate) measurement_epoch: u64,
     pub(crate) frames: u64,
+}
+
+/// Optional Watch facts captured together with the admitted meter observation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct WatchSurround51 {
+    pub(crate) peak_dbfs: [Option<f64>; 6],
+    pub(crate) clip_events: [Option<u64>; 6],
+    pub(crate) lufs_m: Option<f64>,
+    pub(crate) lufs_s: Option<f64>,
+}
+
+impl WatchSurround51 {
+    pub(crate) fn from_roles(
+        roles: &[ChannelRole],
+        peak: &[Option<f64>],
+        clips: &[u64],
+        measured: bool,
+        lufs_m: Option<f64>,
+        lufs_s: Option<f64>,
+    ) -> Option<Self> {
+        use ChannelRole::*;
+        let canonical = [Left, Right, Centre, Lfe, LeftSurround, RightSurround];
+        if roles.len() != canonical.len() {
+            return None;
+        }
+        let mut result = Self {
+            peak_dbfs: [None; 6],
+            clip_events: [None; 6],
+            lufs_m: lufs_m.filter(|v| measured && v.is_finite()),
+            lufs_s: lufs_s.filter(|v| measured && v.is_finite()),
+        };
+        for (out, role) in canonical.iter().enumerate() {
+            // Reorder only a complete, unambiguous host role map.
+            let mut indices = roles.iter().enumerate().filter(|(_, r)| *r == role);
+            let (input, _) = indices.next()?;
+            if indices.next().is_some() {
+                return None;
+            }
+            if measured {
+                result.peak_dbfs[out] =
+                    peak.get(input).copied().flatten().filter(|v| v.is_finite());
+                result.clip_events[out] = clips.get(input).copied();
+            }
+        }
+        Some(result)
+    }
 }
 
 // Keep the hot-path observation inline; the small control cases never allocate.
@@ -51,6 +99,7 @@ struct WatchFacts {
     rate: u32,
     state: MeterSessionState,
     levels: WatchLevels,
+    surround_5_1: Option<WatchSurround51>,
 }
 
 impl From<&MeterSessionSnapshot> for WatchFacts {
@@ -63,6 +112,14 @@ impl From<&MeterSessionSnapshot> for WatchFacts {
             rate: snapshot.sample_rate,
             state: snapshot.state,
             levels: snapshot.stereo.vu_dbfs,
+            surround_5_1: WatchSurround51::from_roles(
+                snapshot.layout.roles(),
+                &snapshot.stereo.sample_peak_dbfs,
+                &snapshot.stereo.clip_events,
+                snapshot.current.computed && usize::from(snapshot.stereo.channels) == 6,
+                snapshot.current.lufs_m,
+                snapshot.current.lufs_s,
+            ),
         }
     }
 }
@@ -98,6 +155,7 @@ impl WatchShelf {
             if new_observation && window != 0 && facts.observed.saturating_sub(start) >= window {
                 self.completed = Some(WatchObservation {
                     levels: facts.levels,
+                    surround_5_1: facts.surround_5_1,
                     measured_at: now,
                     generation: facts.generation,
                     measurement_epoch: facts.measurement_epoch,

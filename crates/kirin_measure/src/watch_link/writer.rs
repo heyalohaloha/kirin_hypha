@@ -229,7 +229,14 @@ impl Writer {
         };
         let mut wire = format!("{prefix},\"link\":{link}{alias}");
         let mut mix_insert_at = None;
+        let mut meter_insert_at = None;
         for (name, json) in &selected[..count] {
+            if *name == "meter_display" && json.ends_with('}') {
+                meter_insert_at = Some((
+                    wire.len() + ",\"meter_display\":".len() + json.len() - 1,
+                    json.len(),
+                ));
+            }
             if *name == "mix_display" && json.starts_with('{') && json.len() > 2 {
                 mix_insert_at = Some(wire.len() + ",\"mix_display\":{".len());
             }
@@ -249,6 +256,16 @@ impl Writer {
                 passes,
                 MAX_WATCH_BYTES,
             );
+        }
+        if let Some(((at, meter_bytes), extra)) =
+            meter_insert_at.zip(meter_display::surround_extension(frame))
+        {
+            let meter_limit = facets.iter().find(|r| r.name == "meter_display")?.max;
+            if wire.len() + extra.len() <= MAX_WATCH_BYTES
+                && meter_bytes + extra.len() <= meter_limit
+            {
+                wire.insert_str(at, &extra);
+            }
         }
         let reverse = (!defer_view).then(|| ReverseProjection {
             published_view: if selected[..count].iter().any(|(name, _)| *name == "view") {
@@ -292,6 +309,7 @@ fn watch_unselected_name_candidate_never_advances_the_published_meter_sequence()
         channels: 2,
         sampled_at_ms: None,
         levels: None,
+        surround_5_1: None,
         opened: None,
         touched: None,
         view: None,
@@ -346,6 +364,7 @@ fn watch_selected_privacy_projection_preserves_deferred_view_receipt() {
         channels: 2,
         sampled_at_ms: None,
         levels: None,
+        surround_5_1: None,
         opened: Some(1),
         touched: Some(2),
         view: Some((view, Cause::Request(id))),

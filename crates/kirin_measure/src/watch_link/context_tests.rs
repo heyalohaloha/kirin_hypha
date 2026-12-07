@@ -87,6 +87,7 @@ fn watch_context_contract_budget_omits_focus_then_context_and_legacy_still_reads
         channels: 2,
         sampled_at_ms: Some(100),
         levels: Some(&[Some(-20.0), Some(-18.0)]),
+        surround_5_1: None,
         opened: Some(10),
         touched: Some(20),
         view: WatchView::from_codes(1, 1, 1, 0).map(|v| (v, Cause::Host)),
