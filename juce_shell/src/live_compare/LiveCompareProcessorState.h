@@ -9,7 +9,9 @@
 #include "LiveCompareClock.h"
 #include "LiveCompareMatch.h"
 #include "LiveCompareOffset.h"
+#ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
 #include "LiveComparePinResult.h"
+#endif
 #include "LiveComparePreAlign.h"
 #include "LiveCompareSession.h"
 #include "LiveCompareSharedRing.h"

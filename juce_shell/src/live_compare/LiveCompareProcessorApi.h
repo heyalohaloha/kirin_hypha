@@ -53,7 +53,9 @@ hypha::live_compare::OffsetMonitor::Step liveContentTimingObservation() const no
 bool noticeLiveCompareContentTiming (const hypha::live_compare::OffsetEstimate&) noexcept;
 void kirinHostTimelineReset (bool transportKnown, bool playing) override;
 std::uint32_t liveComparePlaybackRun() const noexcept;
+#ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
 hypha::live_compare::LivePinResult pinLiveCompareForBlind (hypha::meter_context::MeterContext);
+#endif
 hypha::live_compare::Status liveCompareStatus() const noexcept;
 bool analysisPairingLoopBlocked() const noexcept;
 hypha::live_compare::LoopPairingBlock analysisPairingLoopBlock() const noexcept;
