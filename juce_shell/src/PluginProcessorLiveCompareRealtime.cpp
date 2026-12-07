@@ -162,6 +162,10 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
     const auto finishToken = liveCompare.completion.command();
     const bool finishing = liveCompare.completion.pending();
     const auto blindCommand = liveCompare.blind.command(); const auto hearingGeneration = liveCompare.blindHearing.generation();
+    const auto delayMoved = liveCompare.blindReaperDelay.observe (blindCommand.active() ? blindCommand.epoch() : 0,
+        hypha::live_compare::reaperProcessing (block) && block.playing && !block.loop.active
+            && block.clockValid && block.projectValid && !block.runtimeExpired
+            && !hypha::live_compare::reaperTokenAbsent (block), block.maximumDelaySamples);
     const bool discontinuity = ! block.playing || ! block.projectValid || ! block.clockValid || block.afterGap;
     if (discontinuity)
     {
@@ -445,7 +449,7 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
             liveCompare.preWaitSeen.store (true, std::memory_order_release);
     }); // render and attest separately: hearing never changes the written samples
     const auto fadeFrames = std::max (1, static_cast<int> (preparedFormat.sampleRate * 0.005 + 0.5));
-    if (blindCommand.active()) liveCompare.blind.observeAnswer (blindCommand, (hearingChecked || hearingBounded)
+    if (blindCommand.active()) liveCompare.blind.observeAnswer (blindCommand, !delayMoved && (hearingChecked || hearingBounded)
         && hearingGeneration == liveCompare.blindHearing.generation() && liveCompare.gainRevision.load (std::memory_order_acquire) == revision,
         hearingActual, hearingBounded, hearingGeneration, hearingClock, frames, fadeFrames, std::max (1, static_cast<int> (preparedFormat.sampleRate * hypha::live_compare::BlindHeardBoth::minimumSeconds)), liveCompare.blindAnswerPosition (hearingGeneration), hearingObservedK ? frames : 0);
     liveCompare.blindHearing.observe (hearingGeneration, blindCommand.word, frames, fadeFrames,

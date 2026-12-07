@@ -1,4 +1,5 @@
 #include "BlindPreferenceSessionTest.h"
+#include "../../src/live_compare/LiveBlindReaperDelay.h"
 #include "../../src/live_compare/LiveBlindSession.h"
 #include "../../src/live_compare/LiveCompareRecovery.h"
 #include "../../src/HyphaLiveCompareRecoveryText.h"
@@ -13,6 +14,38 @@ static void require (bool value, const char* message)
 int main()
 {
     runBlindPreferenceSessionTests();
+    // C16 REAPER: a certified PDC change after a fresh trial can happen without a
+    // replacement K. The old answer must be fenced even in that exact condition.
+    for (bool firstPre : { false, true })
+    {
+        using namespace hypha::live_compare;
+        BlindSession trial;
+        BlindReaperDelay delay;
+        trial.start (firstPre);
+        const auto epoch = trial.command().epoch();
+        const auto position = [&] { return BlindAnswerPosition { 42, delay.correction (0) }; };
+        const auto hear = [&] (int source)
+        {
+            require (trial.select (source, position()), "select on current host delay receipt");
+            for (int i = 0; i < 3; ++i)
+                trial.observeAnswer (trial.command(), true, true, false, 0, 42, 256, 240, 24000, position());
+        };
+        require (!delay.observe (epoch, true, 0), "fresh trial captures zero as a real delay");
+        hear (1); hear (2);
+        require (trial.view (position()).played == 3, "fixture has two old receipts");
+        require (!delay.observe (epoch, false, 479) && trial.view (position()).played == 3,
+                 "missing token is not a trusted delay change");
+        require (delay.observe (epoch, true, 479), "certified delay change with same K");
+        require (!trial.reveal (position()) && trial.view (position()).needsRelisten,
+                 "changed PDC revokes both old credits before a replacement K");
+        require (!delay.observe (epoch, true, 479), "same delay does not renew the fence");
+        hear (1);
+        require (!trial.reveal (position()), "one new receipt cannot reveal either mirror assignment");
+        hear (2);
+        require (trial.reveal (position()), "both fresh receipts permit reveal");
+        require (!delay.observe (epoch + 1, true, 0), "a fresh trial establishes its own baseline");
+    }
+
     using namespace hypha::live_compare;
     // C16: a proved disagreement can invalidate authority before a replacement K is known.
     for (const auto firstPre : { false, true })

@@ -16,6 +16,7 @@
 #include "LiveCompareCompletion.h"
 #include "LiveBlindSession.h"
 #include "LiveBlindHearing.h"
+#include "LiveBlindReaperDelay.h"
 #include "LiveCompareAuthority.h"
 #include "LiveCompareTimingPreparation.h"
 #include "LiveCompareReentry.h"
@@ -222,11 +223,12 @@ struct ProcessorState
     hypha::live_compare::PreAlignState preAlign;
     hypha::live_compare::BlindHeardBoth blindHeard; // message thread
     hypha::live_compare::BlindHearingFrames blindHearing; // actual audio receipts, tied to request generations
+    hypha::live_compare::BlindReaperDelay blindReaperDelay;
     hypha::live_compare::BlindAnswerPosition blindAnswerPosition (std::uint64_t heardCorrection) const noexcept
     {
         const auto& clock = renderer.alignState().readiness;
         const bool pending = clock.hearingProofPending();
-        return { clock.hearingPosition(), heardCorrection, pending || clock.hearingProofPending() };
+        return { clock.hearingPosition(), blindReaperDelay.correction (heardCorrection), pending || clock.hearingProofPending() };
     }
     hypha::live_compare::BlindAnswerPosition blindAnswerPosition() const noexcept
     { return blindAnswerPosition (blindHearing.generation()); }
