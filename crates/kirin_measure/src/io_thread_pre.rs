@@ -375,14 +375,35 @@ fn wait_for_measure_ready(record_sm: &RecordStateMachine, generation: u64) -> bo
     }
     let deadline = Instant::now() + MEASURE_READY_TIMEOUT;
     loop {
-        if record_sm.measure_ready_generation() >= generation {
-            return true;
+        if !record_sm.is_recording() || record_sm.generation() != generation {
+            return false;
+        }
+        if record_sm.measure_ready_generation() == generation {
+            // Stop/replacement may race a Measure receipt. Never use a newer receipt for this wait.
+            return record_sm.is_recording() && record_sm.generation() == generation;
         }
         if Instant::now() >= deadline {
             return false;
         }
         thread::sleep(MEASURE_READY_POLL);
     }
+}
+
+#[test]
+fn exact_pre_wait_never_reuses_replacement_measure_receipt() {
+    let sm = RecordStateMachine::new();
+    sm.try_enter_record(License::Os).unwrap();
+    let first = sm.generation();
+    sm.mark_measure_ready(first);
+    assert!(wait_for_measure_ready(&sm, first));
+    sm.exit_record();
+    assert!(!wait_for_measure_ready(&sm, first));
+    sm.try_enter_record(License::Os).unwrap();
+    let replacement = sm.generation();
+    assert!(replacement > first);
+    sm.mark_measure_ready(replacement);
+    assert!(!wait_for_measure_ready(&sm, first));
+    assert!(wait_for_measure_ready(&sm, replacement));
 }
 
 struct PreRecordEntryContext<'a> {
