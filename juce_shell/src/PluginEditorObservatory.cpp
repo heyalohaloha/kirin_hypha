@@ -3,6 +3,7 @@
 #include "HyphaNoteDialog.h"
 #include "HyphaSnapshotSource.h"
 #include "HyphaComparisonPresentation.h"
+#include "HyphaLiveDeltaFramePoll.h"
 #include "PluginEditorLu.h"
 #include "PluginEditorObservatoryW5.h"
 
@@ -372,7 +373,10 @@ void KirinHyphaEditor::refreshObservatory()
             observatoryView.levelChainRevision (latestOnly), latestOnly);
     // Keep the standalone observation for lifecycle/command decisions. LEVEL itself publishes
     // only complete packets; a busy writer cannot clear and then recreate its history.
-    const bool frameAvailable = levelReady || processorRef.pollObservatoryFrame (frame);
+    const bool frameAvailable = levelReady || (observatoryView.w5LevelVisible()
+        ? hypha::observatory::pollLiveDeltaFrame (frame,
+            [this] (KirinObservatoryFrame& next) { return processorRef.pollObservatoryFrame (next); })
+        : processorRef.pollObservatoryFrame (frame));
     if (levelReady)
         frame = levelSnapshot.frame;
     KirinMeterSessionV2 coverage {};
