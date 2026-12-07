@@ -164,11 +164,16 @@ fn wait_for_entry_measure(
     signal: &record_signal::RecordSignal,
     generation: u64,
 ) -> bool {
+    let current = || {
+        record_sm.is_recording()
+            && record_sm.generation() == generation
+            && record_sm.record_session_id().as_deref() == Some(signal.session_id.as_str())
+    };
+    if !current() {
+        return false;
+    }
     let ready = wait_for_measure_ready(record_sm, generation);
-    if record_sm.is_recording()
-        && record_sm.generation() == generation
-        && record_sm.record_session_id().as_deref() == Some(signal.session_id.as_str())
-    {
+    if current() {
         if let Some(owner) = record_sm.io_entry_owner(&signal.session_id, generation) {
             if let Err(error) = crate::record_entry_lock::publish_measure_preparation(
                 ctx.base,
@@ -184,5 +189,5 @@ fn wait_for_entry_measure(
             }
         }
     }
-    ready
+    ready && current()
 }
