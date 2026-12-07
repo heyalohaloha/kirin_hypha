@@ -231,8 +231,13 @@ void KirinHyphaEditor::layoutLocalBlindProduct()
     using SI = hypha::reference_audition::ReferenceStartIntent;
     auto request = processorRef.referenceStartView();
     if (request.kind == SI::Kind::versionBlind && request.phase == SI::Phase::waiting
-        && (getWidth() < 900 || getHeight() < 600))
-    { processorRef.endReferenceBlind (displayedBlindId); request = processorRef.referenceStartView(); }
+        && request.id == displayedBlindId && (getWidth() < 900 || getHeight() < 600))
+    {
+        processorRef.endReferenceBlind (request.id);
+        request = processorRef.referenceStartView();
+        if (request.id == 0)
+            showToast ("This display cannot fit the Reference controls. Move the window to a larger display.");
+    }
     const bool referenceBlind = request.kind == SI::Kind::versionBlind
         || processorRef.referenceAuditionSnapshot().blindPhase != hypha::reference_audition::BlindPhase::inactive;
     if ((localBlindOpen || referenceBlind) && (getWidth() < 900 || getHeight() < 600))

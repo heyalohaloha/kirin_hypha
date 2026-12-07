@@ -125,7 +125,7 @@
         bool servicePreparedWorkspace (const Configuration&);
         bool stagedVersionReady (WorkspaceSelection&, AudioPages&);
         std::future<RuntimeContentAlignment> searchAlignment (std::shared_ptr<const RuntimeACaptureAudio>, std::shared_ptr<const RuntimeSource>,
-                                                              std::shared_ptr<const RuntimeDetailedMeasurement>, std::optional<std::int64_t>);
+                                                              std::shared_ptr<const RuntimeDetailedMeasurement>, std::optional<std::int64_t>, chain_trace::VersionSearch);
         void retireVersionSearch (std::future<RuntimeContentAlignment>&);
         void retirePositionSearch();
         bool finishPositionSearch (const std::shared_ptr<const RuntimeACaptureAudio>&, const std::shared_ptr<const RuntimeSource>&,

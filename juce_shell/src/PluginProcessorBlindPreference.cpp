@@ -24,7 +24,7 @@ std::optional<bool> KirinHyphaProcessorBase::acceptLiveBlindPreference (
     if (role != Role::Post || generation != liveCompare.blindPreparation
         || !liveCompare.authority.permitted() || liveCompare.blindStage != BlindStage::active
         || !currentBlindReceipt (liveCompare)) return std::nullopt;
-    return liveCompare.blind.acceptPreference (source, epoch);
+    return liveCompare.blind.acceptPreference (source, epoch, liveCompare.blindAnswerPosition());
 }
 
 bool KirinHyphaProcessorBase::nextLiveBlindPreferenceRound (std::uint64_t generation, std::uint32_t epoch)
@@ -55,7 +55,7 @@ bool KirinHyphaProcessorBase::revealLiveBlindPreference (std::uint64_t generatio
         || ! liveCompare.authority.permitted() || liveCompare.blindStage != BlindStage::active
         || ! currentBlindReceipt (liveCompare)) return false;
     const auto notice = liveBlindStatus().contentNoticeMs;
-    if (! liveCompare.blind.revealPreference (epoch)) return false;
+    if (! liveCompare.blind.revealPreference (epoch, liveCompare.blindAnswerPosition())) return false;
     liveCompare.blindContentNoticeMs = notice; // RESULT keeps the estimate it was revealed with
     return true;
 }

@@ -11,8 +11,10 @@ void Component::resetPreference()
     const auto answer = memory->answer;
     const auto answerGeneration = memory->answerGeneration;
     const auto answerEpoch = memory->answerEpoch;
+    const auto answerPosition = memory->answerPosition;
     *memory = {};
     memory->answer = answer; memory->answerGeneration = answerGeneration; memory->answerEpoch = answerEpoch;
+    memory->answerPosition = answerPosition;
 }
 bool Component::canChangePreferenceRounds() const noexcept
 {
@@ -190,7 +192,7 @@ void Component::decoratePreference (blind_ui::Screen& screen) const
     }
     if (singleListen) return; // Preserve the ordinary listen/reveal surface.
     screen.votingComplete = memory->preference.phase() == blind_preference::Phase::awaitingReveal;
-    screen.revealEnabled = memory->preference.canReveal();
+    screen.revealEnabled = memory->preference.canReveal() && current.trial.creditCoherent && !current.trial.needsRelisten;
     screen.revealTitle = "Reveal the results after at least one answer";
     if (screen.revealEnabled) screen.alignOffShown = false;
     if (screen.votingComplete)

@@ -96,17 +96,24 @@ int main() {
   }
   assert(editor.observatoryView.paints == 2);
 #if ! KIRIN_HYPHA_PRE_DISPLAY
+  editor.processorRef.pairState = 2;
+  editor.refreshObservatory();
+  assert(editor.observedReferencePairState == 2);
   editor.processorRef.available = true;
   editor.processorRef.next.current.lufs_m = -45.0;
   editor.refreshWatchSnapshot();
   for (bool live : {true, false}) {
     editor.liveBlindOpen = live; editor.localBlindOpen = !live;
+    editor.processorRef.isolation = true;
     editor.refreshObservatory();
+    assert(editor.observatoryView.candidateIsolated);
     assert(editor.observatoryView.watchDisplay.current.lufs_m == -31.0);
     assert(editor.observatoryView.paints == 2);
   }
   editor.liveBlindOpen = editor.localBlindOpen = false;
+  editor.processorRef.isolation = false;
   editor.refreshObservatory();
+  assert(!editor.observatoryView.candidateIsolated);
   assert(editor.observatoryView.watchDisplay.current.lufs_m == -45.0);
   assert(editor.observatoryView.paints == 3);
 #endif
@@ -140,6 +147,18 @@ int main() {
   juce::Time::nowMs = 1000; editor.refreshObservatory();
   assert(editor.observatoryView.watchDisplay.current.lufs_m == -8);
   assert(!editor.observatoryView.haveSessionCoverage);
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+  // Compile and exercise the shipping refresh, not a second resize policy.
+  editor.editorSizeWritten = { 600, 400 };
+  editor.processorRef.editorSizePreference = hypha::observatory::packEditorSize ({ 600, 400 });
+  editor.setSize (900, 600);
+  editor.referenceSizeHeld = true;
+  editor.refreshObservatory(); editor.refreshObservatory();
+  assert(editor.getWidth() == 900 && editor.getHeight() == 600);
+  editor.processorRef.editorSizePreference = hypha::observatory::packEditorSize ({ 450, 300 });
+  editor.refreshObservatory();
+  assert(editor.getWidth() == 450 && editor.getHeight() == 300);
+#endif
 }
 `);
     const compiler = process.env.CXX || (process.platform === 'win32' ? 'clang++' : 'c++');

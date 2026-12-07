@@ -291,7 +291,7 @@ public:
     uint8_t luChoicePreference() const noexcept { return preferredLuChoice.load (std::memory_order_acquire); }
     hypha::metric_needle::Face metricFacePreference() const noexcept;
     void setMetricFacePreference (hypha::metric_needle::Face);
-    bool pollReferenceLiveMetrics (KirinReferenceLiveMetricFrame&) const;
+    hypha::metric_needle::ReadStatus pollReferenceLiveMetrics (KirinReferenceLiveMetricFrame&, std::uint64_t&) const;
     void setReferenceMetricObservationEnabled (bool); void serviceReferenceMetrics();
     void setLuChoicePreference (uint8_t packed); // the VU's LU face and its window, saved with the project
     void setPreSharpObservationEnabled (bool); bool pollPreSharp (KirinPreSharpFrame&) const;
@@ -340,7 +340,7 @@ public:
     hypha::pair_preview::Ticket createPairPreview() const;
     bool pairPreviewMatches (const KirinPairPreview*) const;
     bool automaticPairNeedsService() const;
-    KirinPairCandidateResult tryAutomaticPair (const KirinPairPreview*, const KirinPairPreviewValue&);
+    KirinPairCandidateResult tryAutomaticPair (const KirinPairPreview*, const KirinPairPreviewValue&, bool* manualTrackChoice = nullptr);
     juce::Array<PreCandidate> enumeratePreCandidates() const; juce::Array<PreCandidate> enumeratePreCandidatesForMenu() const;
     juce::Array<PostPairClaim> enumeratePostPairClaims() const; // FFI kirin_hypha_enumerate_post_pair_claims
     int keepReadyCount() const;                               // FFI kirin_hypha_count_keep_ready (egui n_ready)

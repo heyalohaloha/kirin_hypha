@@ -425,6 +425,7 @@ void KirinHyphaProcessorBase::createReferenceAuditionController()
             return hyphaHandle && kirin_hypha_set_version_blind_capture_exclusion(hyphaHandle,active);
         }, [this] { captureStateNotification.changed(); }, [this] { return externalOutputStates(); },
         [this] { requestServiceTimer(); });
+    if (liveCompare.trace) referenceAuditionController->enableVersionTrace();
 }
 #endif
 

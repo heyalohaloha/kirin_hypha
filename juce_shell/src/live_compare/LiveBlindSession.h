@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LiveCompareRecovery.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <optional>
@@ -22,14 +23,26 @@ struct BlindCommand
     bool pre() const noexcept { return (stimulus() == 1) == firstPre(); }
 };
 
+struct BlindAnswerPosition
+{
+    std::uint64_t host = 0, correction = 0;
+    bool hostPending = false; // unresolved proof holds access without discarding the former position
+    bool moving = false;
+    bool operator== (BlindAnswerPosition that) const noexcept
+    { return host == that.host && correction == that.correction && moving == that.moving; }
+};
 struct BlindView
 {
     bool active = false, revealed = false, invalidated = false, firstPre = false;
     int audible = 0, played = 0, selected = 0;
+    bool needsRelisten = false, creditCoherent = true;
+    BlindAnswerPosition answerPosition;
     bool usedPostFallback = false; // while listening; an accepted answer, then REVEAL, fixes it (told)
     bool fallbackForTiming = false, fallbackForCeiling = false, timingNotRelistened = false; // why, after REVEAL
     std::uint32_t epoch = 0;
     RecoveryReason reason = RecoveryReason::none;
+    bool acceptsGuessAt (BlindAnswerPosition saved) const noexcept
+    { return creditCoherent && !needsRelisten && (answerPosition.moving || answerPosition == saved); }
 };
 
 // The command is one atomic word, sampled once per audio block. Receipts retain that exact word.
@@ -47,7 +60,7 @@ public:
 
     void start (bool firstPre) noexcept
     {
-        preferenceAnswers = 0; answeredEpoch = 0;
+        preferenceAnswers = 0; answeredEpoch = 0; publishVotePosition ({}, false); motionSeries.fetch_add (1, std::memory_order_release);
         const auto next = (static_cast<std::uint64_t> (++serial) << 32);
         terminal.store (next, std::memory_order_release);
         request.store (next | 1u | (firstPre ? 4u : 0u), std::memory_order_release);
@@ -55,7 +68,7 @@ public:
 
     void reset() noexcept // a new preparation, or acknowledged END; message thread only
     {
-        preferenceAnswers = 0; answeredEpoch = 0;
+        preferenceAnswers = 0; answeredEpoch = 0; publishVotePosition ({}, false); motionSeries.fetch_add (1, std::memory_order_release);
         const auto next = static_cast<std::uint64_t> (++serial) << 32;
         terminal.store (next, std::memory_order_release);
         request.store (next, std::memory_order_release);
@@ -68,13 +81,21 @@ public:
         return cmd.active() && (state >> 32) == cmd.epoch() && (state & (invalidBit | endedBit)) == 0;
     }
 
-    bool select (int stimulus) noexcept
+    bool select (int stimulus, BlindAnswerPosition position = {}) noexcept
     {
         auto current = command();
         if (! valid (current) || stimulus < 1 || stimulus > 2) return false;
         // Increment the sequence even when the same source is requested again.
         const auto next = ((current.word + 8u) & ~std::uint64_t (2)) | (stimulus == 2 ? 2u : 0u);
-        return request.compare_exchange_strong (current.word, next, std::memory_order_acq_rel);
+        const int previous = current.stimulus();
+        if (!request.compare_exchange_strong (current.word, next, std::memory_order_acq_rel)) return false;
+        // A boundary press has exact scope and an anonymous origin. The RT reader may retry
+        // if its callback sees the request before the message-thread witness is published.
+        pressedCommand.store (0);
+        pressedHost.store (position.host); pressedCorrection.store (position.correction);
+        pressedFrom.store (previous); pressedMoving.store (movingForTrial());
+        pressedCommand.store ((!position.hostPending && (position.correction & 1u) == 0) ? next : 0);
+        return true;
     }
 
     // Audio thread only. Stable output alone does not earn listening credit at the new position.
@@ -102,8 +123,17 @@ public:
     // answer but does not prove a position or remove the re-listening notice.
     void observeAnswer (BlindCommand cmd, bool scoped, bool actual, bool bounded,
                         std::uint64_t generation, std::uint64_t clock, int frames,
-                        int transition, int interval) noexcept
+                        int transition, int interval, BlindAnswerPosition position = {}, int observedMotionFrames = -1) noexcept
     {
+        if (!valid (cmd) || command().word != cmd.word) { answerWarmFrames = answerFrames = 0; return; }
+        updateHostMotion (position, observedMotionFrames < 0 ? frames : observedMotionFrames, interval);
+        position.moving = movingForTrial();
+        if (position.hostPending || !updateAnswerPosition (cmd, position)) return;
+        if (relistenStartingSource != 0)
+        {
+            if (cmd.stimulus() == relistenStartingSource && !oppositePressAt (cmd, position)) return;
+            relistenStartingSource = 0;
+        }
         if (!scoped || frames <= 0 || !valid (cmd) || command().word != cmd.word)
         { answerWarmFrames = answerFrames = 0; return; }
         if (cmd.word != answerCommand || clock != answerClock || generation != answerGeneration || bounded != answerBounded)
@@ -117,7 +147,8 @@ public:
             return; // discard the same transition block even when POST was already at rest
         }
         if (!actual) { answerFrames = 0; return; }
-        if (!bounded) { earn (cmd, 0); return; }
+        if (!bounded) { earn (cmd, position.moving ? unlistenedBit : 0u); return; }
+        // The caller already attests actual audio at the new proven K; use the existing bounded interval.
         answerFrames += frames >= interval - answerFrames ? interval - answerFrames : frames;
         if (answerFrames >= interval) earn (cmd, unlistenedBit);
     }
@@ -160,10 +191,10 @@ public:
         }
     }
 
-    bool reveal() noexcept
+    bool reveal (BlindAnswerPosition position = {}) noexcept
     {
         const auto cmd = command();
-        const auto state = view();
+        const auto state = view (position);
         if (! valid (cmd) || state.played != 3) return false;
         auto expected = static_cast<std::uint64_t> (cmd.epoch()) << 32;
         return terminal.compare_exchange_strong (expected, expected | revealedBit | told (cmd.epoch()),
@@ -172,13 +203,14 @@ public:
 
     // Non-RT preference path only. No UI-provided answer count authorises REVEAL.
     // true means PRE (A in candidate comparison), false means POST (B).
-    std::optional<bool> acceptPreference (int source, std::uint32_t expectedEpoch) noexcept
+    std::optional<bool> acceptPreference (int source, std::uint32_t expectedEpoch, BlindAnswerPosition position = {}) noexcept
     {
-        const auto cmd = command(); const auto state = view();
+        const auto cmd = command(); position.moving = movingForTrial();
+        const auto state = view (position);
         if (source < 1 || source > 2 || cmd.epoch() != expectedEpoch || !valid (cmd)
             || state.revealed || state.played != 3 || answeredEpoch == expectedEpoch
             || preferenceAnswers >= 10) return std::nullopt;
-        answeredEpoch = expectedEpoch; ++preferenceAnswers;
+        answeredEpoch = expectedEpoch; ++preferenceAnswers; publishVotePosition (position, true);
         // What stands in after the answer changed nothing the listener answered on.
         answeredTold.store ((static_cast<std::uint64_t> (cmd.epoch()) << 32) | disclosure (cmd.epoch()),
                             std::memory_order_release);
@@ -206,10 +238,12 @@ public:
                        std::memory_order_release);
         return NextPreference::started;
     }
-    bool revealPreference (std::uint32_t expectedEpoch) noexcept
+    bool revealPreference (std::uint32_t expectedEpoch, BlindAnswerPosition position = {}) noexcept
     {
         const auto cmd = command();
-        if (!valid (cmd) || cmd.epoch() != expectedEpoch || preferenceAnswers == 0) return false;
+        const auto round = view (position);
+        if (!valid (cmd) || cmd.epoch() != expectedEpoch || preferenceAnswers == 0
+            || round.needsRelisten || !round.creditCoherent) return false;
         auto expected = static_cast<std::uint64_t> (cmd.epoch()) << 32;
         return terminal.compare_exchange_strong (expected, expected | revealedBit | told (cmd.epoch()),
                                                  std::memory_order_acq_rel);
@@ -217,7 +251,7 @@ public:
 
     void end() noexcept
     {
-        preferenceAnswers = 0; answeredEpoch = 0;
+        preferenceAnswers = 0; answeredEpoch = 0; publishVotePosition ({}, false); motionSeries.fetch_add (1, std::memory_order_release);
         const auto cmd = command();
         auto value = terminal.load (std::memory_order_acquire);
         for (int attempt = 0; attempt < 2 && (value >> 32) == cmd.epoch(); ++attempt)
@@ -251,6 +285,31 @@ public:
         return result;
     }
 
+    BlindView view (BlindAnswerPosition position) const noexcept
+    {
+        auto result = view();
+        if (result.revealed) return result; // disclosed history does not change
+        position.moving = movingForTrial();
+        result.answerPosition = position;
+        const bool positionPending = position.hostPending && !position.moving;
+        const auto before = playedSequence.load (std::memory_order_acquire);
+        const auto word = played.load (std::memory_order_relaxed);
+        const BlindAnswerPosition heard { playedHost.load (std::memory_order_relaxed),
+                                         playedCorrection.load (std::memory_order_relaxed), false,
+                                         playedMoving.load (std::memory_order_relaxed) };
+        std::atomic_thread_fence (std::memory_order_acquire);
+        const bool stable = (before & 1u) == 0 && before == playedSequence.load (std::memory_order_acquire);
+        const bool sameTrial = result.active && !result.invalidated && (word >> 32) == result.epoch;
+        const bool exact = stable && sameTrial && !positionPending && heard == position && (position.correction & 1u) == 0;
+        result.played = exact ? static_cast<int> (word & 3u) : 0;
+        const auto vote = readVotePosition();
+        result.creditCoherent = stable && vote.coherent && !positionPending;
+        if (!result.creditCoherent) result.played = 0;
+        result.needsRelisten = result.creditCoherent && result.active && !result.invalidated && result.played != 3
+            && (vote.changed (position) || (sameTrial && ((word & relistenBit) != 0 || (!exact && (word & 3u) != 0))));
+        return result;
+    }
+
 private:
    #if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
     friend class ::LiveTimingFixtureAccess; // synchronous test-only observation of the Audio receipt
@@ -261,12 +320,110 @@ private:
     // Above the reason's byte: which POST stood in, and why, as of REVEAL (or of the accepted answer).
     static constexpr std::uint64_t usedBit = 1u << 16, timingBit = 1u << 17, ceilingBit = 1u << 18;
     static constexpr std::uint64_t unlistenedBit = 1u << 19, toldBits = usedBit | timingBit | ceilingBit | unlistenedBit;
+    static constexpr std::uint64_t relistenBit = 1u << 20;
+    bool movingForTrial() const noexcept
+    {
+        const auto owner = motionSeries.load (std::memory_order_acquire) << 1;
+        return motionReceipt.load (std::memory_order_acquire) == (owner | 1u)
+            && owner == (motionSeries.load (std::memory_order_acquire) << 1);
+    }
+    // Two proved steps, even if too rapid to hear either anew, show a moving clock.
+    // Only observed playing frames age this evidence. A new vote gets a new anonymous
+    // draw, not a new timing history; END and a new trial still end the motion series.
+    void updateHostMotion (BlindAnswerPosition p, int frames, int interval) noexcept
+    {
+        const auto owner = motionSeries.load (std::memory_order_acquire) << 1;
+        const auto limit = std::max<std::int64_t> (1, 3LL * interval);
+        if (motionOwner != owner)
+        {
+            motionOwner = owner; motionHost = p.host; motionAge = limit + 1; haveMotionStep = false; parkedMotionCredits = 0;
+            motionReceipt.store (owner, std::memory_order_release);
+        }
+        motionAge = std::min (limit + 1, motionAge + std::max (0, frames));
+        if (!p.hostPending && p.host != motionHost)
+        {
+            const bool recurring = haveMotionStep && motionAge <= limit;
+            motionReceipt.store (owner | static_cast<std::uint64_t> (recurring), std::memory_order_release);
+            motionHost = p.host; motionAge = 0; haveMotionStep = true;
+        }
+        else if (motionAge > limit && haveMotionStep)
+        {
+            haveMotionStep = false; parkedMotionCredits = 0;
+            motionReceipt.store (owner, std::memory_order_release);
+        }
+    }
+    struct VotePosition
+    {
+        BlindAnswerPosition position;
+        bool present, coherent;
+        bool changed (BlindAnswerPosition current) const noexcept { return present && !(position == current); }
+    };
+    // The accepted vote is message-thread-owned; audio consults only this bounded snapshot.
+    void publishVotePosition (BlindAnswerPosition position, bool present) noexcept
+    {
+        voteSequence.fetch_add (1, std::memory_order_acq_rel);
+        voteHost.store (position.host, std::memory_order_relaxed);
+        voteCorrection.store (position.correction, std::memory_order_relaxed);
+        votePresent.store (present, std::memory_order_relaxed); voteMoving.store (position.moving, std::memory_order_relaxed);
+        voteSequence.fetch_add (1, std::memory_order_release);
+    }
+    VotePosition readVotePosition() const noexcept
+    {
+        const auto before = voteSequence.load (std::memory_order_acquire);
+        VotePosition result { { voteHost.load (std::memory_order_relaxed),
+                                voteCorrection.load (std::memory_order_relaxed), false,
+                                voteMoving.load (std::memory_order_relaxed) },
+                              votePresent.load (std::memory_order_relaxed), false };
+        std::atomic_thread_fence (std::memory_order_acquire);
+        result.coherent = (before & 1u) == 0 && before == voteSequence.load (std::memory_order_acquire);
+        return result;
+    }
+    bool oppositePressAt (BlindCommand cmd, BlindAnswerPosition position) const noexcept
+    {
+        return !position.hostPending && pressedCommand.load() == cmd.word
+            && pressedHost.load() == position.host && pressedCorrection.load() == position.correction
+            && pressedFrom.load() != cmd.stimulus() && pressedMoving.load() == position.moving
+            && pressedCommand.load() == cmd.word;
+    }
+    void publishCredit (std::uint64_t word) noexcept
+    {
+        playedSequence.fetch_add (1, std::memory_order_acq_rel);
+        playedHost.store (answerPosition.host, std::memory_order_relaxed);
+        playedCorrection.store (answerPosition.correction, std::memory_order_relaxed);
+        playedMoving.store (answerPosition.moving, std::memory_order_relaxed);
+        played.store (word, std::memory_order_relaxed);
+        playedSequence.fetch_add (1, std::memory_order_release);
+    }
+    bool updateAnswerPosition (BlindCommand cmd, BlindAnswerPosition position) noexcept
+    {
+        if (answerEpoch == cmd.epoch() && answerPosition == position) return true;
+        const auto vote = readVotePosition();
+        if (!vote.coherent) return false;
+        const auto old = played.load (std::memory_order_relaxed);
+        const bool sameTrial = answerEpoch == cmd.epoch() && (old >> 32) == cmd.epoch();
+        const bool departedMotion = sameTrial && answerPosition.moving && !position.moving;
+        const bool settlingSameHost = sameTrial && relistening && !departedMotion && answerPosition.host == position.host
+            && answerPosition.correction != position.correction && (old & 3u) == 0;
+        if (!sameTrial || departedMotion) parkedMotionCredits = 0;
+        else if (!answerPosition.moving && answerPosition.host != position.host && (old & relistenBit) == 0)
+            parkedMotionCredits = old & (3u | unlistenedBit);
+        const auto movingCredits = sameTrial && position.moving ? (old | parkedMotionCredits) & (3u | unlistenedBit) : 0u;
+        relistening = !position.moving && (departedMotion || vote.changed (position)
+            || (sameTrial && (old & (3u | relistenBit)) != 0));
+        if (!settlingSameHost || position.moving)
+            relistenStartingSource = relistening && !oppositePressAt (cmd, position) ? cmd.stimulus() : 0;
+        answerEpoch = cmd.epoch(); answerPosition = position;
+        answerWarmFrames = answerFrames = 0;
+        publishCredit ((static_cast<std::uint64_t> (cmd.epoch()) << 32)
+            | movingCredits | (movingCredits ? unlistenedBit : 0u) | (relistening ? relistenBit : 0));
+        return true;
+    }
     void earn (BlindCommand cmd, std::uint64_t mark) noexcept
     {
         const auto prior = played.load (std::memory_order_relaxed);
-        const auto mask = (prior >> 32) == cmd.epoch() ? (prior & (3u | unlistenedBit)) : 0u;
-        played.store ((static_cast<std::uint64_t> (cmd.epoch()) << 32)
-                      | mask | (cmd.stimulus() == 1 ? 1u : 2u) | mark, std::memory_order_release);
+        const auto mask = (prior >> 32) == cmd.epoch() ? (prior & (3u | unlistenedBit | relistenBit)) : 0u;
+        const auto next = (static_cast<std::uint64_t> (cmd.epoch()) << 32) | mask | (cmd.stimulus() == 1 ? 1u : 2u) | mark;
+        if (prior != next) publishCredit (next);
     }
     // The audio thread stores the causes before the fact, so a read fact always has its causes.
     std::uint64_t disclosure (std::uint32_t epoch) const noexcept
@@ -286,7 +443,13 @@ private:
     std::atomic<std::uint32_t> fallbackEpoch { 0 }, timingFallbackEpoch { 0 }, ceilingFallbackEpoch { 0 };
     std::uint64_t answerCommand = 0, answerClock = 0, answerGeneration = 0;
     int answerWarmFrames = 0, answerFrames = 0; // Audio Thread only, saturating.
-    bool answerBounded = false;
+    bool answerBounded = false, relistening = false;
+    std::uint32_t answerEpoch = 0;
+    BlindAnswerPosition answerPosition {}; // Audio Thread only
+    int relistenStartingSource = 0;
+    std::atomic<std::uint64_t> pressedCommand { 0 }, pressedHost { 0 }, pressedCorrection { 0 };
+    std::atomic<int> pressedFrom { 0 };
+    std::atomic<std::uint64_t> playedSequence { 0 }, playedHost { 0 }, playedCorrection { 0 };
     std::int64_t fallbackRun = 0; // audio thread only: contiguous POST frames while PRE was requested
     std::uint32_t fallbackRunEpoch = 0; // audio thread only
     bool fallbackRunTiming = false, fallbackRunCeiling = false; // audio thread only: what filled this run
@@ -295,6 +458,12 @@ private:
     std::uint32_t serial = 0; // message thread only
     std::atomic<std::uint64_t> request { 0 }, terminal { 0 }, played { 0 }, audible { 0 };
     std::atomic<std::uint64_t> answeredTold { 0 }; // written by the message thread only
+    std::atomic<std::uint64_t> voteSequence { 0 }, voteHost { 0 }, voteCorrection { 0 };
+    std::atomic<bool> votePresent { false }, voteMoving { false }, playedMoving { false }, pressedMoving { false };
+    std::atomic<std::uint64_t> motionReceipt { 0 }, motionSeries { 1 };
+    std::uint64_t motionHost = 0, motionOwner = 0, parkedMotionCredits = 0; // Audio Thread only
+    std::int64_t motionAge = 0;
+    bool haveMotionStep = false;
 };
 static_assert (std::atomic<std::uint64_t>::is_always_lock_free, "Blind receipts must be lock-free");
 }

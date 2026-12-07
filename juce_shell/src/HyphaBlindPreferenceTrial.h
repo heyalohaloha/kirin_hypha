@@ -80,7 +80,7 @@ public:
     {
         if (currentPhase != Phase::listening || generation != context || epoch != assignmentEpoch
             || playedMask < 0 || playedMask > 3) return false;
-        heard |= static_cast<unsigned> (playedMask); return true;
+        heard = static_cast<unsigned> (playedMask); return true;
     }
     bool canAnswer() const noexcept { return currentPhase == Phase::listening && heard == 3; }
     // selectedA comes ONLY from successful BlindSession::acceptPreference. The

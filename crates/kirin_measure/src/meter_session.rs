@@ -85,7 +85,7 @@ impl MeterSessionSnapshot {
 #[path = "meter_session_publication.rs"]
 mod publication;
 pub use publication::{MeterSessionPublication, METER_STALL_AFTER};
-pub(crate) use publication::{WatchObservation, WatchRead};
+pub(crate) use publication::{WatchObservation, WatchRead, WatchSurround51};
 
 pub struct MeterSession {
     engine: MeasureEngine,

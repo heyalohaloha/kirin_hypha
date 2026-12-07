@@ -1,6 +1,7 @@
 #include "CaptureHistoryContractTest.h"
 
 #include "../src/HyphaCaptureHistoryPainter.h"
+#include "../src/HyphaCaptureNow.h"
 #include "../src/HyphaCaptureHistoryTruePeak.h"
 #include "../src/HyphaChainSummaryText.h"
 #include "../src/HyphaLanguage.h"
@@ -61,13 +62,14 @@ juce::Image render (const std::vector<KirinMeterHistoryEntry>& history,
                     std::optional<std::size_t> hovered = std::nullopt,
                     const KirinMeterSession* meter = nullptr,
                     const KirinChainSnapshot* chain = nullptr,
-                    const std::vector<KirinChainPoint>* chainPoints = nullptr)
+                    const std::vector<KirinChainPoint>* chainPoints = nullptr,
+                    bool mask = false, bool hold = false)
 {
     juce::Image image (juce::Image::ARGB, 500, 130, true);
     juce::Graphics graphics (image);
     capture_history::paint (graphics, image.getBounds(), history, delta, 48'000.0,
-                            presentation::forEditor (500, 333), hovered, {}, meter,
-                            chain, chainPoints);
+                            presentation::forEditor (500, 333), hovered, hold ? "HOLD" : "", meter,
+                            chain, chainPoints, nullptr, nullptr, mask);
     return image;
 }
 
@@ -145,6 +147,42 @@ void verifyCurrentLabelNeverCutsTheValue()
 }
 }
 
+namespace
+{
+void verifyLiveReadoutIsolation (const std::vector<KirinMeterHistoryEntry>& history)
+{
+    capture_history::LiveReadout now;
+    auto& newest = history.back();
+    now.accept (false, 17, 1, newest.last_observed_frames);
+    text_style::ShownTextLog shown;
+    const auto seen = [&] (const auto& entries, bool mask, bool hold) {
+        shown.clear();
+        render (entries, false, std::nullopt, nullptr, nullptr, nullptr, mask, hold);
+        return shown.texts();
+    };
+    const auto text = [] (double value) { return "NOW  " + juce::String (value, 1); };
+    KIRIN_CAPTURE_HISTORY_REQUIRE (seen (history, now.mask (false), false).contains (text (newest.lufs_m.mean)));
+    now.setIsolation (true);
+    KIRIN_CAPTURE_HISTORY_REQUIRE (seen (history, now.mask (false), false).contains ("NOW  ---"));
+    KIRIN_CAPTURE_HISTORY_REQUIRE (seen (history, now.mask (false), true).contains ("HOLD  " + juce::String (newest.lufs_m.mean, 1)));
+    KIRIN_CAPTURE_HISTORY_REQUIRE (! seen (std::vector<KirinMeterHistoryEntry>{}, now.mask (false), false).contains ("NOW  ---"));
+    now.setIsolation (false);
+    now.accept (false, 17, 1, newest.last_observed_frames); // Retained packet after END.
+    KIRIN_CAPTURE_HISTORY_REQUIRE (seen (history, now.mask (false), false).contains ("NOW  ---"));
+    auto fresh = history;
+    fresh.back().last_observed_frames += 4'800;
+    fresh.back().lufs_m = { -19.5, -19.5, -19.5 };
+    now.accept (false, 17, 1, fresh.back().last_observed_frames);
+    KIRIN_CAPTURE_HISTORY_REQUIRE (seen (fresh, now.mask (false), false).contains (text (-19.5)));
+    now.setIsolation (true);
+    now.setIsolation (false);
+    now.accept (false, 17, 0, fresh.back().last_observed_frames + 4800);
+    KIRIN_CAPTURE_HISTORY_REQUIRE (now.mask (false)); // A stale generation must not clear the mask.
+    now.accept (false, 17, 2, 4800); // Meter reset advances generation, not the measurement epoch.
+    KIRIN_CAPTURE_HISTORY_REQUIRE (! now.mask (false));
+}
+}
+
 void verifyCaptureHistoryContract()
 {
     verifyCurrentLabelNeverCutsTheValue();
@@ -153,6 +191,7 @@ void verifyCaptureHistoryContract()
     static_assert (capture_history::normalizedLoudness (0.0, false) == 1.0);
     static_assert (capture_history::normalizedLoudness (-48.0, false) == 0.0);
     const auto history = fixture();
+    verifyLiveReadoutIsolation (history);
     const auto summary = capture_history::analyseTruePeak (history, 48'000.0);
     KIRIN_CAPTURE_HISTORY_REQUIRE (summary.available);
     KIRIN_CAPTURE_HISTORY_REQUIRE (summary.windowMaximumIndex == 5u);

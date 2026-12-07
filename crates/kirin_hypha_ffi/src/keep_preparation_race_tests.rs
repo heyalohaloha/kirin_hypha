@@ -297,5 +297,7 @@ fn simultaneous_stop_completion_and_repeated_controls_finish_without_deadlock() 
     }
 }
 
+// The preserved concurrency scenario requires successful new Keep starts.
+#[cfg(feature = "keep-starts-test-open")]
 #[path = "keep_control_concurrency_tests.rs"]
 mod control_tests;

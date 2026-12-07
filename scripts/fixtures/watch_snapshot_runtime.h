@@ -42,6 +42,8 @@ struct View {
     void repaint(int) { ++paints; }
     bool setWatchDisplay(const KirinWatchDisplay&, bool);
     void setSurroundMeasurementOnly(bool) {} void setMeasurementFormatHeld(bool) {}
+    bool candidateIsolated = false;
+    void setCandidateMeasurementIsolated(bool value) { candidateIsolated = value; }
     bool setHybridVuOnRecordEnabled(bool) { return false; } bool setHostRecording(bool) { return false; }
     void setVuCalibration(int, bool) {} bool hybridVuVisible() const { return false; } void toFront(bool) {}
     bool isReferenceOwned() const { return false; } void setReferenceOwned(bool) {}
@@ -67,6 +69,8 @@ struct Processor {
     struct DisplayOptions { double ms = 200; double numericMs() const { return ms; } };
     struct DisplayPreference { DisplayOptions options; DisplayOptions get() const { return options; } } displaySettings;
     KirinWatchDisplay next {}; bool available = false, levelReady = false;
+    bool isolation = false;
+    bool candidateMeasurementIsolated() const { return isolation; }
     Target preferredTarget = Target::absolute;
     KirinObservatoryFrame frame {};
     KirinMeterSessionV2 coverage {}; unsigned coverageStatus = KIRIN_SNAPSHOT_BUSY;
@@ -83,8 +87,10 @@ struct Processor {
     uint8_t observatoryTargetPreference() const { return hypha::observatory::stateValue(preferredTarget); }
     int observatoryTimeRangePreference() const { return 0; } int meterContextPreference() const { return 0; }
     int scaleModePreference() const { return 0; } int spectrumSizePreference() const { return 0; }
-    int observatoryEditorSizePreference() const { return 0; } bool useShortTermLoudness() const { return false; }
-    int pairStatus() const { return 0; } juce::String pairDisplayName() const { return {}; }
+    uint32_t editorSizePreference = 0;
+    uint32_t observatoryEditorSizePreference() const { return editorSizePreference; } bool useShortTermLoudness() const { return false; }
+    int pairState = 0;
+    int pairStatus() const { return pairState; } juce::String pairDisplayName() const { return {}; }
     juce::String preName() const { return {}; }
     template <typename... T> bool pollMeterDeltaHistory(T&&...) { return false; }
     bool localBlindProductSupported() const { return true; }
@@ -115,9 +121,15 @@ struct KirinHyphaEditor {
     double nowSecs() const { return 1; } void resized() {} void configureSpectrumAnalysis() {}
     void setAnalysisPage(AnalysisPage value) { analysisPage = value; } void updateTimePageNavigation() {}
     void leaveDrumOutsideTrack() {}
-    void updateResizeLimits() {} int getWidth() const { return 300; } int getHeight() const { return 200; }
-    void setSize(int, int) {} void refreshComparisonNotice(const KirinObservatoryFrame&) {}
-    void refreshReferenceAudition(const KirinObservatoryFrame&, bool) {} void refreshTimeSnapshot() {}
+    hypha::observatory::EditorSize editorSizeWritten {}, editorSize { 300, 200 };
+    bool referenceSizeHeld = false;
+    bool referenceHoldsEditorSize() const { return referenceSizeHeld; }
+    void updateResizeLimits() {} int getWidth() const { return editorSize.width; } int getHeight() const { return editorSize.height; }
+    void setSize(int width, int height) { editorSize = { width, height }; }
+    void refreshComparisonNotice(const KirinObservatoryFrame&) {}
+    int observedReferencePairState = -1;
+    void refreshReferenceAudition(const KirinObservatoryFrame&, bool, int pairState) { observedReferencePairState = pairState; }
+    void refreshTimeSnapshot() {}
 };
 
 namespace hypha::observatory { using View = ::View; }

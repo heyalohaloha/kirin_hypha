@@ -77,6 +77,34 @@ inline void verifyReferenceRejectionReasons()
                      "the Japanese status line keeps the code and reads the rest in Japanese: " + japanese (line));
         }
     }
+    // Reattached V keeps the selected id but needs an explicit choice.
+    auto retained = std::make_shared<reference_audition::Snapshot>();
+    retained->libraryReceived = true; retained->state = reference_audition::RuntimeState::rejected;
+    retained->presetId = "p"; retained->checkId = "c"; retained->candidateId = "v";
+    retained->rejectionCode = "reference_reattach_choose_source";
+    reference_audition::Snapshot received;
+    received.versionSelection = retained; received.selectedVersionId = "p/c/v";
+    received.versions.push_back ({ "p/c/v", "Retained V", {}, false });
+    reference_ui::State page;
+    page.separateComparisons = page.libraryReceived = true;
+    page.osAccess = os_access::State::ready; page.comparisonSlot = 1;
+    view::setSourceSteps (page, received);
+    require (reference_ui::stepText (page.versionStep) == "Choose again"
+                 && reference_ui::unavailableText (page, true) == "V: Choose again"
+                 && japanese (reference_ui::stepText (page.versionStep)) == juce::String::fromUTF8 (u8"選び直す"),
+             "the V row and hover keep the existing recovery action");
+    require (reference_ui::notice::roleUnavailable (1, SourceStep::attention, reference_audition::MatchFailure::none,
+                                                   retained->rejectionCode) == "V: Choose again"
+                 && reference_ui::referenceStatusLine (page, false).text == "A STAYS LIVE / CHOOSE THE SOURCE AGAIN"
+                 && japanese (reference_ui::referenceStatusLine (page, false).text)
+                       == juce::String::fromUTF8 (u8"音はAのままです ／ 音源を選び直してください"),
+             "the V press and status agree without saying its saved choice vanished");
+    retained->rejectionCode = "reference_source_changed";
+    view::setSourceSteps (page, received);
+    require (page.versionStep == SourceStep::sourceChanged
+                 && reference_ui::notice::roleUnavailable (1, page.versionStep, reference_audition::MatchFailure::none,
+                                                            retained->rejectionCode) != "V: Choose again",
+             "a changed source remains a different rejection");
     // 全体として断られた（Reference が使えない）ときの状態の行も、知らない理由を推測せず、コードを見せる（コードは
     // Kirin OS 側と照らす識別子なので日本語の画面でもそのまま）。
     require (! view::rejectedStatus ("channel_layout_unsupported").contains ("PREPARE AGAIN")

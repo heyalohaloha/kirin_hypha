@@ -7,14 +7,21 @@ mod tests {
             .split("\n## ")
             .find(|section| section.starts_with("Record mode (Kirin OS required)\n"))
             .expect("manual Record mode section");
-        assert!(record_mode.contains("1. Choose **MENU → Keep → Keep selected pair**"));
-        assert!(record_mode.contains("Press **STOP** in the footer"));
+        assert!(MANUAL_RECORD.contains("does not start new **Keep** or **All Keep** sessions"));
+        assert!(!record_mode.contains("MENU → Keep → Keep selected pair"));
+        assert!(record_mode.contains("earlier version is still\nrunning a session"));
+        assert!(record_mode.contains("**STOP** in the footer or **MENU → Stop selected pair**"));
         assert!(
-            !record_mode.contains("**Mark**"),
+            !MANUAL_RECORD.contains("**Mark**"),
             "the manual must not advertise a Mark control absent from the shipping UI"
         );
-        assert!(PLUGIN_EDITOR_CPP.contains("menu.addItem (4, osOwned ? \"Keep selected pair\""));
-        assert!(PLUGIN_EDITOR_CPP.contains("menu.addItem (5, \"Stop selected pair\""));
+        assert!(PLUGIN_EDITOR_CPP.contains("keepActive || hypha::keep_release::newStartsEnabled()"));
+        assert!(PLUGIN_EDITOR_CPP.contains(
+            "if (keepActive)\n        {\n            menu.addItem (5, \"Stop selected pair\""
+        ));
+        assert!(PLUGIN_EDITOR_CPP.contains(
+            "else\n        {\n            menu.addItem (4, osOwned ? \"Keep selected pair\""
+        ));
         assert!(!PLUGIN_EDITOR_CPP.contains("markBtn"));
         assert!(!PLUGIN_EDITOR_CPP.contains("onMark"));
     }

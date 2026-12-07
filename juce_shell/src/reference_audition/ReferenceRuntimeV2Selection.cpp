@@ -108,7 +108,8 @@ namespace hypha::reference_audition
         aCapture.observe (input, hostPosition, positionValid, playing,
                           auditionAllowed && (!versionComparison || contentObservationDemands.load (std::memory_order_acquire) != 0
                               || bSelected.load (std::memory_order_acquire) || blind.ongoing()) && (versionComparison
-                              || (! bSelected.load (std::memory_order_acquire) && ! blind.ongoing())));
+                              || (! bSelected.load (std::memory_order_acquire) && ! blind.ongoing())),
+                          versionComparison && captureTrace.enabled.load (std::memory_order_acquire) ? &captureTrace : nullptr);
         if (confirmAudible && auditionAllowed && playing && positionValid && input.getNumSamples() > 0
             && ! bSelected.load (std::memory_order_acquire) && !normalReturnToken.load (std::memory_order_acquire) && ! blind.ongoing())
             aAudibleConfirmations.fetch_add (1, std::memory_order_release);

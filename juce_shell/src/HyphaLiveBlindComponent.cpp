@@ -150,7 +150,7 @@ blind_ui::Screen screenFor (const live_compare::LiveBlindStatus& current, bool p
     if (guess.asked && live && (! revealed || guess.answer != 0))
     {
         screen.guessShown = true;
-        screen.guessOpen = ! revealed;
+        screen.guessOpen = !revealed && current.trial.creditCoherent && !current.trial.needsRelisten;
         screen.guessAnswer = guess.answer;
         screen.guessQuestion = current.candidate ? "Which one is B?" : "Which one is POST?";
         screen.guessRight = revealed && guess.answer == sourceOfB (current.trial);
@@ -168,9 +168,14 @@ Component::Component() : blind_ui::ScreenComponent ("live-blind"), preferences (
     {
         if (memory->activeRounds > 1) { choosePreference (source); return; }
         if (! screen().guessOpen || (source != 1 && source != 2)) return;  // the answer is fixed at REVEAL
+        const auto fresh = onPreferenceStatus ? onPreferenceStatus() : current;
+        if (fresh.stage != Stage::active || fresh.generation != current.generation || fresh.trial.epoch != current.trial.epoch
+            || fresh.trial.revealed || fresh.trial.invalidated || !fresh.trial.creditCoherent || fresh.trial.needsRelisten
+            || !(fresh.trial.answerPosition == current.trial.answerPosition)) return;
         memory->answer = source;
-        memory->answerGeneration = current.generation;
-        memory->answerEpoch = current.trial.epoch;
+        memory->answerGeneration = fresh.generation;
+        memory->answerEpoch = fresh.trial.epoch;
+        memory->answerPosition = fresh.trial.answerPosition;
         show();
     };
     onRounds = [this] (int value) {
@@ -233,7 +238,7 @@ void Component::show()
         displayed.trial.timingNotRelistened |= memory->preferenceTimingNotRelistened;
         displayed.contentNoticeMs = shownContentNoticeMs();
     }
-    auto next = screenFor (displayed, playing, actualPost, repeating, { memory->activeRounds <= 1 && guessOn, memory->answer });
+    auto next = screenFor (displayed, playing, actualPost, repeating, { memory->activeRounds <= 1 && guessOn, memory->guessAt (displayed) });
     if (memory->activeRounds != 0) decoratePreference (next);
     setScreen (next);
 }
@@ -244,7 +249,7 @@ blind_image::Facts Component::resultFacts() const
     facts.candidate = current.candidate;
     facts.firstPre = current.trial.firstPre;
     facts.selected = current.trial.selected;
-    facts.guess = guessOn && current.trial.revealed ? memory->answer : 0;
+    facts.guess = guessOn && current.trial.revealed ? memory->guessAt (current) : 0;
     facts.loweredDb = actualPost > 0.0f ? -20.0 * std::log10 (actualPost) : 0.0;
     auto noted = current;
     if (memory->activeRounds != 0 && current.trial.revealed && memory->preference.phase() == blind_preference::Phase::revealed) {

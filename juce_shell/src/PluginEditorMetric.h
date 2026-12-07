@@ -25,7 +25,9 @@ inline metric_needle::Frame preFacts (KirinHyphaProcessorBase& processor, metric
         && (face == metric_needle::Face::psr || face == metric_needle::Face::crest))
     {
         KirinReferenceLiveMetricFrame live {};
-        if (processor.pollReferenceLiveMetrics (live) && live.sample_rate == zero.rate && live.channels == zero.channels)
+        const auto state = processor.pollReferenceLiveMetrics (live, result.context.pairRevision);
+        if (state == metric_needle::ReadStatus::ready
+            && live.sample_rate == zero.rate && live.channels == zero.channels)
         {
             const bool psr = face == metric_needle::Face::psr;
             if (live.valid_mask & (psr ? 2u : 1u)) result.own = psr ? live.own_psr_db : live.own_crest_db;
@@ -41,13 +43,14 @@ inline metric_needle::Frame preFacts (KirinHyphaProcessorBase& processor, metric
     return result;
 }
 inline metric_needle::Frame facts (KirinHyphaProcessorBase& processor,
-    const reference_audition::Snapshot& runtime, metric_needle::Face face)
+    const reference_audition::Snapshot& runtime, metric_needle::Face face, int observedPairState)
 {
     using namespace reference_audition;
     metric_needle::Frame result;
     result.face = face;
     result.context.playing = processor.isPlaying();
     result.context.playbackRun = processor.liveComparePlaybackRun();
+    result.context.pairState = observedPairState;
     const auto* role = lu_needle::zeroRole (runtime);
     if (!metric_needle::metric (face) || !role) return result;
     result.context.referenceRevision = role->selectionGeneration;
@@ -95,7 +98,12 @@ inline metric_needle::Frame facts (KirinHyphaProcessorBase& processor,
         else
         {
             KirinReferenceLiveMetricFrame live {};
-            if (processor.pollReferenceLiveMetrics (live) && live.sample_rate == series.rate && live.channels == series.channels)
+            result.context.sampleRate = series.rate;
+            result.context.channels = series.channels;
+            const auto state = processor.pollReferenceLiveMetrics (live, result.context.pairRevision);
+            result.liveMetricBusy = state == metric_needle::ReadStatus::busy;
+            if (state == metric_needle::ReadStatus::ready
+                && live.sample_rate == series.rate && live.channels == series.channels)
             {
                 const bool psr = face == metric_needle::Face::psr;
                 if (live.valid_mask & (psr ? 2u : 1u)) result.own = psr ? live.own_psr_db : live.own_crest_db;

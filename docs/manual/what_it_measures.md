@@ -21,9 +21,9 @@ stale read, or temporary absence never claims that PRE was bypassed. An inactive
 **PRE NOT RUNNING — CHECK PRE IS ENABLED**; stopping POST pauses the comparison. A distinct
 POST-bypass reason is displayed only when supplied by the measurement ABI. LUFS-M and LUFS-S each keep
 their own MAX value for the current Watch playback pass.
-In LEVEL, the live 400 ms True Peak and its playback-pass MAX are distinct facts. Starting **Keep**
-(MENU → Keep) changes the presented result context; **Max TP** then means the maximum for the whole Keep session,
-including across transport stops. Watch, every MAX, and everything Keep and Record write are raw.
+In LEVEL, the live 400 ms True Peak and its playback-pass MAX are distinct facts. In saved Keep records
+from earlier versions, **Max TP** means the whole recorded session maximum, including across transport
+stops. Watch, every MAX, and saved measurement values are raw.
 
 ## FREQ: Spectrum (on demand)
 
@@ -255,6 +255,9 @@ PRE/POST pairs, Watch, Record, and audio pass-through have no such two-slot limi
 views keeps ownership; only a non-analysis domain or editor close releases it.
 
 ## Record mode (Kirin OS required)
+
+These measurements describe records from earlier Keep sessions. Kirin Hypha 1.1.60 does not start
+new Keep or All Keep sessions.
 
 | Metric | Window / Unit | Standard |
 |---|---|---|

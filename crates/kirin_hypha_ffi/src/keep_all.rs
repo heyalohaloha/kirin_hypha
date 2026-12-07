@@ -5,6 +5,9 @@ use super::*;
 impl KirinHyphaEngine {
     /// Remember the exact targets when the origin itself must wait for its A/B return.
     pub(crate) fn stage_all_keep_roster(&self) -> bool {
+        if !kirin_measure::NEW_KEEP_STARTS_ENABLED {
+            return false;
+        }
         let _control = self
             .keep_control
             .lock()
@@ -66,6 +69,9 @@ impl KirinHyphaEngine {
     }
 
     pub(crate) fn keep_all_impl(&self, resume: bool) -> bool {
+        if !kirin_measure::NEW_KEEP_STARTS_ENABLED {
+            return false;
+        }
         let control = self
             .keep_control
             .lock()

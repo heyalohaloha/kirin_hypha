@@ -1,7 +1,7 @@
 # Product fixtures must compile the processor with the test clock too. An executable-only
 # definition would leave the shipping static library on steady_clock (and violate the ODR).
 set(_clock_fixtures
-    KirinAutomaticPairContentionTests
+    KirinAutomaticPairContentionTests KirinAutomaticPairGuardTests KirinEditorSurfaceProductTests
     KirinContentTimingProductTests
     KirinContentAnalysisProductTests KirinAaxAnalysisProductTests KirinReaperListenProductTests
     KirinReaperW5LinearProductTests
@@ -15,7 +15,7 @@ foreach(fixture IN LISTS _clock_fixtures)
         set(_have_clock_fixture TRUE)
     endif()
 endforeach()
-if(NOT _have_clock_fixture)
+if(NOT _have_clock_fixture AND NOT TARGET KirinUpdateRuntimeIntegrationTests)
     return()
 endif()
 
@@ -28,11 +28,23 @@ else()
 endif()
 add_custom_target(KirinNativeTestFFI
     COMMAND ${KIRIN_TEST_CARGO} build --release --locked -p kirin_hypha_ffi
-        --features native-test-support --target-dir "${_test_rust_dir}"
+        --features native-test-support,keep-starts-test-open --target-dir "${_test_rust_dir}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.."
     BYPRODUCTS "${_test_ffi}" VERBATIM)
 if(TARGET KirinHyphaRustFFI)
     add_dependencies(KirinNativeTestFFI KirinHyphaRustFFI)
+endif()
+
+# The updater's real (enabled) Keep license test links the test FFI, never
+# the shipping one. No bundle or installer consumes this archive.
+if(TARGET KirinUpdateRuntimeIntegrationTests)
+    get_target_property(_update_links KirinUpdateRuntimeIntegrationTests LINK_LIBRARIES)
+    list(REMOVE_ITEM _update_links "${KIRIN_FFI_LIB}")
+    set_property(TARGET KirinUpdateRuntimeIntegrationTests PROPERTY LINK_LIBRARIES "${_update_links};${_test_ffi}")
+    add_dependencies(KirinUpdateRuntimeIntegrationTests KirinNativeTestFFI)
+endif()
+if(NOT _have_clock_fixture)
+    return()
 endif()
 
 add_library(KirinNativeTestProcessor STATIC)

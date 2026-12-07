@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 #include "HyphaQueuedStartText.h"
 #include "HyphaKeepPreWait.h"
+#include "HyphaKeepAvailability.h"
 #include "HyphaLiveCompareActionResult.h"
 #include "HyphaLiveCompareRecoveryText.h"
 #include "HyphaReferenceAuditionRecoveryText.h"
@@ -447,7 +448,7 @@ void KirinHyphaEditor::dropReferenceAfterTail() noexcept
 void KirinHyphaEditor::serviceAfterTailPress()
 {
     using hypha::live_compare_ui::AfterTail;
-    if (afterTail.action == AfterTail::none) return;
+    if (hypha::keep_release::skipAfterTail (afterTail)) return;
     const bool reference = afterTail.action == AfterTail::referenceV || afterTail.action == AfterTail::referenceC
                         || afterTail.action == AfterTail::referenceB;
     const auto pair = processorRef.pairWaitSnapshot();

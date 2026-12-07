@@ -63,6 +63,9 @@ void KirinHyphaProcessorBase::processComparisonPaths (
             buffer, clock.positionSamples, clock.hasPosition, clock.playing,
             ! bypassed && ! nonRealtimeMode && licenseIsOs(), clock.clockSource, !bypassed && !nonRealtimeMode,
             {clock.inputPresentationSamples,clock.outputPresentationSamples,clock.presentationSource,clock.inputPresentationValid,clock.outputPresentationValid});
+    if (role == Role::Post && referenceAuditionController != nullptr && liveCompare.trace)
+        if (auto* row = liveCompare.trace->row())
+            row->referenceV = referenceAuditionController->versionTraceRow();
     // Explicit B is an output-only audition copy. A has already been measured. Offline
     // render, bypass, missing project time, cache miss, and every consumer failure keep A intact.
     bool referenceRendered = false;

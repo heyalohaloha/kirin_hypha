@@ -71,6 +71,13 @@ inline void history (int width, const juce::String& suffix)
         }
         require (foundHeader, "history detail header was drawn");
         save (image, "history-" + suffix + "-" + juce::String (height));
+        log.clear();
+        capture_history::paint (g, image.getBounds(), entries, false, 48'000, context,
+                                std::nullopt, "MAX M -21.5 LUFS", nullptr, nullptr, nullptr,
+                                nullptr, nullptr, true);
+        require (log.texts().contains ("NOW  ---") && ! log.texts().contains ("NOW  -21.5"),
+                 "isolation masks the number without changing the NOW label");
+
     }
 }
 inline void frequency (int width, const juce::String& suffix)

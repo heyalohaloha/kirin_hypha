@@ -217,7 +217,6 @@ void KirinHyphaProcessorBase::serviceReferenceMetrics()
     }
     const auto selection = controller->snapshot();
     const bool selected = permitted && selection.libraryReceived && hypha::lu_needle::zeroRole (selection) != nullptr;
-    const bool wanted = metricChainDemand.local() || metricChainDemand.requested (scope, rate, channels);
     if (!selected)
     {
         // Revoke admission/publication first. Worker-held leases keep the lock
@@ -232,6 +231,8 @@ void KirinHyphaProcessorBase::serviceReferenceMetrics()
         metricChainDemand.selectionOwnership (scope, false, false);
         return;
     }
+    // Only a selected Reference can serve PRE demand; do not scan the peer directory otherwise.
+    const bool wanted = metricChainDemand.local() || metricChainDemand.requested (scope, rate, channels);
     const auto ownership = metricChainDemand.selectionOwnership (scope, selected, true);
     controller->setMetricOwnershipLease (wanted ? ownership : nullptr);
     controller->setMetricObservationEnabled (wanted && ownership != nullptr);

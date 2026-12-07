@@ -5,6 +5,18 @@
 
 namespace hypha::observatory
 {
+void View::setCandidateMeasurementIsolated (bool isolated)
+{
+    if (nowReadout.setIsolation (isolated))
+        repaint (bodyArea);
+}
+
+void View::observeLatestHistoryEntry (const KirinMeterHistoryEntry& newest) noexcept
+{
+    nowReadout.accept (target() == ObservationTarget::delta,
+                       newest.measurement_epoch, newest.generation, newest.last_observed_frames);
+}
+
 namespace
 {
 bool sameMeterSession (const KirinMeterSession& a, const KirinMeterSession& b) noexcept

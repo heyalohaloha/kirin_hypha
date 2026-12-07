@@ -354,13 +354,19 @@ bool KirinHyphaProcessorBase::pollAnalysisSlotLabel (juce::String& out) const
     return true;
 }
 
-bool KirinHyphaProcessorBase::pollReferenceLiveMetrics (KirinReferenceLiveMetricFrame& output) const
+hypha::metric_needle::ReadStatus KirinHyphaProcessorBase::pollReferenceLiveMetrics (
+    KirinReferenceLiveMetricFrame& output, std::uint64_t& pairRevision) const
 {
+    using Status = hypha::metric_needle::ReadStatus;
     const juce::ScopedTryLock lock (handleLock);
-    return lock.isLocked() && hyphaHandle != nullptr
-        && kirin_hypha_poll_reference_live_metrics (hyphaHandle, &output)
-        && output.version == KIRIN_REFERENCE_LIVE_METRIC_ABI_VERSION
-        && output.struct_size == sizeof (output);
+    pairRevision = liveCompare.authority.generation();
+    if (! lock.isLocked()) return Status::busy;
+    if (hyphaHandle == nullptr
+        || ! kirin_hypha_poll_reference_live_metrics (hyphaHandle, &output)
+        || output.version != KIRIN_REFERENCE_LIVE_METRIC_ABI_VERSION
+        || output.struct_size != sizeof (output))
+        return Status::missing;
+    return Status::ready;
 }
 
 // Deferred: PRE own SHARP exceeded the CPU acceptance budget. These inert entry

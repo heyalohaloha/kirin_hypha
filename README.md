@@ -40,7 +40,7 @@ passes through unchanged with zero added latency.
 | Plug-in names | PRE Kirin Hypha and POST Kirin Hypha |
 | Channels | Mono and stereo |
 | Pairs | Up to 12 PRE/POST pairs per project |
-| Kirin OS | Not required. Reference, Record and `plugin_data` output need a Kirin OS license ([kirinmastering.com](https://kirinmastering.com)) |
+| Kirin OS | Not required for Watch or local comparison. Reference needs a Kirin OS license ([kirinmastering.com](https://kirinmastering.com)). |
 | Built with | A Rust measurement core and a JUCE plug-in shell ([Building from source](#building-from-source)) |
 
 ### Where PRE and POST go
@@ -183,7 +183,8 @@ time your chain takes between PRE and POST, and a screen in English or Japanese.
 
 **Free, and more with Kirin OS.** Everything above except Reference works on its own, free — up to
 12 PRE/POST pairs per project. With a Kirin OS license, Reference compares your mix with your own
-library, and Keep / Record saves a playback's measurements with the song. See [Modes](#modes).
+library. In 1.1.60 new Keep and All Keep sessions do not start; saved records, DAW recording and
+live measurements are unchanged. See [Modes](#modes).
 
 ## Download
 
@@ -278,11 +279,10 @@ protocol, clock handling, storage failures and service qualification requirement
 | Local PRE/POST Blind Compare | ✓ | ✓ |
 | Live PRE/POST compare | ✓ | ✓ |
 | Reference A · B · C · V and VERSION BLIND | — | ✓ |
-| Record mode | — | ✓ |
-| plugin_data output | — | ✓ |
+| Saved Keep records and `plugin_data` from earlier versions | — | See [Record mode and Kirin OS](docs/manual/record.md) |
 
-Kirin Hypha is free, and everything without Kirin OS above works as a standalone plug-in. Reference and Record
-mode require a Kirin OS license.
+Kirin Hypha is free, and everything without Kirin OS above works as a standalone plug-in.
+Reference requires a Kirin OS license.
 
 ## Requirements
 
@@ -339,7 +339,7 @@ The manual is in [`docs/manual/`](docs/manual/). Each page starts with a short s
 - <a id="reference-from-kirin-os"></a>[Reference from Kirin OS](docs/manual/reference.md): A, B, C
   and V, measured targets and Version Blind (Kirin OS license).
 - <a id="record-mode-kirin-os-required"></a><a id="kirin-os-ecosystem"></a>[Record mode and Kirin OS](docs/manual/record.md):
-  Keep, Stop, `.kirin` records and `plugin_data`.
+  Keep availability, Stop, saved `.kirin` records and `plugin_data`.
 - [Building from source](docs/manual/building_from_source.md): prerequisites, full-format builds and
   pluginval.
 - <a id="maintainer-release-packaging"></a>[Maintainer release packaging](docs/manual/release_packaging.md):

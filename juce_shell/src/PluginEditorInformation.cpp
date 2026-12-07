@@ -223,12 +223,17 @@ void KirinHyphaEditor::handleInformationMenu (int result)
         showToast ("Available after Blind Compare");
     else if (outcome == update::Outcome::openFailed)
     {
+        const auto fallback = update::copyAction (static_cast<update::Action> (result));
+        if (fallback == update::Action::none)
+        {
+            showToast ("Could not open the browser");
+            return;
+        }
         // A readable, user-action error even at 300x200; do not truncate it into the footer.
         juce::PopupMenu failure;
         failure.setLookAndFeel (&pairMenuLookAndFeel());
         failure.addSectionHeader ("Could not open the browser");
-        failure.addItem (static_cast<int> (update::copyAction (
-            static_cast<update::Action> (result))), "Copy official URL");
+        failure.addItem (static_cast<int> (fallback), "Copy official URL");
         const juce::Component::SafePointer<KirinHyphaEditor> safe (this);
         failure.showMenuAsync (juce::PopupMenu::Options()
             .withTargetComponent (observatoryView.informationAnchor())

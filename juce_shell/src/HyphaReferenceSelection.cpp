@@ -44,7 +44,8 @@ void Component::syncSelectionControl (juce::ComboBox& box,
             selected = static_cast<int> (index) + 1;
     box.setSelectedId (selected, juce::dontSendNotification);
     const auto recovery = [] (SourceStep step) {
-        return step == SourceStep::savedChoiceUnavailable || step == SourceStep::sourceChanged
+        return step == SourceStep::savedChoiceUnavailable || step == SourceStep::reattachChooseSource
+            || step == SourceStep::sourceChanged
             || step == SourceStep::sourceFormatChanged || step == SourceStep::sourceUnopenable
             || step == SourceStep::sourceUnavailable || step == SourceStep::channelsDiffer
             || step == SourceStep::sourceRecordMismatch || step == SourceStep::sourceRecordUnsupported

@@ -106,7 +106,7 @@ namespace hypha::reference_audition
                                    std::int64_t startSample,
                                    bool positionValid,
                                    bool playing,
-                                   bool aSelected) noexcept
+                                   bool aSelected, chain_trace::VersionTraceProbe* trace) noexcept
     {
         const auto frames = input.getNumSamples();
         const auto channels = input.getNumChannels();
@@ -117,6 +117,7 @@ namespace hypha::reference_audition
                          && startSample <= maximumSafeInteger - frames;
         if (! active)
         {
+            if (trace) trace->observe (1);
             if (producerActive)
                 markDiscontinuity();
             producerActive = false;
@@ -127,6 +128,7 @@ namespace hypha::reference_audition
         const auto nextWrite = (currentWrite + 1u) % queueSlotCount;
         if (nextWrite == readSlot.load (std::memory_order_acquire))
         {
+            if (trace) trace->observe (3);
             markDiscontinuity();
             producerActive = false;
             return;
@@ -152,6 +154,7 @@ namespace hypha::reference_audition
                 destination[static_cast<size_t> (frame * channels + channel)]
                     = input.getReadPointer (channel)[frame];
         writeSlot.store (nextWrite, std::memory_order_release);
+        if (trace) trace->observe (2);
     }
 
     void RuntimeACapture::discardQueued() noexcept

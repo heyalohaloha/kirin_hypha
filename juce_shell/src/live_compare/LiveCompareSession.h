@@ -101,7 +101,7 @@ struct RenderReport
     RecoveryReason reason = RecoveryReason::none;
     bool preAudible = false;   // PRE weight above zero at the end of the block
     bool preWaiting = false;   // PRE is selected but POST sounds because the block is not proven
-    bool alignWaiting = false, hearingAtPosition = false, hearingBounded = false; // output may be stable without the new address
+    bool alignWaiting = false, hearingAtPosition = false, hearingBounded = false, observedK = false; // output may be stable without the new address
     bool guardTripped = false; // PRE was not finite or, raised, peaked above the ceiling
     // BLIND only: below 1 when a raised PRE would have peaked above the ceiling. From this block the
     // trial matches on the quieter side: PRE back at unity, POST lowered by the same ratio.
@@ -143,7 +143,7 @@ public:
         matchOffsetValid.store (false, std::memory_order_relaxed);
         consumer.reset();
         alignment.newSession(); // each new session confirms its own content, retaining only the value
-        weight = 0.0f;
+        weight = 0.0f; blindPostCommand = 0;
     }
     bool adoptInitialTiming (const Ring& ring, const BlockClock& block, const TimingEvidence& evidence) noexcept
     { return consumer.adoptInitialTiming (ring, block, evidence); }
@@ -155,8 +155,7 @@ public:
         invalidateHistory(); // no old measurement/approval window survives re-entry
         projectKnown.store (false, std::memory_order_release);
     }
-    void revokeTiming() noexcept { weight = 0.0f; consumer.revoke(); invalidateHistory(); }
-
+    void revokeTiming() noexcept { weight = 0.0f; blindPostCommand = 0; consumer.revoke(); invalidateHistory(); }
     // MATCH (non-RT) reads the POST input history, contiguous over [start, end) of POST's clock,
     // and the K that mapped the latest block, then verifies the history was not overwritten.
     struct HistoryView
@@ -201,7 +200,6 @@ public:
         std::int64_t runStart = 0, offset = 0;
         bool known = false;
     };
-
     bool projectView (ProjectView& out) const noexcept
     {
         const auto before = projectRunStart.load (std::memory_order_acquire);
@@ -221,6 +219,8 @@ public:
                          std::uint64_t candidateToken = 0, bool candidateReceiver = false,
                          bool lowerOnCeiling = false, LiveMatchSpan::CaptureToken spanToken = {UINT64_MAX}) noexcept
     {
+        align.firstPreFromPost = blind && preSelected && weight <= 0.0f && blindPostCommand != 0
+            && (blindPostCommand >> 32) == (align.blindCommand >> 32) && blindPostCommand != align.blindCommand;
         auto report = renderBlock (ring, pairKey, sampleRate, block, io, channels, preSelected,
             preGain, post, postTarget, ceilingLinear, blind, timingBlock, diagnosticDecision, align, candidateToken,
             lowerOnCeiling, spanToken.epoch == UINT64_MAX ? wholeMatch.captureToken() : spanToken);
@@ -236,6 +236,8 @@ public:
             }
         }
         else candidateTransition.reset();
+        blindPostCommand = blind && !preSelected && report.verdict == Verdict::accepted && report.stableSource
+            && report.gainSettled && report.audibleSource == RenderReport::AudibleSource::post ? align.blindCommand : 0;
         return report;
     }
     RenderReport renderBlock (const Ring& ring, std::uint64_t pairKey, std::uint32_t sampleRate,
@@ -272,8 +274,8 @@ public:
         const auto aligned = alignment.update (align, blind, preSelected, weight, readable, static_cast<std::int64_t> (sampleRate),
                                           block.playing ? block.frames : 0);
         const auto decision = consumer.process (ring, pairKey, sampleRate, block, scratch, 2, alignment.value(), { &alignment, &weight });
-        if (align.verify) alignment.readiness.observe (align.enabled, block.playing, decision.kValid, decision.k);
-        alignment.observed (decision.verdict == Verdict::accepted, alignClockProven (decision), aligned);
+        if (align.verify) alignment.readiness.observe (align.enabled, block.playing, decision.kValid, decision.k, decision.invalidatedByDisagreement);
+        report.observedK = block.playing && alignClockProven (decision); alignment.observed (decision.verdict == Verdict::accepted, alignClockProven (decision), aligned);
         if (diagnosticDecision != nullptr) *diagnosticDecision = decision;
         std::int64_t inputStart = 0, inputEnd = 0;
         const bool inputPosition = decision.kValid && checkedClockSubtract (block.clock, decision.k, inputStart)
@@ -441,8 +443,8 @@ public:
     std::int64_t alignFrames (AlignContext context) const noexcept { return alignment.displayed (context); }
 
     // Audio Thread: the host stopped processing the session (end, format change).
-    void silenceTransition() noexcept { weight = 0.0f; }
-    void bypassTransition() noexcept { candidateTransition.reset(); weight = 0.0f; }
+    void silenceTransition() noexcept { weight = 0.0f; blindPostCommand = 0; }
+    void bypassTransition() noexcept { candidateTransition.reset(); weight = 0.0f; blindPostCommand = 0; }
     bool fadeToInput (float* const* io, int channels, int frames) noexcept // PRE2 outside render()
     { candidateTransition.apply (io, channels, frames, fadeFrames, false, true, false); weight = 0.0f; return candidateTransition.pending(); }
     int matchSecondsRemaining() const noexcept { return candidateMatchSeconds.load (std::memory_order_acquire); }
@@ -478,15 +480,13 @@ private:
             if (! (std::fabs (left[i]) <= limit) || ! (std::fabs (right[i]) <= limit)) return i;
         return frames;
     }
-
 #include "LiveCompareRendererHistory.h"
 
     Consumer consumer;
     GainRamp preLevel;
     std::unique_ptr<float[]> left, right;
-    int capacity = 0;
-    int fadeFrames = 240;
-    float weight = 0.0f;
+    int capacity = 0, fadeFrames = 240;
+    float weight = 0.0f; std::uint64_t blindPostCommand = 0; // RT: previous fully settled POST in this Blind
     std::unique_ptr<std::atomic<float>[]> history;
     std::int64_t historyFrames = 0;
     std::atomic<std::int32_t> historyBlockFrames { 0 };

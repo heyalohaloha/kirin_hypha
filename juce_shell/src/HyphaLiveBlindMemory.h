@@ -30,6 +30,14 @@ struct TrialMemory
     int answer = 0;
     std::uint64_t answerGeneration = 0;
     std::uint32_t answerEpoch = 0;
+    live_compare::BlindAnswerPosition answerPosition;
+    int guessAt (const live_compare::LiveBlindStatus& current) const noexcept
+    {
+        const auto& trial = current.trial;
+        if (current.generation != answerGeneration || trial.epoch != answerEpoch) return 0;
+        if (trial.revealed) return answer;
+        return trial.acceptsGuessAt (answerPosition) ? answer : 0;
+    }
 
     // This trial, and no other: a new one, END, a restore and a changed pair or format all change them.
     bool holds (std::uint64_t trialGeneration, std::uint32_t trialEpoch) const noexcept

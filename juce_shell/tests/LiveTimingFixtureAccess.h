@@ -161,6 +161,9 @@ public:
     static hypha::live_compare::OffsetEstimate jumpFacts (const KirinHyphaProcessorBase& processor)
     { return processor.liveCompare.contentJumpFacts; }
     // Each new clock mapping (or a block that fails its sample check) opens a new content check.
+    static std::uint64_t blindHostPosition (const KirinHyphaProcessorBase& processor) noexcept
+    { return processor.liveCompare.blindAnswerPosition().host; }
+
     static std::uint64_t alignRevision (const KirinHyphaProcessorBase& processor) noexcept
     { return processor.liveCompare.renderer.alignRevision(); }
     static void clearContent (KirinHyphaProcessorBase& processor)
@@ -186,18 +189,24 @@ public:
     static auto alignmentHearingForTest (const KirinHyphaProcessorBase& processor)
     { return processor.liveCompare.blindHearing.read(); }
    #if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
-    struct AnswerEvidence { std::uint64_t command, generation, clock, hearingNow; int fade, frames; bool bounded; };
+    struct AnswerEvidence { std::uint64_t command, generation, clock, hearingNow; int fade, frames; bool bounded; int relistenStart; };
     // The synthetic host is the sole Audio writer and calls this only outside its callback.
     static AnswerEvidence answerEvidenceForTest (const KirinHyphaProcessorBase& processor)
     {
         const auto& blind = processor.liveCompare.blind;
         return { blind.answerCommand, blind.answerGeneration, blind.answerClock,
-                 processor.liveCompare.blindHearing.generation(), blind.answerWarmFrames, blind.answerFrames, blind.answerBounded };
+                 processor.liveCompare.blindHearing.generation(), blind.answerWarmFrames, blind.answerFrames, blind.answerBounded, blind.relistenStartingSource };
     }
+   #endif
+    static std::uint64_t blindCorrectionGenerationForTest (const KirinHyphaProcessorBase& processor)
+    { return processor.liveCompare.blindHearing.generation(); }
+   #if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
+    static void advanceBlindCreditSequenceForTest (KirinHyphaProcessorBase& processor)
+    { processor.liveCompare.blind.playedSequence.fetch_add (1, std::memory_order_acq_rel); }
    #endif
     static auto alignmentHearingCommandForTest (const KirinHyphaProcessorBase& processor)
     { return processor.liveCompare.blind.command().word; }
-    static bool confirmAlignmentForTest (KirinHyphaProcessorBase& processor, std::int64_t frames)
+    static bool confirmAlignmentForTest (KirinHyphaProcessorBase& processor, std::int64_t frames, bool verifySamples = false)
     {
         using namespace hypha::live_compare;
         OffsetEstimate estimate;
@@ -206,7 +215,7 @@ public:
         estimate.alignRevision = processor.liveCompare.renderer.alignRevision();
         estimate.stopGeneration = processor.liveCompare.contentHold.generation();
         estimate.timelineGeneration = processor.liveCompare.timelineGeneration.load();
-        OffsetMonitor::Step step; step.settled = true; step.sampleRate = 48000; step.lagFrames = -frames;
+        OffsetMonitor::Step step; step.settled = true; step.sampleRate = 48000; step.lagFrames = -frames; step.verifySamples = verifySamples;
         return processor.alignLiveCompare (step, estimate);
     }
     static void deferContentMonitorForTest (KirinHyphaProcessorBase& processor)

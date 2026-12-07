@@ -2,6 +2,7 @@
 #include "../src/HyphaLanguage.h"
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaMetricFacePainter.h"
+#include "LevelDeltaZeroDisplayContract.h"
 #include "../src/HyphaPreSingleDialPreview.h"
 #include "../src/HyphaVuNeedlePainter.h"
 #include <cstdlib>
@@ -457,6 +458,7 @@ void verify (observatory::Role role, int width, Face face)
 void verifyMetricFaceContract()
 {
     verifyChassisSelectionAndStaticCache();
+    level_delta_zero_display_contract::verify (check);
     verifyEmbeddedMidReference();
     const i18n::ScopedLanguage english (i18n::Language::english);
     verifyEmbeddedPreLabelOutsideNeedle();

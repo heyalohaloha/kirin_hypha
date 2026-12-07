@@ -527,6 +527,20 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
     add_dependencies(${TARGET} HyphaBuildIdentity)
     target_include_directories(${TARGET} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
+    if(APPLE OR WIN32)
+        # Check the policy in every linked plug-in binary, not merely the source or FFI archive.
+        string(REPLACE ";" "," _KIRIN_KEEP_ARCHS "${CMAKE_OSX_ARCHITECTURES}")
+        foreach(format IN LISTS KIRIN_PLUGIN_FORMATS)
+            add_custom_command(TARGET ${TARGET}_${format} POST_BUILD
+                COMMAND "${CMAKE_COMMAND}"
+                    "-DHYPHA_BINARY=$<TARGET_FILE:${TARGET}_${format}>"
+                    "-DHYPHA_MACOS=${APPLE}"
+                    "-DHYPHA_ARCHS=${_KIRIN_KEEP_ARCHS}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyClosedKeep.cmake"
+                VERBATIM)
+        endforeach()
+    endif()
+
     if(APPLE AND KIRIN_HYPHA_AAX_ENABLED)
         # These keys are added before PACE/Developer-ID signing. Distribution verification reads
         # them from the signed Info.plist, preventing a version-equal stale AAX from entering a

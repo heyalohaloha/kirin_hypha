@@ -7,6 +7,7 @@
 #include "kirin_hypha_level_snapshot.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "HyphaCaptureContract.h"
+#include "HyphaCaptureNow.h"
 #include "HyphaLiveCompareFooter.h"
 #include "HyphaLevelMetricContract.h"
 #include "HyphaMeterContext.h"
@@ -32,8 +33,7 @@
 #include "HyphaChainActionPainter.h"
 #include "HyphaTimeSnapshotPresentation.h"
 #include "kirin_hypha_navigation_snapshot_ffi.h"
-namespace hypha::observatory
-{
+namespace hypha::observatory {
 class View final : public juce::Component, public juce::SettableTooltipClient {
 public:
     explicit View (Role roleIn, std::shared_ptr<const metric_face::MetricChassisPair> candidateChassis = {});
@@ -77,7 +77,7 @@ public:
     juce::Component& feedbackDetailsAnchor() noexcept { return statusButton; }
     void setDomain (Domain);
     Domain domain() const noexcept { return selectedDomain; }
-    void setSurroundMeasurementOnly (bool enabled);
+    void setSurroundMeasurementOnly (bool enabled); void setCandidateMeasurementIsolated (bool isolated);
     void setMeasurementFormatHeld (bool held)
     {
         if (measurementFormatHeld == held) return;
@@ -257,7 +257,7 @@ public:
     ConnectionState connection() const noexcept { return connectionState; }
     void setGuide (juce::String primary, juce::String detail, bool emphasized);
     void clearGuide();
-    void setHistory (std::vector<KirinMeterHistoryEntry> entries);
+    void setHistory (std::vector<KirinMeterHistoryEntry> entries); void observeLatestHistoryEntry (const KirinMeterHistoryEntry&) noexcept;
     // The editor may render a physical preset through a scaled logical viewport. This affects
     // only the size label/cycle identity; measurement and shell layout keep using local bounds.
     void setDisplayedEditorSize (int width, int height);
@@ -439,7 +439,7 @@ private:
     juce::String captureTimestamp;
     juce::String captureVersion;
     capture::DisplayMetadata captureMetadata;
-    std::vector<KirinMeterHistoryEntry> history;
+    std::vector<KirinMeterHistoryEntry> history; capture_history::LiveReadout nowReadout;
     run_summary::Result runSummary;
     juce::Rectangle<int> bodyArea;
     juce::Rectangle<int> connectionArea;

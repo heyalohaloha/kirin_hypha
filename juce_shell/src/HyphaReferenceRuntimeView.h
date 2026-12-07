@@ -220,6 +220,7 @@ inline void setSourceSteps (State& state, const reference_audition::Snapshot& co
         : comparison.versions.empty() ? SourceStep::registerVersion
         : comparison.selectedVersionId.isEmpty() ? SourceStep::chooseVersion
         : comparison.selectedVersionId != chosen ? SourceStep::preparing
+        : rejectionCodeOf (version) == "reference_reattach_choose_source" ? SourceStep::reattachChooseSource
         : slotStep (version, state.aAvailable, &comparison);
     state.checkStep = formatUnreadable (check) ? SourceStep::attention : ! check.libraryReceived ? libraryStep (comparison) : slotStep (check, state.aAvailable, &comparison);
     state.versionRejectionCode = (version.libraryReceived || formatUnreadable (version)) ? rejectionCodeOf (version) : juce::String {};

@@ -5,11 +5,13 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace hypha::metric_needle
 {
 enum class Face : std::uint8_t { vu, lu, psr, crest, sharp };
 enum class Status : std::uint8_t { ready, measuring, unavailable };
+enum class ReadStatus : std::uint8_t { missing, busy, ready };
 constexpr double missing = std::numeric_limits<double>::quiet_NaN();
 constexpr bool metric (Face face) noexcept
 { return face == Face::psr || face == Face::crest || face == Face::sharp; }
@@ -58,12 +60,16 @@ struct FrameContext
     std::uint64_t referenceRevision = 0;
     std::uint32_t playbackRun = 0;
     bool playing = false;
+    std::uint64_t pairRevision = 0;
+    std::uint32_t sampleRate = 0, channels = 0;
+    int pairState = -1; // No second (blocking) pair lookup on a BUSY tick.
 };
 struct Frame
 {
     Face face = Face::psr;
     Status status = Status::unavailable;
     bool ownIsPre = false;
+    bool liveMetricBusy = false;
     bool liveWindowPending = false; // Only the same freshly qualified PRE/POST comparison.
     // All values must have this face's definition. PRE/own are an exact pair;
     // REF is admitted by the caller's FOLLOW/source/position authority checks.
@@ -95,14 +101,35 @@ class FrameUpdate
 {
 public:
     const Frame& current() const noexcept { return last; }
-    bool replace (const Frame& next)
+    bool replace (Frame next)
     {
-        if (seen && sameFrameForPaint (last, next)) return false;
-        last = next;
+        if (seen && next.liveMetricBusy && sameLiveMetricContext (last, next))
+        {
+            // BUSY does not publish new numbers. The next available Rust frame
+            // alone can validate or retire the previous measurement and reason.
+            next.own = last.own;
+            next.pre = last.pre;
+            next.liveWindowPending = last.liveWindowPending;
+            next.context.pairState = last.context.pairState;
+        }
+        next.liveMetricBusy = false;
+        const bool redraw = !seen || !sameFrameForPaint (last, next);
+        last = std::move (next);
         seen = true;
-        return true;
+        return redraw;
     }
 private:
+    static bool sameLiveMetricContext (const Frame& a, const Frame& b) noexcept
+    {
+        const auto& x = a.context;
+        const auto& y = b.context;
+        return a.status == Status::ready && b.status == Status::ready && a.ownIsPre == b.ownIsPre
+            && a.face == b.face && (a.face == Face::psr || a.face == Face::crest)
+            && x.playing && y.playing && x.playbackRun == y.playbackRun
+            && x.referenceIdentity == y.referenceIdentity && x.referenceRevision == y.referenceRevision
+            && x.sampleRate == y.sampleRate && x.channels == y.channels && x.pairRevision == y.pairRevision
+            && (y.pairState < 0 || x.pairState == y.pairState);
+    }
     Frame last;
     bool seen = false;
 };
