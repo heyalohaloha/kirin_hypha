@@ -159,10 +159,18 @@ int main (int argc, char** argv)
                 && p.spectrumSingleChannelMode() == KIRIN_SPECTRUM_CHANNEL_MID;
         };
         if (!format (current, juce::AudioChannelSet::stereo()) || !select (current)) return 2;
+        const auto analysisOwner = current.beginAnalysisUiSession();
+        const hypha::analysis::Demand stereoDemand { hypha::analysis::Kind::midSideSpectrum, 0u, 1u };
+        const hypha::analysis::Demand fallbackDemand { hypha::analysis::Kind::spectrum, KIRIN_SPECTRUM_CHANNEL_LR, 1u };
+        if (!current.setAnalysisDemand (analysisOwner, stereoDemand)
+            || current.requestedAnalysisDemand() != stereoDemand) return 2;
         juce::MemoryBlock bytes;
         current.getStateInformation (bytes);
-        if (!format (current, juce::AudioChannelSet::mono())
-            || !format (current, juce::AudioChannelSet::stereo())) return 2;
+        if (!format (current, juce::AudioChannelSet::mono())) return 2;
+        const bool monoDemand = current.requestedAnalysisDemand() == fallbackDemand;
+        if (!format (current, juce::AudioChannelSet::stereo())) return 2;
+        const bool stereoDemandRestored = current.requestedAnalysisDemand() == fallbackDemand;
+        current.endAnalysisUiSession (analysisOwner);
         Processor restoredMono (Processor::Role::Post);
         if (!format (restoredMono, juce::AudioChannelSet::mono())) return 2;
         restoredMono.setStateInformation (bytes.getData(), static_cast<int> (bytes.getSize()));
@@ -175,7 +183,9 @@ int main (int argc, char** argv)
         const bool monoTransition = aligned (current);
         const bool monoRestore = aligned (restoredMono);
         std::cerr << "mono transition LR=" << monoTransition << "; mono checkpoint LR=" << monoRestore << std::endl;
-        return monoTransition && monoRestore ? 0 : 1;
+        std::cerr << "mono requested LR=" << monoDemand
+                  << "; returned stereo requested LR=" << stereoDemandRestored << std::endl;
+        return monoTransition && monoRestore && monoDemand && stereoDemandRestored ? 0 : 1;
     }
     if (std::string (argv[1]) == "freq-project-state")
     {
