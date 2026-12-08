@@ -117,7 +117,7 @@ const Entry entries[] = {
       u8"音源の計測値なし。Kirin OSで準備し直してください" },
     // The compact Reference stage uses the same notice, separated into reason / action.
     { "Source measurements are missing. / Prepare this source again in Kirin OS.",
-      u8"音源の計測値なし。／Kirin OSで準備し直してください" },
+      u8"音源の計測値なし／Kirin OSで準備し直してください" },
     { "Level match exceeds the safe ceiling. A stays live.",
       u8"MATCHが安全上限を超えます。音はAのままです。" },
     { "Version selection was not changed", u8"Versionの選択は変わっていません" },

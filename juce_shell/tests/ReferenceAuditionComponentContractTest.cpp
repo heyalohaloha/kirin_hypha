@@ -125,7 +125,7 @@ void verifyReferenceAuditionComponentContract()
         KIRIN_REF_REQUIRE (i18n::translate (missingSourceLevel, i18n::Language::english)
             == "Source measurements are missing. / Prepare this source again in Kirin OS.");
         KIRIN_REF_REQUIRE (i18n::translate (missingSourceLevel, i18n::Language::japanese)
-            == juce::String::fromUTF8 (u8"音源の計測値なし。／Kirin OSで準備し直してください"));
+            == juce::String::fromUTF8 (u8"音源の計測値なし／Kirin OSで準備し直してください"));
         for (const auto* reason : { "reference_source_revalidating", "reference_version_preparing",
                                     "reference_blind_gain_unavailable", "reference_blind_calibration_unavailable" })
         {
