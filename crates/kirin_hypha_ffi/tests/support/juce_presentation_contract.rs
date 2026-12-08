@@ -35,6 +35,7 @@ fn shipped_au_and_vst3_compile_the_same_editor_processor_and_control_contract() 
     }
     let juce_editor = read_repo("juce_shell/src/PluginEditor.cpp")
         + &read_repo("juce_shell/src/PluginEditorObservatory.cpp")
+        + &read_repo("juce_shell/src/PluginEditorObservatoryPairHelpers.h")
         + &read_repo("juce_shell/src/PluginEditorMeter.cpp")
         + &read_repo("juce_shell/src/PluginEditorAnalysis.cpp");
     let observatory_metrics = read_repo("juce_shell/src/HyphaObservatoryMetrics.cpp");
