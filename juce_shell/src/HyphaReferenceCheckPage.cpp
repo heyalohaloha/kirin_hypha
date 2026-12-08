@@ -211,7 +211,7 @@ void Component::syncCheckPage (bool blindSession)
     }
     comparisonView.setSameSection (sameSection, sameSectionGain,
                                    versionChoice != nullptr ? versionChoice->views : std::vector<juce::String> {}, false,
-                                   vPage && ! versionDetailsOpen, versionPlays, vPage && current.audibleComparisonSlot == 1);
+                                   vPage && ! versionDetailsOpen, versionPlays, vPage && versionAuditionHeard (current));
     syncSelectionControl (checkSongBox, group != nullptr ? group->songs : std::vector<SelectionOption> {}, current.checkId);
     checkSongBox.setVisible (page && group != nullptr);
     const bool matching = current.comparisonMode == "loudness_match";

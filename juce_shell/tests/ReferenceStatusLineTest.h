@@ -59,6 +59,27 @@ inline void verifyReferenceStatusLine()
             require (japanese.startsWith (juce::String::fromUTF8 (u8"V音量をAに合わせ中 ／ 直近10秒")),
                      "the compact wording keeps the audible role, loudness, A, 10 seconds and continuing match");
     }
+    // C65W: V stays selected after a rejected source, but A is what is heard.
+    {
+        auto rejected = playing;
+        rejected.comparisonSlot = rejected.audibleComparisonSlot = 1;
+        rejected.audibleHeard = false;
+        for (const auto step : { Step::sourceChanged, Step::sourceFormatChanged, Step::sourceUnopenable })
+        {
+            rejected.versionStep = step;
+            const auto line = reference_ui::referenceStatusLine (rejected);
+            require (line.kind == StatusKind::unable && line.text == reference_ui::stageLine (step, 1)
+                         && reference_ui::versionSourceShowsLiveA (rejected)
+                         && ! reference_ui::versionAuditionHeard (rejected),
+                     "a rejected V source explains the failure, shows A, and has no V audition badge");
+        }
+        rejected.versionStep = Step::ready;
+        require (! reference_ui::versionSourceShowsLiveA (rejected)
+                     && ! reference_ui::versionAuditionHeard (rejected),
+                 "ordinary waiting retains the selected underline without claiming audible V");
+        rejected.audibleHeard = true;
+        require (reference_ui::versionAuditionHeard (rejected), "heard V retains the badge");
+    }
     for (const int slot : { 1, 3 })
         for (const double residual : { -2.0, -0.5, 0.0, 0.5, 2.0 })
         {

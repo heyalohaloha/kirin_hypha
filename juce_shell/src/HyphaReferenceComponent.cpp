@@ -197,8 +197,9 @@ void Component::setState (State next)
     connectionStatus.setColour (juce::Label::textColourId, current.osOnline ? COL_LED_BLUE : COL_MUTED);
     const bool blindSession = isBlindSession (current.blindPhase);
     connectionStatus.setVisible (! blindSession && ! presentationContext.referenceCompact);
-    aButton.setToggleState (! current.bSelected && current.switchingSlot == 0, juce::dontSendNotification);
-    bButton.setToggleState (current.bSelected && (! current.separateComparisons
+    const auto showsLiveA = versionSourceShowsLiveA (current);
+    aButton.setToggleState (showsLiveA || (! current.bSelected && current.switchingSlot == 0), juce::dontSendNotification);
+    bButton.setToggleState (! showsLiveA && current.bSelected && (! current.separateComparisons
         || current.audibleComparisonSlot == 1), juce::dontSendNotification);
     cButton.setToggleState (current.bSelected && current.audibleComparisonSlot == 2, juce::dontSendNotification);
     syncSourceButtons();

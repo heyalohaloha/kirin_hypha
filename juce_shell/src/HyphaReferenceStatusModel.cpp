@@ -230,6 +230,20 @@ static StatusLine composeStatusLine (const State& state, bool returnInFooter)
 }
 
 // 承認して A を下げているあいだは「A は今の音のまま」と言わず、下げた量を言う（足元の RETURN で戻すまで）。
+bool versionAuditionHeard (const State& state) noexcept
+{
+    return state.audibleComparisonSlot == 1 && state.audibleHeard;
+}
+
+bool versionSourceShowsLiveA (const State& state) noexcept
+{
+    return state.separateComparisons && state.bSelected && state.audibleComparisonSlot == 1
+        && ! state.audibleHeard
+        && (state.versionStep == SourceStep::sourceChanged
+            || state.versionStep == SourceStep::sourceFormatChanged
+            || state.versionStep == SourceStep::sourceUnopenable);
+}
+
 StatusLine referenceStatusLine (const State& state, bool returnInFooter)
 {
     auto line = composeStatusLine (state, returnInFooter);

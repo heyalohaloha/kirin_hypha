@@ -49,6 +49,9 @@ struct StatusLine
 // どれか。全ての段階がどれか 1 つに入る（テストで固定する）。
 StatusKind kindOf (SourceStep) noexcept;
 // returnInFooter：A を下げた量を足元の RETURN（+x dB）が出している（300% 以上）。状態の文ではもう言わない。
+// Presentation only: preserve the selection during ordinary page loading.
+bool versionAuditionHeard (const State&) noexcept;
+bool versionSourceShowsLiveA (const State&) noexcept;
 StatusLine referenceStatusLine (const State&, bool returnInFooter = false);
 // 鳴っていた役を Kirin OS の公開が変えた（1）・外した（2）ので A へ戻したことを言う行（「B: KIRIN OS CHANGED THE SECTION / ...」）。
 juce::String publicationReturnLine (int change, int slot);
