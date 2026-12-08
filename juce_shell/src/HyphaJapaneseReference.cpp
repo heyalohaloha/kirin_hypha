@@ -125,6 +125,7 @@ const Entry entries[] = {
     { "C CHORUS %1", u8"Cサビ %1" },
     { "C LOUDEST 30 s %1", u8"C最も大きい30秒 %1" },
     { "C CUE %1", u8"CのCue %1" },
+    { "V AUDITION", u8"Vを再生中" },
     { "V plays %1; positioning %2", u8"Vは%1を再生中。%2の位置を合わせています" },  // V の Version を替える間
     // 段階の表の状態の行（HyphaReferenceStages.cpp）。理由と直し方を「 / 」の区切りごとに訳す。
     { "KEEP KIRIN OS OPEN", u8"Kirin OSは開いたまま" },

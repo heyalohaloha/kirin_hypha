@@ -117,6 +117,13 @@ bool ReferenceComparisonController::requestAuditionOnce (int slot, double loudne
     if (slot == 3 && targets.snapshot().collection.selected.isNotEmpty()) return false;
     if ((slot != 1 && slot != 2 && slot != 3) || outputDecision (output_owner::Activity::audition).refused()) return false;
     if (slot == 2 && preparingCheck()) return selectC (loudness, peak);
+    if (slot == 1 && version.snapshot().rejectionCode == versionLevelUnavailable)
+    {
+        selectA();
+        const juce::ScopedLock lock (selectionLock);
+        pendingAudition.view = { slot, Stage::sourceLevelUnavailable };
+        return false;
+    }
     const auto safety = pendingSafetyEpoch.load (std::memory_order_acquire);
     const auto state = snapshot();
     const auto binding = slotController (slot).visualBinding();
@@ -342,6 +349,12 @@ void ReferenceComparisonController::servicePendingAudition (double loudness, dou
         || (state.playbackIdentity.isNotEmpty() && state.playbackIdentity != intent.identity))
     { if (intent.resume || intent.switching) dropResume();
       publish (Stage::sourceChanged, false, state.rejectionCode.isNotEmpty() ? state.rejectionCode : "reference_selection_changed"); return; }
+    if (intent.view.slot == 1 && state.rejectionCode == versionLevelUnavailable)
+    {
+        if (intent.resume || intent.switching) dropResume();
+        publish (Stage::sourceLevelUnavailable, callbackLive);
+        return;
+    }
     const bool revalidating = state.state == RuntimeState::ready && binding.source
         && RuntimeV2SourceRepository (juce::File {}).verifySourceRevision (*binding.source).isNotEmpty();
     if (intent.pressBank.bank)

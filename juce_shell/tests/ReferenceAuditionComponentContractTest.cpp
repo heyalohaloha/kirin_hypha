@@ -20,6 +20,9 @@
 
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaReferenceComponent.h"
+#include "../src/HyphaReferenceRuntimeView.h"
+#include "../src/HyphaReferenceStages.h"
+#include "../src/HyphaReferenceVersionPage.h"
 #include "../src/HyphaVersionBlindScreen.h"
 
 #include <cstdlib>
@@ -112,6 +115,40 @@ void verifyReferenceChangeNotesUiContract()
 void verifyReferenceAuditionComponentContract()
 {
     verifyReferenceChangeNotesUiContract();
+    {
+        using namespace reference_ui;
+        reference_audition::Snapshot slot;
+        slot.state = reference_audition::RuntimeState::waiting;
+        slot.rejectionCode = reference_audition::versionLevelUnavailable;
+        KIRIN_REF_REQUIRE (runtime_view::slotStep (slot, true) == SourceStep::sourceLevelUnavailable);
+        const auto missingSourceLevel = stageLine (runtime_view::slotStep (slot, true), 1);
+        KIRIN_REF_REQUIRE (i18n::translate (missingSourceLevel, i18n::Language::english)
+            == "Source measurements are missing. / Prepare this source again in Kirin OS.");
+        KIRIN_REF_REQUIRE (i18n::translate (missingSourceLevel, i18n::Language::japanese)
+            == juce::String::fromUTF8 (u8"音源の計測値なし。／Kirin OSで準備し直してください"));
+        for (const auto* reason : { "reference_source_revalidating", "reference_version_preparing",
+                                    "reference_blind_gain_unavailable", "reference_blind_calibration_unavailable" })
+        {
+            slot.rejectionCode = reason;
+            KIRIN_REF_REQUIRE (stageOf (runtime_view::slotStep (slot, true)).budget != WaitBudget::alignmentPlay);
+        }
+        slot.rejectionCode = "reference_alignment_waiting_for_content";
+        KIRIN_REF_REQUIRE (stageOf (runtime_view::slotStep (slot, true)).budget == WaitBudget::alignmentPlay);
+        for (const auto width : { 300, 500 })
+        {
+            const auto image = [width] (bool audible)
+            {
+                juce::Image out (juce::Image::ARGB, width, 160, true);
+                juce::Graphics g (out);
+                paintVersionSameSection (g, out.getBounds(), nullptr, "Tone", 0.0,
+                                         { "spectrum_full" }, false, presentation::forEditor (width, 160),
+                                         { -1.0f, -1.0f }, true, {}, audible);
+                return out;
+            };
+            KIRIN_REF_REQUIRE (differentPixels (image (false), image (true)) > 0);
+        }
+    }
+
     verifyReferenceBlindReason();
     verifyVersionCompact();
     verifyReferencePageWaitStatus();

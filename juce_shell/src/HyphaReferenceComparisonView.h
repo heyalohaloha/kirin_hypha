@@ -28,7 +28,7 @@ public:
     // V の画面の Check のタブ。空ならタイムライン（WHOLE）。gainDb は V の追従の gain（鳴っていなければ NaN）。
     // views はその Check の表示（Kirin OS の view_bindings）。帯域の幅と、V で比べられない Check の断りに使う。
     // listening：耳で聴き比べる Check（図の代わりに聴き比べの案内）。
-    void setSameSection (const juce::String& checkLabel, double gainDb, std::vector<juce::String> views = {}, bool listening = false, bool primaryOnly = false, juce::String playback = {});
+    void setSameSection (const juce::String& checkLabel, double gainDb, std::vector<juce::String> views = {}, bool listening = false, bool primaryOnly = false, juce::String playback = {}, bool audible = false);
     const juce::String& sameSectionCheck() const noexcept { return sameSection; }
     // 指した場所の説明（HyphaReferenceHelp.h）。V の Check のタブは描いたときに添えた説明、WHOLE は曲全体の説明。
     juce::String helpAt (juce::Point<int> local) const;
@@ -52,6 +52,7 @@ private:
     juce::String key;
     juce::String emptyMessage { "Choose Version" };
     juce::String sameSection, versionPlays;
+    bool versionAudible = false;
     double sameSectionGain = std::numeric_limits<double>::quiet_NaN();
     std::vector<juce::String> sameSectionViews;
     bool sameSectionListening = false, sameSectionPrimary = false;

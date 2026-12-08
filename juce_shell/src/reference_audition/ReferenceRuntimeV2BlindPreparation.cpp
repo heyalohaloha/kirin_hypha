@@ -1,6 +1,7 @@
 #include "ReferenceRuntimeV2Controller.h"
 #include "ReferenceRuntimeV2PlaybackIdentity.h"
 #include "ReferenceContentAlignment.h"
+#include "ReferencePendingAudition.h"
 #include "ReferenceCopyCorrespondence.h"
 #include <chrono>
 #include <cmath>
@@ -106,7 +107,12 @@ namespace hypha::reference_audition
             blind.clear();
             blindPreparationKey.clear();
         }
-        if (blindIdentityMatches && capturedA != nullptr
+        // A verified source revision without full-source True Peak cannot be
+        // calibrated by waiting for another position-search window.
+        const bool missingVersionLevel = libraryVersion && (!selectedSource->measurementSummary
+            || !selectedSource->measurementSummary->maximumTruePeakDbtp
+            || !std::isfinite (*selectedSource->measurementSummary->maximumTruePeakDbtp));
+        if (!missingVersionLevel && blindIdentityMatches && capturedA != nullptr
             && nextBlindKey != blindPreparationKey)
         {
             bool searchWholeSong = false;
@@ -126,7 +132,12 @@ namespace hypha::reference_audition
                         if (!previous.eligible) next.rejectionCode = positionSearch.reason;
                         break;
                     }
-                    if (sourceRepository.verifySourceRevision (*selectedSource).isNotEmpty()) break;
+                    const auto revisionFailure = sourceRepository.verifySourceRevision (*selectedSource);
+                    if (revisionFailure.isNotEmpty())
+                    {
+                        next.rejectionCode = revisionFailure;
+                        break;
+                    }
                     const bool mappingChanged = previous.eligible
                         && ((capturedA->cuePcmSha256 == previous.aCuePcmSha256 && capturedA->startSample != previous.aStartSample)
                             || (matched.established && referenceAlignmentMoved (matched.sourceStartSample, predicted, previous.bSampleRateHz, hostRate))
@@ -135,6 +146,11 @@ namespace hypha::reference_audition
                     const bool calibrationChanged = previous.eligible && matched.established
                         && calibrationObservation.changed (*capturedA, matched.sourceStartSample, selectedSource->audio.sampleRateHz);
                     bool prepared = false;
+                    bool attemptedPreparation = false;
+                    const auto prepare = [&] {
+                        attemptedPreparation = true;
+                        return blind.prepareWholeSong (*capturedA, *selectedSource, matched);
+                    };
                     if (mappingChanged || calibrationChanged)
                     {
                         if (blind.ongoing()) invalidateBlind();
@@ -143,11 +159,11 @@ namespace hypha::reference_audition
                             failClosedToAFromAudioThread(); blind.clear(); calibrationObservation.clear();
                             // 違うと分かった写像では鳴らさない。曲の全体はすぐ裏で探す
                             if (mappingChanged) { searchWholeSong = true; continue; }
-                            if (matched.established) prepared = blind.prepareWholeSong (*capturedA, *selectedSource, matched);
+                            if (matched.established) prepared = prepare();
                         }
                     }
                     else if (matched.established && !previous.eligible && !blind.ongoing())
-                        prepared = blind.prepareWholeSong (*capturedA, *selectedSource, matched);
+                        prepared = prepare();
                     if (prepared || (matched.established && previous.eligible && !mappingChanged && !calibrationChanged))
                     {
                         calibrationObservation.remember (capturedA, matched.sourceStartSample, selectedSource->audio.sampleRateHz);
@@ -163,6 +179,12 @@ namespace hypha::reference_audition
                         blindPreparationKey = nextBlindKey;
                     positionSearch.reason = !previous.eligible && !matched.established ? matched.reason : juce::String {};
                     if (positionSearch.reason.isNotEmpty()) next.rejectionCode = positionSearch.reason;
+                    if (attemptedPreparation && !prepared)
+                    {
+                        next.rejectionCode = blind.snapshot().rejectionCode;
+                        if (next.rejectionCode.isEmpty())
+                            next.rejectionCode = "reference_version_preparing";
+                    }
                 }
                 else if (!libraryVersion)
                 {
@@ -225,8 +247,15 @@ namespace hypha::reference_audition
         const bool currentMap = !copyCorrespondence.load (std::memory_order_acquire)
             || contentMappingContinuity.load (std::memory_order_acquire) == aCapture.continuity();
         next.state = libraryVersion && !blindState.eligible && !blind.ongoing() ? RuntimeState::waiting : RuntimeState::ready;
-        if (next.state == RuntimeState::waiting && next.rejectionCode.isEmpty())
-            next.rejectionCode = "reference_alignment_waiting_for_content";
+        if (next.state == RuntimeState::waiting && missingVersionLevel)
+            next.rejectionCode = versionLevelUnavailable;
+        else if (next.state == RuntimeState::waiting && next.rejectionCode.isEmpty())
+        {
+            const auto& lastReason = blindState.rejectionCode;
+            next.rejectionCode = lastReason == "reference_blind_gain_unavailable"
+                || lastReason == "reference_blind_calibration_unavailable"
+                ? lastReason : juce::String ("reference_alignment_waiting_for_content");
+        }
         next.blindEligible = blindState.eligible && (blind.ongoing() || currentMap);
         next.blindLowerAApprovalRequired = blindState.lowerAApprovalRequired;
         next.blindRequiredAAttenuationDb = blindState.requiredAAttenuationDb;

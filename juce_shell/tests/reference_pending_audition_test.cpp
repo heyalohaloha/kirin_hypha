@@ -37,6 +37,7 @@ template struct ReaderLockProbeAccess<&reference_audition::AudioPages::readerLoc
 }
 
 #include "ReferenceBlindCommitRaceFixture.h"
+#include "ReferenceMissingVersionLevelTest.h"
 
 static void testRepeatedVersionWait (const juce::File& sandbox)
 {
@@ -202,6 +203,7 @@ bool runReferencePendingTests (int argc, char** argv, const juce::File& sandbox)
 }
 void testReferencePendingAudition (const juce::File& sandbox)
 {
+    testMissingWholeSongVersionLevel (sandbox);
     testRepeatedVersionWait (sandbox);
     verifyReferenceSelectionSafety (sandbox);
     verifyReferenceAutoVersionSafety (sandbox);

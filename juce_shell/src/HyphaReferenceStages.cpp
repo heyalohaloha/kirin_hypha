@@ -117,6 +117,10 @@ const std::array<Stage, stageCount> stages { {
     // reattachChooseSource: a retained V needs an explicit choice, not another publication.
     { K::unable, W::none, "A STAYS LIVE / CHOOSE THE SOURCE AGAIN", "", "Choose again", "Choose again",
       "A stays live. Choose the source again." },
+    { K::unable, W::none, "LEVEL NOT MATCHED / Play another passage", "", "Play another passage",
+      "Play another passage", "Play another passage" },
+    { K::unable, W::none, "Source measurements are missing. / Prepare this source again in Kirin OS.", "", "Prepare the source again in Kirin OS",
+      "Prepare the source again in Kirin OS", "Source measurements are missing. Prepare this source again in Kirin OS." },
     // attention：Hypha に文の無い理由。直し方を推測せず、案内に理由のコードを残す（2026-10-18）
     { K::unable, W::none, "SOURCE NOT USABLE IN HYPHA / SEE THE REASON CODE", "", "Not usable in Hypha",
       "%1's source is not usable in Hypha", "The reason is not available. A stays live." },

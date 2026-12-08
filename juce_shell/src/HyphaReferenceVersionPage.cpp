@@ -108,7 +108,7 @@ juce::String listeningGuide (char role)
 void paintVersionSameSection (juce::Graphics& g, juce::Rectangle<int> area, const reference_audition::VisualTimeline* timeline,
                               const juce::String& checkLabel, double gainDb, const std::vector<juce::String>& views,
                               bool listening, presentation::Context context, juce::Point<float> pointer, bool primaryOnly,
-                              const juce::String& versionPlays)
+                              const juce::String& versionPlays, bool versionAudible)
 {
     // 耳で聴き比べる Check（Kirin OS の audition_only）は図を出さず案内（Tone と同じ図を出していた）。表示の分からない
     // Check（古い Kirin OS が表示を送らない）は今までどおり全帯域のスペクトル。
@@ -134,7 +134,7 @@ void paintVersionSameSection (juce::Graphics& g, juce::Rectangle<int> area, cons
         g.setColour (COL_NORMAL);
         if (! ready)
         {
-            const juce::String message = "PLAY A WITH V ALIGNED";
+            const auto message = versionAudible ? i18n::tr ("V AUDITION") : juce::String ("PLAY A WITH V ALIGNED");
             if (text_style::shownWidth (g.getCurrentFont(), message) <= content.getWidth())
                 text_style::drawText (g, message, content, juce::Justification::centred);
             return;
@@ -162,7 +162,7 @@ void paintVersionSameSection (juce::Graphics& g, juce::Rectangle<int> area, cons
         else if (strips && ! paintVersionRangeStrips (g, content.toFloat(), timeline, stripViews.front(), gainDb, context))
         {
             g.setColour (COL_TEXT_SECONDARY);
-            const juce::String message = "PLAY A WITH V ALIGNED";
+            const auto message = versionAudible ? i18n::tr ("V AUDITION") : juce::String ("PLAY A WITH V ALIGNED");
             if (text_style::shownWidth (g.getCurrentFont(), message) <= content.getWidth())
                 text_style::drawText (g, message, content, juce::Justification::centred);
         }
@@ -185,7 +185,7 @@ void paintVersionSameSection (juce::Graphics& g, juce::Rectangle<int> area, cons
     const auto legend = ready ? "SAME SECTION " + juce::String (juce::roundToInt (timeline->aPairKirin->frames / 10.0)) + " s"
                                     + (lowOnly ? juce::String (" / 20-250 HZ") : juce::String {})
                                     + (std::isfinite (gainDb) ? juce::String {} : juce::String (" / LEVEL NOT MATCHED"))
-                              : juce::String ("PLAY A WITH V ALIGNED");
+                              : versionAudible ? i18n::tr ("V AUDITION") : juce::String ("PLAY A WITH V ALIGNED");
     if (ready && versionPlays.isNotEmpty())
     {
         const auto abbreviated = i18n::tr ("V plays aligned to A");
@@ -259,8 +259,9 @@ void paintVersionSameSection (juce::Graphics& g, juce::Rectangle<int> area, cons
             if (listening)
                 text_style::drawLines (g, listeningGuide ('V'), chart.toNearestInt().reduced (24, 0), juce::Justification::centred, 3);
             else
-                text_style::drawEllipsized (g, ! spectral && ! strips ? "V compares spectrum and balance. This Check is shown on C."
-                                                                      : "V is measured over the same section as A while they are aligned",
+                text_style::drawEllipsized (g, ! spectral && ! strips ? juce::String ("V compares spectrum and balance. This Check is shown on C.")
+                                                : versionAudible ? i18n::tr ("V AUDITION")
+                                                : juce::String ("V is measured over the same section as A while they are aligned"),
                                             chart.toNearestInt(), juce::Justification::centred);
         }
     }

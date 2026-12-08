@@ -4,6 +4,8 @@
 
 namespace hypha::reference_audition
 {
+inline constexpr auto versionLevelUnavailable = "reference_version_level_unavailable";
+
 // A transient, explicit next-play intent. Never saved with the DAW session or library choices.
 struct PendingAuditionView
 {

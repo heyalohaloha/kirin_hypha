@@ -51,6 +51,8 @@ enum class SourceStep
     pastSongEnd,            // FOLLOW A: A's position (with the offset) is past the end of the song
     beforeSongStart,        // FOLLOW A: A's position (with the offset) is before the start of the song
     reattachChooseSource,   // matching media requires an explicit choice before V may resume
+    levelCalibrationUnavailable, // V found a location but could not calibrate it
+    sourceLevelUnavailable, // V cannot use an unmeasured source
     attention,              // a reason Hypha has no message for: said with its code, never guessed
 };
 
