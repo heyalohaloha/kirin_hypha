@@ -1078,6 +1078,26 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_AUDITION_TESTS)
     add_executable(KirinOutputOwnershipTests tests/output_ownership_test.cpp)
     target_compile_features(KirinOutputOwnershipTests PRIVATE cxx_std_17)
     add_test(NAME kirin_output_ownership COMMAND KirinOutputOwnershipTests)
+    add_executable(KirinAppCompareMeasurementTests tests/app_compare_measurement_test.cpp
+        src/reference_audition/ReferenceLiveWindowLoudness.cpp)
+    target_include_directories(KirinAppCompareMeasurementTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../crates/kirin_hypha_ffi/include)
+    if(TARGET KirinHyphaRustFFI)
+        add_dependencies(KirinAppCompareMeasurementTests KirinHyphaRustFFI)
+    endif()
+    target_link_libraries(KirinAppCompareMeasurementTests PRIVATE ${KIRIN_FFI_LIB} ${KIRIN_RUST_NATIVE_LIBS})
+    if(APPLE)
+        # This standalone target has no JUCE module to supply the framework
+        # used by the Rust static library's macOS time-zone support.
+        target_link_libraries(KirinAppCompareMeasurementTests PRIVATE "-framework CoreFoundation")
+    endif()
+    target_compile_features(KirinAppCompareMeasurementTests PRIVATE cxx_std_17)
+    foreach(case RANGE 1 6)
+        add_test(NAME kirin_app_compare_match_${case} COMMAND KirinAppCompareMeasurementTests match ${case})
+    endforeach()
+    foreach(case RANGE 1 8)
+        add_test(NAME kirin_app_compare_latency_${case} COMMAND KirinAppCompareMeasurementTests latency ${case})
+    endforeach()
     juce_add_console_app(KirinReferenceAuditionRuntimeTests
         PRODUCT_NAME "Kirin Reference Audition Runtime Tests")
     target_sources(KirinReferenceAuditionRuntimeTests PRIVATE
@@ -1244,5 +1264,6 @@ include(cmake/ReferenceMetricTests.cmake)
 include(cmake/NativeTestLibraries.cmake)
 include(cmake/ReferenceBalanceAlignmentTests.cmake)
 include(cmake/NativeStorageGuard.cmake)
+include(cmake/AppCompareWireTests.cmake)
 include(cmake/NativeTestTargets.cmake)
 include(cmake/NativeTestLabels.cmake)
