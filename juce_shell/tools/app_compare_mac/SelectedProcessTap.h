@@ -9,7 +9,19 @@ struct ProcessIdentity
     int pid = 0;
     std::uint64_t birthSeconds = 0;
     std::uint32_t birthMicroseconds = 0;
+    std::uint32_t parentPid = 0;
 };
+
+// A launcher-owned QA process keeps both its birth identity and owner.
+// A recycled PID, re-parenting or an unreadable lookup cannot stay selected.
+constexpr bool sameOwnedProcess (ProcessIdentity selected, ProcessIdentity current) noexcept
+{
+    return selected.pid > 1 && selected.parentPid > 1 && selected.birthSeconds > 0
+        && selected.birthMicroseconds < 1'000'000
+        && selected.pid == current.pid && selected.parentPid == current.parentPid
+        && selected.birthSeconds == current.birthSeconds
+        && selected.birthMicroseconds == current.birthMicroseconds;
+}
 
 enum class StartResult { started, explicitStartRequired, targetUnavailable,
                          unsupported, captureUnavailable };

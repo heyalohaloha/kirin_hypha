@@ -44,6 +44,9 @@
 #include "reference_audition/ReferenceComparisonController.h"
 #include "reference_audition/ReferenceLiveALevel.h"
 #include "update/UpdateServiceOwner.h"
+#if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+ #include "app_compare/AppCompareRefOutput.h"
+#endif
 namespace hypha::snapshots { class Source; }
 class LiveTimingFixtureAccess; // non-shipping synthetic-host / atomic-receipt fixture only
 // Role-parameterized base for both the Kirin Hypha PRE and POST JUCE shells (B-070).
@@ -65,6 +68,15 @@ public:
     ~KirinHyphaProcessorBase() override;
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
+#if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+    // No UI, persistence or global destination. Bind only a private test transport.
+    hypha::app_compare::RefOutput* appRefTrialEndpoint() noexcept
+    { return role == Role::Post ? &appRefOutput : nullptr; }
+   #if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
+    bool prepareAppTrialOwnershipFixture();
+    bool withAppTrialOwnershipLocks (const std::function<void()>&);
+   #endif
+#endif
     void hostComponentActivationChanged (bool active) override;
     void updateTrackProperties (const TrackProperties& properties) override;
     juce::VST3ClientExtensions* getVST3ClientExtensions() override { return &nativeHostContext; }
@@ -387,6 +399,9 @@ private:
     void processComparisonPaths (juce::AudioBuffer<float>&, const hypha::HostProcessClock&,
                                  bool timelineActive,
                                  bool bypassed, bool nonRealtimeMode);
+   #if defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    hypha::output_owner::States appOutputStatesRealtime() noexcept;
+   #endif
     const Role role;                                   // Pre or Post (selects enable + display name)
     hypha::local_blind::VST3HostContext nativeHostContext;
     mutable hypha::local_blind::HostClockProbe hostClockProbe;
@@ -402,6 +417,9 @@ private:
 
     void prepareEngineForHost (double sampleRate, int samplesPerBlock);
     hypha::PlaybackIngressOwner playbackIngress; // host-quiescent lifecycle; no Watch publication
+#if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+    hypha::app_compare::RefOutput appRefOutput;
+#endif
     juce::AudioParameterBool* bypassParam = nullptr;   // owned by AudioProcessor (addParameter)
     std::vector<float> interleaveScratch;              // pre-allocated in prepareToPlay (RT-safe; no alloc in processBlock)
     size_t scratchCapacitySamples = 0;                 // B-125: cached interleaveScratch capacity (prealloc-max); processBlock's oversized guard

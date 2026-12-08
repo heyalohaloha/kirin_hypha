@@ -111,7 +111,7 @@ struct ProcessorState
     std::unique_ptr<chain_trace::Recorder> trace = chain_trace::Recorder::fromEnvironment();
     Authority authority;
     CandidateProcessorState candidate;
-    std::uint64_t restoreServiced = 0; // message thread retires the revoked session
+    std::atomic<std::uint64_t> restoreServiced { 0 }; // message thread retires the revoked session
     std::shared_ptr<live_blind_ui::TrialMemory> blindTrialMemory; // message thread only, never saved
     std::atomic<std::uint64_t> pairRevocationGeneration { 0 };
     Completion completion;
@@ -167,7 +167,9 @@ struct ProcessorState
     RecoveryReason blindPreparationReason = RecoveryReason::none;
     MatchFailure blindWaiting = MatchFailure::notProven;
     MatchPlan blindPlan;
-    std::uint64_t blindPreparation = 0, blindScope = 0, finishServiced = 0;
+    std::uint64_t blindPreparation = 0, finishServiced = 0;
+    static_assert (std::atomic<std::uint64_t>::is_always_lock_free);
+    std::atomic<std::uint64_t> blindScope { 0 };
     std::int64_t blindMeasuredEnd = 0;
     // BLIND's own MATCH may wait for 30 s of playback (as the Reference alignment does); stopped time is
     // the user's to take. playedFrames: POST frames the host called playing (Audio Thread); blindPlayedFrom:

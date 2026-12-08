@@ -13,8 +13,18 @@ static_assert(framesForBytes({48000, 2}, 0) == 0);
 static_assert(framesForBytes({48000, 2}, 4097 * 8) == 0);
 static_assert(framesForBytes({192000, 2}, 16) == 0);
 static_assert(framesForBytes({48000, 3}, 24) == 0);
-int main()
+int main(int argc, const char* argv[])
 {
+    constexpr ProcessIdentity selected {42,12345,76,500};
+    static_assert(sameOwnedProcess(selected, selected));
+    static_assert(!sameOwnedProcess(selected, {42,12345,77,500})); // reused PID, same second
+    static_assert(!sameOwnedProcess(selected, {42,12346,76,500})); // reused PID, another second
+    static_assert(!sameOwnedProcess(selected, {42,12345,76,1}));   // launcher gone
+    static_assert(!sameOwnedProcess(selected, {}));                // process exited or unreadable
+    static_assert(!sameOwnedProcess({42,12345,76,0},{42,12345,76,0}));
+    if (argc == 2 && std::strcmp(argv[1], "--identity-only") == 0)
+        return sameOwnedProcess(selected, selected) && !sameOwnedProcess(selected, {42,12345,77,500})
+            && !sameOwnedProcess(selected, {42,12345,76,1}) && !sameOwnedProcess(selected, {}) ? 0 : 25;
     const char* launch[] = {"helper", "--receiver-fd", "3", "--source-pid", "42", "--isolate-qa-source"};
     const auto parsed = parseQaLaunch(6, launch);
     if (!parsed || parsed.receiverFd != 3 || parsed.sourcePid != 42

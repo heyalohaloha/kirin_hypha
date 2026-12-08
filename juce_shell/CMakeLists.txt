@@ -140,6 +140,9 @@ option(KIRIN_HYPHA_KIMERA_APP_LICENSE_CONFIRMED
 option(KIRIN_HYPHA_AAX_DISTRIBUTION_BUILD
     "Stamp AAX bundles as distribution candidates independently of optional typography" OFF)
 
+option(KIRIN_HYPHA_APP_REF_TRIAL
+    "Enable only for a private POST APP audition candidate, not for distribution" OFF)
+
 set(KIRIN_HYPHA_DATA_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../crates/hypha_gui/assets/bg_mycelium.png
     ${CMAKE_CURRENT_SOURCE_DIR}/../crates/hypha_gui/assets/hybrid_vu_chassis.png
@@ -483,6 +486,9 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
             ${KIRIN_REFERENCE_AUDITION_SOURCES})
         target_link_libraries(${TARGET} PRIVATE juce::juce_audio_formats)
         target_compile_definitions(${TARGET} PRIVATE KIRIN_HYPHA_PRE_DISPLAY=0)
+        if(KIRIN_HYPHA_APP_REF_TRIAL)
+            target_compile_definitions(${TARGET} PUBLIC KIRIN_HYPHA_APP_REF_TRIAL=1)
+        endif()
     endif()
 
     if(TARGET KirinHyphaRustFFI)
@@ -1271,6 +1277,7 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
         tools/app_compare_mac/TapFormatContractTest.cpp)
     target_compile_features(hypha_app_compare_mac_packet_contract PRIVATE cxx_std_17)
     add_test(NAME hypha_app_compare_mac_packet_contract COMMAND hypha_app_compare_mac_packet_contract)
+    add_test(NAME hypha_app_compare_mac_process_identity COMMAND hypha_app_compare_mac_packet_contract --identity-only)
 endif()
 include(tools/app_compare_mac/HelperTarget.cmake)
 include(cmake/NativeStorageGuard.cmake)

@@ -62,7 +62,8 @@ target_sources(KirinNativeTestProcessor PRIVATE
 get_target_property(_test_links KirinHyphaPOST LINK_LIBRARIES)
 list(REMOVE_ITEM _test_links "${KIRIN_FFI_LIB}")
 target_link_libraries(KirinNativeTestProcessor PRIVATE ${_test_links} "${_test_ffi}")
-target_compile_definitions(KirinNativeTestProcessor PUBLIC KIRIN_HYPHA_TEST_WALL_CLOCK=1)
+target_compile_definitions(KirinNativeTestProcessor PUBLIC
+    KIRIN_HYPHA_TEST_WALL_CLOCK=1 KIRIN_HYPHA_APP_REF_TRIAL=1)
 target_compile_options(KirinNativeTestProcessor PUBLIC ${KIRIN_FORCE_INCLUDE_ARGS} ${KIRIN_SOURCE_ENCODING_ARGS})
 add_dependencies(KirinNativeTestProcessor HyphaBuildIdentity KirinNativeTestFFI KirinHyphaPOST)
 
@@ -86,6 +87,8 @@ target_compile_definitions(KirinProcessorWallClockTests PRIVATE "$<TARGET_PROPER
 target_include_directories(KirinProcessorWallClockTests PRIVATE "$<TARGET_PROPERTY:KirinHyphaPOST,INCLUDE_DIRECTORIES>")
 target_link_libraries(KirinProcessorWallClockTests PRIVATE KirinNativeTestProcessor juce::juce_recommended_warning_flags)
 add_test(NAME kirin_processor_wall_clock COMMAND KirinProcessorWallClockTests)
+add_test(NAME kirin_app_compare_ref_processor COMMAND KirinProcessorWallClockTests --app-ref-only)
+add_test(NAME kirin_app_compare_ref_no_control_locks COMMAND KirinProcessorWallClockTests --app-ref-locks-only)
 add_test(NAME kirin_double_precision COMMAND KirinProcessorWallClockTests --double-precision-parity-only)
 add_test(NAME kirin_double_precision_listen COMMAND KirinProcessorWallClockTests --double-precision-live-only)
 set_tests_properties(kirin_processor_wall_clock kirin_double_precision kirin_double_precision_listen PROPERTIES TIMEOUT 360)

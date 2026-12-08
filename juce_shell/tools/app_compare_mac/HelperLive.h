@@ -106,7 +106,8 @@ public:
     bool start(ProcessIdentity process) {
         stop();
         mach_timebase_info_data_t tb{};
-        if(disconnected || generation==UINT32_MAX || !process.pid || mach_timebase_info(&tb)!=KERN_SUCCESS || !tb.denom) return false;
+        if(disconnected || generation==UINT32_MAX || launcher<=1 || process.parentPid!=static_cast<std::uint32_t>(launcher)
+           || !sameOwnedProcess(process,identifyProcess(process.pid,launcher)) || mach_timebase_info(&tb)!=KERN_SUCCESS || !tb.denom) return false;
         adapter={};
         arc4random_buf(&adapter.identity.sessionLow, 16);
         adapter.identity.generation=++generation;

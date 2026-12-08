@@ -30,7 +30,7 @@ ProcessIdentity identifyProcess(int pid, int requiredParentPid) noexcept
         || info.pbi_uid != geteuid() || info.pbi_start_tvsec == 0
         || (requiredParentPid > 0 && info.pbi_ppid != static_cast<std::uint32_t>(requiredParentPid)))
         return {};
-    return {pid, info.pbi_start_tvsec, static_cast<std::uint32_t>(info.pbi_start_tvusec)};
+    return {pid, info.pbi_start_tvsec, static_cast<std::uint32_t>(info.pbi_start_tvusec), info.pbi_ppid};
 }
 
 #if HYPHA_SAB_PROCESS_TAP
@@ -43,9 +43,7 @@ static constexpr AudioObjectPropertyAddress defaultOutput{kAudioHardwareProperty
 static bool sameProcess(ProcessIdentity selected) noexcept
 {
     const auto actual = identifyProcess(selected.pid);
-    return selected.pid > 0 && selected.pid == actual.pid
-        && selected.birthSeconds == actual.birthSeconds
-        && selected.birthMicroseconds == actual.birthMicroseconds;
+    return sameOwnedProcess(selected, actual);
 }
 
 struct SelectedProcessTap::Impl

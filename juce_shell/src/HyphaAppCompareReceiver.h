@@ -160,10 +160,19 @@ public:
 
     bool authorizeOutput(const OutputBlock& scratch, std::uint64_t nowNs, bool monitorOnly,
                          bool routeOwnershipProven) noexcept {
-        if (!monitorOnly || !routeOwnershipProven || scratch.frames == 0 || scratch.lease == 0
-            || state_.load(std::memory_order_acquire) != scratch.lease) return false;
-        if (!fresh(scratch.captureNs, nowNs)) return reject(Invalid::deadline);
-        return state_.load(std::memory_order_acquire) == scratch.lease; // immediately before output
+        return monitorOnly && routeOwnershipProven && authorizeTransientOutput(scratch, nowNs);
+    }
+
+    // A caller must independently own and vet its transient audition destination.
+    bool authorizeTransientOutput(const OutputBlock& scratch, std::uint64_t nowNs) noexcept {
+        return scratch.frames != 0 && authorizeTransientOutput(scratch.lease, scratch.captureNs, nowNs);
+    }
+
+    // An assembled output carries the original lease and oldest source timestamp.
+    bool authorizeTransientOutput(std::uint32_t lease, std::uint64_t captureNs, std::uint64_t nowNs) noexcept {
+        if (lease == 0 || state_.load(std::memory_order_acquire) != lease) return false;
+        if (!fresh(captureNs, nowNs)) return reject(Invalid::deadline);
+        return state_.load(std::memory_order_acquire) == lease; // immediately before output
     }
 
 private:

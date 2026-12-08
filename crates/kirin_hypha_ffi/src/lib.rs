@@ -899,6 +899,16 @@ impl KirinHyphaEngine {
         self.record_sm.is_recording()
     }
 
+    /// RT observer only: same closed-generation rule, without retiring the writer state.
+    fn keep_active_realtime(&self) -> bool {
+        let phase = self.keep_phase.load(Ordering::Acquire);
+        let expected = self.keep_record_generation.load(Ordering::Acquire);
+        phase != KIRIN_KEEP_PHASE_IDLE
+            && !keep_phase_is_closed(
+                phase, expected, self.record_sm.generation(), self.record_sm.is_recording()
+            )
+    }
+
     /// Control-thread getter; retiring a closed generation shares the Keep/Stop lock.
     pub fn keep_phase(&self) -> u8 {
         let _control = self
@@ -2348,6 +2358,16 @@ pub unsafe extern "C" fn kirin_hypha_is_recording(handle: *mut KirinHyphaEngine)
         unsafe { (*handle).is_recording() }
     }))
     .unwrap_or(false)
+}
+
+/// # Safety
+/// The callback owns the lifetime of the engine for the duration of this read.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_keep_active_realtime(handle: *mut KirinHyphaEngine) -> bool {
+    if handle.is_null() {
+        return false;
+    }
+    unsafe { (*handle).keep_active_realtime() }
 }
 
 /// Keep control phase. `PREPARING` is not yet safe to bounce; `ARMED` means every exact 1–12

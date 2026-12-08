@@ -170,6 +170,11 @@ public:
     double heldAttenuationDb() const noexcept { return heldA.targetDb(); }
     // 出力の持ち主の表のための、Reference の中の状態（Blind の枠・VERSION BLIND・下げた A・鳴っている役・控えと待ち）。
     output_owner::States ownOutputStates() const;
+    output_owner::States ownOutputStatesRealtime() const noexcept;
+   #if defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    template <typename F> void withAppTrialGateLock (F&& f)
+    { const juce::ScopedLock lock (gateLock); f(); }
+   #endif
     // 表の答え（Reference の中と外の状態で）。入口は押さえる直前に、もう一度これで確かめる。
     output_owner::Decision outputDecision (output_owner::Activity) const;
     // A を観測スレッドへ渡しているか（見せていて Blind の外）。VERSION BLIND の終了の後に戻ることを試験が確かめる。
@@ -213,14 +218,15 @@ private:
     void appendPendingAudition (Snapshot&, const VisualBinding&, const VisualBinding&) const;
     SelectionGate gate, versionBlindGate;
     ExternalStates externalStates;
-    bool blindGuardOwned=false,localBlindOwned=false;
-    bool aInputPaused = false;  // gateLock：VERSION BLIND を始めてから終わるまで、A を観測スレッドへ渡さない
+    // Gate changes remain serialized; the APP audio reader observes atomic facts.
+    std::atomic<bool> blindGuardOwned { false }, localBlindOwned { false };
+    std::atomic<bool> aInputPaused { false };  // gateLock：VERSION BLIND を始めてから終わるまで、A を観測スレッドへ渡さない
     std::atomic<bool> blindSessionOpen { false };  // aInputPaused か blindGuardOwned が残っている（定期の処理で片付ける）
     std::uint64_t localBlindEpoch=0;
     std::atomic<bool> presented{false};
     juce::CriticalSection gateLock;
     bool closing = false;
-    int gateOwners = 0; // Bit mask retains one external admission across overlapping tails.
+    std::atomic<int> gateOwners { 0 }; // Bit mask retains one external admission across overlapping tails.
     mutable juce::CriticalSection selectionLock;
     juce::CriticalSection targetChoiceLock; // Non-RT: restore and B/target selection commit as whole transactions.
    #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)

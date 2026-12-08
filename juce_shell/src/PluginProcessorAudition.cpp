@@ -74,6 +74,23 @@ void KirinHyphaProcessorBase::processComparisonPaths (
             buffer, clock.positionSamples, clock.hasPosition,
             ! bypassed && ! nonRealtimeMode && licenseIsOs(),
             ! bypassed && ! nonRealtimeMode, liveCompare.w5Watch.beforeOutput());
+   #if defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    // The pre-output A observer and existing REF destinations have already run.
+    // Existing ownership is not stolen by an asynchronous helper packet.
+    if (role == Role::Post && appRefOutput.armed())
+    {
+        const auto states = appOutputStatesRealtime();
+        const hypha::app_compare::RefOutput::Callback facts {
+            clock.playing && hostTransportReport() == HostTransportReport::playing,
+            nonRealtimeMode, bypassed, isHostRecording(),
+            referenceRendered || liveCompare.trace != nullptr
+                || formatChangeHeld.load (std::memory_order_acquire), states };
+        if (appRefOutput.render (buffer.getArrayOfWritePointers(), buffer.getNumChannels(),
+                                buffer.getNumSamples(), preparedFormat.sampleRate,
+                                hypha::live_compare::callbackWallNanos(), facts, liveCompare.w5Watch.beforeOutput()))
+            referenceRendered = true;
+    }
+   #endif
     // Live PRE/POST compare comes last: A is already observed and another audition keeps POST.
     processLiveCompare (buffer, clock, bypassed, nonRealtimeMode, referenceRendered);
 #else

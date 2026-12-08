@@ -78,6 +78,9 @@ void KirinHyphaProcessorBase::releaseResources()
     // Offline bounce end is not user intent either. Record stop authority stays with explicit
     // Stop/All Stop and the IO-thread idle timeout. Drain only the independent playback ingress.
     playbackIngress.release();
+#if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+    appRefOutput.stop();
+#endif
 }
 
 void KirinHyphaProcessorBase::updateTrackProperties (const TrackProperties& properties)

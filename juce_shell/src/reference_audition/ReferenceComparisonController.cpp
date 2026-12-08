@@ -97,6 +97,12 @@ bool ReferenceComparisonController::admit (int slot, bool active)
 
 output_owner::States ReferenceComparisonController::ownStatesLocked() const
 {
+    return ownOutputStatesRealtime();
+}
+
+output_owner::States ReferenceComparisonController::ownOutputStatesRealtime() const noexcept
+{
+    static_assert (std::atomic<int>::is_always_lock_free && std::atomic<bool>::is_always_lock_free);
     using namespace output_owner;
     States states = 0;
     if (blindGuardOwned || aInputPaused || blindSessionOpen.load (std::memory_order_acquire)) states |= bit (State::versionBlind);

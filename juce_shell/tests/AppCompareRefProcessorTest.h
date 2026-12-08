@@ -1,0 +1,107 @@
+#pragma once
+#include "AppCompareRefFixture.h"
+#include <future>
+#include <thread>
+
+namespace hypha::tests::app_ref
+{
+inline void verifyProcessor (bool contendOwnership = false)
+{
+    ProductTestClock clock;
+    struct Host final : juce::AudioPlayHead
+    {
+        juce::Optional<PositionInfo> getPosition() const override
+        {
+            PositionInfo p; p.setIsPlaying (playing); p.setIsRecording (recording);
+            p.setTimeInSamples (position);
+            return p;
+        }
+        bool playing = true, recording = false;
+        std::int64_t position = 0;
+    } host;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
+    KirinHyphaProcessorBase post (KirinHyphaProcessorBase::Role::Post);
+    auto layout = post.getBusesLayout();
+    layout.inputBuses.set (0, juce::AudioChannelSet::stereo());
+    layout.outputBuses.set (0, juce::AudioChannelSet::stereo());
+    if (! post.setBusesLayout (layout)) throw std::runtime_error ("REF APP stereo fixture");
+    post.setPlayHead (&host);
+    prepareFixtureProcessor (post, 48000, frames);
+    if (contendOwnership && ! post.prepareAppTrialOwnershipFixture())
+        throw std::runtime_error ("APP test requires the actual initialized Reference controller");
+    auto* route = post.appRefTrialEndpoint();
+    if (! route || ! arm (*route, clock.nanos())) throw std::runtime_error ("REF APP arm");
+
+    juce::AudioBuffer<float> audio (2, frames);
+    juce::MidiBuffer midi;
+    std::uint64_t sequence = 1;
+    const auto go = [&] (bool expectE)
+    {
+        if (! push (*route, sequence++, clock.nanos())) throw std::runtime_error ("REF APP transport");
+        std::array<float, frames> a[2];
+        a[0].fill (-0.0f); a[1].fill (0.125f);
+        for (int c = 0; c < 2; ++c)
+            std::memcpy (audio.getWritePointer (c), a[c].data(), frames * sizeof(float));
+        post.processBlock (audio, midi);
+        for (int c = 0; c < 2; ++c)
+        {
+            if (expectE)
+            {
+                const float scalar = static_cast<float> (std::pow (10.0, -0.3));
+                const float expected = (c == 0 ? 0.25f : -0.5f) * scalar;
+                for (int i = 0; i < frames; ++i)
+                    if (audio.getSample (c, i) != expected) throw std::runtime_error ("no matched E at REF output");
+            }
+            else if (std::memcmp (audio.getReadPointer (c), a[c].data(), frames * sizeof(float)) != 0)
+                throw std::runtime_error ("APP guard changed A bits");
+        }
+        host.position += frames;
+        clock.advanceBlock (frames, 48000);
+    };
+    go (false);
+    if (contendOwnership)
+    {
+        using namespace std::chrono_literals;
+        std::promise<void> entered, finished;
+        auto enteredFuture = entered.get_future();
+        auto finishedFuture = finished.get_future();
+        std::atomic<bool> finishedWithOwnershipHeld { false };
+        std::thread control ([&]
+        {
+            if (! post.withAppTrialOwnershipLocks ([&]
+                {
+                    entered.set_value();
+                    finishedWithOwnershipHeld.store (finishedFuture.wait_for (2s) == std::future_status::ready);
+                }))
+                entered.set_exception (std::make_exception_ptr (
+                    std::runtime_error ("APP test could not hold all three actual ownership locks")));
+        });
+        std::exception_ptr error;
+        try
+        {
+            if (enteredFuture.wait_for (2s) != std::future_status::ready)
+                throw std::runtime_error ("APP control barrier not established");
+            enteredFuture.get(); // Propagate a missing real setup before testing any samples.
+            go (false); // Receiver armed; deselected must keep A bit-identical.
+            route->select (true);
+            go (true); // Same callback still plays matched E with all three locks held.
+            route->select (false);
+        }
+        catch (...) { error = std::current_exception(); }
+        finished.set_value();
+        control.join();
+        if (error) std::rethrow_exception (error);
+        if (! finishedWithOwnershipHeld.load())
+            throw std::runtime_error ("APP processBlock waited on an ownership lock");
+    }
+    route->select (true); go (true);
+    host.recording = true; go (false); host.recording = false;
+    post.setNonRealtime (true); go (false); post.setNonRealtime (false);
+    host.playing = false; go (false); host.playing = true;
+    route->select (false); go (false);
+    if (post.getLatencySamples() != 0) throw std::runtime_error ("REF APP added latency");
+    post.releaseResources();
+    if (route->armed()) throw std::runtime_error ("REF APP survived releaseResources");
+    post.setPlayHead (nullptr);
+}
+}

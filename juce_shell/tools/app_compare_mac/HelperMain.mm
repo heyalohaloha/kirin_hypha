@@ -104,8 +104,7 @@ int syntheticSmoke()
     if(i<0 || static_cast<NSUInteger>(i)>=apps.count) { [self stopApp:nil]; return; }
     NSRunningApplication* selected=apps[static_cast<NSUInteger>(i)];
     const auto now=mac::identifyProcess(selected.processIdentifier,launcher);
-    bool started=!selected.terminated && now.pid==authorized.pid
-        && now.birthSeconds==authorized.birthSeconds && now.birthMicroseconds==authorized.birthMicroseconds
+    bool started=!selected.terminated && mac::sameOwnedProcess(authorized,now)
         && live->start(authorized);
     status.stringValue=started ? @"受け手を確認しています。" : @"比較を開始できません。";
     if(!started) [choices selectItemAtIndex:0];

@@ -109,4 +109,4 @@ void processCandidateReceiver (hypha::live_compare::Ring&, const hypha::live_com
 // The scope belongs to this ended LIVE trial, not an unrelated capture or comparison.
 std::uint64_t liveCompareReturningScope() const noexcept
 { return candidateReturning() ? liveCompare.candidate.scope
-    : !liveCompare.sessionActive.load() ? liveCompare.blindScope : 0; }
+    : !liveCompare.sessionActive.load() ? liveCompare.blindScope.load (std::memory_order_acquire) : 0; }

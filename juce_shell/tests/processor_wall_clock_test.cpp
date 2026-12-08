@@ -7,6 +7,7 @@
 #include "PrecisionTraceTest.h"
 #include "DoublePrecisionLiveAuditionTest.h"
 #include "SpaceLiveContract.h"
+#include "AppCompareRefProcessorTest.h"
 namespace
 {
 using Processor = KirinHyphaProcessorBase;
@@ -294,6 +295,18 @@ try
     ReferenceValidationStorageSandbox sandbox;
     juce::ScopedJuceInitialiser_GUI init;
     const auto mode = argc == 2 ? juce::String (argv[1]) : juce::String {};
+    if (mode == "--app-ref-locks-only")
+    {
+        hypha::tests::app_ref::verifyProcessor (true);
+        std::cout << "APP REF callback finished with local, handle and reference control locks held\n";
+        return 0;
+    }
+    if (mode == "--app-ref-only")
+    {
+        hypha::tests::app_ref::verifyProcessor();
+        std::cout << "REF APP POST processBlock: E positive, stop/record/offline/deselect A bits unchanged\n";
+        return 0;
+    }
     if (mode.isEmpty() || mode == "--space-aax-only")
     {
         for (auto role : { Processor::Role::Pre, Processor::Role::Post })

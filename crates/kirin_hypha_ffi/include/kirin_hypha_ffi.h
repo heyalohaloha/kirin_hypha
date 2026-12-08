@@ -422,6 +422,7 @@ bool kirin_hypha_is_recording(KirinHypha* handle);
 /* Keep transaction phase. PREPARING must not be presented as bounce-ready; ARMED means every
  * exact generation member owns its writer/measure barrier. */
 uint8_t kirin_hypha_keep_phase(KirinHypha* handle);
+bool kirin_hypha_keep_active_realtime(KirinHypha* handle);
 
 /* Record take の実レンダー長を通知する（Audio Thread 単独・RT-safe）.
  * rendered はこの block をDAWが実処理したことを示す. position_* は host の
