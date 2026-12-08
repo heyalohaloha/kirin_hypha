@@ -1,4 +1,5 @@
 #include "AutomaticPairGuardFixture.h"
+#include "AuditFreqRestoreOpenEditorTest.h"
 
 int main (int argc, char** argv)
 {
@@ -247,7 +248,8 @@ int main (int argc, char** argv)
         };
         return midSide && side && legacyLr && rejectsUnavailable ("invalid", false, false)
             && rejectsUnavailable ("3", true, false)
-            && rejectsUnavailable ("2", false, true) ? 0 : 1;
+            && rejectsUnavailable ("2", false, true)
+            && hypha::tests::audit_freq_restore::verify() ? 0 : 1;
     }
     if (std::string (argv[1]) == "late")
     {
