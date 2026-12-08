@@ -3,6 +3,21 @@
 
 namespace hypha::reference_audition
 {
+output_owner::States ReferenceComparisonController::ownOutputStatesRealtime() const noexcept
+{
+    static_assert (std::atomic<int>::is_always_lock_free && std::atomic<bool>::is_always_lock_free);
+    using namespace output_owner;
+    States states = 0;
+    if (blindGuardOwned || aInputPaused || blindSessionOpen.load (std::memory_order_acquire)) states |= bit (State::versionBlind);
+    if (localBlindOwned) states |= bit (State::localBlind);
+    if (heldA.returning()) states |= bit (State::referenceReturning);
+    else if (heldA.held()) states |= bit (State::referenceLowered);
+    if ((gateOwners & ~(blindGuardOwned ? 2 : 0)) != 0) states |= bit (State::audition);
+    if (normalOutputSlot.load (std::memory_order_acquire) != 0 || activePendingIntent.load (std::memory_order_acquire) != 0)
+        states |= bit (State::auditionHeld);
+    return states;
+}
+
 void ReferenceComparisonController::observeTransport (std::int64_t position, bool valid, bool playing) noexcept
 {
     if (rtPlaying && !playing) pendingSafetyEpoch.fetch_add (1, std::memory_order_release);

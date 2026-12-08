@@ -68,15 +68,6 @@ public:
     ~KirinHyphaProcessorBase() override;
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
-#if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
-    // No UI, persistence or global destination. Bind only a private test transport.
-    hypha::app_compare::RefOutput* appRefTrialEndpoint() noexcept
-    { return role == Role::Post ? &appRefOutput : nullptr; }
-   #if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
-    bool prepareAppTrialOwnershipFixture();
-    bool withAppTrialOwnershipLocks (const std::function<void()>&);
-   #endif
-#endif
     void hostComponentActivationChanged (bool active) override;
     void updateTrackProperties (const TrackProperties& properties) override;
     juce::VST3ClientExtensions* getVST3ClientExtensions() override { return &nativeHostContext; }

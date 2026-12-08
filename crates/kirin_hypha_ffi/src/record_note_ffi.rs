@@ -1,14 +1,35 @@
-//! Sample-exact Record MARK/NOTE UI boundary and legacy closed-file annotation compatibility.
+//! Record MARK/NOTE UI boundary, legacy annotation, and the read-only audio Keep observation.
 
-use super::{read_c_str, KirinHyphaEngine};
+use super::{keep_phase_is_closed, read_c_str, KirinHyphaEngine, KIRIN_KEEP_PHASE_IDLE};
 use kirin_measure::{
     append_annotation_to_latest, can_write_plugin_data, enqueue_record_mark, enqueue_record_note,
     PluginDataRole, StoragePaths,
 };
 use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::Ordering;
+
+/// # Safety
+/// The callback owns the lifetime of the engine for the duration of this read.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_keep_active_realtime(handle: *mut KirinHyphaEngine) -> bool {
+    if handle.is_null() {
+        return false;
+    }
+    unsafe { (*handle).keep_active_realtime() }
+}
 
 impl KirinHyphaEngine {
+    /// RT observer only: same closed-generation rule, without retiring the writer state.
+    fn keep_active_realtime(&self) -> bool {
+        let phase = self.keep_phase.load(Ordering::Acquire);
+        let expected = self.keep_record_generation.load(Ordering::Acquire);
+        phase != KIRIN_KEEP_PHASE_IDLE
+            && !keep_phase_is_closed(
+                phase, expected, self.record_sm.generation(), self.record_sm.is_recording()
+            )
+    }
+
     pub fn add_mark(&self, tag: String) -> bool {
         self.can_add_exact_annotation()
             && enqueue_record_mark(
