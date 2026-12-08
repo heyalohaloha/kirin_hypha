@@ -27,9 +27,7 @@ class HelperLive {
     bool disconnected{};
     const pid_t launcher;
     std::uint32_t generation{};
-    static constexpr auto ackBytes=wire::headerBytes+wire::controlBytes;
-    std::array<std::uint8_t,4+ackBytes> incoming{};
-    std::size_t incomingBytes{};
+    HelperAckFraming incoming;
     std::uint64_t lastAck{}, lastAudio{};
 
     static void wipe(Packet& p) noexcept {
@@ -128,18 +126,21 @@ public:
         if(!active) return false;
         if(launcher<=1 || getppid()!=launcher) { stop(); return false; }
         const auto t=now();
+        if(helperLeaseExpired(t,lastAck) || (!waiting && helperLeaseExpired(t,lastAudio))) {
+            stop(); return false;
+        }
         for(int i=0;i<8;++i) {
-            const auto n=recv(fd,incoming.data()+incomingBytes,incoming.size()-incomingBytes,MSG_DONTWAIT);
+            const auto n=recv(fd,incoming.writeAt(),incoming.remaining(),MSG_DONTWAIT);
+            if(n<0 && errno==EINTR) continue;
             if(n<0&&(errno==EAGAIN||errno==EWOULDBLOCK)) break;
             if(n<=0) { disconnected=true; shutdown(fd,SHUT_RDWR); stop(); return false; }
-            incomingBytes+=static_cast<std::size_t>(n);
-            if(incomingBytes>=4 && wire::load32(incoming.data())!=ackBytes) {
+            const auto frame=incoming.received(static_cast<std::size_t>(n));
+            if(frame==HelperAckFraming::Read::invalid) {
                 disconnected=true; shutdown(fd,SHUT_RDWR); stop(); return false;
             }
-            if(incomingBytes!=incoming.size()) continue;
-            incomingBytes=0;
+            if(frame==HelperAckFraming::Read::partial) continue;
             wire::Control c{};
-            const auto event=wire::decodeControl(incoming.data()+4,ackBytes,c)==wire::Error::none
+            const auto event=wire::decodeControl(incoming.frame(),HelperAckFraming::payloadBytes,c)==wire::Error::none
                 ? proof.accept(c, !waiting) : HelperAckProof::Event::invalid;
             if(event==HelperAckProof::Event::invalid) {
                 disconnected=true; shutdown(fd,SHUT_RDWR); stop(); return false;
@@ -147,7 +148,11 @@ public:
             // An output observation is not the start/heartbeat acknowledgement.
             // Stale identities and observations cannot start, restart or prolong capture.
             if(event!=HelperAckProof::Event::receipt) continue;
-            lastAck=t;
+            const auto receivedAt=now();
+            if(helperLeaseExpired(receivedAt,lastAck) || (!waiting && helperLeaseExpired(receivedAt,lastAudio))) {
+                stop(); return false;
+            }
+            lastAck=receivedAt;
             if(waiting) {
                 waiting=false;
                 if(tap.start(selected,true,adapter.identity.generation,&audio,&invalidate,this)!=StartResult::started
@@ -157,7 +162,7 @@ public:
                 lastAudio=now();
             }
         }
-        if(now()-lastAck>1000000000ULL) { stop(); return false; }
+        if(helperLeaseExpired(now(),lastAck)) { stop(); return false; }
         if(waiting) return true;
         if(invalid.load(std::memory_order_acquire) || !tap.service(true)) { stop(); return false; }
         for(unsigned r=read.load(std::memory_order_relaxed), remaining=queue.size();
@@ -168,7 +173,7 @@ public:
             read.store(++r,std::memory_order_release);
             lastAudio=now();
         }
-        if(now()-lastAudio>1000000000ULL) { stop(); return false; }
+        if(helperLeaseExpired(now(),lastAudio)) { stop(); return false; }
         return true;
     }
     void stop() noexcept {

@@ -2,6 +2,7 @@
 #include "HelperLaunchContract.h"
 #include "HelperAckProof.h"
 #include <array>
+#include <algorithm>
 using namespace hypha::app_compare::mac;
 static_assert(framesForBytes({44100, 2}, 16) == 2);
 static_assert(framesForBytes({48000, 2}, 16) == 2);
@@ -46,6 +47,30 @@ int main()
     if (proof.accept(ack,true)!=Event::invalid) return 17;
     proof.invalidate();
     if (proof.confirmedE() || proof.confirmedA()) return 18;
+    if (helperLeaseExpired(100,100) || helperLeaseExpired(1'000'000'099,100)
+        || !helperLeaseExpired(1'000'000'100,100) || !helperLeaseExpired(1'000'000'101,100)
+        || !helperLeaseExpired(99,100)) return 24;
+    using Read = HelperAckFraming::Read;
+    HelperAckFraming framing;
+    constexpr auto payloadBytes = HelperAckFraming::payloadBytes;
+    std::array<std::uint8_t, 4 + payloadBytes> framed{};
+    wire::store32(framed.data(), static_cast<std::uint32_t>(payloadBytes));
+    if (!wire::writeEnvelope(framed.data()+4,payloadBytes,wire::Kind::control,{1,2,3,4},wire::controlBytes)) return 19;
+    framed[4+wire::headerBytes]=static_cast<std::uint8_t>(wire::ControlEvent::ack);
+    framed[4+wire::headerBytes+3]=static_cast<std::uint8_t>(wire::Ack::received);
+    for (const auto split : {std::size_t{1},std::size_t{4},framed.size()-1})
+    {
+        std::copy_n(framed.data(), split, framing.writeAt());
+        if (framing.received(split)!=Read::partial || framing.remaining()!=framed.size()-split) return 20;
+        std::copy_n(framed.data()+split, framed.size()-split, framing.writeAt());
+        if (framing.received(framed.size()-split)!=Read::complete || framing.remaining()!=framed.size()) return 21;
+        wire::Control parsedAck {};
+        if (wire::decodeControl(framing.frame(),payloadBytes,parsedAck)!=wire::Error::none
+            || parsedAck.ack!=wire::Ack::received || parsedAck.identity.generation!=3) return 22;
+    }
+    wire::store32(framed.data(),static_cast<std::uint32_t>(payloadBytes-1));
+    std::copy_n(framed.data(),4,framing.writeAt());
+    if (framing.received(4)!=Read::invalid || framing.remaining()!=0 || framing.received(1)!=Read::invalid) return 23;
     for (const auto rate : {44100u, 48000u, 96000u})
         for (const auto channels : {1u, 2u})
         {
