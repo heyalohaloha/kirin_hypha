@@ -295,6 +295,12 @@ try
     ReferenceValidationStorageSandbox sandbox;
     juce::ScopedJuceInitialiser_GUI init;
     const auto mode = argc == 2 ? juce::String (argv[1]) : juce::String {};
+    if (mode == "--app-ref-return-only")
+    {
+        hypha::tests::app_ref::verifyReturnInterleave();
+        std::cout << "APP REF preserves every attenuated A sample at the RETURN interleave\n";
+        return 0;
+    }
     if (mode == "--app-ref-locks-only")
     {
         hypha::tests::app_ref::verifyProcessor (true);

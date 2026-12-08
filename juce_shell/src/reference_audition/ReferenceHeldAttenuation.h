@@ -86,7 +86,7 @@ public:
     // Audio Thread。usable でない（オフライン書き出し・bypass）ブロックには掛けない。戻ったら下げ直す（ramp）。
     // rolesSilent：このブロックの始めに、出力を持つ役（B・C・V・Blind）が無い。待っている RETURN はそこで上げ始める
     // （その間に承認で深くしていたら、上げない）。
-    void apply (juce::AudioBuffer<float>& buffer, bool usable, bool rolesSilent, BeforeAudioWrite before = {}) noexcept
+    bool apply (juce::AudioBuffer<float>& buffer, bool usable, bool rolesSilent, BeforeAudioWrite before = {}) noexcept
     {
         if (rolesSilent && returnWanted.load (std::memory_order_acquire))
         {
@@ -95,8 +95,8 @@ public:
             returnWanted.store (false, std::memory_order_release);
         }
         const auto wanted = target.load (std::memory_order_acquire);
-        if (! usable) { rtLevel = 1.0f; actual.store (1.0f, std::memory_order_release); return; }
-        if (rtLevel == 1.0f && wanted == 1.0f) { actual.store (1.0f, std::memory_order_release); return; }
+        if (! usable) { rtLevel = 1.0f; actual.store (1.0f, std::memory_order_release); return false; }
+        if (rtLevel == 1.0f && wanted == 1.0f) { actual.store (1.0f, std::memory_order_release); return false; }
         before();
         const auto down = lowerStep.load (std::memory_order_acquire), up = raiseStep.load (std::memory_order_acquire);
         const int frames = buffer.getNumSamples(), channels = buffer.getNumChannels();
@@ -107,6 +107,7 @@ public:
                 buffer.getWritePointer (channel)[frame] *= rtLevel;
         }
         actual.store (rtLevel, std::memory_order_release);
+        return frames > 0 && channels > 0;
     }
 
 private:

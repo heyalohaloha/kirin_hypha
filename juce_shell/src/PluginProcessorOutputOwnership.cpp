@@ -53,7 +53,7 @@ States KirinHyphaProcessorBase::appOutputStatesRealtime() noexcept
     if (kirin_hypha_is_recording (hyphaHandle) || kirin_hypha_keep_active_realtime (hyphaHandle))
         states |= bit (State::recordKeep);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
-    if (referenceAuditionController != nullptr) states |= referenceAuditionController->ownOutputStatesRealtime();
+    if (referenceAuditionController != nullptr) states |= referenceAuditionController->ownOutputStatesRealtime (true);
    #endif
     return states;
 }
@@ -78,6 +78,11 @@ bool KirinHyphaProcessorBase::prepareAppTrialOwnershipFixture()
     enableWritesNow();
     return writesEnabled.load (std::memory_order_acquire) && referenceAuditionController != nullptr;
 }
+
+void KirinHyphaProcessorBase::appTrialHoldA()
+{ referenceAuditionController->appTrialHoldA(); }
+void KirinHyphaProcessorBase::appTrialScheduleReturnInterleave()
+{ referenceAuditionController->appTrialScheduleReturnInterleave(); }
 
 bool KirinHyphaProcessorBase::withAppTrialOwnershipLocks (const std::function<void()>& whileHeld)
 {

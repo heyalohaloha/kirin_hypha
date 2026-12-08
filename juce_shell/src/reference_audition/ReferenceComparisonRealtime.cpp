@@ -3,14 +3,23 @@
 
 namespace hypha::reference_audition
 {
-output_owner::States ReferenceComparisonController::ownOutputStatesRealtime() const noexcept
+output_owner::States ReferenceComparisonController::ownOutputStatesRealtime ([[maybe_unused]] bool appCallback) const noexcept
 {
     static_assert (std::atomic<int>::is_always_lock_free && std::atomic<bool>::is_always_lock_free);
     using namespace output_owner;
     States states = 0;
     if (blindGuardOwned || aInputPaused || blindSessionOpen.load (std::memory_order_acquire)) states |= bit (State::versionBlind);
     if (localBlindOwned) states |= bit (State::localBlind);
-    if (heldA.returning()) states |= bit (State::referenceReturning);
+    const auto returning = heldA.returning();
+   #if defined (KIRIN_HYPHA_APP_REF_TRIAL) && defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
+    if (appCallback && appTrialReturnInterleave)
+    {
+        // Serialize the exact control transition between the two reads.
+        appTrialReturnInterleave->requestReturn();
+        appTrialReturnInterleave = nullptr;
+    }
+   #endif
+    if (returning) states |= bit (State::referenceReturning);
     else if (heldA.held()) states |= bit (State::referenceLowered);
     if ((gateOwners & ~(blindGuardOwned ? 2 : 0)) != 0) states |= bit (State::audition);
     if (normalOutputSlot.load (std::memory_order_acquire) != 0 || activePendingIntent.load (std::memory_order_acquire) != 0)
@@ -94,7 +103,7 @@ void ReferenceComparisonController::observeAInput (const juce::AudioBuffer<float
 // Each role with an output path (the selected one, or one still fading back to A) renders from A.
 // Their deviations from A are summed, so a switch between roles crossfades and never sums two full sources.
 bool ReferenceComparisonController::renderSelectedB (juce::AudioBuffer<float>& buffer,
-    std::int64_t position, bool valid, bool allowed, bool returnAllowed, BeforeAudioWrite before) noexcept
+    std::int64_t position, bool valid, bool allowed, bool returnAllowed, BeforeAudioWrite before, bool* attenuationApplied) noexcept
 {
     // The host feeds transport and A before this call. Observe at the same
     // serialized render boundary even when no Version output path was selected.
@@ -134,7 +143,8 @@ bool ReferenceComparisonController::renderSelectedB (juce::AudioBuffer<float>& b
         if (frames < 1 || frames > 8192 || channels < 1 || channels > 2)
         {
             for (int index = 0; index < count; ++index) paths[index]->renderSelectedB (buffer, position, valid, false, false);
-            heldA.apply (buffer, returnAllowed, false);
+            const auto applied = heldA.apply (buffer, returnAllowed, false);
+            if (attenuationApplied) *attenuationApplied = applied;
             renderedSlot.store (0, std::memory_order_relaxed);
             return false;
         }
@@ -198,7 +208,8 @@ bool ReferenceComparisonController::renderSelectedB (juce::AudioBuffer<float>& b
     // 承認して A を下げているなら、出力全体（A・鳴っている役・Blind）に掛ける。役の gain は「下げる前の A」に合わせて
     // あるので、掛けた後も A と合う。オフライン書き出し・bypass には掛けない（returnAllowed）。RETURN は、このブロックの
     // 始めに出力を持つ役が無いときに上げ始める（役が自分の音量より大きく鳴らない）。
-    heldA.apply (buffer, returnAllowed, count == 0, before);
+    const auto applied = heldA.apply (buffer, returnAllowed, count == 0, before);
+    if (attenuationApplied) *attenuationApplied = applied;
     // The fact of this block, read by LISTEN's notice: an atomic store only, no wait.
     renderedSlot.store (renderedRole, std::memory_order_relaxed);
     return rendered;

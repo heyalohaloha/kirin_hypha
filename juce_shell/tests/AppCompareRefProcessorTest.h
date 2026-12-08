@@ -104,4 +104,59 @@ inline void verifyProcessor (bool contendOwnership = false)
     if (route->armed()) throw std::runtime_error ("REF APP survived releaseResources");
     post.setPlayHead (nullptr);
 }
+inline void verifyReturnInterleave()
+{
+    ProductTestClock clock;
+    struct Host final : juce::AudioPlayHead
+    {
+        juce::Optional<PositionInfo> getPosition() const override
+        {
+            PositionInfo p; p.setIsPlaying (true); p.setTimeInSamples (sample); return p;
+        }
+        std::int64_t sample = 0;
+    } host;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
+    KirinHyphaProcessorBase post (KirinHyphaProcessorBase::Role::Post);
+    auto layout = post.getBusesLayout();
+    layout.inputBuses.set (0, juce::AudioChannelSet::stereo());
+    layout.outputBuses.set (0, juce::AudioChannelSet::stereo());
+    if (! post.setBusesLayout (layout)) throw std::runtime_error ("APP RETURN stereo fixture");
+    post.setPlayHead (&host);
+    prepareFixtureProcessor (post, 48000, frames);
+    if (! post.prepareAppTrialOwnershipFixture()) throw std::runtime_error ("APP RETURN actual Reference controller");
+    auto* route = post.appRefTrialEndpoint();
+    if (! route || ! arm (*route, clock.nanos())) throw std::runtime_error ("APP RETURN arm");
+    route->select (true);
+    juce::AudioBuffer<float> audio (2, frames);
+    juce::MidiBuffer midi;
+    std::uint64_t sequence = 1;
+    constexpr float a = 0.625f;
+    const auto go = [&]
+    {
+        if (! push (*route, sequence++, clock.nanos())) throw std::runtime_error ("APP RETURN transport");
+        for (int c = 0; c < 2; ++c) std::fill_n (audio.getWritePointer (c), frames, a);
+        post.processBlock (audio, midi);
+        host.sample += frames; clock.advanceBlock (frames, 48000);
+    };
+    const auto gain = static_cast<float> (std::pow (10.0, -6.0 * 0.05));
+    go();
+    if (audio.getSample (0, 0) != 0.25f * gain)
+        throw std::runtime_error ("APP RETURN positive control: APP did not play");
+    post.appTrialHoldA(); // no selected Reference role; only the held A attenuation
+    for (int i = 0; i < 32; ++i) go();
+    const auto expectAttenuatedA = [&]
+    {
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < frames; ++i)
+                if (std::abs (audio.getSample (c, i) - a * gain) > 1.0e-6f)
+                    throw std::runtime_error ("APP replaced attenuated A at the RETURN interleave");
+    };
+    expectAttenuatedA();
+    post.appTrialScheduleReturnInterleave();
+    go();
+    expectAttenuatedA();
+    post.releaseResources();
+    post.setPlayHead (nullptr);
+}
+
 }

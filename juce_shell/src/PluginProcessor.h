@@ -409,7 +409,7 @@ private:
     void prepareEngineForHost (double sampleRate, int samplesPerBlock);
     hypha::PlaybackIngressOwner playbackIngress; // host-quiescent lifecycle; no Watch publication
 #if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
-    hypha::app_compare::RefOutput appRefOutput;
+    hypha::app_compare::RefOutput appRefOutput {true};
 #endif
     juce::AudioParameterBool* bypassParam = nullptr;   // owned by AudioProcessor (addParameter)
     std::vector<float> interleaveScratch;              // pre-allocated in prepareToPlay (RT-safe; no alloc in processBlock)

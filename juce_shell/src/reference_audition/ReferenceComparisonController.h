@@ -148,7 +148,7 @@ public:
         return auditionHeld() || version.hasOutputPath() || check.hasOutputPath()
             || reference.hasOutputPath() || heldA.held() || heldA.returning();
     }
-    bool renderSelectedB (juce::AudioBuffer<float>&, std::int64_t, bool, bool, bool, BeforeAudioWrite = {}) noexcept;
+    bool renderSelectedB (juce::AudioBuffer<float>&, std::int64_t, bool, bool, bool, BeforeAudioWrite = {}, bool* attenuationApplied = nullptr) noexcept;
     // 直前の block で実際に出力を持った役（1 V、2 C、3 B、無ければ 0）。選択ではなく鳴った事実（2026-10-18）。
     int outputSlot() const noexcept { return renderedSlot.load (std::memory_order_relaxed); }
     // A 側の窓の長さ（10 Hz のブロック数）。追従する役は 10 秒、C（固定）は Cue と同じ長さ。図の窓の選択では変わらない。
@@ -170,8 +170,12 @@ public:
     double heldAttenuationDb() const noexcept { return heldA.targetDb(); }
     // 出力の持ち主の表のための、Reference の中の状態（Blind の枠・VERSION BLIND・下げた A・鳴っている役・控えと待ち）。
     output_owner::States ownOutputStates() const;
-    output_owner::States ownOutputStatesRealtime() const noexcept;
+    output_owner::States ownOutputStatesRealtime ([[maybe_unused]] bool appCallback = false) const noexcept;
    #if defined (KIRIN_HYPHA_APP_REF_TRIAL)
+   #if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
+    void appTrialHoldA() noexcept { heldA.hold (-6.0); }
+    void appTrialScheduleReturnInterleave() noexcept { appTrialReturnInterleave = &heldA; }
+   #endif
     template <typename F> void withAppTrialGateLock (F&& f)
     { const juce::ScopedLock lock (gateLock); f(); }
    #endif
@@ -352,6 +356,9 @@ private:
     bool rtPlaying = false, rtInputAllowed = false, rtInputObserved = false;
     juce::AudioBuffer<float> bScratch { 2, 8192 }, cScratch { 2, 8192 }, rScratch { 2, 8192 };
     float checkHandoffBlend[8192] {}, referenceHandoffBlend[8192] {};
+   #if defined (KIRIN_HYPHA_APP_REF_TRIAL) && defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
+    mutable HeldAttenuation* appTrialReturnInterleave = nullptr; // one audio-thread test injection
+   #endif
     HeldAttenuation heldA;  // 承認して A（POST の出力全体）を下げている量。RETURN まで保つ
     std::shared_ptr<ReferenceAnalysis> analysis=std::make_shared<ReferenceAnalysis>();
     std::shared_ptr<VisualPreferences> visualPreferences = std::make_shared<VisualPreferences>();  // 観測スレッドが読むので visual より先に作る

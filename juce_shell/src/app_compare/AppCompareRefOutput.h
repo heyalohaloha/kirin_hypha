@@ -2,6 +2,7 @@
 #include "AppCompareRefBlockReader.h"
 #include "../OutputOwnership.h"
 #include "AppCompareMatch.h"
+#include <memory>
 
 namespace hypha::app_compare
 {
@@ -10,9 +11,12 @@ namespace hypha::app_compare
 class RefOutput final
 {
 public:
-    using Capture = kirin::app_compare::Receiver<>;
+    using Capture = RefBlockReader::Capture;
     using Format = Capture::Format;
     using State = kirin::app_compare::wire::State;
+    // Allocated by the owner off the audio thread, never during publication or rendering.
+    explicit RefOutput (bool retainPartial = false)
+        : receiver (std::make_unique<Capture>()), audioReader (retainPartial) {}
     bool armQuiescent (const Format& format, std::uint64_t matchEpoch) noexcept
     {
         stop();
@@ -20,7 +24,7 @@ public:
         audioReader.reset(); // allowed only while both endpoints are quiescent
         epoch = matchEpoch;
         rate = format.rateHz;
-        const auto valid = epoch != 0 && receiver.armQuiescent (format);
+        const auto valid = epoch != 0 && receiver->armQuiescent (format);
         active.store (valid, std::memory_order_release);
         return valid;
     }
@@ -31,7 +35,7 @@ public:
         wire::Control control;
         if (wire::decodeControl (frame, size, control) == wire::Error::none)
         {
-            if (! receiver.handleControl (control)) { stop(); return false; }
+            if (! receiver->handleControl (control)) { stop(); return false; }
             state.store (control.state, std::memory_order_release);
             if (control.state != State::audioValid)
             {
@@ -41,7 +45,7 @@ public:
             return true;
         }
         if (state.load (std::memory_order_acquire) != State::audioValid
-            || ! receiver.submit (frame, size, nowNs)) { stop(); return false; }
+            || ! receiver->submit (frame, size, nowNs)) { stop(); return false; }
         return true;
     }
 
@@ -60,7 +64,7 @@ public:
         active.store (false, std::memory_order_release);
         select (false);
         gain.store (-1.0f, std::memory_order_release);
-        receiver.invalidate (kirin::app_compare::Invalid::disconnected);
+        receiver->invalidate (kirin::app_compare::Invalid::disconnected);
     }
 
     struct Callback
@@ -89,15 +93,15 @@ public:
             || state.load (std::memory_order_acquire) != State::audioValid
             || ! out || channels < 1 || channels > 2 || frames < 1 || hostRate != rate
             || ! (attenuation >= 0.0f && attenuation <= 1.0f))
-        { audioReader.drain (receiver, nowNs); return false; }
+        { audioReader.drain (*receiver, nowNs); return false; }
         for (int ch = 0; ch < channels; ++ch)
             if (! out[ch]) { audioReader.reset(); return false; }
-        if (! audioReader.assemble (receiver, frames, channels, nowNs)) return false;
+        if (! audioReader.assemble (*receiver, frames, channels, nowNs)) return false;
         beforeOutput(); // release the pre-audition observer before touching the buffer
         if (! selected.load (std::memory_order_acquire)
             || state.load (std::memory_order_acquire) != State::audioValid
             || gain.load (std::memory_order_acquire) != attenuation
-            || ! audioReader.current (receiver, nowNs))
+            || ! audioReader.current (*receiver, nowNs))
         { audioReader.reset(); return false; }
         for (int i = 0; i < frames; ++i)
             for (int ch = 0; ch < channels; ++ch)
@@ -108,7 +112,7 @@ public:
 private:
     static_assert (std::atomic<float>::is_always_lock_free
                    && std::atomic<bool>::is_always_lock_free && std::atomic<State>::is_always_lock_free);
-    Capture receiver;
+    const std::unique_ptr<Capture> receiver;
     RefBlockReader audioReader;
     std::uint64_t epoch = 0;
     double rate = 0.0;

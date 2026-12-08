@@ -13,6 +13,8 @@ hypha::output_owner::States referenceOwnOutputStates() const;
     { return role == Role::Post ? &appRefOutput : nullptr; }
    #if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
     bool prepareAppTrialOwnershipFixture();
+    void appTrialHoldA();
+    void appTrialScheduleReturnInterleave();
     bool withAppTrialOwnershipLocks (const std::function<void()>&);
    #endif
 #endif

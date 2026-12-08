@@ -33,7 +33,7 @@ inline bool arm (app_compare::RefOutput& route, std::uint64_t now)
 
 inline bool pushSized (app_compare::RefOutput& route, std::uint64_t sequence,
                        std::uint64_t firstFrame, std::uint64_t now, std::uint32_t count,
-                       std::uint32_t left = 0x3e800000u, std::uint32_t right = 0xbf000000u)
+                       std::uint32_t left = 0x3e800000u, std::uint32_t right = 0xbf000000u, bool ramp = false)
 {
     if (! count || count > 2 * frames) return false;
     const std::uint32_t bytes = wire::audioHeaderBytes + count * 2 * 4;
@@ -54,6 +54,11 @@ inline bool pushSized (app_compare::RefOutput& route, std::uint64_t sequence,
     a[42] = wire::pcmFloat32;
     for (std::uint32_t i = 0; i < count; ++i)
     {
+        if (ramp)
+        {
+            const float l = static_cast<float> (firstFrame + i + 1) / 8192.0f, r = -l;
+            std::memcpy (&left, &l, sizeof l); std::memcpy (&right, &r, sizeof r);
+        }
         wire::store32 (a + wire::audioHeaderBytes + i * 8, left);
         wire::store32 (a + wire::audioHeaderBytes + i * 8 + 4, right);
     }

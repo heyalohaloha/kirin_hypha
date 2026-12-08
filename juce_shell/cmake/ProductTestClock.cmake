@@ -87,6 +87,7 @@ target_compile_definitions(KirinProcessorWallClockTests PRIVATE "$<TARGET_PROPER
 target_include_directories(KirinProcessorWallClockTests PRIVATE "$<TARGET_PROPERTY:KirinHyphaPOST,INCLUDE_DIRECTORIES>")
 target_link_libraries(KirinProcessorWallClockTests PRIVATE KirinNativeTestProcessor juce::juce_recommended_warning_flags)
 add_test(NAME kirin_processor_wall_clock COMMAND KirinProcessorWallClockTests)
+add_test(NAME kirin_app_compare_ref_return_interleave COMMAND KirinProcessorWallClockTests --app-ref-return-only)
 add_test(NAME kirin_app_compare_ref_processor COMMAND KirinProcessorWallClockTests --app-ref-only)
 add_test(NAME kirin_app_compare_ref_no_control_locks COMMAND KirinProcessorWallClockTests --app-ref-locks-only)
 add_test(NAME kirin_double_precision COMMAND KirinProcessorWallClockTests --double-precision-parity-only)

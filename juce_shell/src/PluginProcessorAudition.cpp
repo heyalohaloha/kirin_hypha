@@ -69,11 +69,18 @@ void KirinHyphaProcessorBase::processComparisonPaths (
     // Explicit B is an output-only audition copy. A has already been measured. Offline
     // render, bypass, missing project time, cache miss, and every consumer failure keep A intact.
     bool referenceRendered = false;
+   #if defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    bool referenceAttenuated = false;
+   #endif
     if (role == Role::Post && referenceAuditionController != nullptr)
         referenceRendered = referenceAuditionController->renderSelectedB (
             buffer, clock.positionSamples, clock.hasPosition,
             ! bypassed && ! nonRealtimeMode && licenseIsOs(),
-            ! bypassed && ! nonRealtimeMode, liveCompare.w5Watch.beforeOutput());
+            ! bypassed && ! nonRealtimeMode, liveCompare.w5Watch.beforeOutput()
+   #if defined (KIRIN_HYPHA_APP_REF_TRIAL)
+            , &referenceAttenuated
+   #endif
+        );
    #if defined (KIRIN_HYPHA_APP_REF_TRIAL)
     // The pre-output A observer and existing REF destinations have already run.
     // Existing ownership is not stolen by an asynchronous helper packet.
@@ -83,7 +90,7 @@ void KirinHyphaProcessorBase::processComparisonPaths (
         const hypha::app_compare::RefOutput::Callback facts {
             clock.playing && hostTransportReport() == HostTransportReport::playing,
             nonRealtimeMode, bypassed, isHostRecording(),
-            referenceRendered || liveCompare.trace != nullptr
+            referenceRendered || referenceAttenuated || liveCompare.trace != nullptr
                 || formatChangeHeld.load (std::memory_order_acquire), states };
         if (appRefOutput.render (buffer.getArrayOfWritePointers(), buffer.getNumChannels(),
                                 buffer.getNumSamples(), preparedFormat.sampleRate,
