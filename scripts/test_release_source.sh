@@ -249,8 +249,9 @@ JUCE_TEST_REGEX='^(hypha_app_compare_mac_packet_contract|kirin_app_compare_(matc
 JUCE_TEST_COUNT=486
 # The cancellable Reference device reader and these direct-reader cases are Apple-only.
 if [[ "$(uname -s)" == "Darwin" ]]; then
-  JUCE_TEST_REGEX="${JUCE_TEST_REGEX:0:${#JUCE_TEST_REGEX}-2}|kirin_reference_v_direct_(claims|seek|choice|late|retire|expiry|pcm|press|shutdown|resume|path-callback|old-shutdown|blind-past-end|blind-callback-gap-past-end|blind-manifest-omission|blind-reattach-same|blind-reattach-other|blind-reattach-expired|blind-reattach-retained|blind-reattach-closed|blind-reattach-read-retry|reattach-normal-resume|reattach-normal-late|reattach-normal-repeat|reattach-normal-retained|reattach-first-expired|reattach-first-closed|reattach-next-publication|reattach-new-path|reattach-copy-blocked|reattach-failure-lifetime|reattach-stale-proof|reattach-reuse-copy|blind-reattach-end|reattach-copy-required|reattach-blocked-reader|blind-expiry-race|slow-normal-read|retired-refill|blind-publication|resume-past-end|resume-expiry-outside|resume-worker-unavailable|resume-realign-later-copy))\$"
-  JUCE_TEST_COUNT=530
+  JUCE_TEST_REGEX="${JUCE_TEST_REGEX:0:${#JUCE_TEST_REGEX}-2}|kirin_reference_v_direct_(claims|seek|choice|late|retire|expiry|pcm|press|shutdown|resume|path-callback|old-shutdown|blind-past-end|blind-callback-gap-past-end|blind-manifest-omission|blind-reattach-same|blind-reattach-other|blind-reattach-expired|blind-reattach-retained|blind-reattach-closed|blind-reattach-read-retry|reattach-normal-resume|reattach-normal-late|reattach-normal-repeat|reattach-normal-retained|reattach-first-expired|reattach-first-closed|reattach-next-publication|reattach-new-path|reattach-copy-blocked|reattach-failure-lifetime|reattach-stale-proof|reattach-reuse-copy|blind-reattach-end|reattach-copy-required|reattach-blocked-reader|blind-expiry-race|slow-normal-read|retired-refill|blind-publication|resume-past-end|resume-expiry-outside|resume-worker-unavailable|resume-realign-later-copy)|hypha_app_helper_synthetic_smoke)\$"
+  JUCE_TEST_TARGETS+=(hypha_app_helper)
+  JUCE_TEST_COUNT=531
 fi
 
 # Actual receiver/license/paired Record run while the update worker is held. These

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync, readFileSync, appendFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync, readFileSync, appendFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -177,7 +177,7 @@ test('initial source phase wait has release selection, build target and updated 
   assert.equal(targets.filter(name => name === 'KirinInitialSourcePhaseWaitTests').length, 1);
   assert.ok(selection.test('kirin_automatic_pair_contention'));
   assert.equal(targets.filter(name => name === 'KirinAutomaticPairContentionTests').length, 1);
-  assert.match(source, /^JUCE_TEST_COUNT=419$/m);
+  assert.match(source, /^JUCE_TEST_COUNT=486$/m);
 });
 
 
@@ -189,7 +189,7 @@ test('Version reattachment has portable policy coverage and Mac runtime cases', 
   assert.ok(source.includes(policy) && ci.includes(policy) && cmake.includes(policy));
   for (const name of ['blind-callback-gap-past-end', 'blind-manifest-omission', 'blind-reattach-same', 'blind-reattach-other', 'blind-reattach-expired', 'blind-reattach-retained', 'blind-reattach-closed', 'blind-reattach-read-retry', 'reattach-normal-resume', 'reattach-normal-late', 'reattach-normal-repeat', 'reattach-normal-retained', 'reattach-first-expired', 'reattach-first-closed', 'reattach-next-publication', 'reattach-new-path', 'reattach-copy-blocked', 'reattach-failure-lifetime', 'reattach-stale-proof', 'reattach-reuse-copy', 'reattach-copy-required', 'blind-reattach-end', 'reattach-blocked-reader'])
     assert.ok(source.includes(name) && cmake.includes(name), name);
-  assert.match(source, /^  JUCE_TEST_COUNT=463$/m);
+  assert.match(source, /^  JUCE_TEST_COUNT=531$/m);
 });
 
 test('all LISTEN layout shards use fixed CTest count, arguments, timeout and release selectors', () => {
@@ -211,9 +211,7 @@ test('all LISTEN layout shards use fixed CTest count, arguments, timeout and rel
   ]);
   const releaseArgs = source.match(/JUCE_TEST_TARGETS=\(([\s\S]*?)\n\)/)[1].trim().split(/\s+/);
   assert.equal(releaseArgs.filter(target => target === 'KirinListenTextLayoutTests').length, 1);
-  const w5LinearCaseCount = 3; // Independent W5 tests selected alongside the LISTEN layout shards.
-  const autoPairContentionCaseCount = 1;
-  assert.match(source, new RegExp(`^JUCE_TEST_COUNT=${379 + expected.size - 1 + w5LinearCaseCount + 2 + autoPairContentionCaseCount}$`, 'm'));
+  assert.match(source, /^JUCE_TEST_COUNT=486$/m);
 
   const parent = path.join(process.cwd(), 'target', 'native-inventory-fixtures');
   mkdirSync(parent, { recursive: true });
@@ -298,4 +296,69 @@ test('merged release contracts have exact selectors and clean-build targets', ()
     assert.equal(targets.filter(entry => entry === target).length, 1);
   }
   assert.match(source, /^  -DKIRIN_HYPHA_BUILD_SURROUND_ADMISSION_TEST=ON$/m);
+});
+
+test('Darwin selects and builds the one registered APP helper smoke body', () => {
+  const source = readFileSync(new URL('./test_release_source.sh', import.meta.url), 'utf8');
+  const target = readFileSync(new URL('../juce_shell/tools/app_compare_mac/HelperTarget.cmake', import.meta.url), 'utf8');
+  const base = source.match(/JUCE_TEST_REGEX='([^']+)'/)[1];
+  const darwin = source.match(/if \[\[ "\$\(uname -s\)" == "Darwin" \]\]; then\n( +JUCE_TEST_REGEX="\$\{JUCE_TEST_REGEX:[^\n]+\n[\s\S]*?)\nfi/)[1];
+  const addition = darwin.match(/^  JUCE_TEST_REGEX="\$\{JUCE_TEST_REGEX:[^}]+\}([^"]+)"$/m)[1];
+  const portable = new RegExp(base);
+  const selected = new RegExp(base.slice(0, -2) + addition.replace('\\$', '$'));
+  const smoke = 'hypha_app_helper_synthetic_smoke';
+  assert.equal(portable.test(smoke), false);
+  assert.equal(selected.test(smoke), true);
+  assert.equal(selected.test(smoke + '_invented'), false);
+  assert.equal(source.match(/JUCE_TEST_TARGETS\+=\(hypha_app_helper\)/g)?.length, 1);
+  assert.match(darwin, /^  JUCE_TEST_TARGETS\+=\(hypha_app_helper\)$/m);
+  assert.match(darwin, /^  JUCE_TEST_COUNT=531$/m);
+  assert.match(target, /^if\(APPLE AND NOT TARGET hypha_app_helper\)$/m);
+  assert.match(target, /add_test\(NAME hypha_app_helper_synthetic_smoke\s+COMMAND \$<TARGET_FILE:hypha_app_helper> --synthetic-smoke\)/);
+});
+
+test('the native aggregate builds late storage and APP executables, including EXCLUDE_FROM_ALL', () => {
+  const shell = readFileSync(new URL('../juce_shell/CMakeLists.txt', import.meta.url), 'utf8');
+  const aggregateMarker = 'include(cmake/NativeTestTargets.cmake)';
+  for (const dependency of ['include(cmake/NativeStorageGuard.cmake)',
+    'include(tools/app_compare_mac/HelperTarget.cmake)',
+    'add_executable(hypha_app_compare_mac_packet_contract']) {
+    assert.ok(shell.includes(dependency) && shell.includes(aggregateMarker)
+      && shell.indexOf(dependency) < shell.indexOf(aggregateMarker), dependency);
+  }
+
+  const parent = path.join(process.cwd(), 'target', 'native-inventory-fixtures');
+  mkdirSync(parent, { recursive: true });
+  const root = mkdtempSync(path.join(parent, 'aggregate-'));
+  const aggregate = fileURLToPath(new URL('../juce_shell/cmake/NativeTestTargets.cmake', import.meta.url));
+  const checker = fileURLToPath(new URL('./check_native_build_targets.mjs', import.meta.url));
+  const required = ['KirinStoragePathsTests', 'KirinAtomicFileTests',
+    'hypha_app_compare_mac_packet_contract', 'hypha_app_helper'];
+  try {
+    writeFileSync(path.join(root, 'main.c'), 'int main(void) { return 0; }\n');
+    writeFileSync(path.join(root, 'CMakeLists.txt'), `cmake_minimum_required(VERSION 3.20)
+project(AggregateFixture C)
+add_executable(KirinStoragePathsTests EXCLUDE_FROM_ALL main.c)
+add_executable(KirinAtomicFileTests EXCLUDE_FROM_ALL main.c)
+add_executable(hypha_app_compare_mac_packet_contract EXCLUDE_FROM_ALL main.c)
+add_executable(hypha_app_helper EXCLUDE_FROM_ALL main.c)
+add_executable(hypha_unrelated EXCLUDE_FROM_ALL main.c)
+include("${aggregate.replaceAll('\\', '/')}")
+`);
+    const build = path.join(root, 'build');
+    const configure = spawnSync('cmake', ['-S', root, '-B', build,
+      '-DCMAKE_BUILD_TYPE=Release'], { encoding: 'utf8' });
+    assert.equal(configure.status, 0, configure.stderr);
+    const checked = spawnSync(process.execPath, [checker, '--build-dir', build,
+      '--config', 'Release', '--targets', ...required], { encoding: 'utf8' });
+    assert.equal(checked.status, 0, checked.stderr);
+    assert.match(checked.stdout, /4 aggregated, 4 required/);
+    const built = spawnSync('cmake', ['--build', build, '--config', 'Release',
+      '--target', 'KirinNativeTests'], { encoding: 'utf8' });
+    assert.equal(built.status, 0, built.stderr);
+    const executableIsBuilt = target => [build, path.join(build, 'Release')].some(dir =>
+      existsSync(path.join(dir, target + (process.platform === 'win32' ? '.exe' : ''))));
+    for (const target of required) assert.ok(executableIsBuilt(target), target);
+    assert.equal(executableIsBuilt('hypha_unrelated'), false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
