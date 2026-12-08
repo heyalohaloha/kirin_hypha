@@ -311,3 +311,51 @@ fn watch_link_each_visible_facet_builds_once_per_tick() {
 }
 
 include!("tests_more.rs");
+
+// L-179: this exercises the publishing side, not just Writer append, so the
+// exact legacy UTF-8 bytes really go through the normal atomic file path.
+#[test]
+fn l179_atomic_watch_budget_preserves_legacy_bytes_without_committing_link_sequence() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("synthetic-watch.json");
+    let metadata = Arc::new(WatchMetadata::default());
+    let display = LocalWatchDisplay::new(None, Arc::clone(&metadata), 2);
+    metadata.set_link_window(
+        Some(100),
+        Some(200),
+        WatchView::from_codes(2, 3, 1, 1),
+        Cause::User,
+        false,
+    );
+    let publish = |text: &str| {
+        display
+            .write_watch(text.to_owned(), SignalState::Inactive, &path, OWNER, false)
+            .unwrap();
+        std::fs::read(&path).unwrap()
+    };
+    let initial: Value = serde_json::from_slice(&publish(BASE)).unwrap();
+    assert_eq!(initial["link"]["seq"], 1);
+
+    // Change a facet before falling back; neither fallback publishes a link
+    // envelope, so the new semantic change must still be pending afterward.
+    metadata.set_link_window(
+        Some(100),
+        Some(201),
+        WatchView::from_codes(1, 2, 1, 0),
+        Cause::User,
+        false,
+    );
+    for bytes in [MAX_WATCH_BYTES - 1, MAX_WATCH_BYTES] {
+        let base = padded_legacy(bytes).replacen("xxx", "あ", 1);
+        assert!(base.contains('あ'));
+        assert_eq!(base.len(), bytes);
+        let written = publish(&base);
+        assert_eq!(written, base.as_bytes());
+        let legacy: Value = serde_json::from_slice(&written).unwrap();
+        assert!(legacy.get("link").is_none());
+        assert_eq!(legacy["role"], "POST");
+    }
+    let recovered: Value = serde_json::from_slice(&publish(BASE)).unwrap();
+    assert_eq!(recovered["link"]["seq"], 2);
+    assert_ne!(recovered["view"], initial["view"]);
+}
