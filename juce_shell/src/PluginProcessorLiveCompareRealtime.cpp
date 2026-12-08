@@ -2,13 +2,7 @@
 #include "live_compare/LiveCompareIdle.h"
 #include "live_compare/AaxWrapProject.h"
 #include "live_compare/LiveCompareInterruption.h"
-namespace
-{
-using hypha::live_compare::SharedRingMapping;
-constexpr auto aaxWrapper = juce::AudioProcessor::wrapperType_AAX;
-constexpr auto auWrapper = juce::AudioProcessor::wrapperType_AudioUnit;
-constexpr auto vst3Wrapper = juce::AudioProcessor::wrapperType_VST3;
-}
+#include "live_compare/LiveCompareWrapperNames.h"
 // Audio Thread. Both roles advance their continuous clock and gap detector on every callback.
 void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buffer, const hypha::HostProcessClock& clock,
                                                   bool bypassed, bool nonRealtimeMode, bool outputTaken) noexcept
