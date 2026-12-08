@@ -24,6 +24,7 @@ class HelperLive {
     bool active{};
     bool disconnected{};
     const bool isolateQaSource;
+    const pid_t launcher;
     std::uint32_t generation{};
     static constexpr auto ackBytes=wire::headerBytes+wire::controlBytes;
     std::array<std::uint8_t,4+ackBytes> incoming{};
@@ -79,14 +80,17 @@ class HelperLive {
         return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     }
 public:
-    static bool validEndpoint(int fd) noexcept {
+    static bool validEndpoint(int fd, pid_t expectedPeer) noexcept {
         int type{}; socklen_t size=sizeof(type);
         sockaddr_storage peer{}; socklen_t len=sizeof(peer);
         uid_t uid{}; gid_t gid{};
+        pid_t peerPid{}; socklen_t peerPidLen=sizeof(peerPid);
         const auto unnamed=offsetof(sockaddr_un,sun_path);
         if(fd<3 || getsockopt(fd,SOL_SOCKET,SO_TYPE,&type,&size)!=0 || type!=SOCK_STREAM
           || getpeername(fd,reinterpret_cast<sockaddr*>(&peer),&len)!=0 || peer.ss_family!=AF_UNIX
-          || len<unnamed || len>sizeof(sockaddr_un) || getpeereid(fd,&uid,&gid)!=0 || uid!=geteuid())
+          || len<unnamed || len>sizeof(sockaddr_un) || getpeereid(fd,&uid,&gid)!=0 || uid!=geteuid()
+          || expectedPeer<=1 || getsockopt(fd,SOL_LOCAL,LOCAL_PEERPID,&peerPid,&peerPidLen)!=0
+          || peerPidLen!=sizeof(peerPid) || peerPid!=expectedPeer)
             return false;
         // Darwin returns an all-zero padded generic sockaddr (16 bytes) for
         // anonymous pairs on some versions, not invariably just sun_len/family.
@@ -94,7 +98,8 @@ public:
         for(std::size_t i=unnamed;i<len;++i) if(bytes[i]) return false;
         return true;
     }
-    explicit HelperLive(int fdIn,bool isolate=false):fd(fdIn),isolateQaSource(isolate) {
+    explicit HelperLive(int fdIn,pid_t launcherPid,bool isolate=false)
+        :fd(fdIn),isolateQaSource(isolate),launcher(launcherPid) {
         int yes=1;
         disconnected=setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof(yes))!=0;
     }
@@ -119,6 +124,7 @@ public:
     }
     bool service() {
         if(!active) return false;
+        if(launcher<=1 || getppid()!=launcher) { stop(); return false; }
         const auto t=now();
         for(int i=0;i<8;++i) {
             const auto n=recv(fd,incoming.data()+incomingBytes,incoming.size()-incomingBytes,MSG_DONTWAIT);

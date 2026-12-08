@@ -55,6 +55,21 @@ static void match (int which)
         check (slew.advance (p,1,48000) && std::abs (slew.gainDb + 4.00225) < 1e-9, "bounded up slew");
         e.peakDbtp = 3.01;
         check (!slew.advance (planMatch (a,e,1),1,48000), "do not use unsafe prior gain");
+        e.peakDbtp = -2;
+        const auto fresh = planMatch (a,e,1);
+        check (!slew.advance (fresh,1,48000), "a retirement requires explicit readmission");
+        check (slew.prepare (fresh,1), "explicit valid readmission");
+        auto unsafe = fresh;
+        unsafe.targetDb = std::numeric_limits<double>::quiet_NaN();
+        check (!slew.advance (unsafe,1,48000), "nonfinite gain plan returns to A");
+        unsafe = fresh;
+        unsafe.safeMaximumDb = 0.1;
+        unsafe.targetDb = 0.1;
+        check (!slew.prepare (unsafe,1), "a malformed ready plan cannot amplify E");
+        check (slew.prepare (fresh,1), "start with both measured facts");
+        const MatchFacts missing {};
+        check (!slew.advance (planMatch (a,missing,1),1,48000), "missing E measurement returns to A");
+        check (!slew.advance (fresh,1,48000), "stale ready plan cannot restart E after missing measurement");
         check (!slew.advance (planMatch (a,e,1),2,48000), "epoch change");
     }
     if (which == 5)

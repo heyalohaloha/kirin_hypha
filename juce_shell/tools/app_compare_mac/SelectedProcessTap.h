@@ -15,7 +15,7 @@ enum class StartResult { started, explicitStartRequired, targetUnavailable,
                          unsupported, captureUnavailable };
 
 // Select from the application's explicit picker; a PID alone is not a selection.
-ProcessIdentity identifyProcess(int pid) noexcept;
+ProcessIdentity identifyProcess(int pid, int requiredParentPid = 0) noexcept;
 
 // This is a borrowed view, not an owned recording. The installed producer must use a
 // bounded, nonblocking memory-only sink; false invalidates the entire generation.

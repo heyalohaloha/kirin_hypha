@@ -21,13 +21,14 @@
 
 namespace hypha::app_compare::mac
 {
-ProcessIdentity identifyProcess(int pid) noexcept
+ProcessIdentity identifyProcess(int pid, int requiredParentPid) noexcept
 {
     if (pid <= 0 || pid == getpid())
         return {};
     proc_bsdinfo info{};
     if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info)
-        || info.pbi_uid != geteuid() || info.pbi_start_tvsec == 0)
+        || info.pbi_uid != geteuid() || info.pbi_start_tvsec == 0
+        || (requiredParentPid > 0 && info.pbi_ppid != static_cast<std::uint32_t>(requiredParentPid)))
         return {};
     return {pid, info.pbi_start_tvsec, static_cast<std::uint32_t>(info.pbi_start_tvusec)};
 }

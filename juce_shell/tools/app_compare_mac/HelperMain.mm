@@ -24,7 +24,8 @@ int syntheticSmoke()
     struct ClosePair { int* fd; ~ClosePair() { close(fd[0]); close(fd[1]); } } cleanup{fd};
     uid_t uid{}; gid_t gid{};
     if (getpeereid(fd[0], &uid, &gid) != 0 || uid != geteuid()
-        || !mac::HelperLive::validEndpoint(fd[0])) return 2;
+        || !mac::HelperLive::validEndpoint(fd[0],getpid())
+        || mac::HelperLive::validEndpoint(fd[0],1)) return 2;
     mac::TapWireAdapter producer{};
     producer.identity = {1,2,1,1};
     producer.clockDomain = producer.tickNumerator = producer.tickDenominator = 1;
@@ -63,6 +64,7 @@ int syntheticSmoke()
 @public
     mac::HelperLive* live;
     mac::ProcessIdentity authorized;
+    pid_t launcher;
     NSWindow* window;
     NSPopUpButton* choices;
     NSTextField* status;
@@ -101,7 +103,7 @@ int syntheticSmoke()
     NSInteger i=choices.indexOfSelectedItem-1;
     if(i<0 || static_cast<NSUInteger>(i)>=apps.count) { [self stopApp:nil]; return; }
     NSRunningApplication* selected=apps[static_cast<NSUInteger>(i)];
-    const auto now=mac::identifyProcess(selected.processIdentifier);
+    const auto now=mac::identifyProcess(selected.processIdentifier,launcher);
     bool started=!selected.terminated && now.pid==authorized.pid
         && now.birthSeconds==authorized.birthSeconds && now.birthMicroseconds==authorized.birthMicroseconds
         && live->start(authorized);
@@ -145,14 +147,16 @@ int main(int argc, const char* argv[])
         const auto fd=readNumber(argv[2]);
         const auto pid=readNumber(argv[4]);
         if (pid<1 || pid==getpid()) return 78;
-        const auto source=mac::identifyProcess(pid);
-        if (!source.pid || !mac::HelperLive::validEndpoint(fd)
+        const auto launcher=getppid();
+        const auto source=mac::identifyProcess(pid,launcher);
+        if (launcher<=1 || !source.pid || !mac::HelperLive::validEndpoint(fd,launcher)
             || fcntl(fd,F_SETFD,FD_CLOEXEC)==-1) return 78;
-        mac::HelperLive session(fd,isolate);
+        mac::HelperLive session(fd,launcher,isolate);
         auto* app=[NSApplication sharedApplication];
         __attribute__((objc_precise_lifetime)) AppHelperDelegate* delegate=[AppHelperDelegate new];
         delegate->live=&session;
         delegate->authorized=source;
+        delegate->launcher=launcher;
         app.delegate=delegate;
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];
         [app run];

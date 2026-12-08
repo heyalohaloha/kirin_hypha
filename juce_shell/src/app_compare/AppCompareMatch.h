@@ -55,6 +55,13 @@ inline MatchPlan planMatch (const MatchFacts& a, const MatchFacts& e, std::uint6
     return { MatchStatus::ready, std::min (safe, automatic + std::clamp (monitorTrimDb, -3.0, 3.0)), safe, epoch };
 }
 
+inline bool admissiblePlan (const MatchPlan& plan, std::uint64_t epoch) noexcept
+{
+    return epoch != 0 && plan.measuredEpoch == epoch && plan.status == MatchStatus::ready
+        && std::isfinite (plan.targetDb) && std::isfinite (plan.safeMaximumDb)
+        && plan.safeMaximumDb <= 0.0 && plan.targetDb <= plan.safeMaximumDb;
+}
+
 struct MatchSlew
 {
     void clear() noexcept { epoch = 0; gainDb = 0.0; }
@@ -63,8 +70,11 @@ struct MatchSlew
     // monitor also crossfades A/E when admitting or retiring E.
     bool prepare (const MatchPlan& plan, std::uint64_t nextEpoch) noexcept
     {
-        if (nextEpoch == 0 || plan.measuredEpoch != nextEpoch || plan.status != MatchStatus::ready)
+        if (! admissiblePlan (plan, nextEpoch))
+        {
+            clear();
             return false;
+        }
         epoch = nextEpoch;
         gainDb = plan.targetDb;
         return true;
@@ -72,9 +82,12 @@ struct MatchSlew
 
     bool advance (const MatchPlan& plan, std::uint64_t currentEpoch, unsigned sampleRate) noexcept
     {
-        if (epoch == 0 || epoch != currentEpoch || plan.measuredEpoch != currentEpoch || sampleRate == 0 || plan.status != MatchStatus::ready
-            || gainDb > plan.safeMaximumDb)
-            return false; // switch back to A; do not output an unsafe E frame
+        if (epoch != currentEpoch || sampleRate == 0 || ! admissiblePlan (plan, currentEpoch)
+            || ! std::isfinite (gainDb) || gainDb > plan.safeMaximumDb)
+        {
+            clear();
+            return false; // A until a new admission explicitly primes E
+        }
         const double down = 120.0 / sampleRate, up = 12.0 / sampleRate;
         gainDb = std::min (plan.safeMaximumDb, gainDb + std::clamp (plan.targetDb - gainDb, -down, up));
         return true;
