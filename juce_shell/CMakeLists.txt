@@ -1265,5 +1265,15 @@ include(cmake/NativeTestLibraries.cmake)
 include(cmake/ReferenceBalanceAlignmentTests.cmake)
 include(cmake/NativeStorageGuard.cmake)
 include(cmake/AppCompareWireTests.cmake)
+if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
+    # Portable PCM packet proof; the SDK-facing Objective-C++ target remains
+    # an explicit standalone build and is not linked into shipping products.
+    add_executable(hypha_app_compare_mac_packet_contract
+        tools/app_compare_mac/TapFormatContractTest.cpp)
+    target_compile_features(hypha_app_compare_mac_packet_contract PRIVATE cxx_std_17)
+    add_test(NAME hypha_app_compare_mac_packet_contract COMMAND hypha_app_compare_mac_packet_contract)
+endif()
 include(cmake/NativeTestTargets.cmake)
 include(cmake/NativeTestLabels.cmake)
+
+include(tools/app_compare_mac/HelperTarget.cmake)
