@@ -272,14 +272,19 @@ bool KirinHyphaEditor::refreshAnalysisViews (
         { spectrumView.clearSnapshot(); spectrumAuthorityTicket = processorRef.restoreOrPairTicket(); }
         spectrumView.setSignalActive (liveInput);
         spectrumView.setPairingLoopBlock (processorRef.analysisPairingLoopBlock());
-        if (spectrumView.isPsbObservation())
+        const auto selection = processorRef.spectrumDisplaySelection();
+        const bool psb = spectrumView.isPsbObservation();
+        // A host restore can change the processor selection without any button callback.
+        observatoryView.setDeltaTargetEnabled (psb || selection != KIRIN_SPECTRUM_SELECTION_MID_SIDE);
+        if (! psb) spectrumView.setDisplaySelection (selection);
+        if (psb)
         {
             KirinPsbView frame {};
             if (processorRef.pollPsb (frame)) spectrumView.setPsbSnapshot (frame);
         }
         else
         {
-            if (processorRef.spectrumDisplaySelection() == KIRIN_SPECTRUM_SELECTION_MID_SIDE)
+            if (selection == KIRIN_SPECTRUM_SELECTION_MID_SIDE)
             {
                 KirinMidSideSpectrumView frame {};
                 uint64_t continuity = 0;

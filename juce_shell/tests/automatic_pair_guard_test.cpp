@@ -136,6 +136,46 @@ int main (int argc, char** argv)
         }
         return 0;
     }
+    if (std::string (argv[1]) == "freq-mono-transition")
+    {
+        const auto format = [] (Processor& p, juce::AudioChannelSet channels)
+        {
+            auto layout = p.getBusesLayout();
+            layout.inputBuses.set (0, channels);
+            layout.outputBuses.set (0, channels);
+            if (!p.setBusesLayout (layout)) return false;
+            // Match the host lifecycle: direct fixture prepare does not set JUCE's rate metadata.
+            p.setRateAndBufferSizeDetails (48000.0, 512);
+            hypha::tests::prepareFixtureProcessor (p, 48000, 512);
+            return p.getSampleRate() == 48000.0
+                && p.getTotalNumInputChannels() == channels.size();
+        };
+        Processor current (Processor::Role::Post);
+        const auto select = [] (Processor& p)
+        {
+            return p.setSpectrumDisplaySelection (KIRIN_SPECTRUM_CHANNEL_MID, true)
+                && p.setSpectrumDisplaySelection (KIRIN_SPECTRUM_SELECTION_MID_SIDE, true)
+                && p.spectrumSingleChannelMode() == KIRIN_SPECTRUM_CHANNEL_MID;
+        };
+        if (!format (current, juce::AudioChannelSet::stereo()) || !select (current)) return 2;
+        juce::MemoryBlock bytes;
+        current.getStateInformation (bytes);
+        if (!format (current, juce::AudioChannelSet::mono())
+            || !format (current, juce::AudioChannelSet::stereo())) return 2;
+        Processor restoredMono (Processor::Role::Post);
+        if (!format (restoredMono, juce::AudioChannelSet::mono())) return 2;
+        restoredMono.setStateInformation (bytes.getData(), static_cast<int> (bytes.getSize()));
+        if (!format (restoredMono, juce::AudioChannelSet::stereo())) return 2;
+        const auto aligned = [] (const Processor& p)
+        {
+            return p.spectrumDisplaySelection() == KIRIN_SPECTRUM_CHANNEL_LR
+                && p.spectrumSingleChannelMode() == KIRIN_SPECTRUM_CHANNEL_LR;
+        };
+        const bool monoTransition = aligned (current);
+        const bool monoRestore = aligned (restoredMono);
+        std::cerr << "mono transition LR=" << monoTransition << "; mono checkpoint LR=" << monoRestore << std::endl;
+        return monoTransition && monoRestore ? 0 : 1;
+    }
     if (std::string (argv[1]) == "freq-project-state")
     {
         const auto stereo = [] (Processor& processor)
