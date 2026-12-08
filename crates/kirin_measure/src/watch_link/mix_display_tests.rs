@@ -496,3 +496,39 @@ fn unchanged_watch_mix_returns_with_the_same_sequence_after_budget_omission() {
     assert_eq!(restored["link"]["seq"], first["link"]["seq"]);
     assert_eq!(restored["mix_display"], first["mix_display"]);
 }
+
+#[test]
+fn unchanged_watch_track_freq_returns_with_same_sequence_after_budget_omission() {
+    let (source, _) = publication();
+    let now = Instant::now();
+    let spectrum = SpectrumRuntime::new(48_000, ChannelLayout::stereo());
+    spectrum.seed_watch_spectrum_for_test(now);
+    let mut cache = Cache::default();
+    let data = cache
+        .read_track_spectrum(&source, observation(&source), 1000, now, &spectrum)
+        .unwrap();
+    let stable = Frame {
+        measurement: Some(Measurement::Track),
+        ..frame(data)
+    };
+    let mut writer = Writer::default();
+    let one = writer.append(BASE, OWNER, &stable, FACETS).unwrap();
+    let first = decode(one.clone());
+    assert_eq!(first["context"]["measurement"], "track");
+    assert!(first["mix_display"]["spectrum"]["bands"].is_string());
+    assert!(first["mix_display"].get("level").is_none());
+    assert!(first["mix_display"].get("space").is_none());
+
+    let pad = "x".repeat(MAX_WATCH_BYTES - one.len() + 64);
+    let padded = format!("{},\"pad\":\"{pad}\"}}", BASE.trim_end_matches('}'));
+    let omitted = decode(writer.append(&padded, OWNER, &stable, FACETS).unwrap());
+    assert!(omitted.get("mix_display").is_none());
+    assert_eq!(omitted["link"]["omitted"], json!(["mix_display"]));
+    assert_eq!(omitted["link"]["seq"], first["link"]["seq"]);
+    assert_eq!(omitted["context"]["measurement"], "track");
+
+    let restored = decode(writer.append(BASE, OWNER, &stable, FACETS).unwrap());
+    assert_eq!(restored["link"]["seq"], first["link"]["seq"]);
+    assert_eq!(restored["mix_display"], first["mix_display"]);
+    assert_eq!(restored["link"]["omitted"], json!([]));
+}
