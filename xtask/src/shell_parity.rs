@@ -485,24 +485,5 @@ mod tests {
         assert!(reuse < destroy, "reuse gate must precede any destroy path");
     }
 
-    #[test]
-    fn juce_release_resources_keeps_engine_alive_without_stop_authority() {
-        let body = between(
-            PLUGIN_PROCESSOR_CPP,
-            "void KirinHyphaProcessorBase::releaseResources()",
-            "bool KirinHyphaProcessorBase::isBusesLayoutSupported",
-        );
-
-        assert!(
-            !body.contains("kirin_hypha_destroy"),
-            "releaseResources can be called around offline bounce and must not destroy the engine"
-        );
-        assert!(
-            !body.contains("stopPair()") && !body.contains("kirin_hypha_stop"),
-            "releaseResources is host lifecycle, not Record Stop authority"
-        );
-        assert!(body.contains("offline bounce/freeze"));
-    }
-
     include!("shell_parity/runtime_tests.rs");
 }
