@@ -80,18 +80,18 @@ int syntheticSmoke()
     window.title=@"Hypha APP QA";
     window.releasedWhenClosed=NO;
     choices=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(20,89,440,28) pullsDown:NO];
-    [choices addItemWithTitle:@"比較する試験用アプリを選ぶ"];
+    [choices addItemWithTitle:[NSString stringWithUTF8String:reinterpret_cast<const char*>(u8"比較する試験用アプリを選ぶ")]];
     NSMutableArray<NSRunningApplication*>* candidates=[NSMutableArray array];
     for(NSRunningApplication* app in NSWorkspace.sharedWorkspace.runningApplications) {
         if(app.processIdentifier!=authorized.pid) continue;
         [candidates addObject:app];
-        [choices addItemWithTitle:[NSString stringWithFormat:@"%@ (%d)",app.localizedName ?: @"名称なし",app.processIdentifier]];
+        [choices addItemWithTitle:[NSString stringWithFormat:@"%@ (%d)",app.localizedName ?: [NSString stringWithUTF8String:reinterpret_cast<const char*>(u8"名称なし")],app.processIdentifier]];
     }
     apps=[candidates copy];
     choices.target=self; choices.action=@selector(selectApp:);
-    status=[NSTextField labelWithString:@"アプリはまだ選ばれていません。"];
+    status=[NSTextField labelWithString:[NSString stringWithUTF8String:reinterpret_cast<const char*>(u8"アプリはまだ選ばれていません。")]];
     status.frame=NSMakeRect(20,20,440,24);
-    NSButton* stop=[NSButton buttonWithTitle:@"止める" target:self action:@selector(stopApp:)];
+    NSButton* stop=[NSButton buttonWithTitle:[NSString stringWithUTF8String:reinterpret_cast<const char*>(u8"止める")] target:self action:@selector(stopApp:)];
     stop.frame=NSMakeRect(20,46,105,26);
     [window.contentView addSubview:choices]; [window.contentView addSubview:stop]; [window.contentView addSubview:status];
     [window center]; [window makeKeyAndOrderFront:nil];
@@ -106,20 +106,20 @@ int syntheticSmoke()
     const auto now=mac::identifyProcess(selected.processIdentifier,launcher);
     bool started=!selected.terminated && mac::sameOwnedProcess(authorized,now)
         && live->start(authorized);
-    status.stringValue=started ? @"受け手を確認しています。" : @"比較を開始できません。";
+    status.stringValue=started ? [NSString stringWithUTF8String:reinterpret_cast<const char*>(u8"受け手を確認しています。")] : [NSString stringWithUTF8String:reinterpret_cast<const char*>(u8"比較を開始できません。")];
     if(!started) [choices selectItemAtIndex:0];
 }
 - (void)stopApp:(id)sender {
     (void)sender;
     live->stop();
     [choices selectItemAtIndex:0];
-    status.stringValue=@"停止しました。";
+    status.stringValue=[NSString stringWithUTF8String:reinterpret_cast<const char*>(u8"停止しました。")];
 }
 - (void)pump:(NSTimer*)timer {
     (void)timer;
     if (choices.indexOfSelectedItem > 0 && !live->service()) {
         [choices selectItemAtIndex:0];
-        status.stringValue=@"比較を停止しました。";
+        status.stringValue=[NSString stringWithUTF8String:reinterpret_cast<const char*>(u8"比較を停止しました。")];
     }
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)app {

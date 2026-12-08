@@ -142,3 +142,5 @@ LEVEL / NUM RATE	LEVEL display cadence menu label
 Application Support	OS filesystem directory component in StorageWritePathPolicy protected-root discovery; never displayed UI text
 KIRIN_HYPHA_LU_LEASE_V2	LU shared-zero owner lease file version marker; never displayed UI text
 Check Preset	Fixed product name, retained in both languages; typography wrapping token (not a separate UI label)
+Hypha APP QA	Fixed diagnostic-only test helper window identifier; separate from the shipped editor and its localized instructions
+Hypha APP (private)	Fixed Core Audio aggregate endpoint identifier for the private test helper; not a user instruction

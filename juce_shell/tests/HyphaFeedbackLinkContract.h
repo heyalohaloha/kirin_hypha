@@ -43,7 +43,7 @@ void verifyFeedbackLinkContract (Require require)
     require (url (true, {"1.1.61", "macOS 12.7", "Host (vendor) + /", "AU"})
           == "https://kirinmastering.com/ja/feedback#p=hypha&v=1.1.61&os=macOS%2012.7&daw=Host%20%28vendor%29%20%2B%20%2F&fmt=AU",
              "approved facts are encoded in the fragment");
-    require (url (false, {"1.1.61&x=z", std::string (81, 'A'), "Music 日本語", "AUV3"})
+    require (url (false, {"1.1.61&x=z", std::string (81, 'A'), reinterpret_cast<const char*>(u8"Music 日本語"), "AUV3"})
           == "https://kirinmastering.com/feedback#p=hypha", "invalid or unknown facts stay absent");
     require (url (true, {"", "  ", "Host?track=secret", "AAX"})
           == "https://kirinmastering.com/ja/feedback#p=hypha&fmt=AAX", "no injected keys or empty values");
