@@ -199,10 +199,11 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
             // provisional mono bus is not an incompatible project layout. Format prepare
             // normalises the selection once the actual layout is known.
             const bool knownNonStereo = getSampleRate() > 0.0 && getTotalNumInputChannels() != 2;
-            if (knownNonStereo && restoredFreqSingle == KIRIN_SPECTRUM_CHANNEL_SIDE)
+            const bool monoFallback = knownNonStereo && (restoredFreqDisplay == KIRIN_SPECTRUM_CHANNEL_SIDE
+                        || restoredFreqDisplay == KIRIN_SPECTRUM_SELECTION_MID_SIDE);
+            if (knownNonStereo && (monoFallback || restoredFreqSingle == KIRIN_SPECTRUM_CHANNEL_SIDE))
                 restoredFreqSingle = KIRIN_SPECTRUM_CHANNEL_LR;
-            if ((knownNonStereo && (restoredFreqDisplay == KIRIN_SPECTRUM_CHANNEL_SIDE
-                           || restoredFreqDisplay == KIRIN_SPECTRUM_SELECTION_MID_SIDE))
+            if (monoFallback
                 || (restoredFreqDisplay == KIRIN_SPECTRUM_SELECTION_MID_SIDE
                     && restoredObservatoryTarget != hypha::observatory::stateValue (
                         hypha::observatory::ObservationTarget::absolute)))

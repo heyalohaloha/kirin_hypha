@@ -45,7 +45,7 @@ impl WatchSurround51 {
         lufs_m: Option<f64>,
         lufs_s: Option<f64>,
     ) -> Option<Self> {
-        use ChannelRole::*;
+        use ChannelRole::{Centre, Left, LeftSurround, Lfe, Right, RightSurround};
         let canonical = [Left, Right, Centre, Lfe, LeftSurround, RightSurround];
         if roles.len() != canonical.len() {
             return None;

@@ -19,7 +19,7 @@ fn content_alignment_moves_only_the_audition_address() {
     let alignment = function_body(ALIGN_H, "AlignUpdate update (AlignPlayback playback");
     assert!(alignment.contains("wanted != applied && weight <= 0.0f"));
     assert!(alignment.contains(
-        "(! blind || ! preSelected || ! playback.enabled || applied.verifySamples || unreadable)"
+        "(! blind || ! preSelected || ! playback.enabled || applied.verifySamples || unreadable || startsSilentPre)"
     ));
     // One 1 s budget covers every unserved PRE path; only a new session, context or served correction renews it.
     assert!(alignment.contains(

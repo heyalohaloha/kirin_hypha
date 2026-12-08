@@ -12,12 +12,13 @@ void KirinHyphaProcessorBase::normalizeSpectrumSelectionForInputChannels (int ch
         analysisApplication.requestChanged();
         return;
     }
-    if (preferredSpectrumChannelMode.load (std::memory_order_acquire)
-            == KIRIN_SPECTRUM_CHANNEL_SIDE)
-        preferredSpectrumChannelMode.store (
-            KIRIN_SPECTRUM_CHANNEL_LR, std::memory_order_release);
     const auto displayed = preferredSpectrumDisplaySelection.load (std::memory_order_acquire);
-    if (displayed == KIRIN_SPECTRUM_CHANNEL_SIDE || displayed == KIRIN_SPECTRUM_SELECTION_MID_SIDE)
+    const bool stereoSelection = displayed == KIRIN_SPECTRUM_CHANNEL_SIDE
+                              || displayed == KIRIN_SPECTRUM_SELECTION_MID_SIDE;
+    if (stereoSelection || preferredSpectrumChannelMode.load (std::memory_order_acquire)
+                              == KIRIN_SPECTRUM_CHANNEL_SIDE)
+        preferredSpectrumChannelMode.store (KIRIN_SPECTRUM_CHANNEL_LR, std::memory_order_release);
+    if (stereoSelection)
         preferredSpectrumDisplaySelection.store (KIRIN_SPECTRUM_CHANNEL_LR, std::memory_order_release);
 
     auto demand = requestedAnalysisDemand();
@@ -29,7 +30,8 @@ void KirinHyphaProcessorBase::normalizeSpectrumSelectionForInputChannels (int ch
         analysisApplication.requestChanged();
     }
     else if (hypha::analysis::usesChannelMode (demand.kind)
-             && demand.channelMode == KIRIN_SPECTRUM_CHANNEL_SIDE)
+             && (demand.channelMode == KIRIN_SPECTRUM_CHANNEL_SIDE
+                 || (stereoSelection && demand.kind == hypha::analysis::Kind::spectrum)))
     {
         demand.channelMode = KIRIN_SPECTRUM_CHANNEL_LR;
         analysisDemandOwner.replaceCurrentRequest (demand);
