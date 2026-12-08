@@ -337,17 +337,21 @@ private:
         if (motionOwner != owner)
         {
             motionOwner = owner; motionHost = p.host; motionAge = limit + 1; haveMotionStep = false; parkedMotionCredits = 0;
+            motionSpaced = endedRapid = false;
             motionReceipt.store (owner, std::memory_order_release);
         }
         motionAge = std::min (limit + 1, motionAge + std::max (0, frames));
         if (!p.hostPending && p.host != motionHost)
         {
             const bool recurring = haveMotionStep && motionAge <= limit;
+            if (recurring && motionAge >= interval) motionSpaced = true; // a step far enough apart to be heard anew
+            endedRapid = false;
             motionReceipt.store (owner | static_cast<std::uint64_t> (recurring), std::memory_order_release);
             motionHost = p.host; motionAge = 0; haveMotionStep = true;
         }
         else if (motionAge > limit && haveMotionStep)
         {
+            endedRapid = !motionSpaced; motionSpaced = false; // only steps too rapid to hear anew
             haveMotionStep = false; parkedMotionCredits = 0;
             motionReceipt.store (owner, std::memory_order_release);
         }
@@ -402,24 +406,30 @@ private:
         const auto old = played.load (std::memory_order_relaxed);
         const bool sameTrial = answerEpoch == cmd.epoch() && (old >> 32) == cmd.epoch();
         const bool departedMotion = sameTrial && answerPosition.moving && !position.moving;
+        // Rapid-only motion ended and K never stepped after both sources actually sounded at it:
+        // those two receipts are of this very position. Restored or older bits are not kept.
+        const bool heardBothHere = departedMotion && endedRapid && answerPosition.host == position.host
+            && answerPosition.correction == position.correction && (old & heardHere & 3u) == 3u && !vote.changed (position);
         const bool settlingSameHost = sameTrial && relistening && !departedMotion && answerPosition.host == position.host
             && answerPosition.correction != position.correction && (old & 3u) == 0;
         if (!sameTrial || departedMotion) parkedMotionCredits = 0;
         else if (!answerPosition.moving && answerPosition.host != position.host && (old & relistenBit) == 0)
             parkedMotionCredits = old & (3u | unlistenedBit);
         const auto movingCredits = sameTrial && position.moving ? (old | parkedMotionCredits) & (3u | unlistenedBit) : 0u;
-        relistening = !position.moving && (departedMotion || vote.changed (position)
+        relistening = !position.moving && !heardBothHere && (departedMotion || vote.changed (position)
             || (sameTrial && (old & (3u | relistenBit)) != 0));
         if (!settlingSameHost || position.moving)
             relistenStartingSource = relistening && !oppositePressAt (cmd, position) ? cmd.stimulus() : 0;
         answerEpoch = cmd.epoch(); answerPosition = position;
-        answerWarmFrames = answerFrames = 0;
+        answerWarmFrames = answerFrames = 0; heardHere = 0;
         publishCredit ((static_cast<std::uint64_t> (cmd.epoch()) << 32)
-            | movingCredits | (movingCredits ? unlistenedBit : 0u) | (relistening ? relistenBit : 0));
+            | movingCredits | (movingCredits ? unlistenedBit : 0u)
+            | (heardBothHere ? old & (3u | unlistenedBit) : 0u) | (relistening ? relistenBit : 0));
         return true;
     }
     void earn (BlindCommand cmd, std::uint64_t mark) noexcept
     {
+        heardHere |= cmd.stimulus() == 1 ? 1u : 2u; // actually earned at the current answer position
         const auto prior = played.load (std::memory_order_relaxed);
         const auto mask = (prior >> 32) == cmd.epoch() ? (prior & (3u | unlistenedBit | relistenBit)) : 0u;
         const auto next = (static_cast<std::uint64_t> (cmd.epoch()) << 32) | mask | (cmd.stimulus() == 1 ? 1u : 2u) | mark;
@@ -461,9 +471,9 @@ private:
     std::atomic<std::uint64_t> voteSequence { 0 }, voteHost { 0 }, voteCorrection { 0 };
     std::atomic<bool> votePresent { false }, voteMoving { false }, playedMoving { false }, pressedMoving { false };
     std::atomic<std::uint64_t> motionReceipt { 0 }, motionSeries { 1 };
-    std::uint64_t motionHost = 0, motionOwner = 0, parkedMotionCredits = 0; // Audio Thread only
+    std::uint64_t motionHost = 0, motionOwner = 0, parkedMotionCredits = 0, heardHere = 0; // Audio Thread only
     std::int64_t motionAge = 0;
-    bool haveMotionStep = false;
+    bool haveMotionStep = false, motionSpaced = false, endedRapid = false;
 };
 static_assert (std::atomic<std::uint64_t>::is_always_lock_free, "Blind receipts must be lock-free");
 }
