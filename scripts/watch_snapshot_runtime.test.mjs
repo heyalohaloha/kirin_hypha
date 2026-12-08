@@ -55,6 +55,7 @@ test('shipping Watch snapshots reach the display model and respect publication r
     writeFileSync(source, `
 #include "watch_snapshot_runtime.h"
 #include "PluginEditorObservatoryW5.h"
+#include "HyphaLiveDeltaFramePoll.h"
 ${method(view, 'bool View::setWatchDisplay')}
 ${method(session, 'void View::invalidateSessionPresentation()')}
 ${method(session, 'bool View::retainSessionPoll')}

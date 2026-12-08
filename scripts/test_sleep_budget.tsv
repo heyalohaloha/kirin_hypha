@@ -10,7 +10,8 @@ crates/kirin_hypha_ffi/src/pair_preview_service_tests.rs	1
 crates/kirin_hypha_ffi/tests/idle_keep_notice.rs	4
 crates/kirin_hypha_ffi/tests/measurement_pair_recovery.rs	2
 crates/kirin_hypha_ffi/tests/pairing_candidates.rs	3
-crates/kirin_hypha_ffi/tests/parity.rs	32
+crates/kirin_hypha_ffi/tests/parity.rs	31
+crates/kirin_hypha_ffi/tests/parity_parts/stale_keep.rs	1
 crates/kirin_hypha_ffi/tests/record_auxiliary_cuts.rs	1
 crates/kirin_hypha_ffi/tests/support/paired_record.rs	1
 crates/kirin_hypha_ffi/tests/support/pairing_candidates_local_blind.rs	2
