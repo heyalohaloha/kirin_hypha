@@ -1,10 +1,10 @@
 #import <AppKit/AppKit.h>
 #include "HelperLive.h"
+#include "HelperLaunchContract.h"
 #include "TapWireAdapter.h"
 #include <array>
 #include <cerrno>
 #include <cstring>
-#include <climits>
 #include <fcntl.h>
 #include <cstdio>
 #include <sys/socket.h>
@@ -134,24 +134,14 @@ int main(int argc, const char* argv[])
     @autoreleasepool {
         if (argc == 2 && std::strcmp(argv[1], "--synthetic-smoke") == 0)
             return syntheticSmoke();
-        const bool isolate = argc==6 && std::strcmp(argv[5],"--isolate-qa-source")==0;
-        if ((argc != 5 && !isolate) || std::strcmp(argv[1], "--receiver-fd") != 0
-                                   || std::strcmp(argv[3], "--source-pid") != 0) return 78;
-        const auto readNumber=[](const char* text) {
-            char* end{};
-            errno=0;
-            const auto value=std::strtol(text,&end,10);
-            return errno || !end || end==text || *end || value<1 || value>INT_MAX
-                ? -1 : static_cast<int>(value);
-        };
-        const auto fd=readNumber(argv[2]);
-        const auto pid=readNumber(argv[4]);
-        if (pid<1 || pid==getpid()) return 78;
+        const auto options=mac::parseQaLaunch(argc,argv);
+        if (!options || options.sourcePid==getpid()) return 78;
+        const auto fd=options.receiverFd, pid=options.sourcePid;
         const auto launcher=getppid();
         const auto source=mac::identifyProcess(pid,launcher);
         if (launcher<=1 || !source.pid || !mac::HelperLive::validEndpoint(fd,launcher)
             || fcntl(fd,F_SETFD,FD_CLOEXEC)==-1) return 78;
-        mac::HelperLive session(fd,launcher,isolate);
+        mac::HelperLive session(fd,launcher);
         auto* app=[NSApplication sharedApplication];
         __attribute__((objc_precise_lifetime)) AppHelperDelegate* delegate=[AppHelperDelegate new];
         delegate->live=&session;

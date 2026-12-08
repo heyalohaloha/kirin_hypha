@@ -1,4 +1,6 @@
 #include "TapWireAdapter.h"
+#include "HelperLaunchContract.h"
+#include "HelperAckProof.h"
 #include <array>
 using namespace hypha::app_compare::mac;
 static_assert(framesForBytes({44100, 2}, 16) == 2);
@@ -12,6 +14,38 @@ static_assert(framesForBytes({192000, 2}, 16) == 0);
 static_assert(framesForBytes({48000, 3}, 24) == 0);
 int main()
 {
+    const char* launch[] = {"helper", "--receiver-fd", "3", "--source-pid", "42", "--isolate-qa-source"};
+    const auto parsed = parseQaLaunch(6, launch);
+    if (!parsed || parsed.receiverFd != 3 || parsed.sourcePid != 42
+        || parseQaLaunch(5, launch)) return 6;
+    launch[5] = "--allow-direct-audio";
+    if (parseQaLaunch(6, launch)) return 7;
+    launch[5] = "--isolate-qa-source";
+    launch[2] = "2";
+    if (parseQaLaunch(6, launch)) return 8;
+    launch[2] = "3";
+    launch[4] = "2147483648";
+    if (parseQaLaunch(6, launch)) return 9;
+    launch[4] = " 42";
+    if (parseQaLaunch(6, launch)) return 10;
+    launch[4] = "1";
+    if (parseQaLaunch(6, launch)) return 11;
+    using Event = HelperAckProof::Event;
+    HelperAckProof proof;
+    proof.reset({1,2,3,4});
+    wire::Control ack{{1,2,3,4},wire::ControlEvent::ack,wire::State::idle,wire::Cause::none,wire::Ack::received};
+    if (proof.accept(ack,false)!=Event::receipt || proof.confirmedE() || proof.confirmedA()) return 12;
+    ack.ack=wire::Ack::eOutput; ack.state=wire::State::audioValid;
+    if (proof.accept(ack,false)!=Event::invalid || proof.confirmedE()) return 13;
+    auto stale=ack; stale.identity.formatGeneration=1;
+    if (proof.accept(stale,true)!=Event::stale || proof.confirmedE()) return 14;
+    if (proof.accept(ack,true)!=Event::eOutput || !proof.confirmedE() || proof.confirmedA()) return 15;
+    ack.ack=wire::Ack::aRestored; ack.state=wire::State::interrupted;
+    if (proof.accept(ack,true)!=Event::aRestored || proof.confirmedE() || !proof.confirmedA()) return 16;
+    ack.ack=wire::Ack::directRestored;
+    if (proof.accept(ack,true)!=Event::invalid) return 17;
+    proof.invalidate();
+    if (proof.confirmedE() || proof.confirmedA()) return 18;
     for (const auto rate : {44100u, 48000u, 96000u})
         for (const auto channels : {1u, 2u})
         {

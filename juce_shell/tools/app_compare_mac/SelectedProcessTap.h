@@ -41,7 +41,7 @@ public:
     // Only on the helper's serialized control thread. 'explicitStart' is the UI decision,
     // not an OS permission override. Core Audio owns the system-audio consent.
     StartResult start(ProcessIdentity selected, bool explicitStart, std::uint64_t generation,
-                      BlockSink, InvalidateSink, void* context, bool isolateQaSource = false);
+                      BlockSink, InvalidateSink, void* context);
     // Called by the permission/lifecycle controller, independently of callback delivery.
     // Unknown or revoked authorization fails closed; this never starts a new tap.
     bool service(bool permissionStillKnown) noexcept;

@@ -105,14 +105,13 @@ SelectedProcessTap::~SelectedProcessTap() { stop(); }
 
 StartResult SelectedProcessTap::start(ProcessIdentity selected, bool explicitStart,
                                       std::uint64_t generation, BlockSink sink,
-                                      InvalidateSink invalidate, void* context, bool isolateQaSource)
+                                      InvalidateSink invalidate, void* context)
 {
     if (!explicitStart || generation == 0 || generation <= impl->lastStarted)
         return StartResult::explicitStartRequired;
     if (!sameProcess(selected) || !sink || !invalidate)
         return StartResult::targetUnavailable;
     stop();
-    (void)isolateQaSource;
 #if HYPHA_SAB_PROCESS_TAP
     if (@available(macOS 14.2, *))
     {
@@ -131,9 +130,10 @@ StartResult SelectedProcessTap::start(ProcessIdentity selected, bool explicitSta
         CATapDescription* description = [[CATapDescription alloc] initStereoMixdownOfProcesses:@[@(process)]];
         description.privateTap = YES;
         description.exclusive = NO;
-        // Opt-in only for the launcher-owned QA source that was selected.
-        // Core Audio restores direct playback when this private tap stops.
-        description.muteBehavior = isolateQaSource ? CATapMutedWhenTapped : CATapUnmuted;
+        // This mode is exclusively the launcher-owned, explicitly selected QA source.
+        // Never open an unmuted tap that could duplicate E. This affects only this
+        // tap while running; it does not set any global or application mute setting.
+        description.muteBehavior = CATapMutedWhenTapped;
         description.UUID = [NSUUID UUID];
         if (AudioHardwareCreateProcessTap(description, &s.tap) != noErr)
             return failed();

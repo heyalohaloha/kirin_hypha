@@ -1,5 +1,6 @@
 #pragma once
 #include "TapWireAdapter.h"
+#include "HelperAckProof.h"
 #include <array>
 #include <cerrno>
 #include <sys/un.h>
@@ -20,10 +21,10 @@ class HelperLive {
     std::atomic<bool> invalid{false};
     TapWireAdapter adapter{};
     SelectedProcessTap tap;
+    HelperAckProof proof;
     int fd;
     bool active{};
     bool disconnected{};
-    const bool isolateQaSource;
     const pid_t launcher;
     std::uint32_t generation{};
     static constexpr auto ackBytes=wire::headerBytes+wire::controlBytes;
@@ -98,8 +99,8 @@ public:
         for(std::size_t i=unnamed;i<len;++i) if(bytes[i]) return false;
         return true;
     }
-    explicit HelperLive(int fdIn,pid_t launcherPid,bool isolate=false)
-        :fd(fdIn),isolateQaSource(isolate),launcher(launcherPid) {
+    explicit HelperLive(int fdIn,pid_t launcherPid)
+        :fd(fdIn),launcher(launcherPid) {
         int yes=1;
         disconnected=setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof(yes))!=0;
     }
@@ -112,6 +113,7 @@ public:
         arc4random_buf(&adapter.identity.sessionLow, 16);
         adapter.identity.generation=++generation;
         adapter.identity.formatGeneration=1;
+        proof.reset(adapter.identity);
         adapter.clockDomain=1;
         adapter.tickNumerator=tb.numer; adapter.tickDenominator=tb.denom;
         // This grants precisely the launcher's private channel after user
@@ -137,18 +139,18 @@ public:
             if(incomingBytes!=incoming.size()) continue;
             incomingBytes=0;
             wire::Control c{};
-            if(wire::decodeControl(incoming.data()+4,ackBytes,c)!=wire::Error::none
-              || c.identity.formatGeneration!=1 || c.event!=wire::ControlEvent::ack
-              || c.ack!=wire::Ack::received) {
+            const auto event=wire::decodeControl(incoming.data()+4,ackBytes,c)==wire::Error::none
+                ? proof.accept(c, !waiting) : HelperAckProof::Event::invalid;
+            if(event==HelperAckProof::Event::invalid) {
                 disconnected=true; shutdown(fd,SHUT_RDWR); stop(); return false;
             }
-            // A late ACK from an explicit previous selection grants nothing.
-            if(c.identity.sessionLow!=adapter.identity.sessionLow || c.identity.sessionHigh!=adapter.identity.sessionHigh
-              || c.identity.generation!=adapter.identity.generation) continue;
+            // An output observation is not the start/heartbeat acknowledgement.
+            // Stale identities and observations cannot start, restart or prolong capture.
+            if(event!=HelperAckProof::Event::receipt) continue;
             lastAck=t;
             if(waiting) {
                 waiting=false;
-                if(tap.start(selected,true,adapter.identity.generation,&audio,&invalidate,this,isolateQaSource)!=StartResult::started
+                if(tap.start(selected,true,adapter.identity.generation,&audio,&invalidate,this)!=StartResult::started
                     || !control(wire::ControlEvent::state,wire::State::audioValid)) {
                     stop(); return false;
                 }
@@ -170,8 +172,12 @@ public:
         return true;
     }
     void stop() noexcept {
-        tap.stop(); // callbacks quiesce before queue wipe
+        // Stop forwarding first and put E's invalidation ahead of reopening its
+        // direct route. A sent packet is not proof of A restored or direct restored.
+        invalid.store(true,std::memory_order_release);
+        proof.invalidate();
         if(active) control(wire::ControlEvent::invalidate,wire::State::stopped);
+        tap.stop(); // callbacks quiesce before queue wipe
         active=false; waiting=false;
         for(auto& slot:queue) { wipe(slot.bytes); slot.size=0; }
         read.store(0); write.store(0); invalid.store(false);
