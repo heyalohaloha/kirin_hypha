@@ -4,7 +4,7 @@
 #include "HelperLaunchContract.h"
 #include "HelperProductCloseReceiver.h"
 #include "HelperProductAudioSender.h"
-#include "ProductPickerRows.h"
+#include "ProductPickerSheet.h"
 #include "TapWireAdapter.h"
 #include <array>
 #include <cerrno>
