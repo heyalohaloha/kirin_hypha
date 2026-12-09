@@ -371,6 +371,48 @@ mod tests {
     }
 
     #[test]
+    fn partial_curve_keeps_evaluated_gap_and_unmeasured_position_distinct_on_readback() {
+        use crate::measure_presentation::{CurveCoverage, Mark};
+        let (context, mut doc) = fixture();
+        let points = &mut doc.results[0].curve;
+        points[1].state = MeasureState::LowCoherence;
+        points[1].value = None;
+        points[1].spread = None;
+        points.push(PlotPoint {
+            frequency_hz: 300.0,
+            value: None,
+            spread: None,
+            state: MeasureState::NotMeasured,
+            evidence: None,
+        });
+        let expected = CurveCoverage {
+            planned: 3,
+            evaluated: 2,
+            drawable: 1,
+        };
+        let mut owner = MeasureResultOwner::new().unwrap();
+        let ticket = owner.begin(context).unwrap();
+        owner.accept(ticket, doc).unwrap();
+        let accepted = owner.result(ticket).unwrap();
+        let curve = accepted.curve_by_id("response").unwrap().unwrap();
+        assert_eq!(curve.coverage(), expected);
+        assert_eq!(curve.points()[1].1.mark(), Mark::Gap);
+        assert_eq!(curve.points()[1].1.tag(), Some("NONLINEAR"));
+        assert_eq!(curve.points()[2].1.mark(), Mark::Empty);
+        assert_eq!(curve.points()[2].1.tag(), None);
+        assert_eq!(curve.ordinary_segments().count(), 0);
+
+        let mut json = Vec::new();
+        accepted.write_local_json(&mut json).unwrap();
+        let reopened = read_local_json(json.as_slice()).unwrap();
+        let from_disk = reopened.results[0]
+            .prepare_curve(reopened.sample_rate_hz)
+            .unwrap();
+        assert_eq!(from_disk.coverage(), expected);
+        assert_eq!(from_disk.points(), curve.points());
+    }
+
+    #[test]
     fn pair_identity_uses_the_entire_opaque_id_and_rejects_paths_before_dispatch() {
         let (context, doc) = fixture();
         let mut owner = MeasureResultOwner::new().unwrap();

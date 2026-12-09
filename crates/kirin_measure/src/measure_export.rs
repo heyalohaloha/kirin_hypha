@@ -1,5 +1,7 @@
 //! U31 local, non-realtime measurement document. No audio, paths or sender.
-use crate::measure_presentation::{ordinary_segments, visual_point, MeasureState, VisualPoint};
+use crate::measure_presentation::{
+    ordinary_segments, visual_point, CurveCoverage, MeasureState, VisualPoint,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::io::{self, Read, Write};
@@ -312,6 +314,10 @@ impl PreparedMetricCurve<'_> {
 
     pub fn points(&self) -> &[(f64, VisualPoint)] {
         &self.points
+    }
+
+    pub fn coverage(&self) -> CurveCoverage {
+        CurveCoverage::from_planned_grid(&self.points)
     }
 
     pub fn ordinary_segments(&self) -> impl Iterator<Item = [(f64, f64); 2]> + '_ {

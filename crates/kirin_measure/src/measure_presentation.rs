@@ -33,11 +33,17 @@ pub enum Mark {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VisualPoint {
+    state: MeasureState,
     mark: Mark,
     tag: Option<&'static str>,
 }
 
 impl VisualPoint {
+    /// The underlying result status, independent of what can be drawn.
+    pub fn state(self) -> MeasureState {
+        self.state
+    }
+
     pub fn mark(self) -> Mark {
         self.mark
     }
@@ -87,7 +93,36 @@ pub fn visual_point(state: MeasureState, a: Option<f64>, b: Option<f64>) -> Visu
         NotMeasured => (Mark::Empty, None),
         Changed => (Mark::Gap, Some("CHANGED")),
     };
-    VisualPoint { mark, tag }
+    VisualPoint { state, mark, tag }
+}
+
+/// §3-3/§4-2: completed observations are not all drawable values. Keep
+/// unattempted positions separate when a capture stops partway through.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CurveCoverage {
+    pub planned: usize,
+    pub evaluated: usize,
+    pub drawable: usize,
+}
+
+impl CurveCoverage {
+    /// The result grid includes explicit placeholders for unmeasured points.
+    /// Never use a filtered line or the summary row as the denominator.
+    pub fn from_planned_grid(points: &[(f64, VisualPoint)]) -> Self {
+        let mut coverage = Self {
+            planned: points.len(),
+            ..Self::default()
+        };
+        for &(_, point) in points {
+            match point.state() {
+                // CHANGED annotates earlier evidence, not a new observation.
+                MeasureState::NotMeasured | MeasureState::Changed => {}
+                _ => coverage.evaluated += 1,
+            }
+            coverage.drawable += usize::from(point.ordinary_line_value().is_some());
+        }
+        coverage
+    }
 }
 
 /// At most one ordinary segment from each adjacent measured pair. Consumers
