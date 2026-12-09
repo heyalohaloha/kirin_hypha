@@ -257,7 +257,7 @@ impl AcceptedMeasure<'_> {
 
 #[path = "measure_result_comparison.rs"]
 mod comparison;
-pub use comparison::{ChangedMetric, ResultComparison};
+pub use comparison::{ChangedMetric, ComparedMetric, ResultComparison};
 
 #[path = "measure_result_adapter.rs"]
 pub mod adapter;

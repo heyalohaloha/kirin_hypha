@@ -1,6 +1,6 @@
 //! §3-2 and §4-2: only evidence under the same conditions annotates a
 //! previous result. An annotation is not a mutation of its underlying data.
-use crate::measure_export::{MeasureDocument, Metric, PlotPoint};
+use crate::measure_export::{ExportError, MeasureDocument, Metric, PlotPoint, PreparedMetricCurve};
 use crate::measure_presentation::MeasureState;
 
 const CHANGE_DB: f64 = 0.05;
@@ -20,9 +20,51 @@ pub struct ResultComparison<'a> {
     pub changes: &'a [ChangedMetric],
 }
 
+/// Exact selected series side by side. The label belongs only to a
+/// previous summary or previous frequency position with comparison evidence.
+pub struct ComparedMetric<'a> {
+    pub previous: PreparedMetricCurve<'a>,
+    pub current: PreparedMetricCurve<'a>,
+    changes: &'a [ChangedMetric],
+}
+
+impl ComparedMetric<'_> {
+    fn selected_changes(&self) -> impl Iterator<Item = &ChangedMetric> {
+        self.changes
+            .iter()
+            .filter(|change| change.id == self.previous.id)
+    }
+
+    pub fn previous_summary_tag(&self) -> Option<&'static str> {
+        self.selected_changes()
+            .any(|change| change.frequency_hz.is_none())
+            .then_some("CHANGED")
+    }
+
+    pub fn previous_curve_tags(&self) -> impl Iterator<Item = (f64, &'static str)> + '_ {
+        self.selected_changes()
+            .filter_map(|change| Some((change.frequency_hz?, "CHANGED")))
+    }
+}
+
 impl ResultComparison<'_> {
+    /// Whole-document comparison indicator, not a tag for every row.
     pub fn previous_tag(&self) -> &'static str {
         "CHANGED"
+    }
+
+    pub fn metric(&self, id: &str) -> Result<Option<ComparedMetric<'_>>, ExportError> {
+        let (Some(previous), Some(current)) = (
+            unique(&self.previous.results, id),
+            unique(&self.current.results, id),
+        ) else {
+            return Ok(None);
+        };
+        Ok(Some(ComparedMetric {
+            previous: previous.prepare_curve(self.previous.sample_rate_hz)?,
+            current: current.prepare_curve(self.current.sample_rate_hz)?,
+            changes: self.changes,
+        }))
     }
 }
 
@@ -143,6 +185,44 @@ mod tests {
             }]
         );
         assert!(owner.comparison(old_ticket).is_none());
+    }
+
+    #[test]
+    fn selected_comparison_marks_only_previous_changed_frequency_after_rows_reorder() {
+        let (context, mut old) = fixture();
+        let mut unaffected = old.results[0].clone();
+        unaffected.id = "unaffected".into();
+        old.results.push(unaffected);
+        let mut new = old.clone();
+        new.measured_at_unix_ms += 1;
+        new.results[0].curve[0].value = Some(0.0);
+        new.results.reverse();
+
+        let mut owner = MeasureResultOwner::new().unwrap();
+        let original = owner.begin(context.clone()).unwrap();
+        owner.accept(original, old).unwrap();
+        let result = owner.begin(context).unwrap();
+        owner.accept(result, new).unwrap();
+        let compare = owner.comparison(result).unwrap();
+
+        let response = compare.metric("response").unwrap().unwrap();
+        assert_eq!(response.previous_summary_tag(), None);
+        assert_eq!(
+            response.previous_curve_tags().collect::<Vec<_>>(),
+            [(100.0, "CHANGED")]
+        );
+        assert_eq!(
+            response.previous.points()[0].1.ordinary_line_value(),
+            Some(-1.0)
+        );
+        assert_eq!(
+            response.current.points()[0].1.ordinary_line_value(),
+            Some(0.0)
+        );
+        let unaffected = compare.metric("unaffected").unwrap().unwrap();
+        assert_eq!(unaffected.previous_summary_tag(), None);
+        assert_eq!(unaffected.previous_curve_tags().count(), 0);
+        assert!(compare.metric("unknown").unwrap().is_none());
     }
 
     #[test]
