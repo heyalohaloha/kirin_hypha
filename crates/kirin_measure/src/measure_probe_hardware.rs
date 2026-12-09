@@ -2,6 +2,8 @@
 
 use crate::measure_probe_delay::{consistent_pilot_takes, DelayError, PilotTake};
 
+#[path = "measure_hardware_noise.rs"]
+pub mod noise;
 #[path = "measure_hardware_response.rs"]
 pub mod response;
 
