@@ -259,6 +259,10 @@ impl AcceptedMeasure<'_> {
 mod comparison;
 pub use comparison::{ChangedMetric, ComparedMetric, ResultComparison};
 
+#[path = "measure_signal_selection.rs"]
+mod signal_selection;
+pub use signal_selection::SignalPointSelection;
+
 #[path = "measure_result_adapter.rs"]
 pub mod adapter;
 
