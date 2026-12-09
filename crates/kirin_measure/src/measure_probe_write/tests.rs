@@ -1,5 +1,5 @@
 use super::*;
-use crate::measure_probe_gate::{HostFormat, Route, Transport, Wrapper};
+use crate::measure_probe_gate::{HostFormat, PostMuteProof, Route, Transport, Wrapper};
 use crate::measure_probe_signal::{Probe, ProbePlan};
 
 const ROUTE: Route = Route {
