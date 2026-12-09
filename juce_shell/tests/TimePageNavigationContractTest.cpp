@@ -73,13 +73,17 @@ void verifyTimePageNavigationContract()
     navigation.setPresentationContext (presentation::forEditor (600, 400));
     navigation.setSize (322, 24);
     navigation.setDirect (true);
-    KIRIN_TIME_NAV_REQUIRE (navigation.visibleDirectTabCount() == 5);
+    KIRIN_TIME_NAV_REQUIRE (! analysis_navigation::drumEntryInRelease);
+    KIRIN_TIME_NAV_REQUIRE (navigation.visibleDirectTabCount() == 4);
     navigation.setRunAvailable (true);
-    KIRIN_TIME_NAV_REQUIRE (navigation.visibleDirectTabCount() == 5);
+    KIRIN_TIME_NAV_REQUIRE (navigation.visibleDirectTabCount() == 4);
+    navigation.setDrumAvailable (true); // TRACK must not reopen the shipped feature.
+    KIRIN_TIME_NAV_REQUIRE (navigation.visibleDirectTabCount() == 4);
     navigation.setPage (Page::attack);
-    const auto attack = render (navigation);
+    KIRIN_TIME_NAV_REQUIRE (navigation.page() == Page::meters);
+    const auto history = render (navigation);
     navigation.setPage (Page::perceptual);
-    KIRIN_TIME_NAV_REQUIRE (differentPixels (attack, render (navigation)) > 20);
+    KIRIN_TIME_NAV_REQUIRE (differentPixels (history, render (navigation)) > 20);
 
     const auto outputPath = juce::SystemStats::getEnvironmentVariable (
         "KIRIN_UI_TIME_NAV_OUTPUT", {});
@@ -87,24 +91,32 @@ void verifyTimePageNavigationContract()
     {
         auto output = juce::File (outputPath).createOutputStream();
         KIRIN_TIME_NAV_REQUIRE (output != nullptr);
-        KIRIN_TIME_NAV_REQUIRE (juce::PNGImageFormat().writeImageToStream (attack, *output));
+        KIRIN_TIME_NAV_REQUIRE (juce::PNGImageFormat().writeImageToStream (history, *output));
     }
 
     navigation.setDirect (false);
     navigation.setPresentationContext (presentation::forEditor (300, 200));
     navigation.setSize (72, 24);
     KIRIN_TIME_NAV_REQUIRE (navigation.visibleDirectTabCount() == 0);
+    const auto* cycle = dynamic_cast<juce::TextButton*> (navigation.findChildWithID ("time-page-cycle"));
+    const auto* drum = navigation.findChildWithID ("time-page-drum");
+    KIRIN_TIME_NAV_REQUIRE (cycle != nullptr && drum != nullptr && ! drum->isVisible());
     KIRIN_TIME_NAV_REQUIRE (visiblePixels (render (navigation)) > 50);
-    navigation.setDirect (true);
-    navigation.setDrumAvailable (false);
-    KIRIN_TIME_NAV_REQUIRE (navigation.visibleDirectTabCount() == 4);
-    navigation.setPage (Page::attack);
-    KIRIN_TIME_NAV_REQUIRE (navigation.page() == Page::meters);
-    navigation.setDrumAvailable (true);
-    KIRIN_TIME_NAV_REQUIRE (navigation.visibleDirectTabCount() == 5);
-    navigation.setPage (Page::attack);
-    navigation.setDrumAvailable (false);
-    KIRIN_TIME_NAV_REQUIRE (navigation.page() == Page::meters);
+    for (const bool track : { true, false })
+    {
+        navigation.setPage (Page::meters);
+        navigation.setDrumAvailable (track);
+        auto expectedShortcut = Page::meters;
+        for (const auto expected : { Page::run, Page::perceptual, Page::absolute, Page::meters })
+        {
+            cycle->onClick(); // The actual TIME detail control used by compact windows.
+            KIRIN_TIME_NAV_REQUIRE (navigation.page() == expected && ! drum->isVisible());
+            expectedShortcut = analysis_navigation::stepPublicTimePage (expectedShortcut, 1, track);
+            KIRIN_TIME_NAV_REQUIRE (expectedShortcut == expected);
+        }
+        KIRIN_TIME_NAV_REQUIRE (analysis_navigation::stepPublicTimePage (Page::perceptual, -1, track) == Page::run);
+        KIRIN_TIME_NAV_REQUIRE (analysis_navigation::publicPage (Page::attack, track) == Page::meters);
+    }
     KIRIN_TIME_NAV_REQUIRE (meter_context::drumAttackAvailable (meter_context::MeterContext::trackStem));
     KIRIN_TIME_NAV_REQUIRE (! meter_context::drumAttackAvailable (meter_context::MeterContext::twoMix));
 }

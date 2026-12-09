@@ -16,10 +16,7 @@ TimePageNavigation::TimePageNavigation()
     compactCycle.setColour (juce::TextButton::textColourOffId, COL_SPECTRUM_DELTA);
     compactCycle.onClick = [this]
     {
-        auto next = analysis_navigation::nextTimePage (selectedPage);
-        if (! drumAvailable && next == Page::attack)
-            next = analysis_navigation::nextTimePage (next);
-        choose (next);
+        choose (analysis_navigation::stepPublicTimePage (selectedPage, 1, drumAvailable));
     };
     for (auto* button : { &historyButton, &runButton, &attackButton, &sharpButton, &liveButton })
         addChildComponent (button);
@@ -56,7 +53,7 @@ void TimePageNavigation::setRunAvailable (bool value)
 
 void TimePageNavigation::setPage (Page value)
 {
-    if (value == Page::attack && ! drumAvailable) value = Page::meters;
+    value = analysis_navigation::publicPage (value, drumAvailable);
     value = analysis_navigation::isTimePage (value) ? value : Page::meters;
     if (selectedPage == value)
         return;
@@ -75,6 +72,7 @@ void TimePageNavigation::setDirect (bool value)
 
 void TimePageNavigation::setDrumAvailable (bool value)
 {
+    value = analysis_navigation::publicDrumAvailable (value);
     if (drumAvailable == value) return;
     drumAvailable = value;
     if (! value && selectedPage == Page::attack) selectedPage = Page::meters;
@@ -133,10 +131,10 @@ void TimePageNavigation::updateControls()
         : selectedPage == Page::perceptual
             ? analysis_ui::switchViewTooltip ("Sharpness Delta")
             : analysis_ui::switchViewTooltip ("POST live facts"));
-    for (auto* button : { &historyButton, &runButton, &attackButton, &sharpButton, &liveButton })
+    for (auto* button : { &historyButton, &runButton, &sharpButton, &liveButton })
         button->setVisible (direct);
-    runButton.setVisible (direct);
     attackButton.setVisible (direct && drumAvailable);
+    attackButton.setEnabled (drumAvailable);
     historyButton.setToggleState (selectedPage == Page::meters, juce::dontSendNotification);
     runButton.setToggleState (selectedPage == Page::run, juce::dontSendNotification);
     attackButton.setToggleState (selectedPage == Page::attack, juce::dontSendNotification);

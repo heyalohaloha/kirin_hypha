@@ -195,7 +195,7 @@ hypha::watch::ViewCodes KirinHyphaEditor::readWatchView (bool& blind)
                 view[1] = 3; // PRE TIME has the existing history page only.
                #else
                 using Page = hypha::analysis_navigation::Page;
-                switch (analysisPage)
+                switch (hypha::analysis_navigation::publicPage (analysisPage))
                 {
                     case Page::meters:     view[1] = 3; break;
                     case Page::run:        view[1] = 4; break;

@@ -196,7 +196,7 @@ hypha::capture::Snapshot KirinHyphaEditor::freezeObservatoryCapture (int width, 
                                              : static_cast<juce::Component*> (&perceptualView);
         else if (analysisPage == AnalysisPage::absolute)
             external = &absoluteView;
-        else if (analysisPage == AnalysisPage::attack)
+        else if (hypha::analysis_navigation::drumEntryInRelease && analysisPage == AnalysisPage::attack)
         {
             external = &attackView;
             attackView.advanceCapturePresentationAt (juce::Time::getMillisecondCounterHiRes());

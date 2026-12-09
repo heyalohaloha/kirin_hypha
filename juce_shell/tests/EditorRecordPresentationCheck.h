@@ -43,7 +43,7 @@ void verifyRecordBodyOwnership()
         { Domain::frequency, AnalysisPage::spectrum, spectrum, "FREQ" },
         { Domain::time, AnalysisPage::perceptual, absolute, "SHARP" },
         { Domain::time, AnalysisPage::absolute, absolute, "LIVE" },
-        { Domain::time, AnalysisPage::attack, attack, "ATTACK" },
+        { Domain::time, AnalysisPage::attack, nullptr, "LEGACY ATTACK → HISTORY" },
         { Domain::space, AnalysisPage::meters, nullptr, "SPACE" },
         { Domain::level, AnalysisPage::meters, nullptr, "LEVEL" },
     }};
@@ -54,6 +54,11 @@ void verifyRecordBodyOwnership()
         {
             (editor.get()->*testMember (SetAnalysisPage {})) (test.page);
             require (test.expected->isVisible(), "selected analysis owns its body");
+        }
+        else if (test.page == AnalysisPage::attack)
+        {
+            (editor.get()->*testMember (SetAnalysisPage {})) (test.page);
+            require (! attack->isVisible(), "the legacy DRUM view cannot own the Record or Capture body");
         }
         const auto domainBefore = view->domain();
         const auto editorBody = editor->getLocalArea (view, view->analysisBodyBounds());

@@ -156,7 +156,7 @@ private:
     using AnalysisPage = hypha::analysis_navigation::Page;
     void requestTimePage (AnalysisPage page);
     void setAnalysisPage (AnalysisPage page);
-    void leaveDrumOutsideTrack(); // DRUM open in 2MIX: METERS, and the notice says why
+    void leaveDrumOutsideTrack(); // Normalize stale DRUM to HISTORY without a notice.
     void configureSharpnessAnalysis (int pairStatus);
     void configureSpectrumAnalysis();
     hypha::analysis::Demand desiredAnalysisDemand() const noexcept;

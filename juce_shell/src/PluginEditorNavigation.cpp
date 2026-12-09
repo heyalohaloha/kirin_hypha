@@ -71,29 +71,16 @@ void KirinHyphaEditor::requestObservationTarget (hypha::observatory::Observation
 void KirinHyphaEditor::requestTimePage (AnalysisPage page)
 {
     if (refusedByBlind() || observatoryDomain != hypha::observatory::Domain::time) return;
-    if (page == AnalysisPage::attack
-        && ! hypha::meter_context::drumAttackAvailable (processorRef.meterContextPreference()))
-    {
-        showActionNotice ("DRUM: choose TRACK");
-        return;
-    }
     clearWatchTransient (true);
     if (observatoryDomain != hypha::observatory::Domain::time) setObservatoryDomain (hypha::observatory::Domain::time);
     setAnalysisPage (page);
     publishUserWatchView();
 }
 
-// The pages of TIME in their order, round and round. DRUM only where it can be read.
+// Cycle only the TIME pages exposed in this release.
 void KirinHyphaEditor::stepTimePage (int direction)
 {
-    std::vector<AnalysisPage> pages;
-    for (auto page : hypha::analysis_navigation::timePages)
-        if (page != AnalysisPage::attack
-            || hypha::meter_context::drumAttackAvailable (processorRef.meterContextPreference()))
-            pages.push_back (page);
-    const auto count = static_cast<int> (pages.size());
-    const auto at = std::find (pages.begin(), pages.end(), analysisPage);
-    const auto index = at == pages.end() ? 0 : static_cast<int> (std::distance (pages.begin(), at));
-    requestTimePage (pages[static_cast<size_t> ((index + direction + count) % count)]);
+    requestTimePage (hypha::analysis_navigation::stepPublicTimePage (analysisPage, direction,
+        hypha::meter_context::drumAttackAvailable (processorRef.meterContextPreference())));
 }
 #endif

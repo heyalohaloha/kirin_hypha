@@ -12,8 +12,8 @@ struct AutoNoticePage { using Type = analysis_navigation::Page KirinHyphaEditor:
 template struct PrivateAccess<AutoNoticePage, &KirinHyphaEditor::analysisPage>;
 struct AutoNoticeSetPage { using Type = void (KirinHyphaEditor::*) (analysis_navigation::Page); friend Type privateMember (AutoNoticeSetPage); };
 template struct PrivateAccess<AutoNoticeSetPage, &KirinHyphaEditor::setAnalysisPage>;
-struct AutoNoticeLeave { using Type = void (KirinHyphaEditor::*)(); friend Type privateMember (AutoNoticeLeave); };
-template struct PrivateAccess<AutoNoticeLeave, &KirinHyphaEditor::leaveDrumOutsideTrack>;
+struct DrumRestoreRefresh { using Type = void (KirinHyphaEditor::*)(); friend Type privateMember (DrumRestoreRefresh); };
+template struct PrivateAccess<DrumRestoreRefresh, &KirinHyphaEditor::refreshObservatory>;
 struct AutoNoticeFeedback { using Type = void (KirinHyphaEditor::*) (double, bool, const juce::String&); friend Type privateMember (AutoNoticeFeedback); };
 template struct PrivateAccess<AutoNoticeFeedback, &KirinHyphaEditor::updateFeedback>;
 struct AutoNoticeShown { using Type = juce::String KirinHyphaEditor::*; friend Type privateMember (AutoNoticeShown); };
@@ -33,21 +33,37 @@ inline void verifyAutomaticNoticeDelivery()
     std::unique_ptr<juce::AudioProcessorEditor> owner (processor.createEditorIfNeeded());
     auto* editor = dynamic_cast<KirinHyphaEditor*> (owner.get());
     require (editor != nullptr, "shipping editor exists");
-    (editor->*privateMember (AutoNoticeSetPage {})) (analysis_navigation::Page::attack);
-    require (editor->*privateMember (AutoNoticePage {}) == analysis_navigation::Page::attack, "DRUM is open");
+    using Page = analysis_navigation::Page;
+    for (const auto context : { meter_context::MeterContext::trackStem, meter_context::MeterContext::twoMix })
+    {
+        processor.setMeterContextPreference (context, false);
+        (editor->*privateMember (AutoNoticeSetPage {})) (Page::attack);
+        require (editor->*privateMember (AutoNoticePage {}) == Page::meters,
+                 "shipping editor denies DRUM in both meter contexts");
+    }
+    // Host restores a saved TIME state. Inject the surviving subpage that an
+    // earlier editor could retain, without fabricating a new serialized key.
+    processor.setObservatoryDomainPreference (hypha::observatory::stateValue (hypha::observatory::Domain::time));
+    juce::MemoryBlock saved;
+    processor.getStateInformation (saved);
+    editor->*privateMember (AutoNoticePage {}) = Page::attack;
+    processor.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
+    (editor->*privateMember (DrumRestoreRefresh {})) ();
+    require (editor->*privateMember (AutoNoticePage {}) == Page::meters,
+             "restoring saved TIME with a stale DRUM page opens HISTORY");
+
     const auto now = juce::Time::getMillisecondCounterHiRes() * 0.001;
-    (editor->*privateMember (AutoNoticeFeedback {})) (now, false, "Earlier notice");
-    processor.setMeterContextPreference (meter_context::MeterContext::twoMix, false);
-    (editor->*privateMember (AutoNoticeLeave {})) ();
-    require (editor->*privateMember (AutoNoticePage {}) == analysis_navigation::Page::meters, "2MIX opens HISTORY");
+    const auto automatic = privateMember (AutoNoticeCall {});
+    (editor->*privateMember (ShowToast {})) ("Earlier notice");
+    (editor->*automatic) ("Mode notice", true);
     (editor->*privateMember (AutoNoticeFeedback {})) (now, false, "Earlier notice");
     require (editor->*privateMember (AutoNoticeShown {}) == "Earlier notice", "earlier notice retains priority");
+    (editor->*privateMember (AutoNoticeUntil {}) = 0.0);
     (editor->*privateMember (AutoNoticeFeedback {})) (now, false, {});
     (editor->*privateMember (AutoNoticeFeedback {})) (now, false, {});
-    require (editor->*privateMember (AutoNoticeShown {}) == "2MIX has no DRUM; showing TIME / HISTORY",
+    require (editor->*privateMember (AutoNoticeShown {}) == "Mode notice",
              "deferred change notice names the actual page");
     (editor->*privateMember (ShowToast {})) ("Earlier notice");
-    const auto automatic = privateMember (AutoNoticeCall {});
     (editor->*automatic) ("First queued", true);
     (editor->*automatic) ("Withdrawn", true);
     (editor->*automatic) ("Withdrawn", false);
@@ -61,12 +77,8 @@ inline void verifyAutomaticNoticeDelivery()
     expire(); require (editor->*privateMember (AutoNoticeShown {}) == "Second queued", "later notice appears after the first");
     expire(); require ((editor->*privateMember (AutoNoticeShown {})).isEmpty(), "withdrawn notice is not shown");
     (editor->*privateMember (ShowToast {})) ("Earlier notice");
-    processor.setMeterContextPreference (meter_context::MeterContext::trackStem, false);
-    (editor->*privateMember (AutoNoticeSetPage {})) (analysis_navigation::Page::attack);
-    processor.setMeterContextPreference (meter_context::MeterContext::twoMix, false);
-    (editor->*privateMember (AutoNoticeLeave {})) ();
-    processor.setMeterContextPreference (meter_context::MeterContext::trackStem, false);
-    (editor->*privateMember (AutoNoticeLeave {})) ();
+    (editor->*automatic) ("Reverted mode", true);
+    (editor->*automatic) ("Reverted mode", false);
     expire(); require ((editor->*privateMember (AutoNoticeShown {})).isEmpty(), "reverting the change withdraws its waiting notice");
     (editor->*privateMember (ShowToast {})) ("Earlier notice");
     (editor->*automatic) ("First queued", true);

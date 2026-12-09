@@ -36,7 +36,7 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     addMouseListener (&unavailableClicks, true);
     analysisOwnerToken = processorRef.beginAnalysisUiSession();
    #if ! KIRIN_HYPHA_PRE_DISPLAY
-    const bool openAttackAtLaunch = isPost
+    const bool openAttackAtLaunch = hypha::analysis_navigation::drumEntryInRelease && isPost
         && juce::SystemStats::getEnvironmentVariable (
             hypha::attack_ui::activationEnvironmentVariable, {})
                .trim() == hypha::attack_ui::activationValue;
@@ -164,7 +164,8 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
         spectrumToggle.onClick = [this]
         {
             setAnalysisPage (analysisPage == AnalysisPage::meters
-                               ? AnalysisPage::attack : AnalysisPage::meters);
+                               ? hypha::analysis_navigation::publicPage (AnalysisPage::attack)
+                               : AnalysisPage::meters);
         };
         scaleRoot.addAndMakeVisible (spectrumToggle);
         timePageNavigation.onPageChange = [this] (AnalysisPage page) { requestTimePage (page); };

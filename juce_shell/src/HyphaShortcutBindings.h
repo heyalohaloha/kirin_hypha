@@ -138,7 +138,6 @@ inline constexpr Control controls[] {
     { "time-page-cycle", C::previousTimePage },
     { "time-page-history", C::previousTimePage },
     { "time-page-run", C::previousTimePage },
-    { "time-page-drum", C::previousTimePage },
     { "time-page-sharp", C::previousTimePage },
     { "time-page-live", C::previousTimePage },
     { "reference-a", C::referenceA },

@@ -217,6 +217,8 @@ void KirinHyphaEditor::visibilityChanged()
 void KirinHyphaEditor::refreshObservatory()
 {
    #if ! KIRIN_HYPHA_PRE_DISPLAY
+    // Same-domain host restore can leave an old subpage in this live editor.
+    leaveDrumOutsideTrack();
     if (localBlindOpen && ! processorRef.localBlindProductSupported())
         refreshLocalBlindProduct();
    #endif
