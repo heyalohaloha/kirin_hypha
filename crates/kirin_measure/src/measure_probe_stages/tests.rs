@@ -16,8 +16,8 @@ fn ready(stage: &ProbeStages) -> Trial {
 fn proof(trial: Trial) -> VerdictEvidence {
     VerdictEvidence {
         trial,
-        reached_exact_post: true,
-        heard_by_other_instance: false,
+        reached_exact_post: Some(true),
+        heard_by_other_instance: Some(false),
         peak_gain_db: Some(0.0),
     }
 }
@@ -66,8 +66,8 @@ fn each_failure_latches_without_progression() {
         assert!(stage.press(1, t));
         assert!(stage.conclude(VerdictEvidence {
             trial: t,
-            reached_exact_post: reached,
-            heard_by_other_instance: leak,
+            reached_exact_post: Some(reached),
+            heard_by_other_instance: Some(leak),
             peak_gain_db: gain
         }));
         assert_eq!(stage.state(), StageState::Stopped(want));
@@ -93,4 +93,25 @@ fn low_requested_ceiling_is_never_exceeded_and_unknown_gain_cannot_advance() {
         ..proof(lower)
     }));
     assert_eq!(stage.state(), StageState::Stopped(Trip::StateUnknown));
+}
+
+#[test]
+fn missing_pilot_observation_cannot_be_mistaken_for_no_leak_or_no_path() {
+    for (reached, heard, expected) in [
+        (Some(true), None, Trip::StateUnknown),
+        (None, Some(false), Trip::StateUnknown),
+        (None, Some(true), Trip::Leak),
+        (Some(false), None, Trip::NoPath),
+    ] {
+        let mut stage = ProbeStages::prepare(ROUTE, 0).unwrap();
+        let trial = ready(&stage);
+        assert!(stage.press(1, trial));
+        assert!(stage.conclude(VerdictEvidence {
+            reached_exact_post: reached,
+            heard_by_other_instance: heard,
+            ..proof(trial)
+        }));
+        assert_eq!(stage.state(), StageState::Stopped(expected));
+        assert!(!stage.press(2, trial));
+    }
 }

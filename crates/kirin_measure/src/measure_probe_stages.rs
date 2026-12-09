@@ -11,8 +11,11 @@ pub struct Trial {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VerdictEvidence {
     pub trial: Trial,
-    pub reached_exact_post: bool,
-    pub heard_by_other_instance: bool,
+    /// None means there was no usable independent observation of the pair.
+    pub reached_exact_post: Option<bool>,
+    /// Some(false) requires an independent, actually observed quiet witness.
+    /// Missing, disconnected, or unreadable observation is None.
+    pub heard_by_other_instance: Option<bool>,
     pub peak_gain_db: Option<f32>,
 }
 
@@ -85,10 +88,14 @@ impl ProbeStages {
         if evidence.trial != expected {
             return false;
         }
-        let trip = if evidence.heard_by_other_instance {
+        let trip = if evidence.heard_by_other_instance == Some(true) {
             Some(Trip::Leak)
-        } else if !evidence.reached_exact_post {
+        } else if evidence.reached_exact_post == Some(false) {
             Some(Trip::NoPath)
+        } else if evidence.reached_exact_post.is_none()
+            || evidence.heard_by_other_instance.is_none()
+        {
+            Some(Trip::StateUnknown)
         } else if let Some(gain) = evidence.peak_gain_db.filter(|value| value.is_finite()) {
             (gain >= 20.0).then_some(Trip::GainTooHigh)
         } else if expected.ordinal > 1 {
