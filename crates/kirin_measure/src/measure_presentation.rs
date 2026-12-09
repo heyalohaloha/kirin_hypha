@@ -1,6 +1,8 @@
 //! U29: state-to-presentation contract. No measurement or host calls.
 use serde::{Deserialize, Serialize};
 
+#[path = "measure_coherence_presentation.rs"]
+pub mod coherence;
 #[path = "measure_repeat_presentation.rs"]
 pub mod repeats;
 
