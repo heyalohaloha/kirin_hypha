@@ -1,5 +1,5 @@
 //! U31 local, non-realtime measurement document. No audio, paths or sender.
-use crate::measure_presentation::MeasureState;
+use crate::measure_presentation::{ordinary_segments, visual_point, MeasureState, VisualPoint};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 
@@ -57,6 +57,14 @@ pub struct Plan {
     pub calibration_id: Option<String>,
 }
 
+/// Exact measured endpoints, not a reconstruction from a spread or center.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PlotEvidence {
+    Varying { min: f64, max: f64 },
+    History { after_silence: f64, after_loud: f64 },
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlotPoint {
@@ -64,6 +72,8 @@ pub struct PlotPoint {
     pub value: Option<f64>,
     pub spread: Option<f64>,
     pub state: MeasureState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<PlotEvidence>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -126,6 +136,94 @@ fn valid_value(state: MeasureState, value: Option<f64>) -> bool {
     }
 }
 
+fn valid_metric(metric: &Metric) -> bool {
+    let valid_basis = match metric.basis {
+        Basis::Raw => true,
+        Basis::Aligned { delay_samples } => delay_samples.is_finite(),
+        Basis::Matched { gain_db } => gain_db.is_finite(),
+    };
+    !metric.id.is_empty()
+        && valid_value(metric.state, metric.value)
+        && valid_basis
+        && spread(metric.spread)
+        && metric.curve.iter().all(valid_plot_point)
+        && metric
+            .curve
+            .windows(2)
+            .all(|p| p[0].frequency_hz < p[1].frequency_hz)
+}
+
+fn valid_plot_point(point: &PlotPoint) -> bool {
+    let detail_matches_state = match (point.state, point.evidence) {
+        (_, None) => true,
+        (MeasureState::Varying, Some(PlotEvidence::Varying { min, max })) => {
+            min.is_finite() && max.is_finite() && min <= max && (max - min).is_finite()
+        }
+        (
+            MeasureState::History,
+            Some(PlotEvidence::History {
+                after_silence,
+                after_loud,
+            }),
+        ) => after_silence.is_finite() && after_loud.is_finite(),
+        _ => false,
+    };
+    point.frequency_hz.is_finite()
+        && point.frequency_hz >= 0.0
+        && valid_value(point.state, point.value)
+        && spread(point.spread)
+        && detail_matches_state
+}
+
+/// A read-only, non-RT projection. It exposes the entire frequency grid to
+/// state-aware consumers instead of pre-filtering rows and bridging gaps.
+pub struct PreparedMetricCurve<'a> {
+    pub id: &'a str,
+    pub unit: &'a str,
+    pub basis: Basis,
+    points: Vec<(f64, VisualPoint)>,
+}
+
+impl PreparedMetricCurve<'_> {
+    pub fn points(&self) -> &[(f64, VisualPoint)] {
+        &self.points
+    }
+
+    pub fn ordinary_segments(&self) -> impl Iterator<Item = [(f64, f64); 2]> + '_ {
+        ordinary_segments(&self.points)
+    }
+}
+
+impl Metric {
+    pub fn prepare_curve(&self) -> Result<PreparedMetricCurve<'_>, ExportError> {
+        if !valid_metric(self) {
+            return Err(ExportError::Invalid);
+        }
+        let points = self
+            .curve
+            .iter()
+            .map(|point| {
+                let (a, b) = match point.evidence {
+                    Some(PlotEvidence::Varying { min, max }) => (Some(min), Some(max)),
+                    Some(PlotEvidence::History {
+                        after_silence,
+                        after_loud,
+                    }) => (Some(after_silence), Some(after_loud)),
+                    None if point.state == MeasureState::Measured => (point.value, None),
+                    None => (None, None), // No inference from spread or nominal value.
+                };
+                (point.frequency_hz, visual_point(point.state, a, b))
+            })
+            .collect();
+        Ok(PreparedMetricCurve {
+            id: &self.id,
+            unit: &self.unit,
+            basis: self.basis,
+            points,
+        })
+    }
+}
+
 fn validate(doc: &MeasureDocument) -> Result<(), ExportError> {
     let valid_source = match doc.source {
         Source::Sound {
@@ -134,27 +232,7 @@ fn validate(doc: &MeasureDocument) -> Result<(), ExportError> {
         } => start_sample < end_sample_exclusive && doc.plan.signal.is_none(),
         Source::Signal => doc.plan.signal.is_some(),
     };
-    let valid_metrics = doc.results.iter().all(|metric| {
-        let valid_basis = match metric.basis {
-            Basis::Raw => true,
-            Basis::Aligned { delay_samples } => delay_samples.is_finite(),
-            Basis::Matched { gain_db } => gain_db.is_finite(),
-        };
-        !metric.id.is_empty()
-            && valid_value(metric.state, metric.value)
-            && valid_basis
-            && spread(metric.spread)
-            && metric.curve.iter().all(|p| {
-                p.frequency_hz.is_finite()
-                    && p.frequency_hz >= 0.0
-                    && valid_value(p.state, p.value)
-                    && spread(p.spread)
-            })
-            && metric
-                .curve
-                .windows(2)
-                .all(|p| p[0].frequency_hz < p[1].frequency_hz)
-    });
+    let valid_metrics = doc.results.iter().all(valid_metric);
     if doc.schema_version != SCHEMA_VERSION
         || !valid_source
         || !valid_metrics
@@ -321,5 +399,61 @@ mod tests {
             read_local_json(&b"{}{}"[..]),
             Err(ExportError::Json(_))
         ));
+    }
+
+    #[test]
+    fn stored_curve_retains_evidence_and_never_fills_sparse_or_uncertain_points() {
+        use crate::measure_presentation::Mark;
+        use MeasureState::*;
+        let mut metric: Metric = serde_json::from_value(serde_json::json!({
+            "id":"response", "unit":"dB", "basis":{"kind":"raw"},
+            "value":null, "spread":null, "state":"varying",
+            "curve":[
+                {"frequency_hz":100,"state":"measured","value":-1.0,"spread":0.0},
+                {"frequency_hz":200,"state":"measured","value":1.0,"spread":0.0},
+                {"frequency_hz":300,"state":"varying","value":0.0,"spread":2.0},
+                {"frequency_hz":400,"state":"measured","value":2.0,"spread":0.01},
+                {"frequency_hz":500,"state":"varying","value":null,"spread":2.0,
+                 "evidence":{"kind":"varying","min":-2.0,"max":0.0}},
+                {"frequency_hz":600,"state":"history","value":null,"spread":null,
+                 "evidence":{"kind":"history","after_silence":-3.0,"after_loud":-5.0}}
+            ]
+        }))
+        .unwrap();
+        {
+            let curve = metric.prepare_curve().unwrap();
+            assert_eq!(
+                curve.ordinary_segments().collect::<Vec<_>>(),
+                [[(100.0, -1.0), (200.0, 1.0)]]
+            );
+            assert_eq!(curve.points()[2].1.mark(), Mark::Gap);
+            assert_eq!(curve.points()[2].1.tag(), Some("VARYING"));
+            assert_eq!(
+                curve.points()[4].1.mark(),
+                Mark::Band {
+                    min: -2.0,
+                    max: 0.0
+                }
+            );
+            assert_eq!(
+                curve.points()[5].1.mark(),
+                Mark::History {
+                    after_silence: -3.0,
+                    after_loud: -5.0
+                }
+            );
+        }
+        assert_eq!(
+            serde_json::from_value::<Metric>(serde_json::to_value(&metric).unwrap()).unwrap(),
+            metric
+        );
+        metric.curve[4].state = History;
+        assert!(matches!(metric.prepare_curve(), Err(ExportError::Invalid)));
+        metric.curve[4].state = Varying;
+        metric.curve[4].evidence = Some(PlotEvidence::Varying {
+            min: 1.0,
+            max: -1.0,
+        });
+        assert!(matches!(metric.prepare_curve(), Err(ExportError::Invalid)));
     }
 }
