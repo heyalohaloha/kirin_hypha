@@ -269,6 +269,13 @@ pub(crate) fn validate(doc: &MeasureDocument) -> Result<(), ExportError> {
 /// The caller provides its already-chosen local file sink. No filesystem or
 /// network address is accepted here, and the schema cannot carry audio data.
 pub fn write_local_json(mut sink: impl Write, doc: &MeasureDocument) -> Result<(), ExportError> {
+    // Complete validation and bounded serialization before touching the sink.
+    // The application still owns the user's file selection and atomic arrival.
+    sink.write_all(&encode_local_json(doc)?)
+        .map_err(ExportError::Io)
+}
+
+pub(crate) fn encode_local_json(doc: &MeasureDocument) -> Result<Vec<u8>, ExportError> {
     validate(doc)?;
     let mut bounded = BoundedDocument::default();
     if let Err(error) = serde_json::to_writer_pretty(&mut bounded, doc) {
@@ -278,9 +285,7 @@ pub fn write_local_json(mut sink: impl Write, doc: &MeasureDocument) -> Result<(
             ExportError::Json(error)
         });
     }
-    // Complete validation and bounded serialization before touching the sink.
-    // The application still owns the user's file selection and atomic arrival.
-    sink.write_all(&bounded.bytes).map_err(ExportError::Io)
+    Ok(bounded.bytes)
 }
 
 #[derive(Default)]
