@@ -477,5 +477,19 @@ test('return to A witness insists on a new current POST callback and a live host
   assert.match(witness, /confirmed = stamp.output == Output::ordinaryUnityPostA/);
   assert.match(witness, /liveHostCallback && confirmed && epoch == generation && currentCallback == latest/);
   assert.match(read('tests/AppCompareRefOutputTest.cpp'), /static_assert\(productReturnWitness\(\)\)/);
-  assert.match(read('src/app_compare/PostHelperProcessorPort.h'), /result.aOutputConfirmed = false/);
+  const snapshot = read('src/app_compare/PostHelperProcessorPort.h');
+  assert.match(snapshot, /result.aOutputConfirmed = result.phase == Phase::recovering && heartbeat\s*&& actualAOutputEpoch != 0 && actualAOutputEpoch == result.generation/);
+});
+
+
+test('product picker cancellation cannot authorize start or cross a generation', () => {
+  const read = n => readFileSync(new URL('../juce_shell/' + n, import.meta.url), 'utf8');
+  const owner = read('tools/app_compare_mac/HelperProductChooserOwner.h');
+  const launcher = read('src/app_compare/PostHelperMacLaunch.cpp');
+  const session = read('src/app_compare/PostHelperMacWorkerSession.h');
+  assert.match(owner, /generation == offer.epoch[\s\S]*HelperLive::validEndpoint/);
+  assert.match(owner, /if \(! chosen.hasSelection\(\)\)\s*\{\s*s.selection.reportCancellation\(\)/);
+  assert.match(launcher, /launched.confirmedChoice = confirmed;\s*return confirmed \? Result::confirmed : Result::cancelled/);
+  assert.match(launcher, /! launched.confirmedChoice \|\| launched.authorizedStart/);
+  assert.match(session, /if \(step == Result::cancelled\)[\s\S]*owner.observeChoiceCancelled\(epoch\);[\s\S]*retire\(route\)/);
 });
