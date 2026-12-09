@@ -388,3 +388,24 @@ fn positive_verdict_waits_for_full_write_but_confirmed_early_leak_stops() {
         assert!(writer.active_test_signal(&stages).is_none());
     }
 }
+
+#[test]
+fn test_signal_readout_uses_written_peak_dbfs_and_exact_stop_identity() {
+    let stages = ProbeStages::prepare(ROUTE, -1800).unwrap();
+    let StageState::AwaitingPress(trial) = stages.state() else {
+        panic!("missing stage")
+    };
+    let snapshot = |peak_linear| TestSignalSnapshot {
+        active: ActiveTestSignal { trial, peak_linear },
+        observed_ns: 200,
+        valid_for_ns: 100,
+    };
+
+    let readout = snapshot(0.001).readout_at(250).unwrap();
+    assert_eq!(readout.stop_trial, trial);
+    assert!((readout.emitted_peak_dbfs.unwrap() - (-60.0)).abs() < 0.0001);
+    let silent = snapshot(0.0).readout_at(250).unwrap();
+    assert_eq!(silent.stop_trial, trial);
+    assert_eq!(silent.emitted_peak_dbfs, None);
+    assert!(snapshot(0.001).readout_at(301).is_none());
+}
