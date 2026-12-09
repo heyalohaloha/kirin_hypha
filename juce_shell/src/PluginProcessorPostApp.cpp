@@ -18,7 +18,18 @@ hypha::app_compare::PostAppRequestResult KirinHyphaProcessorBase::requestPostApp
 #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
     if (role == Role::Post && onPostAppControlThread() && postAppPort
         && postAppPort->authenticatedProduct())
-        return postAppPort->request(action);
+    {
+        const auto before = postAppPort->snapshot();
+        const auto result = postAppPort->request(action);
+        if (result == Result::accepted)
+        {
+            const bool returning = action == hypha::app_compare::PostAppAction::returnToA
+                || action == hypha::app_compare::PostAppAction::stop;
+            postAppReturnObserved.store(0, std::memory_order_release);
+            postAppReturnRequested.store(returning ? before.generation : 0, std::memory_order_release);
+        }
+        return result;
+    }
 #else
     juce::ignoreUnused(action);
 #endif
@@ -30,8 +41,15 @@ hypha::app_compare::PostAppSnapshot KirinHyphaProcessorBase::postAppSnapshot() c
 #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
     if (role == Role::Post && onPostAppControlThread() && postAppPort
         && postAppPort->authenticatedProduct())
+    {
+        const auto snapshot = postAppPort->snapshot();
+        const auto observed = postAppReturnObserved.load(std::memory_order_acquire);
+        const auto witnessCallback = postAppReturnCallback.load(std::memory_order_relaxed);
+        const bool current = witnessCallback != 0 && witnessCallback == hostProcessHeartbeatValue()
+            && observed == postAppReturnRequested.load(std::memory_order_acquire);
         return hypha::app_compare::presentAuthenticatedPostAppSnapshot(
-            postAppPort->snapshot(), heartbeatLive(), appRefOutput.observedOutputEpoch());
+            snapshot, heartbeatLive(), appRefOutput.observedOutputEpoch(), current ? observed : 0);
+    }
 #endif
     return {};
 }

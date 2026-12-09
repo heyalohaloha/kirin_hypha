@@ -19,7 +19,8 @@ public:
 };
 
 constexpr PostAppSnapshot presentAuthenticatedPostAppSnapshot(
-    PostAppSnapshot result, bool heartbeat, std::uint64_t observedEpoch) noexcept
+    PostAppSnapshot result, bool heartbeat, std::uint64_t observedEpoch,
+    std::uint64_t actualAOutputEpoch = 0) noexcept
 {
     using Phase = PostAppSnapshot::Phase;
     if (result.phase == Phase::hidden)
@@ -28,8 +29,9 @@ constexpr PostAppSnapshot presentAuthenticatedPostAppSnapshot(
         return {};
     if (result.phase == Phase::listening && (! heartbeat || observedEpoch != result.generation))
         result.phase = Phase::matching;
-    // The boundary cannot report A until its real output witness is wired.
-    result.aOutputConfirmed = false;
+    // A stop/return needs a fresh ordinary-Post callback, not E going quiet.
+    result.aOutputConfirmed = result.phase == Phase::recovering && heartbeat
+        && actualAOutputEpoch != 0 && actualAOutputEpoch == result.generation;
     return result;
 }
 }

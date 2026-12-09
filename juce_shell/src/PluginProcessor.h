@@ -390,7 +390,8 @@ private:
     void prepareLiveCompareForPreparedFormat();
     void stopLiveCompareForFormatChange();
     void processLiveCompare (juce::AudioBuffer<float>&, const hypha::HostProcessClock&,
-                             bool bypassed, bool nonRealtimeMode, bool outputTaken) noexcept;
+                             bool bypassed, bool nonRealtimeMode, bool outputTaken,
+                             bool* ordinaryPostUnchanged = nullptr) noexcept;
     void processComparisonPaths (juce::AudioBuffer<float>&, const hypha::HostProcessClock&,
                                  bool timelineActive,
                                  bool bypassed, bool nonRealtimeMode);
@@ -416,6 +417,7 @@ private:
     hypha::app_compare::RefOutput appRefOutput {true};
  #if defined (__APPLE__)
     std::unique_ptr<hypha::app_compare::PostHelperProcessorPort> postAppPort;
+    std::atomic<std::uint64_t> postAppReturnRequested {0}, postAppReturnObserved {0}, postAppReturnCallback {0};
  #endif
 #endif
     juce::AudioParameterBool* bypassParam = nullptr;   // owned by AudioProcessor (addParameter)

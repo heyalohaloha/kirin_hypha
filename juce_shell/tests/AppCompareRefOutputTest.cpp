@@ -18,6 +18,11 @@ static_assert(presentAuthenticatedPostAppSnapshot(claimed, false, 7).phase == Sn
 static_assert(presentAuthenticatedPostAppSnapshot(claimed, true, 6).phase == Snapshot::Phase::matching);
 static_assert(presentAuthenticatedPostAppSnapshot(claimed, true, 7).phase == Snapshot::Phase::listening);
 static_assert(! presentAuthenticatedPostAppSnapshot(claimed, true, 7).aOutputConfirmed);
+constexpr Snapshot returning{Snapshot::Phase::recovering, hypha::app_compare::PostHelperLifecycle::Reason::returned, 7, false};
+static_assert(presentAuthenticatedPostAppSnapshot(returning, true, 0, 7).aOutputConfirmed);
+static_assert(! presentAuthenticatedPostAppSnapshot(returning, false, 0, 7).aOutputConfirmed);
+static_assert(! presentAuthenticatedPostAppSnapshot(returning, true, 0, 6).aOutputConfirmed);
+static_assert(! presentAuthenticatedPostAppSnapshot(claimed, true, 7, 7).aOutputConfirmed);
 
 constexpr bool productFormatOnly()
 {
