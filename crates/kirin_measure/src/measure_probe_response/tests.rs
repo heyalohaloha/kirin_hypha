@@ -1,0 +1,94 @@
+use super::*;
+
+#[test]
+fn unity_and_known_delay_are_distinct_for_raw_and_aligned_phase() {
+    let mut impulse = vec![0.0; 4800];
+    impulse[0] = 1.0;
+    let unity = deconvolve_response(&impulse, &impulse, 48_000, PhaseBasis::Raw).unwrap();
+    assert!(unity
+        .iter()
+        .all(|b| b.gain_db.unwrap().abs() < 0.01
+            && b.phase_radians.unwrap().abs().to_degrees() < 0.1));
+    let mut delay = vec![0.0; impulse.len()];
+    delay[64] = 1.0;
+    let raw = deconvolve_response(&impulse, &delay, 48_000, PhaseBasis::Raw).unwrap();
+    let aligned = deconvolve_response(
+        &impulse,
+        &delay,
+        48_000,
+        PhaseBasis::Aligned {
+            delay_samples: 64.0,
+        },
+    )
+    .unwrap();
+    assert!((raw[100].group_delay_seconds.unwrap() - 64.0 / 48000.0).abs() < 1e-9);
+    assert!(aligned[100].phase_radians.unwrap().abs().to_degrees() < 0.1);
+}
+
+#[test]
+fn calibrated_peaking_biquad_matches_6_db_at_1_khz() {
+    let mut input = vec![0.0; 4800];
+    input[0] = 1.0;
+    let w = TAU * 1000.0 / 48_000.0;
+    let a = 10.0f64.powf(6.0 / 40.0);
+    let alpha = w.sin() / 2.0; // Q=1
+    let a0 = 1.0 + alpha / a;
+    let b = [
+        (1.0 + alpha * a) / a0,
+        -2.0 * w.cos() / a0,
+        (1.0 - alpha * a) / a0,
+    ];
+    let den = [-2.0 * w.cos() / a0, (1.0 - alpha / a) / a0];
+    let mut y = vec![0.0f64; input.len()];
+    for i in 0..y.len() {
+        y[i] = b[0] * f64::from(input[i])
+            + i.checked_sub(1)
+                .map_or(0.0, |j| b[1] * f64::from(input[j]) - den[0] * y[j])
+            + i.checked_sub(2)
+                .map_or(0.0, |j| b[2] * f64::from(input[j]) - den[1] * y[j]);
+    }
+    let output = y.into_iter().map(|v| v as f32).collect::<Vec<_>>();
+    let first = deconvolve_response(&input, &output, 48_000, PhaseBasis::Raw).unwrap();
+    assert!((first[100].gain_db.unwrap() - 6.0).abs() <= 0.05);
+    for _ in 0..2 {
+        let next = deconvolve_response(&input, &output, 48_000, PhaseBasis::Raw).unwrap();
+        assert!((next[100].gain_db.unwrap() - first[100].gain_db.unwrap()).abs() < 0.01);
+    }
+}
+
+#[test]
+fn fixed_compressor_ratio_preserves_the_expected_static_rms_gain() {
+    for input_peak_dbfs in [-30.0_f64, -18.0, -12.0, -6.0] {
+        let target = if input_peak_dbfs <= -18.0 {
+            input_peak_dbfs
+        } else {
+            -18.0 + (input_peak_dbfs + 18.0) / 4.0
+        };
+        let a = 10.0f64.powf(input_peak_dbfs / 20.0);
+        let scalar = 10.0f64.powf((target - input_peak_dbfs) / 20.0);
+        let pre = (0..4800)
+            .map(|i| (a * (TAU * 1000.0 * i as f64 / 48000.0).sin()) as f32)
+            .collect::<Vec<_>>();
+        let post = pre
+            .iter()
+            .map(|&p| (f64::from(p) * scalar) as f32)
+            .collect::<Vec<_>>();
+        assert!(
+            (static_gain(&pre, &post).unwrap().gain_db - (target - input_peak_dbfs)).abs() < 0.05
+        );
+    }
+}
+
+#[test]
+fn silence_and_unsupported_frequency_bins_are_not_measured_zeroes() {
+    let empty = [0.0f32; 64];
+    assert_eq!(static_gain(&empty, &empty), Err(ResponseError::NoReference));
+    assert_eq!(
+        deconvolve_response(&empty, &empty, 48_000, PhaseBasis::Raw),
+        Err(ResponseError::NoReference)
+    );
+    let constant = [0.25f32; 64];
+    let response = deconvolve_response(&constant, &constant, 48_000, PhaseBasis::Raw).unwrap();
+    assert_eq!(response[0].gain_db, Some(0.0));
+    assert_eq!(response[1].gain_db, None);
+}

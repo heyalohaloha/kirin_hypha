@@ -1,0 +1,134 @@
+//! U06 offline response and static gain candidates. No live/FFI binding or file output.
+use rustfft::{num_complex::Complex, FftPlanner};
+use std::f64::consts::TAU;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PhaseBasis {
+    Raw,
+    Aligned { delay_samples: f64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ResponseBin {
+    pub hz: f64,
+    pub gain_db: Option<f64>,
+    pub phase_radians: Option<f64>,
+    pub group_delay_seconds: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ResponseError {
+    Invalid,
+    NoReference,
+}
+
+pub fn deconvolve_response(
+    source: &[f32],
+    capture: &[f32],
+    rate: u32,
+    basis: PhaseBasis,
+) -> Result<Vec<ResponseBin>, ResponseError> {
+    if source.len() != capture.len()
+        || !(32..=1 << 18).contains(&source.len())
+        || !(8_000..=384_000).contains(&rate)
+        || source.iter().chain(capture).any(|x| !x.is_finite())
+    {
+        return Err(ResponseError::Invalid);
+    }
+    let offset = match basis {
+        PhaseBasis::Raw => 0.0,
+        PhaseBasis::Aligned { delay_samples }
+            if delay_samples.is_finite()
+                && (0.0..=f64::from(rate) * 2.0).contains(&delay_samples) =>
+        {
+            delay_samples
+        }
+        PhaseBasis::Aligned { .. } => return Err(ResponseError::Invalid),
+    };
+    let n = source.len();
+    let encode = |signal: &[f32]| {
+        signal
+            .iter()
+            .map(|&sample| Complex::new(f64::from(sample), 0.0))
+            .collect::<Vec<_>>()
+    };
+    let mut x = encode(source);
+    let mut y = encode(capture);
+    let fft = FftPlanner::<f64>::new().plan_fft_forward(n);
+    fft.process(&mut x);
+    fft.process(&mut y);
+    let peak = x[..=n / 2].iter().map(|z| z.norm()).fold(0.0, f64::max);
+    if peak <= f64::EPSILON {
+        return Err(ResponseError::NoReference);
+    }
+    let bin_hz = f64::from(rate) / n as f64;
+    let mut previous: Option<f64> = None;
+    let mut out = Vec::with_capacity(n / 2 + 1);
+    for i in 0..=n / 2 {
+        let hz = i as f64 * bin_hz;
+        let mut bin = ResponseBin {
+            hz,
+            gain_db: None,
+            phase_radians: None,
+            group_delay_seconds: None,
+        };
+        // A bin with no provable reference content must not be interpolated.
+        if x[i].norm() <= peak * 1.0e-7 || y[i].norm() <= f64::EPSILON {
+            previous = None;
+        } else {
+            let h = y[i] / x[i] * Complex::from_polar(1.0, TAU * i as f64 * offset / n as f64);
+            let mut phase = h.arg();
+            if let Some(prev) = previous {
+                phase += ((prev - phase) / TAU).round() * TAU;
+            }
+            previous = Some(phase);
+            bin.gain_db = Some(20.0 * h.norm().log10());
+            bin.phase_radians = Some(phase);
+        }
+        out.push(bin);
+    }
+    for i in 1..out.len() - 1 {
+        if let (Some(left), Some(_), Some(right)) = (
+            out[i - 1].phase_radians,
+            out[i].phase_radians,
+            out[i + 1].phase_radians,
+        ) {
+            out[i].group_delay_seconds = Some((left - right) / (2.0 * TAU * bin_hz));
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StaticGain {
+    pub input_rms_dbfs: f64,
+    pub output_rms_dbfs: f64,
+    pub gain_db: f64,
+}
+
+/// Inputs are the same selected, settled interval, not the entire stepped probe.
+pub fn static_gain(source: &[f32], capture: &[f32]) -> Result<StaticGain, ResponseError> {
+    if source.len() != capture.len()
+        || source.is_empty()
+        || source.iter().chain(capture).any(|x| !x.is_finite())
+    {
+        return Err(ResponseError::Invalid);
+    }
+    let power_db = |samples: &[f32]| {
+        let sum = samples
+            .iter()
+            .map(|&sample| f64::from(sample).powi(2))
+            .sum::<f64>();
+        (sum > f64::MIN_POSITIVE).then(|| 10.0 * (sum / samples.len() as f64).log10())
+    };
+    let a = power_db(source).ok_or(ResponseError::NoReference)?;
+    let b = power_db(capture).ok_or(ResponseError::NoReference)?;
+    Ok(StaticGain {
+        input_rms_dbfs: a,
+        output_rms_dbfs: b,
+        gain_db: b - a,
+    })
+}
+
+#[cfg(test)]
+mod tests;
