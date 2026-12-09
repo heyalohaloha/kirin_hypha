@@ -89,7 +89,11 @@ int main()
     // control prevents an always-A implementation from appearing to pass.
     if (! verify (false, ordinary)) return 2;
     route.select (true);
-    if (! verify (true, ordinary)) return 3;
+    if (! verify (true, ordinary) || route.observedOutputEpoch() == 0) return 3;
+    route.select (false);
+    route.select (true);
+    if (route.observedOutputEpoch() != 0 || ! verify (true, ordinary)
+        || route.observedOutputEpoch() == 0) return 3;
     for (auto blocked : { R::Callback {false, false, false, false, false, 0},
                           R::Callback {true, true, false, false, false, 0},
                           R::Callback {true, false, true, false, false, 0},

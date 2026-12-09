@@ -142,7 +142,7 @@ test('actual E observation follows the output write and every refused callback c
   assert.equal((block.match(/return noOutput\(\)/g) || []).length, 4);
   assert.doesNotMatch(block, /return false;/);
   assert.ok(block.indexOf('out[ch][i] =') < block.indexOf('noteOutput (epoch);'));
-  assert.match(block, /noteOutput \(epoch\);\s+return true;/);
+  assert.match(block, /noteOutput \(epoch\);[\s\S]*?observedRevision.store \(revision, std::memory_order_release\);\s+return true;/);
   assert.match(render, /bool noOutput\(\) noexcept \{ noteOutput \(0\); return false; \}/);
   assert.match(render, /outputEpoch.store \(0, std::memory_order_release\);/);
   assert.match(render, /std::atomic<std::uint64_t>::is_always_lock_free/);

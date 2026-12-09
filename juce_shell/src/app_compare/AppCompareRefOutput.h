@@ -39,7 +39,7 @@ public:
             state.store (control.state, std::memory_order_release);
             if (control.state != State::audioValid)
             {
-                selected.store (false, std::memory_order_release);
+                select (false);
                 gain.store (-1.0f, std::memory_order_release);
             }
             return true;
@@ -58,7 +58,14 @@ public:
         gain.store (scalar, std::memory_order_release);
     }
     bool armed() const noexcept { return active.load (std::memory_order_acquire); }
-    void select (bool app) noexcept { selected.store (app, std::memory_order_release); }
+    void select (bool app) noexcept
+    {
+        if (selected.load (std::memory_order_acquire) == app)
+            return;
+        // A new selection cannot reuse a block witnessed before deselection.
+        selectionRevision.fetch_add (1, std::memory_order_acq_rel);
+        selected.store (app, std::memory_order_release);
+    }
     // Control-thread evidence only. The caller still checks the host callback
     // heartbeat and its current private lifetime before showing "listening".
     std::uint64_t observedOutputEpoch() const noexcept
@@ -66,7 +73,9 @@ public:
         if (! armed() || ! selected.load (std::memory_order_acquire)
             || state.load (std::memory_order_acquire) != State::audioValid)
             return 0;
-        return outputEpoch.load (std::memory_order_acquire);
+        const auto revision = observedRevision.load (std::memory_order_acquire);
+        const auto previousEpoch = outputEpoch.load (std::memory_order_acquire);
+        return revision == selectionRevision.load (std::memory_order_acquire) ? previousEpoch : 0;
     }
     void stop() noexcept
     {
@@ -98,6 +107,7 @@ public:
     bool render (float* const* out, int channels, int frames, double hostRate,
                  std::uint64_t nowNs, Callback callback, BeforeOutput beforeOutput) noexcept
     {
+        const auto revision = selectionRevision.load (std::memory_order_acquire);
         const float attenuation = gain.load (std::memory_order_acquire);
         if (! selected.load (std::memory_order_acquire) || ! allowed (callback)
             || state.load (std::memory_order_acquire) != State::audioValid
@@ -110,6 +120,7 @@ public:
         beforeOutput(); // release the pre-audition observer before touching the buffer
         if (! selected.load (std::memory_order_acquire)
             || state.load (std::memory_order_acquire) != State::audioValid
+            || selectionRevision.load (std::memory_order_acquire) != revision
             || gain.load (std::memory_order_acquire) != attenuation
             || ! audioReader.current (*receiver, nowNs))
         { audioReader.reset(); return noOutput(); }
@@ -117,6 +128,8 @@ public:
             for (int ch = 0; ch < channels; ++ch)
                 out[ch][i] = audioReader.sample (i * channels + ch) * attenuation;
         noteOutput (epoch);
+        if (observedRevision.load (std::memory_order_relaxed) != revision)
+            observedRevision.store (revision, std::memory_order_release);
         return true;
     }
 
@@ -135,7 +148,7 @@ private:
     std::uint64_t epoch = 0;
     double rate = 0.0;
     std::atomic<State> state { State::idle };
-    std::atomic<std::uint64_t> outputEpoch { 0 };
+    std::atomic<std::uint64_t> outputEpoch { 0 }, selectionRevision { 1 }, observedRevision { 0 };
     std::atomic<float> gain { -1.0f };
     std::atomic<bool> active { false }, selected { false };
 };
