@@ -52,6 +52,7 @@ pub struct MeasureResultOwner {
     generation: u64,
     pending: Option<(MeasureTicket, MeasureRunContext)>,
     accepted: Option<(MeasureTicket, MeasureDocument, bool)>,
+    prior_complete: Option<(MeasureTicket, MeasureDocument)>,
     comparison: Option<(MeasureTicket, MeasureDocument, Vec<ChangedMetric>)>,
 }
 
@@ -76,6 +77,7 @@ impl MeasureResultOwner {
             generation: 0,
             pending: None,
             accepted: None,
+            prior_complete: None,
             comparison: None,
         })
     }
@@ -161,18 +163,36 @@ impl MeasureResultOwner {
         }
         validate(&result).map_err(|_| RejectResult::InvalidDocument)?;
         self.pending = None;
-        self.comparison = self
+        let previous_complete = self
             .accepted
             .take()
-            .and_then(|(_, previous, previous_partial)| {
-                if partial || previous_partial {
-                    return None;
-                }
+            .and_then(|(previous_ticket, previous, previous_partial)| {
+                (!previous_partial).then_some((previous_ticket, previous))
+            })
+            .or_else(|| self.prior_complete.take());
+        self.comparison = if partial {
+            self.prior_complete = previous_complete;
+            None
+        } else {
+            previous_complete.and_then(|(_, previous)| {
                 let changes = comparison::compare(&previous, &result);
                 (!changes.is_empty()).then_some((ticket, previous, changes))
-            });
+            })
+        };
         self.accepted = Some((ticket, result, partial));
         Ok(())
+    }
+
+    /// An interrupted observation is still the current displayed document,
+    /// but never erases the last complete repeat reference.
+    fn complete_reference(&self) -> Option<(MeasureTicket, &MeasureDocument)> {
+        match self.accepted.as_ref()? {
+            (ticket, document, false) => Some((*ticket, document)),
+            (_, _, true) => self
+                .prior_complete
+                .as_ref()
+                .map(|(ticket, document)| (*ticket, document)),
+        }
     }
 
     /// The earlier document is read-only; CHANGED is comparison presentation,

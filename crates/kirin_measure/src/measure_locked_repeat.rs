@@ -1,5 +1,5 @@
 //! Non-RT LOCK/REMEASURE condition handoff. No audio authority or host I/O.
-use super::{MeasureDocument, MeasureResultAdapter, MeasureRunContext, MeasureTicket, RunState};
+use super::{MeasureDocument, MeasureResultAdapter, MeasureRunContext, MeasureTicket};
 
 /// Observed conditions from the existing owner, not copied from the old
 /// document by that owner. This can validate but never authorize playback.
@@ -29,18 +29,24 @@ impl RepeatProvenance {
 }
 
 impl MeasureResultAdapter {
-    /// Begin an exact repeat only while the chosen complete result is still
-    /// current and live conditions still agree. Manual work uses begin().
+    /// The complete reference can be offered alongside a partial result,
+    /// but does not replace the partial display or its export.
+    pub fn locked_repeat_baseline(&self) -> Option<MeasureTicket> {
+        self.current_result_ticket()?;
+        self.owner.complete_reference().map(|(ticket, _)| ticket)
+    }
+
+    /// Begin an exact repeat only for the reference currently offered and
+    /// while live conditions still agree. Manual work uses begin().
     pub fn begin_locked_repeat(
         &mut self,
         previous: MeasureTicket,
         observed: LiveRepeatContext<'_>,
     ) -> Option<MeasureTicket> {
-        if self.state != RunState::Ready(previous) {
+        if self.locked_repeat_baseline() != Some(previous) {
             return None;
         }
-        let accepted = self.owner.result(previous)?;
-        let doc = accepted.document();
+        let (_, doc) = self.owner.complete_reference()?;
         if !observed.capture.same_capture(doc)
             || observed.daw != doc.daw
             || observed.os != doc.os
@@ -64,7 +70,7 @@ impl MeasureResultAdapter {
 #[cfg(test)]
 mod tests {
     use super::super::super::{tests::fixture, RejectResult};
-    use super::super::{Update, WorkerEvent};
+    use super::super::{RunState, Update, WorkerEvent};
     use super::*;
 
     #[test]
@@ -126,5 +132,65 @@ mod tests {
         );
         assert_eq!(adapter.current_result().unwrap().document(), &measured);
         assert_eq!(adapter.current_comparison().unwrap().previous, &doc);
+    }
+    #[test]
+    fn partial_run_does_not_replace_previous_complete_repeat_reference() {
+        use crate::measure_presentation::MeasureState;
+        let (context, first_doc) = fixture();
+        let mut adapter = MeasureResultAdapter::new().unwrap();
+        let first = adapter.begin(context.clone()).unwrap();
+        let complete = |ticket, doc| WorkerEvent::Complete {
+            ticket,
+            document: Box::new(doc),
+        };
+        assert_eq!(
+            adapter.deliver(complete(first, first_doc.clone())),
+            Update::Applied
+        );
+
+        let mut partial = first_doc.clone();
+        partial.measured_at_unix_ms += 1;
+        let gap = &mut partial.results[0].curve[1];
+        gap.state = MeasureState::NotMeasured;
+        gap.value = None;
+        gap.spread = None;
+        for _ in 0..2 {
+            let t = adapter.begin(context.clone()).unwrap();
+            assert!(adapter.locked_repeat_baseline().is_none());
+            assert_eq!(adapter.request_stop(t), Update::Applied);
+            assert_eq!(
+                adapter.deliver(WorkerEvent::Stopped {
+                    ticket: t,
+                    document: Some(Box::new(partial.clone())),
+                }),
+                Update::Applied
+            );
+            assert_eq!(adapter.state(), RunState::Partial(t));
+            assert_eq!(adapter.current_result().unwrap().document(), &partial);
+            assert_eq!(adapter.locked_repeat_baseline(), Some(first));
+        }
+
+        let next = adapter
+            .begin_locked_repeat(
+                first,
+                LiveRepeatContext {
+                    capture: context,
+                    daw: &first_doc.daw,
+                    os: &first_doc.os,
+                    hypha_version: &first_doc.hypha_version,
+                },
+            )
+            .unwrap();
+        let mut next_doc = first_doc.clone();
+        next_doc.measured_at_unix_ms += 2;
+        next_doc.results[0].value = Some(1.0);
+        assert_eq!(
+            adapter.deliver(complete(next, next_doc.clone())),
+            Update::Applied
+        );
+        let compared = adapter.current_comparison().unwrap();
+        assert_eq!(compared.previous, &first_doc);
+        assert_eq!(compared.current, &next_doc);
+        assert_eq!(adapter.locked_repeat_baseline(), Some(next));
     }
 }
