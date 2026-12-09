@@ -5,7 +5,7 @@ use std::io;
 
 #[path = "measure_locked_repeat.rs"]
 mod locked_repeat;
-pub use locked_repeat::LiveRepeatContext;
+pub use locked_repeat::{LiveRepeatContext, LockedRepeatBlock};
 
 use super::{
     AcceptedMeasure, MeasureDocument, MeasureResultOwner, MeasureRunContext, MeasureTicket,

@@ -10,6 +10,17 @@ pub struct LiveRepeatContext<'a> {
     pub hypha_version: &'a str,
 }
 
+/// A disabled repeat action has a structured reason, not a hidden failure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LockedRepeatBlock {
+    NoCompleteReference,
+    StaleSelection,
+    HostChanged,
+    PairChanged,
+    AudioConfigurationChanged,
+    SourceOrPlanChanged,
+}
+
 pub(super) struct RepeatProvenance {
     daw: String,
     os: String,
@@ -36,6 +47,53 @@ impl MeasureResultAdapter {
         self.owner.complete_reference().map(|(ticket, _)| ticket)
     }
 
+    /// Inspect the same exact repeat rule used for dispatch without changing
+    /// a display, an open save chooser, or the currently selected result.
+    pub fn check_locked_repeat(
+        &self,
+        previous: MeasureTicket,
+        observed: &LiveRepeatContext<'_>,
+    ) -> Result<(), LockedRepeatBlock> {
+        self.repeat_reference(previous, observed).map(|_| ())
+    }
+
+    fn repeat_reference(
+        &self,
+        previous: MeasureTicket,
+        observed: &LiveRepeatContext<'_>,
+    ) -> Result<&MeasureDocument, LockedRepeatBlock> {
+        self.current_result_ticket()
+            .ok_or(LockedRepeatBlock::NoCompleteReference)?;
+        let (reference, doc) = self
+            .owner
+            .complete_reference()
+            .ok_or(LockedRepeatBlock::NoCompleteReference)?;
+        if reference != previous {
+            return Err(LockedRepeatBlock::StaleSelection);
+        }
+        let live = &observed.capture;
+        if observed.daw != doc.daw
+            || observed.os != doc.os
+            || observed.hypha_version != doc.hypha_version
+            || live.wrapper != doc.wrapper
+        {
+            return Err(LockedRepeatBlock::HostChanged);
+        }
+        if live.project_hash != doc.project_hash
+            || live.pre_instance_id != doc.pre_instance_id
+            || live.post_instance_id != doc.post_instance_id
+        {
+            return Err(LockedRepeatBlock::PairChanged);
+        }
+        if live.sample_rate_hz != doc.sample_rate_hz || live.buffer_frames != doc.buffer_frames {
+            return Err(LockedRepeatBlock::AudioConfigurationChanged);
+        }
+        if !live.same_capture(doc) {
+            return Err(LockedRepeatBlock::SourceOrPlanChanged);
+        }
+        Ok(doc)
+    }
+
     /// Begin an exact repeat only for the reference currently offered and
     /// while live conditions still agree. Manual work uses begin().
     pub fn begin_locked_repeat(
@@ -43,17 +101,7 @@ impl MeasureResultAdapter {
         previous: MeasureTicket,
         observed: LiveRepeatContext<'_>,
     ) -> Option<MeasureTicket> {
-        if self.locked_repeat_baseline() != Some(previous) {
-            return None;
-        }
-        let (_, doc) = self.owner.complete_reference()?;
-        if !observed.capture.same_capture(doc)
-            || observed.daw != doc.daw
-            || observed.os != doc.os
-            || observed.hypha_version != doc.hypha_version
-        {
-            return None;
-        }
+        let doc = self.repeat_reference(previous, &observed).ok()?;
         let provenance = RepeatProvenance {
             daw: doc.daw.clone(),
             os: doc.os.clone(),
@@ -133,6 +181,64 @@ mod tests {
         assert_eq!(adapter.current_result().unwrap().document(), &measured);
         assert_eq!(adapter.current_comparison().unwrap().previous, &doc);
     }
+    #[test]
+    fn disabled_repeat_has_specific_reason_without_changing_selection_or_export() {
+        let (context, doc) = fixture();
+        let mut adapter = MeasureResultAdapter::new().unwrap();
+        let first = adapter.begin(context.clone()).unwrap();
+        let live = |capture| LiveRepeatContext {
+            capture,
+            daw: &doc.daw,
+            os: &doc.os,
+            hypha_version: &doc.hypha_version,
+        };
+        assert_eq!(
+            adapter.check_locked_repeat(first, &live(context.clone())),
+            Err(LockedRepeatBlock::NoCompleteReference)
+        );
+        let active = adapter.begin(context.clone()).unwrap();
+        assert_eq!(
+            adapter.deliver(WorkerEvent::Complete {
+                ticket: active,
+                document: Box::new(doc.clone())
+            }),
+            Update::Applied
+        );
+        let export = adapter.prepare_export().unwrap();
+        assert_eq!(
+            adapter.check_locked_repeat(first, &live(context.clone())),
+            Err(LockedRepeatBlock::StaleSelection)
+        );
+        let mut moved = context.clone();
+        moved.project_hash = "other-project".into();
+        assert_eq!(
+            adapter.check_locked_repeat(active, &live(moved)),
+            Err(LockedRepeatBlock::PairChanged)
+        );
+        let mut resized = context.clone();
+        resized.buffer_frames /= 2;
+        assert_eq!(
+            adapter.check_locked_repeat(active, &live(resized)),
+            Err(LockedRepeatBlock::AudioConfigurationChanged)
+        );
+        let mut edited = context.clone();
+        edited.plan.duration_samples += 1;
+        assert_eq!(
+            adapter.check_locked_repeat(active, &live(edited)),
+            Err(LockedRepeatBlock::SourceOrPlanChanged)
+        );
+        let mut wrong_host = live(context.clone());
+        wrong_host.daw = "other-host";
+        assert_eq!(
+            adapter.check_locked_repeat(active, &wrong_host),
+            Err(LockedRepeatBlock::HostChanged)
+        );
+        assert!(adapter.begin_locked_repeat(active, wrong_host).is_none());
+        assert_eq!(adapter.check_locked_repeat(active, &live(context)), Ok(()));
+        assert_eq!(adapter.state(), RunState::Ready(active));
+        assert!(adapter.cancel_export(export));
+    }
+
     #[test]
     fn partial_run_does_not_replace_previous_complete_repeat_reference() {
         use crate::measure_presentation::MeasureState;
