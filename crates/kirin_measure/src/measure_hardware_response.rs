@@ -88,7 +88,7 @@ pub fn subtract_interface_response(
     }
 
     let mut previous_phase: Option<f64> = None;
-    let bins = observed
+    let mut bins: Vec<_> = observed
         .bins
         .iter()
         .zip(control.bins)
@@ -116,6 +116,21 @@ pub fn subtract_interface_response(
             }
         })
         .collect();
+
+    // A computed raw group-delay number is not enough if correcting against
+    // the common reference removes either neighbor needed by its derivative.
+    // Keep the original phase samples, but do not draw delay through edges
+    // or gaps, even if a caller supplied precomputed delay for those bins.
+    for i in 0..bins.len() {
+        let supported = i > 0
+            && i + 1 < bins.len()
+            && bins[i - 1..=i + 1]
+                .iter()
+                .all(|bin| bin.phase_radians.is_some());
+        if !supported {
+            bins[i].group_delay_seconds = None;
+        }
+    }
 
     Ok(CorrectedHardwareResponse {
         calibration_id: baseline.calibration_id,
@@ -155,13 +170,17 @@ mod tests {
     fn takes_out_the_same_interface_response_without_inventing_unobserved_bins() {
         let original = [
             bin(100.0, Some(-3.0), Some(-0.1), Some(0.0001)),
-            bin(200.0, None, None, None),
-            bin(300.0, Some(-4.0), Some(0.3), Some(0.0001)),
+            bin(200.0, Some(-4.0), Some(0.0), Some(0.0001)),
+            bin(300.0, Some(-4.0), Some(0.1), Some(0.0001)),
+            bin(400.0, None, None, None),
+            bin(500.0, Some(-4.0), Some(0.3), Some(0.0001)),
         ];
         let actual = [
             bin(100.0, Some(-1.0), Some(0.2), Some(0.0003)),
-            bin(200.0, Some(-2.0), Some(0.2), Some(0.0003)),
-            bin(300.0, Some(-3.0), Some(TAU + 0.8), Some(0.0001)),
+            bin(200.0, Some(-2.0), Some(0.3), Some(0.0003)),
+            bin(300.0, Some(-2.0), Some(0.4), Some(0.0003)),
+            bin(400.0, Some(-2.0), Some(0.2), Some(0.0003)),
+            bin(500.0, Some(-3.0), Some(TAU + 0.8), Some(0.0001)),
         ];
         let baseline = HardwareResponseBaseline {
             calibration_id: 11,
@@ -171,9 +190,12 @@ mod tests {
         assert_eq!(comparison.calibration_id, 11);
         assert!((comparison.bins[0].gain_db.unwrap() - 2.0).abs() < 0.02);
         assert!((comparison.bins[0].phase_radians.unwrap() - 0.3).abs() < 1e-10);
-        assert!((comparison.bins[0].group_delay_seconds.unwrap() - 0.0002).abs() < 1e-10);
-        assert_eq!(comparison.bins[1], bin(200.0, None, None, None));
-        assert!((comparison.bins[2].phase_radians.unwrap() - 0.5).abs() < 1e-10);
+        assert!((comparison.bins[1].group_delay_seconds.unwrap() - 0.0002).abs() < 1e-10);
+        assert_eq!(comparison.bins[3], bin(400.0, None, None, None));
+        assert!((comparison.bins[4].phase_radians.unwrap() - 0.5).abs() < 1e-10);
+        for i in [0, 2, 3, 4] {
+            assert_eq!(comparison.bins[i].group_delay_seconds, None);
+        }
     }
 
     #[test]
