@@ -40,16 +40,26 @@ static constexpr AudioObjectPropertyAddress defaultOutput{kAudioHardwareProperty
     kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
 #endif
 
-static bool sameProcess(ProcessIdentity selected) noexcept
+static bool sameProcess(ProcessIdentity selected, int productHost = 0) noexcept
 {
     const auto actual = identifyProcess(selected.pid);
-    return sameOwnedProcess(selected, actual);
+    if (productHost == 0)
+        return sameOwnedProcess(selected, actual);
+    // Keep the QA parent rule intact. Product selection admits an ordinary
+    // launchd-owned app, but only while this helper's original DAW owns it.
+    return productHost > 1 && getppid() == productHost && selected.pid > 1
+        && selected.pid != productHost && selected.pid == actual.pid
+        && selected.parentPid > 0 && selected.parentPid == actual.parentPid
+        && selected.birthSeconds > 0 && selected.birthSeconds == actual.birthSeconds
+        && selected.birthMicroseconds < 1'000'000
+        && selected.birthMicroseconds == actual.birthMicroseconds;
 }
 
 struct SelectedProcessTap::Impl
 {
     ProcessIdentity selected{};
     std::uint64_t generation = 0;
+    int productHost = 0;
     std::uint64_t lastStarted = 0;
     std::atomic<bool> valid{false};
     static_assert(std::atomic<bool>::is_always_lock_free);
@@ -105,9 +115,27 @@ StartResult SelectedProcessTap::start(ProcessIdentity selected, bool explicitSta
                                       std::uint64_t generation, BlockSink sink,
                                       InvalidateSink invalidate, void* context)
 {
+    return startImpl(selected, explicitStart, generation, 0, sink, invalidate, context);
+}
+
+StartResult SelectedProcessTap::startProduct(PickerChosenSource&& chosen,
+    std::uint64_t currentOffer, BlockSink sink, InvalidateSink invalidate, void* context)
+{
+    const auto selected = chosen.selected;
+    const auto epoch = chosen.epoch;
+    const auto host = chosen.host;
+    chosen.clear();
+    if (epoch == 0 || epoch != currentOffer || host <= 1 || getppid() != host)
+        return StartResult::explicitStartRequired;
+    return startImpl(selected, true, epoch, host, sink, invalidate, context);
+}
+
+StartResult SelectedProcessTap::startImpl(ProcessIdentity selected, bool explicitStart,
+    std::uint64_t generation, int productHost, BlockSink sink, InvalidateSink invalidate, void* context)
+{
     if (!explicitStart || generation == 0 || generation <= impl->lastStarted)
         return StartResult::explicitStartRequired;
-    if (!sameProcess(selected) || !sink || !invalidate)
+    if (!sameProcess(selected, productHost) || !sink || !invalidate)
         return StartResult::targetUnavailable;
     stop();
 #if HYPHA_SAB_PROCESS_TAP
@@ -121,14 +149,14 @@ StartResult SelectedProcessTap::start(ProcessIdentity selected, bool explicitSta
             kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
         UInt32 bytes = sizeof(process);
         if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &lookup, sizeof(pid), &pid,
-                &bytes, &process) != noErr || process == kAudioObjectUnknown || !sameProcess(selected))
+                &bytes, &process) != noErr || process == kAudioObjectUnknown || !sameProcess(selected, productHost))
             return StartResult::targetUnavailable;
 
         const auto failed = [this] { stop(); return StartResult::captureUnavailable; };
         CATapDescription* description = [[CATapDescription alloc] initStereoMixdownOfProcesses:@[@(process)]];
         description.privateTap = YES;
         description.exclusive = NO;
-        // This mode is exclusively the launcher-owned, explicitly selected QA source.
+        // Only the exact, explicitly selected source may be tapped.
         // Never open an unmuted tap that could duplicate E. This affects only this
         // tap while running; it does not set any global or application mute setting.
         description.muteBehavior = CATapMutedWhenTapped;
@@ -161,10 +189,10 @@ StartResult SelectedProcessTap::start(ProcessIdentity selected, bool explicitSta
         };
         if (AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)aggregate, &s.device) != noErr
             || AudioDeviceCreateIOProcID(s.device, &Impl::read, &s, &s.proc) != noErr
-            || !sameProcess(selected))
+            || !sameProcess(selected, productHost))
             return failed();
 
-        s.selected = selected; s.generation = generation;
+        s.selected = selected; s.generation = generation; s.productHost = productHost;
         s.sink = sink; s.invalidate = invalidate; s.context = context;
         s.environmentChanged.store(false, std::memory_order_release);
         s.watchingTapFormat = AudioObjectAddPropertyListener(s.tap, &tapFormat,
@@ -180,7 +208,7 @@ StartResult SelectedProcessTap::start(ProcessIdentity selected, bool explicitSta
             return failed();
         s.running = true;
         s.valid.store(true, std::memory_order_release);
-        if (s.environmentChanged.load(std::memory_order_acquire) || !sameProcess(selected))
+        if (s.environmentChanged.load(std::memory_order_acquire) || !sameProcess(selected, productHost))
             return failed();
         return StartResult::started; // resource only; E audio is not acknowledged here
     }
@@ -191,7 +219,7 @@ StartResult SelectedProcessTap::start(ProcessIdentity selected, bool explicitSta
 bool SelectedProcessTap::service(bool permissionStillKnown) noexcept
 {
     if (!permissionStillKnown || !impl->valid.load(std::memory_order_acquire)
-        || !sameProcess(impl->selected))
+        || !sameProcess(impl->selected, impl->productHost))
     {
         stop();
         return false;
@@ -223,6 +251,6 @@ void SelectedProcessTap::stop() noexcept
         s.device = kAudioObjectUnknown; s.tap = kAudioObjectUnknown;
     }
 #endif
-    s.generation = 0; s.sink = nullptr; s.invalidate = nullptr; s.context = nullptr;
+    s.generation = 0; s.productHost = 0; s.sink = nullptr; s.invalidate = nullptr; s.context = nullptr;
 }
 }

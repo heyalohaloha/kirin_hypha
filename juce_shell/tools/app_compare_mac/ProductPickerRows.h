@@ -54,7 +54,7 @@ public:
 
     // UI should call this only from its explicit confirmation action, not
     // when inserting items, focusing the first row, or processing IPC.
-    ProcessIdentity confirm(std::uint64_t epoch, std::size_t row,
+    PickerChosenSource confirm(std::uint64_t epoch, std::size_t row,
                             bool explicitUserConfirmation, bool currentAuthenticatedPeer) noexcept
     {
         if (! [NSThread isMainThread] || epoch != lastEpoch)
@@ -69,8 +69,11 @@ public:
         const auto chosen = row < rows.size()
             ? consumeProductPickerRow(selection, epoch, rows[row].app, rows[row].shown, helperPid, hostPid)
             : ProcessIdentity {};
+        const auto parent = hostPid;
         retire();
-        return chosen;
+        if (chosen.pid <= 1)
+            return {};
+        return PickerChosenSource(chosen, epoch, parent);
     }
 
     void retire() noexcept
