@@ -282,6 +282,21 @@ void KirinHyphaEditor::refreshObservatory()
         watchRestoredView = true;
         setObservatoryDomain (restoredDomain);
     }
+   #if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (! watchTransient.ownsLocalTime)
+    {
+        const auto serial = processorRef.legacyTimeRestoreSerial();
+        if (serial != seenLegacyTimeRestore)
+        {
+            seenLegacyTimeRestore = serial;
+            if (restoredDomain == hypha::observatory::Domain::time)
+            {
+                watchRestoredView = true;
+                setAnalysisPage (AnalysisPage::meters);
+            }
+        }
+    }
+   #endif
     const auto restoredTarget = hypha::observatory::targetFromState (
         role, processorRef.observatoryTargetPreference());
     if (restoredTarget != observatoryView.preferredTarget())

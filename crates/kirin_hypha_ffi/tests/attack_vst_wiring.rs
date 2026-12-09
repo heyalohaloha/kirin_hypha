@@ -128,7 +128,12 @@ fn attack_abi_stays_compatible_and_the_product_view_has_a_navigation_route() {
     let time_navigation = read_repo("juce_shell/src/HyphaTimePageNavigation.cpp");
     let time_navigation_header = read_repo("juce_shell/src/HyphaTimePageNavigation.h");
     assert!(editor.contains("activationEnvironmentVariable"));
-    assert!(editor.contains("? AnalysisPage::attack : AnalysisPage::meters"));
+    assert!(navigation.contains("drumEntryInRelease = false"));
+    assert!(editor.contains("drumEntryInRelease && isPost"));
+    assert!(editor.contains("publicPage (AnalysisPage::attack)"));
+    assert!(editor_analysis.contains("publicPage (page"));
+    assert!(editor_analysis.contains("publicDrumAvailable ("));
+    assert!(time_navigation.contains("attackButton.setVisible (direct && drumAvailable)"));
     assert!(editor.contains("timePageNavigation.onPageChange"));
     assert!(time_navigation_header.contains("attackButton { \"DRUM\""));
     assert!(editor_analysis.contains("drumAttackAvailable"));

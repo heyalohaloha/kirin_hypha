@@ -155,6 +155,7 @@ test('README opens with current analysis, exact pairing, and supported Windows f
 
   assert.ok(designIndex > 0, 'README must keep the technical Design contract after the entrance');
   assert.doesNotMatch(entrance, /^#{1,3}\s+New in\s+\d+\.\d+/im);
+  assert.doesNotMatch(entrance, /\bDRUM\b/, 'the 1.1.60 entrance does not advertise the retired page');
   for (const name of ['vu.jpg', 'tour.gif', 'level.jpg', 'blind.jpg', 'ref_c.jpg', 'listen.jpg', 'freq.jpg']) {
     assert.match(entrance, new RegExp(`docs/media/readme/${name.replace('.', '\\.')}`));
   }

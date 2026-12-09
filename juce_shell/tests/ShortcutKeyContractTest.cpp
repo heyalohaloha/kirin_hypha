@@ -4,6 +4,7 @@
 #include "HostOfferedEscapeContractTest.h"
 #include "../src/HyphaShortcutText.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <set>
 #include <string>
@@ -471,17 +472,16 @@ void verifyShortcutKeys()
     rig.up();
     require (rig.toast() == "LISTEN is not active", "still one notice");
 
-    // TIME's pages, round and round, and DRUM only where it can be read.
     auto& pages = rig.editor.get()->*shortcutMember (ShortcutTimePages {});
     using Page = analysis_navigation::Page;
-    rig.pressShift ('2');
-    require (view.domain() == Domain::time && pages.page() == Page::meters, "TIME opens on HISTORY");
-    rig.press ('C');
-    require (pages.page() == Page::run, "C is the next page");
-    rig.press ('X');
-    require (pages.page() == Page::meters, "X is the page before");
-    rig.press ('X');
-    require (pages.page() == Page::absolute, "the pages go round");
+    for (const auto context : { meter_context::MeterContext::trackStem, meter_context::MeterContext::twoMix })
+    {
+        rig.pressShift ('1'); rig.processor.setMeterContextPreference (context, false); rig.pressShift ('2');
+        require (view.domain() == Domain::time && pages.page() == Page::meters, "TIME opens on HISTORY");
+        for (const auto& step : std::array<std::pair<char, Page>, 5> {{ { 'C', Page::run }, { 'C', Page::perceptual },
+                   { 'X', Page::run }, { 'X', Page::meters }, { 'X', Page::absolute } }})
+        { rig.press (step.first); require (pages.page() == step.second, "real TIME shortcut skips DRUM in both meter contexts"); }
+    }
     rig.pressShift ('1');
     rig.clearToast();
     rig.press ('C');

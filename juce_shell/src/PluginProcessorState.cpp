@@ -249,6 +249,10 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
         preferredHybridVuOnRecord.store (restoredHybridVuOnRecord, std::memory_order_release);
         preferredLuChoice.store (restoredLuChoice, std::memory_order_release);
         preferredMetricFace.store (restoredMetricFace, std::memory_order_release);
+        // This saved state has a TIME domain but no child-page field. Signal
+        // the accepted restore, not a context switch or a pairing revocation.
+        if (restoredObservatoryDomain == hypha::observatory::stateValue (hypha::observatory::Domain::time))
+            restoredTimeSerial.fetch_add (1, std::memory_order_release);
         // Once writes are enabled, the io_thread has already snapshotted path identity. Only the
         // live-editable name/pair fields may be applied at that point; the exact-path writer stays
         // coherent with its established identity.

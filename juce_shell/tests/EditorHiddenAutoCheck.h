@@ -12,6 +12,10 @@ struct AutoNoticePage { using Type = analysis_navigation::Page KirinHyphaEditor:
 template struct PrivateAccess<AutoNoticePage, &KirinHyphaEditor::analysisPage>;
 struct AutoNoticeSetPage { using Type = void (KirinHyphaEditor::*) (analysis_navigation::Page); friend Type privateMember (AutoNoticeSetPage); };
 template struct PrivateAccess<AutoNoticeSetPage, &KirinHyphaEditor::setAnalysisPage>;
+struct DrumRestoreDomain { using Type = observatory::Domain KirinHyphaEditor::*; friend Type privateMember (DrumRestoreDomain); };
+template struct PrivateAccess<DrumRestoreDomain, &KirinHyphaEditor::observatoryDomain>;
+struct DrumRestoreTabs { using Type = TimePageNavigation KirinHyphaEditor::*; friend Type privateMember (DrumRestoreTabs); };
+template struct PrivateAccess<DrumRestoreTabs, &KirinHyphaEditor::timePageNavigation>;
 struct DrumRestoreRefresh { using Type = void (KirinHyphaEditor::*)(); friend Type privateMember (DrumRestoreRefresh); };
 template struct PrivateAccess<DrumRestoreRefresh, &KirinHyphaEditor::refreshObservatory>;
 struct AutoNoticeFeedback { using Type = void (KirinHyphaEditor::*) (double, bool, const juce::String&); friend Type privateMember (AutoNoticeFeedback); };
@@ -41,16 +45,22 @@ inline void verifyAutomaticNoticeDelivery()
         require (editor->*privateMember (AutoNoticePage {}) == Page::meters,
                  "shipping editor denies DRUM in both meter contexts");
     }
-    // Host restores a saved TIME state. Inject the surviving subpage that an
-    // earlier editor could retain, without fabricating a new serialized key.
-    processor.setObservatoryDomainPreference (hypha::observatory::stateValue (hypha::observatory::Domain::time));
+    // A legacy TIME state has no child-page field. Stay in the same TIME
+    // domain throughout: a LEVEL to TIME switch must not satisfy the test.
+    processor.setObservatoryDomainPreference (observatory::stateValue (observatory::Domain::time));
+    (editor->*privateMember (DrumRestoreRefresh {})) ();
+    require (editor->*privateMember (DrumRestoreDomain {}) == observatory::Domain::time, "already in TIME");
     juce::MemoryBlock saved;
     processor.getStateInformation (saved);
-    editor->*privateMember (AutoNoticePage {}) = Page::attack;
+    (editor->*privateMember (AutoNoticeSetPage {})) (Page::perceptual);
+    auto& tabs = editor->*privateMember (DrumRestoreTabs {});
+    require (tabs.page() == Page::perceptual, "SHARP visible before legacy TIME restore");
     processor.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
     (editor->*privateMember (DrumRestoreRefresh {})) ();
-    require (editor->*privateMember (AutoNoticePage {}) == Page::meters,
-             "restoring saved TIME with a stale DRUM page opens HISTORY");
+    require (editor->*privateMember (DrumRestoreDomain {}) == observatory::Domain::time
+                 && editor->*privateMember (AutoNoticePage {}) == Page::meters
+                 && tabs.page() == Page::meters, "same-domain legacy TIME restore visibly opens HISTORY");
+    require (processor.requestedAnalysisDemand() == analysis::Demand {}, "legacy TIME restore requests no analyzer");
     for (const auto page : { Page::meters, Page::run, Page::perceptual, Page::absolute })
     {
         (editor->*privateMember (AutoNoticeSetPage {})) (page);

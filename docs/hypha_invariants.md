@@ -183,8 +183,8 @@ Hypha は利用者に制限や複雑な操作を課さず、普通に計測し�
 ## 8. Shell parity / RT 安全（INV-S）
 
 2026-09-06 の A0 実装では、以下を INV-S7／S13／S14 の現行表示・入口契約に優先する。
-TIME の直接タブは `HISTORY / RUN / DRUM / SHARP / LIVE` で、2MIX では DRUM を除く 4 項目とする。
-DRUM は既存 ATTACK 検出器の識別名であり、2MIX 用検出器や楽器の自動分類ではない。
+TIME の直接タブは TRACK・2MIX とも `HISTORY / RUN / SHARP / LIVE` の 4 項目とする。
+1.1.60 の公開入口では DRUM を閉じ、旧 TIME state は HISTORY へ戻す。既存 ATTACK 検出器は残し、2MIX 用検出器や楽器の自動分類とはしない。
 TRACK から 2MIX への変更は、画面操作と DAW state 復元の双方で解析要求を終了する。
 共通の HYPHA PRE／POST タイトルから情報メニューを開き、両 role で hover help を変更できる。
 手動更新入口は固定 HTTPS の外部ページを明示操作で開くもので、自動の最新版判定ではない。

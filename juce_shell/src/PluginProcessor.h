@@ -261,6 +261,10 @@ public:
     {
         return preferredObservatoryDomain.load (std::memory_order_acquire);
     }
+    std::uint32_t legacyTimeRestoreSerial() const noexcept
+    {
+        return restoredTimeSerial.load (std::memory_order_acquire);
+    }
     uint8_t observatoryTargetPreference() const
     {
         return preferredObservatoryTarget.load (std::memory_order_acquire);
@@ -456,6 +460,7 @@ private:
     // Packed into one atomic so a concurrent host state read can never persist mismatched axes.
     std::atomic<uint32_t> preferredEditorSize { (600u << 16u) | 400u }; // DisplayState v3
     std::atomic<uint8_t> preferredObservatoryDomain { 0 }; // DisplayState v2; LEVEL
+    std::atomic<std::uint32_t> restoredTimeSerial { 0 }; // valid TIME state without a child page
     std::atomic<uint8_t> preferredObservatoryTarget { 0 }; // DisplayState v2; absolute
     std::atomic<uint8_t> preferredObservatoryTimeRange { 0 }; // DisplayState v2; 30 s
     std::atomic<uint8_t> preferredMeterContext {

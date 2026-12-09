@@ -36,6 +36,7 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     addMouseListener (&unavailableClicks, true);
     analysisOwnerToken = processorRef.beginAnalysisUiSession();
    #if ! KIRIN_HYPHA_PRE_DISPLAY
+    seenLegacyTimeRestore = processorRef.legacyTimeRestoreSerial();
     const bool openAttackAtLaunch = hypha::analysis_navigation::drumEntryInRelease && isPost
         && juce::SystemStats::getEnvironmentVariable (
             hypha::attack_ui::activationEnvironmentVariable, {})
@@ -235,7 +236,6 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     }
    #endif
 }
-
 juce::String KirinHyphaEditor::instanceId8() const
 {
     return processorRef.instanceId().substring (0, 8);

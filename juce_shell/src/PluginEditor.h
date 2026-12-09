@@ -389,6 +389,7 @@ private:
     size_t observatorySizeIndex = 0;
 #if ! KIRIN_HYPHA_PRE_DISPLAY
     AnalysisPage analysisPage = AnalysisPage::meters;
+    std::uint32_t seenLegacyTimeRestore = 0;
     bool sharpnessUsesAbsolute = false;
     KirinAttackEventBatch cachedAttackEvents {};
     KirinAttackWaveformBatch cachedAttackWaveform {};

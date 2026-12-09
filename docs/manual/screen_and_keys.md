@@ -20,8 +20,7 @@ Kirin OS, and every measurement stay the same.
 
 A control that cannot be used now is greyed. Clicking it, or pressing its key, shows why on the
 notice line and what makes it usable, for example **Choose the PRE first**. A greyed menu item has
-its reason on the line under it. When Hypha changes
-the view by itself, the notice line says why, for example **2MIX has no DRUM; showing TIME / HISTORY**.
+its reason on the line under it. In both TRACK and 2MIX, TIME cycles through **HISTORY / RUN / SHARP / LIVE**.
 
 ## Meter finish
 

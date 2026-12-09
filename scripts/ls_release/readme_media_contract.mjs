@@ -20,7 +20,7 @@ export function verifyReadmeMedia(repoRoot) {
   // Closed DRUM assets remain byte-verified but are no longer shown in the public manual.
   const media = [
     ['vu.jpg', 'aa9dbdb668850b5866addf47dc1445cdb251470ac489d5fe569f7dae681f339d'],
-    ['tour.gif', '61e9422a128eafd1596feba2a07c85af3ecc4655bf6b33b91ff1989d31092c4a'],
+    ['tour.gif', 'd3606f30820f0624059f3065bd0797f6996c8df981bba18c23308ebe98f927cf'],
     ['level.jpg', 'a59a108541c5dc2ecf44388e1d29c9a171fef0ceb3cd08ec8141d206f29891f3'],
     ['blind.jpg', '9f3e93faa159329cc7b2dd827a4e2f251268ecb9c449b400713cb90f7e8054c7'],
     ['ref_c.jpg', 'bde856d0d8a06a4221ee2a6e53447344a171a4b6f4c2d89a6bbb31a203bbe805'],

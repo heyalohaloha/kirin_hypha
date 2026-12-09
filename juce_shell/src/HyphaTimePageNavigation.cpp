@@ -134,7 +134,6 @@ void TimePageNavigation::updateControls()
     for (auto* button : { &historyButton, &runButton, &sharpButton, &liveButton })
         button->setVisible (direct);
     attackButton.setVisible (direct && drumAvailable);
-    attackButton.setEnabled (drumAvailable);
     historyButton.setToggleState (selectedPage == Page::meters, juce::dontSendNotification);
     runButton.setToggleState (selectedPage == Page::run, juce::dontSendNotification);
     attackButton.setToggleState (selectedPage == Page::attack, juce::dontSendNotification);

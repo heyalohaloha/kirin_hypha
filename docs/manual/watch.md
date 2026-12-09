@@ -9,8 +9,9 @@ difference from the paired PRE. This page also covers the header buttons, the la
 Real-time display of LUFS-M and LUFS-S, True Peak (recent), and Crest Factor during playback.
 LUFS-M and LUFS-S keep independent playback-pass maximums. POST displays the
 difference between its own measurements and the paired PRE.
-Top-level **FREQ** shows signed POST − PRE spectrum. Under **TIME**, DRUM, SHARP and LIVE provide
-their on-demand time observations. Only the visible optional analyzer runs; two POST instances may
+Top-level **FREQ** shows signed POST − PRE spectrum. Under **TIME**, TRACK and 2MIX each offer
+**HISTORY / RUN / SHARP / LIVE**. SHARP and LIVE provide on-demand time observations.
+Only the visible optional analyzer runs; two POST instances may
 own slots, while a third identifies the owners and waits.
 
 Closing the GUI does not stop measurement. The audio thread continues running as long as the plugin is loaded in the DAW.
@@ -34,12 +35,12 @@ when the full text is longer than the available width. On Hybrid VU, the bottom 
 centred calibration legend occupy separate parts of the existing row.
 
 100% is for reading, not operating. The buttons that take room (CURRENT / MAX, the history range
-and FOCUS, LR / MID / SIDE, M/S, PSB, MARK, RAW / SHAPE, and DRUM's VIEW and BAND) are chosen at
+and FOCUS, LR / MID / SIDE, M/S, PSB, MARK, and RAW / SHAPE) are chosen at
 125% and above; a choice made there stays in force at 100%, where only a non-default one (MID, SIDE,
-SHAPE, MARK, HOLD, LOCK, a DRUM band) is named. Clicking the plot itself (FREQ's frequency lock, DRUM's hit selection) works at every
+SHAPE, MARK, HOLD, LOCK) is named. Clicking the FREQ plot to lock a frequency works at every
 size. The room goes to the measurement: LEVEL reads S, I (Crest for a track or stem) and the
-Session's MAX TP; TIME HISTORY draws S and TP; DRUM shows one row of history over its four values,
-large; FREQ's plot takes the control rows and the right-hand absolute axis; SPACE's scatter takes
+Session's MAX TP; TIME HISTORY draws S and TP; FREQ's plot takes the control rows and the
+right-hand absolute axis; SPACE's scatter takes
 the full height with BAL and CORR beside it.
 
 The **VU** button in the footer (in the header's second row at 100% and 125%) opens the same Hybrid VU during ordinary playback; it is not a separate
