@@ -200,6 +200,7 @@ mod tests {
             seed: None,
             levels_dbfs: vec![],
             frequencies_hz: vec![],
+            step_frames: vec![],
             duration_samples: 240,
             repeats: 3,
             delay_samples: None,

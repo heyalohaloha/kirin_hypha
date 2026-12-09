@@ -26,6 +26,7 @@ fn versioned_json_roundtrip_contains_only_measurement_columns_and_sample_bounds(
             seed: None,
             levels_dbfs: vec![],
             frequencies_hz: vec![],
+            step_frames: vec![],
             duration_samples: 240,
             repeats: 3,
             delay_samples: None,
@@ -256,4 +257,60 @@ fn harmonic_targets_above_the_capture_nyquist_remain_explicitly_unmeasured() {
         curve.ordinary_segments().collect::<Vec<_>>(),
         [[(0.0, 0.0), (22_050.0, -1.0)]],
     );
+}
+
+#[test]
+fn stepped_plan_retains_per_level_durations_instead_of_guessing_from_total() {
+    use crate::measure_probe_signal::{LevelStep, Probe, ProbePlan};
+    let mut plan = Plan {
+        id: "steps".into(),
+        signal: Some(SignalKind::Steps),
+        seed: None,
+        levels_dbfs: vec![-30.0, -12.0],
+        frequencies_hz: vec![1000.0],
+        step_frames: vec![96, 192],
+        duration_samples: 288,
+        repeats: 3,
+        delay_samples: None,
+        calibration_id: None,
+    };
+    let json = serde_json::to_vec(&plan).unwrap();
+    let decoded: Plan = serde_json::from_slice(&json).unwrap();
+    let restored_steps = decoded.recorded_steps().unwrap();
+    let generate = |steps: &[LevelStep]| {
+        ProbePlan {
+            rate_hz: 48_000,
+            seed: 0,
+            sync_peak_dbfs: None,
+            probe: Probe::Steps { hz: 1000.0, steps },
+        }
+        .build_offline()
+        .unwrap()
+    };
+    let original = generate(&plan.recorded_steps().unwrap());
+    let restored = generate(&restored_steps);
+    assert_eq!(
+        original
+            .samples()
+            .iter()
+            .map(|n| n.to_bits())
+            .collect::<Vec<_>>(),
+        restored
+            .samples()
+            .iter()
+            .map(|n| n.to_bits())
+            .collect::<Vec<_>>()
+    );
+    plan.step_frames.swap(0, 1);
+    assert_eq!(plan.duration_samples, decoded.duration_samples);
+    assert_ne!(
+        generate(&plan.recorded_steps().unwrap()).samples(),
+        restored.samples()
+    );
+    assert!(valid_capture_plan(Source::Signal, &plan, 48_000, 128));
+    plan.step_frames.pop();
+    assert!(plan.recorded_steps().is_none());
+    assert!(!valid_capture_plan(Source::Signal, &plan, 48_000, 128));
+    plan.signal = Some(SignalKind::Sweep);
+    assert!(!valid_capture_plan(Source::Signal, &plan, 48_000, 128));
 }

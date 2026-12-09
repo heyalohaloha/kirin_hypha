@@ -51,10 +51,53 @@ pub struct Plan {
     pub seed: Option<u64>,
     pub levels_dbfs: Vec<f64>,
     pub frequencies_hz: Vec<f64>,
+    /// Ordered sample count per level, for one stepped tone only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub step_frames: Vec<u32>,
     pub duration_samples: u64,
     pub repeats: u8,
     pub delay_samples: Option<f64>,
     pub calibration_id: Option<String>,
+}
+
+impl Plan {
+    fn valid_step_schedule(&self) -> bool {
+        if self.signal != Some(SignalKind::Steps) {
+            return self.step_frames.is_empty();
+        }
+        self.frequencies_hz.len() == 1
+            && !self.step_frames.is_empty()
+            && self.step_frames.len() == self.levels_dbfs.len()
+            && self.step_frames.iter().all(|&length| length >= 2)
+            && self
+                .step_frames
+                .iter()
+                .try_fold(0_u64, |total, &length| total.checked_add(u64::from(length)))
+                == Some(self.duration_samples)
+    }
+
+    /// Reconstitute the ordered per-level timing the U03 table consumes.
+    /// Non-steps and incomplete historic plans never invent default lengths.
+    pub fn recorded_steps(&self) -> Option<Vec<crate::measure_probe_signal::LevelStep>> {
+        if self.signal != Some(SignalKind::Steps)
+            || !self.valid_step_schedule()
+            || !self.levels_dbfs.iter().all(|n| (-120.0..=0.0).contains(n))
+        {
+            return None;
+        }
+        Some(
+            self.step_frames
+                .iter()
+                .zip(&self.levels_dbfs)
+                .map(
+                    |(&frames, &peak_dbfs)| crate::measure_probe_signal::LevelStep {
+                        frames,
+                        peak_dbfs,
+                    },
+                )
+                .collect(),
+        )
+    }
 }
 
 /// Exact measured endpoints, not a reconstruction from a spread or center.
@@ -313,6 +356,7 @@ pub(crate) fn valid_capture_plan(
         && !plan.id.is_empty()
         && plan.duration_samples != 0
         && plan.repeats != 0
+        && plan.valid_step_schedule()
         && finite(plan.delay_samples)
         && plan.levels_dbfs.iter().all(|n| (-120.0..=0.0).contains(n))
         && plan
