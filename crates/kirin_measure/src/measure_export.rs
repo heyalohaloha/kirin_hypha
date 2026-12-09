@@ -8,6 +8,9 @@ use std::io::{self, Read, Write};
 
 #[path = "measure_export_hardware.rs"]
 mod hardware;
+#[path = "measure_export_modes.rs"]
+mod modes;
+pub use modes::{Basis, Source};
 
 pub const SCHEMA_VERSION: u16 = 1;
 // A bounded, reviewed local document. Do not accept a stream of unbounded
@@ -29,24 +32,6 @@ pub enum SignalKind {
     Steps,
     Sweep,
     Pink,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Source {
-    Sound {
-        start_sample: i64,
-        end_sample_exclusive: i64,
-    },
-    Signal,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Basis {
-    Raw,
-    Aligned { delay_samples: f64 },
-    Matched { gain_db: f64 },
 }
 
 /// Independently recorded prefix, outside the analyzed signal body.

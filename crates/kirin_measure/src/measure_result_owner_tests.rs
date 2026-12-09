@@ -373,3 +373,43 @@ fn excessive_declared_spread_does_not_draw_or_round_trip_as_measured() {
             .is_some());
     }
 }
+
+#[test]
+fn local_document_rejects_audio_payload_hidden_in_measurement_basis() {
+    let (_, mut doc) = fixture();
+    for basis in [
+        Basis::Raw,
+        Basis::Aligned {
+            delay_samples: 0.25,
+        },
+        Basis::Matched { gain_db: -2.0 },
+    ] {
+        doc.results[0].basis = basis;
+        let mut bytes = Vec::new();
+        write_local_json(&mut bytes, &doc).unwrap();
+        assert_eq!(read_local_json(bytes.as_slice()).unwrap(), doc);
+        let mut contaminated: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        contaminated["results"][0]["basis"]["audio_samples"] = serde_json::json!([0.2, 0.5, -0.25]);
+        assert!(matches!(
+            read_local_json(serde_json::to_vec(&contaminated).unwrap().as_slice()),
+            Err(ExportError::Json(_))
+        ));
+    }
+}
+
+#[test]
+fn signal_source_accepts_only_its_tag_and_no_payload() {
+    let (_, mut doc) = fixture();
+    doc.source = Source::Signal;
+    doc.plan.signal = Some(crate::measure_export::SignalKind::Sine);
+    let mut bytes = Vec::new();
+    write_local_json(&mut bytes, &doc).unwrap();
+    assert_eq!(read_local_json(bytes.as_slice()).unwrap(), doc);
+    let mut json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(json["source"], serde_json::json!({"mode": "signal"}));
+    json["source"]["audio_samples"] = serde_json::json!([0.2, 0.5]);
+    assert!(matches!(
+        read_local_json(serde_json::to_vec(&json).unwrap().as_slice()),
+        Err(ExportError::Json(_))
+    ));
+}
