@@ -1,6 +1,9 @@
 //! U29: state-to-presentation contract. No measurement or host calls.
 use serde::{Deserialize, Serialize};
 
+#[path = "measure_repeat_presentation.rs"]
+pub mod repeats;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MeasureState {
