@@ -55,12 +55,28 @@ public:
             && channel.controlAuthenticated(generation);
     }
 
+    // The non-RT owner must publish this transition before reading a
+    // selection. Authentication alone permits showing the chooser, not E.
+    std::optional<PostHelperRefCommands::Decision> publishAuthenticatedChooser(
+        PostHelperRefCommands& owner) noexcept
+    {
+        using Control = PostHelperLifecycle;
+        if (! controlSessionAuthenticated(epoch) || chooserPublished)
+            return {};
+        const auto step = owner.observe(epoch, Control::Event::helloVerified);
+        if (step.result != PostAppRequestResult::accepted
+            || step.effect.phase != Control::Phase::choosing || step.effect.actions != Control::choose)
+            return {};
+        chooserPublished = true;
+        return step;
+    }
+
     // Called by the worker after the chooser result is expected. A transport
     // failure, stale PID or command error cancels both sides of this epoch.
     PostHelperChoiceRead pollConfirmedChoice(PostHelperRefCommands& owner, RefOutput& route) noexcept
     {
         using Result = PostHelperChoiceRead;
-        if (! controlSessionAuthenticated(epoch))
+        if (! controlSessionAuthenticated(epoch) || ! chooserPublished)
             return Result::retired;
         PostHelperSelection report {};
         const auto step = pollVerifiedPostHelperChoice(channel, epoch, report);
@@ -258,6 +274,19 @@ public:
         return pollRetired() && callbackFenced;
     }
 
+    std::optional<PostHelperRefCommands::Decision> publishOwnedQuiescence(
+        PostHelperRefCommands& owner, bool callbackFenced) noexcept
+    {
+        using Control = PostHelperLifecycle;
+        if (quiescencePublished || ! pollOwnedQuiescence(callbackFenced))
+            return {};
+        const auto step = owner.observe(epoch, Control::Event::quiescent);
+        if (step.result != PostAppRequestResult::accepted || step.effect.phase != Control::Phase::idle)
+            return {};
+        quiescencePublished = true;
+        return step;
+    }
+
     bool pollRetired() noexcept
     {
         if (state_ != State::retiring)
@@ -276,6 +305,7 @@ private:
     std::optional<RefOutput::Format> approvedIngress;
     PostHelperAReturnWitness aReturn;
     State state_ = State::unavailable;
+    bool chooserPublished = false, quiescencePublished = false;
 };
 }
 #endif

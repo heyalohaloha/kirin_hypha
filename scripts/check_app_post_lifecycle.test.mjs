@@ -531,3 +531,12 @@ test('POST will not report ordinary A from a callback preceding the return reque
   assert.match(callback, /postAppReturnRequested.load \(std::memory_order_acquire\) == appReturning[\s\S]*callback > postAppReturnAfterCallback.load/);
   assert.match(callback, /ordinaryPostUnchanged && ! referenceAttenuated && ! appRefOutput.armed\(\)/);
 });
+
+test('native coordinator publishes one chooser and waits for both retirement proofs', () => {
+  const url = new URL('../juce_shell/src/app_compare/PostHelperMacWorkerSession.h', import.meta.url);
+  const b = readFileSync(url, 'utf8');
+  assert.match(b, /! controlSessionAuthenticated\(epoch\) \|\| chooserPublished[\s\S]*Control::Event::helloVerified[\s\S]*step.effect.actions != Control::choose/);
+  assert.match(b, /! controlSessionAuthenticated\(epoch\) \|\| ! chooserPublished[\s\S]*pollVerifiedPostHelperChoice/);
+  assert.match(b, /return pollRetired\(\) && callbackFenced/);
+  assert.match(b, /quiescencePublished \|\| ! pollOwnedQuiescence\(callbackFenced\)[\s\S]*Control::Event::quiescent[\s\S]*step.effect.phase != Control::Phase::idle/);
+});
