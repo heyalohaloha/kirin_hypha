@@ -46,6 +46,11 @@ public:
     PostHelperMacWorkerSession& operator=(const PostHelperMacWorkerSession&) = delete;
 
     State state() const noexcept { return state_; }
+    bool controlSessionAuthenticated(std::uint64_t generation) const noexcept
+    {
+        return state_ == State::controlReady && generation == epoch
+            && channel.controlAuthenticated(generation);
+    }
 
     // Once the same lifetime has a separately selected source, OS consent,
     // and an armed private receiver, the existing pump may handle one turn.

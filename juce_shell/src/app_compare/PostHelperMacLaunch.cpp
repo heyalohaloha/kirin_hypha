@@ -4,6 +4,7 @@
 #include "PostHelperMacHelloIo.h"
 #include "PostHelperControlMailbox.h"
 #include "PostHelperMacWorkerSession.h"
+#include "PostHelperWorkerDispatch.h"
 #include "PostHelperPrivateClose.h"
 #include <cerrno>
 #include <cstdlib>

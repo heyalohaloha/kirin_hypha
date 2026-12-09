@@ -446,3 +446,14 @@ test('product worker control mailbox uses verified source and lets an explicit s
   assert.match(box, /owner.store\(0, std::memory_order_release\);\s*queued.reset\(\);\s*presentation = \{\}/);
   assert.doesNotMatch(box, /::recv\(|::send\(|AudioDeviceStart|std::thread/);
 });
+
+test('mailbox dispatch checks active child ownership and revokes a failed effect', () => {
+  const file = new URL('../juce_shell/src/app_compare/PostHelperWorkerDispatch.h', import.meta.url);
+  const flow = readFileSync(file, 'utf8');
+  assert.match(flow, /const auto queued = mailbox.take\(owner\)/);
+  assert.match(flow, /! sink.controlSessionAuthenticated\(prior.generation\)[\s\S]*PostHelperLifecycle::Event::ownerLost/);
+  assert.match(flow, /const bool teardown = queued->action == PostAppAction::stop\s*\|\| queued->action == PostAppAction::returnToA/);
+  assert.match(flow, /! dispatchPostHelperEffect\(sink, now.generation, step.effect\)[\s\S]*sink.disarmE\(now.generation\);\s*mailbox.revoke\(owner\)/);
+  assert.match(flow, /commands.snapshot\(true, false, 0\)/);
+  assert.doesNotMatch(flow, /::send\(|::recv\(|AudioDevice|presentAuthenticatedPostAppSnapshot/);
+});
