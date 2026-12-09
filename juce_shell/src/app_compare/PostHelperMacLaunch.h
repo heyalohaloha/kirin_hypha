@@ -75,6 +75,10 @@ PostHelperAudioResult forwardVerifiedPostHelperMacAudio(
 bool readVerifiedPostHelperChoice(PostHelperMacLaunch&, std::uint64_t currentEpoch,
                                   PostHelperSelection&) noexcept;
 bool sendVerifiedPostHelperStart(PostHelperMacLaunch&, std::uint64_t currentEpoch) noexcept;
+// Recheck the chosen application's birth time and effective user independently
+// of the child-supplied record. The DAW, helper and stale PIDs cannot be sources.
+bool verifyPostHelperMacSource(const PostHelperMacLaunch&, std::uint64_t currentEpoch,
+                               PostHelperSelection) noexcept;
 
 // Optional nonblocking worker-only close notice after E is disarmed. Always
 // close the channel afterward, even on success; this is not a remote ACK.

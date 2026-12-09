@@ -52,6 +52,41 @@ public:
             && channel.controlAuthenticated(generation);
     }
 
+    // Called by the worker after the chooser result is expected. A transport
+    // failure, stale PID or command error cancels both sides of this epoch.
+    bool receiveConfirmedChoice(PostHelperRefCommands& owner, RefOutput& route) noexcept
+    {
+        if (! controlSessionAuthenticated(epoch))
+            return false;
+        PostHelperSelection report {};
+        if (! readVerifiedPostHelperChoice(channel, epoch, report)
+            || ! verifyPostHelperMacSource(channel, epoch, report)
+            || owner.observeChoice(epoch, {static_cast<int>(report.pid), report.birthSeconds,
+                report.birthMicros, true, true}).result != PostAppRequestResult::accepted)
+        {
+            retire(route);
+            return false;
+        }
+        selectedSource = report;
+        return true;
+    }
+
+    // The owner's separate explicit start moved it into preparing. Do not
+    // prime E or set a consent flag here; the first approved block is later.
+    bool sendOwnerStart(const PostHelperRefCommands& owner, RefOutput& route) noexcept
+    {
+        const auto snapshot = owner.snapshot(true, false, 0);
+        if (! controlSessionAuthenticated(epoch)
+            || snapshot.generation != epoch || snapshot.phase != PostAppSnapshot::Phase::matching
+            || ! verifyPostHelperMacSource(channel, epoch, selectedSource)
+            || ! sendVerifiedPostHelperStart(channel, epoch))
+        {
+            retire(route);
+            return false;
+        }
+        return true;
+    }
+
     // Once the same lifetime has a separately selected source, OS consent,
     // and an armed private receiver, the existing pump may handle one turn.
     PostHelperMacAudioPump::Result readAudio(RefOutput& route,
@@ -69,6 +104,11 @@ public:
         }
         if (! route.armedForIngress(epoch))
             return Result::inactive;
+        if (! verifyPostHelperMacSource(channel, epoch, selectedSource))
+        {
+            retire(route);
+            return Result::retired;
+        }
         const auto result = audio.service(channel, epoch, route, admitted, permission);
         if (result == Result::retired)
             retire(route);
@@ -96,6 +136,7 @@ public:
             route.stop();
         (void) requestVerifiedPostHelperClose(channel, epoch);
         closePostHelperMacChannel(channel);
+        selectedSource = {};
         state_ = State::retiring;
     }
 
@@ -113,6 +154,7 @@ private:
     const std::uint64_t epoch;
     PostHelperMacLaunch channel;
     PostHelperMacAudioPump audio;
+    PostHelperSelection selectedSource {};
     State state_ = State::unavailable;
 };
 }

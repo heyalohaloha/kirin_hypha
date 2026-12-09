@@ -9,6 +9,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <fcntl.h>
+#include <libproc.h>
 #include <spawn.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -176,6 +177,21 @@ bool sendVerifiedPostHelperStart(PostHelperMacLaunch& launched, std::uint64_t cu
                                      {PostHelperSelectionKind::start})
         && exchangePostHelperHelloBytes(launched.fd, frame, false, deadline)
         && verifyRunningPostHelper(launched.admittedChild);
+}
+
+bool verifyPostHelperMacSource(const PostHelperMacLaunch& launched, std::uint64_t currentEpoch,
+                               PostHelperSelection source) noexcept
+{
+    if (! launched.controlAuthenticated(currentEpoch) || ! validPostHelperSelection(source)
+        || source.kind != PostHelperSelectionKind::selected
+        || static_cast<int>(source.pid) == ::getpid() || static_cast<int>(source.pid) == launched.pid)
+        return false;
+    struct proc_bsdinfo info {};
+    const auto bytes = ::proc_pidinfo(static_cast<int>(source.pid), PROC_PIDTBSDINFO, 0,
+                                     &info, static_cast<int>(sizeof(info)));
+    return bytes == static_cast<int>(sizeof(info)) && info.pbi_pid == source.pid
+        && info.pbi_uid == ::geteuid() && info.pbi_start_tvsec == source.birthSeconds
+        && info.pbi_start_tvusec == source.birthMicros;
 }
 
 bool requestVerifiedPostHelperClose(const PostHelperMacLaunch& launched,
