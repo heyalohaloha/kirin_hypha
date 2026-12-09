@@ -180,3 +180,11 @@ test('running helper admission proves the expected child before and after checki
   assert.match(running, /kSecGuestAttributePid/);
   assert.match(running, /! makeProductRequirement\(requirement\)/);
 });
+
+
+test('native Mac inspection is compiled only in the existing Apple POST APP branch', () => {
+  const cmake = readFileSync(new URL('../juce_shell/CMakeLists.txt', import.meta.url), 'utf8');
+  assert.equal((cmake.match(/PostHelperMacBundleInspection\.cpp/g) || []).length, 1);
+  assert.match(cmake, /KIRIN_HYPHA_PRE_DISPLAY=0\)\s+if\(KIRIN_HYPHA_APP_REF_TRIAL\)[\s\S]*?if\(APPLE\)\s+target_sources\(\$\{TARGET\} PRIVATE src\/app_compare\/PostHelperMacBundleInspection\.cpp\)/);
+  assert.match(cmake, /"-framework CoreFoundation" "-framework Security"/);
+});
