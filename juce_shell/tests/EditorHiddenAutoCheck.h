@@ -51,6 +51,13 @@ inline void verifyAutomaticNoticeDelivery()
     (editor->*privateMember (DrumRestoreRefresh {})) ();
     require (editor->*privateMember (AutoNoticePage {}) == Page::meters,
              "restoring saved TIME with a stale DRUM page opens HISTORY");
+    for (const auto page : { Page::meters, Page::run, Page::perceptual, Page::absolute })
+    {
+        (editor->*privateMember (AutoNoticeSetPage {})) (page);
+        (editor->*privateMember (DrumRestoreRefresh {})) ();
+        require (editor->*privateMember (AutoNoticePage {}) == page,
+                 "ordinary TIME selection remains unchanged while refresh retires only closed DRUM");
+    }
 
     const auto now = juce::Time::getMillisecondCounterHiRes() * 0.001;
     const auto automatic = privateMember (AutoNoticeCall {});
