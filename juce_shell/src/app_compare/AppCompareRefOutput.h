@@ -25,6 +25,7 @@ public:
         epoch = matchEpoch;
         rate = format.rateHz;
         const auto valid = epoch != 0 && receiver->armQuiescent (format);
+        productPrimed.store (false, std::memory_order_relaxed);
         active.store (valid, std::memory_order_release);
         return valid;
     }
@@ -47,6 +48,28 @@ public:
         if (state.load (std::memory_order_acquire) != State::audioValid
             || ! receiver->submit (frame, size, nowNs)) { stop(); return false; }
         return true;
+    }
+
+    // The authenticated product worker has separately admitted the source,
+    // OS consent and format. A fresh complete block, not a helper hello or an
+    // arbitrary state packet, primes the audition. This never selects E.
+    bool inputFirstApprovedProductFrame (std::uint64_t candidate, const std::uint8_t* bytes,
+                                         std::size_t size, std::uint64_t nowNs) noexcept
+    {
+        if (! armedForIngress (candidate) || selected.load (std::memory_order_acquire)
+            || productPrimed.load (std::memory_order_acquire)
+            || state.load (std::memory_order_acquire) != State::idle)
+            return false;
+        if (! receiver->submit (bytes, size, nowNs)) { stop(); return false; }
+        state.store (State::audioValid, std::memory_order_release);
+        productPrimed.store (true, std::memory_order_release);
+        return true;
+    }
+
+    bool productFrameAccepted (std::uint64_t candidate) const noexcept
+    {
+        return armedForIngress (candidate) && productPrimed.load (std::memory_order_acquire)
+            && state.load (std::memory_order_acquire) == State::audioValid;
     }
 
     // One non-RT producer publishes the matching worker's epoch-validated plan.
@@ -86,6 +109,7 @@ public:
     void stop() noexcept
     {
         active.store (false, std::memory_order_release);
+        productPrimed.store (false, std::memory_order_release);
         outputEpoch.store (0, std::memory_order_release);
         select (false);
         gain.store (-1.0f, std::memory_order_release);
@@ -156,6 +180,6 @@ private:
     std::atomic<State> state { State::idle };
     std::atomic<std::uint64_t> outputEpoch { 0 }, selectionRevision { 1 }, observedRevision { 0 };
     std::atomic<float> gain { -1.0f };
-    std::atomic<bool> active { false }, selected { false };
+    std::atomic<bool> active { false }, selected { false }, productPrimed { false };
 };
 }

@@ -20,7 +20,8 @@ public:
     enum class Result { inactive, active, retired };
 
     Result service(const PostHelperMacLaunch& channel, std::uint64_t currentEpoch,
-                   RefOutput& route, const RefOutput::Format& admitted) noexcept
+                   RefOutput& route, const RefOutput::Format& admitted,
+                   PostHelperRefCommands::CaptureAdmission permission) noexcept
     {
         using Clock = std::chrono::steady_clock;
         if (! channel.controlAuthenticated(currentEpoch))
@@ -39,6 +40,9 @@ public:
             }
             return Result::inactive;
         }
+
+        if (permission != PostHelperRefCommands::CaptureAdmission::userPermitted)
+            return retire(route, currentEpoch);
 
         if (currentEpoch != epoch)
         {
@@ -72,7 +76,7 @@ public:
                 if (complete >= frameDeadline || ! liveness.isLive(currentEpoch, complete))
                     return retire(route, currentEpoch);
                 const auto ingress = forwardVerifiedPostHelperMacAudio(channel, currentEpoch, route,
-                    admitted, framing.packet(), framing.size(), ::clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+                    admitted, permission, framing.packet(), framing.size(), ::clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
                 framing.clear();
                 if (ingress != PostHelperAudioResult::forwarded
                     || ! liveness.forwarded(currentEpoch, complete))

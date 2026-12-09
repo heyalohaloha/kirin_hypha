@@ -41,6 +41,7 @@ private:
                                          std::uint64_t) noexcept;
     friend PostHelperAudioResult forwardVerifiedPostHelperMacAudio(
         const PostHelperMacLaunch&, std::uint64_t, RefOutput&, const RefOutput::Format&,
+        PostHelperRefCommands::CaptureAdmission,
         const std::uint8_t*, std::size_t, std::uint64_t) noexcept;
     friend bool requestVerifiedPostHelperClose(const PostHelperMacLaunch&, std::uint64_t) noexcept;
     friend void closePostHelperMacChannel(PostHelperMacLaunch&) noexcept;
@@ -61,6 +62,7 @@ bool verifyPostHelperMacHello(PostHelperMacLaunch& launched,
 // admission and receiver arm. Does not create the state/permission proof.
 PostHelperAudioResult forwardVerifiedPostHelperMacAudio(
     const PostHelperMacLaunch&, std::uint64_t currentEpoch, RefOutput&, const RefOutput::Format&,
+    PostHelperRefCommands::CaptureAdmission,
     const std::uint8_t*, std::size_t, std::uint64_t nowNs) noexcept;
 
 // Optional bounded, worker-only close notice, after E has been disarmed.

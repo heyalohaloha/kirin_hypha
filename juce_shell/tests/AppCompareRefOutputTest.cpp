@@ -107,8 +107,10 @@ bool productIngress()
                                      f::identity.sessionLow, f::identity.sessionHigh};
     constexpr std::uint64_t now = 105;
     app::RefOutput route;
-    if (! f::arm(route, now - 1))
-        return false;
+    if (! route.armQuiescent(format, f::epoch))
+        return false;   // Product starts idle: no synthetic audioValid state.
+    route.publishMatch(app::planMatch({-23, -12, 100, 100, f::epoch},
+                                     {-17, -6, 100, 100, f::epoch}, f::epoch));
     constexpr auto body = wire::audioHeaderBytes + 8;
     std::array<std::uint8_t, wire::headerBytes + body> packet {};
     if (! wire::writeEnvelope(packet.data(), packet.size(), wire::Kind::audio, f::identity, body))
@@ -129,8 +131,17 @@ bool productIngress()
     auto stale = hello;
     --stale.epoch;
     using Result = app::PostHelperAudioResult;
-    if (app::forwardAdmittedPostHelperAudio(route, stale, format, packet.data(), packet.size(), now) != Result::inactive
-        || ! route.armed() || app::forwardAdmittedPostHelperAudio(route, hello, format, packet.data(), packet.size(), now) != Result::forwarded
+    using Permission = app::PostHelperRefCommands::CaptureAdmission;
+    constexpr auto consent = Permission::userPermitted;
+    app::RefOutput refused;
+    if (! refused.armQuiescent(format, f::epoch)
+        || app::forwardAdmittedPostHelperAudio(refused, hello, format, Permission::unknown,
+                                              packet.data(), packet.size(), now) != Result::rejected
+        || refused.armed() || refused.productFrameAccepted(f::epoch))
+        return false;
+    if (app::forwardAdmittedPostHelperAudio(route, stale, format, consent, packet.data(), packet.size(), now) != Result::inactive
+        || ! route.armed() || app::forwardAdmittedPostHelperAudio(route, hello, format, consent, packet.data(), packet.size(), now) != Result::forwarded
+        || ! route.productFrameAccepted(f::epoch) || route.productFrameAccepted(f::epoch + 1)
         || route.observedOutputEpoch() != 0)
         return false; // transfer alone does not select or write E
     route.select(true); // synthetic test only; not part of the forwarding path
@@ -141,7 +152,7 @@ bool productIngress()
         || route.observedOutputEpoch() != f::epoch || left < 0.125f || right >= 0.0f)
         return false;
     wire::store32(packet.data() + 44, f::identity.formatGeneration + 1);
-    return app::forwardAdmittedPostHelperAudio(route, hello, format, packet.data(), packet.size(), now + 2) == Result::rejected
+    return app::forwardAdmittedPostHelperAudio(route, hello, format, consent, packet.data(), packet.size(), now + 2) == Result::rejected
         && ! route.armed() && route.observedOutputEpoch() == 0;
 }
 

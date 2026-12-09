@@ -55,16 +55,24 @@ public:
     // Once the same lifetime has a separately selected source, OS consent,
     // and an armed private receiver, the existing pump may handle one turn.
     PostHelperMacAudioPump::Result readAudio(RefOutput& route,
-                                            const RefOutput::Format& admitted) noexcept
+                                            const RefOutput::Format& admitted,
+                                            PostHelperRefCommands::CaptureAdmission permission) noexcept
     {
         using Result = PostHelperMacAudioPump::Result;
         if (state_ != State::controlReady || ! channel.controlAuthenticated(epoch)
             || ! route.armedForIngress(epoch))
             return Result::inactive;
-        const auto result = audio.service(channel, epoch, route, admitted);
+        const auto result = audio.service(channel, epoch, route, admitted, permission);
         if (result == Result::retired)
             retire(route);
         return result;
+    }
+
+    // Separate from callback-output evidence: this can unblock observeCaptureReady
+    // only with the worker's still-current source/consent evidence.
+    bool receivedFirstCurrentFrame(const RefOutput& route, std::uint64_t generation) const noexcept
+    {
+        return controlSessionAuthenticated(generation) && route.productFrameAccepted(generation);
     }
 
     // Single worker; owner is exact. Disarm only our active generation before

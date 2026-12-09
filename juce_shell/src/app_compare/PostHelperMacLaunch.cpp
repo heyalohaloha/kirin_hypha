@@ -134,12 +134,14 @@ bool verifyPostHelperMacHello(PostHelperMacLaunch& launched,
 
 PostHelperAudioResult forwardVerifiedPostHelperMacAudio(
     const PostHelperMacLaunch& launched, std::uint64_t currentEpoch, RefOutput& output,
-    const RefOutput::Format& admitted, const std::uint8_t* packet, std::size_t size,
+    const RefOutput::Format& admitted, PostHelperRefCommands::CaptureAdmission permission,
+    const std::uint8_t* packet, std::size_t size,
     std::uint64_t nowNs) noexcept
 {
     if (! launched.controlAuthenticated(currentEpoch))
         return PostHelperAudioResult::inactive;
-    return forwardAdmittedPostHelperAudio(output, launched.admittedHello, admitted, packet, size, nowNs);
+    return forwardAdmittedPostHelperAudio(output, launched.admittedHello, admitted, permission,
+                                         packet, size, nowNs);
 }
 
 bool requestVerifiedPostHelperClose(const PostHelperMacLaunch& launched,

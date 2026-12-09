@@ -2,6 +2,7 @@
 
 #include "AppCompareRefOutput.h"
 #include "PostHelperPrivateHello.h"
+#include "PostHelperRefCommands.h"
 
 namespace hypha::app_compare
 {
@@ -12,6 +13,7 @@ enum class PostHelperAudioResult { inactive, rejected, forwarded };
 // its existing control, sequence, clock-age and continuity checks.
 inline PostHelperAudioResult forwardAdmittedPostHelperAudio(
     RefOutput& output, PostHelperHello verified, const RefOutput::Format& admitted,
+    PostHelperRefCommands::CaptureAdmission permission,
     const std::uint8_t* packet, std::size_t size, std::uint64_t nowNs) noexcept
 {
     namespace wire = kirin::app_compare::wire;
@@ -21,6 +23,11 @@ inline PostHelperAudioResult forwardAdmittedPostHelperAudio(
         || admitted.id.sessionHigh != verified.challengeHigh
         || admitted.id.generation == 0 || admitted.id.formatGeneration == 0)
         return PostHelperAudioResult::inactive;
+    if (permission != PostHelperRefCommands::CaptureAdmission::userPermitted)
+    {
+        output.stop();
+        return PostHelperAudioResult::rejected;
+    }
     wire::Audio decoded {};
     if (wire::decodeAudio(packet, size, decoded) != wire::Error::none
         || decoded.identity.sessionLow != admitted.id.sessionLow
@@ -34,7 +41,11 @@ inline PostHelperAudioResult forwardAdmittedPostHelperAudio(
         output.stop();
         return PostHelperAudioResult::rejected;
     }
-    return output.input(packet, size, nowNs) ? PostHelperAudioResult::forwarded
-                                            : PostHelperAudioResult::rejected;
+    const bool accepted = output.productFrameAccepted(verified.epoch)
+        ? output.input(packet, size, nowNs)
+        : output.inputFirstApprovedProductFrame(verified.epoch, packet, size, nowNs);
+    if (! accepted)
+        output.stop();
+    return accepted ? PostHelperAudioResult::forwarded : PostHelperAudioResult::rejected;
 }
 }
