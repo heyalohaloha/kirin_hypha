@@ -94,6 +94,7 @@ impl PostMute {
         out: &mut [&mut [f32]],
         frames: u32,
         observed_rate: Option<u32>,
+        observed_route: Option<Route>,
         callback_ns: Option<u64>,
     ) -> PostOutputReceipt {
         if self.state == State::Idle {
@@ -106,8 +107,12 @@ impl PostMute {
         let complete = (1..=4096).contains(&frames)
             && (1..=2).contains(&out.len())
             && out.iter().all(|ch| ch.len() == frames as usize);
-        let same_rate = observed_rate == Some(self.rate);
-        let mut quiet = complete && same_rate;
+        let route = match self.state {
+            State::Idle => unreachable!("returned before touching inactive output"),
+            State::Muting(route) | State::Tail { route, .. } | State::TailActive(route) => route,
+        };
+        let same_context = observed_rate == Some(self.rate) && observed_route == Some(route);
+        let mut quiet = complete && same_context;
         for channel in out {
             for sample in channel.iter_mut() {
                 quiet &= sample.is_finite() && sample.abs() < QUIET_TAIL_PEAK;
@@ -115,16 +120,9 @@ impl PostMute {
             }
         }
         self.quiet_seen = quiet;
-        if !same_rate {
-            // A configured rate is not evidence of the current POST block.
-            // Stay muted, revoke any pending release, and do not resume proofs
-            // for this old route when the rate returns.
-            let route = match self.state {
-                State::Idle => unreachable!("returned before touching inactive output"),
-                State::Muting(route) | State::Tail { route, .. } | State::TailActive(route) => {
-                    route
-                }
-            };
+        if !same_context {
+            // Missing or changed live route/format cannot certify an old route
+            // or clear its pending tail release.
             self.state = State::TailActive(route);
             self.release_requested = false;
             return PostOutputReceipt {
