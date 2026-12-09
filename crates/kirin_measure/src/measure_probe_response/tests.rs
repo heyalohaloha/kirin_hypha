@@ -135,3 +135,26 @@ fn repeat_summary_keeps_unstable_and_unmeasured_bins_out_of_the_line() {
         Err(ResponseError::Invalid)
     );
 }
+
+#[test]
+fn sparse_sweep_response_does_not_bridge_a_gap_for_phase_or_group_delay() {
+    const N: usize = 128;
+    let stimulus = (0..N)
+        .map(|i| {
+            let angle = TAU * i as f64 / N as f64;
+            ((8.0 * angle).sin() + (16.0 * angle).sin()) as f32
+        })
+        .collect::<Vec<_>>();
+    let captured = (0..N)
+        .map(|i| stimulus[(i + N - 3) % N])
+        .collect::<Vec<_>>();
+    let bins = deconvolve_response(&stimulus, &captured, 48_000, PhaseBasis::Raw).unwrap();
+    for i in [8, 16] {
+        assert!(bins[i].gain_db.unwrap().abs() < 0.01);
+        assert!(bins[i].phase_radians.is_some());
+        assert_eq!(bins[i].group_delay_seconds, None);
+    }
+    assert!(bins[9..16].iter().all(|bin| bin.gain_db.is_none()
+        && bin.phase_radians.is_none()
+        && bin.group_delay_seconds.is_none()));
+}
