@@ -43,7 +43,7 @@ void verifyRecordBodyOwnership()
         { Domain::frequency, AnalysisPage::spectrum, spectrum, "FREQ" },
         { Domain::time, AnalysisPage::perceptual, absolute, "SHARP" },
         { Domain::time, AnalysisPage::absolute, absolute, "LIVE" },
-        { Domain::time, AnalysisPage::attack, nullptr, "LEGACY ATTACK → HISTORY" },
+        { Domain::time, AnalysisPage::attack, nullptr, "LEGACY ATTACK TO HISTORY" },
         { Domain::space, AnalysisPage::meters, nullptr, "SPACE" },
         { Domain::level, AnalysisPage::meters, nullptr, "LEVEL" },
     }};
