@@ -1,8 +1,8 @@
 //! Non-RT owner for one in-flight Measure result and its unified view/export.
 //! Does not start capture, send data, or own the audio callback.
 use crate::measure_export::{
-    valid_pair_identity, validate, write_local_json, ExportError, MeasureDocument, Plan,
-    PreparedMetricCurve, Source, Wrapper,
+    valid_capture_plan, valid_pair_identity, validate, write_local_json, ExportError,
+    MeasureDocument, Plan, PreparedMetricCurve, Source, Wrapper,
 };
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -78,6 +78,11 @@ impl MeasureResultOwner {
             &context.project_hash,
             &context.pre_instance_id,
             &context.post_instance_id,
+        ) || !valid_capture_plan(
+            context.source,
+            &context.plan,
+            context.sample_rate_hz,
+            context.buffer_frames,
         ) {
             return None;
         }
@@ -318,6 +323,29 @@ mod tests {
         wrong_pair.post_instance_id = "12345678-1234-4000-8000-000000000003".into();
         assert_eq!(
             owner.accept(ticket, wrong_pair),
+            Err(RejectResult::ContextMismatch)
+        );
+        owner.accept(ticket, doc.clone()).unwrap();
+        assert_eq!(owner.result(ticket).unwrap().document(), &doc);
+    }
+
+    #[test]
+    fn invalid_capture_plan_does_not_replace_the_valid_pending_request() {
+        use crate::measure_export::SignalKind;
+        let (context, doc) = fixture();
+        let mut owner = MeasureResultOwner::new().unwrap();
+        let ticket = owner.begin(context.clone()).unwrap();
+        let mut wrong_length = context.clone();
+        wrong_length.plan.duration_samples -= 1;
+        assert!(owner.begin(wrong_length).is_none());
+        let mut wrong_seed = context;
+        wrong_seed.source = Source::Signal;
+        wrong_seed.plan.signal = Some(SignalKind::Pink);
+        assert!(owner.begin(wrong_seed).is_none());
+        let mut invalid_result = doc.clone();
+        invalid_result.plan.duration_samples = u64::MAX;
+        assert_eq!(
+            owner.accept(ticket, invalid_result),
             Err(RejectResult::ContextMismatch)
         );
         owner.accept(ticket, doc.clone()).unwrap();

@@ -64,7 +64,34 @@ fn versioned_json_roundtrip_contains_only_measurement_columns_and_sample_bounds(
     json["source"]["audio_samples"] = serde_json::json!([0.5, 0.2]);
     assert!(serde_json::from_value::<MeasureDocument>(json).is_err());
 
+    // A partially observed interval cannot be exported as the requested span.
+    doc.plan.duration_samples -= 1;
+    assert!(matches!(
+        write_local_json(Vec::new(), &doc),
+        Err(ExportError::Invalid)
+    ));
+    doc.plan.duration_samples += 1;
+    doc.source = Source::Sound {
+        start_sample: -120,
+        end_sample_exclusive: 120,
+    };
+    buffer.clear();
+    write_local_json(&mut buffer, &doc).unwrap();
+    let mut inconsistent: serde_json::Value = serde_json::from_slice(&buffer).unwrap();
+    inconsistent["source"]["end_sample_exclusive"] = serde_json::json!(119);
+    assert!(matches!(
+        read_local_json(serde_json::to_vec(&inconsistent).unwrap().as_slice()),
+        Err(ExportError::Invalid)
+    ));
+
     doc.source = Source::Signal;
+    doc.plan.signal = Some(SignalKind::Pink);
+    assert!(matches!(
+        write_local_json(Vec::new(), &doc),
+        Err(ExportError::Invalid)
+    ));
+    doc.plan.seed = Some(0);
+    assert!(write_local_json(Vec::new(), &doc).is_ok());
     doc.plan.signal = Some(SignalKind::Sweep);
     buffer.clear();
     write_local_json(&mut buffer, &doc).unwrap();

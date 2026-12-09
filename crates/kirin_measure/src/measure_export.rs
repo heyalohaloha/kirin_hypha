@@ -246,23 +246,51 @@ pub(crate) fn valid_pair_identity(project_hash: &str, pre: &str, post: &str) -> 
         && pre != post
 }
 
-pub(crate) fn validate(doc: &MeasureDocument) -> Result<(), ExportError> {
-    let valid_source = match doc.source {
+/// Validate the exact capture contract before dispatch and on result readback.
+/// The timeline is host-relative and signed; valid preroll is not discarded.
+pub(crate) fn valid_capture_plan(
+    source: Source,
+    plan: &Plan,
+    sample_rate_hz: u32,
+    buffer_frames: u32,
+) -> bool {
+    let source_matches = match source {
         Source::Sound {
             start_sample,
             end_sample_exclusive,
-        } => start_sample < end_sample_exclusive && doc.plan.signal.is_none(),
-        Source::Signal => doc.plan.signal.is_some(),
+        } => {
+            start_sample < end_sample_exclusive
+                && start_sample.abs_diff(end_sample_exclusive) == plan.duration_samples
+                && plan.signal.is_none()
+        }
+        Source::Signal => match plan.signal {
+            Some(SignalKind::Pink) => plan.seed.is_some(),
+            Some(_) => true,
+            None => false,
+        },
     };
+    source_matches
+        && (8_000..=384_000).contains(&sample_rate_hz)
+        && buffer_frames != 0
+        && !plan.id.is_empty()
+        && plan.duration_samples != 0
+        && plan.repeats != 0
+        && finite(plan.delay_samples)
+        && plan.levels_dbfs.iter().all(|n| (-120.0..=0.0).contains(n))
+        && plan
+            .frequencies_hz
+            .iter()
+            .all(|n| n.is_finite() && *n > 0.0 && *n <= f64::from(sample_rate_hz) / 2.0)
+}
+
+pub(crate) fn validate(doc: &MeasureDocument) -> Result<(), ExportError> {
     let valid_metrics = doc
         .results
         .iter()
         .all(|metric| valid_metric(metric, doc.sample_rate_hz));
     if doc.schema_version != SCHEMA_VERSION
-        || !valid_source
+        || !valid_capture_plan(doc.source, &doc.plan, doc.sample_rate_hz, doc.buffer_frames)
         || !valid_metrics
-        || !(8_000..=384_000).contains(&doc.sample_rate_hz)
-        || doc.buffer_frames == 0
         || doc.measured_at_unix_ms == 0
         || doc.hypha_version.is_empty()
         || doc.os.is_empty()
@@ -272,20 +300,6 @@ pub(crate) fn validate(doc: &MeasureDocument) -> Result<(), ExportError> {
             &doc.pre_instance_id,
             &doc.post_instance_id,
         )
-        || doc.plan.id.is_empty()
-        || doc.plan.duration_samples == 0
-        || doc.plan.repeats == 0
-        || !finite(doc.plan.delay_samples)
-        || !doc
-            .plan
-            .levels_dbfs
-            .iter()
-            .all(|n| (-120.0..=0.0).contains(n))
-        || !doc
-            .plan
-            .frequencies_hz
-            .iter()
-            .all(|n| n.is_finite() && *n > 0.0 && *n <= f64::from(doc.sample_rate_hz) / 2.0)
     {
         return Err(ExportError::Invalid);
     }
