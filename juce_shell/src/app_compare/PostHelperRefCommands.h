@@ -96,6 +96,27 @@ public:
         return apply(epoch, Event::audioReady);
     }
 
+    // A terminal notification from the OS capture object tied to this source
+    // and generation. Losing capture closes E; a generic failure does not
+    // establish a permission denial, protected media or an app exit.
+    enum class CaptureEnding { permissionDenied, sourceExited, stoppedOrUnknown };
+    Decision observeCaptureEnded(std::uint64_t epoch, SourceEvidence proof,
+                                 CaptureEnding ending) noexcept
+    {
+        if (! isCurrent(epoch) || ! sameSelectedSource(proof)
+            || (outcome.phase != Phase::preparing && outcome.phase != Phase::armed
+                && outcome.phase != Phase::listening))
+            return ignored(Request::unavailable);
+        changePending = false;
+        switch (ending)
+        {
+            case CaptureEnding::permissionDenied: return apply(epoch, Event::permissionDenied);
+            case CaptureEnding::sourceExited: return apply(epoch, Event::sourceClosed);
+            case CaptureEnding::stoppedOrUnknown: return apply(epoch, Event::captureUnavailable);
+        }
+        return ignored(Request::unavailable);
+    }
+
     Decision observeAudioOutput(std::uint64_t callbackOutputEpoch, bool hostHeartbeatLive) noexcept
     {
         if (! isCurrent(callbackOutputEpoch) || ! hostHeartbeatLive || outcome.phase != Phase::armed)
@@ -107,7 +128,8 @@ public:
     {
         if (! isCurrent(epoch) || event == Event::startVerified || event == Event::sourceChosen
             || event == Event::startChosen || event == Event::returnRequested || event == Event::stop
-            || event == Event::audioReady || event == Event::outputObserved)
+            || event == Event::audioReady || event == Event::outputObserved
+            || event == Event::captureUnavailable)
             return ignored(Request::unavailable);
         switch (event)
         {

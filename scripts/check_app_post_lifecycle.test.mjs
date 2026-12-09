@@ -276,3 +276,19 @@ test('the processor must disarm E before scheduling teardown for the owned gener
   assert.match(effects, /Control::allowE && effect.phase == Phase::armed/);
   assert.match(effects, /owner.enableEForCurrentEpoch\(epoch\)/);
 });
+
+test('capture stop falls closed without inferring a protected source or denied permission', () => {
+  const control = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperRefCommands.h', import.meta.url), 'utf8');
+  const binding = control.slice(control.indexOf('Decision observeCaptureEnded'), control.indexOf('Decision observeAudioOutput'));
+  assert.match(binding, /! isCurrent\(epoch\) \|\| ! sameSelectedSource\(proof\)/);
+  assert.match(binding, /CaptureEnding::stoppedOrUnknown: return apply\(epoch, Event::captureUnavailable\)/);
+  assert.match(binding, /CaptureEnding::permissionDenied: return apply\(epoch, Event::permissionDenied\)/);
+  assert.doesNotMatch(binding, /protectedSource|allowE|audioReady/);
+  const send = session();
+  listening(send);
+  assert.deepEqual(send(2, 'captureUnavailable'), { phase: 'listening' });
+  assert.deepEqual(send(1, 'captureUnavailable'), {
+    phase: 'retiring', action: 'restoreA|retire', reason: 'captureUnavailable'
+  });
+  assert.deepEqual(send(1, 'audioReady'), { phase: 'retiring' });
+});

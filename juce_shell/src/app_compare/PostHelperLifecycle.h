@@ -12,9 +12,9 @@ class PostHelperLifecycle final
 public:
     enum class Phase { idle, starting, choosing, ready, preparing, armed, listening, retiring };
     enum class Event { startVerified, helloVerified, sourceChosen, startChosen,
-                       audioReady, outputObserved, returnRequested, stop, permissionDenied, sourceClosed, helperClosed, protectedSource, launchFailed,
+                       audioReady, outputObserved, returnRequested, stop, permissionDenied, captureUnavailable, sourceClosed, helperClosed, protectedSource, launchFailed,
                        timedOut, ownerLost, quiescent };
-    enum class Reason { none, returned, stopped, permission, closed, helperExited, protectedAudio, startFailure, deadline, owner };
+    enum class Reason { none, returned, stopped, permission, captureUnavailable, closed, helperExited, protectedAudio, startFailure, deadline, owner };
     enum Action : unsigned { noAction = 0, launch = 1, choose = 2, prepare = 4,
                              allowE = 8, restoreA = 16, retire = 32 };
     struct Outcome
@@ -49,6 +49,7 @@ public:
                 case Event::returnRequested:  return finish(Reason::returned);
                 case Event::stop:             return finish(Reason::stopped);
                 case Event::permissionDenied: return finish(Reason::permission);
+                case Event::captureUnavailable: return finish(Reason::captureUnavailable);
                 case Event::sourceClosed:      return finish(Reason::closed);
                 case Event::helperClosed:      return finish(Reason::helperExited);
                 case Event::protectedSource:  return finish(Reason::protectedAudio);
