@@ -158,6 +158,12 @@ public:
         return isCurrent(epoch) && outcome.phase == Phase::preparing && choice.pid > 1;
     }
 
+    bool armedCurrentSource(std::uint64_t epoch) const noexcept
+    {
+        return isCurrent(epoch) && choice.pid > 1
+            && (outcome.phase == Phase::armed || outcome.phase == Phase::listening);
+    }
+
     PostAppSnapshot snapshot(bool ownerAvailable, bool hostHeartbeatLive,
                              std::uint64_t callbackOutputEpoch) const noexcept
     {

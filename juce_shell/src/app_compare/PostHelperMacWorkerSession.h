@@ -170,6 +170,36 @@ public:
         return decision;
     }
 
+    // Only the application of the admitted allowE effect may select this
+    // route. This remains distinct from the callback reporting actual output.
+    bool enableApprovedAudition(const PostHelperRefCommands& owner, RefOutput& route,
+                                PostHelperRefCommands::CaptureAdmission permission,
+                                bool hostHeartbeatLive) noexcept
+    {
+        const bool allowed = hostHeartbeatLive && approvedIngress && owner.armedCurrentSource(epoch)
+            && receivedFirstCurrentFrame(route, epoch, permission)
+            && verifyPostHelperMacSource(channel, epoch, selectedSource);
+        if (route.armedForIngress(epoch))
+            route.select(allowed);
+        return allowed;
+    }
+
+    std::optional<PostHelperRefCommands::Decision> observeAudibleCallback(
+                      PostHelperRefCommands& owner, const RefOutput& route,
+                      PostHelperRefCommands::CaptureAdmission permission,
+                      bool hostHeartbeatLive) noexcept
+    {
+        if (! hostHeartbeatLive || ! owner.armedCurrentSource(epoch)
+            || ! receivedFirstCurrentFrame(route, epoch, permission)
+            || route.observedOutputEpoch() != epoch
+            || ! verifyPostHelperMacSource(channel, epoch, selectedSource))
+            return {};
+        const auto observed = owner.observeAudioOutput(epoch, hostHeartbeatLive);
+        if (observed.result != PostAppRequestResult::accepted)
+            return {};
+        return observed;
+    }
+
     // Separate from callback-output evidence: this can unblock observeCaptureReady
     // only with the worker's still-current source/consent evidence.
     bool receivedFirstCurrentFrame(const RefOutput& route, std::uint64_t generation,
