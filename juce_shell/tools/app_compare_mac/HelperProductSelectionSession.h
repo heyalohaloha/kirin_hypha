@@ -2,6 +2,7 @@
 
 #include "HelperProductBootstrap.h"
 #include "../../src/app_compare/PostHelperPrivateSelection.h"
+#include "../../src/app_compare/PostHelperPrivateClose.h"
 #include <optional>
 
 namespace hypha::app_compare::mac
@@ -13,7 +14,7 @@ class HelperProductSelectionSession final
 {
 public:
     using Clock = std::chrono::steady_clock;
-    enum class Result { idle, pending, ready, retired };
+    enum class Result { idle, pending, ready, closeRequested, retired };
 
     HelperProductSelectionSession(int inheritedFd, pid_t parentPid, PostHelperHello offer) noexcept
         : fd(inheritedFd), parent(parentPid), session(offer), exchange(offer) {}
@@ -23,7 +24,7 @@ public:
     bool reportSelection(PickerChosenSource&& chosen) noexcept
     {
         if (result != Result::idle || grant || ! endpointCurrent()
-            || ! chosen.hasSelection() || chosen.epoch != session.epoch || chosen.host != parent)
+            || filled != 0 || ! chosen.hasSelection() || chosen.epoch != session.epoch || chosen.host != parent)
         {
             chosen.clear();
             retire();
@@ -49,16 +50,17 @@ public:
 
     Result pollStart() noexcept
     {
-        if (result == Result::retired)
+        if (result == Result::retired || result == Result::closeRequested)
             return result;
         const auto now = Clock::now();
         if (! endpointCurrent() || (filled && now >= readDeadline))
             return retire();
-        if (! grant || result == Result::ready)
-            return result;
-        const auto n = ::recv(fd, incoming.data() + filled, incoming.size() - filled, MSG_DONTWAIT);
+        // The socket has exactly one reader in this phase. Read the header
+        // first so a 32-byte close cannot wait for, or consume bytes from,
+        // the 48-byte start record. A close can retire an unconfirmed choice.
+        const auto n = ::recv(fd, incoming.data() + filled, expected - filled, MSG_DONTWAIT);
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
-            return filled == 0 ? Result::idle : Result::pending;
+            return filled == 0 ? result : Result::pending;
         if (n <= 0 || ! endpointCurrent())
             return retire();
         if (! filled)
@@ -66,18 +68,39 @@ public:
         if (Clock::now() >= readDeadline)
             return retire();
         filled += static_cast<std::size_t>(n);
-        if (filled != incoming.size())
+        if (filled != expected)
             return Result::pending;
+        if (expected == headerBytes)
+        {
+            if (incoming[0] != 'H' || incoming[1] != 'P')
+                return retire();
+            if (incoming[2] == 'C' && incoming[3] == 'L')
+                expected = postHelperHelloBytes;
+            else if (incoming[2] == 'S' && incoming[3] == 'L' && grant && result != Result::ready)
+                expected = postHelperSelectionBytes;
+            else
+                return retire();
+            return Result::pending;
+        }
+        if (expected == postHelperHelloBytes)
+        {
+            const bool authenticatedClose = acceptPostHelperPrivateClose(incoming.data(), filled, session);
+            retire();
+            if (authenticatedClose)
+                result = Result::closeRequested;
+            return result;
+        }
         if (! exchange.start(incoming.data(), filled))
             return retire();
         incoming.fill(0);
         filled = 0;
+        expected = headerBytes;
         return result = Result::ready;
     }
 
     PickerChosenSource takeStartGrant() noexcept
     {
-        if (result != Result::ready || ! grant || ! endpointCurrent())
+        if (result != Result::ready || filled != 0 || ! grant || ! endpointCurrent())
         {
             retire();
             return {};
@@ -111,7 +134,9 @@ private:
     PostHelperSelectionExchange exchange;
     std::optional<PickerChosenSource> grant;
     std::array<std::uint8_t, postHelperSelectionBytes> incoming {};
+    static constexpr std::size_t headerBytes = 4;
     std::size_t filled = 0;
+    std::size_t expected = headerBytes;
     Clock::time_point readDeadline {};
     Result result = Result::idle;
 };
