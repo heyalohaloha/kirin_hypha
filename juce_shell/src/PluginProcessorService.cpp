@@ -1,5 +1,9 @@
 #include "PluginProcessor.h"
 #include "reference_audition/ReferenceTrackingGain.h"
+#if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) \
+    && defined (HYPHA_POST_APP_PRODUCT_SERVICE_TARGET) && ! KIRIN_HYPHA_PRE_DISPLAY
+ #include "app_compare/PostHelperMacProductPortFactory.h"
+#endif
 
 void KirinHyphaProcessorBase::requestServiceTimer()
 {
@@ -12,6 +16,14 @@ void KirinHyphaProcessorBase::requestServiceTimer()
 
 void KirinHyphaProcessorBase::handleAsyncUpdate()
 {
+   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) \
+       && defined (HYPHA_POST_APP_PRODUCT_SERVICE_TARGET) && ! KIRIN_HYPHA_PRE_DISPLAY
+    if (role == Role::Post && ! postAppMountAttempted)
+    {
+        postAppMountAttempted = true;
+        postAppPort = hypha::app_compare::makeVerifiedMacPostAppProductPort (appRefOutput);
+    }
+   #endif
     startTimer (50);
     serviceReferencePendingAudition();  // 準備の完了の知らせは次の周期を待たない
 }

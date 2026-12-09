@@ -586,3 +586,12 @@ test('product helper mounts only from a separately linked live native admission 
   assert.match(main, /makeVerifiedProductNativeAdmission\(\)[\s\S]*nativeAdmission && nativeAdmission->available\(\)[\s\S]*HelperProductTapAudioOwner audio\(\*nativeAdmission\)[\s\S]*runProductHelperEntry\(argc, argv, &receiver\)[\s\S]*runProductHelperEntry\(argc, argv, nullptr\)/);
   assert.match(read('HelperProductTapAudioOwner.h'), /std::unique_ptr<ProductNativeAdmissionSource> makeVerifiedProductNativeAdmission\(\) noexcept;/);
 });
+
+test('only deferred macOS POST can mount the explicitly linked product port', () => {
+  const read = n => readFileSync(new URL('../juce_shell/' + n, import.meta.url), 'utf8');
+  const body = read('src/PluginProcessorService.cpp');
+  assert.match(read('CMakeLists.txt'), /if\(TARGET hypha_mac_post_app_product_service\)[\s\S]*target_link_libraries\(\$\{TARGET\} PRIVATE hypha_mac_post_app_product_service\)[\s\S]*HYPHA_POST_APP_PRODUCT_SERVICE_TARGET=1/);
+  assert.match(body, /void KirinHyphaProcessorBase::handleAsyncUpdate\(\)[\s\S]*HYPHA_POST_APP_PRODUCT_SERVICE_TARGET[\s\S]*role == Role::Post && ! postAppMountAttempted[\s\S]*makeVerifiedMacPostAppProductPort \(appRefOutput\)/);
+  assert.doesNotMatch(read('src/PluginProcessor.cpp'), /makeVerifiedMacPostAppProductPort/);
+  assert.match(read('src/PluginProcessorLifecycle.cpp'), /stopTimer\(\);[\s\S]*postAppPort.reset\(\)/);
+});
