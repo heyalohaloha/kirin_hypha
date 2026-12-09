@@ -2,6 +2,7 @@
 #include "HelperLive.h"
 #include "HelperLaunchContract.h"
 #include "HelperProductBootstrap.h"
+#include "ProductPickerSelection.h"
 #include "TapWireAdapter.h"
 #include <array>
 #include <cerrno>
@@ -78,6 +79,22 @@ int syntheticSmoke()
         || ! product::admitPostHelperHello(offer, decoded, true)) return 9;
     --decoded.epoch;
     if (product::admitPostHelperHello(offer, decoded, true)) return 10;
+
+    // Fake identities only. An ordinary app can belong to launchd. Neither a
+    // row with a re-used PID nor a second click can confirm selection.
+    static_assert([]() constexpr {
+        mac::ProductPickerSelection selected;
+        constexpr mac::ProcessIdentity displayed {10, 100, 2, 1};
+        constexpr mac::ProcessIdentity recycled {10, 100, 3, 1};
+        selected.open(1);
+        if (selected.select(1, displayed, recycled, 15, 16, true, true).pid
+            || selected.select(1, displayed, displayed, 15, 16, true, true).pid)
+            return false;
+        selected.open(2);
+        return ! mac::sameOwnedProcess(displayed, displayed)
+            && ! selected.select(2, displayed, displayed, 15, 16, false, true).pid
+            && selected.select(2, displayed, displayed, 15, 16, true, true).pid == 10;
+    }());
     return 0;
 }
 }

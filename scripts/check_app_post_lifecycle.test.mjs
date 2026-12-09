@@ -292,3 +292,14 @@ test('capture stop falls closed without inferring a protected source or denied p
   });
   assert.deepEqual(send(1, 'audioReady'), { phase: 'retiring' });
 });
+
+test('individual product picker requires a real row and a fresh same-user identity', () => {
+  const picker = readFileSync(new URL('../juce_shell/tools/app_compare_mac/ProductPickerSelection.h', import.meta.url), 'utf8');
+  assert.match(picker, /epoch <= generation/);
+  assert.match(picker, /! available \|\| epoch == 0 \|\| epoch != generation \|\| ! explicitRowClick/);
+  assert.match(picker, /available = false;\s+if \(! stillRegularApplication/);
+  assert.match(picker, /displayed.pid == helperPid \|\| displayed.pid == hostPid/);
+  assert.match(picker, /! sameRegularProcess\(displayed, sameUserNow\)/);
+  assert.match(picker, /shown.parentPid > 0[\s\S]*shown.birthMicroseconds == current.birthMicroseconds/);
+  assert.doesNotMatch(picker, /AudioDeviceStart|\.start\(|CoreAudio|parseQaLaunch/);
+});
