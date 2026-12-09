@@ -55,21 +55,24 @@ public:
 
     // Called by the worker after the chooser result is expected. A transport
     // failure, stale PID or command error cancels both sides of this epoch.
-    bool receiveConfirmedChoice(PostHelperRefCommands& owner, RefOutput& route) noexcept
+    PostHelperChoiceRead pollConfirmedChoice(PostHelperRefCommands& owner, RefOutput& route) noexcept
     {
+        using Result = PostHelperChoiceRead;
         if (! controlSessionAuthenticated(epoch))
-            return false;
+            return Result::retired;
         PostHelperSelection report {};
-        if (! readVerifiedPostHelperChoice(channel, epoch, report)
-            || ! verifyPostHelperMacSource(channel, epoch, report)
+        const auto step = pollVerifiedPostHelperChoice(channel, epoch, report);
+        if (step == Result::idle || step == Result::pending)
+            return step;
+        if (step != Result::confirmed || ! verifyPostHelperMacSource(channel, epoch, report)
             || owner.observeChoice(epoch, {static_cast<int>(report.pid), report.birthSeconds,
                 report.birthMicros, true, true}).result != PostAppRequestResult::accepted)
         {
             retire(route);
-            return false;
+            return Result::retired;
         }
         selectedSource = report;
-        return true;
+        return Result::confirmed;
     }
 
     // The owner's separate explicit start moved it into preparing. Do not

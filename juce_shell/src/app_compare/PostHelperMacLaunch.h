@@ -4,10 +4,14 @@
 #include "PostHelperLifecycle.h"
 #include "PostHelperPrivateSelection.h"
 #include "PostHelperAudioIngress.h"
+#include <array>
+#include <chrono>
 
 #if defined(__APPLE__)
 namespace hypha::app_compare
 {
+enum class PostHelperChoiceRead { idle, pending, confirmed, retired };
+
 struct PostHelperMacLaunch
 {
     enum class State { notRequested, bundleRejected, endpointFailed, spawnFailed, spawnedNotAdmitted };
@@ -38,6 +42,9 @@ private:
     PostHelperHello admittedHello {};
     PostHelperSpawnIdentity admittedChild {};
     bool reportedChoice = false, authorizedStart = false;
+    std::array<std::uint8_t, postHelperSelectionBytes> pendingChoice {};
+    std::size_t choiceFilled = 0;
+    std::chrono::steady_clock::time_point choiceDeadline {};
 
     friend bool verifyPostHelperMacHello(PostHelperMacLaunch&, PostHelperSpawnIdentity,
                                          std::uint64_t) noexcept;
@@ -45,7 +52,7 @@ private:
         const PostHelperMacLaunch&, std::uint64_t, RefOutput&, const RefOutput::Format&,
         PostHelperRefCommands::CaptureAdmission,
         const std::uint8_t*, std::size_t, std::uint64_t) noexcept;
-    friend bool readVerifiedPostHelperChoice(PostHelperMacLaunch&, std::uint64_t, PostHelperSelection&) noexcept;
+    friend PostHelperChoiceRead pollVerifiedPostHelperChoice(PostHelperMacLaunch&, std::uint64_t, PostHelperSelection&) noexcept;
     friend bool sendVerifiedPostHelperStart(PostHelperMacLaunch&, std::uint64_t) noexcept;
     friend bool requestVerifiedPostHelperClose(const PostHelperMacLaunch&, std::uint64_t) noexcept;
     friend void closePostHelperMacChannel(PostHelperMacLaunch&) noexcept;
@@ -71,8 +78,9 @@ PostHelperAudioResult forwardVerifiedPostHelperMacAudio(
 
 // On the product worker only, after a locally confirmed picker ID. The
 // resulting record still requires an independent same-user/source check.
-// A false return retires this endpoint; neither operation is audio proof.
-bool readVerifiedPostHelperChoice(PostHelperMacLaunch&, std::uint64_t currentEpoch,
+// Idle is normal while the user chooses. A partial frame has a deadline;
+// a retired result never triggers a retry on another endpoint.
+PostHelperChoiceRead pollVerifiedPostHelperChoice(PostHelperMacLaunch&, std::uint64_t currentEpoch,
                                   PostHelperSelection&) noexcept;
 bool sendVerifiedPostHelperStart(PostHelperMacLaunch&, std::uint64_t currentEpoch) noexcept;
 // Recheck the chosen application's birth time and effective user independently

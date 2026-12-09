@@ -146,22 +146,44 @@ PostHelperAudioResult forwardVerifiedPostHelperMacAudio(
                                          packet, size, nowNs);
 }
 
-bool readVerifiedPostHelperChoice(PostHelperMacLaunch& launched, std::uint64_t currentEpoch,
-                                  PostHelperSelection& selected) noexcept
+PostHelperChoiceRead pollVerifiedPostHelperChoice(PostHelperMacLaunch& launched,
+                                  std::uint64_t currentEpoch, PostHelperSelection& selected) noexcept
 {
+    using Clock = std::chrono::steady_clock;
+    using Result = PostHelperChoiceRead;
     selected = {};
+    const auto now = Clock::now();
+    auto& bytes = launched.pendingChoice;
+    auto& used = launched.choiceFilled;
+    const auto reject = [&]() noexcept
+    {
+        bytes.fill(0);
+        used = 0;
+        return Result::retired;
+    };
     if (! launched.controlAuthenticated(currentEpoch) || launched.reportedChoice
-        || ! verifyRunningPostHelper(launched.admittedChild))
-        return false;
-    std::array<std::uint8_t, postHelperSelectionBytes> frame {};
-    const auto deadline = std::chrono::steady_clock::now() + postHelperHelloTimeout;
-    if (! exchangePostHelperHelloBytes(launched.fd, frame, true, deadline)
-        || ! verifyRunningPostHelper(launched.admittedChild)
-        || ! readPostHelperSelection(frame.data(), frame.size(), launched.admittedHello,
+        || (used != 0 && now >= launched.choiceDeadline))
+        return reject();
+    const auto received = ::recv(launched.fd, bytes.data() + used, bytes.size() - used, MSG_DONTWAIT);
+    if (received < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+        return used != 0 ? Result::pending : Result::idle;
+    if (received <= 0)
+        return reject();
+    if (used == 0)
+        launched.choiceDeadline = now + postHelperHelloTimeout;
+    used += static_cast<std::size_t>(received);
+    if (Clock::now() >= launched.choiceDeadline)
+        return reject();
+    if (used != bytes.size())
+        return Result::pending;
+    if (! verifyRunningPostHelper(launched.admittedChild)
+        || ! readPostHelperSelection(bytes.data(), bytes.size(), launched.admittedHello,
                                      PostHelperSelectionKind::selected, selected))
-        return false;
+        return reject();
+    bytes.fill(0);
+    used = 0;
     launched.reportedChoice = true;
-    return true;
+    return Result::confirmed;
 }
 
 bool sendVerifiedPostHelperStart(PostHelperMacLaunch& launched, std::uint64_t currentEpoch) noexcept
@@ -215,6 +237,9 @@ void closePostHelperMacChannel(PostHelperMacLaunch& launched) noexcept
     launched.admittedHello = {};
     launched.admittedChild = {};
     launched.reportedChoice = launched.authorizedStart = false;
+    launched.pendingChoice.fill(0);
+    launched.choiceFilled = 0;
+    launched.choiceDeadline = {};
     launched.admittedFd = launched.admittedPid = -1;
     if (launched.fd >= 3)
     {
