@@ -4,10 +4,13 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/SecStaticCode.h>
 #include <Security/SecCode.h>
+#include <Security/SecRequirement.h>
 #include <array>
 #include <cerrno>
 #include <fcntl.h>
+#include <libproc.h>
 #include <sys/stat.h>
+#include <sys/proc_info.h>
 #include <unistd.h>
 
 namespace hypha::app_compare
@@ -53,10 +56,23 @@ bool stringMatches(CFTypeRef object, CFStringRef expected) noexcept
     return object && expected && CFGetTypeID(object) == CFStringGetTypeID()
         && CFEqual(object, expected);
 }
+bool makeProductRequirement(Cf<SecRequirementRef>& requirement) noexcept
+{
+    // Fixed release publisher, never an override, the DAW, or a claimed value.
+    const auto publisherRequirement = CFSTR(
+        "anchor apple generic and identifier \"com.kirinmastering.hypha.apphelper\""
+        " and certificate leaf[subject.OU] = \"7N8BSMA684\"");
+    return SecRequirementCreateWithString(publisherRequirement, kSecCSDefaultFlags, &requirement.value) == errSecSuccess
+        && requirement.value;
+}
+bool sameChild(PostHelperSpawnIdentity expected, PostHelperSpawnIdentity observed) noexcept
+{
+    return expected.pid > 1 && expected.birthSeconds != 0 && expected.pid == observed.pid
+        && expected.birthSeconds == observed.birthSeconds && expected.birthMicros == observed.birthMicros;
+}
 }
 
-PostHelperBundleAdmission inspectPostHelperMacBundle(std::string_view expectedProductVersion,
-                                                    SecRequirementRef releaseRequirement) noexcept
+PostHelperBundleAdmission inspectPostHelperMacBundle(std::string_view expectedProductVersion) noexcept
 {
     using Admission = PostHelperBundleAdmission;
     // No caller-controlled paths or executable resolution through the shell.
@@ -90,7 +106,8 @@ PostHelperBundleAdmission inspectPostHelperMacBundle(std::string_view expectedPr
     if (executable.value < 0 || ! rootControlled(executable.value, false))
         return Admission::unexpectedLocation;
 
-    if (! releaseRequirement)
+    Cf<SecRequirementRef> releaseRequirement;
+    if (! makeProductRequirement(releaseRequirement))
         return Admission::unverifiedCode;
     if (expectedProductVersion.empty() || expectedProductVersion.size() > 64)
         return Admission::incompatibleVersion;
@@ -103,7 +120,7 @@ PostHelperBundleAdmission inspectPostHelperMacBundle(std::string_view expectedPr
         || ! code.value
         || SecStaticCodeCheckValidity(code.value,
             static_cast<SecCSFlags>(kSecCSStrictValidate | kSecCSCheckAllArchitectures),
-            releaseRequirement) != errSecSuccess)
+            releaseRequirement.value) != errSecSuccess)
         return Admission::unverifiedCode;
 
     Cf<CFDictionaryRef> signing;
@@ -125,6 +142,44 @@ PostHelperBundleAdmission inspectPostHelperMacBundle(std::string_view expectedPr
     if (! stringMatches(CFDictionaryGetValue(info, CFSTR("CFBundleShortVersionString")), version.value))
         return Admission::incompatibleVersion;
     return Admission::verified;
+}
+
+PostHelperSpawnIdentity readPostHelperSpawnIdentity(int spawnedPid) noexcept
+{
+    if (spawnedPid <= 1 || spawnedPid == ::getpid())
+        return {};
+    struct proc_bsdinfo info {};
+    const auto count = ::proc_pidinfo(spawnedPid, PROC_PIDTBSDINFO, 0, &info, static_cast<int>(sizeof(info)));
+    if (count != static_cast<int>(sizeof(info))
+        || info.pbi_pid != static_cast<std::uint32_t>(spawnedPid)
+        || info.pbi_ppid != static_cast<std::uint32_t>(::getpid())
+        || info.pbi_uid != ::geteuid() || info.pbi_start_tvsec == 0 || info.pbi_start_tvusec >= 1000000)
+        return {};
+    return {spawnedPid, info.pbi_start_tvsec, static_cast<std::uint32_t>(info.pbi_start_tvusec)};
+}
+
+bool verifyRunningPostHelper(PostHelperSpawnIdentity expectedChild) noexcept
+{
+    if (! sameChild(expectedChild, readPostHelperSpawnIdentity(expectedChild.pid)))
+        return false;
+    const Cf<CFNumberRef> pid(CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &expectedChild.pid));
+    if (! pid.value)
+        return false;
+    const void* keys[] {kSecGuestAttributePid};
+    const void* values[] {pid.value};
+    const Cf<CFDictionaryRef> attributes(CFDictionaryCreate(kCFAllocatorDefault, keys, values, 1,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks));
+    if (! attributes.value)
+        return false;
+    Cf<SecCodeRef> child;
+    Cf<SecRequirementRef> requirement;
+    if (SecCodeCopyGuestWithAttributes(nullptr, attributes.value, kSecCSDefaultFlags, &child.value)
+            != errSecSuccess
+        || ! child.value || ! makeProductRequirement(requirement)
+        || SecCodeCheckValidity(child.value, kSecCSDefaultFlags, requirement.value) != errSecSuccess)
+        return false;
+    // The PID alone is not identity, even inside an anonymous socket pair.
+    return sameChild(expectedChild, readPostHelperSpawnIdentity(expectedChild.pid));
 }
 }
 #endif

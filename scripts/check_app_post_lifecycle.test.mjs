@@ -153,11 +153,30 @@ test('installed Mac inspection rejects links, writable package objects and missi
   assert.match(mac, /st_uid == 0/);
   assert.match(mac, /S_IWGRP \| S_IWOTH/);
   assert.equal((mac.match(/O_NOFOLLOW/g) || []).length, 4);
-  assert.match(mac, /if \(! releaseRequirement\)\s+return Admission::unverifiedCode/);
+  const release = readFileSync(new URL('./ls_release/aax_bundle_verify.mjs', import.meta.url), 'utf8');
+  const teamId = release.match(/AAX_APPLE_TEAM_ID = '([A-Z0-9]+)'/)?.[1];
+  assert.ok(teamId);
+  assert.ok(mac.includes(teamId));
+  assert.match(mac, /anchor apple generic and identifier/);
+  assert.match(mac, /SecRequirementCreateWithString[\s\S]*?&& requirement\.value/);
   assert.match(mac, /SecStaticCodeCheckValidity[\s\S]*?kSecCSStrictValidate \| kSecCSCheckAllArchitectures/);
   assert.match(mac, /CFBundleShortVersionString/);
   assert.ok(mac.indexOf('SecStaticCodeCheckValidity') < mac.indexOf('SecCodeCopySigningInformation'));
   assert.match(mac, /kSecCodeInfoPList/);
   assert.match(mac, /kSecCodeInfoIdentifier/);
-  assert.doesNotMatch(mac, /CFBundleGetInfoDictionary|posix_spawn|system\(|TCC|AudioDeviceStart/);
+  assert.doesNotMatch(mac, /CFBundleGetInfoDictionary|getenv|posix_spawn|system\(|TCC|AudioDeviceStart/);
+});
+
+test('running helper admission proves the expected child before and after checking live code', () => {
+  const mac = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperMacBundleInspection.cpp', import.meta.url), 'utf8');
+  assert.match(mac, /pbi_ppid != static_cast<std::uint32_t>\(::getpid\(\)\)/);
+  assert.match(mac, /pbi_uid != ::geteuid\(\)/);
+  assert.match(mac, /expected.birthSeconds == observed.birthSeconds && expected.birthMicros == observed.birthMicros/);
+  const running = mac.slice(mac.indexOf('bool verifyRunningPostHelper'));
+  const lookup = 'sameChild(expectedChild, readPostHelperSpawnIdentity(expectedChild.pid))';
+  assert.notEqual(running.indexOf(lookup), running.lastIndexOf(lookup));
+  assert.ok(running.indexOf(lookup) < running.indexOf('SecCodeCheckValidity'));
+  assert.ok(running.lastIndexOf(lookup) > running.indexOf('SecCodeCheckValidity'));
+  assert.match(running, /kSecGuestAttributePid/);
+  assert.match(running, /! makeProductRequirement\(requirement\)/);
 });
