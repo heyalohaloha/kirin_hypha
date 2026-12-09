@@ -93,6 +93,7 @@ impl PostMute {
         &mut self,
         out: &mut [&mut [f32]],
         frames: u32,
+        observed_rate: Option<u32>,
         callback_ns: Option<u64>,
     ) -> PostOutputReceipt {
         if self.state == State::Idle {
@@ -105,7 +106,8 @@ impl PostMute {
         let complete = (1..=4096).contains(&frames)
             && (1..=2).contains(&out.len())
             && out.iter().all(|ch| ch.len() == frames as usize);
-        let mut quiet = complete;
+        let same_rate = observed_rate == Some(self.rate);
+        let mut quiet = complete && same_rate;
         for channel in out {
             for sample in channel.iter_mut() {
                 quiet &= sample.is_finite() && sample.abs() < QUIET_TAIL_PEAK;
@@ -113,6 +115,23 @@ impl PostMute {
             }
         }
         self.quiet_seen = quiet;
+        if !same_rate {
+            // A configured rate is not evidence of the current POST block.
+            // Stay muted, revoke any pending release, and do not resume proofs
+            // for this old route when the rate returns.
+            let route = match self.state {
+                State::Idle => unreachable!("returned before touching inactive output"),
+                State::Muting(route) | State::Tail { route, .. } | State::TailActive(route) => {
+                    route
+                }
+            };
+            self.state = State::TailActive(route);
+            self.release_requested = false;
+            return PostOutputReceipt {
+                status: PostMuteStatus::TailActive,
+                ready: None,
+            };
+        }
         match self.state {
             State::Idle => unreachable!("returned before touching inactive output"),
             State::Muting(route) => PostOutputReceipt {
