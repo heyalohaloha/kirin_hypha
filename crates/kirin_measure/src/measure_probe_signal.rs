@@ -55,11 +55,16 @@ pub enum ProbeError {
 pub struct ProbeTable {
     samples: Box<[f32]>,
     sync_frames: usize,
+    rate_hz: u32,
 }
 
 impl ProbeTable {
     pub fn samples(&self) -> &[f32] {
         &self.samples
+    }
+
+    pub fn rate_hz(&self) -> u32 {
+        self.rate_hz
     }
 
     pub fn sync_frames(&self) -> usize {
@@ -161,6 +166,7 @@ impl ProbePlan<'_> {
         Ok(ProbeTable {
             samples: samples.into_boxed_slice(),
             sync_frames: sync_frames as usize,
+            rate_hz: self.rate_hz,
         })
     }
 }

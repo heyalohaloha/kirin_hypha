@@ -104,6 +104,15 @@ impl ProbeGate {
         self.reset_observation();
     }
 
+    pub fn finish_exact(&mut self, route: Route) -> bool {
+        if self.pressed != Some(route) {
+            return false;
+        }
+        self.pressed = None;
+        self.reset_observation();
+        true
+    }
+
     pub fn last_stop(&self) -> Option<Withhold> {
         self.last_stop
     }

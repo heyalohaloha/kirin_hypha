@@ -41,6 +41,7 @@ pub mod measure_probe_post_mute;
 pub mod measure_probe_response;
 pub mod measure_probe_signal;
 pub mod measure_probe_stages;
+pub mod measure_probe_write;
 pub mod measure_thread;
 mod meter_clock;
 pub mod meter_delta_history;
