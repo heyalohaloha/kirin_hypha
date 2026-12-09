@@ -92,3 +92,46 @@ fn silence_and_unsupported_frequency_bins_are_not_measured_zeroes() {
     assert_eq!(response[0].gain_db, Some(0.0));
     assert_eq!(response[1].gain_db, None);
 }
+
+#[test]
+fn repeat_summary_keeps_unstable_and_unmeasured_bins_out_of_the_line() {
+    let bin = |hz, gain_db| ResponseBin {
+        hz,
+        gain_db,
+        phase_radians: None,
+        group_delay_seconds: None,
+    };
+    let a = [
+        bin(0.0, Some(0.0)),
+        bin(10.0, Some(0.0)),
+        bin(20.0, Some(0.0)),
+    ];
+    let b = [
+        bin(0.0, Some(0.002)),
+        bin(10.0, Some(0.024)),
+        bin(20.0, None),
+    ];
+    let c = [
+        bin(0.0, Some(0.004)),
+        bin(10.0, Some(0.002)),
+        bin(20.0, Some(0.0)),
+    ];
+    let result = summarize_gain_repeats([&a, &b, &c]).unwrap();
+    assert_eq!(
+        result,
+        [
+            RepeatedGain::Measured {
+                gain_db: 0.002,
+                spread_db: 0.004
+            },
+            RepeatedGain::Varying { spread_db: 0.024 },
+            RepeatedGain::Unavailable
+        ]
+    );
+    let mut mismatched = c;
+    mismatched[1].hz = 11.0;
+    assert_eq!(
+        summarize_gain_repeats([&a, &b, &mismatched]),
+        Err(ResponseError::Invalid)
+    );
+}

@@ -100,6 +100,52 @@ pub fn deconvolve_response(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RepeatedGain {
+    Measured { gain_db: f64, spread_db: f64 },
+    Varying { spread_db: f64 },
+    Unavailable,
+}
+
+/// Exactly three comparable takes of the same frequency grid. Do not infer
+/// a line from one surviving take or average away a reproducibility failure.
+pub fn summarize_gain_repeats(
+    runs: [&[ResponseBin]; 3],
+) -> Result<Vec<RepeatedGain>, ResponseError> {
+    let length = runs[0].len();
+    if length == 0 || runs.iter().any(|run| run.len() != length) {
+        return Err(ResponseError::Invalid);
+    }
+    let mut result = Vec::with_capacity(length);
+    let mut previous_hz = -1.0;
+    for i in 0..length {
+        let hz = runs[0][i].hz;
+        if !hz.is_finite() || hz <= previous_hz || runs.iter().any(|run| run[i].hz != hz) {
+            return Err(ResponseError::Invalid);
+        }
+        previous_hz = hz;
+        let gains = runs.map(|run| run[i].gain_db);
+        let [Some(a), Some(b), Some(c)] = gains else {
+            result.push(RepeatedGain::Unavailable);
+            continue;
+        };
+        if [a, b, c].iter().any(|db| !db.is_finite()) {
+            result.push(RepeatedGain::Unavailable);
+            continue;
+        }
+        let spread_db = a.max(b).max(c) - a.min(b).min(c);
+        result.push(if spread_db < 0.01 {
+            RepeatedGain::Measured {
+                gain_db: (a + b + c) / 3.0,
+                spread_db,
+            }
+        } else {
+            RepeatedGain::Varying { spread_db }
+        });
+    }
+    Ok(result)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StaticGain {
     pub input_rms_dbfs: f64,
     pub output_rms_dbfs: f64,
