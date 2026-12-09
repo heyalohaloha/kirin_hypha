@@ -301,6 +301,7 @@ pub(super) fn joined(now: Instant) -> (TimeRawPoint, Authority, TimeComparisonVi
             clock_origin: Some(0),
             playback_start: None,
             crest: Some(1.0),
+            timing: Default::default(),
             values: [Some(1.0); 6],
         },
         completed: now,

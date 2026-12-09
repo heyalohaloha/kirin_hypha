@@ -14,6 +14,15 @@ pub const TIME_COMPARISON_TTL: Duration = Duration::from_millis(1000);
 pub const TIME_VALUE_COUNT: usize = 6;
 pub const TIME_PSR: usize = 3;
 
+#[path = "pair_timing.rs"]
+pub mod pair_timing;
+pub use pair_timing::PairTiming;
+
+/// Measurement thread only: the timing evidence of one complete cell.
+pub(super) fn pair_timing(interleaved: &[f64], channels: usize) -> PairTiming {
+    PairTiming::measure(interleaved, channels)
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TimeSourceSpan {
     pub epoch: u64,
@@ -105,6 +114,10 @@ pub struct TimeWirePoint {
     /// LEVEL CREST at the same 400 ms aperture; not an extra TIME ABI value.
     #[serde(default)]
     pub crest: Option<f64>,
+    /// 5 ms level steps and the peak position inside this cell. Evidence for an unreported
+    /// PRE/POST delay only; a point without it cannot prove or disprove one.
+    #[serde(default, skip_serializing_if = "PairTiming::is_absent")]
+    pub timing: PairTiming,
     /// M, S, TP, PSR, PLR, CORR, all at this complete 100 ms boundary.
     pub values: [Option<f64>; TIME_VALUE_COUNT],
 }
@@ -117,6 +130,7 @@ impl TimeWirePoint {
             && self.observed != 0
             && self.values.into_iter().flatten().all(f64::is_finite)
             && self.crest.is_none_or(f64::is_finite)
+            && self.timing.valid()
             && self.clock <= 2
             && (!self.usable || self.clock == 0 || self.endpoint.is_some())
     }

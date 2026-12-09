@@ -303,6 +303,7 @@ impl MeterSession {
                     clock_origin: self.time.clock_origin(),
                     playback_start: clock.playback_start,
                     crest: current.crest,
+                    timing: time_observation::pair_timing(observed_samples, self.n_channels),
                     values: [
                         current.lufs_m,
                         current.lufs_s,
