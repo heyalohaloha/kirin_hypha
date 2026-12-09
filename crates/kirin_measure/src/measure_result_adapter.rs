@@ -3,6 +3,10 @@
 use crate::measure_export::{encode_local_json, ExportError};
 use std::io;
 
+#[path = "measure_locked_repeat.rs"]
+mod locked_repeat;
+pub use locked_repeat::LiveRepeatContext;
+
 use super::{
     AcceptedMeasure, MeasureDocument, MeasureResultOwner, MeasureRunContext, MeasureTicket,
     RejectResult, ResultComparison,
@@ -69,6 +73,7 @@ pub struct MeasureResultAdapter {
     state: RunState,
     export_sequence: u64,
     pending_export: Option<ExportIntent>,
+    locked_repeat: Option<locked_repeat::RepeatProvenance>,
 }
 
 impl MeasureResultAdapter {
@@ -78,6 +83,7 @@ impl MeasureResultAdapter {
             state: RunState::Idle,
             export_sequence: 0,
             pending_export: None,
+            locked_repeat: None,
         })
     }
 
@@ -89,6 +95,7 @@ impl MeasureResultAdapter {
         let ticket = self.owner.begin(context)?;
         self.state = RunState::Pending(ticket);
         self.pending_export = None;
+        self.locked_repeat = None;
         Some(ticket)
     }
 
@@ -124,6 +131,19 @@ impl MeasureResultAdapter {
         };
         if !allowed {
             return Update::Stale;
+        }
+        let result_document = match &event {
+            WorkerEvent::Complete { document, .. } => Some(document.as_ref()),
+            WorkerEvent::Stopped { document, .. } => document.as_deref(),
+            WorkerEvent::Failed { .. } => None,
+        };
+        if self
+            .locked_repeat
+            .as_ref()
+            .zip(result_document)
+            .is_some_and(|(lock, document)| !lock.matches_result(document))
+        {
+            return Update::Rejected(RejectResult::ContextMismatch);
         }
         match event {
             WorkerEvent::Complete { ticket, document } => {
