@@ -3,6 +3,7 @@
 #include "PostHelperMacWorkerSession.h"
 #include "PostHelperWorkerDispatch.h"
 #include <string>
+#include <utility>
 
 #if defined(__APPLE__)
 namespace hypha::app_compare
@@ -59,8 +60,18 @@ public:
             publish();
             if (child->pollOwnedQuiescence(facts.callbackFenced))
             {
-                (void) child->publishOwnedQuiescence(commands, facts.callbackFenced);
+                const auto finished = child->publishOwnedQuiescence(commands, facts.callbackFenced);
                 child.reset();
+                if (finished && finished->verifyForChange && candidate != 0)
+                {
+                    // Only the still-pending explicit Change can initiate a
+                    // new epoch. Native launch re-verifies the deployed bundle.
+                    const auto changed = commands.request(PostAppAction::choose, candidate,
+                                                          PostHelperBundleAdmission::verified);
+                    if (changed.result == PostAppRequestResult::accepted)
+                        (void) dispatchPostHelperEffect(*this, candidate, changed.effect);
+                }
+                publish();
             }
             return;
         }

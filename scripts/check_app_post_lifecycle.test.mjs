@@ -540,3 +540,12 @@ test('native coordinator publishes one chooser and waits for both retirement pro
   assert.match(b, /return pollRetired\(\) && callbackFenced/);
   assert.match(b, /quiescencePublished \|\| ! pollOwnedQuiescence\(callbackFenced\)[\s\S]*Control::Event::quiescent[\s\S]*step.effect.phase != Control::Phase::idle/);
 });
+
+test('serialized POST product owner progresses a Change only after the owned callback fence', () => {
+  const file = new URL('../juce_shell/src/app_compare/PostHelperMacProductOwner.h', import.meta.url);
+  const b = readFileSync(file, 'utf8');
+  assert.match(b, /child->pollOwnedQuiescence\(facts.callbackFenced\)[\s\S]*child->publishOwnedQuiescence[\s\S]*child.reset\(\)[\s\S]*finished->verifyForChange[\s\S]*commands.request\(PostAppAction::choose, candidate/);
+  assert.match(b, /controlSessionAuthenticated\(epoch\)[\s\S]*sendOwnerStart\(commands, route\)/);
+  assert.match(b, /if \(route.armedForIngress\(epoch\)\)\s*route.stop\(\)/);
+  assert.doesNotMatch(b, /::recv\(|::send\(|AudioDeviceStart/);
+});
