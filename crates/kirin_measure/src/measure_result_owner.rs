@@ -161,6 +161,11 @@ impl MeasureResultOwner {
         if !context.same_capture(&result) {
             return Err(RejectResult::ContextMismatch);
         }
+        // A successful worker event needs an identified result row. Preserve
+        // explicit missing rows, rather than implying an empty success.
+        if result.results.is_empty() {
+            return Err(RejectResult::InvalidDocument);
+        }
         validate(&result).map_err(|_| RejectResult::InvalidDocument)?;
         self.pending = None;
         let previous_complete = self

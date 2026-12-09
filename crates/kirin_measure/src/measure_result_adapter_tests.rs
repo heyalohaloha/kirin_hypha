@@ -253,3 +253,36 @@ fn progress_uses_only_current_counts_and_freezes_while_stopping() {
     );
     assert!(adapter.current_progress().is_none());
 }
+
+#[test]
+fn empty_worker_reply_never_enables_save_but_explicit_missing_result_is_visible() {
+    use crate::measure_presentation::{Mark, MeasureState};
+    let (context, mut doc) = fixture();
+    let mut adapter = MeasureResultAdapter::new().unwrap();
+    let ticket = adapter.begin(context).unwrap();
+    let mut empty = doc.clone();
+    empty.results.clear();
+    let complete = |document| WorkerEvent::Complete {
+        ticket,
+        document: Box::new(document),
+    };
+    assert_eq!(
+        adapter.deliver(complete(empty)),
+        Update::Rejected(RejectResult::InvalidDocument)
+    );
+    assert_eq!(adapter.state(), RunState::Pending(ticket));
+    assert!(adapter.current_result().is_none());
+    assert!(adapter.prepare_export().is_none());
+
+    let metric = &mut doc.results[0];
+    metric.value = None;
+    metric.spread = None;
+    metric.state = MeasureState::BelowFloor;
+    metric.curve.clear();
+    assert_eq!(adapter.deliver(complete(doc)), Update::Applied);
+    let result = adapter.current_result().unwrap();
+    let curve = result.curve_by_id("response").unwrap().unwrap();
+    assert_eq!(curve.summary().mark(), Mark::Missing);
+    assert_eq!(curve.summary().tag(), Some("BELOW FLOOR"));
+    assert!(adapter.prepare_export().is_some());
+}
