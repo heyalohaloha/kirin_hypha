@@ -82,8 +82,8 @@ pub struct Harmonics {
 // Prevent spurious finite dB from roundoff. This is a numerical, not a hardware, floor.
 const MIN_RATIO_POWER: f64 = 1e-30;
 
-fn level(power: f64, reference: f64, silence_power: Option<f64>) -> Level {
-    if power <= reference * MIN_RATIO_POWER
+fn level(power: f64, reference: f64, silence_power: Option<f64>, numerical_ratio: f64) -> Level {
+    if power <= reference * numerical_ratio
         || silence_power.is_some_and(|floor| power <= 100.0 * floor)
     {
         Level::BelowFloor
@@ -163,6 +163,11 @@ pub fn analyze_coherent_tone(
     {
         return Err(InvalidCapture::MissingPostFundamental);
     }
+    // The coherent sine, phase generation and FFT are all finite precision.
+    // A near-empty band can accumulate leakage power across bins. Bound that
+    // numerical contribution by one epsilon-squared power unit per frame,
+    // relative to the carrier; the measured quiet-band floor stays separate.
+    let numerical_ratio = MIN_RATIO_POWER.max(n as f64 * f64::EPSILON.powi(2));
     let mut harmonics = Vec::new();
     let (mut thd_power, mut thd_floor) = (0.0, 0.0);
     for k in (2 * fundamental_bin..=n / 2).step_by(fundamental_bin) {
@@ -170,7 +175,7 @@ pub fn analyze_coherent_tone(
         harmonics.push(Harmonic {
             order: k / fundamental_bin,
             hz: k as f64 * bin_hz,
-            post_dbc: level(post_spec[k], post_power, floor),
+            post_dbc: level(post_spec[k], post_power, floor, numerical_ratio),
         });
         if k <= high_bin {
             thd_power += post_spec[k];
@@ -201,12 +206,23 @@ pub fn analyze_coherent_tone(
                 thd_power,
                 post_power,
                 floor_spec.as_ref().map(|_| thd_floor),
+                numerical_ratio,
             )
         },
-        thdn_db: level(residual, post_power + residual, residual_floor),
-        noise_floor_dbfs: floor_spec
-            .as_ref()
-            .map(|f| level(f[low_bin..=high_bin].iter().sum(), 1.0, None)),
+        thdn_db: level(
+            residual,
+            post_power + residual,
+            residual_floor,
+            numerical_ratio,
+        ),
+        noise_floor_dbfs: floor_spec.as_ref().map(|f| {
+            level(
+                f[low_bin..=high_bin].iter().sum(),
+                1.0,
+                None,
+                MIN_RATIO_POWER,
+            )
+        }),
         band_low_hz: 20.0,
         band_high_hz: 20_000.0_f64.min(sample_rate_hz / 2.0),
     })
@@ -284,6 +300,17 @@ mod tests {
         near(m.thdn_db, db(0.001 / 0.5_f64.hypot(0.001)), 0.001);
         near(m.noise_floor_dbfs.unwrap(), db(1e-5 / 2_f64.sqrt()), 0.001);
     }
+    #[test]
+    fn weak_coherent_harmonic_is_numeric_above_the_roundoff_bound() {
+        let pre = tone(K as f64, 0.5);
+        let harmonic = tone((2 * K) as f64, 0.5e-10);
+        let post: Vec<_> = pre.iter().zip(harmonic).map(|(&a, b)| a + b).collect();
+        let m = analyze_coherent_tone(&pre, &post, None, FS, K).unwrap();
+        near(m.harmonics[0].post_dbc, -200.0, 0.1);
+        near(m.thd_db, -200.0, 0.1);
+        near(m.thdn_db, -200.0, 0.1);
+    }
+
     #[test]
     fn known_harmonic_and_in_band_residual_are_not_conflated() {
         use std::f64::consts::{FRAC_1_SQRT_2, PI};
