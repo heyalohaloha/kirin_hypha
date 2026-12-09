@@ -267,3 +267,12 @@ test('source, permit and actual E are three explicit proofs, not raw transport e
   assert.match(bind, /! isCurrent\(callbackOutputEpoch\) \|\| ! hostHeartbeatLive/);
   assert.match(bind, /event == Event::audioReady \|\| event == Event::outputObserved/);
 });
+
+test('the processor must disarm E before scheduling teardown for the owned generation', () => {
+  const effects = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperEffectOrder.h', import.meta.url), 'utf8');
+  assert.match(effects, /if \(epoch == 0\)\s+return false/);
+  assert.match(effects, /Control::restoreA \| Control::retire\) && effect.phase == Phase::retiring/);
+  assert.ok(effects.indexOf('owner.disarmE(epoch)') < effects.indexOf('owner.scheduleRetire(epoch)'));
+  assert.match(effects, /Control::allowE && effect.phase == Phase::armed/);
+  assert.match(effects, /owner.enableEForCurrentEpoch\(epoch\)/);
+});
