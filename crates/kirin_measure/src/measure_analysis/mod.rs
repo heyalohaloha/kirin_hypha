@@ -2,6 +2,7 @@
 pub mod aliasing;
 pub mod dynamics;
 pub mod harmonics;
+pub mod history;
 pub mod intermodulation;
 pub mod stereo;
 pub mod time_response;
