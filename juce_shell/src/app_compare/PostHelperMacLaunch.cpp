@@ -129,6 +129,7 @@ bool verifyPostHelperMacHello(PostHelperMacLaunch& launched,
     launched.admittedFd = launched.fd;
     launched.admittedEpoch = epoch;
     launched.admittedHello = offer;
+    launched.admittedChild = child;
     return true;
 }
 
@@ -142,6 +143,39 @@ PostHelperAudioResult forwardVerifiedPostHelperMacAudio(
         return PostHelperAudioResult::inactive;
     return forwardAdmittedPostHelperAudio(output, launched.admittedHello, admitted, permission,
                                          packet, size, nowNs);
+}
+
+bool readVerifiedPostHelperChoice(PostHelperMacLaunch& launched, std::uint64_t currentEpoch,
+                                  PostHelperSelection& selected) noexcept
+{
+    selected = {};
+    if (! launched.controlAuthenticated(currentEpoch) || launched.reportedChoice
+        || ! verifyRunningPostHelper(launched.admittedChild))
+        return false;
+    std::array<std::uint8_t, postHelperSelectionBytes> frame {};
+    const auto deadline = std::chrono::steady_clock::now() + postHelperHelloTimeout;
+    if (! exchangePostHelperHelloBytes(launched.fd, frame, true, deadline)
+        || ! verifyRunningPostHelper(launched.admittedChild)
+        || ! readPostHelperSelection(frame.data(), frame.size(), launched.admittedHello,
+                                     PostHelperSelectionKind::selected, selected))
+        return false;
+    launched.reportedChoice = true;
+    return true;
+}
+
+bool sendVerifiedPostHelperStart(PostHelperMacLaunch& launched, std::uint64_t currentEpoch) noexcept
+{
+    if (! launched.controlAuthenticated(currentEpoch)
+        || ! launched.reportedChoice || launched.authorizedStart
+        || ! verifyRunningPostHelper(launched.admittedChild))
+        return false;
+    launched.authorizedStart = true; // never retransmit a possibly partial start
+    std::array<std::uint8_t, postHelperSelectionBytes> frame {};
+    const auto deadline = std::chrono::steady_clock::now() + postHelperHelloTimeout;
+    return writePostHelperSelection(frame.data(), frame.size(), launched.admittedHello,
+                                     {PostHelperSelectionKind::start})
+        && exchangePostHelperHelloBytes(launched.fd, frame, false, deadline)
+        && verifyRunningPostHelper(launched.admittedChild);
 }
 
 bool requestVerifiedPostHelperClose(const PostHelperMacLaunch& launched,
@@ -163,6 +197,8 @@ void closePostHelperMacChannel(PostHelperMacLaunch& launched) noexcept
 {
     launched.admittedEpoch = 0;
     launched.admittedHello = {};
+    launched.admittedChild = {};
+    launched.reportedChoice = launched.authorizedStart = false;
     launched.admittedFd = launched.admittedPid = -1;
     if (launched.fd >= 3)
     {

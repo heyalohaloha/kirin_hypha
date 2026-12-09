@@ -11,8 +11,9 @@ namespace hypha::app_compare
 {
 // LOCAL, inherited endpoints only. Both peers run this on a control worker
 // (never an audio callback). Partial transfers are bounded by one deadline.
+template<std::size_t fixedBytes>
 inline bool exchangePostHelperHelloBytes(int fd,
-    std::array<std::uint8_t, postHelperHelloBytes>& bytes, bool reading,
+    std::array<std::uint8_t, fixedBytes>& bytes, bool reading,
     std::chrono::steady_clock::time_point deadline) noexcept
 {
     std::size_t at = 0;

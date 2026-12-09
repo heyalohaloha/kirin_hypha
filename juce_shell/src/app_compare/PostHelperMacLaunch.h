@@ -2,7 +2,7 @@
 
 #include "PostHelperMacBundleInspection.h"
 #include "PostHelperLifecycle.h"
-#include "PostHelperPrivateHello.h"
+#include "PostHelperPrivateSelection.h"
 #include "PostHelperAudioIngress.h"
 
 #if defined(__APPLE__)
@@ -36,6 +36,8 @@ private:
     std::uint64_t admittedEpoch = 0;
     int admittedPid = -1, admittedFd = -1;
     PostHelperHello admittedHello {};
+    PostHelperSpawnIdentity admittedChild {};
+    bool reportedChoice = false, authorizedStart = false;
 
     friend bool verifyPostHelperMacHello(PostHelperMacLaunch&, PostHelperSpawnIdentity,
                                          std::uint64_t) noexcept;
@@ -43,6 +45,8 @@ private:
         const PostHelperMacLaunch&, std::uint64_t, RefOutput&, const RefOutput::Format&,
         PostHelperRefCommands::CaptureAdmission,
         const std::uint8_t*, std::size_t, std::uint64_t) noexcept;
+    friend bool readVerifiedPostHelperChoice(PostHelperMacLaunch&, std::uint64_t, PostHelperSelection&) noexcept;
+    friend bool sendVerifiedPostHelperStart(PostHelperMacLaunch&, std::uint64_t) noexcept;
     friend bool requestVerifiedPostHelperClose(const PostHelperMacLaunch&, std::uint64_t) noexcept;
     friend void closePostHelperMacChannel(PostHelperMacLaunch&) noexcept;
 };
@@ -64,6 +68,13 @@ PostHelperAudioResult forwardVerifiedPostHelperMacAudio(
     const PostHelperMacLaunch&, std::uint64_t currentEpoch, RefOutput&, const RefOutput::Format&,
     PostHelperRefCommands::CaptureAdmission,
     const std::uint8_t*, std::size_t, std::uint64_t nowNs) noexcept;
+
+// On the product worker only, after a locally confirmed picker ID. The
+// resulting record still requires an independent same-user/source check.
+// A false return retires this endpoint; neither operation is audio proof.
+bool readVerifiedPostHelperChoice(PostHelperMacLaunch&, std::uint64_t currentEpoch,
+                                  PostHelperSelection&) noexcept;
+bool sendVerifiedPostHelperStart(PostHelperMacLaunch&, std::uint64_t currentEpoch) noexcept;
 
 // Optional nonblocking worker-only close notice after E is disarmed. Always
 // close the channel afterward, even on success; this is not a remote ACK.
