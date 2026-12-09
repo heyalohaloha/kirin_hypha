@@ -62,6 +62,7 @@ private:
     std::uint64_t epoch = 0;
     int host = 0;
     friend class ProductPickerRows;
+    friend class HelperProductSelectionSession;
     friend class SelectedProcessTap;
 };
 
