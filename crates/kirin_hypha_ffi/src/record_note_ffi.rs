@@ -26,7 +26,10 @@ impl KirinHyphaEngine {
         let expected = self.keep_record_generation.load(Ordering::Acquire);
         phase != KIRIN_KEEP_PHASE_IDLE
             && !keep_phase_is_closed(
-                phase, expected, self.record_sm.generation(), self.record_sm.is_recording()
+                phase,
+                expected,
+                self.record_sm.generation(),
+                self.record_sm.is_recording(),
             )
     }
 
