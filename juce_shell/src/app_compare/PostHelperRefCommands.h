@@ -25,6 +25,21 @@ public:
         bool verifyForChange;
     };
 
+    // Verified after the helper has authenticated and the user used its own
+    // picker. No target selected by a DAW, command line, label, or guess.
+    struct SourceEvidence
+    {
+        int pid = -1;
+        std::uint64_t birthSeconds = 0;
+        std::uint32_t birthMicros = 0;
+        bool explicitPickerSelection = false;
+        bool verifiedSameUser = false;
+    };
+
+    // Only the worker can supply the verified current packet/OS result.
+    // Unknown and protected audio never become comparable.
+    enum class CaptureAdmission { unknown, userPermitted, permissionDenied, protectedAudio };
+
     Decision request(PostAppAction action, std::uint64_t nextEpoch,
                      PostHelperBundleAdmission bundle) noexcept
     {
@@ -57,15 +72,49 @@ public:
         return ignored(Request::unavailable);
     }
 
+    Decision observeChoice(std::uint64_t epoch, SourceEvidence evidence) noexcept
+    {
+        if (! isCurrent(epoch) || outcome.phase != Phase::choosing || evidence.pid <= 1
+            || evidence.birthSeconds == 0 || evidence.birthMicros >= 1000000
+            || ! evidence.explicitPickerSelection || ! evidence.verifiedSameUser)
+            return ignored(Request::unavailable);
+        choice = evidence;
+        return apply(epoch, Event::sourceChosen);
+    }
+
+    Decision observeCaptureReady(std::uint64_t epoch, SourceEvidence proof,
+                                 CaptureAdmission permission, bool verifiedCurrentPacket) noexcept
+    {
+        if (! isCurrent(epoch) || outcome.phase != Phase::preparing || ! sameSelectedSource(proof))
+            return ignored(Request::unavailable);
+        if (permission == CaptureAdmission::permissionDenied)
+            return observe(epoch, Event::permissionDenied);
+        if (permission == CaptureAdmission::protectedAudio)
+            return observe(epoch, Event::protectedSource);
+        if (permission != CaptureAdmission::userPermitted || ! verifiedCurrentPacket)
+            return ignored(Request::unavailable);
+        return apply(epoch, Event::audioReady);
+    }
+
+    Decision observeAudioOutput(std::uint64_t callbackOutputEpoch, bool hostHeartbeatLive) noexcept
+    {
+        if (! isCurrent(callbackOutputEpoch) || ! hostHeartbeatLive || outcome.phase != Phase::armed)
+            return ignored(Request::unavailable);
+        return apply(callbackOutputEpoch, Event::outputObserved);
+    }
+
     Decision observe(std::uint64_t epoch, Event event) noexcept
     {
-        if (epoch == 0 || epoch != currentEpoch || event == Event::startVerified
-            || event == Event::startChosen || event == Event::returnRequested || event == Event::stop)
+        if (! isCurrent(epoch) || event == Event::startVerified || event == Event::sourceChosen
+            || event == Event::startChosen || event == Event::returnRequested || event == Event::stop
+            || event == Event::audioReady || event == Event::outputObserved)
             return ignored(Request::unavailable);
         switch (event)
         {
             case Event::permissionDenied:
+            case Event::sourceClosed:
             case Event::helperClosed:
+            case Event::protectedSource:
             case Event::launchFailed:
             case Event::timedOut:
             case Event::ownerLost: changePending = false; break;
@@ -92,6 +141,18 @@ private:
     Control::Outcome outcome {Phase::idle, Control::noAction, Control::Reason::none};
     std::uint64_t currentEpoch = 0;
     bool changePending = false;
+    SourceEvidence choice {};
+
+    bool isCurrent(std::uint64_t epoch) const noexcept
+    {
+        return epoch != 0 && epoch == currentEpoch;
+    }
+    bool sameSelectedSource(SourceEvidence candidate) const noexcept
+    {
+        return choice.pid > 1 && candidate.pid == choice.pid
+            && candidate.birthSeconds == choice.birthSeconds && candidate.birthMicros == choice.birthMicros
+            && candidate.verifiedSameUser;
+    }
 
     Decision ignored(Request why) const noexcept
     {
@@ -108,6 +169,8 @@ private:
     Decision apply(std::uint64_t epoch, Event event) noexcept
     {
         outcome = lifecycle.apply(epoch, event);
+        if (outcome.phase == Phase::retiring || outcome.phase == Phase::idle)
+            choice = {};
         const auto reverify = changePending && event == Event::quiescent && outcome.phase == Phase::idle;
         if (reverify)
             changePending = false;

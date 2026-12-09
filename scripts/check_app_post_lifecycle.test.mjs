@@ -78,7 +78,7 @@ test('confirmed permission rejection and unclassified launch failure are not int
 });
 test('helper close, expired endpoint and callbacks from a stale lifetime cannot expose E', () => {
   assert.match(source, /lastEpoch == 0 \|\| epoch != lastEpoch/);
-  for (const [event, reason] of [['helperClosed', 'closed'], ['ownerLost', 'owner'], ['returnRequested', 'returned']]) {
+  for (const [event, reason] of [['sourceClosed', 'closed'], ['helperClosed', 'helperExited'], ['protectedSource', 'protectedAudio'], ['ownerLost', 'owner'], ['returnRequested', 'returned']]) {
     const send = session();
     listening(send);
     assert.deepEqual(send(2, event), { phase: 'listening' });
@@ -128,7 +128,7 @@ test('REF commands admit a fresh verified choose and fence Change to actual reti
   assert.match(bind, /changePending && event == Event::quiescent && outcome.phase == Phase::idle/);
   assert.match(bind, /case Event::ownerLost: changePending = false/);
   assert.match(bind, /case PostAppAction::stop:\s*changePending = false/);
-  assert.match(bind, /epoch == 0 \|\| epoch != currentEpoch/);
+  assert.match(bind, /epoch != 0 && epoch == currentEpoch/);
   assert.match(bind, /currentEpoch, false\};/);
   assert.match(bind, /audiblePhase == Phase::listening && \(! hostHeartbeatLive/);
   assert.match(bind, /currentEpoch == 0 \|\| callbackOutputEpoch != currentEpoch\)\)/);
@@ -256,4 +256,14 @@ test('retirement only closes the private channel and polls its own child', () =>
   assert.match(close, /::waitpid\(launched.pid, &status, WNOHANG\)/);
   assert.match(close, /errno == ECHILD/);
   assert.doesNotMatch(close, /::kill\(|waitpid\(-1/);
+});
+
+test('source, permit and actual E are three explicit proofs, not raw transport events', () => {
+  const bind = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperRefCommands.h', import.meta.url), 'utf8');
+  assert.match(bind, /! evidence.explicitPickerSelection \|\| ! evidence.verifiedSameUser/);
+  assert.match(bind, /candidate.birthSeconds == choice.birthSeconds && candidate.birthMicros == choice.birthMicros/);
+  assert.match(bind, /permission == CaptureAdmission::protectedAudio/);
+  assert.match(bind, /permission != CaptureAdmission::userPermitted \|\| ! verifiedCurrentPacket/);
+  assert.match(bind, /! isCurrent\(callbackOutputEpoch\) \|\| ! hostHeartbeatLive/);
+  assert.match(bind, /event == Event::audioReady \|\| event == Event::outputObserved/);
 });
