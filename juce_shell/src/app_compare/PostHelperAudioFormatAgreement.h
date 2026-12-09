@@ -1,0 +1,39 @@
+#pragma once
+
+#include "PostHelperPrivateHello.h"
+#include "../HyphaAppCompareReceiver.h"
+
+namespace hypha::app_compare
+{
+// Format only. No input, process identity, user selection, consent or audio
+// readiness may be inferred from a matching format.
+struct PostHelperAudioFormatOffer
+{
+    std::uint64_t controlEpoch = 0;
+    kirin::app_compare::wire::Identity identity {};
+    std::uint32_t rateHz = 0, clockDomain = 0;
+    kirin::app_compare::wire::Layout layout {};
+};
+
+constexpr kirin::app_compare::Receiver<>::Format agreePostHelperAudioFormat(
+    PostHelperHello verified, PostHelperAudioFormatOffer offered,
+    PostHelperAudioFormatOffer expected, std::uint64_t localMaximumAgeNs) noexcept
+{
+    namespace wire = kirin::app_compare::wire;
+    const auto& id = offered.identity;
+    if (verified.kind != PostHelperHelloKind::offer || verified.epoch == 0
+        || (verified.challengeLow | verified.challengeHigh) == 0
+        || verified.epoch != offered.controlEpoch || verified.epoch != expected.controlEpoch
+        || id.sessionLow != verified.challengeLow || id.sessionHigh != verified.challengeHigh
+        || id.sessionLow != expected.identity.sessionLow || id.sessionHigh != expected.identity.sessionHigh
+        || id.generation == 0 || id.generation != expected.identity.generation
+        || id.formatGeneration == 0 || id.formatGeneration != expected.identity.formatGeneration
+        || offered.rateHz != expected.rateHz || offered.clockDomain != expected.clockDomain
+        || offered.layout != expected.layout || localMaximumAgeNs == 0
+        || (offered.rateHz != 44100 && offered.rateHz != 48000 && offered.rateHz != 96000)
+        || offered.clockDomain == 0
+        || (offered.layout != wire::Layout::mono && offered.layout != wire::Layout::stereoLR))
+        return {};
+    return {id, offered.rateHz, offered.clockDomain, offered.layout, localMaximumAgeNs};
+}
+}

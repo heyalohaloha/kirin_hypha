@@ -2,6 +2,7 @@
 #include "../src/app_compare/PostHelperProcessorPort.h"
 #include "../src/app_compare/PostHelperAudioIngress.h"
 #include "../src/app_compare/PostHelperAudioFraming.h"
+#include "../src/app_compare/PostHelperAudioFormatAgreement.h"
 #include <iostream>
 
 namespace
@@ -15,6 +16,25 @@ static_assert(presentAuthenticatedPostAppSnapshot(claimed, false, 7).phase == Sn
 static_assert(presentAuthenticatedPostAppSnapshot(claimed, true, 6).phase == Snapshot::Phase::matching);
 static_assert(presentAuthenticatedPostAppSnapshot(claimed, true, 7).phase == Snapshot::Phase::listening);
 static_assert(! presentAuthenticatedPostAppSnapshot(claimed, true, 7).aOutputConfirmed);
+
+constexpr bool productFormatOnly()
+{
+    namespace f = hypha::tests::app_ref;
+    namespace app = hypha::app_compare;
+    constexpr app::PostHelperHello hello {app::PostHelperHelloKind::offer, f::epoch,
+                                          f::identity.sessionLow, f::identity.sessionHigh};
+    constexpr app::PostHelperAudioFormatOffer expected {f::epoch, f::identity, 48000, 1, f::stereo};
+    auto changed = expected;
+    ++changed.identity.formatGeneration;
+    if (app::agreePostHelperAudioFormat(hello, changed, expected, 1000).rateHz != 0)
+        return false;
+    changed = expected;
+    changed.rateHz = 44100;
+    if (app::agreePostHelperAudioFormat(hello, changed, expected, 1000).rateHz != 0)
+        return false;
+    return app::agreePostHelperAudioFormat(hello, expected, expected, 1000).maximumAgeNs == 1000;
+}
+static_assert(productFormatOnly());
 
 bool productFraming()
 {

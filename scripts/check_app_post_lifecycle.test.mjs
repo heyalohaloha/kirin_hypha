@@ -423,3 +423,13 @@ test('product child encodes admitted audio with the same private identity and a 
   assert.match(source, /frameSize - offset, MSG_DONTWAIT/);
   assert.doesNotMatch(source, /AudioDeviceStart|::connect\(|writeFile|parseQaLaunch/);
 });
+
+test('format receipt agrees with independent scope but never arms the output', () => {
+  const file = new URL('../juce_shell/src/app_compare/PostHelperAudioFormatAgreement.h', import.meta.url);
+  const agreement = readFileSync(file, 'utf8');
+  assert.match(agreement, /verified.epoch != offered.controlEpoch \|\| verified.epoch != expected.controlEpoch/);
+  assert.match(agreement, /id.formatGeneration != expected.identity.formatGeneration/);
+  assert.match(agreement, /offered.rateHz != expected.rateHz \|\| offered.clockDomain != expected.clockDomain/);
+  assert.match(agreement, /return \{id, offered.rateHz, offered.clockDomain, offered.layout, localMaximumAgeNs\}/);
+  assert.doesNotMatch(agreement, /armQuiescent\(|audioValid|select\(|CoreAudio/);
+});
