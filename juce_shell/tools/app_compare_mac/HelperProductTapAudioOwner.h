@@ -23,6 +23,12 @@ public:
     virtual Admission currentPermission(std::uint64_t epoch) const noexcept = 0;
 };
 
+#if defined(HYPHA_APP_NATIVE_ADMISSION_TARGET)
+// Implemented by the explicitly linked product target only. No weak or
+// test fallback is allowed to advertise a current OS permission source.
+std::unique_ptr<ProductNativeAdmissionSource> makeVerifiedProductNativeAdmission() noexcept;
+#endif
+
 class HelperProductTapAudioOwner final : public ProductNativeAudioOwner
 {
     static constexpr auto slots = 4u;

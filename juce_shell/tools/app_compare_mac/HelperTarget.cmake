@@ -5,6 +5,12 @@ if(APPLE AND NOT TARGET hypha_app_helper)
         "${CMAKE_CURRENT_LIST_DIR}/SelectedProcessTap.mm")
     target_compile_options(hypha_app_helper PRIVATE -fobjc-arc)
     target_link_libraries(hypha_app_helper PRIVATE "-framework AppKit" "-framework CoreAudio")
+    # A repository-owned implementation can link the current OS admission
+    # source explicitly. Missing linkage keeps the product receiver disabled.
+    if(TARGET hypha_app_native_admission)
+        target_link_libraries(hypha_app_helper PRIVATE hypha_app_native_admission)
+        target_compile_definitions(hypha_app_helper PRIVATE HYPHA_APP_NATIVE_ADMISSION_TARGET=1)
+    endif()
     set_target_properties(hypha_app_helper PROPERTIES
         OUTPUT_NAME HyphaAppHelper
         OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED YES

@@ -237,8 +237,17 @@ int main(int argc, const char* argv[])
             return syntheticSmoke();
         if (mac::matchProductBootstrapArguments(argc, argv))
         {
-            // No signed product receiver is supplied by this target yet.
-            // Refuse before a positive hello, without falling into QA.
+#if defined(HYPHA_APP_NATIVE_ADMISSION_TARGET)
+            auto nativeAdmission = mac::makeVerifiedProductNativeAdmission();
+            if (nativeAdmission && nativeAdmission->available())
+            {
+                mac::HelperProductTapAudioOwner audio(*nativeAdmission);
+                mac::HelperProductAppReceiver receiver(audio);
+                return mac::runProductHelperEntry(argc, argv, &receiver);
+            }
+#endif
+            // No active production admission provider: fail closed before
+            // answering the hello, and never fall into the QA start path.
             return mac::runProductHelperEntry(argc, argv, nullptr);
         }
         const auto options=mac::parseQaLaunch(argc,argv);

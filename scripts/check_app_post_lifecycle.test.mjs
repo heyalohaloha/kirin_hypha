@@ -578,3 +578,11 @@ test('APP native denial and protected audio keep their reasons without selecting
   assert.match(denied, /commands.observe\(lastEpoch, event\)[\s\S]*dispatchPostHelperEffect[\s\S]*return;/);
   assert.doesNotMatch(denied, /select\(true\)|permission == Admission::unknown/);
 });
+
+test('product helper mounts only from a separately linked live native admission source', () => {
+  const read = n => readFileSync(new URL('../juce_shell/tools/app_compare_mac/' + n, import.meta.url), 'utf8');
+  assert.match(read('HelperTarget.cmake'), /if\(TARGET hypha_app_native_admission\)[\s\S]*target_link_libraries\(hypha_app_helper PRIVATE hypha_app_native_admission\)[\s\S]*HYPHA_APP_NATIVE_ADMISSION_TARGET=1/);
+  const main = read('HelperMain.mm');
+  assert.match(main, /makeVerifiedProductNativeAdmission\(\)[\s\S]*nativeAdmission && nativeAdmission->available\(\)[\s\S]*HelperProductTapAudioOwner audio\(\*nativeAdmission\)[\s\S]*runProductHelperEntry\(argc, argv, &receiver\)[\s\S]*runProductHelperEntry\(argc, argv, nullptr\)/);
+  assert.match(read('HelperProductTapAudioOwner.h'), /std::unique_ptr<ProductNativeAdmissionSource> makeVerifiedProductNativeAdmission\(\) noexcept;/);
+});
