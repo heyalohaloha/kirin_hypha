@@ -625,3 +625,11 @@ test('active native APP transport retires before reading on changed independent 
   assert.match(session, /stillMatchesPostHelperAudioFormat\(\*approvedIngress, epoch, expected, maximumAgeNs\)[\s\S]*retire\(route\);[\s\S]*audio.service\(/);
   assert.match(r('PostHelperMacProductOwner.h'), /readAudio\(route, facts.permission, facts.expected, facts.maximumFrameAgeNs\)/);
 });
+
+test('verified native APP entry is visible before the first chooser without an audio claim', () => {
+  const r = n => readFileSync(new URL('../juce_shell/src/app_compare/' + n, import.meta.url), 'utf8');
+  const mailbox = r('PostHelperControlMailbox.h');
+  assert.match(mailbox, /activateVerifiedOwner\(std::uint64_t verifiedOwner\)[\s\S]*presentation = \{PostAppSnapshot::Phase::idle, PostHelperLifecycle::Reason::none, 0, false\};[\s\S]*owner.store\(verifiedOwner/);
+  assert.match(mailbox, /if \(! current\)\s*return \{\};/);
+  assert.match(r('PostHelperMacProductOwner.h'), /if \(! child\)\s*\{\s*publish\(\);[^\n]*\n\s*return;/);
+});

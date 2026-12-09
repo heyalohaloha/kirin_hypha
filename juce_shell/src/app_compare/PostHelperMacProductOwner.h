@@ -52,7 +52,10 @@ public:
             return;
         }
         if (! child)
+        {
+            publish(); // verified idle or a terminal reason, not a live audition
             return;
+        }
         if (child->state() == PostHelperMacWorkerSession::State::controlReady)
             serviceActive();
         if (! child || shuttingDown)

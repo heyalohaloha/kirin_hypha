@@ -66,7 +66,9 @@ private:
         if (verifiedOwner <= lastOwner || owner.load(std::memory_order_acquire) != 0)
             return false;
         queued.reset();
-        presentation = {};
+        // Signed helper availability makes the chooser entry visible. It
+        // carries no session, capture permission, or actual output evidence.
+        presentation = {PostAppSnapshot::Phase::idle, PostHelperLifecycle::Reason::none, 0, false};
         lastOwner = verifiedOwner;
         owner.store(verifiedOwner, std::memory_order_release);
         return true;
