@@ -209,7 +209,10 @@ fn valid_value(state: MeasureState, value: Option<f64>) -> bool {
         LowCoherence | BelowFloor | OutOfRange | Uncalibrated | DelayUnstable | NotMeasured => {
             value.is_none()
         }
-        _ => finite(value),
+        // CHANGED is a previous-result annotation minted by comparison,
+        // never the state of a newly captured result or persisted value.
+        Changed => false,
+        Varying | History => finite(value),
     }
 }
 

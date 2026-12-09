@@ -413,6 +413,40 @@ mod tests {
     }
 
     #[test]
+    fn changed_annotation_cannot_arrive_as_new_measurement_or_local_file() {
+        let (context, doc) = fixture();
+        let mut owner = MeasureResultOwner::new().unwrap();
+        let ticket = owner.begin(context).unwrap();
+        for summary in [true, false] {
+            let mut invalid = doc.clone();
+            if summary {
+                invalid.results[0].state = MeasureState::Changed;
+            } else {
+                invalid.results[0].curve[0].state = MeasureState::Changed;
+            }
+            assert!(invalid.results[0]
+                .prepare_curve(invalid.sample_rate_hz)
+                .is_err());
+            assert_eq!(
+                owner.accept(ticket, invalid.clone()),
+                Err(RejectResult::InvalidDocument)
+            );
+            assert!(matches!(
+                write_local_json(Vec::new(), &invalid),
+                Err(ExportError::Invalid)
+            ));
+            let json = serde_json::to_vec(&invalid).unwrap();
+            assert!(matches!(
+                read_local_json(json.as_slice()),
+                Err(ExportError::Invalid)
+            ));
+        }
+        assert!(owner.result(ticket).is_none());
+        owner.accept(ticket, doc).unwrap();
+        assert!(owner.result(ticket).is_some());
+    }
+
+    #[test]
     fn pair_identity_uses_the_entire_opaque_id_and_rejects_paths_before_dispatch() {
         let (context, doc) = fixture();
         let mut owner = MeasureResultOwner::new().unwrap();
