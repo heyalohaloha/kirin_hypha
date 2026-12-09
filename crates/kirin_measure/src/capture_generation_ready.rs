@@ -177,28 +177,6 @@ impl ProducerProgress {
     }
 }
 
-#[cfg(test)]
-mod progress_tests {
-    use super::*;
-
-    #[test]
-    fn a_missing_writer_sample_count_cannot_mask_another_writers_advance() {
-        let mut progress = ProducerProgress::default();
-        assert_eq!(
-            progress.retain_samples(0, 20) + progress.retain_samples(1, 5),
-            25
-        );
-        assert_eq!(
-            progress.retain_samples(0, 0) + progress.retain_samples(1, 8),
-            28
-        );
-        assert_eq!(
-            progress.retain_samples(0, 20) + progress.retain_samples(1, 8),
-            28
-        );
-    }
-}
-
 /// PRE and POST writers of the roster that own their exact Record session and are ready.
 pub(super) fn ready_producer_count(base_dir: &Path, generation: &CaptureGeneration) -> usize {
     count_writers(
@@ -258,4 +236,26 @@ fn count_writers(base_dir: &Path, generation: &CaptureGeneration, check: WriterC
                 + usize::from(holds(member, Role::Post, &member.post_instance_id))
         })
         .sum()
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_writer_sample_count_cannot_mask_another_writers_advance() {
+        let mut progress = ProducerProgress::default();
+        assert_eq!(
+            progress.retain_samples(0, 20) + progress.retain_samples(1, 5),
+            25
+        );
+        assert_eq!(
+            progress.retain_samples(0, 0) + progress.retain_samples(1, 8),
+            28
+        );
+        assert_eq!(
+            progress.retain_samples(0, 20) + progress.retain_samples(1, 8),
+            28
+        );
+    }
 }
