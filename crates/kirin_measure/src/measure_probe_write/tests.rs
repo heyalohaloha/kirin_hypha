@@ -272,12 +272,16 @@ fn stop_clicked_during_output_still_cancels_after_the_final_block() {
     assert!(gate.press(2, next_route));
     assert!(writer.stop_test_signal(&mut stages, &mut gate, requested));
     assert_eq!(stages.state(), StageState::Stopped(Trip::Interrupted));
-    assert!(!stages.conclude(VerdictEvidence {
-        trial,
-        reached_exact_post: Some(true),
-        heard_by_other_instance: Some(false),
-        peak_gain_db: Some(0.0),
-    }));
+    assert!(!writer.conclude_observed_trial(
+        &mut stages,
+        &mut gate,
+        VerdictEvidence {
+            trial,
+            reached_exact_post: Some(true),
+            heard_by_other_instance: Some(false),
+            peak_gain_db: Some(0.0),
+        },
+    ));
     assert!(gate.finish_exact(next_route));
     assert!(!writer.stop_test_signal(&mut stages, &mut gate, requested));
 }

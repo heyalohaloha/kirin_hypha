@@ -177,7 +177,9 @@ mod tests {
             (Changed, Mark::Gap, Some("CHANGED")),
         ] {
             let point = visual_point(state, Some(-3.1), Some(-2.4));
-            assert_eq!(point, VisualPoint { mark, tag });
+            assert_eq!(point.state(), state);
+            assert_eq!(point.mark(), mark);
+            assert_eq!(point.tag(), tag);
             assert_eq!(
                 point.ordinary_line_value(),
                 (state == Measured).then_some(-3.1)
