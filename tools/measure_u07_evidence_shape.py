@@ -1,0 +1,93 @@
+"""U07 evidence-table shape. Never reads audio or grants release approval."""
+
+import argparse
+import csv
+import json
+import re
+from collections import Counter
+
+AXES = {axis: {f"{axis}{i}" for i in range(rows)} for axis, rows in (("A", 12), ("B", 4), ("M", 4))}
+ALL_IDS = set().union(*AXES.values())
+SAME = (
+    "candidate_sha", "host_and_version", "os_build", "wrapper", "rate_hz",
+    "buffer_frames", "channels", "route_id", "clock_sync_reference",
+)
+REQUIRED = {"axis", "row", "result", "observation_point", "positive_control", "capture_sha256", *SAME}
+HEX40 = re.compile(r"[0-9a-f]{40}\Z", re.ASCII)
+HEX64 = re.compile(r"[0-9a-f]{64}\Z", re.ASCII)
+UINT = re.compile(r"(?:0|[1-9][0-9]{0,8})\Z", re.ASCII)
+
+
+def inspect(rows, expected_sha):
+    """A clean return proves structure only, never source truth or independence."""
+    if not HEX40.fullmatch(expected_sha):
+        return ["expected candidate SHA must be exactly 40 lowercase hex digits"]
+    problems = []
+    by_id = {}
+    complete = []
+    for number, row in enumerate(rows, start=2):
+        ident = (row.get("row") or "").strip()
+        if (None in row or not REQUIRED.issubset(row)
+                or any(row.get(key) is None for key in REQUIRED)):
+            problems.append(f"line {number}: missing or extra fields")
+            continue
+        fields = {key: row[key].strip() for key in REQUIRED}
+        if ident not in AXES.get(fields["axis"], ()):
+            problems.append(f"line {number}: invalid case/axis")
+            continue
+        if ident in by_id:
+            problems.append(f"{ident}: duplicate")
+            continue
+        by_id[ident] = fields
+        if fields["result"] != "PASS":
+            problems.append(f"{ident}: claimed PASS missing")
+            continue
+        complete.append(fields)
+        if fields["candidate_sha"] != expected_sha:
+            problems.append(f"{ident}: candidate SHA mismatch")
+        for key in (*SAME, "observation_point", "positive_control"):
+            if not fields[key]:
+                problems.append(f"{ident}: missing {key}")
+        for key, lower, upper in (("rate_hz", 8000, 384000), ("buffer_frames", 1, None), ("channels", 1, 2)):
+            number_text = fields[key]
+            if (not UINT.fullmatch(number_text) or int(number_text) < lower
+                    or (upper is not None and int(number_text) > upper)):
+                problems.append(f"{ident}: invalid {key}")
+        if not HEX64.fullmatch(fields["capture_sha256"]):
+            problems.append(f"{ident}: missing or invalid capture hash")
+
+    for ident in sorted(ALL_IDS - by_id.keys()):
+        problems.append(f"{ident}: missing row")
+    for key in SAME:
+        if len({row[key] for row in complete}) > 1:
+            problems.append(f"mixed {key}")
+    a = [row for row in complete if row["axis"] == "A"]
+    b = [row for row in complete if row["axis"] == "B"]
+    for key in ("observation_point", "capture_sha256"):
+        if {row[key].casefold() for row in a} & {row[key].casefold() for row in b}:
+            problems.append(f"A/B share {key}")
+    return problems
+
+
+def inspect_tsv(stream, expected_sha):
+    reader = csv.DictReader(stream, delimiter="\t")
+    header = reader.fieldnames or []
+    repeated = [key for key, count in Counter(header).items() if count > 1]
+    if repeated or not REQUIRED.issubset(header):
+        return ["duplicate or missing TSV header"]
+    return inspect(reader, expected_sha)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("tsv")
+    parser.add_argument("expected_sha")
+    args = parser.parse_args()
+    with open(args.tsv, encoding="utf-8", newline="") as stream:
+        problems = inspect_tsv(stream, args.expected_sha)
+    print(json.dumps({"shape_complete": not problems, "real_acceptance": "NOT EVALUATED", "issues": problems}))
+    return int(bool(problems))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
