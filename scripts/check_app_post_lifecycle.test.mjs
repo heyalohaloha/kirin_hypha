@@ -303,3 +303,13 @@ test('individual product picker requires a real row and a fresh same-user identi
   assert.match(picker, /shown.parentPid > 0[\s\S]*shown.birthMicroseconds == current.birthMicroseconds/);
   assert.doesNotMatch(picker, /AudioDeviceStart|\.start\(|CoreAudio|parseQaLaunch/);
 });
+
+test('AppKit product row is re-read in place, with no permission or audio operations', () => {
+  const appkit = readFileSync(new URL('../juce_shell/tools/app_compare_mac/ProductPickerAppKit.h', import.meta.url), 'utf8');
+  assert.match(appkit, /! \[NSThread isMainThread\]/);
+  assert.match(appkit, /application.activationPolicy != NSApplicationActivationPolicyRegular/);
+  assert.match(appkit, /identifyProcess\(pid\)/);
+  assert.match(appkit, /current.pid != pid \|\| application.terminated \|\| application.processIdentifier != pid/);
+  assert.match(appkit, /readRegularPickerApplication\(representedRow, helperPid, hostPid\)/);
+  assert.doesNotMatch(appkit, /runningApplicationsWithBundleIdentifier|AudioDeviceStart|SCStream|TCC/);
+});
