@@ -147,13 +147,16 @@ impl AcceptedMeasure<'_> {
     }
 }
 
+#[path = "measure_result_adapter.rs"]
+pub mod adapter;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::measure_export::{read_local_json, Basis, Metric, PlotPoint, SCHEMA_VERSION};
     use crate::measure_presentation::MeasureState;
 
-    fn fixture() -> (MeasureRunContext, MeasureDocument) {
+    pub(super) fn fixture() -> (MeasureRunContext, MeasureDocument) {
         let plan = Plan {
             id: "capture".into(),
             signal: None,
@@ -221,6 +224,7 @@ mod tests {
         let (context, doc) = fixture();
         let mut owner = MeasureResultOwner::new().unwrap();
         let mut other = MeasureResultOwner::new().unwrap();
+        let _ = other.begin(context.clone()).unwrap();
         let foreign = other.begin(context.clone()).unwrap();
         let old = owner.begin(context.clone()).unwrap();
         let current = owner.begin(context.clone()).unwrap();
