@@ -38,8 +38,9 @@ constexpr kirin::app_compare::Receiver<>::Format agreePostHelperAudioFormat(
 }
 // The independent host expectation remains live for the entire epoch. Never
 // accept old PCM after host format or freshness limits have changed.
+template<class ReceiverFormat>
 constexpr bool stillMatchesPostHelperAudioFormat(
-    kirin::app_compare::Receiver<>::Format armed, std::uint64_t epoch,
+    const ReceiverFormat& armed, std::uint64_t epoch,
     PostHelperAudioFormatOffer expected, std::uint64_t maximumAgeNs) noexcept
 {
     return epoch != 0 && epoch == expected.controlEpoch
