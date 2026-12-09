@@ -35,6 +35,7 @@ pub mod local_blind_capture_protocol;
 pub mod local_blind_capture_result;
 pub mod log_bands;
 mod measure_json;
+pub mod measure_probe_delay;
 pub mod measure_probe_gate;
 pub mod measure_probe_post_mute;
 pub mod measure_probe_signal;
