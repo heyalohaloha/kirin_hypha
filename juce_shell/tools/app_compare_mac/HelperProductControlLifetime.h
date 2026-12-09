@@ -12,6 +12,7 @@ class ProductNativeAudioOwner
 {
 public:
     virtual ~ProductNativeAudioOwner() = default;
+    virtual bool productEntryAvailable() const noexcept = 0;
     virtual bool readyToTry(std::uint64_t epoch) const noexcept = 0;
     virtual bool begin(PickerChosenSource&&, PostHelperHello, int fd, int peer) noexcept = 0;
     virtual bool service(std::uint64_t epoch) noexcept = 0;
