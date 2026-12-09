@@ -514,7 +514,7 @@ test('native APP tap requires independent admission and copies only bounded call
   const p = new URL('../juce_shell/tools/app_compare_mac/HelperProductTapAudioOwner.h', import.meta.url);
   const owner = readFileSync(p, 'utf8');
   assert.match(owner, /admission.currentPermission\(offer.epoch\)[\s\S]*approved.epoch != offer.epoch[\s\S]*tap.startProduct/);
-  assert.match(owner, /admission.currentPermission\(epoch\)[\s\S]*tap.service\(authorized\)[\s\S]*writer.send\(fd, parent, \*encoder, authorized\)/);
+  assert.match(owner, /const bool authorized = currentPermissionMatches\(\);[\s\S]*tap\.service\(authorized\)[\s\S]*const bool authorizedAtSend = currentPermissionMatches\(\);[\s\S]*writer\.send\(fd, parent, \*encoder, authorizedAtSend\)/);
   const audio = owner.slice(owner.indexOf('static bool capture'), owner.indexOf('static void invalidate'));
   assert.match(audio, /block.frames > wire::maxFrames \|\|[\s\S]*>= slots/);
   assert.match(audio, /std::memcpy[\s\S]*produced.store\(w \+ 1, std::memory_order_release\)/);
@@ -640,4 +640,10 @@ test('verified APP audio cannot resume an old audition after loss of host livene
   const owner = read('PostHelperMacProductOwner.h');
   assert.match(owner, /if \(! facts.hostLive && commands.armedCurrentSource\(lastEpoch\)\)\s*\{\s*const auto expired = commands.observe\(lastEpoch, C::Event::timedOut\);[\s\S]*?dispatchPostHelperEffect\(\*this, lastEpoch, expired.effect\)[\s\S]*?return;[\s\S]*?child->readAudio/);
   assert.match(read('PostHelperRefCommands.h'), /bool armedCurrentSource[\s\S]*?Phase::armed \|\| outcome.phase == Phase::listening/);
+});
+
+test('the product helper rechecks native permission before any queued audio write', () => {
+  const owner = readFileSync(new URL('../juce_shell/tools/app_compare_mac/HelperProductTapAudioOwner.h', import.meta.url), 'utf8');
+  assert.match(owner, /const bool authorized = currentPermissionMatches\(\);[\s\S]*?tap\.service\(authorized\)[\s\S]*?encoder->frame\(epoch, authorized,[\s\S]*?const bool authorizedAtSend = currentPermissionMatches\(\);\s*if \(! authorizedAtSend\)\s*return false;\s*return writer\.send/);
+  assert.match(owner, /bool currentPermissionMatches\(\) const noexcept\s*\{\s*if \(! admission\.available\(\)\)[\s\S]*?current\.epoch == epoch[\s\S]*?current\.clockDomain == expected\.clockDomain/);
 });

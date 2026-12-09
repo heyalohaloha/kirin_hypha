@@ -81,9 +81,7 @@ public:
             || ! HelperLive::validEndpoint(fd, parent)
             || callbackEpoch.load(std::memory_order_acquire) != epoch)
             return false;
-        const auto approved = admission.currentPermission(epoch);
-        const bool authorized = approved.epoch == epoch && sameFormat(approved.format, expected.format)
-            && approved.formatGeneration == expected.formatGeneration && approved.clockDomain == expected.clockDomain;
+        const bool authorized = currentPermissionMatches();
         if (! tap.service(authorized))
             return false;
 
@@ -100,8 +98,15 @@ public:
         }
         if (callbackEpoch.load(std::memory_order_acquire) != epoch)
             return false;
-        return ! encoder->size()
-            || writer.send(fd, parent, *encoder, authorized) != ProductAudioFrameWriter::Result::retired;
+        if (! encoder->size())
+            return true;
+        // Encoding may outlive the independent native grant. Sample it again
+        // before sending, including on a partial write from a previous turn.
+        // A lost grant does not flush an already encoded frame.
+        const bool authorizedAtSend = currentPermissionMatches();
+        if (! authorizedAtSend)
+            return false;
+        return writer.send(fd, parent, *encoder, authorizedAtSend) != ProductAudioFrameWriter::Result::retired;
     }
 
     void retire(std::uint64_t generation) noexcept override
@@ -119,6 +124,15 @@ public:
     }
 
 private:
+    bool currentPermissionMatches() const noexcept
+    {
+        if (! admission.available())
+            return false;
+        const auto current = admission.currentPermission(epoch);
+        return current.epoch == epoch && sameFormat(current.format, expected.format)
+            && current.formatGeneration == expected.formatGeneration && current.clockDomain == expected.clockDomain;
+    }
+
     static constexpr bool sameFormat(Format a, Format b) noexcept
     { return a.rate == b.rate && a.channels == b.channels; }
 
