@@ -1,0 +1,90 @@
+#pragma once
+
+#include "PostHelperAudioFraming.h"
+#include "PostHelperMacLaunch.h"
+
+#if defined(__APPLE__)
+#include <cerrno>
+#include <chrono>
+#include <sys/socket.h>
+#include <time.h>
+
+namespace hypha::app_compare
+{
+// On one product worker only; no thread, endpoint creation, filesystem,
+// audio-device access or control commands. Never call from RT or the editor.
+class PostHelperMacAudioPump final
+{
+public:
+    enum class Result { inactive, active, retired };
+
+    Result service(const PostHelperMacLaunch& channel, std::uint64_t currentEpoch,
+                   RefOutput& route, const RefOutput::Format& admitted) noexcept
+    {
+        using Clock = std::chrono::steady_clock;
+        if (! channel.controlAuthenticated(currentEpoch))
+        {
+            if (epoch != 0 && epoch == currentEpoch)
+                return retire(route, epoch);
+            return Result::inactive; // a delayed request cannot clear a newer worker
+        }
+        if (! route.armedForIngress(currentEpoch))
+        {
+            if (epoch == currentEpoch)
+                framing.clear();
+            return Result::inactive;
+        }
+
+        if (currentEpoch != epoch)
+        {
+            framing.clear();
+            epoch = currentEpoch;
+        }
+
+        // Up to twelve nonblocking socket reads per scheduling turn. The
+        // transport is only the authenticated inherited socket; no reconnect.
+        for (int turn = 0; turn < 12; ++turn)
+        {
+            const auto now = Clock::now();
+            if (framing.pending() && now >= frameDeadline)
+                return retire(route, currentEpoch);
+            const auto count = ::recv(channel.fd, framing.writeAt(), framing.remaining(), MSG_DONTWAIT);
+            if (count < 0 && errno == EINTR) continue;
+            if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return Result::active;
+            if (count <= 0) return retire(route, currentEpoch);
+            if (! framing.pending())
+                frameDeadline = now + frameTimeout;
+            const auto stage = framing.commit(static_cast<std::size_t>(count));
+            if (stage == PostHelperAudioFraming::Read::invalid)
+                return retire(route, currentEpoch);
+            if (stage == PostHelperAudioFraming::Read::complete)
+            {
+                if (Clock::now() >= frameDeadline)
+                    return retire(route, currentEpoch);
+                const auto ingress = forwardVerifiedPostHelperMacAudio(channel, currentEpoch, route,
+                    admitted, framing.packet(), framing.size(), ::clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+                framing.clear();
+                if (ingress != PostHelperAudioResult::forwarded)
+                    return retire(route, currentEpoch);
+            }
+        }
+        return Result::active;
+    }
+
+private:
+    static constexpr auto frameTimeout = std::chrono::milliseconds(250);
+    PostHelperAudioFraming framing;
+    std::uint64_t epoch = 0;
+    std::chrono::steady_clock::time_point frameDeadline {};
+
+    Result retire(RefOutput& route, std::uint64_t ownedEpoch) noexcept
+    {
+        framing.clear();
+        epoch = 0;
+        if (route.armedForIngress(ownedEpoch))
+            route.stop();
+        return Result::retired;
+    }
+};
+}
+#endif

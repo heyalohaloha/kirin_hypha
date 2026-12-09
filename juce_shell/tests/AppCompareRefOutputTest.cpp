@@ -1,6 +1,7 @@
 #include "AppCompareRefFixture.h"
 #include "../src/app_compare/PostHelperProcessorPort.h"
 #include "../src/app_compare/PostHelperAudioIngress.h"
+#include "../src/app_compare/PostHelperAudioFraming.h"
 #include <iostream>
 
 namespace
@@ -14,6 +15,28 @@ static_assert(presentAuthenticatedPostAppSnapshot(claimed, false, 7).phase == Sn
 static_assert(presentAuthenticatedPostAppSnapshot(claimed, true, 6).phase == Snapshot::Phase::matching);
 static_assert(presentAuthenticatedPostAppSnapshot(claimed, true, 7).phase == Snapshot::Phase::listening);
 static_assert(! presentAuthenticatedPostAppSnapshot(claimed, true, 7).aOutputConfirmed);
+
+bool productFraming()
+{
+    using Framing = hypha::app_compare::PostHelperAudioFraming;
+    namespace wire = kirin::app_compare::wire;
+    Framing frame;
+    using Read = Framing::Read;
+    constexpr auto size = Framing::minimumPayload;
+    wire::store32(frame.writeAt(), size);
+    if (frame.commit(2) != Read::partial || frame.remaining() != 2
+        || frame.commit(2) != Read::partial || frame.remaining() != size)
+        return false;
+    frame.writeAt()[0] = 0x7f;
+    if (frame.commit(1) != Read::partial || frame.commit(size - 1) != Read::complete
+        || frame.size() != size || frame.packet()[0] != 0x7f)
+        return false;
+    frame.clear();
+    if (frame.pending() || frame.packet()[0] != 0)
+        return false;
+    wire::store32(frame.writeAt(), Framing::maximumPayload + 1);
+    return frame.commit(4) == Read::invalid && frame.remaining() == 0;
+}
 
 bool productIngress()
 {
@@ -168,5 +191,6 @@ int main()
     if (! verify (false, ordinary, true)) return 5;
     if (! reblock()) return 6;
     if (! productIngress()) return 7;
+    if (! productFraming()) return 8;
     std::cout << "REF APP: E positive, bit-identical A fallback, bounded split/merge/underflow/expiry\n";
 }

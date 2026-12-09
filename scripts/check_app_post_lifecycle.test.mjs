@@ -382,3 +382,20 @@ test('verified product audio forwards only current-format packets without select
   assert.doesNotMatch(ingress, /output.select|output.render|audioValid/);
   assert.match(read('tests/AppCompareRefOutputTest.cpp'), /if \(! productIngress\(\)\) return 7/);
 });
+
+test('product audio pump gates every nonblocking read and keeps bounded incremental frames', () => {
+  const read = name => readFileSync(new URL('../juce_shell/' + name, import.meta.url), 'utf8');
+  const pump = read('src/app_compare/PostHelperMacAudioPump.h');
+  const framing = read('src/app_compare/PostHelperAudioFraming.h');
+  assert.ok(pump.indexOf('! channel.controlAuthenticated(currentEpoch)') < pump.indexOf('::recv('));
+  assert.ok(pump.indexOf('! route.armedForIngress(currentEpoch)') < pump.indexOf('::recv('));
+  assert.match(pump, /turn < 12/);
+  assert.match(pump, /::recv\(channel.fd, framing.writeAt\(\), framing.remaining\(\), MSG_DONTWAIT\)/);
+  assert.match(pump, /framing.pending\(\) && now >= frameDeadline/);
+  assert.match(pump, /forwardVerifiedPostHelperMacAudio\(channel, currentEpoch, route/);
+  assert.match(pump, /if \(route.armedForIngress\(ownedEpoch\)\)\s+route.stop\(\)/);
+  assert.match(framing, /target < minimumPayload \|\| target > maximumPayload/);
+  assert.match(framing, /bytes\[i\] = 0/);
+  assert.doesNotMatch(pump, /::connect\(|::socket\(|AudioDevice|output.select|ControlEvent/);
+  assert.match(read('tests/AppCompareRefOutputTest.cpp'), /if \(! productFraming\(\)\) return 8/);
+});
