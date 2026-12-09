@@ -4,6 +4,7 @@
 #include "../src/app_compare/PostHelperAudioFraming.h"
 #include "../src/app_compare/PostHelperAudioFormatAgreement.h"
 #include "../src/app_compare/PostHelperAudioLease.h"
+#include "../src/app_compare/PostHelperAReturnWitness.h"
 #include <iostream>
 
 namespace
@@ -54,6 +55,25 @@ constexpr bool productLease()
     return lease.forwarded(8, start + 1500ms) && lease.isLive(8, start + 2200ms);
 }
 static_assert(productLease());
+
+constexpr bool productReturnWitness()
+{
+    using Witness = hypha::app_compare::PostHelperAReturnWitness;
+    using Output = Witness::Output;
+    Witness facts;
+    return facts.begin(7, 10)
+        && ! facts.observe({7, 10, Output::ordinaryUnityPostA})
+        && ! facts.observe({6, 11, Output::ordinaryUnityPostA})
+        && ! facts.observe({7, 12, Output::unknown})
+        && ! facts.corroborates(7, 12, true)
+        && facts.observe({7, 13, Output::ordinaryUnityPostA})
+        && facts.corroborates(7, 13, true)
+        && ! facts.corroborates(7, 14, true)
+        && ! facts.corroborates(7, 13, false)
+        && ! facts.observe({7, 14, Output::otherOutput})
+        && ! facts.corroborates(7, 14, true);
+}
+static_assert(productReturnWitness());
 
 bool productFraming()
 {

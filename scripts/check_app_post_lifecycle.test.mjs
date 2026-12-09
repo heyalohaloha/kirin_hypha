@@ -469,3 +469,13 @@ test('audio worker lease rejects late frames before forwarding and only then ext
   assert.match(pump, /ingress != PostHelperAudioResult::forwarded\s*\|\| ! liveness.forwarded\(currentEpoch, complete\)/);
   assert.match(read('tests/AppCompareRefOutputTest.cpp'), /static_assert\(productLease\(\)\)/);
 });
+
+test('return to A witness insists on a new current POST callback and a live host', () => {
+  const read = n => readFileSync(new URL('../juce_shell/' + n, import.meta.url), 'utf8');
+  const witness = read('src/app_compare/PostHelperAReturnWitness.h');
+  assert.match(witness, /stamp.epoch != generation \|\| stamp.callback <= latest/);
+  assert.match(witness, /confirmed = stamp.output == Output::ordinaryUnityPostA/);
+  assert.match(witness, /liveHostCallback && confirmed && epoch == generation && currentCallback == latest/);
+  assert.match(read('tests/AppCompareRefOutputTest.cpp'), /static_assert\(productReturnWitness\(\)\)/);
+  assert.match(read('src/app_compare/PostHelperProcessorPort.h'), /result.aOutputConfirmed = false/);
+});
