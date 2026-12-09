@@ -2,6 +2,7 @@
 
 #if defined(__APPLE__)
 #include "PostHelperMacHelloIo.h"
+#include "PostHelperPrivateClose.h"
 #include <cerrno>
 #include <cstdlib>
 #include <fcntl.h>
@@ -117,12 +118,25 @@ bool verifyPostHelperMacHello(PostHelperMacLaunch& launched,
     launched.admittedPid = launched.pid;
     launched.admittedFd = launched.fd;
     launched.admittedEpoch = epoch;
+    launched.admittedHello = offer;
     return true;
+}
+
+bool requestVerifiedPostHelperClose(const PostHelperMacLaunch& launched,
+                                    std::uint64_t currentEpoch) noexcept
+{
+    if (! launched.controlAuthenticated(currentEpoch))
+        return false;
+    std::array<std::uint8_t, postHelperHelloBytes> frame {};
+    const auto deadline = std::chrono::steady_clock::now() + postHelperHelloTimeout;
+    return writePostHelperPrivateClose(frame.data(), frame.size(), launched.admittedHello)
+        && exchangePostHelperHelloBytes(launched.fd, frame, false, deadline);
 }
 
 void closePostHelperMacChannel(PostHelperMacLaunch& launched) noexcept
 {
     launched.admittedEpoch = 0;
+    launched.admittedHello = {};
     launched.admittedFd = launched.admittedPid = -1;
     if (launched.fd >= 3)
     {

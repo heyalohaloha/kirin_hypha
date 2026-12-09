@@ -1,7 +1,7 @@
 #import <AppKit/AppKit.h>
 #include "HelperLive.h"
 #include "HelperLaunchContract.h"
-#include "HelperProductEntry.h"
+#include "HelperProductCloseReceiver.h"
 #include "ProductPickerSelection.h"
 #include "TapWireAdapter.h"
 #include <array>
@@ -79,6 +79,16 @@ int syntheticSmoke()
         || ! product::admitPostHelperHello(offer, decoded, true)) return 9;
     --decoded.epoch;
     if (product::admitPostHelperHello(offer, decoded, true)) return 10;
+    if (! product::writePostHelperPrivateClose(helloBytes.data(), helloBytes.size(), offer)
+        || ! product::acceptPostHelperPrivateClose(helloBytes.data(), helloBytes.size(), offer)
+        || product::acceptPostHelperPrivateClose(helloBytes.data(), helloBytes.size() - 1, offer)
+        || product::readPostHelperHello(helloBytes.data(), helloBytes.size(), decoded)) return 11;
+    auto different = offer;
+    ++different.epoch;
+    if (product::acceptPostHelperPrivateClose(helloBytes.data(), helloBytes.size(), different)) return 12;
+    different = offer;
+    ++different.challengeHigh;
+    if (product::acceptPostHelperPrivateClose(helloBytes.data(), helloBytes.size(), different)) return 12;
 
     // Fake identities only. An ordinary app can belong to launchd. Neither a
     // row with a re-used PID nor a second click can confirm selection.

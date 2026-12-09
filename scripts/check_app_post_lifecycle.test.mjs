@@ -350,6 +350,21 @@ test('helper routes the product mode separately and never attests a missing rece
   assert.ok(main.indexOf('matchProductBootstrapArguments(') < main.indexOf('parseQaLaunch('));
   assert.match(main, /return mac::runProductHelperEntry\(argc, argv, nullptr\)/);
   assert.match(entry, /! receiver \|\| ! receiver->canAcceptPrivateControl\(\)\)\s+return unavailable/);
-  assert.match(entry, /if \(! replyToProductBootstrap\(argc, argv, accepted\)\)\s+return unavailable;\s+return receiver->runAuthenticatedControl\(3, accepted.epoch\)/);
+  assert.match(entry, /if \(! replyToProductBootstrap\(argc, argv, accepted\)\)\s+return unavailable;\s+return receiver->runAuthenticatedControl\(3, accepted\)/);
   assert.doesNotMatch(entry, /parseQaLaunch|AudioDeviceStart\(|NSWorkspace|--source-pid/);
+});
+
+test('the isolated native control slice only reads close on the current authenticated lifetime', () => {
+  const read = file => readFileSync(new URL('../juce_shell/' + file, import.meta.url), 'utf8');
+  const wire = read('src/app_compare/PostHelperPrivateClose.h');
+  const child = read('tools/app_compare_mac/HelperProductCloseReceiver.h');
+  const parent = read('src/app_compare/PostHelperMacLaunch.cpp');
+  assert.match(wire, /bytes\[2\] !=|bytes\[2\] == 'C' && bytes\[3\] == 'L'/);
+  assert.match(wire, /load64\(bytes \+ 8\) == authenticated.epoch/);
+  assert.match(wire, /load64\(bytes \+ 16\) == authenticated.challengeLow/);
+  assert.match(wire, /load64\(bytes \+ 24\) == authenticated.challengeHigh/);
+  assert.equal((child.match(/HelperLive::validEndpoint\(fd, parent\)/g) || []).length, 2);
+  assert.match(child, /steady_clock::now\(\) \+ postHelperHelloTimeout/);
+  assert.match(parent, /if \(! launched.controlAuthenticated\(currentEpoch\)\)\s+return false;[\s\S]*writePostHelperPrivateClose/);
+  assert.doesNotMatch(child, /AudioDevice|NSApplication|start\(/);
 });

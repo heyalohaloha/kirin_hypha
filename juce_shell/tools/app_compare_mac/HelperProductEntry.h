@@ -13,10 +13,10 @@ public:
     virtual ~ProductControlReceiver() = default;
     virtual bool canAcceptPrivateControl() const noexcept = 0;
 
-    // Private fd and generation only. This is not a start-capture command,
+    // Private fd and authenticated offer only. This is not a start-capture command,
     // product selection, or system permission. The receiver owns its separate
     // admission of those operations and must stop on lost connection.
-    virtual int runAuthenticatedControl(int fd, std::uint64_t generation) noexcept = 0;
+    virtual int runAuthenticatedControl(int fd, PostHelperHello authenticated) noexcept = 0;
 };
 
 inline int runProductHelperEntry(int argc, const char* const* argv,
@@ -29,6 +29,6 @@ inline int runProductHelperEntry(int argc, const char* const* argv,
     PostHelperHello accepted {};
     if (! replyToProductBootstrap(argc, argv, accepted))
         return unavailable;
-    return receiver->runAuthenticatedControl(3, accepted.epoch);
+    return receiver->runAuthenticatedControl(3, accepted);
 }
 }

@@ -2,6 +2,7 @@
 
 #include "PostHelperMacBundleInspection.h"
 #include "PostHelperLifecycle.h"
+#include "PostHelperPrivateHello.h"
 
 #if defined(__APPLE__)
 namespace hypha::app_compare
@@ -33,9 +34,11 @@ struct PostHelperMacLaunch
 private:
     std::uint64_t admittedEpoch = 0;
     int admittedPid = -1, admittedFd = -1;
+    PostHelperHello admittedHello {};
 
     friend bool verifyPostHelperMacHello(PostHelperMacLaunch&, PostHelperSpawnIdentity,
                                          std::uint64_t) noexcept;
+    friend bool requestVerifiedPostHelperClose(const PostHelperMacLaunch&, std::uint64_t) noexcept;
     friend void closePostHelperMacChannel(PostHelperMacLaunch&) noexcept;
 };
 
@@ -49,6 +52,9 @@ PostHelperMacLaunch launchPostHelperMac(PostHelperLifecycle::Outcome ownerDecisi
 // another endpoint. Success means the control channel only.
 bool verifyPostHelperMacHello(PostHelperMacLaunch& launched,
                               PostHelperSpawnIdentity child, std::uint64_t epoch) noexcept;
+
+// Optional bounded, worker-only close notice, after E has been disarmed.
+bool requestVerifiedPostHelperClose(const PostHelperMacLaunch&, std::uint64_t currentEpoch) noexcept;
 
 // Retire by closing just our private channel. Poll the owned child without
 // waiting on the message or audio thread. Never signal a reused/global PID.
