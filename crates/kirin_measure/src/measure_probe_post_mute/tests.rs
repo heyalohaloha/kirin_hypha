@@ -115,16 +115,32 @@ fn tail_limit_keeps_mute_and_unknown_delay_does_not_silently_release() {
         assert_eq!(mute.clear_output(&mut [&mut audible], 4_000).ready, None);
         assert!(audible.iter().all(|&v| v == 0.0));
     }
-    assert!(!mute.release_quiet_tail(ROUTE));
+    assert!(!mute.request_quiet_tail_release(ROUTE));
     let mut quiet = [0.0f32; 32];
     assert_eq!(
         mute.clear_output(&mut [&mut quiet], 32).status,
         PostMuteStatus::TailActive
     );
-    assert!(mute.release_quiet_tail(ROUTE));
+    assert!(mute.request_quiet_tail_release(ROUTE));
+    let mut returned_tail = [0.2f32; 32];
+    assert_eq!(
+        mute.clear_output(&mut [&mut returned_tail], 32).status,
+        PostMuteStatus::TailActive
+    );
+    assert_eq!(returned_tail, [0.0; 32]);
+    assert_eq!(
+        mute.clear_output(&mut [&mut quiet], 32).status,
+        PostMuteStatus::TailActive
+    );
+    assert!(!mute.begin_exact(ROUTE, 8_000));
+    assert!(mute.request_quiet_tail_release(ROUTE));
+    assert_eq!(
+        mute.clear_output(&mut [&mut quiet], 32).status,
+        PostMuteStatus::TailActive
+    );
     assert!(mute.begin_exact(ROUTE, 8_000));
     assert!(mute.pre_stopped(ROUTE, None));
-    assert!(!mute.release_quiet_tail(ROUTE));
+    assert!(!mute.request_quiet_tail_release(ROUTE));
     assert_eq!(
         mute.clear_output(&mut [&mut quiet], 32).status,
         PostMuteStatus::TailActive

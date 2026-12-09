@@ -37,6 +37,7 @@ pub struct PostMute {
     state: State,
     rate: u32,
     quiet_seen: bool,
+    release_requested: bool,
 }
 
 impl PostMute {
@@ -51,6 +52,7 @@ impl PostMute {
         }
         self.rate = rate;
         self.quiet_seen = false;
+        self.release_requested = false;
         self.state = State::Muting(route);
         true
     }
@@ -74,11 +76,13 @@ impl PostMute {
         true
     }
 
-    pub fn release_quiet_tail(&mut self, route: Route) -> bool {
-        if self.state != State::TailActive(route) || !self.quiet_seen {
+    /// Explicit release is only a request. It is consumed by the next
+    /// still-muted block, and that block must independently prove silence.
+    pub fn request_quiet_tail_release(&mut self, route: Route) -> bool {
+        if self.state != State::TailActive(route) || !self.quiet_seen || self.release_requested {
             return false;
         }
-        self.state = State::Idle;
+        self.release_requested = true;
         true
     }
 
@@ -116,10 +120,11 @@ impl PostMute {
                 elapsed_frames,
             } => {
                 let elapsed = elapsed_frames.saturating_add(if complete { frames } else { 0 });
-                self.state = if elapsed >= minimum_frames && quiet {
-                    State::Idle // This entire block was still muted.
-                } else if elapsed >= self.rate * TAIL_LIMIT_SECONDS {
+                let limit = self.rate * TAIL_LIMIT_SECONDS;
+                self.state = if elapsed > limit || (elapsed == limit && !quiet) {
                     State::TailActive(route)
+                } else if elapsed >= minimum_frames && quiet {
+                    State::Idle // This entire block was still muted.
                 } else {
                     State::Tail {
                         route,
@@ -136,10 +141,17 @@ impl PostMute {
                     ready: None,
                 }
             }
-            State::TailActive(_) => PostOutputReceipt {
-                status: PostMuteStatus::TailActive,
-                ready: None,
-            },
+            State::TailActive(_) => {
+                // Do not unmute because an earlier block was quiet. A failed
+                // request is consumed, not carried into later silence.
+                if std::mem::take(&mut self.release_requested) && quiet {
+                    self.state = State::Idle;
+                }
+                PostOutputReceipt {
+                    status: PostMuteStatus::TailActive,
+                    ready: None,
+                }
+            }
         }
     }
 }
