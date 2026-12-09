@@ -23,13 +23,21 @@ fn stopped() -> BlockEvidence {
         callback_ns: Some(1),
         input_peak: Some(0.0),
         route: Some(ROUTE),
-        post_muted_route: Some(ROUTE),
+        post_muted: Some(PostMuteProof::from_cleared_output(ROUTE, 1, 48_000)),
     }
 }
 
 fn tick(gate: &mut ProbeGate, mut facts: BlockEvidence) -> Decision {
     if facts.callback_ns.is_some() {
-        facts.callback_ns = Some(gate.previous_ns.unwrap_or(1) + 20_000_000);
+        let now = gate
+            .previous_ns
+            .unwrap_or(1)
+            .max(gate.last_used_post_mute_ns)
+            + 20_000_000;
+        facts.callback_ns = Some(now);
+        if let Some(proof) = &mut facts.post_muted {
+            proof.callback_ns = now - 1;
+        }
     }
     gate.block_with_proof(facts, true)
 }
@@ -134,7 +142,7 @@ fn any_missing_condition_stops_and_never_rearms_without_a_new_press() {
         ),
         (
             BlockEvidence {
-                post_muted_route: None,
+                post_muted: None,
                 ..good
             },
             Withhold::NoPair,
@@ -151,7 +159,11 @@ fn any_missing_condition_stops_and_never_rearms_without_a_new_press() {
         ),
         (
             BlockEvidence {
-                post_muted_route: Some(Route { plan: 8, ..ROUTE }),
+                post_muted: Some(PostMuteProof::from_cleared_output(
+                    Route { plan: 8, ..ROUTE },
+                    1,
+                    48_000,
+                )),
                 ..good
             },
             Withhold::NoPair,
@@ -233,4 +245,29 @@ fn fast_blocks_or_callback_gaps_cannot_forge_half_a_second() {
         ),
         Decision::PassThrough(Withhold::StateUnknown)
     );
+}
+
+#[test]
+fn one_post_mute_proof_never_authorizes_two_pre_blocks_or_future_time() {
+    for invalid in 0..=3 {
+        let mut gate = warmed();
+        let last_mute = gate.last_used_post_mute_ns;
+        let next = gate.previous_ns.unwrap() + 20_000_000;
+        let (time, rate) = match invalid {
+            0 => (last_mute, 48_000), // Replay despite still being in the time window.
+            1 => (next + 1, 48_000),  // Future proof.
+            2 => (next - 50_000_000, 48_000), // Stale.
+            _ => (next - 1, 44_100),  // Different callback family.
+        };
+        let facts = BlockEvidence {
+            callback_ns: Some(next),
+            post_muted: Some(PostMuteProof::from_cleared_output(ROUTE, time, rate)),
+            ..stopped()
+        };
+        assert_eq!(
+            gate.block_with_proof(facts, true),
+            Decision::PassThrough(Withhold::NoPair)
+        );
+        assert_eq!(gate.last_stop(), Some(Withhold::NoPair));
+    }
 }

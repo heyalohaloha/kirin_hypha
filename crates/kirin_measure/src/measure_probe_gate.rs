@@ -38,6 +38,24 @@ pub enum Transport {
     Unknown,
 }
 
+/// Proof from a completed POST mute block in the same monotonic clock domain.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PostMuteProof {
+    route: Route,
+    callback_ns: u64,
+    sample_rate: u32,
+}
+
+impl PostMuteProof {
+    pub(crate) fn from_cleared_output(route: Route, callback_ns: u64, sample_rate: u32) -> Self {
+        Self {
+            route,
+            callback_ns,
+            sample_rate,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct BlockEvidence {
     pub host: HostFormat,
@@ -51,7 +69,7 @@ pub struct BlockEvidence {
     pub callback_ns: Option<u64>,
     pub input_peak: Option<f32>,
     pub route: Option<Route>,
-    pub post_muted_route: Option<Route>,
+    pub post_muted: Option<PostMuteProof>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -78,6 +96,7 @@ pub enum Decision {
 pub struct ProbeGate {
     pressed: Option<Route>,
     last_press: u64,
+    last_used_post_mute_ns: u64,
     previous_position: Option<i64>,
     previous_ns: Option<u64>,
     stable_since_ns: Option<u64>,
@@ -213,9 +232,19 @@ impl ProbeGate {
         if self.silent_frames < facts.sample_rate.div_ceil(2) {
             return self.withhold(Withhold::InputActive);
         }
-        if facts.post_muted_route != Some(route) {
+        // An old or reused "muted" report cannot authorize a new PRE block.
+        // Allow at most a short callback pipeline, never an unbounded lease.
+        let recent_mute = |proof: PostMuteProof| {
+            proof.route == route
+                && proof.sample_rate == facts.sample_rate
+                && proof.callback_ns > self.last_used_post_mute_ns
+                && proof.callback_ns <= now
+                && now - proof.callback_ns <= block_ns.saturating_mul(2)
+        };
+        let Some(proof) = facts.post_muted.filter(|&proof| recent_mute(proof)) else {
             return self.reject_and_reset(Withhold::NoPair);
-        }
+        };
+        self.last_used_post_mute_ns = proof.callback_ns;
         Decision::MayEmit
     }
 }

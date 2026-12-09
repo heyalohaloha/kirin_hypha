@@ -1,5 +1,5 @@
 //! MEASURE U02: POST output fencing. No host-facing binding or audio capture.
-use crate::measure_probe_gate::Route;
+use crate::measure_probe_gate::{PostMuteProof, Route};
 
 const QUIET_TAIL_PEAK: f32 = 1.0e-5; // strictly below -100 dBFS
 const TAIL_LIMIT_SECONDS: u32 = 30;
@@ -29,7 +29,7 @@ pub struct PostOutputReceipt {
     pub status: PostMuteStatus,
     /// The PRE may use this only for the exact same, currently armed route.
     /// A receipt is issued after this block's output has actually been cleared.
-    pub ready: Option<Route>,
+    pub ready: Option<PostMuteProof>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -89,7 +89,12 @@ impl PostMute {
     /// Invoke after POST has consumed the input. Idle never reads or modifies
     /// samples. While active, every supplied output is zeroed even if its
     /// layout is invalid; an invalid block can provide no proof to PRE.
-    pub fn clear_output(&mut self, out: &mut [&mut [f32]], frames: u32) -> PostOutputReceipt {
+    pub fn clear_output(
+        &mut self,
+        out: &mut [&mut [f32]],
+        frames: u32,
+        callback_ns: Option<u64>,
+    ) -> PostOutputReceipt {
         if self.state == State::Idle {
             return PostOutputReceipt {
                 status: PostMuteStatus::PassThrough,
@@ -112,7 +117,9 @@ impl PostMute {
             State::Idle => unreachable!("returned before touching inactive output"),
             State::Muting(route) => PostOutputReceipt {
                 status: PostMuteStatus::Muted,
-                ready: complete.then_some(route),
+                ready: callback_ns
+                    .filter(|&time| complete && time > 0)
+                    .map(|time| PostMuteProof::from_cleared_output(route, time, self.rate)),
             },
             State::Tail {
                 route,

@@ -50,7 +50,7 @@ fn shipping_allowlist_keeps_pre_buffer_bit_exact_even_with_a_prepared_table() {
         callback_ns: Some(1),
         input_peak: Some(0.0),
         route: Some(ROUTE),
-        post_muted_route: Some(ROUTE),
+        post_muted: Some(PostMuteProof::from_cleared_output(ROUTE, 1, 48_000)),
     };
     let bits = [0x8000_0000, 0x7fc0_0001, 0x3e80_0000, 0x0000_0001];
     let mut left = bits.map(f32::from_bits);
