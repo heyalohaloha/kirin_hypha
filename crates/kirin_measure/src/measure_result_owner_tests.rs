@@ -328,3 +328,48 @@ fn uncalibrated_absolute_level_cannot_appear_in_new_results_or_local_json() {
     owner.accept(calibrated, doc.clone()).unwrap();
     assert_eq!(owner.result(calibrated).unwrap().document(), &doc);
 }
+
+#[test]
+fn excessive_declared_spread_does_not_draw_or_round_trip_as_measured() {
+    for (unit, limit) in [("dB", 0.05), ("°", 0.5), ("samples", 1.0)] {
+        let (context, mut doc) = fixture();
+        let mut owner = MeasureResultOwner::new().unwrap();
+        let ticket = owner.begin(context).unwrap();
+        doc.results[0].unit = unit.into();
+        doc.results[0].spread = Some(limit);
+        let mut invalid = doc.clone();
+        invalid.results[0].spread = Some(limit * 2.0);
+        assert!(invalid.results[0]
+            .prepare_curve(invalid.sample_rate_hz)
+            .is_err());
+        assert_eq!(
+            owner.accept(ticket, invalid),
+            Err(RejectResult::InvalidDocument)
+        );
+
+        let mut invalid = doc.clone();
+        invalid.results[0].curve[0].spread = Some(limit * 2.0);
+        assert!(matches!(
+            write_local_json(Vec::new(), &invalid),
+            Err(ExportError::Invalid)
+        ));
+        let bytes = serde_json::to_vec(&invalid).unwrap();
+        assert!(matches!(
+            read_local_json(bytes.as_slice()),
+            Err(ExportError::Invalid)
+        ));
+
+        doc.results[0].curve[0].spread = Some(limit);
+        owner.accept(ticket, doc).unwrap();
+        assert!(owner
+            .result(ticket)
+            .unwrap()
+            .curve(0)
+            .unwrap()
+            .unwrap()
+            .points()[0]
+            .1
+            .ordinary_line_value()
+            .is_some());
+    }
+}

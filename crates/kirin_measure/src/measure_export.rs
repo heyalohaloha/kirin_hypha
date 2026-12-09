@@ -233,6 +233,7 @@ fn valid_metric(metric: &Metric, sample_rate_hz: u32) -> bool {
         && valid_value(metric.state, metric.value)
         && valid_basis
         && spread(metric.spread)
+        && crate::measure_presentation::repeats::valid_metric_spreads(metric)
         && valid_evidence(metric.state, metric.value, metric.spread, metric.evidence)
         && metric
             .curve

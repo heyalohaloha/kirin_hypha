@@ -22,6 +22,29 @@ impl RepeatUnit {
     }
 }
 
+/// Validate explicit repeat spreads without inferring a spread where the
+/// document does not contain one. Unknown units keep their own policies.
+fn accepts_declared_spread(unit: &str, state: MeasureState, spread: Option<f64>) -> bool {
+    if state != MeasureState::Measured {
+        return true;
+    }
+    let unit = match unit.trim() {
+        "dB" | "dBu" | "dBFS" | "dBTP" => RepeatUnit::AmplitudeDb,
+        "°" | "deg" => RepeatUnit::PhaseDegrees,
+        "sample" | "samples" => RepeatUnit::TimeSamples,
+        _ => return true,
+    };
+    spread.is_none_or(|reported| reported <= unit.display_spread_limit())
+}
+
+pub(crate) fn valid_metric_spreads(metric: &crate::measure_export::Metric) -> bool {
+    accepts_declared_spread(&metric.unit, metric.state, metric.spread)
+        && metric
+            .curve
+            .iter()
+            .all(|point| accepts_declared_spread(&metric.unit, point.state, point.spread))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RepeatPointScope {
     /// Owner-issued key for this exact plan, pair, calibration and basis.
