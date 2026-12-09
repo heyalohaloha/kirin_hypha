@@ -34,6 +34,7 @@ pub mod live_match_span;
 pub mod local_blind_capture_protocol;
 pub mod local_blind_capture_result;
 pub mod log_bands;
+pub mod measure_analysis;
 mod measure_json;
 pub mod measure_thread;
 mod meter_clock;
