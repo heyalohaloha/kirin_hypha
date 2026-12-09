@@ -52,6 +52,7 @@ pub struct MeasureResultOwner {
     generation: u64,
     pending: Option<(MeasureTicket, MeasureRunContext)>,
     accepted: Option<(MeasureTicket, MeasureDocument)>,
+    comparison: Option<(MeasureTicket, MeasureDocument, Vec<ChangedMetric>)>,
 }
 
 impl MeasureResultOwner {
@@ -66,6 +67,7 @@ impl MeasureResultOwner {
             generation: 0,
             pending: None,
             accepted: None,
+            comparison: None,
         })
     }
 
@@ -112,8 +114,27 @@ impl MeasureResultOwner {
         }
         validate(&result).map_err(|_| RejectResult::InvalidDocument)?;
         self.pending = None;
+        self.comparison = self.accepted.take().and_then(|(_, previous)| {
+            let changes = comparison::compare(&previous, &result);
+            (!changes.is_empty()).then_some((ticket, previous, changes))
+        });
         self.accepted = Some((ticket, result));
         Ok(())
+    }
+
+    /// The earlier document is read-only; CHANGED is comparison presentation,
+    /// never an overwrite of the original measured values or their export.
+    pub fn comparison(&self, ticket: MeasureTicket) -> Option<ResultComparison<'_>> {
+        let (current, previous, changes) = self.comparison.as_ref()?;
+        if *current != ticket {
+            return None;
+        }
+        let current = self.result(ticket)?;
+        Some(ResultComparison {
+            previous,
+            current: current.document,
+            changes,
+        })
     }
 
     /// Display and export can only use the accepted result of this ticket.
@@ -146,6 +167,10 @@ impl AcceptedMeasure<'_> {
         write_local_json(sink, self.document)
     }
 }
+
+#[path = "measure_result_comparison.rs"]
+mod comparison;
+pub use comparison::{ChangedMetric, ResultComparison};
 
 #[path = "measure_result_adapter.rs"]
 pub mod adapter;

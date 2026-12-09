@@ -5,7 +5,7 @@ use std::io;
 
 use super::{
     AcceptedMeasure, MeasureDocument, MeasureResultOwner, MeasureRunContext, MeasureTicket,
-    RejectResult,
+    RejectResult, ResultComparison,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -160,6 +160,13 @@ impl MeasureResultAdapter {
             .ok_or(SelectedExportError::StaleIntent)?;
         let bytes = encode_local_json(result.document()).map_err(SelectedExportError::Encode)?;
         local_writer(&bytes).map_err(SelectedExportError::LocalWrite)
+    }
+
+    pub fn current_comparison(&self) -> Option<ResultComparison<'_>> {
+        let RunState::Ready(ticket) = self.state else {
+            return None;
+        };
+        self.owner.comparison(ticket)
     }
 
     /// While a new run is pending, failed, or cancelled, its current view
