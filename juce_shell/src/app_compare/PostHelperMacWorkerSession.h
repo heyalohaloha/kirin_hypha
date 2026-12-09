@@ -4,6 +4,7 @@
 
 #if defined(__APPLE__)
 #include <cassert>
+#include <optional>
 
 namespace hypha::app_compare
 {
@@ -75,9 +76,7 @@ public:
     // prime E or set a consent flag here; the first approved block is later.
     bool sendOwnerStart(const PostHelperRefCommands& owner, RefOutput& route) noexcept
     {
-        const auto snapshot = owner.snapshot(true, false, 0);
-        if (! controlSessionAuthenticated(epoch)
-            || snapshot.generation != epoch || snapshot.phase != PostAppSnapshot::Phase::matching
+        if (! controlSessionAuthenticated(epoch) || ! owner.preparingCurrentSource(epoch)
             || ! verifyPostHelperMacSource(channel, epoch, selectedSource)
             || ! sendVerifiedPostHelperStart(channel, epoch))
         {
@@ -113,6 +112,27 @@ public:
         if (result == Result::retired)
             retire(route);
         return result;
+    }
+
+    // OS admission and audio must be witnessed by the owner independently.
+    // Only then publish this identity's same-epoch readiness to the control state.
+    std::optional<PostHelperRefCommands::Decision> admitObservedAudio(
+                           PostHelperRefCommands& owner, RefOutput& route,
+                           PostHelperRefCommands::CaptureAdmission permission) noexcept
+    {
+        if (! owner.preparingCurrentSource(epoch)
+            || ! verifyPostHelperMacSource(channel, epoch, selectedSource)
+            || ! receivedFirstCurrentFrame(route, epoch, permission))
+            return {};
+        const auto& source = selectedSource;
+        const auto decision = owner.observeCaptureReady(epoch,
+            {static_cast<int>(source.pid), source.birthSeconds, source.birthMicros, true, true},
+            permission, true);
+        // The control owner applies the allowE effect when it sees the command
+        // state change. This worker never selects E as a side-effect of receive().
+        if (decision.result != PostAppRequestResult::accepted)
+            return {};
+        return decision;
     }
 
     // Separate from callback-output evidence: this can unblock observeCaptureReady
