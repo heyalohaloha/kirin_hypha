@@ -13,10 +13,10 @@ use std::sync::atomic::Ordering;
 /// The callback owns the lifetime of the engine for the duration of this read.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_keep_active_realtime(handle: *mut KirinHyphaEngine) -> bool {
-    if handle.is_null() {
-        return false;
-    }
-    unsafe { (*handle).keep_active_realtime() }
+    catch_unwind(AssertUnwindSafe(|| {
+        !handle.is_null() && unsafe { (*handle).keep_active_realtime() }
+    }))
+    .unwrap_or(false)
 }
 
 impl KirinHyphaEngine {
