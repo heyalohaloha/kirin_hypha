@@ -3,6 +3,7 @@
 #include "PostHelperMacBundleInspection.h"
 #include "PostHelperLifecycle.h"
 #include "PostHelperPrivateHello.h"
+#include "PostHelperAudioIngress.h"
 
 #if defined(__APPLE__)
 namespace hypha::app_compare
@@ -38,6 +39,9 @@ private:
 
     friend bool verifyPostHelperMacHello(PostHelperMacLaunch&, PostHelperSpawnIdentity,
                                          std::uint64_t) noexcept;
+    friend PostHelperAudioResult forwardVerifiedPostHelperMacAudio(
+        const PostHelperMacLaunch&, std::uint64_t, RefOutput&, const RefOutput::Format&,
+        const std::uint8_t*, std::size_t, std::uint64_t) noexcept;
     friend bool requestVerifiedPostHelperClose(const PostHelperMacLaunch&, std::uint64_t) noexcept;
     friend void closePostHelperMacChannel(PostHelperMacLaunch&) noexcept;
 };
@@ -52,6 +56,12 @@ PostHelperMacLaunch launchPostHelperMac(PostHelperLifecycle::Outcome ownerDecisi
 // another endpoint. Success means the control channel only.
 bool verifyPostHelperMacHello(PostHelperMacLaunch& launched,
                               PostHelperSpawnIdentity child, std::uint64_t epoch) noexcept;
+
+// Called by the single authenticated producer only after source/capture
+// admission and receiver arm. Does not create the state/permission proof.
+PostHelperAudioResult forwardVerifiedPostHelperMacAudio(
+    const PostHelperMacLaunch&, std::uint64_t currentEpoch, RefOutput&, const RefOutput::Format&,
+    const std::uint8_t*, std::size_t, std::uint64_t nowNs) noexcept;
 
 // Optional bounded, worker-only close notice, after E has been disarmed.
 bool requestVerifiedPostHelperClose(const PostHelperMacLaunch&, std::uint64_t currentEpoch) noexcept;

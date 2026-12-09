@@ -1,5 +1,6 @@
 #include "AppCompareRefFixture.h"
 #include "../src/app_compare/PostHelperProcessorPort.h"
+#include "../src/app_compare/PostHelperAudioIngress.h"
 #include <iostream>
 
 namespace
@@ -13,6 +14,54 @@ static_assert(presentAuthenticatedPostAppSnapshot(claimed, false, 7).phase == Sn
 static_assert(presentAuthenticatedPostAppSnapshot(claimed, true, 6).phase == Snapshot::Phase::matching);
 static_assert(presentAuthenticatedPostAppSnapshot(claimed, true, 7).phase == Snapshot::Phase::listening);
 static_assert(! presentAuthenticatedPostAppSnapshot(claimed, true, 7).aOutputConfirmed);
+
+bool productIngress()
+{
+    namespace app = hypha::app_compare;
+    namespace f = hypha::tests::app_ref;
+    namespace wire = kirin::app_compare::wire;
+    const app::RefOutput::Format format {f::identity, 48000, 1, f::stereo, 100000000};
+    const app::PostHelperHello hello {app::PostHelperHelloKind::offer, f::epoch,
+                                     f::identity.sessionLow, f::identity.sessionHigh};
+    constexpr std::uint64_t now = 105;
+    app::RefOutput route;
+    if (! f::arm(route, now - 1))
+        return false;
+    constexpr auto body = wire::audioHeaderBytes + 8;
+    std::array<std::uint8_t, wire::headerBytes + body> packet {};
+    if (! wire::writeEnvelope(packet.data(), packet.size(), wire::Kind::audio, f::identity, body))
+        return false;
+    auto* p = packet.data() + wire::headerBytes;
+    wire::store64(p, 1);
+    wire::store64(p + 16, now - 1);
+    wire::store32(p + 24, 1);
+    wire::store32(p + 28, 48000);
+    wire::store32(p + 32, 8);
+    wire::store32(p + 36, 1);
+    p[40] = static_cast<std::uint8_t>(wire::Layout::stereoLR);
+    p[41] = wire::timestampValid;
+    p[42] = wire::pcmFloat32;
+    wire::store32(p + wire::audioHeaderBytes, 0x3e800000u);
+    wire::store32(p + wire::audioHeaderBytes + 4, 0xbf000000u);
+
+    auto stale = hello;
+    --stale.epoch;
+    using Result = app::PostHelperAudioResult;
+    if (app::forwardAdmittedPostHelperAudio(route, stale, format, packet.data(), packet.size(), now) != Result::inactive
+        || ! route.armed() || app::forwardAdmittedPostHelperAudio(route, hello, format, packet.data(), packet.size(), now) != Result::forwarded
+        || route.observedOutputEpoch() != 0)
+        return false; // transfer alone does not select or write E
+    route.select(true); // synthetic test only; not part of the forwarding path
+    float left = 0.125f, right = 0.125f;
+    float* channels[] { &left, &right };
+    constexpr app::RefOutput::Callback ordinary {true, false, false, false, false, 0};
+    if (! route.render(channels, 2, 1, 48000, now + 1, ordinary, [] {})
+        || route.observedOutputEpoch() != f::epoch || left < 0.125f || right >= 0.0f)
+        return false;
+    wire::store32(packet.data() + 44, f::identity.formatGeneration + 1);
+    return app::forwardAdmittedPostHelperAudio(route, hello, format, packet.data(), packet.size(), now + 2) == Result::rejected
+        && ! route.armed() && route.observedOutputEpoch() == 0;
+}
 
 bool reblock()
 {
@@ -118,5 +167,6 @@ int main()
         if (! verify (false, blocked)) return 4;
     if (! verify (false, ordinary, true)) return 5;
     if (! reblock()) return 6;
+    if (! productIngress()) return 7;
     std::cout << "REF APP: E positive, bit-identical A fallback, bounded split/merge/underflow/expiry\n";
 }

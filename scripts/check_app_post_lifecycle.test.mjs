@@ -368,3 +368,17 @@ test('the isolated native control slice only reads close on the current authenti
   assert.match(parent, /if \(! launched.controlAuthenticated\(currentEpoch\)\)\s+return false;[\s\S]*writePostHelperPrivateClose/);
   assert.doesNotMatch(child, /AudioDevice|NSApplication|start\(/);
 });
+
+test('verified product audio forwards only current-format packets without selecting playback', () => {
+  const read = name => readFileSync(new URL('../juce_shell/' + name, import.meta.url), 'utf8');
+  const ingress = read('src/app_compare/PostHelperAudioIngress.h');
+  const mac = read('src/app_compare/PostHelperMacLaunch.cpp');
+  assert.match(mac, /if \(! launched.controlAuthenticated\(currentEpoch\)\)\s+return PostHelperAudioResult::inactive;\s+return forwardAdmittedPostHelperAudio/);
+  assert.match(ingress, /! output.armedForIngress\(verified.epoch\)/);
+  assert.match(ingress, /admitted.id.sessionLow != verified.challengeLow\s*\|\| admitted.id.sessionHigh != verified.challengeHigh/);
+  assert.match(ingress, /decoded.identity.generation != admitted.id.generation\s*\|\| decoded.identity.formatGeneration != admitted.id.formatGeneration/);
+  assert.match(ingress, /! decoded.captureTimeValid \|\| decoded.hasGap/);
+  assert.match(ingress, /return output.input\(packet, size, nowNs\)/);
+  assert.doesNotMatch(ingress, /output.select|output.render|audioValid/);
+  assert.match(read('tests/AppCompareRefOutputTest.cpp'), /if \(! productIngress\(\)\) return 7/);
+});

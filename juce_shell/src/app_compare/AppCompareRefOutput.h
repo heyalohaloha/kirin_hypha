@@ -58,6 +58,12 @@ public:
         gain.store (scalar, std::memory_order_release);
     }
     bool armed() const noexcept { return active.load (std::memory_order_acquire); }
+    // Used by the one non-RT ingress owner, serialized with quiescent arm.
+    // A delayed worker for an earlier epoch cannot stop or feed a new arm.
+    bool armedForIngress (std::uint64_t candidate) const noexcept
+    {
+        return candidate != 0 && armed() && candidate == epoch;
+    }
     void select (bool app) noexcept
     {
         if (selected.load (std::memory_order_acquire) == app)
