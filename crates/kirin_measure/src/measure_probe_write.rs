@@ -42,18 +42,23 @@ impl<'a> PreparedProbeWrite<'a> {
     /// A disallowed block never writes, even on interruption during a probe.
     pub fn block(
         &mut self,
-        stages: &ProbeStages,
+        stages: &mut ProbeStages,
         gate: &mut ProbeGate,
         facts: BlockEvidence,
         output: &mut [&mut [f32]],
     ) -> WriteResult {
-        if stages.state() != StageState::Checking(self.trial)
-            || facts.route != Some(self.trial.route)
-            || facts.sample_rate != self.table.rate_hz()
-            || self.offset >= self.table.samples().len()
-        {
+        if stages.state() != StageState::Checking(self.trial) {
+            // A stale writer may not stop a newer trial or its gate.
+            return WriteResult::PassThrough(Withhold::RouteChanged);
+        }
+        if facts.route != Some(self.trial.route) || facts.sample_rate != self.table.rate_hz() {
+            stages.interrupt(self.trial);
             gate.stop();
             return WriteResult::PassThrough(Withhold::RouteChanged);
+        }
+        if self.offset >= self.table.samples().len() {
+            // The gate was closed at completion; await the separate verdict.
+            return WriteResult::PassThrough(Withhold::NotRequested);
         }
         if !(1..=4096).contains(&facts.frames)
             || !(1..=2).contains(&output.len())
@@ -61,12 +66,19 @@ impl<'a> PreparedProbeWrite<'a> {
                 .iter()
                 .any(|channel| channel.len() != facts.frames as usize)
         {
+            stages.interrupt(self.trial);
             gate.stop();
             return WriteResult::PassThrough(Withhold::StateUnknown);
         }
         let result = self.copy_authorized(gate.block(facts), output, facts.frames);
-        if matches!(result, WriteResult::Wrote { finished: true, .. }) {
-            gate.finish_exact(self.trial.route);
+        match result {
+            WriteResult::PassThrough(_) => {
+                stages.interrupt(self.trial);
+            }
+            WriteResult::Wrote { finished: true, .. } => {
+                gate.finish_exact(self.trial.route);
+            }
+            WriteResult::Wrote { .. } => {}
         }
         result
     }

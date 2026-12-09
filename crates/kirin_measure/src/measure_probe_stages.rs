@@ -25,6 +25,7 @@ pub enum Trip {
     Leak,
     GainTooHigh,
     StateUnknown,
+    Interrupted,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -76,6 +77,16 @@ impl ProbeStages {
             return false;
         }
         self.state = StageState::Checking(expected_trial);
+        true
+    }
+
+    /// Cancel only the current trial. Late completion for this trial cannot
+    /// advance the plan, and a stale writer cannot cancel a different trial.
+    pub fn interrupt(&mut self, trial: Trial) -> bool {
+        if self.state != StageState::Checking(trial) {
+            return false;
+        }
+        self.state = StageState::Stopped(Trip::Interrupted);
         true
     }
 

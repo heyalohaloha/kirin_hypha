@@ -56,12 +56,16 @@ fn shipping_allowlist_keeps_pre_buffer_bit_exact_even_with_a_prepared_table() {
     let mut left = bits.map(f32::from_bits);
     let mut right = left;
     assert_eq!(
-        prepared.block(&stages, &mut gate, facts, &mut [&mut left, &mut right]),
+        prepared.block(&mut stages, &mut gate, facts, &mut [&mut left, &mut right]),
         WriteResult::PassThrough(Withhold::StateUnknown)
     );
     assert_eq!(left.map(f32::to_bits), bits);
     assert_eq!(right.map(f32::to_bits), bits);
     assert_eq!(prepared.offset, 0);
+    assert_eq!(
+        stages.state(),
+        StageState::Stopped(crate::measure_probe_stages::Trip::Interrupted)
+    );
 }
 
 #[test]

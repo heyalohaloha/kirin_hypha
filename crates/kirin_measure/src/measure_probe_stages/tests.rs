@@ -115,3 +115,19 @@ fn missing_pilot_observation_cannot_be_mistaken_for_no_leak_or_no_path() {
         assert!(!stage.press(2, trial));
     }
 }
+
+#[test]
+fn interrupted_trial_rejects_late_completion_and_stale_writer_cannot_stop_next_trial() {
+    let mut stages = ProbeStages::prepare(ROUTE, -1800).unwrap();
+    let first = ready(&stages);
+    assert!(stages.press(1, first));
+    assert!(stages.conclude(proof(first)));
+    let second = ready(&stages);
+    assert!(stages.press(2, second));
+    assert!(!stages.interrupt(first));
+    assert_eq!(stages.state(), StageState::Checking(second));
+    assert!(stages.interrupt(second));
+    assert!(!stages.conclude(proof(second)));
+    assert!(!stages.press(3, second));
+    assert_eq!(stages.state(), StageState::Stopped(Trip::Interrupted));
+}
