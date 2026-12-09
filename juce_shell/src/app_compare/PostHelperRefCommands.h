@@ -74,11 +74,16 @@ public:
         return apply(epoch, event);
     }
 
-    PostAppSnapshot snapshot(bool ownerAvailable) const noexcept
+    PostAppSnapshot snapshot(bool ownerAvailable, bool hostHeartbeatLive,
+                             std::uint64_t callbackOutputEpoch) const noexcept
     {
         if (! ownerAvailable)
             return {};
-        return {presentPostAppPhase(outcome.phase, outcome.reason), outcome.reason,
+        auto audiblePhase = outcome.phase;
+        if (audiblePhase == Phase::listening && (! hostHeartbeatLive
+            || currentEpoch == 0 || callbackOutputEpoch != currentEpoch))
+            audiblePhase = Phase::armed; // no stale E claim after refusal/transport stop
+        return {presentPostAppPhase(audiblePhase, outcome.reason), outcome.reason,
                 currentEpoch, false};
     }
 

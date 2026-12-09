@@ -130,6 +130,9 @@ test('REF commands admit a fresh verified choose and fence Change to actual reti
   assert.match(bind, /case PostAppAction::stop:\s*changePending = false/);
   assert.match(bind, /epoch == 0 \|\| epoch != currentEpoch/);
   assert.match(bind, /currentEpoch, false\};/);
+  assert.match(bind, /audiblePhase == Phase::listening && \(! hostHeartbeatLive/);
+  assert.match(bind, /currentEpoch == 0 \|\| callbackOutputEpoch != currentEpoch\)\)/);
+  assert.match(bind, /audiblePhase = Phase::armed/);
   assert.doesNotMatch(bind, /launchApplication|socket\(|CoreAudio/);
 });
 
@@ -143,4 +146,18 @@ test('actual E observation follows the output write and every refused callback c
   assert.match(render, /bool noOutput\(\) noexcept \{ noteOutput \(0\); return false; \}/);
   assert.match(render, /outputEpoch.store \(0, std::memory_order_release\);/);
   assert.match(render, /std::atomic<std::uint64_t>::is_always_lock_free/);
+});
+
+test('installed Mac inspection rejects links, writable package objects and missing release requirements', () => {
+  const mac = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperMacBundleInspection.cpp', import.meta.url), 'utf8');
+  assert.match(mac, /st_uid == 0/);
+  assert.match(mac, /S_IWGRP \| S_IWOTH/);
+  assert.equal((mac.match(/O_NOFOLLOW/g) || []).length, 4);
+  assert.match(mac, /if \(! releaseRequirement\)\s+return Admission::unverifiedCode/);
+  assert.match(mac, /SecStaticCodeCheckValidity[\s\S]*?kSecCSStrictValidate \| kSecCSCheckAllArchitectures/);
+  assert.match(mac, /CFBundleShortVersionString/);
+  assert.ok(mac.indexOf('SecStaticCodeCheckValidity') < mac.indexOf('SecCodeCopySigningInformation'));
+  assert.match(mac, /kSecCodeInfoPList/);
+  assert.match(mac, /kSecCodeInfoIdentifier/);
+  assert.doesNotMatch(mac, /CFBundleGetInfoDictionary|posix_spawn|system\(|TCC|AudioDeviceStart/);
 });
