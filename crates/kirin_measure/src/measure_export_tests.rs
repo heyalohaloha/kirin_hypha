@@ -12,8 +12,8 @@ fn versioned_json_roundtrip_contains_only_measurement_columns_and_sample_bounds(
         sample_rate_hz: 48_000,
         buffer_frames: 128,
         project_hash: "fixture-hash".into(),
-        pre_instance_id: 1,
-        post_instance_id: 2,
+        pre_instance_id: "11111111-1111-4000-8000-000000000001".into(),
+        post_instance_id: "11111111-1111-4000-8000-000000000002".into(),
         pair_name: String::new(),
         source: Source::Sound {
             start_sample: 16,
@@ -48,6 +48,18 @@ fn versioned_json_roundtrip_contains_only_measurement_columns_and_sample_bounds(
     let mut json: serde_json::Value = serde_json::from_slice(&buffer).unwrap();
     assert_eq!(json["results"][0]["state"], "below_floor");
     assert_eq!(json["source"]["start_sample"], 16);
+    assert_eq!(json["pre_instance_id"], doc.pre_instance_id);
+    assert_eq!(json["post_instance_id"], doc.post_instance_id);
+    let mut legacy_numeric = json.clone();
+    legacy_numeric["post_instance_id"] = serde_json::json!(2);
+    assert!(serde_json::from_value::<MeasureDocument>(legacy_numeric).is_err());
+    let mut bad_project = doc.clone();
+    bad_project.project_hash = "/track/session.rpp".into();
+    assert!(matches!(
+        write_local_json(Vec::new(), &bad_project),
+        Err(ExportError::Invalid)
+    ));
+
     assert_eq!(json["source"].as_object().unwrap().len(), 3);
     json["source"]["audio_samples"] = serde_json::json!([0.5, 0.2]);
     assert!(serde_json::from_value::<MeasureDocument>(json).is_err());

@@ -210,7 +210,7 @@ mod tests {
         );
 
         let mut wrong = doc.clone();
-        wrong.post_instance_id += 1;
+        wrong.post_instance_id = "12345678-1234-4000-8000-000000000003".into();
         assert_eq!(
             adapter.deliver(WorkerEvent::Complete {
                 ticket: second,

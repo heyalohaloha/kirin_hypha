@@ -100,8 +100,10 @@ pub struct MeasureDocument {
     pub sample_rate_hz: u32,
     pub buffer_frames: u32,
     pub project_hash: String,
-    pub pre_instance_id: u64,
-    pub post_instance_id: u64,
+    // Opaque identifiers from the existing pair locator, not numeric
+    // addresses or truncated UUIDs.
+    pub pre_instance_id: String,
+    pub post_instance_id: String,
     pub pair_name: String,
     pub source: Source,
     pub condition_name: String,
@@ -236,6 +238,14 @@ impl Metric {
     }
 }
 
+pub(crate) fn valid_pair_identity(project_hash: &str, pre: &str, post: &str) -> bool {
+    use crate::path_identity::is_path_safe_component;
+    is_path_safe_component(project_hash)
+        && is_path_safe_component(pre)
+        && is_path_safe_component(post)
+        && pre != post
+}
+
 pub(crate) fn validate(doc: &MeasureDocument) -> Result<(), ExportError> {
     let valid_source = match doc.source {
         Source::Sound {
@@ -257,11 +267,12 @@ pub(crate) fn validate(doc: &MeasureDocument) -> Result<(), ExportError> {
         || doc.hypha_version.is_empty()
         || doc.os.is_empty()
         || doc.daw.is_empty()
-        || doc.project_hash.is_empty()
+        || !valid_pair_identity(
+            &doc.project_hash,
+            &doc.pre_instance_id,
+            &doc.post_instance_id,
+        )
         || doc.plan.id.is_empty()
-        || doc.pre_instance_id == 0
-        || doc.post_instance_id == 0
-        || doc.pre_instance_id == doc.post_instance_id
         || doc.plan.duration_samples == 0
         || doc.plan.repeats == 0
         || !finite(doc.plan.delay_samples)

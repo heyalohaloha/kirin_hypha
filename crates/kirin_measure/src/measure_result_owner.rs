@@ -1,8 +1,8 @@
 //! Non-RT owner for one in-flight Measure result and its unified view/export.
 //! Does not start capture, send data, or own the audio callback.
 use crate::measure_export::{
-    validate, write_local_json, ExportError, MeasureDocument, Plan, PreparedMetricCurve, Source,
-    Wrapper,
+    valid_pair_identity, validate, write_local_json, ExportError, MeasureDocument, Plan,
+    PreparedMetricCurve, Source, Wrapper,
 };
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,8 +18,8 @@ pub struct MeasureTicket {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeasureRunContext {
     pub project_hash: String,
-    pub pre_instance_id: u64,
-    pub post_instance_id: u64,
+    pub pre_instance_id: String,
+    pub post_instance_id: String,
     pub wrapper: Wrapper,
     pub sample_rate_hz: u32,
     pub buffer_frames: u32,
@@ -74,6 +74,13 @@ impl MeasureResultOwner {
     /// A new request invalidates any earlier outstanding completion. It does
     /// not relabel the last accepted document as the result of this request.
     pub fn begin(&mut self, context: MeasureRunContext) -> Option<MeasureTicket> {
+        if !valid_pair_identity(
+            &context.project_hash,
+            &context.pre_instance_id,
+            &context.post_instance_id,
+        ) {
+            return None;
+        }
         let generation = self.generation.checked_add(1)?;
         let ticket = MeasureTicket {
             owner: self.owner,
@@ -199,8 +206,8 @@ mod tests {
         };
         let context = MeasureRunContext {
             project_hash: "fixture-project".into(),
-            pre_instance_id: 1,
-            post_instance_id: 2,
+            pre_instance_id: "12345678-1234-4000-8000-000000000001".into(),
+            post_instance_id: "12345678-1234-4000-8000-000000000002".into(),
             wrapper: Wrapper::Au,
             sample_rate_hz: 48_000,
             buffer_frames: 128,
@@ -224,8 +231,8 @@ mod tests {
             sample_rate_hz: context.sample_rate_hz,
             buffer_frames: context.buffer_frames,
             project_hash: context.project_hash.clone(),
-            pre_instance_id: context.pre_instance_id,
-            post_instance_id: context.post_instance_id,
+            pre_instance_id: context.pre_instance_id.clone(),
+            post_instance_id: context.post_instance_id.clone(),
             pair_name: "pair".into(),
             source,
             condition_name: String::new(),
@@ -297,5 +304,23 @@ mod tests {
         );
         assert!(owner.result(cancelled).is_none());
         assert!(owner.result(current).is_some());
+    }
+
+    #[test]
+    fn pair_identity_uses_the_entire_opaque_id_and_rejects_paths_before_dispatch() {
+        let (context, doc) = fixture();
+        let mut owner = MeasureResultOwner::new().unwrap();
+        let ticket = owner.begin(context.clone()).unwrap();
+        let mut malformed = context.clone();
+        malformed.post_instance_id = "opaque/../path".into();
+        assert!(owner.begin(malformed).is_none());
+        let mut wrong_pair = doc.clone();
+        wrong_pair.post_instance_id = "12345678-1234-4000-8000-000000000003".into();
+        assert_eq!(
+            owner.accept(ticket, wrong_pair),
+            Err(RejectResult::ContextMismatch)
+        );
+        owner.accept(ticket, doc.clone()).unwrap();
+        assert_eq!(owner.result(ticket).unwrap().document(), &doc);
     }
 }
