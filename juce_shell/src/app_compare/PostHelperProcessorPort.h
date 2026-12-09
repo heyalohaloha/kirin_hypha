@@ -7,6 +7,12 @@ namespace hypha::app_compare
 // Exclusive processor-owned control binding. No editor setter, test endpoint,
 // launch handle or audio thread access. The concrete worker is not installed
 // until the product implementation can verify the deployed helper.
+struct PostAppHostFacts
+{
+    std::uint64_t hostCallback = 0, aEpoch = 0, aCallback = 0;
+    bool hostLive = false;
+};
+
 class PostHelperProcessorPort
 {
 public:
@@ -16,6 +22,7 @@ public:
     virtual bool authenticatedProduct() const noexcept = 0;
     virtual PostAppRequestResult request(PostAppAction) noexcept = 0;
     virtual PostAppSnapshot snapshot() const noexcept = 0;
+    virtual void observeHost(PostAppHostFacts) noexcept {}
 };
 
 constexpr PostAppSnapshot presentAuthenticatedPostAppSnapshot(

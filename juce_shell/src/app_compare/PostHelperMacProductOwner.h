@@ -166,6 +166,14 @@ private:
             (void) child->pollConfirmedChoice(commands, route);
         else if (before.phase == Phase::matching || before.phase == Phase::listening)
         {
+            const auto offer = child->admittedOffer();
+            for (auto* format : {&facts.offered, &facts.expected})
+            {
+                format->controlEpoch = lastEpoch;
+                format->identity.sessionLow = offer.challengeLow;
+                format->identity.sessionHigh = offer.challengeHigh;
+                format->identity.generation = static_cast<std::uint32_t>(lastEpoch);
+            }
             // These are actual separately observed native terminal facts,
             // not synthesized from missing PCM or a generic child exit.
             if (facts.permission == Admission::permissionDenied

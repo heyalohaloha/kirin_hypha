@@ -603,6 +603,20 @@ test('only deferred macOS POST can mount the explicitly linked product port', ()
   assert.match(read('src/PluginProcessorLifecycle.cpp'), /stopTimer\(\);[\s\S]*postAppPort.reset\(\)/);
 });
 
+test('APP trial links its POST service and helper to the live native format', () => {
+  const read = n => readFileSync(new URL('../juce_shell/' + n, import.meta.url), 'utf8');
+  assert.match(read('CMakeLists.txt'), /option\(KIRIN_HYPHA_APP_REF_TRIAL\s+"[^"]+" OFF\)\s*include\(cmake\/AppProductTargets.cmake\)/);
+  const targets = read('cmake/AppProductTargets.cmake');
+  assert.match(targets, /if\(APPLE AND KIRIN_HYPHA_APP_REF_TRIAL\)[\s\S]*add_library\(hypha_mac_post_app_product_service STATIC[\s\S]*add_library\(hypha_app_native_admission STATIC/);
+  const service = read('src/app_compare/PostHelperMacService.cpp');
+  assert.match(service, /verifyPostHelperLaunchAvailability\(mailbox, 1, HYPHA_POST_APP_PRODUCT_VERSION\)[\s\S]*owner\.serviceOneTurn\(evidence\)/);
+  assert.doesNotMatch(service, /select\(true\)/);
+  assert.match(read('src/app_compare/PostHelperMacProductOwner.h'), /child->admittedOffer\(\)[\s\S]*format->identity\.sessionLow = offer\.challengeLow/);
+  const native = read('tools/app_compare_mac/HelperProductNativeAdmission.mm');
+  assert.match(native, /@available\(macOS 14\.2, \*\)[\s\S]*NSAudioCaptureUsageDescription[\s\S]*currentNativeFormat\(\)/);
+  assert.match(read('src/app_compare/PostHelperProductFacts.h'), /kAudioHardwarePropertyDefaultOutputDevice[\s\S]*kAudioDevicePropertyNominalSampleRate/);
+});
+
 test('a locally owned block retires audible APP evidence when APP render is skipped', () => {
   const r = n => readFileSync(new URL('../juce_shell/' + n, import.meta.url), 'utf8');
   const callback = r('src/PluginProcessorAudition.cpp');

@@ -142,6 +142,7 @@ option(KIRIN_HYPHA_AAX_DISTRIBUTION_BUILD
 
 option(KIRIN_HYPHA_APP_REF_TRIAL
     "Enable only for a private POST APP audition candidate, not for distribution" OFF)
+include(cmake/AppProductTargets.cmake)
 
 set(KIRIN_HYPHA_DATA_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../crates/hypha_gui/assets/bg_mycelium.png

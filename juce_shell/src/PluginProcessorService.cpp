@@ -31,6 +31,11 @@ void KirinHyphaProcessorBase::timerCallback()
         postAppMountAttempted = true;
         postAppPort = hypha::app_compare::makeVerifiedMacPostAppProductPort (appRefOutput);
     }
+    if (role == Role::Post && postAppPort)
+        postAppPort->observeHost ({hostProcessHeartbeatValue(),
+                                  postAppReturnObserved.load (std::memory_order_acquire),
+                                  postAppReturnCallback.load (std::memory_order_acquire),
+                                  heartbeatLive()});
    #endif
     // B-126 + Logic stopped-state fix: non-RT enable poll on the message thread.
     if (! writesEnabled.load (std::memory_order_acquire)

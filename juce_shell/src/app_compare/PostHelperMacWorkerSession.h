@@ -55,6 +55,9 @@ public:
             && channel.controlAuthenticated(generation);
     }
 
+    PostHelperHello admittedOffer() const noexcept
+    { return controlSessionAuthenticated(epoch) ? channel.admittedHello : PostHelperHello {}; }
+
     // The non-RT owner must publish this transition before reading a
     // selection. Authentication alone permits showing the chooser, not E.
     std::optional<PostHelperRefCommands::Decision> publishAuthenticatedChooser(
