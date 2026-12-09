@@ -86,6 +86,13 @@ public:
         return Result::active;
     }
 
+    // Control-side witness only: no expiry refresh and no permission claim.
+    bool currentLeaseIsLive(std::uint64_t generation) const noexcept
+    {
+        return generation == epoch
+            && liveness.isLive(generation, PostHelperAudioLease::Clock::now());
+    }
+
 private:
     static constexpr auto frameTimeout = std::chrono::milliseconds(250);
     PostHelperAudioFraming framing;

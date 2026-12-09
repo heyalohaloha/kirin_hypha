@@ -59,8 +59,15 @@ public:
                                             PostHelperRefCommands::CaptureAdmission permission) noexcept
     {
         using Result = PostHelperMacAudioPump::Result;
-        if (state_ != State::controlReady || ! channel.controlAuthenticated(epoch)
-            || ! route.armedForIngress(epoch))
+        using Admission = PostHelperRefCommands::CaptureAdmission;
+        if (state_ != State::controlReady || ! channel.controlAuthenticated(epoch))
+            return Result::inactive;
+        if (permission == Admission::permissionDenied || permission == Admission::protectedAudio)
+        {
+            retire(route);
+            return Result::retired;
+        }
+        if (! route.armedForIngress(epoch))
             return Result::inactive;
         const auto result = audio.service(channel, epoch, route, admitted, permission);
         if (result == Result::retired)
@@ -70,9 +77,13 @@ public:
 
     // Separate from callback-output evidence: this can unblock observeCaptureReady
     // only with the worker's still-current source/consent evidence.
-    bool receivedFirstCurrentFrame(const RefOutput& route, std::uint64_t generation) const noexcept
+    bool receivedFirstCurrentFrame(const RefOutput& route, std::uint64_t generation,
+                                   PostHelperRefCommands::CaptureAdmission permission) const noexcept
     {
-        return controlSessionAuthenticated(generation) && route.productFrameAccepted(generation);
+        return permission == PostHelperRefCommands::CaptureAdmission::userPermitted
+            && controlSessionAuthenticated(generation)
+            && audio.currentLeaseIsLive(generation)
+            && route.productFrameAccepted(generation);
     }
 
     // Single worker; owner is exact. Disarm only our active generation before
