@@ -496,3 +496,16 @@ test('product picker cancellation cannot authorize start or cross a generation',
   assert.match(launcher, /! launched.confirmedChoice \|\| launched.authorizedStart/);
   assert.match(session, /if \(step == Result::cancelled\)[\s\S]*owner.observeChoiceCancelled\(epoch\);[\s\S]*retire\(route\)/);
 });
+
+test('product control has one reader per phase and retires an attempted capture', () => {
+  const source = readFileSync(new URL('../juce_shell/tools/app_compare_mac/HelperProductControlLifetime.h', import.meta.url), 'utf8');
+  assert.match(source, /state != Phase::notShown[\s\S]*! endpointCurrent\(\)[\s\S]*! native.readyToTry\(offer.epoch\)/);
+  const capture = source.indexOf('native.begin(');
+  const start = source.indexOf('chooser.takeStartGrant()');
+  const close = source.indexOf('closePump.pollOnce()');
+  assert.ok(start > 0 && capture > start && close > capture);
+  assert.match(source.slice(start, capture), /! grant.hasSelection\(\)[\s\S]*! endpointCurrent\(\)[\s\S]*startAttempted = true/);
+  assert.match(source.slice(close), /Close::lost \|\| control == Close::closeRequested[\s\S]*! native.service\(offer.epoch\)[\s\S]*return stop\(\)/);
+  assert.match(source, /if \(startAttempted\)\s*\{\s*startAttempted = false;\s*native.retire\(offer.epoch\)/);
+  assert.doesNotMatch(source, /AudioDeviceStart|authorizeAudio|allowE/);
+});
