@@ -549,3 +549,13 @@ test('serialized POST product owner progresses a Change only after the owned cal
   assert.match(b, /if \(route.armedForIngress\(epoch\)\)\s*route.stop\(\)/);
   assert.doesNotMatch(b, /::recv\(|::send\(|AudioDeviceStart/);
 });
+
+test('POST socket owner disarms its own epoch when the verified mailbox owner changes', () => {
+  const folder = '../juce_shell/src/app_compare/';
+  const a = readFileSync(new URL(folder + 'PostHelperControlMailbox.h', import.meta.url), 'utf8');
+  const b = readFileSync(new URL(folder + 'PostHelperMacProductOwner.h', import.meta.url), 'utf8');
+  assert.match(a, /expectedOwner != 0 && owner.load\(std::memory_order_acquire\) == expectedOwner/);
+  assert.match(b, /shuttingDown \|\| ! mailbox.ownsVerifiedGeneration\(mailboxOwner\)[\s\S]*shutdownOneTurn/);
+  assert.match(b, /disarmE\(lastEpoch\);\s*mailbox.revoke\(mailboxOwner\);[\s\S]*pollOwnedQuiescence\(callbackFenced\)[\s\S]*child.reset\(\)/);
+  assert.match(b, /! shuttingDown && mailbox.ownsVerifiedGeneration\(mailboxOwner\)\s*&& child && child->controlSessionAuthenticated/);
+});

@@ -34,14 +34,9 @@ public:
     void serviceOneTurn(Evidence evidence) noexcept
     {
         facts = evidence;
-        if (! mailbox.authenticatedProduct() || ! mailboxOwner)
+        if (shuttingDown || ! mailbox.ownsVerifiedGeneration(mailboxOwner))
         {
-            if (child)
-            {
-                child->retire(route);
-                if (child->pollOwnedQuiescence(facts.callbackFenced))
-                    child.reset();
-            }
+            (void) shutdownOneTurn(facts.callbackFenced);
             return;
         }
 
@@ -78,13 +73,33 @@ public:
         publish();
     }
 
+    // Non-RT teardown must finish before destroying this owner. Do not
+    // keep a retired mailbox alive just to wait for a child or host callback.
+    bool shutdownOneTurn(bool callbackFenced) noexcept
+    {
+        shuttingDown = true;
+        disarmE(lastEpoch);
+        mailbox.revoke(mailboxOwner);
+        if (! child)
+            return true;
+        child->retire(route);
+        if (! child->pollOwnedQuiescence(callbackFenced))
+            return false;
+        child.reset();
+        return true;
+    }
+
     bool controlSessionAuthenticated(std::uint64_t epoch) const noexcept
-    { return child && child->controlSessionAuthenticated(epoch); }
+    {
+        return ! shuttingDown && mailbox.ownsVerifiedGeneration(mailboxOwner)
+            && child && child->controlSessionAuthenticated(epoch);
+    }
 
     bool scheduleLaunch(std::uint64_t epoch) noexcept
     {
         using C = PostHelperLifecycle;
-        if (child || ! epoch || epoch <= lastEpoch || ! mailbox.authenticatedProduct())
+        if (shuttingDown || child || ! epoch || epoch <= lastEpoch
+            || ! mailbox.ownsVerifiedGeneration(mailboxOwner))
             return false;
         lastEpoch = epoch;
         child.emplace(C::Outcome {C::Phase::starting, C::launch, C::Reason::none}, version, epoch);
@@ -162,6 +177,7 @@ private:
     std::optional<PostHelperMacWorkerSession> child;
     Evidence facts {};
     std::uint64_t lastEpoch = 0;
+    bool shuttingDown = false;
 };
 }
 #endif

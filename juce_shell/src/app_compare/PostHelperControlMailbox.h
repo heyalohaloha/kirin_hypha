@@ -20,6 +20,11 @@ public:
         return owner.load(std::memory_order_acquire) != 0;
     }
 
+    bool ownsVerifiedGeneration(std::uint64_t expectedOwner) const noexcept
+    {
+        return expectedOwner != 0 && owner.load(std::memory_order_acquire) == expectedOwner;
+    }
+
     PostAppRequestResult request(PostAppAction action) noexcept override
     {
         const auto current = owner.load(std::memory_order_acquire);
