@@ -188,4 +188,47 @@ mod tests {
         db(m.matrix[1][1].gain_db, 20.0 * 0.5_f64.log10());
         assert_eq!(m.leakage_db, [Some(Level::BelowFloor); 2]);
     }
+
+    #[test]
+    fn unity_loopback_repeats_without_reporting_leakage_or_its_phase() {
+        let silence = [0.0; N];
+        // Run the unchanged transfer at three independent stimulus phases.
+        for phase in [0.0, 0.6, -1.3] {
+            let input = tone(0.5, phase);
+            for basis in [Basis::LeftRight, Basis::MidSide] {
+                let inverted = input.map(|sample| -sample);
+                let a = Capture {
+                    pre: &input,
+                    post_left: &input,
+                    post_right: if basis == Basis::MidSide {
+                        &input
+                    } else {
+                        &silence
+                    },
+                };
+                let b = Capture {
+                    pre: &input,
+                    post_left: if basis == Basis::MidSide {
+                        &input
+                    } else {
+                        &silence
+                    },
+                    post_right: if basis == Basis::MidSide {
+                        &inverted
+                    } else {
+                        &input
+                    },
+                };
+                let point = measure_stereo_point(basis, [a, b], 48_000.0, K).unwrap();
+                assert_eq!(point.leakage_db, [Some(Level::BelowFloor); 2]);
+                for axis in 0..2 {
+                    db(point.matrix[axis][axis].gain_db, 0.0);
+                    assert!(point.matrix[axis][axis].phase_deg.unwrap().abs() < 1e-10);
+                    let off_diagonal = point.matrix[1 - axis][axis];
+                    assert_eq!(off_diagonal.gain_db, Level::BelowFloor);
+                    assert_eq!(off_diagonal.phase_deg, None);
+                }
+            }
+        }
+    }
 }

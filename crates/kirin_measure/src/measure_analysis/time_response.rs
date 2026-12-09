@@ -165,4 +165,24 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn unity_response_repeats_without_pre_ringing_or_step_overshoot() {
+        for peak in [127, 128, 129] {
+            let mut impulse = [0.0; 512];
+            impulse[peak] = 1.0;
+            let result = impulse_response(&impulse, 48_000.0, 16).unwrap();
+            assert_eq!(result.peak_sample, peak as f64);
+            // The Hilbert envelope may have skirts. Don't mistake them for
+            // measured energy before the impulse in a direct loopback.
+            assert_eq!(result.pre_peak_energy_fraction, 0.0);
+        }
+        // Identical unity response across negative, positive and offset levels.
+        for (baseline, target) in [(0.0, 1.0), (0.0, -1.0), (0.5, 0.75)] {
+            let response =
+                step_or_burst_response(&[target; 128], 48_000.0, baseline, target, 16).unwrap();
+            assert_eq!(response.overshoot_percent, 0.0);
+            assert_eq!(response.settling_seconds, Some(0.0));
+        }
+    }
 }
