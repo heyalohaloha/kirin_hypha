@@ -38,6 +38,7 @@ mod measure_json;
 pub mod measure_probe_delay;
 pub mod measure_export;
 pub mod measure_presentation;
+pub mod measure_result_owner;
 pub mod measure_probe_gate;
 pub mod measure_probe_hardware;
 pub mod measure_probe_level;

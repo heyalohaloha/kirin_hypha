@@ -1,0 +1,272 @@
+//! Non-RT owner for one in-flight Measure result and its unified view/export.
+//! Does not start capture, send data, or own the audio callback.
+use crate::measure_export::{
+    validate, write_local_json, ExportError, MeasureDocument, Plan, PreparedMetricCurve, Source,
+    Wrapper,
+};
+use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_OWNER: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MeasureTicket {
+    owner: u64,
+    generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeasureRunContext {
+    pub project_hash: String,
+    pub pre_instance_id: u64,
+    pub post_instance_id: u64,
+    pub wrapper: Wrapper,
+    pub sample_rate_hz: u32,
+    pub buffer_frames: u32,
+    pub source: Source,
+    pub plan: Plan,
+}
+
+impl MeasureRunContext {
+    fn same_capture(&self, result: &MeasureDocument) -> bool {
+        self.project_hash == result.project_hash
+            && self.pre_instance_id == result.pre_instance_id
+            && self.post_instance_id == result.post_instance_id
+            && self.wrapper == result.wrapper
+            && self.sample_rate_hz == result.sample_rate_hz
+            && self.buffer_frames == result.buffer_frames
+            && self.source == result.source
+            && self.plan == result.plan
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RejectResult {
+    StaleOrForeignTicket,
+    ContextMismatch,
+    InvalidDocument,
+}
+
+pub struct MeasureResultOwner {
+    owner: u64,
+    generation: u64,
+    pending: Option<(MeasureTicket, MeasureRunContext)>,
+    accepted: Option<(MeasureTicket, MeasureDocument)>,
+}
+
+impl MeasureResultOwner {
+    /// Create once for the non-RT lifetime owner, never on the audio thread.
+    pub fn new() -> Option<Self> {
+        let owner = NEXT_OWNER
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .ok()?
+            + 1;
+        Some(Self {
+            owner,
+            generation: 0,
+            pending: None,
+            accepted: None,
+        })
+    }
+
+    /// A new request invalidates any earlier outstanding completion. It does
+    /// not relabel the last accepted document as the result of this request.
+    pub fn begin(&mut self, context: MeasureRunContext) -> Option<MeasureTicket> {
+        let generation = self.generation.checked_add(1)?;
+        let ticket = MeasureTicket {
+            owner: self.owner,
+            generation,
+        };
+        self.generation = generation;
+        self.pending = Some((ticket, context));
+        Some(ticket)
+    }
+
+    pub fn cancel(&mut self, ticket: MeasureTicket) -> bool {
+        if !self
+            .pending
+            .as_ref()
+            .is_some_and(|(current, _)| *current == ticket)
+        {
+            return false;
+        }
+        self.pending = None;
+        true
+    }
+
+    /// A malformed or foreign result cannot replace the accepted document.
+    /// Exactly one valid completion consumes the current pending ticket.
+    pub fn accept(
+        &mut self,
+        ticket: MeasureTicket,
+        result: MeasureDocument,
+    ) -> Result<(), RejectResult> {
+        let Some((current, context)) = &self.pending else {
+            return Err(RejectResult::StaleOrForeignTicket);
+        };
+        if *current != ticket {
+            return Err(RejectResult::StaleOrForeignTicket);
+        }
+        if !context.same_capture(&result) {
+            return Err(RejectResult::ContextMismatch);
+        }
+        validate(&result).map_err(|_| RejectResult::InvalidDocument)?;
+        self.pending = None;
+        self.accepted = Some((ticket, result));
+        Ok(())
+    }
+
+    /// Display and export can only use the accepted result of this ticket.
+    pub fn result(&self, ticket: MeasureTicket) -> Option<AcceptedMeasure<'_>> {
+        self.accepted
+            .as_ref()
+            .filter(|(accepted, _)| *accepted == ticket)
+            .map(|(_, document)| AcceptedMeasure { document })
+    }
+}
+
+pub struct AcceptedMeasure<'a> {
+    document: &'a MeasureDocument,
+}
+
+impl AcceptedMeasure<'_> {
+    pub fn document(&self) -> &MeasureDocument {
+        self.document
+    }
+
+    pub fn curve(&self, index: usize) -> Result<Option<PreparedMetricCurve<'_>>, ExportError> {
+        self.document
+            .results
+            .get(index)
+            .map(|metric| metric.prepare_curve())
+            .transpose()
+    }
+
+    pub fn write_local_json(&self, sink: impl Write) -> Result<(), ExportError> {
+        write_local_json(sink, self.document)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::measure_export::{read_local_json, Basis, Metric, PlotPoint, SCHEMA_VERSION};
+    use crate::measure_presentation::MeasureState;
+
+    fn fixture() -> (MeasureRunContext, MeasureDocument) {
+        let plan = Plan {
+            id: "capture".into(),
+            signal: None,
+            seed: None,
+            levels_dbfs: vec![],
+            frequencies_hz: vec![],
+            duration_samples: 240,
+            repeats: 3,
+            delay_samples: None,
+            calibration_id: None,
+        };
+        let source = Source::Sound {
+            start_sample: 16,
+            end_sample_exclusive: 256,
+        };
+        let context = MeasureRunContext {
+            project_hash: "fixture-project".into(),
+            pre_instance_id: 1,
+            post_instance_id: 2,
+            wrapper: Wrapper::Au,
+            sample_rate_hz: 48_000,
+            buffer_frames: 128,
+            source,
+            plan: plan.clone(),
+        };
+        let point = |frequency_hz, value| PlotPoint {
+            frequency_hz,
+            value: Some(value),
+            spread: Some(0.0),
+            state: MeasureState::Measured,
+            evidence: None,
+        };
+        let doc = MeasureDocument {
+            schema_version: SCHEMA_VERSION,
+            hypha_version: "1.1.60".into(),
+            os: "macOS".into(),
+            wrapper: context.wrapper,
+            measured_at_unix_ms: 1,
+            daw: "Logic".into(),
+            sample_rate_hz: context.sample_rate_hz,
+            buffer_frames: context.buffer_frames,
+            project_hash: context.project_hash.clone(),
+            pre_instance_id: context.pre_instance_id,
+            post_instance_id: context.post_instance_id,
+            pair_name: "pair".into(),
+            source,
+            condition_name: String::new(),
+            plan,
+            results: vec![Metric {
+                id: "response".into(),
+                unit: "dB".into(),
+                value: Some(0.0),
+                basis: Basis::Raw,
+                spread: Some(0.0),
+                state: MeasureState::Measured,
+                curve: vec![point(100.0, -1.0), point(200.0, 2.0)],
+            }],
+            judgment: None,
+        };
+        (context, doc)
+    }
+
+    #[test]
+    fn only_current_valid_result_reaches_same_view_and_export() {
+        let (context, doc) = fixture();
+        let mut owner = MeasureResultOwner::new().unwrap();
+        let mut other = MeasureResultOwner::new().unwrap();
+        let foreign = other.begin(context.clone()).unwrap();
+        let old = owner.begin(context.clone()).unwrap();
+        let current = owner.begin(context.clone()).unwrap();
+        assert!(!owner.cancel(old));
+        for stale in [old, foreign] {
+            assert_eq!(
+                owner.accept(stale, doc.clone()),
+                Err(RejectResult::StaleOrForeignTicket)
+            );
+        }
+        let mut wrong_route = doc.clone();
+        wrong_route.buffer_frames = 64;
+        assert_eq!(
+            owner.accept(current, wrong_route),
+            Err(RejectResult::ContextMismatch)
+        );
+        let mut invalid = doc.clone();
+        invalid.results[0].value = Some(f64::INFINITY);
+        assert_eq!(
+            owner.accept(current, invalid),
+            Err(RejectResult::InvalidDocument)
+        );
+        assert!(owner.result(current).is_none());
+        owner.accept(current, doc.clone()).unwrap();
+        {
+            let accepted = owner.result(current).unwrap();
+            let curve = accepted.curve(0).unwrap().unwrap();
+            assert_eq!(
+                curve.ordinary_segments().collect::<Vec<_>>(),
+                [[(100.0, -1.0), (200.0, 2.0)]]
+            );
+            let mut json = Vec::new();
+            accepted.write_local_json(&mut json).unwrap();
+            assert_eq!(read_local_json(json.as_slice()).unwrap(), doc);
+        }
+        assert_eq!(
+            owner.accept(current, doc.clone()),
+            Err(RejectResult::StaleOrForeignTicket)
+        );
+        let cancelled = owner.begin(context).unwrap();
+        assert!(owner.cancel(cancelled));
+        assert_eq!(
+            owner.accept(cancelled, doc),
+            Err(RejectResult::StaleOrForeignTicket)
+        );
+        assert!(owner.result(cancelled).is_none());
+        assert!(owner.result(current).is_some());
+    }
+}

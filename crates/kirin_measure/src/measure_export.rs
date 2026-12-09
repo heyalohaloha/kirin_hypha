@@ -224,7 +224,7 @@ impl Metric {
     }
 }
 
-fn validate(doc: &MeasureDocument) -> Result<(), ExportError> {
+pub(crate) fn validate(doc: &MeasureDocument) -> Result<(), ExportError> {
     let valid_source = match doc.source {
         Source::Sound {
             start_sample,
