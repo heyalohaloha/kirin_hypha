@@ -104,3 +104,44 @@ fn the_offline_table_must_fit_the_authorized_stage_level() {
     let source = table();
     assert!(PreparedProbeWrite::prepare_offline(trial, &source).is_none());
 }
+
+#[test]
+fn final_partial_block_leaves_host_suffix_bit_exact_in_both_channels() {
+    let source = table();
+    let trial = Trial {
+        route: ROUTE,
+        ordinal: 1,
+        peak_cdbfs: -6000,
+    };
+    let mut prepared = PreparedProbeWrite::prepare_offline(trial, &source).unwrap();
+    prepared.offset = source.samples().len() - 2;
+    let left_bits = [0, 0, 0x8000_0000, 0x7fc0_0001];
+    let right_bits = [0, 0, 0x0000_0001, 0xbf80_0000];
+    let mut left = left_bits.map(f32::from_bits);
+    let mut right = right_bits.map(f32::from_bits);
+    assert_eq!(
+        prepared.copy_authorized(Decision::MayEmit, &mut [&mut left, &mut right], 4),
+        WriteResult::Wrote {
+            frames: 2,
+            finished: true
+        }
+    );
+    let end = source.samples().len();
+    assert_eq!(&left[..2], &source.samples()[end - 2..]);
+    assert_eq!(&right[..2], &source.samples()[end - 2..]);
+    assert_eq!(
+        left[2..]
+            .iter()
+            .map(|sample| sample.to_bits())
+            .collect::<Vec<_>>(),
+        left_bits[2..]
+    );
+    assert_eq!(
+        right[2..]
+            .iter()
+            .map(|sample| sample.to_bits())
+            .collect::<Vec<_>>(),
+        right_bits[2..]
+    );
+    assert_eq!(prepared.offset, end);
+}
