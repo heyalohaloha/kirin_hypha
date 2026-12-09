@@ -433,3 +433,16 @@ test('format receipt agrees with independent scope but never arms the output', (
   assert.match(agreement, /return \{id, offered.rateHz, offered.clockDomain, offered.layout, localMaximumAgeNs\}/);
   assert.doesNotMatch(agreement, /armQuiescent\(|audioValid|select\(|CoreAudio/);
 });
+
+test('product worker control mailbox uses verified source and lets an explicit stop supersede queued work', () => {
+  const read = file => readFileSync(new URL('../juce_shell/src/app_compare/' + file, import.meta.url), 'utf8');
+  const box = read('PostHelperControlMailbox.h');
+  const mac = read('PostHelperMacLaunch.cpp');
+  assert.match(mac, /owner != 0 && inspectPostHelperMacBundle\(version\) == PostHelperBundleAdmission::verified\s*&& mailbox.activateVerifiedOwner\(owner\)/);
+  assert.match(box, /private:\s*#if defined\(__APPLE__\)\s*friend bool verifyPostHelperLaunchAvailability/);
+  assert.match(box, /std::unique_lock<std::mutex> lock\(gate, std::try_to_lock\)/);
+  assert.match(box, /action == PostAppAction::stop \|\| action == PostAppAction::returnToA;\s*if \(queued && ! stopping\)/);
+  assert.match(box, /verifiedOwner <= lastOwner/);
+  assert.match(box, /owner.store\(0, std::memory_order_release\);\s*queued.reset\(\);\s*presentation = \{\}/);
+  assert.doesNotMatch(box, /::recv\(|::send\(|AudioDeviceStart|std::thread/);
+});

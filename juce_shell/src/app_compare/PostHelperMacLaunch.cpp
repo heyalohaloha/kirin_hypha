@@ -2,6 +2,7 @@
 
 #if defined(__APPLE__)
 #include "PostHelperMacHelloIo.h"
+#include "PostHelperControlMailbox.h"
 #include "PostHelperMacWorkerSession.h"
 #include "PostHelperPrivateClose.h"
 #include <cerrno>
@@ -41,6 +42,13 @@ struct SpawnAttributes final
     const int error = posix_spawnattr_init(&attrs);
     ~SpawnAttributes() { if (! error) posix_spawnattr_destroy(&attrs); }
 };
+}
+
+bool verifyPostHelperLaunchAvailability(PostHelperControlMailbox& mailbox,
+                                        std::uint64_t owner, std::string_view version) noexcept
+{
+    return owner != 0 && inspectPostHelperMacBundle(version) == PostHelperBundleAdmission::verified
+        && mailbox.activateVerifiedOwner(owner);
 }
 
 PostHelperMacLaunch launchPostHelperMac(PostHelperLifecycle::Outcome ownerDecision,
