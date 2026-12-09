@@ -44,8 +44,12 @@
 #include "reference_audition/ReferenceComparisonController.h"
 #include "reference_audition/ReferenceLiveALevel.h"
 #include "update/UpdateServiceOwner.h"
+#include "app_compare/PostHelperRefControl.h"
 #if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
  #include "app_compare/AppCompareRefOutput.h"
+ #if defined (__APPLE__)
+  #include "app_compare/PostHelperProcessorPort.h"
+ #endif
 #endif
 namespace hypha::snapshots { class Source; }
 class LiveTimingFixtureAccess; // non-shipping synthetic-host / atomic-receipt fixture only
@@ -410,6 +414,9 @@ private:
     hypha::PlaybackIngressOwner playbackIngress; // host-quiescent lifecycle; no Watch publication
 #if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
     hypha::app_compare::RefOutput appRefOutput {true};
+ #if defined (__APPLE__)
+    std::unique_ptr<hypha::app_compare::PostHelperProcessorPort> postAppPort;
+ #endif
 #endif
     juce::AudioParameterBool* bypassParam = nullptr;   // owned by AudioProcessor (addParameter)
     std::vector<float> interleaveScratch;              // pre-allocated in prepareToPlay (RT-safe; no alloc in processBlock)

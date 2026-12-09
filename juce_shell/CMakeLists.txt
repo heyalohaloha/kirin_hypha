@@ -336,7 +336,7 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
         src/PluginProcessorMeasurementIngress.cpp
         src/PluginProcessorValidation.cpp
         src/PluginProcessorDisplayState.cpp
-        src/PluginProcessorGuideTransport.cpp src/PluginProcessorReference.cpp src/PluginProcessorReferenceLowerA.cpp
+        src/PluginProcessorGuideTransport.cpp src/PluginProcessorReference.cpp src/PluginProcessorReferenceLowerA.cpp src/PluginProcessorPostApp.cpp
         src/PluginProcessorOutputOwnership.cpp src/PluginProcessorKeep.cpp
         src/PluginProcessorNote.cpp
         src/PluginEditor.cpp

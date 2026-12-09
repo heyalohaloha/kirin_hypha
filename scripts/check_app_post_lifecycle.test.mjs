@@ -313,3 +313,19 @@ test('AppKit product row is re-read in place, with no permission or audio operat
   assert.match(appkit, /readRegularPickerApplication\(representedRow, helperPid, hostPid\)/);
   assert.doesNotMatch(appkit, /runningApplicationsWithBundleIdentifier|AudioDeviceStart|SCStream|TCC/);
 });
+
+test('processor exposes only an authenticated non-RT product port, not a QA endpoint', () => {
+  const read = name => readFileSync(new URL('../juce_shell/' + name, import.meta.url), 'utf8');
+  const body = read('src/PluginProcessorPostApp.cpp');
+  assert.equal((body.match(/postAppPort->authenticatedProduct\(\)/g) || []).length, 2);
+  assert.equal((body.match(/role == Role::Post && onPostAppControlThread\(\) && postAppPort/g) || []).length, 2);
+  assert.match(body, /heartbeatLive\(\), appRefOutput.observedOutputEpoch\(\)/);
+  assert.match(body, /return Result::unavailable/);
+  assert.doesNotMatch(body, /appRefTrialEndpoint|launchPostHelperMac|select\(/);
+  assert.match(read('src/PluginProcessor.h'), /std::unique_ptr<hypha::app_compare::PostHelperProcessorPort> postAppPort;/);
+  assert.match(read('src/ReferenceTargetProcessorApi.h'), /requestPostAppAction[\s\S]*postAppSnapshot/);
+  assert.match(read('CMakeLists.txt'), /src\/PluginProcessorPostApp.cpp/);
+  const policy = read('src/app_compare/PostHelperProcessorPort.h');
+  assert.match(policy, /! heartbeat \|\| observedEpoch != result.generation/);
+  assert.match(policy, /result.aOutputConfirmed = false/);
+});

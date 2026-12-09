@@ -1,8 +1,19 @@
 #include "AppCompareRefFixture.h"
+#include "../src/app_compare/PostHelperProcessorPort.h"
 #include <iostream>
 
 namespace
 {
+using Snapshot = hypha::app_compare::PostAppSnapshot;
+using hypha::app_compare::presentAuthenticatedPostAppSnapshot;
+constexpr Snapshot unwitnessed {Snapshot::Phase::listening, {}, 0, true};
+constexpr Snapshot claimed {Snapshot::Phase::listening, {}, 7, true};
+static_assert(presentAuthenticatedPostAppSnapshot(unwitnessed, true, 0).phase == Snapshot::Phase::hidden);
+static_assert(presentAuthenticatedPostAppSnapshot(claimed, false, 7).phase == Snapshot::Phase::matching);
+static_assert(presentAuthenticatedPostAppSnapshot(claimed, true, 6).phase == Snapshot::Phase::matching);
+static_assert(presentAuthenticatedPostAppSnapshot(claimed, true, 7).phase == Snapshot::Phase::listening);
+static_assert(! presentAuthenticatedPostAppSnapshot(claimed, true, 7).aOutputConfirmed);
+
 bool reblock()
 {
     using R = hypha::app_compare::RefOutput;
