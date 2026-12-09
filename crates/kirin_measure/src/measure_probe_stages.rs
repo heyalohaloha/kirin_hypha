@@ -1,5 +1,5 @@
 //! U04's stage policy only. This module cannot generate or write audio.
-use crate::measure_probe_gate::Route;
+use crate::measure_probe_gate::{Route, Withhold};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_PREPARATION: AtomicU64 = AtomicU64::new(0);
@@ -30,6 +30,7 @@ pub enum Trip {
     GainTooHigh,
     StateUnknown,
     Interrupted,
+    Withheld(Withhold),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -103,10 +104,20 @@ impl ProbeStages {
     /// Cancel only the current trial. Late completion for this trial cannot
     /// advance the plan, and a stale writer cannot cancel a different trial.
     pub fn interrupt(&mut self, trial: Trial) -> bool {
+        self.stop_trial(trial, Trip::Interrupted)
+    }
+
+    /// Preserve the blocked callback reason without letting a late update
+    /// relabel a manual stop or an unrelated trial.
+    pub(crate) fn withhold_trial(&mut self, trial: Trial, reason: Withhold) -> bool {
+        self.stop_trial(trial, Trip::Withheld(reason))
+    }
+
+    fn stop_trial(&mut self, trial: Trial, reason: Trip) -> bool {
         if self.state != StageState::Checking(trial) {
             return false;
         }
-        self.state = StageState::Stopped(Trip::Interrupted);
+        self.state = StageState::Stopped(reason);
         true
     }
 

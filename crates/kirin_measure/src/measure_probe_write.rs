@@ -145,7 +145,7 @@ impl<'a> PreparedProbeWrite<'a> {
             return WriteResult::PassThrough(Withhold::RouteChanged);
         }
         if facts.route != Some(self.trial.route) || facts.sample_rate != self.table.rate_hz() {
-            stages.interrupt(self.trial);
+            stages.withhold_trial(self.trial, Withhold::RouteChanged);
             gate.stop();
             return WriteResult::PassThrough(Withhold::RouteChanged);
         }
@@ -159,15 +159,15 @@ impl<'a> PreparedProbeWrite<'a> {
                 .iter()
                 .any(|channel| channel.len() != facts.frames as usize)
         {
-            stages.interrupt(self.trial);
+            stages.withhold_trial(self.trial, Withhold::StateUnknown);
             gate.stop();
             return WriteResult::PassThrough(Withhold::StateUnknown);
         }
         let result = self.copy_authorized(gate.block(facts), output, facts.frames);
         self.snapshot = self.snapshot_for_block(stages, facts.callback_ns, facts.frames);
         match result {
-            WriteResult::PassThrough(_) => {
-                stages.interrupt(self.trial);
+            WriteResult::PassThrough(reason) => {
+                stages.withhold_trial(self.trial, reason);
             }
             WriteResult::Wrote { finished: true, .. } => {
                 gate.finish_exact(self.trial.route);

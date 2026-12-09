@@ -64,7 +64,9 @@ fn shipping_allowlist_keeps_pre_buffer_bit_exact_even_with_a_prepared_table() {
     assert_eq!(prepared.offset, 0);
     assert_eq!(
         stages.state(),
-        StageState::Stopped(crate::measure_probe_stages::Trip::Interrupted)
+        StageState::Stopped(crate::measure_probe_stages::Trip::Withheld(
+            Withhold::StateUnknown
+        ))
     );
 }
 

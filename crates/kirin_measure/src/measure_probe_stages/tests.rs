@@ -131,3 +131,30 @@ fn interrupted_trial_rejects_late_completion_and_stale_writer_cannot_stop_next_t
     assert!(!stages.press(3, second));
     assert_eq!(stages.state(), StageState::Stopped(Trip::Interrupted));
 }
+
+#[test]
+fn blocked_audio_reason_stays_latched_and_does_not_replace_a_manual_stop() {
+    let mut stages = ProbeStages::prepare(ROUTE, -1800).unwrap();
+    let trial = ready(&stages);
+    assert!(stages.press(1, trial));
+    assert!(stages.withhold_trial(trial, Withhold::DawPlaying));
+    assert_eq!(
+        stages.state(),
+        StageState::Stopped(Trip::Withheld(Withhold::DawPlaying))
+    );
+    assert!(!stages.withhold_trial(trial, Withhold::RouteChanged));
+    assert!(!stages.interrupt(trial));
+    assert!(!stages.conclude(proof(trial)));
+    assert!(!stages.press(2, trial));
+    assert_eq!(
+        stages.state(),
+        StageState::Stopped(Trip::Withheld(Withhold::DawPlaying))
+    );
+
+    let mut new = ProbeStages::prepare(ROUTE, -1800).unwrap();
+    let manual = ready(&new);
+    assert!(new.press(1, manual));
+    assert!(new.interrupt(manual));
+    assert!(!new.withhold_trial(manual, Withhold::DawPlaying));
+    assert_eq!(new.state(), StageState::Stopped(Trip::Interrupted));
+}
