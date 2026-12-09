@@ -163,6 +163,18 @@ private:
             (void) child->pollConfirmedChoice(commands, route);
         else if (before.phase == Phase::matching || before.phase == Phase::listening)
         {
+            // These are actual separately observed native terminal facts,
+            // not synthesized from missing PCM or a generic child exit.
+            if (facts.permission == Admission::permissionDenied
+                || facts.permission == Admission::protectedAudio)
+            {
+                const auto event = facts.permission == Admission::permissionDenied
+                    ? C::Event::permissionDenied : C::Event::protectedSource;
+                const auto rejected = commands.observe(lastEpoch, event);
+                if (! dispatchPostHelperEffect(*this, lastEpoch, rejected.effect))
+                    child->retire(route);
+                return;
+            }
             if (! route.armedForIngress(lastEpoch) && commands.preparingCurrentSource(lastEpoch))
                 (void) child->armApprovedIngress(commands, route, facts.receiverQuiescent, facts.offered,
                                                   facts.expected, facts.maximumFrameAgeNs, facts.permission);

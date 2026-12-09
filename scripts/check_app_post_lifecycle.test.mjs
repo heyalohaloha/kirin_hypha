@@ -567,3 +567,14 @@ test('same-turn effect revocation cannot be followed by APP transport activity',
   assert.match(code, /serviceActive\(\);\s*if \(! child \|\| shuttingDown\)\s*return;/);
   assert.match(code, /void serviceActive\(\) noexcept[\s\S]*! controlSessionAuthenticated\(lastEpoch\)[\s\S]*pollConfirmedChoice/);
 });
+
+test('APP native denial and protected audio keep their reasons without selecting E', () => {
+  const url = new URL('../juce_shell/src/app_compare/PostHelperMacProductOwner.h', import.meta.url);
+  const b = readFileSync(url, 'utf8');
+  const denied = b.slice(b.indexOf('// These are actual separately observed native terminal facts'),
+                         b.indexOf('child->armApprovedIngress'));
+  assert.match(denied, /Admission::permissionDenied\s*\|\| facts.permission == Admission::protectedAudio/);
+  assert.match(denied, /C::Event::permissionDenied : C::Event::protectedSource/);
+  assert.match(denied, /commands.observe\(lastEpoch, event\)[\s\S]*dispatchPostHelperEffect[\s\S]*return;/);
+  assert.doesNotMatch(denied, /select\(true\)|permission == Admission::unknown/);
+});
