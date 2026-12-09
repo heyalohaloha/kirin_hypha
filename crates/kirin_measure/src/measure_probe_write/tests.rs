@@ -312,3 +312,28 @@ fn stale_stop_from_a_previous_preparation_cannot_interrupt_same_route() {
     assert!(writer.stop_test_signal(&mut next, &mut gate, current));
     assert!(writer.active_test_signal(&next).is_none());
 }
+
+#[test]
+fn display_snapshot_expires_without_a_callback_or_on_clock_reversal() {
+    let source = table();
+    let mut stages = ProbeStages::prepare(ROUTE, -1800).unwrap();
+    let StageState::AwaitingPress(trial) = stages.state() else {
+        panic!("missing stage")
+    };
+    let mut writer = PreparedProbeWrite::prepare_offline(trial, &source).unwrap();
+    let mut gate = ProbeGate::default();
+    assert!(gate.press(1, ROUTE));
+    assert!(stages.press(1, trial));
+    let now = 200_000_000;
+    assert!(writer.snapshot_for_block(&stages, Some(now), 4).is_none());
+    writer.copy_authorized(Decision::MayEmit, &mut [&mut [0.0; 4]], 4);
+    assert!(writer.snapshot_for_block(&stages, None, 4).is_none());
+    writer.snapshot = writer.snapshot_for_block(&stages, Some(now), 4);
+    let snapshot = writer.test_signal_snapshot(&stages).unwrap();
+    assert!(snapshot.at(now - 1).is_none());
+    assert_eq!(snapshot.at(now).unwrap().trial, trial);
+    assert!(snapshot.at(now + 100_000_000).is_some());
+    assert!(snapshot.at(now + 100_000_001).is_none());
+    assert!(writer.stop_test_signal(&mut stages, &mut gate, trial));
+    assert!(writer.test_signal_snapshot(&stages).is_none());
+}
