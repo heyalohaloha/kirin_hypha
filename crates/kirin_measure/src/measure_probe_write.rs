@@ -10,10 +10,19 @@ pub enum WriteResult {
     Wrote { frames: u32, finished: bool },
 }
 
+/// A PRE indicator is available only after this trial emitted a block.
+/// Render the existing TEST SIGNAL label and Stop control, not a new entry.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ActiveTestSignal {
+    pub trial: Trial,
+    pub peak_linear: f32,
+}
+
 pub struct PreparedProbeWrite<'a> {
     trial: Trial,
     table: &'a ProbeTable,
     offset: usize,
+    last_emitted_peak: Option<f32>,
 }
 
 impl<'a> PreparedProbeWrite<'a> {
@@ -35,7 +44,39 @@ impl<'a> PreparedProbeWrite<'a> {
             trial,
             table,
             offset: 0,
+            last_emitted_peak: None,
         })
+    }
+
+    /// Read from the callback owner after the previous block. Queued or
+    /// merely armed work cannot show an active indicator.
+    pub fn active_test_signal(&self, stages: &ProbeStages) -> Option<ActiveTestSignal> {
+        if stages.state() != StageState::Checking(self.trial) {
+            return None;
+        }
+        self.last_emitted_peak.map(|peak_linear| ActiveTestSignal {
+            trial: self.trial,
+            peak_linear,
+        })
+    }
+
+    /// Consume the Stop command on the callback owner before processing its
+    /// next block. A stale stop addressed to some other trial has no effect.
+    pub fn stop_test_signal(
+        &mut self,
+        stages: &mut ProbeStages,
+        gate: &mut ProbeGate,
+        expected: Trial,
+    ) -> bool {
+        if self.trial != expected
+            || self.active_test_signal(stages).is_none()
+            || !stages.interrupt(expected)
+        {
+            return false;
+        }
+        self.last_emitted_peak = None;
+        gate.stop();
+        true
     }
 
     /// Operates only on a verified complete block, with no allocation or I/O.
@@ -47,6 +88,7 @@ impl<'a> PreparedProbeWrite<'a> {
         facts: BlockEvidence,
         output: &mut [&mut [f32]],
     ) -> WriteResult {
+        self.last_emitted_peak = None;
         if stages.state() != StageState::Checking(self.trial) {
             // A stale writer may not stop a newer trial or its gate.
             return WriteResult::PassThrough(Withhold::RouteChanged);
@@ -98,6 +140,11 @@ impl<'a> PreparedProbeWrite<'a> {
             channel[..slice.len()].copy_from_slice(slice);
         }
         self.offset = end;
+        self.last_emitted_peak = (end < self.table.samples().len()).then(|| {
+            slice
+                .iter()
+                .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
+        });
         WriteResult::Wrote {
             frames: slice.len() as u32,
             finished: end == self.table.samples().len(),

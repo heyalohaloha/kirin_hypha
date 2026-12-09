@@ -149,3 +149,96 @@ fn final_partial_block_leaves_host_suffix_bit_exact_in_both_channels() {
     );
     assert_eq!(prepared.offset, end);
 }
+
+#[test]
+fn test_signal_indicator_requires_emission_and_matching_stop_prevents_next_block() {
+    let source = table();
+    let mut stages = ProbeStages::prepare(ROUTE, -1800).unwrap();
+    let StageState::AwaitingPress(trial) = stages.state() else {
+        panic!("missing stage")
+    };
+    let mut writer = PreparedProbeWrite::prepare_offline(trial, &source).unwrap();
+    let mut gate = ProbeGate::default();
+    assert_eq!(writer.active_test_signal(&stages), None);
+    assert!(stages.press(1, trial));
+    assert!(gate.press(1, ROUTE));
+    assert_eq!(writer.active_test_signal(&stages), None);
+
+    let mut pilot = [0.0; 4];
+    assert_eq!(
+        writer.copy_authorized(Decision::MayEmit, &mut [&mut pilot], 4),
+        WriteResult::Wrote {
+            frames: 4,
+            finished: false
+        }
+    );
+    let shown = writer.active_test_signal(&stages).unwrap();
+    assert_eq!(shown.trial, trial);
+    assert!(shown.peak_linear > 0.0);
+    assert!(!writer.stop_test_signal(
+        &mut stages,
+        &mut gate,
+        Trial {
+            ordinal: 2,
+            ..trial
+        }
+    ));
+    assert_eq!(writer.active_test_signal(&stages), Some(shown));
+    assert!(writer.stop_test_signal(&mut stages, &mut gate, trial));
+    assert_eq!(writer.active_test_signal(&stages), None);
+
+    let facts = BlockEvidence {
+        host: HostFormat {
+            host_id: 1,
+            host_version: 2,
+            wrapper: Wrapper::Au,
+        },
+        sample_rate: 48_000,
+        frames: 4,
+        transport: Transport::Stopped,
+        recording: Some(false),
+        offline: Some(false),
+        bypass: Some(false),
+        position: Some(1),
+        callback_ns: Some(1),
+        input_peak: Some(0.0),
+        route: Some(ROUTE),
+        post_muted: None,
+    };
+    let mut ordinary = [0.25; 4];
+    assert!(matches!(
+        writer.block(&mut stages, &mut gate, facts, &mut [&mut ordinary]),
+        WriteResult::PassThrough(_)
+    ));
+    assert_eq!(ordinary, [0.25; 4]);
+    assert_eq!(writer.offset, 4);
+    assert_eq!(writer.active_test_signal(&stages), None);
+}
+
+#[test]
+fn test_signal_indicator_is_hidden_when_the_final_block_finishes() {
+    let source = table();
+    let mut stages = ProbeStages::prepare(ROUTE, -1800).unwrap();
+    let StageState::AwaitingPress(trial) = stages.state() else {
+        panic!("missing stage")
+    };
+    let mut writer = PreparedProbeWrite::prepare_offline(trial, &source).unwrap();
+    assert!(stages.press(1, trial));
+    let mut output = [0.0; 64];
+    assert_eq!(
+        writer.copy_authorized(Decision::MayEmit, &mut [&mut output], 64),
+        WriteResult::Wrote {
+            frames: 64,
+            finished: false
+        }
+    );
+    assert!(writer.active_test_signal(&stages).is_some());
+    assert_eq!(
+        writer.copy_authorized(Decision::MayEmit, &mut [&mut output], 64),
+        WriteResult::Wrote {
+            frames: 1,
+            finished: true
+        }
+    );
+    assert_eq!(writer.active_test_signal(&stages), None);
+}
