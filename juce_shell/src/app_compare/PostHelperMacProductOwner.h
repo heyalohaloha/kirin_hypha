@@ -44,10 +44,19 @@ public:
         const auto candidate = lastEpoch == UINT64_MAX ? 0 : lastEpoch + 1;
         servicePostHelperControlRequest(mailbox, commands, *this, mailboxOwner, candidate,
                                        PostHelperBundleAdmission::verified);
+        // Dispatch may revoke a failed effect even in this same turn.
+        // Do not process a previously valid child after that revocation.
+        if (! mailbox.ownsVerifiedGeneration(mailboxOwner))
+        {
+            (void) shutdownOneTurn(facts.callbackFenced);
+            return;
+        }
         if (! child)
             return;
         if (child->state() == PostHelperMacWorkerSession::State::controlReady)
             serviceActive();
+        if (! child || shuttingDown)
+            return;
         if (child->state() != PostHelperMacWorkerSession::State::controlReady)
         {
             if (facts.ordinaryA.epoch == lastEpoch)
@@ -144,6 +153,11 @@ private:
     {
         using C = PostHelperLifecycle;
         using Phase = PostAppSnapshot::Phase;
+        if (! controlSessionAuthenticated(lastEpoch))
+        {
+            (void) shutdownOneTurn(facts.callbackFenced);
+            return;
+        }
         const auto before = commands.snapshot(true, false, 0);
         if (before.phase == Phase::choosing)
             (void) child->pollConfirmedChoice(commands, route);

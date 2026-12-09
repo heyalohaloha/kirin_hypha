@@ -559,3 +559,11 @@ test('POST socket owner disarms its own epoch when the verified mailbox owner ch
   assert.match(b, /disarmE\(lastEpoch\);\s*mailbox.revoke\(mailboxOwner\);[\s\S]*pollOwnedQuiescence\(callbackFenced\)[\s\S]*child.reset\(\)/);
   assert.match(b, /! shuttingDown && mailbox.ownsVerifiedGeneration\(mailboxOwner\)\s*&& child && child->controlSessionAuthenticated/);
 });
+
+test('same-turn effect revocation cannot be followed by APP transport activity', () => {
+  const url = new URL('../juce_shell/src/app_compare/PostHelperMacProductOwner.h', import.meta.url);
+  const code = readFileSync(url, 'utf8');
+  assert.match(code, /servicePostHelperControlRequest\(mailbox,[\s\S]*if \(! mailbox.ownsVerifiedGeneration\(mailboxOwner\)\)\s*\{\s*\(void\) shutdownOneTurn\(facts.callbackFenced\);\s*return;[\s\S]*serviceActive\(\)/);
+  assert.match(code, /serviceActive\(\);\s*if \(! child \|\| shuttingDown\)\s*return;/);
+  assert.match(code, /void serviceActive\(\) noexcept[\s\S]*! controlSessionAuthenticated\(lastEpoch\)[\s\S]*pollConfirmedChoice/);
+});
