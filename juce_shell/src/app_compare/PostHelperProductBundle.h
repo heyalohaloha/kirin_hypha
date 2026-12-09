@@ -13,7 +13,7 @@ inline constexpr std::string_view postHelperExecutableName = "HyphaAppHelper";
 
 enum class PostHelperBundleAdmission
 {
-    verified, missing, unexpectedLocation, wrongIdentity, incompatibleVersion, unverifiedCode
+    verified, missing, unexpectedLocation, wrongIdentity, incompatibleVersion, unverifiedCode, missingProductProtocol
 };
 
 // The macOS launch owner must collect this evidence using no-link path

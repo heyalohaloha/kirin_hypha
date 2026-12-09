@@ -1,0 +1,144 @@
+#include "PostHelperMacLaunch.h"
+
+#if defined(__APPLE__)
+#include "PostHelperMacHelloIo.h"
+#include <cerrno>
+#include <cstdlib>
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace hypha::app_compare
+{
+namespace
+{
+constexpr int childControlFd = 3;
+constexpr char helperExecutable[] =
+    "/Library/Application Support/Kirin Hypha/APP/HyphaAppHelper.app/Contents/MacOS/HyphaAppHelper";
+
+struct PipeEnd final
+{
+    int fd = -1;
+    explicit PipeEnd(int raw) noexcept : fd(raw) {}
+    ~PipeEnd() { if (fd >= 0) ::close(fd); }
+    PipeEnd(const PipeEnd&) = delete;
+    PipeEnd& operator=(const PipeEnd&) = delete;
+    int take() noexcept { const auto result = fd; fd = -1; return result; }
+};
+struct SpawnFiles final
+{
+    posix_spawn_file_actions_t actions {};
+    const int error = posix_spawn_file_actions_init(&actions);
+    ~SpawnFiles() { if (! error) posix_spawn_file_actions_destroy(&actions); }
+};
+struct SpawnAttributes final
+{
+    posix_spawnattr_t attrs {};
+    const int error = posix_spawnattr_init(&attrs);
+    ~SpawnAttributes() { if (! error) posix_spawnattr_destroy(&attrs); }
+};
+}
+
+PostHelperMacLaunch launchPostHelperMac(PostHelperLifecycle::Outcome ownerDecision,
+                                      std::string_view productVersion) noexcept
+{
+    using Result = PostHelperMacLaunch;
+    if (ownerDecision.phase != PostHelperLifecycle::Phase::starting
+        || ownerDecision.actions != PostHelperLifecycle::launch)
+        return {};
+    const auto admitted = inspectPostHelperMacBundle(productVersion);
+    if (admitted != PostHelperBundleAdmission::verified)
+        return {Result::State::bundleRejected, admitted};
+
+    int endpoints[2] {-1, -1};
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, endpoints) != 0)
+        return {Result::State::endpointFailed, admitted};
+    const PipeEnd initialParent(endpoints[0]), initialChild(endpoints[1]);
+    if (::fcntl(initialParent.fd, F_SETFD, FD_CLOEXEC) != 0
+        || ::fcntl(initialChild.fd, F_SETFD, FD_CLOEXEC) != 0)
+        return {Result::State::endpointFailed, admitted};
+    PipeEnd parent(::fcntl(initialParent.fd, F_DUPFD_CLOEXEC, 10));
+    const PipeEnd child(::fcntl(initialChild.fd, F_DUPFD_CLOEXEC, 10));
+    const int noSignal = 1;
+    if (parent.fd < 0 || child.fd < 0
+        || ::setsockopt(parent.fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, sizeof(noSignal)) != 0)
+        return {Result::State::endpointFailed, admitted};
+    const auto flags = ::fcntl(parent.fd, F_GETFL);
+    if (flags < 0 || ::fcntl(parent.fd, F_SETFL, flags | O_NONBLOCK) < 0)
+        return {Result::State::endpointFailed, admitted};
+
+    SpawnFiles files;
+    SpawnAttributes attributes;
+    // Do not pass the DAW's file descriptors or injected environment into
+    // the helper. Only the private control descriptor is inherited.
+    if (files.error || attributes.error
+        || posix_spawn_file_actions_adddup2(&files.actions, child.fd, childControlFd) != 0
+        || posix_spawnattr_setflags(&attributes.attrs, POSIX_SPAWN_CLOEXEC_DEFAULT) != 0)
+        return {Result::State::spawnFailed, admitted};
+
+    char argv0[] = "HyphaAppHelper";
+    char mode[] = "--product-private-fd";
+    char descriptor[] = "3";
+    char* const argv[] {argv0, mode, descriptor, nullptr};
+    char* const environment[] {nullptr};
+    pid_t pid = -1;
+    if (::posix_spawn(&pid, helperExecutable, &files.actions, &attributes.attrs,
+                      argv, environment) != 0 || pid <= 1)
+        return {Result::State::spawnFailed, admitted};
+    // Close the duplicate child endpoints on return. The returned PID is
+    // only a handle for birth/code/hello admission and eventual waitpid.
+    return {Result::State::spawnedNotAdmitted, admitted, pid, parent.take()};
+}
+
+bool verifyPostHelperMacHello(const PostHelperMacLaunch& launched,
+                              PostHelperSpawnIdentity child, std::uint64_t epoch) noexcept
+{
+    if (launched.state != PostHelperMacLaunch::State::spawnedNotAdmitted
+        || launched.fd < 3 || launched.pid != child.pid || epoch == 0
+        || ! verifyRunningPostHelper(child))
+        return false;
+
+    std::array<std::uint64_t, 2> challenge {};
+    arc4random_buf(challenge.data(), sizeof(challenge));
+    const auto deadline = std::chrono::steady_clock::now() + postHelperHelloTimeout;
+    const PostHelperHello offer {PostHelperHelloKind::offer, epoch, challenge[0], challenge[1]};
+    std::array<std::uint8_t, postHelperHelloBytes> frame {};
+    PostHelperHello reply {};
+    if (! writePostHelperHello(frame.data(), frame.size(), offer)
+        || ! exchangePostHelperHelloBytes(launched.fd, frame, false, deadline)
+        || ! exchangePostHelperHelloBytes(launched.fd, frame, true, deadline)
+        || ! readPostHelperHello(frame.data(), frame.size(), reply))
+        return false;
+    return admitPostHelperHello(offer, reply, verifyRunningPostHelper(child));
+}
+
+void closePostHelperMacChannel(PostHelperMacLaunch& launched) noexcept
+{
+    if (launched.fd >= 3)
+    {
+        const auto fd = launched.fd;
+        launched.fd = -1;
+        ::close(fd);
+    }
+}
+
+bool pollPostHelperMacRetired(PostHelperMacLaunch& launched) noexcept
+{
+    if (launched.fd >= 3)
+        return false; // don't release while the private connection is open
+    if (launched.pid <= 1)
+        return true;
+    int status = 0;
+    const auto result = ::waitpid(launched.pid, &status, WNOHANG);
+    if (result == launched.pid || (result < 0 && errno == ECHILD))
+    {
+        launched.pid = -1;
+        launched.state = PostHelperMacLaunch::State::notRequested;
+        return true;
+    }
+    return false;
+}
+}
+#endif

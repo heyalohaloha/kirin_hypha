@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #include "HelperLive.h"
 #include "HelperLaunchContract.h"
+#include "HelperProductBootstrap.h"
 #include "TapWireAdapter.h"
 #include <array>
 #include <cerrno>
@@ -57,6 +58,26 @@ int syntheticSmoke()
     if (producer.encode({{48000,2}, stereo,1,2,1},scratch.data(),scratch.size()) != 0) return 7;
     volatile std::uint8_t* bytes = received.data();
     for (std::size_t i=0;i<received.size();++i) bytes[i]=0;
+
+    // Synthetic product bootstrap framing only; no permission/UI/process launch.
+    namespace product = hypha::app_compare;
+    const char* productArguments[] {"HyphaAppHelper", "--product-private-fd", "3"};
+    const char* wrongDescriptor[] {"HyphaAppHelper", "--product-private-fd", "4"};
+    if (! mac::matchProductBootstrapArguments(3, productArguments)
+        || mac::matchProductBootstrapArguments(3, wrongDescriptor)
+        || mac::parseQaLaunch(3, productArguments)) return 8;
+    const product::PostHelperHello offer {product::PostHelperHelloKind::offer, 7, 11, 19};
+    auto reply = offer;
+    reply.kind = product::PostHelperHelloKind::reply;
+    std::array<std::uint8_t, product::postHelperHelloBytes> helloBytes {};
+    product::PostHelperHello decoded {};
+    if (! product::writePostHelperHello(helloBytes.data(), helloBytes.size(), reply)
+        || product::readPostHelperHello(helloBytes.data(), helloBytes.size() - 1, decoded)
+        || ! product::readPostHelperHello(helloBytes.data(), helloBytes.size(), decoded)
+        || product::admitPostHelperHello(offer, decoded, false)
+        || ! product::admitPostHelperHello(offer, decoded, true)) return 9;
+    --decoded.epoch;
+    if (product::admitPostHelperHello(offer, decoded, true)) return 10;
     return 0;
 }
 }

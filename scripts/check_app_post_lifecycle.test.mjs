@@ -185,7 +185,7 @@ test('running helper admission proves the expected child before and after checki
 test('native Mac inspection is compiled only in the existing Apple POST APP branch', () => {
   const cmake = readFileSync(new URL('../juce_shell/CMakeLists.txt', import.meta.url), 'utf8');
   assert.equal((cmake.match(/PostHelperMacBundleInspection\.cpp/g) || []).length, 1);
-  assert.match(cmake, /KIRIN_HYPHA_PRE_DISPLAY=0\)\s+if\(KIRIN_HYPHA_APP_REF_TRIAL\)[\s\S]*?if\(APPLE\)\s+target_sources\(\$\{TARGET\} PRIVATE src\/app_compare\/PostHelperMacBundleInspection\.cpp\)/);
+  assert.match(cmake, /KIRIN_HYPHA_PRE_DISPLAY=0\)\s+if\(KIRIN_HYPHA_APP_REF_TRIAL\)[\s\S]*?if\(APPLE\)\s+target_sources\(\$\{TARGET\} PRIVATE src\/app_compare\/PostHelperMacBundleInspection\.cpp\s+src\/app_compare\/PostHelperMacLaunch\.cpp\)/);
   assert.match(cmake, /"-framework CoreFoundation" "-framework Security"/);
 });
 
@@ -198,4 +198,62 @@ test('a private product hello is exact, generation-bound and never substitutes f
   for (const key of ['epoch', 'challengeLow', 'challengeHigh'])
     assert.match(hello, new RegExp('offer\\.' + key + ' == reply\\.' + key));
   assert.doesNotMatch(hello, /recv\(|send\(|connect\(|listen\(/);
+});
+
+test('Mac worker launch rejects old QA bundles and does not report connection or audible success', () => {
+  const launch = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperMacLaunch.cpp', import.meta.url), 'utf8');
+  const mac = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperMacBundleInspection.cpp', import.meta.url), 'utf8');
+  assert.match(mac, /KirinHyphaProductControlProtocol/);
+  assert.match(mac, /versionNumber != 1\)\s+return Admission::missingProductProtocol/);
+  assert.match(launch, /ownerDecision.actions != PostHelperLifecycle::launch/);
+  assert.ok(launch.indexOf('inspectPostHelperMacBundle') < launch.indexOf('::posix_spawn('));
+  assert.match(launch, /socketpair\(AF_UNIX, SOCK_STREAM/);
+  assert.match(launch, /POSIX_SPAWN_CLOEXEC_DEFAULT/);
+  assert.match(launch, /environment\[\] \{nullptr\}/);
+  assert.match(launch, /spawnedNotAdmitted/);
+  assert.doesNotMatch(launch, /--isolate-qa-source|posix_spawnp|::kill\(|activateIgnoringOtherApps/);
+});
+
+test('child bootstrap replies only on private pipe, is bounded, and does not capture', () => {
+  const helper = readFileSync(new URL('../juce_shell/tools/app_compare_mac/HelperProductBootstrap.h', import.meta.url), 'utf8');
+  assert.match(helper, /argc == 3/);
+  assert.match(helper, /"--product-private-fd"/);
+  assert.match(helper, /HelperLive::validEndpoint\(fd, parentPid\)/);
+  assert.equal((helper.match(/::getppid\(\) != parentPid/g) || []).length, 2);
+  assert.match(helper, /Clock::now\(\) \+ postHelperHelloTimeout/);
+  const io = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperMacHelloIo.h', import.meta.url), 'utf8');
+  assert.match(io, /std::chrono::milliseconds\(1500\)/);
+  assert.match(io, /count <= 0/);
+  assert.ok(helper.lastIndexOf('accepted = offer') > helper.lastIndexOf('exchangePostHelperHelloBytes'));
+  assert.doesNotMatch(helper, /--source-pid|tap\.start|CoreAudio|activateIgnoringOtherApps/);
+});
+
+
+test('host admission reverifies the running child and uses a fresh OS challenge', () => {
+  const launch = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperMacLaunch.cpp', import.meta.url), 'utf8');
+  const fn = launch.slice(launch.indexOf('bool verifyPostHelperMacHello'));
+  assert.match(fn, /launched.pid != child.pid/);
+  assert.equal((fn.match(/verifyRunningPostHelper\(child\)/g) || []).length, 2);
+  assert.match(fn, /arc4random_buf\(challenge.data\(\), sizeof\(challenge\)\)/);
+  assert.match(fn, /admitPostHelperHello\(offer, reply, verifyRunningPostHelper\(child\)\)/);
+});
+
+test('the existing native helper smoke adds inactive framing fixtures without registering a new native case', () => {
+  const main = readFileSync(new URL('../juce_shell/tools/app_compare_mac/HelperMain.mm', import.meta.url), 'utf8');
+  const smoke = main.slice(main.indexOf('int syntheticSmoke()'), main.indexOf('@interface AppHelperDelegate'));
+  assert.match(smoke, /matchProductBootstrapArguments\(3, wrongDescriptor\)/);
+  assert.match(smoke, /helloBytes.size\(\) - 1, decoded/);
+  assert.match(smoke, /admitPostHelperHello\(offer, decoded, false\)/);
+  assert.match(smoke, /--decoded.epoch/);
+  assert.doesNotMatch(main, /replyToProductBootstrap\(/);
+});
+
+test('retirement only closes the private channel and polls its own child', () => {
+  const launch = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperMacLaunch.cpp', import.meta.url), 'utf8');
+  const close = launch.slice(launch.indexOf('void closePostHelperMacChannel'));
+  assert.match(close, /launched.fd = -1;\s+::close\(fd\)/);
+  assert.match(close, /if \(launched.fd >= 3\)\s+return false/);
+  assert.match(close, /::waitpid\(launched.pid, &status, WNOHANG\)/);
+  assert.match(close, /errno == ECHILD/);
+  assert.doesNotMatch(close, /::kill\(|waitpid\(-1/);
 });

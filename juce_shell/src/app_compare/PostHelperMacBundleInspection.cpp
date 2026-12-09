@@ -141,6 +141,15 @@ PostHelperBundleAdmission inspectPostHelperMacBundle(std::string_view expectedPr
         static_cast<CFIndex>(expectedProductVersion.size()), kCFStringEncodingUTF8, false));
     if (! stringMatches(CFDictionaryGetValue(info, CFSTR("CFBundleShortVersionString")), version.value))
         return Admission::incompatibleVersion;
+    // Old QA helpers have no product-mode contract. Never try their
+    // private QA arguments as a fallback.
+    const auto protocol = CFDictionaryGetValue(info, CFSTR("KirinHyphaProductControlProtocol"));
+    int versionNumber = 0;
+    if (! protocol || CFGetTypeID(protocol) != CFNumberGetTypeID()
+        || CFNumberIsFloatType(static_cast<CFNumberRef>(protocol))
+        || ! CFNumberGetValue(static_cast<CFNumberRef>(protocol), kCFNumberIntType, &versionNumber)
+        || versionNumber != 1)
+        return Admission::missingProductProtocol;
     return Admission::verified;
 }
 
