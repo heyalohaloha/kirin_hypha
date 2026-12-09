@@ -633,3 +633,11 @@ test('verified native APP entry is visible before the first chooser without an a
   assert.match(mailbox, /if \(! current\)\s*return \{\};/);
   assert.match(r('PostHelperMacProductOwner.h'), /if \(! child\)\s*\{\s*publish\(\);[^\n]*\n\s*return;/);
 });
+
+test('verified APP audio cannot resume an old audition after loss of host liveness', () => {
+  const p = '../juce_shell/src/app_compare/';
+  const read = file => readFileSync(new URL(p + file, import.meta.url), 'utf8');
+  const owner = read('PostHelperMacProductOwner.h');
+  assert.match(owner, /if \(! facts.hostLive && commands.armedCurrentSource\(lastEpoch\)\)\s*\{\s*const auto expired = commands.observe\(lastEpoch, C::Event::timedOut\);[\s\S]*?dispatchPostHelperEffect\(\*this, lastEpoch, expired.effect\)[\s\S]*?return;[\s\S]*?child->readAudio/);
+  assert.match(read('PostHelperRefCommands.h'), /bool armedCurrentSource[\s\S]*?Phase::armed \|\| outcome.phase == Phase::listening/);
+});

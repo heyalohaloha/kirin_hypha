@@ -178,6 +178,16 @@ private:
                     child->retire(route);
                 return;
             }
+            // Host liveness is independent of helper PCM. Once E was admitted,
+            // losing the host heartbeat must disarm it before another read; a
+            // resumed callback cannot reselect E on the old audition epoch.
+            if (! facts.hostLive && commands.armedCurrentSource(lastEpoch))
+            {
+                const auto expired = commands.observe(lastEpoch, C::Event::timedOut);
+                if (! dispatchPostHelperEffect(*this, lastEpoch, expired.effect))
+                    child->retire(route);
+                return;
+            }
             if (! route.armedForIngress(lastEpoch) && commands.preparingCurrentSource(lastEpoch))
                 (void) child->armApprovedIngress(commands, route, facts.receiverQuiescent, facts.offered,
                                                   facts.expected, facts.maximumFrameAgeNs, facts.permission);
