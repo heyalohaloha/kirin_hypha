@@ -43,6 +43,14 @@ pub enum Basis {
     Matched { gain_db: f64 },
 }
 
+/// Independently recorded prefix, outside the analyzed signal body.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SyncPrefix {
+    pub frames: u32,
+    pub peak_dbfs: f64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
@@ -54,6 +62,9 @@ pub struct Plan {
     /// Ordered sample count per level, for one stepped tone only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub step_frames: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_prefix: Option<SyncPrefix>,
+    /// Frames in the analyzed body, excluding any synchronization prefix.
     pub duration_samples: u64,
     pub repeats: u8,
     pub delay_samples: Option<f64>,
@@ -61,6 +72,22 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// Expected digital capture length, without guessing or including the
+    /// prefix in the body. No capture or test-signal admission is implied.
+    pub fn recorded_capture_frames(&self) -> Option<u64> {
+        match self.sync_prefix {
+            None => Some(self.duration_samples),
+            Some(prefix)
+                if self.signal.is_some()
+                    && prefix.frames == crate::measure_probe_signal::SYNC_FRAMES
+                    && (-120.0..=0.0).contains(&prefix.peak_dbfs) =>
+            {
+                self.duration_samples.checked_add(u64::from(prefix.frames))
+            }
+            Some(_) => None,
+        }
+    }
+
     fn valid_step_schedule(&self) -> bool {
         if self.signal != Some(SignalKind::Steps) {
             return self.step_frames.is_empty();
@@ -357,6 +384,7 @@ pub(crate) fn valid_capture_plan(
         && plan.duration_samples != 0
         && plan.repeats != 0
         && plan.valid_step_schedule()
+        && plan.recorded_capture_frames().is_some()
         && finite(plan.delay_samples)
         && plan.levels_dbfs.iter().all(|n| (-120.0..=0.0).contains(n))
         && plan
