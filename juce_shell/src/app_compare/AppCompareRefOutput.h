@@ -59,9 +59,19 @@ public:
     }
     bool armed() const noexcept { return active.load (std::memory_order_acquire); }
     void select (bool app) noexcept { selected.store (app, std::memory_order_release); }
+    // Control-thread evidence only. The caller still checks the host callback
+    // heartbeat and its current private lifetime before showing "listening".
+    std::uint64_t observedOutputEpoch() const noexcept
+    {
+        if (! armed() || ! selected.load (std::memory_order_acquire)
+            || state.load (std::memory_order_acquire) != State::audioValid)
+            return 0;
+        return outputEpoch.load (std::memory_order_acquire);
+    }
     void stop() noexcept
     {
         active.store (false, std::memory_order_release);
+        outputEpoch.store (0, std::memory_order_release);
         select (false);
         gain.store (-1.0f, std::memory_order_release);
         receiver->invalidate (kirin::app_compare::Invalid::disconnected);
@@ -93,30 +103,39 @@ public:
             || state.load (std::memory_order_acquire) != State::audioValid
             || ! out || channels < 1 || channels > 2 || frames < 1 || hostRate != rate
             || ! (attenuation >= 0.0f && attenuation <= 1.0f))
-        { audioReader.drain (*receiver, nowNs); return false; }
+        { audioReader.drain (*receiver, nowNs); return noOutput(); }
         for (int ch = 0; ch < channels; ++ch)
-            if (! out[ch]) { audioReader.reset(); return false; }
-        if (! audioReader.assemble (*receiver, frames, channels, nowNs)) return false;
+            if (! out[ch]) { audioReader.reset(); return noOutput(); }
+        if (! audioReader.assemble (*receiver, frames, channels, nowNs)) return noOutput();
         beforeOutput(); // release the pre-audition observer before touching the buffer
         if (! selected.load (std::memory_order_acquire)
             || state.load (std::memory_order_acquire) != State::audioValid
             || gain.load (std::memory_order_acquire) != attenuation
             || ! audioReader.current (*receiver, nowNs))
-        { audioReader.reset(); return false; }
+        { audioReader.reset(); return noOutput(); }
         for (int i = 0; i < frames; ++i)
             for (int ch = 0; ch < channels; ++ch)
                 out[ch][i] = audioReader.sample (i * channels + ch) * attenuation;
+        noteOutput (epoch);
         return true;
     }
 
 private:
     static_assert (std::atomic<float>::is_always_lock_free
-                   && std::atomic<bool>::is_always_lock_free && std::atomic<State>::is_always_lock_free);
+                   && std::atomic<bool>::is_always_lock_free && std::atomic<State>::is_always_lock_free
+                   && std::atomic<std::uint64_t>::is_always_lock_free);
+    void noteOutput (std::uint64_t value) noexcept
+    {
+        if (outputEpoch.load (std::memory_order_relaxed) != value)
+            outputEpoch.store (value, std::memory_order_release);
+    }
+    bool noOutput() noexcept { noteOutput (0); return false; }
     const std::unique_ptr<Capture> receiver;
     RefBlockReader audioReader;
     std::uint64_t epoch = 0;
     double rate = 0.0;
     std::atomic<State> state { State::idle };
+    std::atomic<std::uint64_t> outputEpoch { 0 };
     std::atomic<float> gain { -1.0f };
     std::atomic<bool> active { false }, selected { false };
 };

@@ -96,3 +96,51 @@ test('the REF adapter never describes an armed route as already audible', () => 
   assert.match(ref, /Control::Phase::listening: return Phase::listening/);
   assert.match(ref, /Control::Phase::retiring: return Phase::recovering/);
 });
+
+test('POST admits only the fixed installer bundle with verified identity, version and code', () => {
+  const product = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperProductBundle.h', import.meta.url), 'utf8');
+  assert.match(product, /"\/Library\/Application Support\/Kirin Hypha\/APP\/HyphaAppHelper\.app"/);
+  assert.match(product, /"com\.kirinmastering\.hypha\.apphelper"/);
+  assert.match(product, /postHelperExecutableName = "HyphaAppHelper"/);
+  const checks = [
+    /if \(! evidence.present\)\s*return Admission::missing;/,
+    /! evidence.ownerVerifiedPathWithoutLinks \|\| evidence.canonicalBundlePath != postHelperBundlePath/,
+    /evidence.verifiedBundleId != postHelperBundleId \|\| evidence.executableName != postHelperExecutableName/,
+    /expectedProductVersion.empty\(\) \|\| evidence.bundleVersion != expectedProductVersion/,
+    /if \(! evidence.ownerVerifiedProductCode\)\s*return Admission::unverifiedCode;/,
+  ];
+  let previous = -1;
+  for (const check of checks) {
+    const position = product.search(check);
+    assert.ok(position > previous, check.source);
+    previous = position;
+  }
+  assert.equal([...product.matchAll(/return Admission::verified;/g)].length, 1);
+  assert.ok(product.indexOf('return Admission::verified;') > previous);
+});
+
+test('REF commands admit a fresh verified choose and fence Change to actual retirement', () => {
+  const bind = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperRefCommands.h', import.meta.url), 'utf8');
+  assert.match(bind, /case PostAppAction::choose:\s+if \(outcome.phase != Phase::idle\)/);
+  assert.match(bind, /bundle != PostHelperBundleAdmission::verified\)\s*return ignored\(Request::unavailable\)/);
+  assert.match(bind, /case PostAppAction::start:\s*if \(outcome.phase != Phase::ready\)/);
+  assert.match(bind, /changePending = true;\s*return apply\(currentEpoch, Event::returnRequested\)/);
+  assert.match(bind, /changePending && event == Event::quiescent && outcome.phase == Phase::idle/);
+  assert.match(bind, /case Event::ownerLost: changePending = false/);
+  assert.match(bind, /case PostAppAction::stop:\s*changePending = false/);
+  assert.match(bind, /epoch == 0 \|\| epoch != currentEpoch/);
+  assert.match(bind, /currentEpoch, false\};/);
+  assert.doesNotMatch(bind, /launchApplication|socket\(|CoreAudio/);
+});
+
+test('actual E observation follows the output write and every refused callback clears it', () => {
+  const render = readFileSync(new URL('../juce_shell/src/app_compare/AppCompareRefOutput.h', import.meta.url), 'utf8');
+  const block = render.slice(render.indexOf('bool render ('), render.indexOf('private:'));
+  assert.equal((block.match(/return noOutput\(\)/g) || []).length, 4);
+  assert.doesNotMatch(block, /return false;/);
+  assert.ok(block.indexOf('out[ch][i] =') < block.indexOf('noteOutput (epoch);'));
+  assert.match(block, /noteOutput \(epoch\);\s+return true;/);
+  assert.match(render, /bool noOutput\(\) noexcept \{ noteOutput \(0\); return false; \}/);
+  assert.match(render, /outputEpoch.store \(0, std::memory_order_release\);/);
+  assert.match(render, /std::atomic<std::uint64_t>::is_always_lock_free/);
+});
