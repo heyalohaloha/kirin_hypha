@@ -28,11 +28,19 @@ pub enum Mark {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VisualPoint {
-    pub mark: Mark,
-    pub tag: Option<&'static str>,
+    mark: Mark,
+    tag: Option<&'static str>,
 }
 
 impl VisualPoint {
+    pub fn mark(self) -> Mark {
+        self.mark
+    }
+
+    pub fn tag(self) -> Option<&'static str> {
+        self.tag
+    }
+
     /// Only the measured state is admitted to the ordinary connected line.
     pub fn ordinary_line_value(self) -> Option<f64> {
         if let Mark::Line(value) = self.mark {
@@ -77,6 +85,25 @@ pub fn visual_point(state: MeasureState, a: Option<f64>, b: Option<f64>) -> Visu
     VisualPoint { mark, tag }
 }
 
+/// At most one ordinary segment from each adjacent measured pair. Consumers
+/// must not filter missing points first: doing so would silently bridge a gap.
+/// Does not allocate, or connect a band/history comparison into this line.
+pub fn ordinary_segments(
+    points: &[(f64, VisualPoint)],
+) -> impl Iterator<Item = [(f64, f64); 2]> + '_ {
+    points.windows(2).filter_map(|pair| {
+        let (x1, a) = pair[0];
+        let (x2, b) = pair[1];
+        if !x1.is_finite() || !x2.is_finite() || x1 < 0.0 || x1 >= x2 {
+            return None;
+        }
+        Some([
+            (x1, a.ordinary_line_value()?),
+            (x2, b.ordinary_line_value()?),
+        ])
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,5 +145,27 @@ mod tests {
         }
         assert_eq!(visual_point(Measured, Some(f64::NAN), None).mark, Mark::Gap);
         assert_eq!(visual_point(Varying, Some(1.0), Some(0.0)).mark, Mark::Gap);
+    }
+
+    #[test]
+    fn segments_never_bridge_nonmeasured_or_invalid_grid_edges() {
+        use MeasureState::*;
+        let point = |state, value| visual_point(state, Some(value), Some(value + 1.0));
+        let points = [
+            (10.0, point(Measured, -2.0)),
+            (20.0, point(Measured, -1.0)),
+            (30.0, point(LowCoherence, 0.0)),
+            (40.0, point(Measured, 1.0)),
+            (50.0, point(Varying, 2.0)),
+            (60.0, point(History, 3.0)),
+            (70.0, point(Measured, 4.0)),
+            (70.0, point(Measured, 5.0)),
+            (80.0, point(Measured, 6.0)),
+            (f64::NAN, point(Measured, 7.0)),
+        ];
+        assert_eq!(
+            ordinary_segments(&points).collect::<Vec<_>>(),
+            [[(10.0, -2.0), (20.0, -1.0)], [(70.0, 5.0), (80.0, 6.0)],]
+        );
     }
 }

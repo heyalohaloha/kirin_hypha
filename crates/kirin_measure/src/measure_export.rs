@@ -1,9 +1,12 @@
 //! U31 local, non-realtime measurement document. No audio, paths or sender.
 use crate::measure_presentation::MeasureState;
 use serde::{Deserialize, Serialize};
-use std::io::Write;
+use std::io::{self, Read, Write};
 
 pub const SCHEMA_VERSION: u16 = 1;
+// A bounded, reviewed local document. Do not accept a stream of unbounded
+// audio or historical documents concatenated in place of a measurement.
+pub const MAX_LOCAL_JSON_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -101,7 +104,9 @@ pub struct MeasureDocument {
 #[derive(Debug)]
 pub enum ExportError {
     Invalid,
+    TooLarge,
     Json(serde_json::Error),
+    Io(io::Error),
 }
 
 fn finite(value: Option<f64>) -> bool {
@@ -185,9 +190,58 @@ fn validate(doc: &MeasureDocument) -> Result<(), ExportError> {
 
 /// The caller provides its already-chosen local file sink. No filesystem or
 /// network address is accepted here, and the schema cannot carry audio data.
-pub fn write_local_json(sink: impl Write, doc: &MeasureDocument) -> Result<(), ExportError> {
+pub fn write_local_json(mut sink: impl Write, doc: &MeasureDocument) -> Result<(), ExportError> {
     validate(doc)?;
-    serde_json::to_writer_pretty(sink, doc).map_err(ExportError::Json)
+    let mut bounded = BoundedDocument::default();
+    if let Err(error) = serde_json::to_writer_pretty(&mut bounded, doc) {
+        return Err(if bounded.exceeded {
+            ExportError::TooLarge
+        } else {
+            ExportError::Json(error)
+        });
+    }
+    // Complete validation and bounded serialization before touching the sink.
+    // The application still owns the user's file selection and atomic arrival.
+    sink.write_all(&bounded.bytes).map_err(ExportError::Io)
+}
+
+#[derive(Default)]
+struct BoundedDocument {
+    bytes: Vec<u8>,
+    exceeded: bool,
+}
+
+impl Write for BoundedDocument {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > MAX_LOCAL_JSON_BYTES - self.bytes.len() {
+            self.exceeded = true;
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "measurement JSON size limit",
+            ));
+        }
+        self.bytes.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Read a single local document through the same version, mode, numerical
+/// and per-point state checks as the writer. No file discovery or network.
+pub fn read_local_json(source: impl Read) -> Result<MeasureDocument, ExportError> {
+    let mut bytes = Vec::new();
+    source
+        .take(MAX_LOCAL_JSON_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(ExportError::Io)?;
+    if bytes.len() > MAX_LOCAL_JSON_BYTES {
+        return Err(ExportError::TooLarge);
+    }
+    let doc = serde_json::from_slice(&bytes).map_err(ExportError::Json)?;
+    validate(&doc)?;
+    Ok(doc)
 }
 
 #[cfg(test)]
@@ -238,10 +292,7 @@ mod tests {
         };
         let mut buffer = Vec::new();
         write_local_json(&mut buffer, &doc).unwrap();
-        assert_eq!(
-            serde_json::from_slice::<MeasureDocument>(&buffer).unwrap(),
-            doc
-        );
+        assert_eq!(read_local_json(buffer.as_slice()).unwrap(), doc);
         let mut json: serde_json::Value = serde_json::from_slice(&buffer).unwrap();
         assert_eq!(json["results"][0]["state"], "below_floor");
         assert_eq!(json["source"]["start_sample"], 16);
@@ -259,6 +310,16 @@ mod tests {
         assert!(matches!(
             write_local_json(Vec::new(), &doc),
             Err(ExportError::Invalid)
+        ));
+    }
+
+    #[test]
+    fn local_read_limits_input_before_parsing_and_rejects_multiple_documents() {
+        let input = io::repeat(b' ').take(MAX_LOCAL_JSON_BYTES as u64 + 1);
+        assert!(matches!(read_local_json(input), Err(ExportError::TooLarge)));
+        assert!(matches!(
+            read_local_json(&b"{}{}"[..]),
+            Err(ExportError::Json(_))
         ));
     }
 }
