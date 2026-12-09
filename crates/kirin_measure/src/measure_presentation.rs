@@ -125,18 +125,75 @@ impl CurveCoverage {
     }
 }
 
+pub type CurveSegment = [(f64, f64); 2];
+
+/// Separate paint layers: a range is an area, while a history comparison
+/// has two explicitly identified lines. Neither is an ordinary measured line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EvidenceSegment {
+    Band {
+        lower: CurveSegment,
+        upper: CurveSegment,
+    },
+    History {
+        after_silence: CurveSegment,
+        after_loud: CurveSegment,
+    },
+}
+
+fn adjacent_grid(
+    points: &[(f64, VisualPoint)],
+) -> impl Iterator<Item = [(f64, VisualPoint); 2]> + '_ {
+    points.windows(2).filter_map(|pair| {
+        let (x1, _) = pair[0];
+        let (x2, _) = pair[1];
+        (x1.is_finite() && x2.is_finite() && x1 >= 0.0 && x1 < x2).then_some([pair[0], pair[1]])
+    })
+}
+
+/// Build range and history marks without connecting over missing evidence,
+/// between states, or across malformed grid positions.
+pub fn evidence_segments(
+    points: &[(f64, VisualPoint)],
+) -> impl Iterator<Item = EvidenceSegment> + '_ {
+    adjacent_grid(points).filter_map(|[(x1, a), (x2, b)]| match (a.mark(), b.mark()) {
+        (
+            Mark::Band {
+                min: low1,
+                max: high1,
+            },
+            Mark::Band {
+                min: low2,
+                max: high2,
+            },
+        ) => Some(EvidenceSegment::Band {
+            lower: [(x1, low1), (x2, low2)],
+            upper: [(x1, high1), (x2, high2)],
+        }),
+        (
+            Mark::History {
+                after_silence: quiet1,
+                after_loud: loud1,
+            },
+            Mark::History {
+                after_silence: quiet2,
+                after_loud: loud2,
+            },
+        ) => Some(EvidenceSegment::History {
+            after_silence: [(x1, quiet1), (x2, quiet2)],
+            after_loud: [(x1, loud1), (x2, loud2)],
+        }),
+        _ => None,
+    })
+}
+
 /// At most one ordinary segment from each adjacent measured pair. Consumers
 /// must not filter missing points first: doing so would silently bridge a gap.
 /// Does not allocate, or connect a band/history comparison into this line.
 pub fn ordinary_segments(
     points: &[(f64, VisualPoint)],
 ) -> impl Iterator<Item = [(f64, f64); 2]> + '_ {
-    points.windows(2).filter_map(|pair| {
-        let (x1, a) = pair[0];
-        let (x2, b) = pair[1];
-        if !x1.is_finite() || !x2.is_finite() || x1 < 0.0 || x1 >= x2 {
-            return None;
-        }
+    adjacent_grid(points).filter_map(|[(x1, a), (x2, b)]| {
         Some([
             (x1, a.ordinary_line_value()?),
             (x2, b.ordinary_line_value()?),
@@ -208,6 +265,41 @@ mod tests {
         assert_eq!(
             ordinary_segments(&points).collect::<Vec<_>>(),
             [[(10.0, -2.0), (20.0, -1.0)], [(70.0, 5.0), (80.0, 6.0)],]
+        );
+    }
+    #[test]
+    fn range_and_history_layers_are_separate_and_respect_missing_points() {
+        use MeasureState::*;
+        let point = |hz, state, a, b| (hz, visual_point(state, a, b));
+        let points = [
+            point(100.0, Varying, Some(-2.0), Some(1.0)),
+            point(200.0, Varying, Some(-3.0), Some(4.0)),
+            point(300.0, Varying, None, None),
+            point(400.0, Varying, Some(-1.0), Some(2.0)),
+            point(500.0, History, Some(-2.0), Some(2.0)),
+            point(600.0, History, Some(3.0), Some(-3.0)),
+            point(700.0, NotMeasured, None, None),
+            point(800.0, History, Some(1.0), Some(5.0)),
+            point(800.0, History, Some(2.0), Some(6.0)),
+            point(900.0, Measured, Some(0.0), None),
+            point(1000.0, Measured, Some(1.0), None),
+        ];
+        assert_eq!(
+            evidence_segments(&points).collect::<Vec<_>>(),
+            [
+                EvidenceSegment::Band {
+                    lower: [(100.0, -2.0), (200.0, -3.0)],
+                    upper: [(100.0, 1.0), (200.0, 4.0)],
+                },
+                EvidenceSegment::History {
+                    after_silence: [(500.0, -2.0), (600.0, 3.0)],
+                    after_loud: [(500.0, 2.0), (600.0, -3.0)],
+                },
+            ]
+        );
+        assert_eq!(
+            ordinary_segments(&points).collect::<Vec<_>>(),
+            [[(900.0, 0.0), (1000.0, 1.0)]]
         );
     }
 }
