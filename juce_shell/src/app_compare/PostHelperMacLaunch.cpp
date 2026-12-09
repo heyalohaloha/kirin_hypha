@@ -2,7 +2,7 @@
 
 #if defined(__APPLE__)
 #include "PostHelperMacHelloIo.h"
-#include "PostHelperMacAudioPump.h"
+#include "PostHelperMacWorkerSession.h"
 #include "PostHelperPrivateClose.h"
 #include <cerrno>
 #include <cstdlib>

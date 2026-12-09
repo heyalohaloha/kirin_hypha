@@ -399,3 +399,15 @@ test('product audio pump gates every nonblocking read and keeps bounded incremen
   assert.doesNotMatch(pump, /::connect\(|::socket\(|AudioDevice|output.select|ControlEvent/);
   assert.match(read('tests/AppCompareRefOutputTest.cpp'), /if \(! productFraming\(\)\) return 8/);
 });
+
+test('native worker lifetime starts from verified launch and waits for owned retirement', () => {
+  const path = new URL('../juce_shell/src/app_compare/PostHelperMacWorkerSession.h', import.meta.url);
+  const worker = readFileSync(path, 'utf8');
+  assert.match(worker, /channel\(launchPostHelperMac\(epoch != 0 \? decision/);
+  assert.match(worker, /verifyPostHelperMacHello\(channel, child, epoch\)\)\s+state_ = State::controlReady/);
+  assert.match(worker, /else\s*\{\s*closePostHelperMacChannel\(channel\);\s*state_ = State::retiring/);
+  assert.match(worker, /! channel.controlAuthenticated\(epoch\)[\s\S]*! route.armedForIngress\(epoch\)[\s\S]*audio.service\(channel, epoch/);
+  assert.match(worker, /if \(route.armedForIngress\(epoch\)\)\s+route.stop\(\);\s*closePostHelperMacChannel\(channel\)/);
+  assert.match(worker, /if \(! pollPostHelperMacRetired\(channel\)\)\s+return false;\s*state_ = State::quiescent/);
+  assert.doesNotMatch(worker, /AudioDevice|::kill\(|std::thread|appRefTrialEndpoint/);
+});
