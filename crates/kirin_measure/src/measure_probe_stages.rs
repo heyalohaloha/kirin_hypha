@@ -1,0 +1,121 @@
+//! U04's stage policy only. This module cannot generate or write audio.
+use crate::measure_probe_gate::Route;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Trial {
+    pub route: Route,
+    pub ordinal: u8,
+    pub peak_cdbfs: i16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VerdictEvidence {
+    pub trial: Trial,
+    pub reached_exact_post: bool,
+    pub heard_by_other_instance: bool,
+    pub peak_gain_db: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Trip {
+    NoPath,
+    Leak,
+    GainTooHigh,
+    StateUnknown,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StageState {
+    AwaitingPress(Trial),
+    Checking(Trial),
+    Complete,
+    Stopped(Trip),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ProbeStages {
+    limit_cdbfs: i16,
+    state: StageState,
+    last_press: u64,
+}
+
+impl ProbeStages {
+    pub fn prepare(route: Route, limit_cdbfs: i16) -> Option<Self> {
+        if route.plan == 0
+            || route.prepare_epoch == 0
+            || route.exact_pair == 0
+            || !(-12_000..=0).contains(&limit_cdbfs)
+        {
+            return None;
+        }
+        Some(Self {
+            limit_cdbfs,
+            state: StageState::AwaitingPress(Trial {
+                route,
+                ordinal: 1,
+                peak_cdbfs: (-6_000i16).min(limit_cdbfs),
+            }),
+            last_press: 0,
+        })
+    }
+
+    pub fn state(&self) -> StageState {
+        self.state
+    }
+
+    /// An explicit, increasing user press, valid for only the expected stage.
+    pub fn press(&mut self, press_seq: u64, expected_trial: Trial) -> bool {
+        if press_seq <= self.last_press {
+            return false;
+        }
+        self.last_press = press_seq;
+        if self.state != StageState::AwaitingPress(expected_trial) {
+            return false;
+        }
+        self.state = StageState::Checking(expected_trial);
+        true
+    }
+
+    /// This moves only the plan. It never arms an audio callback or resumes
+    /// after an interruption. The on-block gate still owns any rendering.
+    pub fn conclude(&mut self, evidence: VerdictEvidence) -> bool {
+        let StageState::Checking(expected) = self.state else {
+            return false;
+        };
+        if evidence.trial != expected {
+            return false;
+        }
+        let trip = if evidence.heard_by_other_instance {
+            Some(Trip::Leak)
+        } else if !evidence.reached_exact_post {
+            Some(Trip::NoPath)
+        } else if let Some(gain) = evidence.peak_gain_db.filter(|value| value.is_finite()) {
+            (gain >= 20.0).then_some(Trip::GainTooHigh)
+        } else if expected.ordinal > 1 {
+            Some(Trip::StateUnknown)
+        } else {
+            None // The first low pilot proves path and leak only.
+        };
+        if let Some(reason) = trip {
+            self.state = StageState::Stopped(reason);
+        } else if expected.ordinal >= 4 && expected.peak_cdbfs == self.limit_cdbfs {
+            self.state = StageState::Complete;
+        } else {
+            let next_level = match expected.ordinal {
+                1 => -4_000,
+                2 => -2_000,
+                _ => expected.peak_cdbfs.saturating_add(600),
+            }
+            .min(self.limit_cdbfs);
+            self.state = StageState::AwaitingPress(Trial {
+                route: expected.route,
+                ordinal: expected.ordinal + 1,
+                peak_cdbfs: next_level,
+            });
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests;

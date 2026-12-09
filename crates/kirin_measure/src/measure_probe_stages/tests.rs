@@ -1,0 +1,96 @@
+use super::*;
+
+const ROUTE: Route = Route {
+    plan: 1,
+    prepare_epoch: 2,
+    exact_pair: 3,
+};
+
+fn ready(stage: &ProbeStages) -> Trial {
+    let StageState::AwaitingPress(trial) = stage.state() else {
+        panic!("no next stage")
+    };
+    trial
+}
+
+fn proof(trial: Trial) -> VerdictEvidence {
+    VerdictEvidence {
+        trial,
+        reached_exact_post: true,
+        heard_by_other_instance: false,
+        peak_gain_db: Some(0.0),
+    }
+}
+
+#[test]
+fn an_exact_new_press_is_required_for_each_stage() {
+    let mut stage = ProbeStages::prepare(ROUTE, 0).unwrap();
+    let mut levels = Vec::new();
+    let mut press = 1;
+    while stage.state() != StageState::Complete {
+        let t = ready(&stage);
+        levels.push(t.peak_cdbfs);
+        assert!(!stage.conclude(proof(t)));
+        assert!(!stage.press(
+            press,
+            Trial {
+                ordinal: t.ordinal + 1,
+                ..t
+            }
+        ));
+        press += 1;
+        assert!(stage.press(press, t));
+        assert!(!stage.conclude(proof(Trial {
+            route: Route {
+                prepare_epoch: 6,
+                ..ROUTE
+            },
+            ..t
+        })));
+        assert!(stage.conclude(proof(t)));
+        assert!(!stage.press(press, t));
+        press += 1;
+    }
+    assert_eq!(levels, [-6000, -4000, -2000, -1400, -800, -200, 0]);
+}
+
+#[test]
+fn each_failure_latches_without_progression() {
+    for (want, reached, leak, gain) in [
+        (Trip::NoPath, false, false, Some(0.0)),
+        (Trip::Leak, true, true, Some(0.0)),
+        (Trip::GainTooHigh, true, false, Some(20.0)),
+    ] {
+        let mut stage = ProbeStages::prepare(ROUTE, -1800).unwrap();
+        let t = ready(&stage);
+        assert!(stage.press(1, t));
+        assert!(stage.conclude(VerdictEvidence {
+            trial: t,
+            reached_exact_post: reached,
+            heard_by_other_instance: leak,
+            peak_gain_db: gain
+        }));
+        assert_eq!(stage.state(), StageState::Stopped(want));
+        assert!(!stage.press(2, t));
+    }
+}
+
+#[test]
+fn low_requested_ceiling_is_never_exceeded_and_unknown_gain_cannot_advance() {
+    let mut stage = ProbeStages::prepare(ROUTE, -6500).unwrap();
+    let first = ready(&stage);
+    assert_eq!(first.peak_cdbfs, -6500);
+    assert!(stage.press(1, first));
+    assert!(stage.conclude(VerdictEvidence {
+        peak_gain_db: None,
+        ..proof(first)
+    }));
+    let lower = ready(&stage);
+    assert_eq!(lower.peak_cdbfs, -6500);
+    assert!(stage.press(2, lower));
+    assert!(stage.conclude(VerdictEvidence {
+        peak_gain_db: None,
+        ..proof(lower)
+    }));
+    assert_eq!(stage.state(), StageState::Stopped(Trip::StateUnknown));
+}
