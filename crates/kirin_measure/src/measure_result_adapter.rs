@@ -18,6 +18,8 @@ pub enum RunFailure {
 pub enum RunState {
     Idle,
     Pending(MeasureTicket),
+    Stopping(MeasureTicket),
+    Partial(MeasureTicket),
     Cancelled(MeasureTicket),
     Failed(MeasureTicket, RunFailure),
     Ready(MeasureTicket),
@@ -29,6 +31,10 @@ pub enum WorkerEvent {
     Complete {
         ticket: MeasureTicket,
         document: Box<MeasureDocument>,
+    },
+    Stopped {
+        ticket: MeasureTicket,
+        document: Option<Box<MeasureDocument>>,
     },
     Failed {
         ticket: MeasureTicket,
@@ -87,29 +93,61 @@ impl MeasureResultAdapter {
     }
 
     pub fn cancel(&mut self, ticket: MeasureTicket) -> Update {
-        if self.state != RunState::Pending(ticket) || !self.owner.cancel(ticket) {
+        if !matches!(
+            self.state,
+            RunState::Pending(current) | RunState::Stopping(current) if current == ticket
+        ) || !self.owner.cancel(ticket)
+        {
             return Update::Stale;
         }
         self.state = RunState::Cancelled(ticket);
         Update::Applied
     }
 
-    pub fn deliver(&mut self, event: WorkerEvent) -> Update {
-        let ticket = match &event {
-            WorkerEvent::Complete { ticket, .. } | WorkerEvent::Failed { ticket, .. } => *ticket,
-        };
+    /// Only records a stop pending at the non-RT owner. The caller must
+    /// independently dispatch Stop and may deliver the partial once stopped.
+    pub fn request_stop(&mut self, ticket: MeasureTicket) -> Update {
         if self.state != RunState::Pending(ticket) {
             return Update::Stale;
         }
+        self.state = RunState::Stopping(ticket);
+        Update::Applied
+    }
+
+    pub fn deliver(&mut self, event: WorkerEvent) -> Update {
+        let allowed = match &event {
+            WorkerEvent::Complete { ticket, .. } => self.state == RunState::Pending(*ticket),
+            WorkerEvent::Stopped { ticket, .. } => self.state == RunState::Stopping(*ticket),
+            WorkerEvent::Failed { ticket, .. } => matches!(
+                self.state, RunState::Pending(current) | RunState::Stopping(current) if current == *ticket
+            ),
+        };
+        if !allowed {
+            return Update::Stale;
+        }
         match event {
-            WorkerEvent::Complete { document, .. } => match self.owner.accept(ticket, *document) {
-                Ok(()) => {
-                    self.state = RunState::Ready(ticket);
-                    Update::Applied
+            WorkerEvent::Complete { ticket, document } => {
+                match self.owner.accept(ticket, *document) {
+                    Ok(()) => {
+                        self.state = RunState::Ready(ticket);
+                        Update::Applied
+                    }
+                    Err(error) => Update::Rejected(error),
                 }
-                Err(error) => Update::Rejected(error),
-            },
-            WorkerEvent::Failed { reason, .. } => {
+            }
+            WorkerEvent::Stopped { ticket, document } => {
+                let Some(document) = document else {
+                    return self.cancel(ticket);
+                };
+                match self.owner.accept_partial(ticket, *document) {
+                    Ok(()) => {
+                        self.state = RunState::Partial(ticket);
+                        Update::Applied
+                    }
+                    Err(error) => Update::Rejected(error),
+                }
+            }
+            WorkerEvent::Failed { ticket, reason } => {
                 if !self.owner.cancel(ticket) {
                     return Update::Stale;
                 }
@@ -119,12 +157,17 @@ impl MeasureResultAdapter {
         }
     }
 
+    fn current_result_ticket(&self) -> Option<MeasureTicket> {
+        match self.state {
+            RunState::Ready(ticket) | RunState::Partial(ticket) => Some(ticket),
+            _ => None,
+        }
+    }
+
     /// Caller invokes this only when opening the user-selected local export
     /// flow. A later chooser supersedes this token, not just its filename.
     pub fn prepare_export(&mut self) -> Option<ExportIntent> {
-        let RunState::Ready(ticket) = self.state else {
-            return None;
-        };
+        let ticket = self.current_result_ticket()?;
         self.owner.result(ticket)?;
         let sequence = self.export_sequence.checked_add(1)?;
         self.export_sequence = sequence;
@@ -150,7 +193,9 @@ impl MeasureResultAdapter {
         intent: ExportIntent,
         local_writer: impl FnOnce(&[u8]) -> io::Result<()>,
     ) -> Result<(), SelectedExportError> {
-        if self.state != RunState::Ready(intent.ticket) || self.pending_export != Some(intent) {
+        if self.current_result_ticket() != Some(intent.ticket)
+            || self.pending_export != Some(intent)
+        {
             return Err(SelectedExportError::StaleIntent);
         }
         self.pending_export = None;
@@ -172,10 +217,7 @@ impl MeasureResultAdapter {
     /// While a new run is pending, failed, or cancelled, its current view
     /// cannot inherit the previously accepted result or enable its export.
     pub fn current_result(&self) -> Option<AcceptedMeasure<'_>> {
-        let RunState::Ready(ticket) = self.state else {
-            return None;
-        };
-        self.owner.result(ticket)
+        self.owner.result(self.current_result_ticket()?)
     }
 }
 
@@ -246,6 +288,73 @@ mod tests {
         accepted.write_local_json(&mut json).unwrap();
         assert_eq!(read_local_json(json.as_slice()).unwrap(), doc);
         assert_eq!(adapter.cancel(fourth), Update::Stale);
+    }
+
+    #[test]
+    fn an_acknowledged_stop_preserves_only_that_runs_partial_points() {
+        use crate::measure_presentation::MeasureState;
+        let (context, doc) = fixture();
+        let mut partial = doc.clone();
+        let gap = &mut partial.results[0].curve[1];
+        gap.state = MeasureState::NotMeasured;
+        gap.value = None;
+        gap.spread = None;
+        let mut adapter = MeasureResultAdapter::new().unwrap();
+        let old = adapter.begin(context.clone()).unwrap();
+        let active = adapter.begin(context.clone()).unwrap();
+        let stopped = |ticket, document: &MeasureDocument| WorkerEvent::Stopped {
+            ticket,
+            document: Some(Box::new(document.clone())),
+        };
+        assert_eq!(adapter.deliver(stopped(active, &partial)), Update::Stale);
+        assert_eq!(adapter.request_stop(old), Update::Stale);
+        assert_eq!(adapter.request_stop(active), Update::Applied);
+        assert_eq!(adapter.state(), RunState::Stopping(active));
+        assert!(adapter.current_result().is_none());
+        assert!(adapter.prepare_export().is_none());
+        assert_eq!(adapter.deliver(stopped(old, &partial)), Update::Stale);
+        assert_eq!(
+            adapter.deliver(WorkerEvent::Complete {
+                ticket: active,
+                document: Box::new(doc.clone()),
+            }),
+            Update::Stale
+        );
+        assert_eq!(
+            adapter.deliver(stopped(active, &doc)),
+            Update::Rejected(RejectResult::InvalidDocument)
+        );
+        assert_eq!(adapter.deliver(stopped(active, &partial)), Update::Applied);
+        assert_eq!(adapter.state(), RunState::Partial(active));
+        let result = adapter.current_result().unwrap();
+        assert_eq!(result.document(), &partial);
+        let curve = result.curve_by_id("response").unwrap().unwrap();
+        assert_eq!(
+            (curve.coverage().evaluated, curve.coverage().planned),
+            (1, 2)
+        );
+        assert!(adapter.current_comparison().is_none());
+        let intent = adapter.prepare_export().unwrap();
+        adapter
+            .write_selected_export(intent, |bytes| {
+                assert_eq!(read_local_json(bytes).unwrap(), partial);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(adapter.deliver(stopped(active, &partial)), Update::Stale);
+
+        let next = adapter.begin(context).unwrap();
+        assert_eq!(adapter.request_stop(next), Update::Applied);
+        assert_eq!(
+            adapter.deliver(WorkerEvent::Stopped {
+                ticket: next,
+                document: None
+            }),
+            Update::Applied
+        );
+        assert_eq!(adapter.state(), RunState::Cancelled(next));
+        assert!(adapter.current_result().is_none());
+        assert!(adapter.prepare_export().is_none());
     }
 
     #[test]
