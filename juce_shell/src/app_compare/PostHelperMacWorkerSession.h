@@ -94,6 +94,7 @@ public:
             return;
         if (route.armedForIngress(epoch))
             route.stop();
+        (void) requestVerifiedPostHelperClose(channel, epoch);
         closePostHelperMacChannel(channel);
         state_ = State::retiring;
     }

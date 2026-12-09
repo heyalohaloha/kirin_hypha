@@ -65,7 +65,8 @@ PostHelperAudioResult forwardVerifiedPostHelperMacAudio(
     PostHelperRefCommands::CaptureAdmission,
     const std::uint8_t*, std::size_t, std::uint64_t nowNs) noexcept;
 
-// Optional bounded, worker-only close notice, after E has been disarmed.
+// Optional nonblocking worker-only close notice after E is disarmed. Always
+// close the channel afterward, even on success; this is not a remote ACK.
 bool requestVerifiedPostHelperClose(const PostHelperMacLaunch&, std::uint64_t currentEpoch) noexcept;
 
 // Retire by closing just our private channel. Poll the owned child without

@@ -150,9 +150,13 @@ bool requestVerifiedPostHelperClose(const PostHelperMacLaunch& launched,
     if (! launched.controlAuthenticated(currentEpoch))
         return false;
     std::array<std::uint8_t, postHelperHelloBytes> frame {};
-    const auto deadline = std::chrono::steady_clock::now() + postHelperHelloTimeout;
-    return writePostHelperPrivateClose(frame.data(), frame.size(), launched.admittedHello)
-        && exchangePostHelperHelloBytes(launched.fd, frame, false, deadline);
+    if (! writePostHelperPrivateClose(frame.data(), frame.size(), launched.admittedHello))
+        return false;
+    // One best-effort write. A full socket or partial delivery never delays
+    // the caller's channel close. The helper treats incomplete frame + EOF as
+    // owner loss; a successful send is not an acknowledgement.
+    return ::send(launched.fd, frame.data(), frame.size(), MSG_DONTWAIT)
+        == static_cast<ssize_t>(frame.size());
 }
 
 void closePostHelperMacChannel(PostHelperMacLaunch& launched) noexcept
