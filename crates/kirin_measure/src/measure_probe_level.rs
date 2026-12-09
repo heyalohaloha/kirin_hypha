@@ -33,7 +33,7 @@ pub fn capture_level(
     let aperture = ((rate_hz as usize + 5) / 10) * layout.channel_count();
     if interleaved.len() < aperture * 4
         || interleaved.len() > aperture * 100
-        || interleaved.len() % aperture != 0
+        || !interleaved.len().is_multiple_of(aperture)
     {
         return Err(ProbeLevelError::InvalidCapture);
     }

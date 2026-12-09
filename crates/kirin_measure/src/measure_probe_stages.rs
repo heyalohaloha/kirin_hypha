@@ -58,10 +58,19 @@ impl ProbeStages {
         {
             return None;
         }
-        let preparation = NEXT_PREPARATION
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-            .ok()?
-            + 1;
+        let mut current = NEXT_PREPARATION.load(Ordering::Relaxed);
+        let preparation = loop {
+            let next = current.checked_add(1)?;
+            match NEXT_PREPARATION.compare_exchange_weak(
+                current,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break next,
+                Err(observed) => current = observed,
+            }
+        };
         Some(Self {
             limit_cdbfs,
             state: StageState::AwaitingPress(Trial {
