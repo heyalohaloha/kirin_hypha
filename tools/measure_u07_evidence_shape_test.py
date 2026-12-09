@@ -1,9 +1,12 @@
 """Synthetic shape regressions only; no DAW or acceptance records."""
 
+import hashlib
 import io
+import tempfile
 import unittest
+from pathlib import Path
 
-from measure_u07_evidence_shape import AXES, CASE_BY_ID, REQUIRED, inspect, inspect_tsv
+from measure_u07_evidence_shape import AXES, CASE_BY_ID, REQUIRED, inspect, inspect_local_fingerprints, inspect_tsv
 
 CANDIDATE = "a" * 40
 
@@ -49,6 +52,18 @@ class StructuralProofTests(unittest.TestCase):
         self.assertIn("A1: scenario does not match canonical row", issues)
         self.assertIn("A2: scenario does not match canonical row", issues)
         self.assertIn("M evidence reused as safety capture", issues)
+
+    def test_explicit_proof_file_matches_bytes_not_its_name(self):
+        payload = b"synthetic test evidence"
+        rows = [{"row": "A0", "capture_sha256": hashlib.sha256(payload).hexdigest()}]
+        with tempfile.TemporaryDirectory() as directory:
+            proof = Path(directory) / "capture.bin"
+            proof.write_bytes(payload)
+            self.assertEqual(inspect_local_fingerprints(rows, [f"A0={proof}"]), [])
+            self.assertIn("A0: proof file not selected", inspect_local_fingerprints(rows, []))
+            self.assertIn("invalid or duplicate --proof ROW=FILE", inspect_local_fingerprints(rows, [f"A0={proof}"] * 2))
+            proof.write_bytes(b"same filename, different content")
+            self.assertIn("A0: selected proof does not match capture hash", inspect_local_fingerprints(rows, [f"A0={proof}"]))
 
     def test_missing_extra_duplicate_or_malformed_fields_never_pass(self):
         rows = fixture()

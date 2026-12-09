@@ -1,10 +1,12 @@
-"""U07 evidence-table shape. Never reads audio or grants release approval."""
+"""U07 evidence-table shape. Hashes only explicitly selected local bytes; never decodes audio or grants approval."""
 
 import argparse
 import csv
+import hashlib
 import json
 import re
 from collections import Counter
+from pathlib import Path
 
 AXES = {axis: {f"{axis}{i}" for i in range(rows)} for axis, rows in (("A", 12), ("B", 4), ("M", 4))}
 # Scenario names from the official U07 RUN-EVIDENCE-TEMPLATE.tsv.
@@ -99,23 +101,73 @@ def inspect(rows, expected_sha):
     return problems
 
 
-def inspect_tsv(stream, expected_sha):
+def read_rows(stream):
     reader = csv.DictReader(stream, delimiter="\t")
     header = reader.fieldnames or []
     repeated = [key for key, count in Counter(header).items() if count > 1]
     if repeated or not REQUIRED.issubset(header):
-        return ["duplicate or missing TSV header"]
-    return inspect(reader, expected_sha)
+        return [], ["duplicate or missing TSV header"]
+    return list(reader), []
+
+
+def inspect_tsv(stream, expected_sha):
+    rows, problems = read_rows(stream)
+    return problems or inspect(rows, expected_sha)
+
+
+def inspect_local_fingerprints(rows, named_files):
+    """Compare approved explicit files only. Matching bytes do not prove a DAW case."""
+    expected = {row["row"].strip(): row["capture_sha256"].strip() for row in rows}
+    supplied = {}
+    problems = []
+    for entry in named_files:
+        ident, separator, path_text = entry.partition("=")
+        if not separator or ident not in expected or not path_text or ident in supplied:
+            problems.append("invalid or duplicate --proof ROW=FILE")
+            continue
+        supplied[ident] = Path(path_text)
+
+    for ident in sorted(expected.keys() - supplied.keys()):
+        problems.append(f"{ident}: proof file not selected")
+    if problems:
+        return problems
+
+    for ident, path in supplied.items():
+        try:
+            if path.is_symlink() or not path.is_file():
+                problems.append(f"{ident}: regular local proof file required")
+                continue
+            with path.open("rb") as stream:
+                digest = hashlib.sha256()
+                for chunk in iter(lambda: stream.read(128 * 1024), b""):
+                    digest.update(chunk)
+                fingerprint = digest.hexdigest()
+        except OSError:
+            problems.append(f"{ident}: cannot read selected proof")
+            continue
+        if fingerprint != expected[ident]:
+            problems.append(f"{ident}: selected proof does not match capture hash")
+    return problems
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tsv")
     parser.add_argument("expected_sha")
+    parser.add_argument("--proof", action="append", default=[], metavar="ROW=FILE")
     args = parser.parse_args()
     with open(args.tsv, encoding="utf-8", newline="") as stream:
-        problems = inspect_tsv(stream, args.expected_sha)
-    print(json.dumps({"shape_complete": not problems, "real_acceptance": "NOT EVALUATED", "issues": problems}))
+        rows, problems = read_rows(stream)
+    problems = problems or inspect(rows, args.expected_sha)
+    shape_complete = not problems
+    if args.proof and shape_complete:
+        problems += inspect_local_fingerprints(rows, args.proof)
+    print(json.dumps({
+        "shape_complete": shape_complete,
+        "local_fingerprints": ("MATCH" if not problems else "NOT MATCHED") if args.proof and shape_complete else "NOT CHECKED",
+        "real_acceptance": "NOT EVALUATED",
+        "issues": problems,
+    }))
     return int(bool(problems))
 
 
