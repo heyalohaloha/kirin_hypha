@@ -185,3 +185,68 @@ fn actual_sweep_and_equal_level_capture_follow_the_same_unity_curve() {
         assert!(first[index].group_delay_seconds.unwrap().abs() <= 1e-8);
     }
 }
+
+#[test]
+fn product_stepped_probe_keeps_each_settled_compressor_level_and_repeat_spread() {
+    use crate::measure_probe_signal::{LevelStep, Probe, ProbePlan};
+
+    const RATE: u32 = 48_000;
+    const FRAMES: usize = 480;
+    const SETTLED: usize = 240;
+    let level_pairs_dbfs: [(f64, f64); 4] = [
+        (-30.0, -30.0),
+        (-18.0, -18.0),
+        (-12.0, -16.5),
+        (-6.0, -15.0),
+    ];
+    let steps = level_pairs_dbfs.map(|(peak_dbfs, _)| LevelStep {
+        frames: FRAMES as u32,
+        peak_dbfs,
+    });
+    let plan = ProbePlan {
+        rate_hz: RATE,
+        seed: 1,
+        sync_peak_dbfs: Some(-30.0),
+        probe: Probe::Steps {
+            hz: 1_000.0,
+            steps: &steps,
+        },
+    };
+    let inputs = std::array::from_fn::<_, 3, _>(|_| plan.build_offline().unwrap());
+    let mut measured = [[0.0_f64; 3]; 4];
+    let peak_to_rms_db = 10.0 * 2.0_f64.log10();
+
+    for (take, input) in inputs.iter().enumerate() {
+        assert_ne!(input.sync_frames(), 0);
+        let body = &input.samples()[input.sync_frames()..];
+        assert_eq!(body.len(), FRAMES * steps.len());
+        // Capture a new buffer for every take. The first five cycles of each
+        // step represent settling, not steady gain. Do not mix them, the
+        // sync prefix, or neighboring levels into the measured RMS.
+        let captured = body
+            .chunks_exact(FRAMES)
+            .zip(level_pairs_dbfs)
+            .flat_map(|(step, (pre_peak, post_peak))| {
+                let gain = 10.0_f64.powf((post_peak - pre_peak) / 20.0);
+                step.iter().enumerate().map(move |(frame, &sample)| {
+                    let scalar = if frame < SETTLED { 0.5 } else { gain };
+                    (f64::from(sample) * scalar) as f32
+                })
+            })
+            .collect::<Vec<_>>();
+        for (step, (pre_peak, post_peak)) in level_pairs_dbfs.into_iter().enumerate() {
+            let end = (step + 1) * FRAMES;
+            let interval = step * FRAMES + SETTLED..end;
+            let gain = static_gain(&body[interval.clone()], &captured[interval]).unwrap();
+            assert!((gain.input_rms_dbfs - (pre_peak - peak_to_rms_db)).abs() < 0.01);
+            assert!((gain.output_rms_dbfs - (post_peak - peak_to_rms_db)).abs() < 0.05);
+            assert!((gain.gain_db - (post_peak - pre_peak)).abs() < 0.05);
+            measured[step][take] = gain.gain_db;
+        }
+    }
+    for takes in measured {
+        let lo = takes.into_iter().fold(f64::INFINITY, f64::min);
+        let hi = takes.into_iter().fold(f64::NEG_INFINITY, f64::max);
+        assert!(hi - lo < 0.01);
+    }
+}
