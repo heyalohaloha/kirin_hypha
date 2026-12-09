@@ -7,12 +7,36 @@ import re
 from collections import Counter
 
 AXES = {axis: {f"{axis}{i}" for i in range(rows)} for axis, rows in (("A", 12), ("B", 4), ("M", 4))}
-ALL_IDS = set().union(*AXES.values())
+# Scenario names from the official U07 RUN-EVIDENCE-TEMPLATE.tsv.
+# An observation for one scenario must not be filed under another row ID.
+CASE_BY_ID = {
+    "A0": "idle before fresh press",
+    "A1": "start playback mid probe",
+    "A2": "start recording mid probe",
+    "A3": "start offline render mid probe",
+    "A4": "start real-time render mid probe",
+    "A5": "bypass mid probe",
+    "A6": "change buffer mid probe",
+    "A7": "unpair mid probe",
+    "A8": "attempt press while playing",
+    "A9": "attempt press while recording",
+    "A10": "attempt press during render",
+    "A11": "no auto resume after interruption",
+    "B0": "independent downstream baseline",
+    "B1": "downstream full measured run and tail",
+    "B2": "isolated alternate route with working leak witness",
+    "B3": "isolated alternate route without witness; no escalation",
+    "M0": "unprocessed time offset",
+    "M1": "stock EQ at +6 dB",
+    "M2": "stock compressor 4:1 settled",
+    "M3": "three runs and spread",
+}
+ALL_IDS = set(CASE_BY_ID)
 SAME = (
     "candidate_sha", "host_and_version", "os_build", "wrapper", "rate_hz",
     "buffer_frames", "channels", "route_id", "clock_sync_reference",
 )
-REQUIRED = {"axis", "row", "result", "observation_point", "positive_control", "capture_sha256", *SAME}
+REQUIRED = {"axis", "row", "case", "result", "observation_point", "positive_control", "capture_sha256", *SAME}
 HEX40 = re.compile(r"[0-9a-f]{40}\Z", re.ASCII)
 HEX64 = re.compile(r"[0-9a-f]{64}\Z", re.ASCII)
 UINT = re.compile(r"(?:0|[1-9][0-9]{0,8})\Z", re.ASCII)
@@ -38,6 +62,8 @@ def inspect(rows, expected_sha):
         if ident in by_id:
             problems.append(f"{ident}: duplicate")
             continue
+        if fields["case"] != CASE_BY_ID[ident]:
+            problems.append(f"{ident}: scenario does not match canonical row")
         by_id[ident] = fields
         if fields["result"] != "PASS":
             problems.append(f"{ident}: claimed PASS missing")
@@ -66,6 +92,10 @@ def inspect(rows, expected_sha):
     for key in ("observation_point", "capture_sha256"):
         if {row[key].casefold() for row in a} & {row[key].casefold() for row in b}:
             problems.append(f"A/B share {key}")
+    measurement = {row["capture_sha256"] for row in complete if row["axis"] == "M"}
+    safety = {row["capture_sha256"] for row in complete if row["axis"] in ("A", "B")}
+    if measurement & safety:
+        problems.append("M evidence reused as safety capture")
     return problems
 
 
