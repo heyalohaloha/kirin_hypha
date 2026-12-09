@@ -16,6 +16,14 @@ void KirinHyphaProcessorBase::requestServiceTimer()
 
 void KirinHyphaProcessorBase::handleAsyncUpdate()
 {
+    startTimer (50);
+    serviceReferencePendingAudition();  // 準備の完了の知らせは次の周期を待たない
+}
+
+void KirinHyphaProcessorBase::timerCallback()
+{
+    // Both direct message-thread scheduling and async scheduling reach this
+    // callback. Do not tie the one-shot POST binding to only the async path.
    #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) \
        && defined (HYPHA_POST_APP_PRODUCT_SERVICE_TARGET) && ! KIRIN_HYPHA_PRE_DISPLAY
     if (role == Role::Post && ! postAppMountAttempted)
@@ -24,12 +32,6 @@ void KirinHyphaProcessorBase::handleAsyncUpdate()
         postAppPort = hypha::app_compare::makeVerifiedMacPostAppProductPort (appRefOutput);
     }
    #endif
-    startTimer (50);
-    serviceReferencePendingAudition();  // 準備の完了の知らせは次の周期を待たない
-}
-
-void KirinHyphaProcessorBase::timerCallback()
-{
     // B-126 + Logic stopped-state fix: non-RT enable poll on the message thread.
     if (! writesEnabled.load (std::memory_order_acquire)
         && enablePending.load (std::memory_order_acquire))

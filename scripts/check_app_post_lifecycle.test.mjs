@@ -591,7 +591,14 @@ test('only deferred macOS POST can mount the explicitly linked product port', ()
   const read = n => readFileSync(new URL('../juce_shell/' + n, import.meta.url), 'utf8');
   const body = read('src/PluginProcessorService.cpp');
   assert.match(read('CMakeLists.txt'), /if\(TARGET hypha_mac_post_app_product_service AND TARGET hypha_app_native_admission\)[\s\S]*target_link_libraries\(\$\{TARGET\} PRIVATE hypha_mac_post_app_product_service\)[\s\S]*HYPHA_POST_APP_PRODUCT_SERVICE_TARGET=1/);
-  assert.match(body, /void KirinHyphaProcessorBase::handleAsyncUpdate\(\)[\s\S]*HYPHA_POST_APP_PRODUCT_SERVICE_TARGET[\s\S]*role == Role::Post && ! postAppMountAttempted[\s\S]*makeVerifiedMacPostAppProductPort \(appRefOutput\)/);
+  const schedule = body.slice(body.indexOf('void KirinHyphaProcessorBase::requestServiceTimer()'),
+                              body.indexOf('void KirinHyphaProcessorBase::timerCallback()'));
+  assert.match(schedule, /isThisTheMessageThread\(\)\)\s*startTimer \(50\);\s*else\s*triggerAsyncUpdate\(\);/);
+  assert.match(schedule, /void KirinHyphaProcessorBase::handleAsyncUpdate\(\)\s*\{\s*startTimer \(50\);/);
+  assert.doesNotMatch(schedule, /makeVerifiedMacPostAppProductPort/);
+  const timerBegin = body.slice(body.indexOf('void KirinHyphaProcessorBase::timerCallback()'),
+                                body.indexOf('// B-126 + Logic stopped-state fix:'));
+  assert.match(timerBegin, /HYPHA_POST_APP_PRODUCT_SERVICE_TARGET[\s\S]*role == Role::Post && ! postAppMountAttempted\)\s*\{\s*postAppMountAttempted = true;\s*postAppPort = hypha::app_compare::makeVerifiedMacPostAppProductPort \(appRefOutput\)/);
   assert.doesNotMatch(read('src/PluginProcessor.cpp'), /makeVerifiedMacPostAppProductPort/);
   assert.match(read('src/PluginProcessorLifecycle.cpp'), /stopTimer\(\);[\s\S]*postAppPort.reset\(\)/);
 });
