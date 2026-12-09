@@ -285,6 +285,30 @@ mod tests {
         near(m.noise_floor_dbfs.unwrap(), db(1e-5 / 2_f64.sqrt()), 0.001);
     }
     #[test]
+    fn known_harmonic_and_in_band_residual_are_not_conflated() {
+        use std::f64::consts::{FRAC_1_SQRT_2, PI};
+        let pre = tone(K as f64, 0.5);
+        let harmonic = tone((3 * K) as f64, 0.0005);
+        // Four mutually orthogonal, in-band non-harmonic components with
+        // total RMS 0.002 times the fundamental RMS.
+        let mut post = pre.clone();
+        for (i, (out, &h)) in post.iter_mut().zip(&harmonic).enumerate() {
+            *out += h;
+            for k in [123, 191, 237, 401] {
+                *out += 0.0005 * (2.0 * PI * k as f64 * i as f64 / N as f64).cos();
+            }
+        }
+        let m = analyze_coherent_tone(&pre, &post, None, FS, K).unwrap();
+        near(m.thd_db, -60.0, 0.001);
+        let residual_power = (0.0005 * FRAC_1_SQRT_2).powi(2) * 5.0;
+        let total_power = (0.5 * FRAC_1_SQRT_2).powi(2) + residual_power;
+        near(
+            m.thdn_db,
+            10.0 * (residual_power / total_power).log10(),
+            0.001,
+        );
+    }
+    #[test]
     fn thd_without_in_band_harmonics_is_out_of_range() {
         let k = 1000;
         let pre = tone(k as f64, 0.5);
