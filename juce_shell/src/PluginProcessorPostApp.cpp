@@ -25,6 +25,8 @@ hypha::app_compare::PostAppRequestResult KirinHyphaProcessorBase::requestPostApp
         {
             const bool returning = action == hypha::app_compare::PostAppAction::returnToA
                 || action == hypha::app_compare::PostAppAction::stop;
+            postAppReturnRequested.store(0, std::memory_order_release);
+            postAppReturnAfterCallback.store(hostProcessHeartbeatValue(), std::memory_order_relaxed);
             postAppReturnObserved.store(0, std::memory_order_release);
             postAppReturnRequested.store(returning ? before.generation : 0, std::memory_order_release);
         }
@@ -45,7 +47,8 @@ hypha::app_compare::PostAppSnapshot KirinHyphaProcessorBase::postAppSnapshot() c
         const auto snapshot = postAppPort->snapshot();
         const auto observed = postAppReturnObserved.load(std::memory_order_acquire);
         const auto witnessCallback = postAppReturnCallback.load(std::memory_order_relaxed);
-        const bool current = witnessCallback != 0 && witnessCallback == hostProcessHeartbeatValue()
+        const auto requestedAfter = postAppReturnAfterCallback.load(std::memory_order_relaxed);
+        const bool current = witnessCallback > requestedAfter && witnessCallback == hostProcessHeartbeatValue()
             && observed == postAppReturnRequested.load(std::memory_order_acquire);
         return hypha::app_compare::presentAuthenticatedPostAppSnapshot(
             snapshot, heartbeatLive(), appRefOutput.observedOutputEpoch(), current ? observed : 0);

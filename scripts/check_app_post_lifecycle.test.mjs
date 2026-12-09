@@ -521,3 +521,13 @@ test('native APP tap requires independent admission and copies only bounded call
   assert.doesNotMatch(audio, /::send|::recv|malloc|lock_guard|std::mutex/);
   assert.match(owner, /retired = true;\s*callbackEpoch.store\(0, std::memory_order_release\);\s*tap.stop\(\);[^\n]*\n\s*for \(auto& item : queue\)\s*clear\(item\)/);
 });
+
+test('POST will not report ordinary A from a callback preceding the return request', () => {
+  const read = name => readFileSync(new URL('../juce_shell/src/' + name, import.meta.url), 'utf8');
+  const control = read('PluginProcessorPostApp.cpp');
+  const callback = read('PluginProcessorAudition.cpp');
+  assert.match(control, /postAppReturnAfterCallback.store\(hostProcessHeartbeatValue\(\)[\s\S]*postAppReturnRequested.store\(returning \? before.generation/);
+  assert.match(control, /witnessCallback > requestedAfter && witnessCallback == hostProcessHeartbeatValue\(\)/);
+  assert.match(callback, /postAppReturnRequested.load \(std::memory_order_acquire\) == appReturning[\s\S]*callback > postAppReturnAfterCallback.load/);
+  assert.match(callback, /ordinaryPostUnchanged && ! referenceAttenuated && ! appRefOutput.armed\(\)/);
+});

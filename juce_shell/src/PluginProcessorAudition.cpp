@@ -110,13 +110,15 @@ void KirinHyphaProcessorBase::processComparisonPaths (
     bool ordinaryPostUnchanged = false;
     processLiveCompare (buffer, clock, bypassed, nonRealtimeMode, referenceRendered,
                         appReturning != 0 ? &ordinaryPostUnchanged : nullptr);
-    if (appReturning != 0)
+    if (appReturning != 0 && postAppReturnRequested.load (std::memory_order_acquire) == appReturning)
     {
+        const auto callback = hostProcessHeartbeatValue();
         const bool verifiedA = ordinaryPostUnchanged && ! referenceAttenuated && ! appRefOutput.armed()
             && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire)
-            && hostTransportReport() == HostTransportReport::playing;
+            && hostTransportReport() == HostTransportReport::playing
+            && callback > postAppReturnAfterCallback.load (std::memory_order_relaxed);
         if (verifiedA)
-            postAppReturnCallback.store (hostProcessHeartbeatValue(), std::memory_order_relaxed);
+            postAppReturnCallback.store (callback, std::memory_order_relaxed);
         postAppReturnObserved.store (verifiedA ? appReturning : 0, std::memory_order_release);
     }
    #else

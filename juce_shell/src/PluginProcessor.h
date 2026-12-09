@@ -417,7 +417,8 @@ private:
     hypha::app_compare::RefOutput appRefOutput {true};
  #if defined (__APPLE__)
     std::unique_ptr<hypha::app_compare::PostHelperProcessorPort> postAppPort;
-    std::atomic<std::uint64_t> postAppReturnRequested {0}, postAppReturnObserved {0}, postAppReturnCallback {0};
+    std::atomic<std::uint64_t> postAppReturnRequested {0}, postAppReturnObserved {0};
+    std::atomic<std::uint64_t> postAppReturnCallback {0}, postAppReturnAfterCallback {0};
  #endif
 #endif
     juce::AudioParameterBool* bypassParam = nullptr;   // owned by AudioProcessor (addParameter)
