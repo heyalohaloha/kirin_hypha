@@ -1,5 +1,6 @@
 //! U05: non-realtime delay estimation from the separately verified pilot.
 //! A result is a local candidate; this module does not publish PairDelay.
+use crate::measure_probe_gate::Route;
 use rustfft::{num_complex::Complex, FftPlanner};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -106,7 +107,7 @@ pub fn estimate_pilot_delay(
     })
 }
 
-pub fn consistent_delay(runs: [PilotDelay; 3]) -> Result<f64, DelayError> {
+fn consistent_delay(runs: [PilotDelay; 3]) -> Result<f64, DelayError> {
     if runs.iter().any(|run| {
         !run.lag_samples.is_finite()
             || run.lag_samples < 0.0
@@ -120,6 +121,59 @@ pub fn consistent_delay(runs: [PilotDelay; 3]) -> Result<f64, DelayError> {
         return Err(DelayError::Unstable);
     }
     Ok(lags[1])
+}
+
+/// Non-RT result tagged with the callback capture epoch and actual sample rate.
+/// This is evidence for one take, not permission to render or write PairDelay.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PilotTake {
+    route: Route,
+    rate_hz: u32,
+    capture_epoch: u64,
+    delay: PilotDelay,
+}
+
+impl PilotTake {
+    pub fn from_capture(
+        route: Route,
+        capture_epoch: u64,
+        rate_hz: u32,
+        reference: &[f32],
+        captured: &[f32],
+        max_lag: usize,
+    ) -> Result<Self, DelayError> {
+        if capture_epoch == 0
+            || route.plan == 0
+            || route.prepare_epoch == 0
+            || route.exact_pair == 0
+        {
+            return Err(DelayError::Invalid);
+        }
+        let delay = estimate_pilot_delay(reference, captured, rate_hz, max_lag)?;
+        Ok(Self {
+            route,
+            rate_hz,
+            capture_epoch,
+            delay,
+        })
+    }
+}
+
+/// Requires three different capture epochs for the same route and rate.
+/// Acceptance by the user and publishing into PairDelay remain separate.
+pub fn consistent_pilot_takes(takes: [PilotTake; 3]) -> Result<f64, DelayError> {
+    let [a, b, c] = takes;
+    if b.route != a.route
+        || c.route != a.route
+        || b.rate_hz != a.rate_hz
+        || c.rate_hz != a.rate_hz
+        || a.capture_epoch == b.capture_epoch
+        || a.capture_epoch == c.capture_epoch
+        || b.capture_epoch == c.capture_epoch
+    {
+        return Err(DelayError::NoProof);
+    }
+    consistent_delay(takes.map(|take| take.delay))
 }
 
 #[cfg(test)]

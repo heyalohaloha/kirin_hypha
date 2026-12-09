@@ -79,3 +79,49 @@ fn three_passes_do_not_hide_real_drift_or_unproved_runs() {
         Err(DelayError::NoProof)
     );
 }
+
+#[test]
+fn reused_capture_or_changed_prepare_epoch_does_not_prove_repeatability() {
+    let route = Route {
+        plan: 1,
+        prepare_epoch: 2,
+        exact_pair: 3,
+    };
+    let take = |capture_epoch, lag_samples| PilotTake {
+        route,
+        rate_hz: 48_000,
+        capture_epoch,
+        delay: PilotDelay {
+            lag_samples,
+            normalized_peak: 0.9,
+        },
+    };
+    let [a, b, c] = [take(9, 64.0), take(11, 64.1), take(10, 64.2)];
+    assert_eq!(consistent_pilot_takes([a, b, c]), Ok(64.1));
+    assert_eq!(consistent_pilot_takes([a, a, c]), Err(DelayError::NoProof));
+    assert_eq!(
+        consistent_pilot_takes([
+            a,
+            b,
+            PilotTake {
+                rate_hz: 44_100,
+                ..c
+            }
+        ]),
+        Err(DelayError::NoProof)
+    );
+    assert_eq!(
+        consistent_pilot_takes([
+            a,
+            b,
+            PilotTake {
+                route: Route {
+                    prepare_epoch: 3,
+                    ..route
+                },
+                ..c
+            }
+        ]),
+        Err(DelayError::NoProof)
+    );
+}
