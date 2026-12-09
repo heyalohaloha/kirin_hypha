@@ -62,17 +62,28 @@ pub struct ExportIntent {
 }
 
 #[derive(Debug)]
+pub enum PrepareExportError {
+    NoCurrentResult,
+    SequenceExhausted,
+    Encode(ExportError),
+}
+
+#[derive(Debug)]
 pub enum SelectedExportError {
     StaleIntent,
-    Encode(ExportError),
     LocalWrite(io::Error),
+}
+
+struct PreparedExport {
+    intent: ExportIntent,
+    bytes: Vec<u8>,
 }
 
 pub struct MeasureResultAdapter {
     owner: MeasureResultOwner,
     state: RunState,
     export_sequence: u64,
-    pending_export: Option<ExportIntent>,
+    pending_export: Option<PreparedExport>,
     locked_repeat: Option<locked_repeat::RepeatProvenance>,
 }
 
@@ -184,47 +195,63 @@ impl MeasureResultAdapter {
         }
     }
 
-    /// Caller invokes this only when opening the user-selected local export
-    /// flow. A later chooser supersedes this token, not just its filename.
+    /// Convenience for consumers that only need to know if export is possible.
     pub fn prepare_export(&mut self) -> Option<ExportIntent> {
-        let ticket = self.current_result_ticket()?;
-        self.owner.result(ticket)?;
-        let sequence = self.export_sequence.checked_add(1)?;
+        self.prepare_export_checked().ok()
+    }
+
+    /// Prepare bounded, final bytes before opening the local file chooser.
+    /// A later chooser supersedes the prior one, not just its filename.
+    pub fn prepare_export_checked(&mut self) -> Result<ExportIntent, PrepareExportError> {
+        let ticket = self
+            .current_result_ticket()
+            .ok_or(PrepareExportError::NoCurrentResult)?;
+        let result = self
+            .owner
+            .result(ticket)
+            .ok_or(PrepareExportError::NoCurrentResult)?;
+        let sequence = self
+            .export_sequence
+            .checked_add(1)
+            .ok_or(PrepareExportError::SequenceExhausted)?;
+        self.pending_export = None;
+        let bytes = encode_local_json(result.document()).map_err(PrepareExportError::Encode)?;
         self.export_sequence = sequence;
         let intent = ExportIntent { ticket, sequence };
-        self.pending_export = Some(intent);
-        Some(intent)
+        self.pending_export = Some(PreparedExport { intent, bytes });
+        Ok(intent)
+    }
+
+    fn pending_export_intent(&self) -> Option<ExportIntent> {
+        self.pending_export.as_ref().map(|prepared| prepared.intent)
     }
 
     pub fn cancel_export(&mut self, intent: ExportIntent) -> bool {
-        if self.pending_export != Some(intent) {
+        if self.pending_export_intent() != Some(intent) {
             return false;
         }
         self.pending_export = None;
         true
     }
 
-    /// Commit a chooser reply once, only while its result is still current.
-    /// The selected destination must not be opened by the caller before
-    /// this callback. Invalid, replayed or oversized output never invokes it.
-    /// The callback owns atomic local file creation, not this adapter.
+    /// Commit the prepared bytes once while their measurement is current.
+    /// The caller must not open the chosen destination before this callback
+    /// and owns atomic local file creation.
     pub fn write_selected_export(
         &mut self,
         intent: ExportIntent,
         local_writer: impl FnOnce(&[u8]) -> io::Result<()>,
     ) -> Result<(), SelectedExportError> {
         if self.current_result_ticket() != Some(intent.ticket)
-            || self.pending_export != Some(intent)
+            || self.pending_export_intent() != Some(intent)
         {
             return Err(SelectedExportError::StaleIntent);
         }
-        self.pending_export = None;
-        let result = self
-            .owner
-            .result(intent.ticket)
+        let prepared = self
+            .pending_export
+            .take()
             .ok_or(SelectedExportError::StaleIntent)?;
-        let bytes = encode_local_json(result.document()).map_err(SelectedExportError::Encode)?;
-        local_writer(&bytes).map_err(SelectedExportError::LocalWrite)
+        local_writer(&prepared.bytes).map_err(SelectedExportError::LocalWrite)
     }
 
     pub fn current_comparison(&self) -> Option<ResultComparison<'_>> {
@@ -375,6 +402,38 @@ mod tests {
         assert_eq!(adapter.state(), RunState::Cancelled(next));
         assert!(adapter.current_result().is_none());
         assert!(adapter.prepare_export().is_none());
+    }
+
+    #[test]
+    fn oversized_result_is_displayable_but_never_opens_a_save_chooser() {
+        use crate::measure_export::MAX_LOCAL_JSON_BYTES;
+        let (context, mut doc) = fixture();
+        doc.condition_name = "x".repeat(MAX_LOCAL_JSON_BYTES + 1);
+        let mut adapter = MeasureResultAdapter::new().unwrap();
+        assert!(matches!(
+            adapter.prepare_export_checked(),
+            Err(PrepareExportError::NoCurrentResult)
+        ));
+        let ticket = adapter.begin(context).unwrap();
+        assert_eq!(
+            adapter.deliver(WorkerEvent::Complete {
+                ticket,
+                document: Box::new(doc)
+            }),
+            Update::Applied
+        );
+        assert!(adapter
+            .current_result()
+            .unwrap()
+            .curve_by_id("response")
+            .unwrap()
+            .is_some());
+        assert!(matches!(
+            adapter.prepare_export_checked(),
+            Err(PrepareExportError::Encode(ExportError::TooLarge))
+        ));
+        assert!(adapter.pending_export_intent().is_none());
+        assert_eq!(adapter.state(), RunState::Ready(ticket));
     }
 
     #[test]
