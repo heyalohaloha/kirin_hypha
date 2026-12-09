@@ -54,6 +54,8 @@ void KirinHyphaProcessorBase::processComparisonPaths (
         {
             processLiveCompare (buffer, clock, bypassed, nonRealtimeMode, true);
            #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+            if (role == Role::Post && appRefOutput.armed())
+                appRefOutput.noteHostBlockWithoutApp();
             if (appReturning != 0) postAppReturnObserved.store (0, std::memory_order_release);
            #endif
             return;

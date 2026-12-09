@@ -252,6 +252,9 @@ int main()
     route.select (true);
     if (route.observedOutputEpoch() != 0 || ! verify (true, ordinary)
         || route.observedOutputEpoch() == 0) return 3;
+    route.noteHostBlockWithoutApp();
+    if (route.observedOutputEpoch() != 0 || ! route.armed()
+        || ! verify (true, ordinary) || route.observedOutputEpoch() != fixture::epoch) return 3;
     for (auto blocked : { R::Callback {false, false, false, false, false, 0},
                           R::Callback {true, true, false, false, false, 0},
                           R::Callback {true, false, true, false, false, 0},

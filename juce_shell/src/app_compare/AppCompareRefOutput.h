@@ -106,6 +106,8 @@ public:
         const auto previousEpoch = outputEpoch.load (std::memory_order_acquire);
         return revision == selectionRevision.load (std::memory_order_acquire) ? previousEpoch : 0;
     }
+    // Audio thread: another exclusive route returned without calling render.
+    void noteHostBlockWithoutApp() noexcept { noteOutput (0); }
     void stop() noexcept
     {
         active.store (false, std::memory_order_release);

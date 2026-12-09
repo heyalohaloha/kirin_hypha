@@ -595,3 +595,13 @@ test('only deferred macOS POST can mount the explicitly linked product port', ()
   assert.doesNotMatch(read('src/PluginProcessor.cpp'), /makeVerifiedMacPostAppProductPort/);
   assert.match(read('src/PluginProcessorLifecycle.cpp'), /stopTimer\(\);[\s\S]*postAppPort.reset\(\)/);
 });
+
+test('a locally owned block retires audible APP evidence when APP render is skipped', () => {
+  const r = n => readFileSync(new URL('../juce_shell/' + n, import.meta.url), 'utf8');
+  const callback = r('src/PluginProcessorAudition.cpp');
+  const block = callback.slice(callback.indexOf('if (localBlindProductSession.render'),
+                               callback.indexOf('// 仕様 A'));
+  assert.match(block, /role == Role::Post && appRefOutput.armed\(\)[\s\S]*noteHostBlockWithoutApp\(\)[\s\S]*return;/);
+  assert.match(r('src/app_compare/AppCompareRefOutput.h'), /noteHostBlockWithoutApp\(\) noexcept \{ noteOutput \(0\); \}/);
+  assert.match(r('tests/AppCompareRefOutputTest.cpp'), /noteHostBlockWithoutApp\(\)[\s\S]*observedOutputEpoch\(\) != 0 \|\| ! route.armed\(\)/);
+});
