@@ -2,6 +2,7 @@
 #include "HelperLive.h"
 #include "HelperLaunchContract.h"
 #include "HelperProductCloseReceiver.h"
+#include "HelperProductAudioSender.h"
 #include "ProductPickerSelection.h"
 #include "TapWireAdapter.h"
 #include <array>
@@ -89,6 +90,20 @@ int syntheticSmoke()
     different = offer;
     ++different.challengeHigh;
     if (product::acceptPostHelperPrivateClose(helloBytes.data(), helloBytes.size(), different)) return 12;
+
+    // Entirely in-memory synthetic frame; no capture or socket writer.
+    mac::ProductAudioFrameEncoder encoder(offer, {48000, 2}, 7, 2, 1, 1, 1);
+    const auto framed = encoder.frame(offer.epoch, true, {{48000,2}, stereo,1,10,7});
+    const auto prefix = mac::ProductAudioFrameEncoder::prefixBytes;
+    if (framed <= prefix || wire::load32(encoder.data()) != framed - prefix
+        || wire::decodeAudio(encoder.data() + prefix, framed - prefix, packet) != wire::Error::none
+        || packet.identity.sessionLow != offer.challengeLow || packet.identity.sessionHigh != offer.challengeHigh
+        || packet.identity.generation != 7 || packet.identity.formatGeneration != 2
+        || encoder.frame(offer.epoch, true, {{48000,2}, stereo,1,11,7}) != 0)
+        return 13;
+    mac::ProductAudioFrameEncoder notPermitted(offer, {48000, 2}, 7, 2, 1, 1, 1);
+    if (notPermitted.frame(offer.epoch, false, {{48000,2}, stereo,1,10,7}) != 0)
+        return 14;
 
     // Fake identities only. An ordinary app can belong to launchd. Neither a
     // row with a re-used PID nor a second click can confirm selection.

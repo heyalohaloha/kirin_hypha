@@ -411,3 +411,15 @@ test('native worker lifetime starts from verified launch and waits for owned ret
   assert.match(worker, /if \(! pollPostHelperMacRetired\(channel\)\)\s+return false;\s*state_ = State::quiescent/);
   assert.doesNotMatch(worker, /AudioDevice|::kill\(|std::thread|appRefTrialEndpoint/);
 });
+
+test('product child encodes admitted audio with the same private identity and a bounded writer', () => {
+  const source = readFileSync(new URL('../juce_shell/tools/app_compare_mac/HelperProductAudioSender.h', import.meta.url), 'utf8');
+  assert.match(source, /adapter.identity = \{control.challengeLow, control.challengeHigh, audioGeneration, formatGeneration\}/);
+  assert.match(source, /currentEpoch != epoch \|\| ! capturePermittedNow/);
+  assert.match(source, /wire::store32\(buffer.data\(\), static_cast<std::uint32_t>\(bytes\)\)/);
+  assert.match(source, /! capturePermittedNow \|\| parent <= 1 \|\| ::getppid\(\) != parent \|\| ! HelperLive::validEndpoint/);
+  assert.match(source, /owner != &encoder \|\| endpoint != fd \|\| encoder.size\(\) != frameSize/);
+  assert.match(source, /attempt < 4/);
+  assert.match(source, /frameSize - offset, MSG_DONTWAIT/);
+  assert.doesNotMatch(source, /AudioDeviceStart|::connect\(|writeFile|parseQaLaunch/);
+});
