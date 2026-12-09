@@ -5,6 +5,7 @@
 #include "HelperProductCloseReceiver.h"
 #include "HelperProductAudioSender.h"
 #include "ProductPickerSheet.h"
+#include "../../src/app_compare/PostHelperPrivateSelection.h"
 #include "TapWireAdapter.h"
 #include <array>
 #include <cerrno>
@@ -130,6 +131,33 @@ int syntheticSmoke()
             && ! selected.select(2, displayed, displayed, 15, 16, false, true).pid
             && selected.select(2, displayed, displayed, 15, 16, true, true).pid == 10;
     }());
+    // Product selection/start are separate from audio and from the QA ABI.
+    std::array<std::uint8_t, product::postHelperSelectionBytes> selectionBytes{}, startBytes{};
+    constexpr product::PostHelperSelection choice {product::PostHelperSelectionKind::selected, 42, 12, 432};
+    constexpr product::PostHelperSelection start {product::PostHelperSelectionKind::start};
+    product::PostHelperSelection decodedChoice {};
+    product::PostHelperSelectionExchange exchange(offer);
+    if (! product::writePostHelperSelection(selectionBytes.data(), selectionBytes.size(), offer, choice)
+        || ! product::writePostHelperSelection(startBytes.data(), startBytes.size(), offer, start)
+        || exchange.start(startBytes.data(), startBytes.size())
+        || exchange.select(selectionBytes.data(), selectionBytes.size() - 1, decodedChoice)
+        || ! exchange.select(selectionBytes.data(), selectionBytes.size(), decodedChoice)
+        || decodedChoice.pid != choice.pid || decodedChoice.birthSeconds != choice.birthSeconds
+        || exchange.select(selectionBytes.data(), selectionBytes.size(), decodedChoice)
+        || ! exchange.start(startBytes.data(), startBytes.size())
+        || exchange.start(startBytes.data(), startBytes.size()))
+        return 16;
+    auto retiredOffer = offer;
+    ++retiredOffer.epoch;
+    if (product::readPostHelperSelection(startBytes.data(), startBytes.size(), retiredOffer,
+                                         product::PostHelperSelectionKind::start, decodedChoice)
+        || product::readPostHelperSelection(selectionBytes.data(), selectionBytes.size(), offer,
+                                            product::PostHelperSelectionKind::start, decodedChoice))
+        return 17;
+    startBytes[32] = 42; // a start cannot choose the process
+    if (product::readPostHelperSelection(startBytes.data(), startBytes.size(), offer,
+                                         product::PostHelperSelectionKind::start, decodedChoice))
+        return 18;
     return 0;
 }
 }
