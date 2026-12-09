@@ -12,6 +12,31 @@ struct PostHelperMacLaunch
     State state = State::notRequested;
     PostHelperBundleAdmission bundle = PostHelperBundleAdmission::missing;
     int pid = -1, fd = -1;
+
+    constexpr PostHelperMacLaunch(State stateIn = State::notRequested,
+                                 PostHelperBundleAdmission bundleIn = PostHelperBundleAdmission::missing,
+                                 int pidIn = -1, int fdIn = -1) noexcept
+        : state(stateIn), bundle(bundleIn), pid(pidIn), fd(fdIn) {}
+
+    PostHelperMacLaunch(const PostHelperMacLaunch&) = delete;
+    PostHelperMacLaunch& operator=(const PostHelperMacLaunch&) = delete;
+
+    // Private hello evidence only. Not permission, selected source, a verified
+    // receiving owner, or audio. Worker checks current process/peer separately.
+    constexpr bool controlAuthenticated(std::uint64_t currentEpoch) const noexcept
+    {
+        return currentEpoch != 0 && currentEpoch == admittedEpoch
+            && fd >= 3 && fd == admittedFd && pid > 1 && pid == admittedPid
+            && bundle == PostHelperBundleAdmission::verified;
+    }
+
+private:
+    std::uint64_t admittedEpoch = 0;
+    int admittedPid = -1, admittedFd = -1;
+
+    friend bool verifyPostHelperMacHello(PostHelperMacLaunch&, PostHelperSpawnIdentity,
+                                         std::uint64_t) noexcept;
+    friend void closePostHelperMacChannel(PostHelperMacLaunch&) noexcept;
 };
 
 // Worker only. Consume the launch action from one verified user selection.
@@ -22,7 +47,7 @@ PostHelperMacLaunch launchPostHelperMac(PostHelperLifecycle::Outcome ownerDecisi
 
 // Still worker only: false means retire the unadmitted child, not retry on
 // another endpoint. Success means the control channel only.
-bool verifyPostHelperMacHello(const PostHelperMacLaunch& launched,
+bool verifyPostHelperMacHello(PostHelperMacLaunch& launched,
                               PostHelperSpawnIdentity child, std::uint64_t epoch) noexcept;
 
 // Retire by closing just our private channel. Poll the owned child without

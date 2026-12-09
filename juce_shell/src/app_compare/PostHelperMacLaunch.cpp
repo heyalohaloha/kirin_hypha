@@ -92,10 +92,11 @@ PostHelperMacLaunch launchPostHelperMac(PostHelperLifecycle::Outcome ownerDecisi
     return {Result::State::spawnedNotAdmitted, admitted, pid, parent.take()};
 }
 
-bool verifyPostHelperMacHello(const PostHelperMacLaunch& launched,
+bool verifyPostHelperMacHello(PostHelperMacLaunch& launched,
                               PostHelperSpawnIdentity child, std::uint64_t epoch) noexcept
 {
     if (launched.state != PostHelperMacLaunch::State::spawnedNotAdmitted
+        || launched.admittedEpoch != 0 || launched.bundle != PostHelperBundleAdmission::verified
         || launched.fd < 3 || launched.pid != child.pid || epoch == 0
         || ! verifyRunningPostHelper(child))
         return false;
@@ -111,11 +112,18 @@ bool verifyPostHelperMacHello(const PostHelperMacLaunch& launched,
         || ! exchangePostHelperHelloBytes(launched.fd, frame, true, deadline)
         || ! readPostHelperHello(frame.data(), frame.size(), reply))
         return false;
-    return admitPostHelperHello(offer, reply, verifyRunningPostHelper(child));
+    if (! admitPostHelperHello(offer, reply, verifyRunningPostHelper(child)))
+        return false;
+    launched.admittedPid = launched.pid;
+    launched.admittedFd = launched.fd;
+    launched.admittedEpoch = epoch;
+    return true;
 }
 
 void closePostHelperMacChannel(PostHelperMacLaunch& launched) noexcept
 {
+    launched.admittedEpoch = 0;
+    launched.admittedFd = launched.admittedPid = -1;
     if (launched.fd >= 3)
     {
         const auto fd = launched.fd;

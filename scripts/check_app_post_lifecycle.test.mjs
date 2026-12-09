@@ -329,3 +329,16 @@ test('processor exposes only an authenticated non-RT product port, not a QA endp
   assert.match(policy, /! heartbeat \|\| observedEpoch != result.generation/);
   assert.match(policy, /result.aOutputConfirmed = false/);
 });
+
+test('only a fresh verified hello latches one private control lifetime, and close revokes it', () => {
+  const read = file => readFileSync(new URL('../juce_shell/src/app_compare/' + file, import.meta.url), 'utf8');
+  const shape = read('PostHelperMacLaunch.h');
+  const native = read('PostHelperMacLaunch.cpp');
+  assert.match(shape, /currentEpoch == admittedEpoch[\s\S]*fd == admittedFd[\s\S]*pid == admittedPid/);
+  assert.match(shape, /PostHelperMacLaunch\(const PostHelperMacLaunch&\) = delete/);
+  assert.match(shape, /private:\s+std::uint64_t admittedEpoch = 0/);
+  assert.match(native, /launched.admittedEpoch != 0 \|\| launched.bundle != PostHelperBundleAdmission::verified/);
+  assert.match(native, /if \(! admitPostHelperHello\(offer, reply, verifyRunningPostHelper\(child\)\)\)\s+return false;\s+launched.admittedPid = launched.pid;\s+launched.admittedFd = launched.fd;\s+launched.admittedEpoch = epoch;/);
+  const retire = native.slice(native.indexOf('void closePostHelperMacChannel'));
+  assert.ok(retire.indexOf('launched.admittedEpoch = 0') < retire.indexOf('::close(fd)'));
+});
