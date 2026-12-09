@@ -46,6 +46,59 @@ public:
         return true;
     }
 
+    // Populate only from the explicit main-thread chooser action. A native
+    // menu carries row indices; its display labels never select a process.
+    bool populateNativeMenu(NSPopUpButton* control, std::uint64_t epoch,
+                            int helper, int host, bool explicitChoose,
+                            bool currentAuthenticatedPeer)
+    {
+        if (! [NSThread isMainThread] || control == nil || ! explicitChoose)
+            return false;
+        [control removeAllItems];
+        [control addItemWithTitle:NSLocalizedString(@"Choose an app", nil)];
+        control.lastItem.enabled = NO;
+        if (! currentAuthenticatedPeer)
+        {
+            retire();
+            return false;
+        }
+        if (! open(epoch, helper, host, NSWorkspace.sharedWorkspace.runningApplications,
+                   explicitChoose, currentAuthenticatedPeer))
+            return false;
+        for (std::size_t i = 0; i < rows.size(); ++i)
+        {
+            const auto& row = rows[i];
+            // NSMenu's addItemWithTitle may collapse equal titles. Distinct
+            // live instances must keep separate rows and explicit choices.
+            NSString* title = [NSString stringWithFormat:@"%@ (%d)", row.displayName, row.shown.pid];
+            [control addItemWithTitle:title];
+            control.lastItem.tag = static_cast<NSInteger>(i + 1);
+        }
+        [control selectItemAtIndex:0];
+        return true;
+    }
+
+    PickerChosenSource confirmFromNativeMenu(NSPopUpButton* control, std::uint64_t epoch,
+                                              bool explicitUserConfirmation,
+                                              bool currentAuthenticatedPeer) noexcept
+    {
+        if (! [NSThread isMainThread] || control == nil)
+            return {};
+        const NSInteger tag = control.selectedItem.tag;
+        if (! currentAuthenticatedPeer)
+        {
+            retire();
+            [control removeAllItems];
+            return {};
+        }
+        if (! explicitUserConfirmation || tag <= 0 || epoch != lastEpoch)
+            return {};
+        auto chosen = confirm(epoch, static_cast<std::size_t>(tag - 1),
+                              explicitUserConfirmation, currentAuthenticatedPeer);
+        [control removeAllItems];
+        return chosen;
+    }
+
     std::size_t size() const noexcept { return [NSThread isMainThread] ? rows.size() : 0; }
     NSString* label(std::size_t row) const noexcept
     {
