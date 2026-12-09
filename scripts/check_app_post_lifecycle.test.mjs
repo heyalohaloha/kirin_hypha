@@ -509,3 +509,15 @@ test('product control has one reader per phase and retires an attempted capture'
   assert.match(source, /if \(startAttempted\)\s*\{\s*startAttempted = false;\s*native.retire\(offer.epoch\)/);
   assert.doesNotMatch(source, /AudioDeviceStart|authorizeAudio|allowE/);
 });
+
+test('native APP tap requires independent admission and copies only bounded callback audio', () => {
+  const p = new URL('../juce_shell/tools/app_compare_mac/HelperProductTapAudioOwner.h', import.meta.url);
+  const owner = readFileSync(p, 'utf8');
+  assert.match(owner, /admission.currentPermission\(offer.epoch\)[\s\S]*approved.epoch != offer.epoch[\s\S]*tap.startProduct/);
+  assert.match(owner, /admission.currentPermission\(epoch\)[\s\S]*tap.service\(authorized\)[\s\S]*writer.send\(fd, parent, \*encoder, authorized\)/);
+  const audio = owner.slice(owner.indexOf('static bool capture'), owner.indexOf('static void invalidate'));
+  assert.match(audio, /block.frames > wire::maxFrames \|\|[\s\S]*>= slots/);
+  assert.match(audio, /std::memcpy[\s\S]*produced.store\(w \+ 1, std::memory_order_release\)/);
+  assert.doesNotMatch(audio, /::send|::recv|malloc|lock_guard|std::mutex/);
+  assert.match(owner, /retired = true;\s*callbackEpoch.store\(0, std::memory_order_release\);\s*tap.stop\(\);[^\n]*\n\s*for \(auto& item : queue\)\s*clear\(item\)/);
+});

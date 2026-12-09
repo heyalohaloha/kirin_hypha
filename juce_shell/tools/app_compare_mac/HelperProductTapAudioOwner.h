@@ -100,8 +100,9 @@ public:
 
     void retire(std::uint64_t generation) noexcept override
     {
-        if (epoch == 0 || epoch != generation)
+        if (epoch == 0 || epoch != generation || retired)
             return;
+        retired = true;
         callbackEpoch.store(0, std::memory_order_release);
         tap.stop(); // fences the callback before clearing the reusable slots
         for (auto& item : queue)
@@ -162,5 +163,6 @@ private:
     SelectedProcessTap tap;
     std::uint64_t epoch = 0;
     int fd = -1, parent = -1;
+    bool retired = false;
 };
 }
