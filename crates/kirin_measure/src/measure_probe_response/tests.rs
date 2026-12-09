@@ -158,3 +158,30 @@ fn sparse_sweep_response_does_not_bridge_a_gap_for_phase_or_group_delay() {
         && bin.phase_radians.is_none()
         && bin.group_delay_seconds.is_none()));
 }
+
+#[test]
+fn actual_sweep_and_equal_level_capture_follow_the_same_unity_curve() {
+    use crate::measure_probe_signal::{Probe, ProbePlan, RESPONSE_FRAMES};
+    let source = ProbePlan {
+        rate_hz: 48_000,
+        seed: 1,
+        sync_peak_dbfs: None,
+        probe: Probe::Sweep { peak_dbfs: -18.0 },
+    }
+    .build_offline()
+    .unwrap();
+    let input = source.samples();
+    assert_eq!(input.len(), RESPONSE_FRAMES as usize);
+    let unity = deconvolve_response(input, input, 48_000, PhaseBasis::Raw).unwrap();
+    let captured = input.iter().map(|&sample| sample * 0.5).collect::<Vec<_>>();
+    let first = deconvolve_response(input, &captured, 48_000, PhaseBasis::Raw).unwrap();
+    for frequency in [100.0, 1_000.0, 5_000.0, 10_000.0] {
+        let index = (frequency * input.len() as f64 / 48_000.0_f64).round() as usize;
+        let known_gain = 20.0 * 0.5_f64.log10();
+        assert!(unity[index].gain_db.unwrap().abs() <= 0.01);
+        assert!(unity[index].phase_radians.unwrap().abs().to_degrees() <= 0.1);
+        assert!((first[index].gain_db.unwrap() - known_gain).abs() <= 0.05);
+        assert!(first[index].phase_radians.unwrap().abs().to_degrees() <= 0.1);
+        assert!(first[index].group_delay_seconds.unwrap().abs() <= 1e-8);
+    }
+}
