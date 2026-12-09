@@ -112,15 +112,29 @@ impl ProbeStages {
 
     /// This moves only the plan. It never arms an audio callback or resumes
     /// after an interruption. The on-block gate still owns any rendering.
-    pub fn conclude(&mut self, evidence: VerdictEvidence) -> bool {
+    pub(crate) fn conclude_after_write(
+        &mut self,
+        evidence: VerdictEvidence,
+        completed_write: bool,
+    ) -> bool {
         let StageState::Checking(expected) = self.state else {
             return false;
         };
         if evidence.trial != expected {
             return false;
         }
+        if !completed_write
+            && evidence.heard_by_other_instance != Some(true)
+            && !evidence
+                .peak_gain_db
+                .is_some_and(|gain| gain.is_finite() && gain >= 20.0)
+        {
+            return false;
+        }
         let trip = if evidence.heard_by_other_instance == Some(true) {
             Some(Trip::Leak)
+        } else if !completed_write {
+            Some(Trip::GainTooHigh)
         } else if evidence.reached_exact_post == Some(false) {
             Some(Trip::NoPath)
         } else if evidence.reached_exact_post.is_none()
@@ -152,6 +166,10 @@ impl ProbeStages {
             });
         }
         true
+    }
+    #[cfg(test)]
+    fn conclude(&mut self, evidence: VerdictEvidence) -> bool {
+        self.conclude_after_write(evidence, true)
     }
 }
 

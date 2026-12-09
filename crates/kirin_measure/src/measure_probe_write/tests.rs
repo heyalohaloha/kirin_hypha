@@ -337,3 +337,48 @@ fn display_snapshot_expires_without_a_callback_or_on_clock_reversal() {
     assert!(writer.stop_test_signal(&mut stages, &mut gate, trial));
     assert!(writer.test_signal_snapshot(&stages).is_none());
 }
+
+#[test]
+fn positive_verdict_waits_for_full_write_but_confirmed_early_leak_stops() {
+    use crate::measure_probe_stages::Trip;
+    let source = table();
+    for early_leak in [false, true] {
+        let mut stages = ProbeStages::prepare(ROUTE, -1800).unwrap();
+        let StageState::AwaitingPress(trial) = stages.state() else {
+            panic!("missing stage")
+        };
+        let mut writer = PreparedProbeWrite::prepare_offline(trial, &source).unwrap();
+        let mut gate = ProbeGate::default();
+        assert!(gate.press(1, ROUTE));
+        assert!(stages.press(1, trial));
+        let mut observation = VerdictEvidence {
+            trial,
+            reached_exact_post: Some(true),
+            heard_by_other_instance: Some(false),
+            peak_gain_db: Some(0.0),
+        };
+        assert!(!writer.conclude_observed_trial(&mut stages, &mut gate, observation));
+        writer.copy_authorized(Decision::MayEmit, &mut [&mut [0.0; 4]], 4);
+        assert!(!writer.conclude_observed_trial(&mut stages, &mut gate, observation));
+        if early_leak {
+            observation.heard_by_other_instance = Some(true);
+            assert!(writer.conclude_observed_trial(&mut stages, &mut gate, observation));
+            assert_eq!(stages.state(), StageState::Stopped(Trip::Leak));
+            assert!(writer.active_test_signal(&stages).is_none());
+            continue;
+        }
+        assert!(matches!(stages.state(), StageState::Checking(_)));
+        let remaining = source.samples().len() - 4;
+        let mut output = vec![0.0; remaining];
+        assert_eq!(
+            writer.copy_authorized(Decision::MayEmit, &mut [&mut output], remaining as u32),
+            WriteResult::Wrote {
+                frames: remaining as u32,
+                finished: true
+            }
+        );
+        assert!(writer.conclude_observed_trial(&mut stages, &mut gate, observation));
+        assert!(matches!(stages.state(), StageState::AwaitingPress(next) if next.ordinal == 2));
+        assert!(writer.active_test_signal(&stages).is_none());
+    }
+}

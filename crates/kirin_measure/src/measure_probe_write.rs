@@ -2,7 +2,7 @@
 //! On the shipping host/format policy (empty) this always preserves output.
 use crate::measure_probe_gate::{BlockEvidence, Decision, ProbeGate, Withhold};
 use crate::measure_probe_signal::ProbeTable;
-use crate::measure_probe_stages::{ProbeStages, StageState, Trial};
+use crate::measure_probe_stages::{ProbeStages, StageState, Trial, VerdictEvidence};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WriteResult {
@@ -104,6 +104,28 @@ impl<'a> PreparedProbeWrite<'a> {
         self.last_emitted_peak = None;
         self.snapshot = None;
         gate.stop_exact(expected.route);
+        true
+    }
+
+    /// Deliver the exact trial's independent observation through the writer.
+    /// Success requires all planned samples; definite early hazards still stop.
+    pub fn conclude_observed_trial(
+        &mut self,
+        stages: &mut ProbeStages,
+        gate: &mut ProbeGate,
+        evidence: VerdictEvidence,
+    ) -> bool {
+        if self.trial != evidence.trial
+            || !self.emitted_this_trial
+            || !stages.conclude_after_write(evidence, self.offset == self.table.samples().len())
+        {
+            return false;
+        }
+        if matches!(stages.state(), StageState::Stopped(_)) {
+            gate.stop_exact(self.trial.route);
+        }
+        self.last_emitted_peak = None;
+        self.snapshot = None;
         true
     }
 
