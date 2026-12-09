@@ -8,7 +8,7 @@ pub(super) fn valid_hardware_units(metric: &Metric, plan: &Plan) -> bool {
     if plan
         .calibration_id
         .as_deref()
-        .is_some_and(|id| crate::path_identity::is_path_safe_component(id))
+        .is_some_and(crate::path_identity::is_path_safe_component)
     {
         return true;
     }
