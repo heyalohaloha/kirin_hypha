@@ -1,5 +1,7 @@
 //! U30 offline level baseline. No I/O, hardware routing or delay publication.
 
+use crate::measure_probe_delay::{consistent_pilot_takes, DelayError, PilotTake};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HardwareContext {
     pub sample_rate_hz: u32,
@@ -81,6 +83,93 @@ pub fn relative_hardware_level(
     })
 }
 
+/// Three independent chirp captures of an interface-only path, bound to
+/// the actual rate and the interface routing/gain configuration.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HardwareDelayBaseline {
+    context: HardwareContext,
+    calibration_id: u64,
+    captures: [PilotTake; 3],
+    lag_samples: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HardwareRoundTripDelay {
+    pub calibration_id: u64,
+    pub hardware_included_samples: f64,
+    pub interface_only_samples: f64,
+    /// Signed comparison, not a correction to apply to the audio stream.
+    pub difference_samples: f64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HardwareDelayError {
+    Invalid,
+    Uncalibrated,
+    Delay(DelayError),
+}
+
+impl HardwareDelayBaseline {
+    pub fn from_interface_only(
+        context: HardwareContext,
+        calibration_id: u64,
+        captures: [PilotTake; 3],
+    ) -> Result<Self, HardwareDelayError> {
+        if calibration_id == 0 {
+            return Err(HardwareDelayError::Invalid);
+        }
+        let lag_samples = verified_hardware_lag(context, captures)?;
+        Ok(Self {
+            context,
+            calibration_id,
+            captures,
+            lag_samples,
+        })
+    }
+}
+
+fn verified_hardware_lag(
+    context: HardwareContext,
+    captures: [PilotTake; 3],
+) -> Result<f64, HardwareDelayError> {
+    if !(8_000..=384_000).contains(&context.sample_rate_hz)
+        || context.input_path_id == 0
+        || context.output_path_id == 0
+        || context.configuration_epoch == 0
+        || captures
+            .iter()
+            .any(|take| take.sample_rate_hz() != context.sample_rate_hz)
+    {
+        return Err(HardwareDelayError::Invalid);
+    }
+    consistent_pilot_takes(captures).map_err(HardwareDelayError::Delay)
+}
+
+pub fn relative_roundtrip_delay(
+    context: HardwareContext,
+    baseline: Option<HardwareDelayBaseline>,
+    captures: [PilotTake; 3],
+) -> Result<HardwareRoundTripDelay, HardwareDelayError> {
+    let baseline = baseline
+        .filter(|baseline| baseline.context == context)
+        .ok_or(HardwareDelayError::Uncalibrated)?;
+    if captures.iter().any(|take| {
+        baseline
+            .captures
+            .iter()
+            .any(|original| take.capture_epoch() == original.capture_epoch())
+    }) {
+        return Err(HardwareDelayError::Delay(DelayError::NoProof));
+    }
+    let hardware_included_samples = verified_hardware_lag(context, captures)?;
+    Ok(HardwareRoundTripDelay {
+        calibration_id: baseline.calibration_id,
+        hardware_included_samples,
+        interface_only_samples: baseline.lag_samples,
+        difference_samples: hardware_included_samples - baseline.lag_samples,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,6 +220,69 @@ mod tests {
         assert_eq!(
             relative_hardware_level(CTX, Some(BASE), -20.0, -17.4),
             Err(HardwareLevelError::Uncalibrated)
+        );
+    }
+
+    #[test]
+    fn hardware_roundtrip_requires_independent_stable_chirps_and_matching_calibration() {
+        use crate::measure_probe_gate::Route;
+        use crate::measure_probe_signal::{Probe, ProbePlan};
+
+        let table = ProbePlan {
+            rate_hz: CTX.sample_rate_hz,
+            seed: 1,
+            sync_peak_dbfs: Some(-30.0),
+            probe: Probe::Sine {
+                hz: 1_000.0,
+                frames: 64,
+                peak_dbfs: -18.0,
+            },
+        }
+        .build_offline()
+        .unwrap();
+        let pilot = &table.samples()[..table.sync_frames()];
+        let captures = |first_epoch, lags: [usize; 3]| {
+            std::array::from_fn(|i| {
+                let mut captured = vec![0.0; pilot.len() + 100];
+                captured[lags[i]..lags[i] + pilot.len()].copy_from_slice(pilot);
+                PilotTake::from_capture(
+                    Route {
+                        plan: 1,
+                        prepare_epoch: 1,
+                        exact_pair: 1,
+                    },
+                    first_epoch + i as u64,
+                    CTX.sample_rate_hz,
+                    pilot,
+                    &captured,
+                    100,
+                )
+                .unwrap()
+            })
+        };
+        let reference = captures(1, [20; 3]);
+        let measured = captures(4, [37; 3]);
+        let baseline = HardwareDelayBaseline::from_interface_only(CTX, 12, reference).unwrap();
+        let relative = relative_roundtrip_delay(CTX, Some(baseline), measured).unwrap();
+        assert_eq!(relative.calibration_id, 12);
+        assert!((relative.hardware_included_samples - 37.0).abs() < 0.01);
+        assert!((relative.interface_only_samples - 20.0).abs() < 0.01);
+        assert!((relative.difference_samples - 17.0).abs() < 0.01);
+        assert_eq!(
+            relative_roundtrip_delay(CTX, Some(baseline), reference),
+            Err(HardwareDelayError::Delay(DelayError::NoProof)),
+        );
+        assert_eq!(
+            relative_roundtrip_delay(CTX, Some(baseline), captures(7, [37, 39, 37])),
+            Err(HardwareDelayError::Delay(DelayError::Unstable)),
+        );
+        let changed = HardwareContext {
+            configuration_epoch: 4,
+            ..CTX
+        };
+        assert_eq!(
+            relative_roundtrip_delay(changed, Some(baseline), measured),
+            Err(HardwareDelayError::Uncalibrated),
         );
     }
 }

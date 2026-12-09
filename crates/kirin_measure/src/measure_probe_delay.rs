@@ -134,6 +134,14 @@ pub struct PilotTake {
 }
 
 impl PilotTake {
+    pub(crate) fn sample_rate_hz(&self) -> u32 {
+        self.rate_hz
+    }
+
+    pub(crate) fn capture_epoch(&self) -> u64 {
+        self.capture_epoch
+    }
+
     pub fn from_capture(
         route: Route,
         capture_epoch: u64,
