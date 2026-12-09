@@ -88,4 +88,42 @@ mod tests {
             Err(ProbeLevelError::InvalidCapture)
         );
     }
+    #[test]
+    fn deterministic_stereo_pink_capture_matches_existing_full_meter() {
+        use crate::measure_probe_signal::{Probe, ProbePlan};
+        let pink = ProbePlan {
+            rate_hz: 48_000,
+            seed: 23,
+            sync_peak_dbfs: None,
+            probe: Probe::Pink {
+                frames: 48_000,
+                peak_dbfs: -18.0,
+            },
+        }
+        .build_offline()
+        .unwrap();
+        let input = pink
+            .samples()
+            .iter()
+            .flat_map(|&v| [v * 0.3, -v])
+            .collect::<Vec<_>>();
+        let actual = capture_level(48_000, LayoutId::Stereo, &input).unwrap();
+        let mut engine =
+            crate::MeasureEngine::new(48_000, ChannelLayout::by_id(LayoutId::Stereo)).unwrap();
+        let per_block = input
+            .chunks_exact(9_600)
+            .map(|chunk| {
+                let f64s = chunk.iter().map(|&v| f64::from(v)).collect::<Vec<_>>();
+                engine.push(&f64s).unwrap()
+            })
+            .collect::<Vec<_>>();
+        let expected_tp = per_block
+            .iter()
+            .filter_map(|r| r.true_peak)
+            .reduce(f64::max)
+            .unwrap();
+        assert!((actual.capture_true_peak_dbtp.unwrap() - expected_tp).abs() <= 1e-12);
+        let expected_m = per_block.last().unwrap().lufs_m.unwrap();
+        assert!((actual.final_lufs_m.unwrap() - expected_m).abs() <= 1e-12);
+    }
 }
