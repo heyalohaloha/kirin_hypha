@@ -249,6 +249,7 @@ mod tests {
                 basis: Basis::Raw,
                 spread: Some(0.0),
                 state: MeasureState::Measured,
+                evidence: None,
                 curve: vec![point(100.0, -1.0), point(200.0, 2.0)],
             }],
             judgment: None,

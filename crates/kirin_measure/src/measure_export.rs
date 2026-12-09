@@ -85,6 +85,8 @@ pub struct Metric {
     pub basis: Basis,
     pub spread: Option<f64>,
     pub state: MeasureState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<PlotEvidence>,
     pub curve: Vec<PlotPoint>,
 }
 
@@ -152,6 +154,7 @@ fn valid_metric(metric: &Metric, sample_rate_hz: u32) -> bool {
         && valid_value(metric.state, metric.value)
         && valid_basis
         && spread(metric.spread)
+        && valid_evidence(metric.state, metric.value, metric.spread, metric.evidence)
         && metric
             .curve
             .iter()
@@ -162,11 +165,26 @@ fn valid_metric(metric: &Metric, sample_rate_hz: u32) -> bool {
             .all(|p| p[0].frequency_hz < p[1].frequency_hz)
 }
 
-fn valid_plot_point(point: &PlotPoint, nyquist_hz: f64) -> bool {
-    let detail_matches_state = match (point.state, point.evidence) {
+fn valid_evidence(
+    state: MeasureState,
+    value: Option<f64>,
+    spread: Option<f64>,
+    evidence: Option<PlotEvidence>,
+) -> bool {
+    match (state, evidence) {
         (_, None) => true,
         (MeasureState::Varying, Some(PlotEvidence::Varying { min, max })) => {
-            min.is_finite() && max.is_finite() && min <= max && (max - min).is_finite()
+            let width = max - min;
+            min.is_finite()
+                && max.is_finite()
+                && min <= max
+                && width.is_finite()
+                && value.is_none_or(|number| (min..=max).contains(&number))
+                && spread.is_none_or(|reported| {
+                    let epsilon =
+                        16.0 * f64::EPSILON * min.abs().max(max.abs()).max(width).max(1.0);
+                    (reported - width).abs() <= epsilon
+                })
         }
         (
             MeasureState::History,
@@ -176,14 +194,34 @@ fn valid_plot_point(point: &PlotPoint, nyquist_hz: f64) -> bool {
             }),
         ) => after_silence.is_finite() && after_loud.is_finite(),
         _ => false,
-    };
+    }
+}
+
+fn valid_plot_point(point: &PlotPoint, nyquist_hz: f64) -> bool {
     point.frequency_hz.is_finite()
         && point.frequency_hz >= 0.0
         // Preserve the requested position, not a fabricated measured value.
         && (point.frequency_hz <= nyquist_hz || point.state == MeasureState::OutOfRange)
         && valid_value(point.state, point.value)
         && spread(point.spread)
-        && detail_matches_state
+        && valid_evidence(point.state, point.value, point.spread, point.evidence)
+}
+
+fn render_evidence(
+    state: MeasureState,
+    value: Option<f64>,
+    evidence: Option<PlotEvidence>,
+) -> VisualPoint {
+    let (a, b) = match evidence {
+        Some(PlotEvidence::Varying { min, max }) => (Some(min), Some(max)),
+        Some(PlotEvidence::History {
+            after_silence,
+            after_loud,
+        }) => (Some(after_silence), Some(after_loud)),
+        None if state == MeasureState::Measured => (value, None),
+        None => (None, None), // No inference from spread or nominal value.
+    };
+    visual_point(state, a, b)
 }
 
 /// A read-only, non-RT projection. It exposes the entire frequency grid to
@@ -192,10 +230,15 @@ pub struct PreparedMetricCurve<'a> {
     pub id: &'a str,
     pub unit: &'a str,
     pub basis: Basis,
+    summary: VisualPoint,
     points: Vec<(f64, VisualPoint)>,
 }
 
 impl PreparedMetricCurve<'_> {
+    pub fn summary(&self) -> VisualPoint {
+        self.summary
+    }
+
     pub fn points(&self) -> &[(f64, VisualPoint)] {
         &self.points
     }
@@ -217,22 +260,17 @@ impl Metric {
             .curve
             .iter()
             .map(|point| {
-                let (a, b) = match point.evidence {
-                    Some(PlotEvidence::Varying { min, max }) => (Some(min), Some(max)),
-                    Some(PlotEvidence::History {
-                        after_silence,
-                        after_loud,
-                    }) => (Some(after_silence), Some(after_loud)),
-                    None if point.state == MeasureState::Measured => (point.value, None),
-                    None => (None, None), // No inference from spread or nominal value.
-                };
-                (point.frequency_hz, visual_point(point.state, a, b))
+                (
+                    point.frequency_hz,
+                    render_evidence(point.state, point.value, point.evidence),
+                )
             })
             .collect();
         Ok(PreparedMetricCurve {
             id: &self.id,
             unit: &self.unit,
             basis: self.basis,
+            summary: render_evidence(self.state, self.value, self.evidence),
             points,
         })
     }

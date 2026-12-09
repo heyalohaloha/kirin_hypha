@@ -38,6 +38,7 @@ fn versioned_json_roundtrip_contains_only_measurement_columns_and_sample_bounds(
             basis: Basis::Raw,
             spread: None,
             state: MeasureState::BelowFloor,
+            evidence: None,
             curve: vec![],
         }],
         judgment: None,
@@ -97,7 +98,33 @@ fn versioned_json_roundtrip_contains_only_measurement_columns_and_sample_bounds(
     write_local_json(&mut buffer, &doc).unwrap();
     let json: serde_json::Value = serde_json::from_slice(&buffer).unwrap();
     assert_eq!(json["source"], serde_json::json!({"mode":"signal"}));
-    doc.results[0].value = Some(0.0);
+    doc.results[0].state = MeasureState::Varying;
+    doc.results[0].spread = Some(0.7);
+    doc.results[0].evidence = Some(PlotEvidence::Varying {
+        min: -3.1,
+        max: -2.4,
+    });
+    buffer.clear();
+    write_local_json(&mut buffer, &doc).unwrap();
+    let accepted = read_local_json(buffer.as_slice()).unwrap();
+    let summary = accepted.results[0].prepare_curve(48_000).unwrap().summary();
+    assert_eq!(
+        summary.mark(),
+        crate::measure_presentation::Mark::Band {
+            min: -3.1,
+            max: -2.4
+        }
+    );
+    assert_eq!(summary.tag(), Some("VARYING"));
+    assert_eq!(summary.ordinary_line_value(), None);
+    let mut contradictory: serde_json::Value = serde_json::from_slice(&buffer).unwrap();
+    contradictory["results"][0]["spread"] = serde_json::json!(0.6);
+    assert!(matches!(
+        read_local_json(serde_json::to_vec(&contradictory).unwrap().as_slice()),
+        Err(ExportError::Invalid)
+    ));
+    doc.results[0].value = Some(0.0); // A nominal value outside the observed bounds is false.
+
     assert!(matches!(
         write_local_json(Vec::new(), &doc),
         Err(ExportError::Invalid)
@@ -160,6 +187,12 @@ fn stored_curve_retains_evidence_and_never_fills_sparse_or_uncertain_points() {
         serde_json::from_value::<Metric>(serde_json::to_value(&metric).unwrap()).unwrap(),
         metric
     );
+    metric.curve[4].spread = Some(3.0);
+    assert!(matches!(
+        metric.prepare_curve(48_000),
+        Err(ExportError::Invalid)
+    ));
+    metric.curve[4].spread = Some(2.0);
     metric.curve[4].state = History;
     assert!(matches!(
         metric.prepare_curve(48_000),
@@ -193,6 +226,7 @@ fn harmonic_targets_above_the_capture_nyquist_remain_explicitly_unmeasured() {
         basis: Basis::Raw,
         spread: None,
         state: MeasureState::Measured,
+        evidence: None,
         curve: vec![
             point(0.0, MeasureState::Measured, Some(0.0)),
             point(22_050.0, MeasureState::Measured, Some(-1.0)),
