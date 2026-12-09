@@ -23,6 +23,7 @@ pub struct PreparedProbeWrite<'a> {
     table: &'a ProbeTable,
     offset: usize,
     last_emitted_peak: Option<f32>,
+    emitted_this_trial: bool,
 }
 
 impl<'a> PreparedProbeWrite<'a> {
@@ -45,6 +46,7 @@ impl<'a> PreparedProbeWrite<'a> {
             table,
             offset: 0,
             last_emitted_peak: None,
+            emitted_this_trial: false,
         })
     }
 
@@ -60,22 +62,20 @@ impl<'a> PreparedProbeWrite<'a> {
         })
     }
 
-    /// Consume the Stop command on the callback owner before processing its
-    /// next block. A stale stop addressed to some other trial has no effect.
+    /// Consume Stop on the callback owner. A click made during output can
+    /// arrive just after the final block concealed the indicator; while the
+    /// same trial is still checking, it must cancel the pending verdict.
     pub fn stop_test_signal(
         &mut self,
         stages: &mut ProbeStages,
         gate: &mut ProbeGate,
         expected: Trial,
     ) -> bool {
-        if self.trial != expected
-            || self.active_test_signal(stages).is_none()
-            || !stages.interrupt(expected)
-        {
+        if self.trial != expected || !self.emitted_this_trial || !stages.interrupt(expected) {
             return false;
         }
         self.last_emitted_peak = None;
-        gate.stop();
+        gate.stop_exact(expected.route);
         true
     }
 
@@ -139,6 +139,7 @@ impl<'a> PreparedProbeWrite<'a> {
         for channel in output {
             channel[..slice.len()].copy_from_slice(slice);
         }
+        self.emitted_this_trial |= !slice.is_empty();
         self.offset = end;
         self.last_emitted_peak = (end < self.table.samples().len()).then(|| {
             slice

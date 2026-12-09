@@ -242,3 +242,43 @@ fn test_signal_indicator_is_hidden_when_the_final_block_finishes() {
     );
     assert_eq!(writer.active_test_signal(&stages), None);
 }
+
+#[test]
+fn stop_clicked_during_output_still_cancels_after_the_final_block() {
+    use crate::measure_probe_stages::{Trip, VerdictEvidence};
+    let source = table();
+    let mut stages = ProbeStages::prepare(ROUTE, -1800).unwrap();
+    let StageState::AwaitingPress(trial) = stages.state() else {
+        panic!("missing stage")
+    };
+    let mut writer = PreparedProbeWrite::prepare_offline(trial, &source).unwrap();
+    let mut gate = ProbeGate::default();
+    assert!(stages.press(1, trial));
+    assert!(gate.press(1, ROUTE));
+    assert!(!writer.stop_test_signal(&mut stages, &mut gate, trial));
+
+    let mut block = [0.0; 64];
+    writer.copy_authorized(Decision::MayEmit, &mut [&mut block], 64);
+    let requested = writer.active_test_signal(&stages).unwrap().trial;
+    writer.copy_authorized(Decision::MayEmit, &mut [&mut block], 64);
+    assert!(gate.finish_exact(trial.route));
+    assert!(writer.active_test_signal(&stages).is_none());
+
+    // The old writer can cancel its own verdict but not stop a different
+    // route which is already owned by another writer.
+    let next_route = Route {
+        prepare_epoch: ROUTE.prepare_epoch + 1,
+        ..ROUTE
+    };
+    assert!(gate.press(2, next_route));
+    assert!(writer.stop_test_signal(&mut stages, &mut gate, requested));
+    assert_eq!(stages.state(), StageState::Stopped(Trip::Interrupted));
+    assert!(!stages.conclude(VerdictEvidence {
+        trial,
+        reached_exact_post: Some(true),
+        heard_by_other_instance: Some(false),
+        peak_gain_db: Some(0.0),
+    }));
+    assert!(gate.finish_exact(next_route));
+    assert!(!writer.stop_test_signal(&mut stages, &mut gate, requested));
+}

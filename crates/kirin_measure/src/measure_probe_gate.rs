@@ -123,6 +123,14 @@ impl ProbeGate {
         self.reset_observation();
     }
 
+    pub(crate) fn stop_exact(&mut self, route: Route) -> bool {
+        if self.pressed != Some(route) {
+            return false;
+        }
+        self.stop();
+        true
+    }
+
     pub fn finish_exact(&mut self, route: Route) -> bool {
         if self.pressed != Some(route) {
             return false;
