@@ -119,10 +119,10 @@ any frequency.
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/media/readme/drum.jpg" alt="DRUM on a drum track: one hit locked, its PRE and POST envelopes, and the transient, strength, crest and sharpness differences">
-<br><b>How the same drum hit changed</b> · TIME / DRUM<br>
-Every hit measured on PRE and POST: transient, strength, crest and sharpness, read as the median of
-up to eight recent hits. Pick an octave band to compare each hit's delay, attack, release and level.
+<img src="docs/media/readme/time.jpg" alt="TIME HISTORY: momentary and short-term loudness and true peak, with PLR, correlation and PSR below">
+<br><b>What changed over time</b> · TIME / HISTORY<br>
+Follow momentary and short-term loudness and true peak, with PLR, correlation and PSR as
+supporting readings.
 </td>
 <td width="50%" valign="top">
 <img src="docs/media/readme/space.jpg" alt="SPACE: stereo trace, L/R balance, correlation and the mono sum">
@@ -165,8 +165,8 @@ compares another version of the same song from the same place.
 </table>
 
 <p align="center">
-<img src="docs/media/readme/tour.gif" width="760" alt="A tour of Kirin Hypha: Hybrid VU, LEVEL, TIME, DRUM, FREQ, SPACE, LISTEN and PRE/POST Blind">
-<br><sub>A tour: Hybrid VU, LEVEL, TIME, DRUM, FREQ, SPACE, LISTEN and PRE/POST Blind</sub>
+<img src="docs/media/readme/tour.gif" width="760" alt="An earlier Kirin Hypha tour">
+<br><sub>Earlier walkthrough: Hybrid VU, LEVEL, TIME, FREQ, SPACE, LISTEN and PRE/POST Blind</sub>
 </p>
 
 In REF, drop an audio file on B to measure a target in the background, or use **MAKE TARGET** to save
@@ -275,7 +275,7 @@ protocol, clock handling, storage failures and service qualification requirement
 | Feature | Standalone | With Kirin OS |
 |---|---|---|
 | Watch mode | ✓ | ✓ |
-| POST on-demand DRUM / FREQ / SHARP / LIVE | ✓ | ✓ |
+| POST on-demand FREQ / SHARP / LIVE | ✓ | ✓ |
 | Local PRE/POST Blind Compare | ✓ | ✓ |
 | Live PRE/POST compare | ✓ | ✓ |
 | Reference A · B · C · V and VERSION BLIND | — | ✓ |
@@ -320,7 +320,7 @@ The manual is in [`docs/manual/`](docs/manual/). Each page starts with a short s
 - <a id="screen-language"></a><a id="keys"></a>[Screen language and keys](docs/manual/screen_and_keys.md):
   the English or Japanese screen and the keyboard shortcuts.
 - <a id="observation-domains"></a>[Observation domains](docs/manual/observation_domains.md): LEVEL,
-  TIME (HISTORY, RUN, DRUM, SHARP, LIVE), FREQ, SPACE and chain time, with the host clock rules for
+  TIME (HISTORY, RUN, SHARP, LIVE), FREQ, SPACE and chain time, with the host clock rules for
   PRE/POST differences.
 - <a id="what-it-measures"></a>[What it measures](docs/manual/what_it_measures.md): every metric
   with its window, unit and standard.

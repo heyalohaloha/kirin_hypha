@@ -1,6 +1,6 @@
 # Observation domains
 
-The pages LEVEL, TIME (HISTORY, RUN, DRUM, SHARP, LIVE), FREQ and SPACE, and the chain time
+The pages LEVEL, TIME (HISTORY, RUN, SHARP, LIVE), FREQ and SPACE, and the chain time
 between PRE and POST. Each section says what the page shows and how PRE/POST differences are
 timed, including which clock each host supplies.
 
@@ -47,62 +47,10 @@ than its own length. It is off until turned on and applies to every POST.
 ## TIME — what happened and when
 
 TIME directly selects **HISTORY**, **RUN** (absolute facts grouped by playback run within the
-selected history), **DRUM** (per-hit attack, on a track or stem), signed **SHARP**, or three absolute
+selected history), signed **SHARP**, or three absolute
 **LIVE** facts. Only the selected optional analyzer runs.
 
 ![TIME HISTORY: M, S and TP over 30 seconds, with PLR, correlation and PSR below](../media/readme/time.jpg)
-
-DRUM answers one question: **how did processing change the same hit?** Put PRE before the
-processing chain and POST after it to compare POST − PRE; with POST alone, read the output hit's
-shape and level. ALL gives the full-band view, and BAND focuses that comparison on a frequency
-region. Adjust processing while LIVE shows incoming hits, then click a hit to LOCK and inspect
-its observation. Return to LIVE to see the next change. LOCK fixes the displayed hit; it does
-not loop or play audio. These readings
-support listening; they do not rate sound quality or prescribe a compressor setting.
-
-DRUM shows six seconds of the PRE/POST envelope and four facts for the selected hit:
-**TRANSIENT** (first-30-ms RMS minus the body RMS), **STRENGTH** (first-30-ms RMS),
-**CREST** (sample peak minus RMS in those 30 ms), and **SHARPNESS** (loudness-weighted perceptual
-sharpness over the first 100 ms, in acum), each as POST − PRE. TRANSIENT describes the head/body
-contrast, STRENGTH its initial level, CREST its peakiness, and SHARPNESS its perceptual sharpness.
-A matched POST hit is measured at the PRE onset, so both sides read the same content samples. A TRANSIENT whose next hit leaves no 20 ms body,
-or whose body is below the −72 dBFS HISTORY floor, shows **—**, with the reason in Facts. In POST, a locked hit can show
-STRENGTH and CREST as soon as its first 30 ms are measured; TRANSIENT and SHARPNESS follow once its
-body is complete. Delta values also require a complete PRE hit and verified mapping.
-A hit cut off before those facts can be measured shows **—** and keeps its reason in Facts. Without PRE, the lanes show POST values.
-
-**BAND**, on DRUM's second header row, filters each hit to one ISO octave band (63 Hz to 8 kHz) on
-PRE and POST and turns the four lanes into **DELAY** (POST arrival − PRE arrival, where the band
-envelope rises through its peak − 20 dB), **ATT** (10 → 90 % of the band peak), **REL** (peak →
-−20 dB) and **LEVEL** (the peak of the band RMS envelope), each as POST − PRE of the same hit.
-ATT and REL measure the hit's envelope, not a compressor's attack/release knobs. DELAY measures
-the two band-arrival times, not the plug-in's reported audio latency. Larger views show the
-hits on number lines. ALL and BAND LIVE use the latest eight completed hits inside the six-second
-window. Audio, worker, publication and unverified mapping still pending are excluded before that
-cohort is selected; older completed hits can fill those positions. Each lane excludes unavailable,
-not-applicable and wholly uninformative intervals and shows a median from one or more informative
-hits. With none it shows **—**. Facts keeps every cohort hit's classification, count and reason,
-including the excluded observations. The UI never recalculates the median. Classification and
-Age sentences and the repeated “Latest hit” or “Locked hit” lane text stay off the main view;
-the existing LIVE/LOCK control and shared caption retain the selection context. Limits keep their direction and are rounded outwards. At 200 % and
-300 % HISTORY shows those hits' average **HEAD** (−20 to +40 ms) and **TAIL** (0 to 300 ms) in that
-band; smaller views keep the same values, units and Facts access in four cards. Click a dot (or use ← → HOME) to lock that hit and
-read its own values and envelopes. LOCK keeps the selected hit when it leaves the visible window;
-its completed values, envelope and original qualification stay together in one bounded snapshot.
-A real source or clock binding change retires it. LIVE returns to its retained summary. ALL LIVE uses
-the same completed-hit cohort as BAND; LOCK alone reads one selected hit. The band hits keep the same producer keys as the full-band navigation. Choosing
-another band analyzes the retained last 7 s again, even while stopped; ALL releases the extra band
-audio. Facts distinguishes silence, an earlier hit still ringing, a next hit cutting the tail,
-unmeasured audio, audio/worker/publication still pending, and missing comparison proof. A measured
-limit remains a limit on the production view; its reason and resolution remain in Facts.
-An older PRE or a band mismatch keeps the requested Δ scope and preserves a reason such as
-`Update PRE` or `No mapping`. It does not substitute POST values for an unavailable Δ. An absolute
-POST snapshot is labelled POST, and its DELAY is not applicable (`No PRE`). Open **Facts** for the
-same adopted values, subset medians, classification counts, per-metric age and measurement spans.
-
-![DRUM BAND example: eight-hit cohort, bounds and average-envelope gaps](../planning/hypha_drum_psr_g2_20261008/drum-v2-900-en.png)
-
-The BAND example uses synthetic measurements to show missing observations and measured bounds.
 
 TIME's PSR has its own target and cutoff: it automatically shows Δ for a selected pair, while the
 main POST/Δ choice still controls M, S, TP, PLR and CORR. TIME PLR belongs to its completed
@@ -124,21 +72,6 @@ without equivalent prefix proof stays unavailable in Δ.
 PSR is supplementary: its `Δ −3.3 dB` or `POST 10.1 dB` reading uses a small, regular-weight
 font and secondary colour, with no equation beside it. M, S and TP remain the main readings.
 
-DRUM reads incoming hits at 30 Hz, fetches ALL/BAND LIVE summaries at 4 Hz and adopts one complete
-stamp every 500 ms. Values, counts, points, envelopes and Facts change together. Within one playback
-pass, main numbers may retain their previous values while a nonempty cohort has newer unfinished hits;
-an empty or wholly unavailable cohort otherwise shows **—**. After a loop wrap or seek, the previous
-main readings and hit count stay visible in the secondary text colour, labelled **Previous**, until
-completed hits supply replacements for the displayed readings in the same observation scope.
-Their original POST/Δ meaning and units stay with them while waiting.
-Measurement and the six-second history restart for the new pass; previous readings never enter its
-medians, history or Facts. With no previous readings, the empty display is unchanged. HOLD retains
-the last value; changing the band, explicitly changing the target, changing the pair, audio format or
-comparison source, or restarting analysis clears previous readings. LOCK responds immediately. TIME updates at 10 Hz.
-Its display clock is separate from measurement and stops where available observations end. The
-view looks back 150 ms; a BAND reading older than 250 ms keeps its age and missing-data reason
-visible in Facts. These readings describe the measured audio and do not judge its quality.
-
 Meter Session I, LRA and MAX TP include every EBU-processed 10 ms block, including the tail before
 Stop. During playback, the ordinary fraction of the next 10 ms chunk keeps MAX TP and PLR
 available for the processed audio. A tail left unprocessed after Stop is reported explicitly:
@@ -146,7 +79,7 @@ MAX TP shows `≥` the confirmed value and PLR shows `---`. I and LRA describe t
 100 ms update boundary. Reset clears the session; pause retains its coverage. Record semantics stay
 unchanged. Capture freezes the displayed facts for a local PNG. If Work attachment v1 cannot retain
 their typed meaning, attachment reports that limitation and offers the same frozen PNG for local save.
-TIME HISTORY/PSR and DRUM require this typed meaning; RUN, SHARP and LIVE remain attachable in v1.
+TIME HISTORY/PSR requires this typed meaning; RUN, SHARP and LIVE remain attachable in v1.
 Saving over an existing PNG replaces it with the complete new image; it does not append a second
 image. A failed write reports failure and preserves the previous file.
 
@@ -295,5 +228,5 @@ MONO is measured on both PRE and POST, so the two can be compared by switching b
 plug-ins. It adds no analyzer, consumes no analysis slot, and runs whether or not SPACE is open.
 
 Two POST optional analyzers may stay active: one can remain on the 2MIX while the other follows the
-working track. A third identifies the owners and waits until one of them leaves DRUM, FREQ, SHARP or LIVE for
+working track. A third identifies the owners and waits until one of them leaves FREQ, SHARP or LIVE for
 another view, or closes.
