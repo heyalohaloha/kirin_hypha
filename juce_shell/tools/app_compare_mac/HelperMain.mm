@@ -5,7 +5,7 @@
 #include "HelperProductCloseReceiver.h"
 #include "HelperProductAudioSender.h"
 #include "ProductPickerSheet.h"
-#include "HelperProductSelectionSession.h"
+#include "HelperProductChooserOwner.h"
 #include "TapWireAdapter.h"
 #include <array>
 #include <cerrno>
