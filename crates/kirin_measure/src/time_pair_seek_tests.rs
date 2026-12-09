@@ -24,6 +24,7 @@ fn series(epoch: u64) -> Vec<TimeRawPoint> {
                 clock_origin: Some(0),
                 playback_start: None,
                 crest: Some(epoch as f64),
+                timing: Default::default(),
                 values: [Some(epoch as f64); 6],
             },
             completed: Instant::now(),

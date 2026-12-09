@@ -429,3 +429,7 @@ mod transport_lag_tests;
 #[cfg(test)]
 #[path = "time_pair_w5_tests.rs"]
 mod time_pair_w5_tests;
+
+#[cfg(test)]
+#[path = "pair_timing_exchange_tests.rs"]
+mod pair_timing_exchange_tests;
