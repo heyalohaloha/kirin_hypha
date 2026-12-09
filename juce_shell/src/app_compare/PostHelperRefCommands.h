@@ -82,6 +82,14 @@ public:
         return apply(epoch, Event::sourceChosen);
     }
 
+    Decision observeChoiceCancelled(std::uint64_t epoch) noexcept
+    {
+        if (! isCurrent(epoch) || outcome.phase != Phase::choosing)
+            return ignored(Request::unavailable);
+        changePending = false;
+        return apply(epoch, Event::stop);
+    }
+
     Decision observeCaptureReady(std::uint64_t epoch, SourceEvidence proof,
                                  CaptureAdmission permission, bool verifiedCurrentPacket) noexcept
     {

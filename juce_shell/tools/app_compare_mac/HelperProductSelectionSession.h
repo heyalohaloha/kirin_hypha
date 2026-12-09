@@ -48,6 +48,23 @@ public:
         return true;
     }
 
+    // A local cancellation is a terminal control fact, not a selection.
+    // The parent still verifies the exact peer and private session.
+    bool reportCancellation() noexcept
+    {
+        bool sent = false;
+        if (result == Result::idle && ! grant && filled == 0 && endpointCurrent())
+        {
+            std::array<std::uint8_t, postHelperSelectionBytes> frame {};
+            const auto deadline = Clock::now() + postHelperHelloTimeout;
+            sent = writePostHelperSelection(frame.data(), frame.size(), session,
+                       {PostHelperSelectionKind::cancelled})
+                && exchangePostHelperHelloBytes(fd, frame, false, deadline) && endpointCurrent();
+        }
+        retire();
+        return sent;
+    }
+
     Result pollStart() noexcept
     {
         if (result == Result::retired || result == Result::closeRequested)

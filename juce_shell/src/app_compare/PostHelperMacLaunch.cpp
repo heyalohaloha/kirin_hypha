@@ -176,20 +176,28 @@ PostHelperChoiceRead pollVerifiedPostHelperChoice(PostHelperMacLaunch& launched,
         return reject();
     if (used != bytes.size())
         return Result::pending;
-    if (! verifyRunningPostHelper(launched.admittedChild)
-        || ! readPostHelperSelection(bytes.data(), bytes.size(), launched.admittedHello,
-                                     PostHelperSelectionKind::selected, selected))
+    if (! verifyRunningPostHelper(launched.admittedChild))
+        return reject();
+    PostHelperSelection cancelled {};
+    const bool confirmed = readPostHelperSelection(bytes.data(), bytes.size(), launched.admittedHello,
+                                                   PostHelperSelectionKind::selected, selected);
+    const bool wasCancelled = ! confirmed
+        && readPostHelperSelection(bytes.data(), bytes.size(), launched.admittedHello,
+                                  PostHelperSelectionKind::cancelled, cancelled);
+    if (! confirmed && ! wasCancelled)
         return reject();
     bytes.fill(0);
     used = 0;
+    // This message ends the one-shot choice lane even when no source was selected.
     launched.reportedChoice = true;
-    return Result::confirmed;
+    launched.confirmedChoice = confirmed;
+    return confirmed ? Result::confirmed : Result::cancelled;
 }
 
 bool sendVerifiedPostHelperStart(PostHelperMacLaunch& launched, std::uint64_t currentEpoch) noexcept
 {
     if (! launched.controlAuthenticated(currentEpoch)
-        || ! launched.reportedChoice || launched.authorizedStart
+        || ! launched.confirmedChoice || launched.authorizedStart
         || ! verifyRunningPostHelper(launched.admittedChild))
         return false;
     launched.authorizedStart = true; // never retransmit a possibly partial start
@@ -236,7 +244,7 @@ void closePostHelperMacChannel(PostHelperMacLaunch& launched) noexcept
     launched.admittedEpoch = 0;
     launched.admittedHello = {};
     launched.admittedChild = {};
-    launched.reportedChoice = launched.authorizedStart = false;
+    launched.reportedChoice = launched.confirmedChoice = launched.authorizedStart = false;
     launched.pendingChoice.fill(0);
     launched.choiceFilled = 0;
     launched.choiceDeadline = {};

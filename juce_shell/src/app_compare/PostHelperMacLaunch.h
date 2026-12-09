@@ -10,7 +10,7 @@
 #if defined(__APPLE__)
 namespace hypha::app_compare
 {
-enum class PostHelperChoiceRead { idle, pending, confirmed, retired };
+enum class PostHelperChoiceRead { idle, pending, confirmed, cancelled, retired };
 
 struct PostHelperMacLaunch
 {
@@ -41,7 +41,7 @@ private:
     int admittedPid = -1, admittedFd = -1;
     PostHelperHello admittedHello {};
     PostHelperSpawnIdentity admittedChild {};
-    bool reportedChoice = false, authorizedStart = false;
+    bool reportedChoice = false, confirmedChoice = false, authorizedStart = false;
     std::array<std::uint8_t, postHelperSelectionBytes> pendingChoice {};
     std::size_t choiceFilled = 0;
     std::chrono::steady_clock::time_point choiceDeadline {};

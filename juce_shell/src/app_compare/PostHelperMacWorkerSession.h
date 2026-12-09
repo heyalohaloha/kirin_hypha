@@ -64,6 +64,12 @@ public:
         const auto step = pollVerifiedPostHelperChoice(channel, epoch, report);
         if (step == Result::idle || step == Result::pending)
             return step;
+        if (step == Result::cancelled)
+        {
+            (void) owner.observeChoiceCancelled(epoch);
+            retire(route);
+            return step;
+        }
         if (step != Result::confirmed || ! verifyPostHelperMacSource(channel, epoch, report)
             || owner.observeChoice(epoch, {static_cast<int>(report.pid), report.birthSeconds,
                 report.birthMicros, true, true}).result != PostAppRequestResult::accepted)
