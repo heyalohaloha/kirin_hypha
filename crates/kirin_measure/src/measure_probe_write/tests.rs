@@ -71,10 +71,9 @@ fn shipping_allowlist_keeps_pre_buffer_bit_exact_even_with_a_prepared_table() {
 #[test]
 fn deny_on_following_block_never_leaks_a_tail_or_advances_the_cursor() {
     let table = table();
-    let trial = Trial {
-        route: ROUTE,
-        ordinal: 1,
-        peak_cdbfs: -6000,
+    let stages = ProbeStages::prepare(ROUTE, -6000).unwrap();
+    let StageState::AwaitingPress(trial) = stages.state() else {
+        panic!("missing stage")
     };
     let mut prepared = PreparedProbeWrite::prepare_offline(trial, &table).unwrap();
     let mut original = [0.25f32; 32];
@@ -100,10 +99,9 @@ fn deny_on_following_block_never_leaks_a_tail_or_advances_the_cursor() {
 
 #[test]
 fn the_offline_table_must_fit_the_authorized_stage_level() {
-    let trial = Trial {
-        route: ROUTE,
-        ordinal: 1,
-        peak_cdbfs: -7000,
+    let stages = ProbeStages::prepare(ROUTE, -7000).unwrap();
+    let StageState::AwaitingPress(trial) = stages.state() else {
+        panic!("missing stage")
     };
     let source = table();
     assert!(PreparedProbeWrite::prepare_offline(trial, &source).is_none());
@@ -112,10 +110,9 @@ fn the_offline_table_must_fit_the_authorized_stage_level() {
 #[test]
 fn final_partial_block_leaves_host_suffix_bit_exact_in_both_channels() {
     let source = table();
-    let trial = Trial {
-        route: ROUTE,
-        ordinal: 1,
-        peak_cdbfs: -6000,
+    let stages = ProbeStages::prepare(ROUTE, -6000).unwrap();
+    let StageState::AwaitingPress(trial) = stages.state() else {
+        panic!("missing stage")
     };
     let mut prepared = PreparedProbeWrite::prepare_offline(trial, &source).unwrap();
     prepared.offset = source.samples().len() - 2;
@@ -281,4 +278,37 @@ fn stop_clicked_during_output_still_cancels_after_the_final_block() {
     }));
     assert!(gate.finish_exact(next_route));
     assert!(!writer.stop_test_signal(&mut stages, &mut gate, requested));
+}
+
+#[test]
+fn stale_stop_from_a_previous_preparation_cannot_interrupt_same_route() {
+    let source = table();
+    let mut first = ProbeStages::prepare(ROUTE, -1800).unwrap();
+    let StageState::AwaitingPress(old_trial) = first.state() else {
+        panic!("missing first stage")
+    };
+    assert!(first.press(1, old_trial));
+    let mut old_writer = PreparedProbeWrite::prepare_offline(old_trial, &source).unwrap();
+    old_writer.copy_authorized(Decision::MayEmit, &mut [&mut [0.0; 4]], 4);
+    let stale_stop = old_writer.active_test_signal(&first).unwrap().trial;
+
+    let mut next = ProbeStages::prepare(ROUTE, -1800).unwrap();
+    let StageState::AwaitingPress(current) = next.state() else {
+        panic!("missing new stage")
+    };
+    assert_eq!(
+        (old_trial.route, old_trial.ordinal),
+        (current.route, current.ordinal)
+    );
+    assert_ne!(old_trial, current);
+    assert!(next.press(1, current));
+    let mut writer = PreparedProbeWrite::prepare_offline(current, &source).unwrap();
+    writer.copy_authorized(Decision::MayEmit, &mut [&mut [0.0; 4]], 4);
+    let mut gate = ProbeGate::default();
+    assert!(gate.press(1, ROUTE));
+    assert!(!writer.stop_test_signal(&mut next, &mut gate, stale_stop));
+    assert!(!old_writer.stop_test_signal(&mut next, &mut gate, stale_stop));
+    assert_eq!(writer.active_test_signal(&next).unwrap().trial, current);
+    assert!(writer.stop_test_signal(&mut next, &mut gate, current));
+    assert!(writer.active_test_signal(&next).is_none());
 }

@@ -1,8 +1,12 @@
 //! U04's stage policy only. This module cannot generate or write audio.
 use crate::measure_probe_gate::Route;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_PREPARATION: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Trial {
+    pub(crate) preparation: u64,
     pub route: Route,
     pub ordinal: u8,
     pub peak_cdbfs: i16,
@@ -36,7 +40,7 @@ pub enum StageState {
     Stopped(Trip),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct ProbeStages {
     limit_cdbfs: i16,
     state: StageState,
@@ -44,6 +48,8 @@ pub struct ProbeStages {
 }
 
 impl ProbeStages {
+    /// Reserve a new preparation identity off the audio thread.
+    /// Even a rebuilt stage on the same route cannot inherit stale UI events.
     pub fn prepare(route: Route, limit_cdbfs: i16) -> Option<Self> {
         if route.plan == 0
             || route.prepare_epoch == 0
@@ -52,9 +58,14 @@ impl ProbeStages {
         {
             return None;
         }
+        let preparation = NEXT_PREPARATION
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .ok()?
+            + 1;
         Some(Self {
             limit_cdbfs,
             state: StageState::AwaitingPress(Trial {
+                preparation,
                 route,
                 ordinal: 1,
                 peak_cdbfs: (-6_000i16).min(limit_cdbfs),
@@ -126,9 +137,9 @@ impl ProbeStages {
             }
             .min(self.limit_cdbfs);
             self.state = StageState::AwaitingPress(Trial {
-                route: expected.route,
                 ordinal: expected.ordinal + 1,
                 peak_cdbfs: next_level,
+                ..expected
             });
         }
         true
