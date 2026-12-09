@@ -29,6 +29,14 @@ pub enum RunState {
     Ready(MeasureTicket),
 }
 
+/// The worker reports observed counts, not a rate or prediction. Adaptive
+/// measurement may discover additional planned points while running.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RunProgress {
+    pub evaluated: u32,
+    pub planned: u32,
+}
+
 /// An event from the existing analysis owner. Every event carries the ticket
 /// issued for that dispatch; ambient/current UI selection is not substituted.
 pub enum WorkerEvent {
@@ -85,6 +93,7 @@ pub struct MeasureResultAdapter {
     export_sequence: u64,
     pending_export: Option<PreparedExport>,
     locked_repeat: Option<locked_repeat::RepeatProvenance>,
+    progress: Option<RunProgress>,
 }
 
 impl MeasureResultAdapter {
@@ -95,6 +104,7 @@ impl MeasureResultAdapter {
             export_sequence: 0,
             pending_export: None,
             locked_repeat: None,
+            progress: None,
         })
     }
 
@@ -107,7 +117,31 @@ impl MeasureResultAdapter {
         self.state = RunState::Pending(ticket);
         self.pending_export = None;
         self.locked_repeat = None;
+        self.progress = None;
         Some(ticket)
+    }
+
+    /// Only the exact active worker can advance counts. The display freezes
+    /// while awaiting stop acknowledgement and never inherits another run.
+    pub fn report_progress(&mut self, ticket: MeasureTicket, next: RunProgress) -> bool {
+        if self.state != RunState::Pending(ticket)
+            || next.planned == 0
+            || next.evaluated > next.planned
+            || self
+                .progress
+                .is_some_and(|old| next.evaluated < old.evaluated || next.planned < old.planned)
+        {
+            return false;
+        }
+        self.progress = Some(next);
+        true
+    }
+
+    pub fn current_progress(&self) -> Option<RunProgress> {
+        match self.state {
+            RunState::Pending(_) | RunState::Stopping(_) => self.progress,
+            _ => None,
+        }
     }
 
     pub fn cancel(&mut self, ticket: MeasureTicket) -> Update {
@@ -269,230 +303,5 @@ impl MeasureResultAdapter {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::tests::fixture;
-    use super::*;
-    use crate::measure_export::read_local_json;
-
-    #[test]
-    fn stale_completion_or_failure_cannot_replace_active_presentation() {
-        let (context, doc) = fixture();
-        let complete = |ticket| WorkerEvent::Complete {
-            ticket,
-            document: Box::new(doc.clone()),
-        };
-        let mut adapter = MeasureResultAdapter::new().unwrap();
-        assert_eq!(adapter.state(), RunState::Idle);
-        let first = adapter.begin(context.clone()).unwrap();
-        assert_eq!(adapter.deliver(complete(first)), Update::Applied);
-        assert!(adapter.current_result().is_some());
-        let second = adapter.begin(context.clone()).unwrap();
-        assert_eq!(adapter.state(), RunState::Pending(second));
-        assert!(adapter.current_result().is_none());
-        assert_eq!(adapter.deliver(complete(first)), Update::Stale);
-        assert_eq!(
-            adapter.deliver(WorkerEvent::Failed {
-                ticket: first,
-                reason: RunFailure::AnalysisFailed,
-            }),
-            Update::Stale
-        );
-
-        let mut wrong = doc.clone();
-        wrong.post_instance_id = "12345678-1234-4000-8000-000000000003".into();
-        assert_eq!(
-            adapter.deliver(WorkerEvent::Complete {
-                ticket: second,
-                document: Box::new(wrong)
-            }),
-            Update::Rejected(RejectResult::ContextMismatch)
-        );
-        assert_eq!(adapter.state(), RunState::Pending(second));
-        assert!(adapter.current_result().is_none());
-        assert_eq!(adapter.cancel(second), Update::Applied);
-        assert_eq!(adapter.deliver(complete(second)), Update::Stale);
-        assert_eq!(adapter.state(), RunState::Cancelled(second));
-
-        let third = adapter.begin(context.clone()).unwrap();
-        assert_eq!(
-            adapter.deliver(WorkerEvent::Failed {
-                ticket: third,
-                reason: RunFailure::SourceUnavailable,
-            }),
-            Update::Applied
-        );
-        assert_eq!(
-            adapter.state(),
-            RunState::Failed(third, RunFailure::SourceUnavailable)
-        );
-        assert!(adapter.current_result().is_none());
-        assert_eq!(adapter.deliver(complete(third)), Update::Stale);
-
-        let fourth = adapter.begin(context).unwrap();
-        assert_eq!(adapter.deliver(complete(fourth)), Update::Applied);
-        let accepted = adapter.current_result().unwrap();
-        let mut json = Vec::new();
-        accepted.write_local_json(&mut json).unwrap();
-        assert_eq!(read_local_json(json.as_slice()).unwrap(), doc);
-        assert_eq!(adapter.cancel(fourth), Update::Stale);
-    }
-
-    #[test]
-    fn an_acknowledged_stop_preserves_only_that_runs_partial_points() {
-        use crate::measure_presentation::MeasureState;
-        let (context, doc) = fixture();
-        let mut partial = doc.clone();
-        let gap = &mut partial.results[0].curve[1];
-        gap.state = MeasureState::NotMeasured;
-        gap.value = None;
-        gap.spread = None;
-        let mut adapter = MeasureResultAdapter::new().unwrap();
-        let old = adapter.begin(context.clone()).unwrap();
-        let active = adapter.begin(context.clone()).unwrap();
-        let stopped = |ticket, document: &MeasureDocument| WorkerEvent::Stopped {
-            ticket,
-            document: Some(Box::new(document.clone())),
-        };
-        assert_eq!(adapter.deliver(stopped(active, &partial)), Update::Stale);
-        assert_eq!(adapter.request_stop(old), Update::Stale);
-        assert_eq!(adapter.request_stop(active), Update::Applied);
-        assert_eq!(adapter.state(), RunState::Stopping(active));
-        assert!(adapter.current_result().is_none());
-        assert!(adapter.prepare_export().is_none());
-        assert_eq!(adapter.deliver(stopped(old, &partial)), Update::Stale);
-        assert_eq!(
-            adapter.deliver(WorkerEvent::Complete {
-                ticket: active,
-                document: Box::new(doc.clone()),
-            }),
-            Update::Stale
-        );
-        assert_eq!(
-            adapter.deliver(stopped(active, &doc)),
-            Update::Rejected(RejectResult::InvalidDocument)
-        );
-        assert_eq!(adapter.deliver(stopped(active, &partial)), Update::Applied);
-        assert_eq!(adapter.state(), RunState::Partial(active));
-        let result = adapter.current_result().unwrap();
-        assert_eq!(result.document(), &partial);
-        let curve = result.curve_by_id("response").unwrap().unwrap();
-        assert_eq!(
-            (curve.coverage().evaluated, curve.coverage().planned),
-            (1, 2)
-        );
-        assert!(adapter.current_comparison().is_none());
-        let intent = adapter.prepare_export().unwrap();
-        adapter
-            .write_selected_export(intent, |bytes| {
-                assert_eq!(read_local_json(bytes).unwrap(), partial);
-                Ok(())
-            })
-            .unwrap();
-        assert_eq!(adapter.deliver(stopped(active, &partial)), Update::Stale);
-
-        let next = adapter.begin(context).unwrap();
-        assert_eq!(adapter.request_stop(next), Update::Applied);
-        assert_eq!(
-            adapter.deliver(WorkerEvent::Stopped {
-                ticket: next,
-                document: None
-            }),
-            Update::Applied
-        );
-        assert_eq!(adapter.state(), RunState::Cancelled(next));
-        assert!(adapter.current_result().is_none());
-        assert!(adapter.prepare_export().is_none());
-    }
-
-    #[test]
-    fn oversized_result_is_displayable_but_never_opens_a_save_chooser() {
-        use crate::measure_export::MAX_LOCAL_JSON_BYTES;
-        let (context, mut doc) = fixture();
-        doc.condition_name = "x".repeat(MAX_LOCAL_JSON_BYTES + 1);
-        let mut adapter = MeasureResultAdapter::new().unwrap();
-        assert!(matches!(
-            adapter.prepare_export_checked(),
-            Err(PrepareExportError::NoCurrentResult)
-        ));
-        let ticket = adapter.begin(context).unwrap();
-        assert_eq!(
-            adapter.deliver(WorkerEvent::Complete {
-                ticket,
-                document: Box::new(doc)
-            }),
-            Update::Applied
-        );
-        assert!(adapter
-            .current_result()
-            .unwrap()
-            .curve_by_id("response")
-            .unwrap()
-            .is_some());
-        assert!(matches!(
-            adapter.prepare_export_checked(),
-            Err(PrepareExportError::Encode(ExportError::TooLarge))
-        ));
-        assert!(adapter.pending_export_intent().is_none());
-        assert_eq!(adapter.state(), RunState::Ready(ticket));
-    }
-
-    #[test]
-    fn export_rechecks_the_selected_ticket_before_opening_any_destination() {
-        let (context, first_doc) = fixture();
-        let mut next_doc = first_doc.clone();
-        next_doc.measured_at_unix_ms += 1;
-        let mut adapter = MeasureResultAdapter::new().unwrap();
-        let first = adapter.begin(context.clone()).unwrap();
-        assert!(adapter.prepare_export().is_none());
-        adapter.deliver(WorkerEvent::Complete {
-            ticket: first,
-            document: Box::new(first_doc),
-        });
-        let old_dialog = adapter.prepare_export().unwrap();
-        let second = adapter.begin(context).unwrap();
-        assert!(matches!(
-            adapter.write_selected_export(old_dialog, |_| panic!("stale export wrote")),
-            Err(SelectedExportError::StaleIntent)
-        ));
-        adapter.deliver(WorkerEvent::Complete {
-            ticket: second,
-            document: Box::new(next_doc.clone()),
-        });
-
-        let replaced = adapter.prepare_export().unwrap();
-        let cancelled = adapter.prepare_export().unwrap();
-        assert!(matches!(
-            adapter.write_selected_export(replaced, |_| panic!("replaced export wrote")),
-            Err(SelectedExportError::StaleIntent)
-        ));
-        assert!(adapter.cancel_export(cancelled));
-        assert!(matches!(
-            adapter.write_selected_export(cancelled, |_| panic!("cancelled export wrote")),
-            Err(SelectedExportError::StaleIntent)
-        ));
-
-        let failed = adapter.prepare_export().unwrap();
-        assert!(matches!(
-            adapter.write_selected_export(failed, |_| Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "fixture"
-            ))),
-            Err(SelectedExportError::LocalWrite(_))
-        ));
-        assert!(matches!(
-            adapter.write_selected_export(failed, |_| panic!("replayed export wrote")),
-            Err(SelectedExportError::StaleIntent)
-        ));
-        let selected = adapter.prepare_export().unwrap();
-        adapter
-            .write_selected_export(selected, |bytes| {
-                assert_eq!(read_local_json(bytes).unwrap(), next_doc);
-                Ok(())
-            })
-            .unwrap();
-        assert!(matches!(
-            adapter.write_selected_export(selected, |_| panic!("duplicate export wrote")),
-            Err(SelectedExportError::StaleIntent)
-        ));
-    }
-}
+#[path = "measure_result_adapter_tests.rs"]
+mod tests;
