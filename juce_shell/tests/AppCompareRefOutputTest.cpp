@@ -39,7 +39,12 @@ constexpr bool productFormatOnly()
     changed.rateHz = 44100;
     if (app::agreePostHelperAudioFormat(hello, changed, expected, 1000).rateHz != 0)
         return false;
-    return app::agreePostHelperAudioFormat(hello, expected, expected, 1000).maximumAgeNs == 1000;
+    const auto armed = app::agreePostHelperAudioFormat(hello, expected, expected, 1000);
+    return armed.maximumAgeNs == 1000
+        && app::stillMatchesPostHelperAudioFormat(armed, f::epoch, expected, 1000)
+        && ! app::stillMatchesPostHelperAudioFormat(armed, f::epoch, changed, 1000)
+        && ! app::stillMatchesPostHelperAudioFormat(armed, f::epoch, expected, 999)
+        && ! app::stillMatchesPostHelperAudioFormat(armed, f::epoch + 1, expected, 1000);
 }
 static_assert(productFormatOnly());
 

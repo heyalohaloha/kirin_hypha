@@ -142,7 +142,9 @@ public:
     // Once the same lifetime has a separately selected source, OS consent,
     // and an armed private receiver, the existing pump may handle one turn.
     PostHelperMacAudioPump::Result readAudio(RefOutput& route,
-                                            PostHelperRefCommands::CaptureAdmission permission) noexcept
+                                            PostHelperRefCommands::CaptureAdmission permission,
+                                            PostHelperAudioFormatOffer expected,
+                                            std::uint64_t maximumAgeNs) noexcept
     {
         using Result = PostHelperMacAudioPump::Result;
         using Admission = PostHelperRefCommands::CaptureAdmission;
@@ -155,7 +157,8 @@ public:
         }
         if (! approvedIngress || ! route.armedForIngress(epoch))
             return Result::inactive;
-        if (! verifyPostHelperMacSource(channel, epoch, selectedSource))
+        if (! stillMatchesPostHelperAudioFormat(*approvedIngress, epoch, expected, maximumAgeNs)
+            || ! verifyPostHelperMacSource(channel, epoch, selectedSource))
         {
             retire(route);
             return Result::retired;

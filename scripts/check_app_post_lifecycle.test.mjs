@@ -618,3 +618,10 @@ test('POST callbacks that skip comparisons cannot prolong output evidence', () =
   assert.match(normal, /pushPairedAnalysis \(0,[^\n]*\);[^}]*noteHostBlockWithoutPostAppOutput\(\);[^}]*return;/);
   assert.match(double, /feedNoMeasurement \(static_cast<uint32_t> \(channels\)\);\s*\}[^}]*noteHostBlockWithoutPostAppOutput\(\);[^}]*return;/);
 });
+
+test('active native APP transport retires before reading on changed independent format evidence', () => {
+  const r = n => readFileSync(new URL('../juce_shell/src/app_compare/' + n, import.meta.url), 'utf8');
+  const session = r('PostHelperMacWorkerSession.h');
+  assert.match(session, /stillMatchesPostHelperAudioFormat\(\*approvedIngress, epoch, expected, maximumAgeNs\)[\s\S]*retire\(route\);[\s\S]*audio.service\(/);
+  assert.match(r('PostHelperMacProductOwner.h'), /readAudio\(route, facts.permission, facts.expected, facts.maximumFrameAgeNs\)/);
+});

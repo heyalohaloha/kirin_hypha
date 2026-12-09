@@ -178,7 +178,7 @@ private:
             if (! route.armedForIngress(lastEpoch) && commands.preparingCurrentSource(lastEpoch))
                 (void) child->armApprovedIngress(commands, route, facts.receiverQuiescent, facts.offered,
                                                   facts.expected, facts.maximumFrameAgeNs, facts.permission);
-            (void) child->readAudio(route, facts.permission);
+            (void) child->readAudio(route, facts.permission, facts.expected, facts.maximumFrameAgeNs);
             if (const auto admitted = child->admitObservedAudio(commands, route, facts.permission))
                 if (! dispatchPostHelperEffect(*this, lastEpoch, admitted->effect))
                     child->retire(route);
