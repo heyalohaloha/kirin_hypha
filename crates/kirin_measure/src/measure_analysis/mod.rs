@@ -2,3 +2,4 @@
 pub mod aliasing;
 pub mod harmonics;
 pub mod intermodulation;
+pub mod time_response;
