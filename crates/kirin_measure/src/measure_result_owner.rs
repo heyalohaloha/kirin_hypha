@@ -175,6 +175,20 @@ impl AcceptedMeasure<'_> {
             .transpose()
     }
 
+    /// Select one display/export series by its canonical ID, not the current
+    /// row order. Unknown IDs do not fall back to a different measurement.
+    pub fn curve_by_id(
+        &self,
+        metric_id: &str,
+    ) -> Result<Option<PreparedMetricCurve<'_>>, ExportError> {
+        self.document
+            .results
+            .iter()
+            .find(|metric| metric.id == metric_id)
+            .map(|metric| metric.prepare_curve(self.document.sample_rate_hz))
+            .transpose()
+    }
+
     pub fn write_local_json(&self, sink: impl Write) -> Result<(), ExportError> {
         write_local_json(sink, self.document)
     }
@@ -312,6 +326,48 @@ mod tests {
         );
         assert!(owner.result(cancelled).is_none());
         assert!(owner.result(current).is_some());
+    }
+
+    #[test]
+    fn named_curve_and_local_document_agree_even_if_rows_are_reordered() {
+        let (context, mut doc) = fixture();
+        let mut different = doc.results[0].clone();
+        different.id = "second-series".into();
+        different.value = Some(42.0);
+        doc.results.insert(0, different);
+
+        let mut ambiguous = doc.clone();
+        ambiguous.results[0].id = doc.results[1].id.clone();
+        let mut owner = MeasureResultOwner::new().unwrap();
+        let ticket = owner.begin(context).unwrap();
+        assert_eq!(
+            owner.accept(ticket, ambiguous.clone()),
+            Err(RejectResult::InvalidDocument)
+        );
+        assert!(owner.result(ticket).is_none());
+        assert!(matches!(
+            write_local_json(Vec::new(), &ambiguous),
+            Err(ExportError::Invalid)
+        ));
+        let invalid_json = serde_json::to_vec(&ambiguous).unwrap();
+        assert!(matches!(
+            read_local_json(invalid_json.as_slice()),
+            Err(ExportError::Invalid)
+        ));
+
+        owner.accept(ticket, doc).unwrap();
+        let accepted = owner.result(ticket).unwrap();
+        let curve = accepted.curve_by_id("response").unwrap().unwrap();
+        assert_eq!(curve.summary().ordinary_line_value(), Some(0.0));
+        assert!(accepted.curve_by_id("RESPONSE").unwrap().is_none());
+        let mut json = Vec::new();
+        accepted.write_local_json(&mut json).unwrap();
+        let reopened = read_local_json(json.as_slice()).unwrap();
+        assert_eq!(reopened.results[1].id, curve.id);
+        assert_eq!(
+            reopened.results[1].value,
+            curve.summary().ordinary_line_value()
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! U31 local, non-realtime measurement document. No audio, paths or sender.
 use crate::measure_presentation::{ordinary_segments, visual_point, MeasureState, VisualPoint};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::io::{self, Read, Write};
 
 pub const SCHEMA_VERSION: u16 = 1;
@@ -394,10 +395,11 @@ pub(crate) fn valid_capture_plan(
 }
 
 pub(crate) fn validate(doc: &MeasureDocument) -> Result<(), ExportError> {
+    let mut ids = HashSet::new();
     let valid_metrics = doc
         .results
         .iter()
-        .all(|metric| valid_metric(metric, doc.sample_rate_hz));
+        .all(|metric| ids.insert(metric.id.as_str()) && valid_metric(metric, doc.sample_rate_hz));
     if doc.schema_version != SCHEMA_VERSION
         || !valid_capture_plan(doc.source, &doc.plan, doc.sample_rate_hz, doc.buffer_frames)
         || !valid_metrics
