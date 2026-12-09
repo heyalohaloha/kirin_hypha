@@ -33,14 +33,16 @@ public:
 
     std::size_t frame(std::uint64_t currentEpoch, bool capturePermittedNow, const TapBlock& block) noexcept
     {
-        if (frameBytes != 0)
-            return 0;
+        // Revocation or epoch loss takes precedence over backpressure.
+        // A queued frame from the retired source must not survive to send().
         if (! valid || currentEpoch != epoch || ! capturePermittedNow
             || block.format.rate != approvedFormat.rate || block.format.channels != approvedFormat.channels)
         {
             clear();
             return 0;
         }
+        if (frameBytes != 0)
+            return 0;
         const auto bytes = adapter.encode(block, buffer.data() + prefixBytes, buffer.size() - prefixBytes);
         if (! bytes)
         {
@@ -89,7 +91,8 @@ public:
                 bool capturePermittedNow) noexcept
     {
         using Clock = std::chrono::steady_clock;
-        if (! capturePermittedNow || parent <= 1 || ::getppid() != parent || ! HelperLive::validEndpoint(fd, parent)
+        if (retired || ! capturePermittedNow || parent <= 1 || ::getppid() != parent
+            || ! HelperLive::validEndpoint(fd, parent)
             || encoder.size() == 0)
             return retire(encoder);
         if (offset == 0)
@@ -125,6 +128,9 @@ public:
     }
 
 private:
+    // A partial transfer may have reached the peer. Retry after retirement
+    // requires a new private session, never a new frame on this writer.
+    bool retired = false;
     std::size_t offset = 0, frameSize = 0;
     ProductAudioFrameEncoder* owner = nullptr;
     int endpoint = -1;
@@ -139,6 +145,7 @@ private:
     {
         encoder.clear();
         reset();
+        retired = true;
         return Result::retired;
     }
 };

@@ -1,3 +1,4 @@
+#include <algorithm>
 #import <AppKit/AppKit.h>
 #include "HelperLive.h"
 #include "HelperLaunchContract.h"
@@ -104,6 +105,15 @@ int syntheticSmoke()
     mac::ProductAudioFrameEncoder notPermitted(offer, {48000, 2}, 7, 2, 1, 1, 1);
     if (notPermitted.frame(offer.epoch, false, {{48000,2}, stereo,1,10,7}) != 0)
         return 14;
+
+    // If consent is revoked while queued, the old frame must be erased and
+    // even a subsequent affirmative value cannot re-arm that encoder.
+    if (encoder.frame(offer.epoch, false, {{48000,2}, stereo,1,11,7}) != 0
+        || encoder.size() != 0
+        || ! std::all_of(encoder.data(), encoder.data() + framed,
+                        [](std::uint8_t byte) { return byte == 0; })
+        || encoder.frame(offer.epoch, true, {{48000,2}, stereo,1,12,7}) != 0)
+        return 15;
 
     // Fake identities only. An ordinary app can belong to launchd. Neither a
     // row with a re-used PID nor a second click can confirm selection.
