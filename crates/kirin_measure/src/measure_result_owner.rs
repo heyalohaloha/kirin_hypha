@@ -159,7 +159,7 @@ impl AcceptedMeasure<'_> {
         self.document
             .results
             .get(index)
-            .map(|metric| metric.prepare_curve())
+            .map(|metric| metric.prepare_curve(self.document.sample_rate_hz))
             .transpose()
     }
 

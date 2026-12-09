@@ -1,0 +1,186 @@
+use super::*;
+
+#[test]
+fn versioned_json_roundtrip_contains_only_measurement_columns_and_sample_bounds() {
+    let mut doc = MeasureDocument {
+        schema_version: SCHEMA_VERSION,
+        hypha_version: "1.1.60".into(),
+        os: "macOS".into(),
+        wrapper: Wrapper::Au,
+        measured_at_unix_ms: 1,
+        daw: "Logic".into(),
+        sample_rate_hz: 48_000,
+        buffer_frames: 128,
+        project_hash: "fixture-hash".into(),
+        pre_instance_id: 1,
+        post_instance_id: 2,
+        pair_name: String::new(),
+        source: Source::Sound {
+            start_sample: 16,
+            end_sample_exclusive: 256,
+        },
+        condition_name: String::new(),
+        plan: Plan {
+            id: "plan".into(),
+            signal: None,
+            seed: None,
+            levels_dbfs: vec![],
+            frequencies_hz: vec![],
+            duration_samples: 240,
+            repeats: 3,
+            delay_samples: None,
+            calibration_id: None,
+        },
+        results: vec![Metric {
+            id: "gain".into(),
+            unit: "dB".into(),
+            value: None,
+            basis: Basis::Raw,
+            spread: None,
+            state: MeasureState::BelowFloor,
+            curve: vec![],
+        }],
+        judgment: None,
+    };
+    let mut buffer = Vec::new();
+    write_local_json(&mut buffer, &doc).unwrap();
+    assert_eq!(read_local_json(buffer.as_slice()).unwrap(), doc);
+    let mut json: serde_json::Value = serde_json::from_slice(&buffer).unwrap();
+    assert_eq!(json["results"][0]["state"], "below_floor");
+    assert_eq!(json["source"]["start_sample"], 16);
+    assert_eq!(json["source"].as_object().unwrap().len(), 3);
+    json["source"]["audio_samples"] = serde_json::json!([0.5, 0.2]);
+    assert!(serde_json::from_value::<MeasureDocument>(json).is_err());
+
+    doc.source = Source::Signal;
+    doc.plan.signal = Some(SignalKind::Sweep);
+    buffer.clear();
+    write_local_json(&mut buffer, &doc).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&buffer).unwrap();
+    assert_eq!(json["source"], serde_json::json!({"mode":"signal"}));
+    doc.results[0].value = Some(0.0);
+    assert!(matches!(
+        write_local_json(Vec::new(), &doc),
+        Err(ExportError::Invalid)
+    ));
+}
+
+#[test]
+fn local_read_limits_input_before_parsing_and_rejects_multiple_documents() {
+    let input = io::repeat(b' ').take(MAX_LOCAL_JSON_BYTES as u64 + 1);
+    assert!(matches!(read_local_json(input), Err(ExportError::TooLarge)));
+    assert!(matches!(
+        read_local_json(&b"{}{}"[..]),
+        Err(ExportError::Json(_))
+    ));
+}
+
+#[test]
+fn stored_curve_retains_evidence_and_never_fills_sparse_or_uncertain_points() {
+    use crate::measure_presentation::Mark;
+    use MeasureState::*;
+    let mut metric: Metric = serde_json::from_value(serde_json::json!({
+        "id":"response", "unit":"dB", "basis":{"kind":"raw"},
+        "value":null, "spread":null, "state":"varying",
+        "curve":[
+            {"frequency_hz":100,"state":"measured","value":-1.0,"spread":0.0},
+            {"frequency_hz":200,"state":"measured","value":1.0,"spread":0.0},
+            {"frequency_hz":300,"state":"varying","value":0.0,"spread":2.0},
+            {"frequency_hz":400,"state":"measured","value":2.0,"spread":0.01},
+            {"frequency_hz":500,"state":"varying","value":null,"spread":2.0,
+             "evidence":{"kind":"varying","min":-2.0,"max":0.0}},
+            {"frequency_hz":600,"state":"history","value":null,"spread":null,
+             "evidence":{"kind":"history","after_silence":-3.0,"after_loud":-5.0}}
+        ]
+    }))
+    .unwrap();
+    {
+        let curve = metric.prepare_curve(48_000).unwrap();
+        assert_eq!(
+            curve.ordinary_segments().collect::<Vec<_>>(),
+            [[(100.0, -1.0), (200.0, 1.0)]]
+        );
+        assert_eq!(curve.points()[2].1.mark(), Mark::Gap);
+        assert_eq!(curve.points()[2].1.tag(), Some("VARYING"));
+        assert_eq!(
+            curve.points()[4].1.mark(),
+            Mark::Band {
+                min: -2.0,
+                max: 0.0
+            }
+        );
+        assert_eq!(
+            curve.points()[5].1.mark(),
+            Mark::History {
+                after_silence: -3.0,
+                after_loud: -5.0
+            }
+        );
+    }
+    assert_eq!(
+        serde_json::from_value::<Metric>(serde_json::to_value(&metric).unwrap()).unwrap(),
+        metric
+    );
+    metric.curve[4].state = History;
+    assert!(matches!(
+        metric.prepare_curve(48_000),
+        Err(ExportError::Invalid)
+    ));
+    metric.curve[4].state = Varying;
+    metric.curve[4].evidence = Some(PlotEvidence::Varying {
+        min: 1.0,
+        max: -1.0,
+    });
+    assert!(matches!(
+        metric.prepare_curve(48_000),
+        Err(ExportError::Invalid)
+    ));
+}
+
+#[test]
+fn harmonic_targets_above_the_capture_nyquist_remain_explicitly_unmeasured() {
+    use crate::measure_presentation::Mark;
+    let point = |frequency_hz, state, value| PlotPoint {
+        frequency_hz,
+        state,
+        value,
+        spread: None,
+        evidence: None,
+    };
+    let mut metric = Metric {
+        id: "harmonics".into(),
+        unit: "dB".into(),
+        value: Some(0.0),
+        basis: Basis::Raw,
+        spread: None,
+        state: MeasureState::Measured,
+        curve: vec![
+            point(0.0, MeasureState::Measured, Some(0.0)),
+            point(22_050.0, MeasureState::Measured, Some(-1.0)),
+            point(23_000.0, MeasureState::Measured, Some(-9.0)),
+        ],
+    };
+    assert!(metric.prepare_curve(48_000).is_ok());
+    assert!(matches!(
+        metric.prepare_curve(44_100),
+        Err(ExportError::Invalid)
+    ));
+    metric.curve[2].state = MeasureState::History;
+    assert!(matches!(
+        metric.prepare_curve(44_100),
+        Err(ExportError::Invalid)
+    ));
+    metric.curve[2].state = MeasureState::OutOfRange;
+    assert!(matches!(
+        metric.prepare_curve(44_100),
+        Err(ExportError::Invalid)
+    ));
+    metric.curve[2].value = None;
+    let curve = metric.prepare_curve(44_100).unwrap();
+    assert_eq!(curve.points()[2].1.tag(), Some("OUT OF RANGE"));
+    assert_eq!(curve.points()[2].1.mark(), Mark::Missing);
+    assert_eq!(
+        curve.ordinary_segments().collect::<Vec<_>>(),
+        [[(0.0, 0.0), (22_050.0, -1.0)]],
+    );
+}
