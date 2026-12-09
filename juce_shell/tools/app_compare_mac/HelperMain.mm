@@ -6,6 +6,7 @@
 #include "HelperProductAudioSender.h"
 #include "ProductPickerSheet.h"
 #include "HelperProductAppReceiver.h"
+#include "HelperProductTapAudioOwner.h"
 #include "TapWireAdapter.h"
 #include <array>
 #include <cerrno>
