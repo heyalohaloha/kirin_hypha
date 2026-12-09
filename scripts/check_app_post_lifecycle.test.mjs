@@ -342,3 +342,14 @@ test('only a fresh verified hello latches one private control lifetime, and clos
   const retire = native.slice(native.indexOf('void closePostHelperMacChannel'));
   assert.ok(retire.indexOf('launched.admittedEpoch = 0') < retire.indexOf('::close(fd)'));
 });
+
+test('helper routes the product mode separately and never attests a missing receiver', () => {
+  const read = file => readFileSync(new URL('../juce_shell/tools/app_compare_mac/' + file, import.meta.url), 'utf8');
+  const main = read('HelperMain.mm').split('int main(').at(-1);
+  const entry = read('HelperProductEntry.h');
+  assert.ok(main.indexOf('matchProductBootstrapArguments(') < main.indexOf('parseQaLaunch('));
+  assert.match(main, /return mac::runProductHelperEntry\(argc, argv, nullptr\)/);
+  assert.match(entry, /! receiver \|\| ! receiver->canAcceptPrivateControl\(\)\)\s+return unavailable/);
+  assert.match(entry, /if \(! replyToProductBootstrap\(argc, argv, accepted\)\)\s+return unavailable;\s+return receiver->runAuthenticatedControl\(3, accepted.epoch\)/);
+  assert.doesNotMatch(entry, /parseQaLaunch|AudioDeviceStart\(|NSWorkspace|--source-pid/);
+});

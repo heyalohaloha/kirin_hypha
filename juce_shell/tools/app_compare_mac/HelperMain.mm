@@ -1,7 +1,7 @@
 #import <AppKit/AppKit.h>
 #include "HelperLive.h"
 #include "HelperLaunchContract.h"
-#include "HelperProductBootstrap.h"
+#include "HelperProductEntry.h"
 #include "ProductPickerSelection.h"
 #include "TapWireAdapter.h"
 #include <array>
@@ -171,6 +171,12 @@ int main(int argc, const char* argv[])
     @autoreleasepool {
         if (argc == 2 && std::strcmp(argv[1], "--synthetic-smoke") == 0)
             return syntheticSmoke();
+        if (mac::matchProductBootstrapArguments(argc, argv))
+        {
+            // No signed product receiver is supplied by this target yet.
+            // Refuse before a positive hello, without falling into QA.
+            return mac::runProductHelperEntry(argc, argv, nullptr);
+        }
         const auto options=mac::parseQaLaunch(argc,argv);
         if (!options || options.sourcePid==getpid()) return 78;
         const auto fd=options.receiverFd, pid=options.sourcePid;
