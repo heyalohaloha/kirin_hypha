@@ -327,7 +327,7 @@ test('processor exposes only an authenticated non-RT product port, not a QA endp
   assert.match(read('CMakeLists.txt'), /src\/PluginProcessorPostApp.cpp/);
   const policy = read('src/app_compare/PostHelperProcessorPort.h');
   assert.match(policy, /! heartbeat \|\| observedEpoch != result.generation/);
-  assert.match(policy, /result.aOutputConfirmed = false/);
+  assert.match(policy, /actualAOutputEpoch != 0 && actualAOutputEpoch == result.generation/);
 });
 
 test('only a fresh verified hello latches one private control lifetime, and close revokes it', () => {
@@ -363,7 +363,9 @@ test('the isolated native control slice only reads close on the current authenti
   assert.match(wire, /load64\(bytes \+ 8\) == authenticated.epoch/);
   assert.match(wire, /load64\(bytes \+ 16\) == authenticated.challengeLow/);
   assert.match(wire, /load64\(bytes \+ 24\) == authenticated.challengeHigh/);
-  assert.equal((child.match(/HelperLive::validEndpoint\(fd, parent\)/g) || []).length, 2);
+  const boundedRead = child.slice(0, child.indexOf('class ProductControlClosePump'));
+  assert.equal((boundedRead.match(/HelperLive::validEndpoint\(fd, parent\)/g) || []).length, 2);
+  assert.match(child, /parent > 1 && ::getppid\(\) == parent && HelperLive::validEndpoint\(fd, parent\)/);
   assert.match(child, /steady_clock::now\(\) \+ postHelperHelloTimeout/);
   assert.match(parent, /if \(! launched.controlAuthenticated\(currentEpoch\)\)\s+return false;[\s\S]*writePostHelperPrivateClose/);
   assert.doesNotMatch(child, /AudioDevice|NSApplication|start\(/);
@@ -378,7 +380,8 @@ test('verified product audio forwards only current-format packets without select
   assert.match(ingress, /admitted.id.sessionLow != verified.challengeLow\s*\|\| admitted.id.sessionHigh != verified.challengeHigh/);
   assert.match(ingress, /decoded.identity.generation != admitted.id.generation\s*\|\| decoded.identity.formatGeneration != admitted.id.formatGeneration/);
   assert.match(ingress, /! decoded.captureTimeValid \|\| decoded.hasGap/);
-  assert.match(ingress, /return output.input\(packet, size, nowNs\)/);
+  assert.match(ingress, /permission != PostHelperRefCommands::CaptureAdmission::userPermitted\)\s*\{\s*output.stop\(\)/);
+  assert.match(ingress, /output.productFrameAccepted\(verified.epoch\)\s*\? output.input\(packet, size, nowNs\)\s*: output.inputFirstApprovedProductFrame\(verified.epoch, packet, size, nowNs\)/);
   assert.doesNotMatch(ingress, /output.select|output.render|audioValid/);
   assert.match(read('tests/AppCompareRefOutputTest.cpp'), /if \(! productIngress\(\)\) return 7/);
 });
@@ -407,7 +410,7 @@ test('native worker lifetime starts from verified launch and waits for owned ret
   assert.match(worker, /verifyPostHelperMacHello\(channel, child, epoch\)\)\s+state_ = State::controlReady/);
   assert.match(worker, /else\s*\{\s*closePostHelperMacChannel\(channel\);\s*state_ = State::retiring/);
   assert.match(worker, /! channel.controlAuthenticated\(epoch\)[\s\S]*! route.armedForIngress\(epoch\)[\s\S]*audio.service\(channel, epoch/);
-  assert.match(worker, /if \(route.armedForIngress\(epoch\)\)\s+route.stop\(\);\s*closePostHelperMacChannel\(channel\)/);
+  assert.match(worker, /if \(route.armedForIngress\(epoch\)\)\s+route.stop\(\);\s*\(void\) requestVerifiedPostHelperClose\(channel, epoch\);\s*closePostHelperMacChannel\(channel\)/);
   assert.match(worker, /if \(! pollPostHelperMacRetired\(channel\)\)\s+return false;\s*state_ = State::quiescent/);
   assert.doesNotMatch(worker, /AudioDevice|::kill\(|std::thread|appRefTrialEndpoint/);
 });
@@ -417,7 +420,7 @@ test('product child encodes admitted audio with the same private identity and a 
   assert.match(source, /adapter.identity = \{control.challengeLow, control.challengeHigh, audioGeneration, formatGeneration\}/);
   assert.match(source, /currentEpoch != epoch \|\| ! capturePermittedNow/);
   assert.match(source, /wire::store32\(buffer.data\(\), static_cast<std::uint32_t>\(bytes\)\)/);
-  assert.match(source, /! capturePermittedNow \|\| parent <= 1 \|\| ::getppid\(\) != parent \|\| ! HelperLive::validEndpoint/);
+  assert.match(source, /! capturePermittedNow \|\| parent <= 1 \|\| ::getppid\(\) != parent\s*\|\| ! HelperLive::validEndpoint/);
   assert.match(source, /owner != &encoder \|\| endpoint != fd \|\| encoder.size\(\) != frameSize/);
   assert.match(source, /attempt < 4/);
   assert.match(source, /frameSize - offset, MSG_DONTWAIT/);
