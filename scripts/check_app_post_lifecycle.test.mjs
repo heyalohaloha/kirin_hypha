@@ -457,3 +457,15 @@ test('mailbox dispatch checks active child ownership and revokes a failed effect
   assert.match(flow, /commands.snapshot\(true, false, 0\)/);
   assert.doesNotMatch(flow, /::send\(|::recv\(|AudioDevice|presentAuthenticatedPostAppSnapshot/);
 });
+
+test('audio worker lease rejects late frames before forwarding and only then extends', () => {
+  const read = n => readFileSync(new URL('../juce_shell/' + n, import.meta.url), 'utf8');
+  const lease = read('src/app_compare/PostHelperAudioLease.h');
+  const pump = read('src/app_compare/PostHelperMacAudioPump.h');
+  assert.match(lease, /generation <= lastGeneration \|\| active/);
+  assert.match(lease, /generation == lastGeneration && now < expires/);
+  assert.match(lease, /if \(! isLive\(generation, now\)\)\s*return false;\s*expires = now \+ noAudioLimit/);
+  assert.ok(pump.indexOf('! liveness.isLive(currentEpoch, complete)') < pump.indexOf('forwardVerifiedPostHelperMacAudio'));
+  assert.match(pump, /ingress != PostHelperAudioResult::forwarded\s*\|\| ! liveness.forwarded\(currentEpoch, complete\)/);
+  assert.match(read('tests/AppCompareRefOutputTest.cpp'), /static_assert\(productLease\(\)\)/);
+});

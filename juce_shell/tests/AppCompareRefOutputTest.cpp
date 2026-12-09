@@ -3,6 +3,7 @@
 #include "../src/app_compare/PostHelperAudioIngress.h"
 #include "../src/app_compare/PostHelperAudioFraming.h"
 #include "../src/app_compare/PostHelperAudioFormatAgreement.h"
+#include "../src/app_compare/PostHelperAudioLease.h"
 #include <iostream>
 
 namespace
@@ -35,6 +36,24 @@ constexpr bool productFormatOnly()
     return app::agreePostHelperAudioFormat(hello, expected, expected, 1000).maximumAgeNs == 1000;
 }
 static_assert(productFormatOnly());
+
+constexpr bool productLease()
+{
+    using Lease = hypha::app_compare::PostHelperAudioLease;
+    using namespace std::chrono_literals;
+    Lease lease;
+    constexpr Lease::Time start {};
+    if (! lease.start(7, start) || lease.start(8, start)
+        || lease.forwarded(6, start + 700ms) || lease.isLive(7, start + 750ms)
+        || lease.forwarded(7, start + 750ms))
+        return false;
+    lease.end(7);
+    if (lease.start(7, start + 751ms) || ! lease.start(8, start + 751ms))
+        return false;
+    lease.end(7);
+    return lease.forwarded(8, start + 1500ms) && lease.isLive(8, start + 2200ms);
+}
+static_assert(productLease());
 
 bool productFraming()
 {

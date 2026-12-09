@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PostHelperAudioFraming.h"
+#include "PostHelperAudioLease.h"
 #include "PostHelperMacLaunch.h"
 
 #if defined(__APPLE__)
@@ -31,13 +32,20 @@ public:
         if (! route.armedForIngress(currentEpoch))
         {
             if (epoch == currentEpoch)
+            {
                 framing.clear();
+                liveness.end(epoch);
+                epoch = 0;
+            }
             return Result::inactive;
         }
 
         if (currentEpoch != epoch)
         {
             framing.clear();
+            liveness.end(epoch);
+            if (! liveness.start(currentEpoch, Clock::now()))
+                return Result::inactive;
             epoch = currentEpoch;
         }
 
@@ -46,7 +54,8 @@ public:
         for (int turn = 0; turn < 12; ++turn)
         {
             const auto now = Clock::now();
-            if (framing.pending() && now >= frameDeadline)
+            if (! liveness.isLive(currentEpoch, now)
+                || (framing.pending() && now >= frameDeadline))
                 return retire(route, currentEpoch);
             const auto count = ::recv(channel.fd, framing.writeAt(), framing.remaining(), MSG_DONTWAIT);
             if (count < 0 && errno == EINTR) continue;
@@ -59,12 +68,14 @@ public:
                 return retire(route, currentEpoch);
             if (stage == PostHelperAudioFraming::Read::complete)
             {
-                if (Clock::now() >= frameDeadline)
+                const auto complete = Clock::now();
+                if (complete >= frameDeadline || ! liveness.isLive(currentEpoch, complete))
                     return retire(route, currentEpoch);
                 const auto ingress = forwardVerifiedPostHelperMacAudio(channel, currentEpoch, route,
                     admitted, framing.packet(), framing.size(), ::clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
                 framing.clear();
-                if (ingress != PostHelperAudioResult::forwarded)
+                if (ingress != PostHelperAudioResult::forwarded
+                    || ! liveness.forwarded(currentEpoch, complete))
                     return retire(route, currentEpoch);
             }
         }
@@ -74,12 +85,14 @@ public:
 private:
     static constexpr auto frameTimeout = std::chrono::milliseconds(250);
     PostHelperAudioFraming framing;
+    PostHelperAudioLease liveness;
     std::uint64_t epoch = 0;
     std::chrono::steady_clock::time_point frameDeadline {};
 
     Result retire(RefOutput& route, std::uint64_t ownedEpoch) noexcept
     {
         framing.clear();
+        liveness.end(ownedEpoch);
         epoch = 0;
         if (route.armedForIngress(ownedEpoch))
             route.stop();
