@@ -188,3 +188,14 @@ test('native Mac inspection is compiled only in the existing Apple POST APP bran
   assert.match(cmake, /KIRIN_HYPHA_PRE_DISPLAY=0\)\s+if\(KIRIN_HYPHA_APP_REF_TRIAL\)[\s\S]*?if\(APPLE\)\s+target_sources\(\$\{TARGET\} PRIVATE src\/app_compare\/PostHelperMacBundleInspection\.cpp\)/);
   assert.match(cmake, /"-framework CoreFoundation" "-framework Security"/);
 });
+
+test('a private product hello is exact, generation-bound and never substitutes for child verification', () => {
+  const hello = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperPrivateHello.h', import.meta.url), 'utf8');
+  assert.match(hello, /postHelperHelloBytes = 32/);
+  assert.equal((hello.match(/count != postHelperHelloBytes/g) || []).length, 2);
+  assert.match(hello, /hello\.epoch != 0 && \(hello\.challengeLow \| hello\.challengeHigh\) != 0/);
+  assert.match(hello, /return ownerVerifiedRunningChild &&/);
+  for (const key of ['epoch', 'challengeLow', 'challengeHigh'])
+    assert.match(hello, new RegExp('offer\\.' + key + ' == reply\\.' + key));
+  assert.doesNotMatch(hello, /recv\(|send\(|connect\(|listen\(/);
+});
