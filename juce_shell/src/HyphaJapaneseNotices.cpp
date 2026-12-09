@@ -15,7 +15,6 @@ const Entry entries[] = {
     { "Copied", u8"コピーしました" },
     { "Delta has no M/S; showing one channel", u8"DeltaにM/Sは無いため、1chで表示します" },
     { "2MIX has no DRUM; showing TIME / HISTORY", u8"2MIXにDRUMはありません。TIME／HISTORYを表示" },
-    { "DRUM: choose TRACK", u8"DRUMはTRACKで使えます" },
     { "VU calibration: connecting; try again in a moment", u8"VU基準：接続中です。準備完了後に使えます" },
     { "DAW recording: showing Hybrid VU", u8"DAWの録音中はHybrid VUを表示します" },
     { "BLIND is not available in this plugin format", u8"このプラグイン形式ではBLINDを使えません" },
