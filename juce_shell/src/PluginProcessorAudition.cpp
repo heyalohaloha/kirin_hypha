@@ -54,9 +54,7 @@ void KirinHyphaProcessorBase::processComparisonPaths (
         {
             processLiveCompare (buffer, clock, bypassed, nonRealtimeMode, true);
            #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
-            if (role == Role::Post && appRefOutput.armed())
-                appRefOutput.noteHostBlockWithoutApp();
-            if (appReturning != 0) postAppReturnObserved.store (0, std::memory_order_release);
+            noteHostBlockWithoutPostAppOutput();
            #endif
             return;
         }
@@ -131,6 +129,18 @@ void KirinHyphaProcessorBase::processComparisonPaths (
     processLiveCompare (buffer, clock, bypassed, nonRealtimeMode, false);
 #endif
 }
+
+#if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+void KirinHyphaProcessorBase::noteHostBlockWithoutPostAppOutput() noexcept
+{
+    if (role != Role::Post)
+        return;
+    if (appRefOutput.armed())
+        appRefOutput.noteHostBlockWithoutApp();
+    if (postAppReturnRequested.load (std::memory_order_acquire) != 0)
+        postAppReturnObserved.store (0, std::memory_order_release);
+}
+#endif
 
 // What the last block actually played, for LISTEN's notice. A plain atomic read; once the host stops
 // calling the audio callback, nothing plays and no role is named.

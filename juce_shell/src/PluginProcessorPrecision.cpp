@@ -25,7 +25,13 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<double>& buffer, j
     juce::ScopedNoDenormals noDenormals;
     const int channels = getTotalNumInputChannels(), frames = buffer.getNumSamples();
     for (int ch = channels; ch < getTotalNumOutputChannels(); ++ch) buffer.clear (ch, 0, frames);
-    if (hyphaHandle == nullptr) return;
+    if (hyphaHandle == nullptr)
+    {
+   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+        noteHostBlockWithoutPostAppOutput();
+   #endif
+        return;
+    }
     if (channels < 1 || channels > 2 || channels != precisionScratchChannels
         || buffer.getNumChannels() < channels || frames > precisionScratchFrames)
     {
@@ -34,6 +40,9 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<double>& buffer, j
             kirin_hypha_note_oversized_drop (hyphaHandle, static_cast<uint64_t> (frames) * static_cast<uint64_t> (channels));
             feedNoMeasurement (static_cast<uint32_t> (channels));
         }
+   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+        noteHostBlockWithoutPostAppOutput();
+   #endif
         return;
     }
     for (int ch = 0; ch < channels; ++ch)

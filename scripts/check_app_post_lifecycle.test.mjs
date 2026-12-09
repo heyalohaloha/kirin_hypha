@@ -601,7 +601,20 @@ test('a locally owned block retires audible APP evidence when APP render is skip
   const callback = r('src/PluginProcessorAudition.cpp');
   const block = callback.slice(callback.indexOf('if (localBlindProductSession.render'),
                                callback.indexOf('// 仕様 A'));
-  assert.match(block, /role == Role::Post && appRefOutput.armed\(\)[\s\S]*noteHostBlockWithoutApp\(\)[\s\S]*return;/);
+  assert.match(block, /noteHostBlockWithoutPostAppOutput\(\)[\s\S]*return;/);
+  assert.match(callback, /void KirinHyphaProcessorBase::noteHostBlockWithoutPostAppOutput\(\) noexcept[\s\S]*role != Role::Post[\s\S]*appRefOutput.noteHostBlockWithoutApp\(\)[\s\S]*postAppReturnObserved.store \(0/);
   assert.match(r('src/app_compare/AppCompareRefOutput.h'), /noteHostBlockWithoutApp\(\) noexcept \{ noteOutput \(0\); \}/);
   assert.match(r('tests/AppCompareRefOutputTest.cpp'), /noteHostBlockWithoutApp\(\)[\s\S]*observedOutputEpoch\(\) != 0 \|\| ! route.armed\(\)/);
+});
+
+test('POST callbacks that skip comparisons cannot prolong output evidence', () => {
+  const r = n => readFileSync(new URL('../juce_shell/src/' + n, import.meta.url), 'utf8');
+  const normal = r('ProcessorAudioCallback.h');
+  const double = r('PluginProcessorPrecision.cpp');
+  for (const code of [normal, double]) {
+    const skip = code.slice(code.indexOf('if (hyphaHandle == nullptr)'));
+    assert.match(skip, /if \(hyphaHandle == nullptr\)\s*\{[^}]*noteHostBlockWithoutPostAppOutput\(\);[^}]*return;/);
+  }
+  assert.match(normal, /pushPairedAnalysis \(0,[^\n]*\);[^}]*noteHostBlockWithoutPostAppOutput\(\);[^}]*return;/);
+  assert.match(double, /feedNoMeasurement \(static_cast<uint32_t> \(channels\)\);\s*\}[^}]*noteHostBlockWithoutPostAppOutput\(\);[^}]*return;/);
 });
