@@ -2,6 +2,7 @@
 
 #include "PostHelperMacAudioPump.h"
 #include "PostHelperAudioFormatAgreement.h"
+#include "PostHelperAReturnWitness.h"
 
 #if defined(__APPLE__)
 #include <cassert>
@@ -226,6 +227,37 @@ public:
         state_ = State::retiring;
     }
 
+    // The A-return witness is not the child's exit. An exact, later host
+    // callback must have used ordinary unity POST A; stopping E alone is
+    // never announced as audible A. Retirement still happens if no audio
+    // callback is available (for example when the DAW is paused).
+    void requestReturn(RefOutput& route, std::uint64_t latestHostCallback) noexcept
+    {
+        if (state_ != State::controlReady)
+            return;
+        (void) aReturn.begin(epoch, latestHostCallback);
+        retire(route);
+    }
+
+    bool observeOrdinaryReturn(PostHelperAReturnWitness::Stamp stamp) noexcept
+    {
+        if (state_ != State::retiring && state_ != State::quiescent)
+            return false;
+        return aReturn.observe(stamp);
+    }
+
+    bool returnedToOrdinaryA(std::uint64_t latestHostCallback, bool heartbeatLive) const noexcept
+    {
+        return aReturn.corroborates(epoch, latestHostCallback, heartbeatLive);
+    }
+
+    // The processor keeps this owner until its callback can no longer read
+    // the previous generation. Child quiescence alone cannot permit rearm.
+    bool pollOwnedQuiescence(bool callbackFenced) noexcept
+    {
+        return pollRetired() && callbackFenced;
+    }
+
     bool pollRetired() noexcept
     {
         if (state_ != State::retiring)
@@ -242,6 +274,7 @@ private:
     PostHelperMacAudioPump audio;
     PostHelperSelection selectedSource {};
     std::optional<RefOutput::Format> approvedIngress;
+    PostHelperAReturnWitness aReturn;
     State state_ = State::unavailable;
 };
 }
