@@ -7,3 +7,4 @@ pub mod history;
 pub mod intermodulation;
 pub mod stereo;
 pub mod time_response;
+pub mod waveshaping;
