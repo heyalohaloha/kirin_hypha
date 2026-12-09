@@ -83,7 +83,10 @@ struct Processor {
     bool hybridVuOnRecordPreference() const { return false; } int refreshHybridVuCalibration() { return 0; }
     juce::String hybridVuCalibrationScope() const { return {}; }
     bool stereoWorkflowsSupported() const { return true; } bool licenseIsOs() const { return false; }
-    uint8_t observatoryDomainPreference() const { return hypha::observatory::stateValue(Domain::level); }
+    Domain preferredDomain = Domain::level;
+    uint8_t observatoryDomainPreference() const { return hypha::observatory::stateValue(preferredDomain); }
+    uint32_t legacyTimeSerial = 0;
+    uint32_t legacyTimeRestoreSerial() const noexcept { return legacyTimeSerial; }
     uint8_t observatoryTargetPreference() const { return hypha::observatory::stateValue(preferredTarget); }
     int observatoryTimeRangePreference() const { return 0; } int meterContextPreference() const { return 0; }
     int scaleModePreference() const { return 0; } int spectrumSizePreference() const { return 0; }
@@ -108,6 +111,7 @@ struct KirinHyphaEditor {
     KirinWatchDisplay observatoryWatchDisplay {}; bool haveObservatoryWatchDisplay = false;
     Domain observatoryDomain = Domain::level; bool isPost = !KIRIN_HYPHA_PRE_DISPLAY;
     bool localBlindOpen = false, liveBlindOpen = false;
+    uint32_t seenLegacyTimeRestore = 0;
     bool watchRestoredView = false; uint8_t watchUserTimeRange = 255; void publishUserWatchView() {}
     struct { std::optional<int> base; bool ownsLocalTime = false; } watchTransient;  // No remote view request is shown here.
     double localBlindPresentationAt = 0, observedHostProcessHeartbeatAt = 0;

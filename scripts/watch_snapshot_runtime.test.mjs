@@ -159,6 +159,18 @@ int main() {
   editor.processorRef.editorSizePreference = hypha::observatory::packEditorSize ({ 450, 300 });
   editor.refreshObservatory();
   assert(editor.getWidth() == 450 && editor.getHeight() == 300);
+  // A legacy TIME restore on the already-selected domain is consumed only once.
+  editor.processorRef.preferredDomain = Domain::time;
+  editor.setObservatoryDomain(Domain::time);
+  editor.analysisPage = KirinHyphaEditor::AnalysisPage::attack;
+  editor.refreshObservatory();
+  assert(editor.analysisPage == KirinHyphaEditor::AnalysisPage::attack);
+  ++editor.processorRef.legacyTimeSerial;
+  editor.refreshObservatory();
+  assert(editor.analysisPage == KirinHyphaEditor::AnalysisPage::meters);
+  editor.analysisPage = KirinHyphaEditor::AnalysisPage::attack;
+  editor.refreshObservatory();
+  assert(editor.analysisPage == KirinHyphaEditor::AnalysisPage::attack);
 #endif
 }
 `);
