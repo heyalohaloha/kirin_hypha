@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PostHelperMacAudioPump.h"
+#include "PostHelperAudioFormatAgreement.h"
 
 #if defined(__APPLE__)
 #include <cassert>
@@ -95,10 +96,35 @@ public:
         return true;
     }
 
+    // This is a separate non-RT admission step, never derived from PCM.
+    // The caller must own the quiescent receiver; an earlier active route
+    // cannot be replaced by a format offer or another generation.
+    bool armApprovedIngress(const PostHelperRefCommands& owner, RefOutput& route,
+                            bool receiverQuiescent,
+                            PostHelperAudioFormatOffer offered,
+                            PostHelperAudioFormatOffer independentlyExpected,
+                            std::uint64_t maximumAgeNs,
+                            PostHelperRefCommands::CaptureAdmission permission) noexcept
+    {
+        using Admission = PostHelperRefCommands::CaptureAdmission;
+        if (! receiverQuiescent || route.armed() || approvedIngress
+            || permission != Admission::userPermitted || ! owner.preparingCurrentSource(epoch)
+            || ! controlSessionAuthenticated(epoch) || ! channel.authorizedStart
+            || ! verifyPostHelperMacSource(channel, epoch, selectedSource))
+            return false;
+        const auto agreed = agreePostHelperAudioFormat(channel.admittedHello, offered,
+                                                        independentlyExpected, maximumAgeNs);
+        const RefOutput::Format format {agreed.id, agreed.rateHz, agreed.clockDomain,
+                                         agreed.layout, agreed.maximumAgeNs};
+        if (! format.rateHz || ! route.armQuiescent(format, epoch))
+            return false;
+        approvedIngress.emplace(format);
+        return true;
+    }
+
     // Once the same lifetime has a separately selected source, OS consent,
     // and an armed private receiver, the existing pump may handle one turn.
     PostHelperMacAudioPump::Result readAudio(RefOutput& route,
-                                            const RefOutput::Format& admitted,
                                             PostHelperRefCommands::CaptureAdmission permission) noexcept
     {
         using Result = PostHelperMacAudioPump::Result;
@@ -110,14 +136,14 @@ public:
             retire(route);
             return Result::retired;
         }
-        if (! route.armedForIngress(epoch))
+        if (! approvedIngress || ! route.armedForIngress(epoch))
             return Result::inactive;
         if (! verifyPostHelperMacSource(channel, epoch, selectedSource))
         {
             retire(route);
             return Result::retired;
         }
-        const auto result = audio.service(channel, epoch, route, admitted, permission);
+        const auto result = audio.service(channel, epoch, route, *approvedIngress, permission);
         if (result == Result::retired)
             retire(route);
         return result;
@@ -166,6 +192,7 @@ public:
         (void) requestVerifiedPostHelperClose(channel, epoch);
         closePostHelperMacChannel(channel);
         selectedSource = {};
+        approvedIngress.reset();
         state_ = State::retiring;
     }
 
@@ -184,6 +211,7 @@ private:
     PostHelperMacLaunch channel;
     PostHelperMacAudioPump audio;
     PostHelperSelection selectedSource {};
+    std::optional<RefOutput::Format> approvedIngress;
     State state_ = State::unavailable;
 };
 }

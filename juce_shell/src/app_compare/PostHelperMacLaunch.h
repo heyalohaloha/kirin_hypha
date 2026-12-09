@@ -46,6 +46,7 @@ private:
     std::size_t choiceFilled = 0;
     std::chrono::steady_clock::time_point choiceDeadline {};
 
+    friend class PostHelperMacWorkerSession;
     friend bool verifyPostHelperMacHello(PostHelperMacLaunch&, PostHelperSpawnIdentity,
                                          std::uint64_t) noexcept;
     friend PostHelperAudioResult forwardVerifiedPostHelperMacAudio(
