@@ -1,0 +1,91 @@
+//! U27 level readback from an already captured measurement clip.
+//! This path cannot render or modify plugin audio.
+use crate::absolute_level::AbsoluteLevelAnalyzer;
+use crate::channel_layout::{ChannelLayout, LayoutId};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProbeLevel {
+    pub final_lufs_m: Option<f64>,
+    pub capture_true_peak_dbtp: Option<f64>,
+    pub sample_peak_dbfs: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProbeLevelError {
+    InvalidCapture,
+    MeterUnavailable,
+}
+
+/// Uses the identical 100 ms aperture and BS.1770 implementation as the
+/// absolute meter. Only complete captures enter; no zero-padding of missing data.
+pub fn capture_level(
+    rate_hz: u32,
+    layout_id: LayoutId,
+    interleaved: &[f32],
+) -> Result<ProbeLevel, ProbeLevelError> {
+    if !(8_000..=384_000).contains(&rate_hz)
+        || !matches!(layout_id, LayoutId::Mono | LayoutId::Stereo)
+        || interleaved.iter().any(|value| !value.is_finite())
+    {
+        return Err(ProbeLevelError::InvalidCapture);
+    }
+    let layout = ChannelLayout::by_id(layout_id);
+    let aperture = ((rate_hz as usize + 5) / 10) * layout.channel_count();
+    if interleaved.len() < aperture * 4
+        || interleaved.len() > aperture * 100
+        || interleaved.len() % aperture != 0
+    {
+        return Err(ProbeLevelError::InvalidCapture);
+    }
+    let mut meter = AbsoluteLevelAnalyzer::new(rate_hz, layout)
+        .map_err(|_| ProbeLevelError::MeterUnavailable)?;
+    let mut final_lufs_m = None;
+    let mut capture_true_peak_dbtp: Option<f64> = None;
+    for block in interleaved.chunks_exact(aperture) {
+        let frame = meter
+            .analyze(block)
+            .map_err(|_| ProbeLevelError::MeterUnavailable)?;
+        final_lufs_m = frame.lufs_m;
+        if let Some(peak) = frame.true_peak {
+            capture_true_peak_dbtp = Some(capture_true_peak_dbtp.map_or(peak, |max| max.max(peak)));
+        }
+    }
+    let sample_peak = interleaved.iter().map(|v| v.abs()).fold(0.0, f32::max);
+    Ok(ProbeLevel {
+        final_lufs_m,
+        capture_true_peak_dbtp,
+        sample_peak_dbfs: (sample_peak > 0.0).then(|| 20.0 * f64::from(sample_peak).log10()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quarter_rate_45_degree_capture_keeps_true_and_sample_peaks_distinct() {
+        let sample = (0.25 / std::f64::consts::SQRT_2) as f32;
+        let mut captured: Vec<_> = [sample, -sample, -sample, sample]
+            .into_iter()
+            .cycle()
+            .take(48_000)
+            .collect();
+        let result = capture_level(48_000, LayoutId::Mono, &captured).unwrap();
+        assert!((result.sample_peak_dbfs.unwrap() - 20.0 * f64::from(sample).log10()).abs() < 1e-9);
+        let delta = result.capture_true_peak_dbtp.unwrap() - result.sample_peak_dbfs.unwrap();
+        assert!((delta - 3.0103).abs() <= 0.2, "delta was {delta}");
+        let model = ChannelLayout::by_id(LayoutId::Mono);
+        let mut direct = AbsoluteLevelAnalyzer::new(48_000, model).unwrap();
+        let last = captured
+            .chunks_exact(4800)
+            .map(|block| direct.analyze(block).unwrap())
+            .last()
+            .unwrap();
+        assert_eq!(result.final_lufs_m, last.lufs_m);
+        captured.pop();
+        assert_eq!(
+            capture_level(48_000, LayoutId::Mono, &captured),
+            Err(ProbeLevelError::InvalidCapture)
+        );
+    }
+}
