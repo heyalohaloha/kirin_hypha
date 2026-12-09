@@ -3,7 +3,7 @@
 #if defined(__APPLE__)
 #include "PostHelperMacHelloIo.h"
 #include "PostHelperControlMailbox.h"
-#include "PostHelperMacWorkerSession.h"
+#include "PostHelperMacProductOwner.h"
 #include "PostHelperWorkerDispatch.h"
 #include "PostHelperPrivateClose.h"
 #include <cerrno>

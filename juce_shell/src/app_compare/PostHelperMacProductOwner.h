@@ -1,0 +1,156 @@
+#pragma once
+
+#include "PostHelperMacWorkerSession.h"
+#include "PostHelperWorkerDispatch.h"
+#include <string>
+
+#if defined(__APPLE__)
+namespace hypha::app_compare
+{
+// Serialized on the processor's non-RT worker. The processor must supply the
+// current OS admission and the host's output/fence evidence. A message-thread
+// action only queues in the mailbox; only this owner starts or reads a child.
+class PostHelperMacProductOwner final
+{
+public:
+    using Admission = PostHelperRefCommands::CaptureAdmission;
+    struct Evidence
+    {
+        Admission permission = Admission::unknown;
+        PostHelperAudioFormatOffer offered {}, expected {};
+        std::uint64_t maximumFrameAgeNs = 0, hostCallback = 0;
+        bool receiverQuiescent = false, callbackFenced = false, hostLive = false;
+        PostHelperAReturnWitness::Stamp ordinaryA {};
+    };
+
+    PostHelperMacProductOwner(PostHelperControlMailbox& productMailbox, RefOutput& productRoute,
+                              std::uint64_t verifiedMailboxOwner, std::string productVersion)
+        : mailbox(productMailbox), route(productRoute), mailboxOwner(verifiedMailboxOwner),
+          version(std::move(productVersion)) {}
+    PostHelperMacProductOwner(const PostHelperMacProductOwner&) = delete;
+    PostHelperMacProductOwner& operator=(const PostHelperMacProductOwner&) = delete;
+
+    void serviceOneTurn(Evidence evidence) noexcept
+    {
+        facts = evidence;
+        if (! mailbox.authenticatedProduct() || ! mailboxOwner)
+        {
+            if (child)
+            {
+                child->retire(route);
+                if (child->pollOwnedQuiescence(facts.callbackFenced))
+                    child.reset();
+            }
+            return;
+        }
+
+        // nextEpoch belongs to this owner and may never wrap/reuse a value.
+        const auto candidate = lastEpoch == UINT64_MAX ? 0 : lastEpoch + 1;
+        servicePostHelperControlRequest(mailbox, commands, *this, mailboxOwner, candidate,
+                                       PostHelperBundleAdmission::verified);
+        if (! child)
+            return;
+        if (child->state() == PostHelperMacWorkerSession::State::controlReady)
+            serviceActive();
+        if (child->state() != PostHelperMacWorkerSession::State::controlReady)
+        {
+            if (facts.ordinaryA.epoch == lastEpoch)
+                child->observeOrdinaryReturn(facts.ordinaryA);
+            publish();
+            if (child->pollOwnedQuiescence(facts.callbackFenced))
+            {
+                (void) child->publishOwnedQuiescence(commands, facts.callbackFenced);
+                child.reset();
+            }
+            return;
+        }
+        publish();
+    }
+
+    bool controlSessionAuthenticated(std::uint64_t epoch) const noexcept
+    { return child && child->controlSessionAuthenticated(epoch); }
+
+    bool scheduleLaunch(std::uint64_t epoch) noexcept
+    {
+        using C = PostHelperLifecycle;
+        if (child || ! epoch || epoch <= lastEpoch || ! mailbox.authenticatedProduct())
+            return false;
+        lastEpoch = epoch;
+        child.emplace(C::Outcome {C::Phase::starting, C::launch, C::Reason::none}, version, epoch);
+        if (const auto ready = child->publishAuthenticatedChooser(commands))
+            return dispatchPostHelperEffect(*this, epoch, ready->effect);
+        (void) commands.observe(epoch, C::Event::launchFailed);
+        return true; // the child still has to be collected by this owner
+    }
+
+    bool publishChooserReady(std::uint64_t epoch) const noexcept
+    { return controlSessionAuthenticated(epoch) && lastEpoch == epoch; }
+
+    bool scheduleChosenSource(std::uint64_t epoch) noexcept
+    {
+        if (! controlSessionAuthenticated(epoch))
+            return false;
+        return child->sendOwnerStart(commands, route);
+    }
+
+    bool enableEForCurrentEpoch(std::uint64_t epoch) noexcept
+    {
+        return controlSessionAuthenticated(epoch)
+            && child->enableApprovedAudition(commands, route, facts.permission, facts.hostLive);
+    }
+
+    void disarmE(std::uint64_t epoch) noexcept
+    {
+        if (route.armedForIngress(epoch))
+            route.stop();
+    }
+
+    bool scheduleRetire(std::uint64_t epoch) noexcept
+    {
+        if (! child || epoch != lastEpoch)
+            return false;
+        child->requestReturn(route, facts.hostCallback);
+        return true;
+    }
+
+private:
+    void serviceActive() noexcept
+    {
+        using C = PostHelperLifecycle;
+        using Phase = PostAppSnapshot::Phase;
+        const auto before = commands.snapshot(true, false, 0);
+        if (before.phase == Phase::choosing)
+            (void) child->pollConfirmedChoice(commands, route);
+        else if (before.phase == Phase::matching || before.phase == Phase::listening)
+        {
+            if (! route.armedForIngress(lastEpoch) && commands.preparingCurrentSource(lastEpoch))
+                (void) child->armApprovedIngress(commands, route, facts.receiverQuiescent, facts.offered,
+                                                  facts.expected, facts.maximumFrameAgeNs, facts.permission);
+            (void) child->readAudio(route, facts.permission);
+            if (const auto admitted = child->admitObservedAudio(commands, route, facts.permission))
+                if (! dispatchPostHelperEffect(*this, lastEpoch, admitted->effect))
+                    child->retire(route);
+            (void) child->observeAudibleCallback(commands, route, facts.permission, facts.hostLive);
+        }
+        if (child->state() != PostHelperMacWorkerSession::State::controlReady
+            && commands.snapshot(true, false, 0).phase != Phase::recovering)
+            (void) commands.observe(lastEpoch, C::Event::ownerLost);
+    }
+
+    void publish() noexcept
+    {
+        const auto snapshot = commands.snapshot(true, facts.hostLive, route.observedOutputEpoch());
+        mailbox.publish(mailboxOwner, snapshot);
+    }
+
+    PostHelperControlMailbox& mailbox;
+    RefOutput& route;
+    const std::uint64_t mailboxOwner;
+    const std::string version;
+    PostHelperRefCommands commands;
+    std::optional<PostHelperMacWorkerSession> child;
+    Evidence facts {};
+    std::uint64_t lastEpoch = 0;
+};
+}
+#endif
