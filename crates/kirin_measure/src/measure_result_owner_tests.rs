@@ -281,3 +281,50 @@ fn invalid_capture_plan_does_not_replace_the_valid_pending_request() {
     owner.accept(ticket, doc.clone()).unwrap();
     assert_eq!(owner.result(ticket).unwrap().document(), &doc);
 }
+
+#[test]
+fn uncalibrated_absolute_level_cannot_appear_in_new_results_or_local_json() {
+    use crate::measure_presentation::Mark;
+    let (mut context, mut doc) = fixture();
+    doc.results[0].unit = "dBu".into();
+    let mut owner = MeasureResultOwner::new().unwrap();
+    let ticket = owner.begin(context.clone()).unwrap();
+    assert_eq!(
+        owner.accept(ticket, doc.clone()),
+        Err(RejectResult::InvalidDocument)
+    );
+    assert!(matches!(
+        write_local_json(Vec::new(), &doc),
+        Err(ExportError::Invalid)
+    ));
+    let bytes = serde_json::to_vec(&doc).unwrap();
+    assert!(matches!(
+        read_local_json(bytes.as_slice()),
+        Err(ExportError::Invalid)
+    ));
+
+    let mut missing = doc.clone();
+    let metric = &mut missing.results[0];
+    metric.state = MeasureState::Uncalibrated;
+    metric.value = None;
+    metric.spread = None;
+    for point in &mut metric.curve {
+        point.state = MeasureState::Uncalibrated;
+        point.value = None;
+        point.spread = None;
+    }
+    owner.accept(ticket, missing.clone()).unwrap();
+    let accepted = owner.result(ticket).unwrap();
+    let curve = accepted.curve_by_id("response").unwrap().unwrap();
+    assert_eq!(curve.summary().mark(), Mark::Missing);
+    assert_eq!(curve.summary().tag(), Some("UNCALIBRATED"));
+    let mut bytes = Vec::new();
+    accepted.write_local_json(&mut bytes).unwrap();
+    assert_eq!(read_local_json(bytes.as_slice()).unwrap(), missing);
+
+    context.plan.calibration_id = Some("hardware-calibration-1".into());
+    doc.plan.calibration_id = context.plan.calibration_id.clone();
+    let calibrated = owner.begin(context).unwrap();
+    owner.accept(calibrated, doc.clone()).unwrap();
+    assert_eq!(owner.result(calibrated).unwrap().document(), &doc);
+}

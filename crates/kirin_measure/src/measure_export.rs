@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::io::{self, Read, Write};
 
+#[path = "measure_export_hardware.rs"]
+mod hardware;
+
 pub const SCHEMA_VERSION: u16 = 1;
 // A bounded, reviewed local document. Do not accept a stream of unbounded
 // audio or historical documents concatenated in place of a measurement.
@@ -405,10 +408,11 @@ pub(crate) fn valid_capture_plan(
 
 pub(crate) fn validate(doc: &MeasureDocument) -> Result<(), ExportError> {
     let mut ids = HashSet::new();
-    let valid_metrics = doc
-        .results
-        .iter()
-        .all(|metric| ids.insert(metric.id.as_str()) && valid_metric(metric, doc.sample_rate_hz));
+    let valid_metrics = doc.results.iter().all(|metric| {
+        ids.insert(metric.id.as_str())
+            && valid_metric(metric, doc.sample_rate_hz)
+            && hardware::valid_hardware_units(metric, &doc.plan)
+    });
     if doc.schema_version != SCHEMA_VERSION
         || !valid_capture_plan(doc.source, &doc.plan, doc.sample_rate_hz, doc.buffer_frames)
         || !valid_metrics
