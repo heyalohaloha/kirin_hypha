@@ -278,7 +278,9 @@ function verifyPackagedPayload(packagePath, releaseIdentity) {
       const expected = verifyLegalDelivery(process.env.KIRIN_HYPHA_LEGAL_DIR, releaseIdentity.commit);
       if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error('Expanded PKG legal inventory mismatch');
     }
-    verifyExpandedAppHelper(expanded, VERSION, run);
+    const expandedHelper = verifyExpandedAppHelper(expanded, VERSION, run);
+    // The actual archived helper must also satisfy the runtime publisher.
+    if (!SKIP_SIGN) verifySignedAppHelper(expandedHelper, run, { checkNotarization: false });
     const updateCheck = inspectMacTree(expanded, UPDATE_PUBLIC_KEY, WITH_AAX ? 6 : 4);
     if (!WITH_AAX) return updateCheck;
     const expectedNames = aaxManifest.bundles.map((bundle) => path.basename(bundle.install_relative));

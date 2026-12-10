@@ -13,10 +13,12 @@ export const APP_HELPER = Object.freeze({
 const PRODUCT_REQUIREMENT = 'anchor apple generic and identifier "com.kirinmastering.hypha.apphelper"'
   + ' and certificate leaf[subject.OU] = "7N8BSMA684"';
 
-export function verifySignedAppHelper(bundlePath, run) {
+export function verifySignedAppHelper(bundlePath, run, { checkNotarization = true } = {}) {
   run('codesign', ['--verify', '--deep', '--strict', '--all-architectures',
     '-R=' + PRODUCT_REQUIREMENT, '--verbose=2', bundlePath]);
-  run('codesign', ['--verify', '--deep', '--strict', '--check-notarization', '--verbose=2', bundlePath]);
+  if (checkNotarization) {
+    run('codesign', ['--verify', '--deep', '--strict', '--check-notarization', '--verbose=2', bundlePath]);
+  }
 }
 
 function requireType(file, directory = false) {
