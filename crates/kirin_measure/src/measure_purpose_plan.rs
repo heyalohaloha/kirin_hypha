@@ -2,6 +2,9 @@
 //! This non-RT boundary cannot grant route permission or start the host.
 use std::num::NonZeroU8;
 
+#[path = "measure_purpose_imd.rs"]
+pub mod imd;
+
 use crate::measure_probe_signal::{Probe, ProbeError, ProbePlan, ProbeTable};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,6 +52,8 @@ pub struct PreparedPurposePlan<'a> {
     pub table: ProbeTable,
 }
 
+/// Dispatch for the existing single-table Probe family. Two-tone uses
+/// the separate imd::ImdDesignRecipe preparation path, never a v1 substitute.
 pub fn prepare_for_purpose<'a>(
     purpose: MeasurementPurpose,
     plan: ProbePlan<'a>,
