@@ -34,14 +34,13 @@ pub mod live_match_span;
 pub mod local_blind_capture_protocol;
 pub mod local_blind_capture_result;
 pub mod log_bands;
+pub mod measure_ab_slots;
 pub mod measure_auto_inventory;
-#[path = "measure_analysis/processing_load.rs"]
-pub mod measure_processing_load;
-#[path = "measure_analysis/low_band.rs"]
-pub mod measure_low_band;
 pub mod measure_completed_document;
 pub mod measure_export;
 mod measure_json;
+#[path = "measure_analysis/low_band.rs"]
+pub mod measure_low_band;
 pub mod measure_presentation;
 pub mod measure_probe_delay;
 pub mod measure_probe_gate;
@@ -52,6 +51,8 @@ pub mod measure_probe_response;
 pub mod measure_probe_signal;
 pub mod measure_probe_stages;
 pub mod measure_probe_write;
+#[path = "measure_analysis/processing_load.rs"]
+pub mod measure_processing_load;
 pub mod measure_purpose_plan;
 pub mod measure_result_owner;
 pub mod measure_thread;
