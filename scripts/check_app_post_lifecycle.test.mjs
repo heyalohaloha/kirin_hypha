@@ -605,7 +605,7 @@ test('only deferred macOS POST can mount the explicitly linked product port', ()
 
 test('APP trial links its POST service and helper to the live native format', () => {
   const read = n => readFileSync(new URL('../juce_shell/' + n, import.meta.url), 'utf8');
-  assert.match(read('CMakeLists.txt'), /option\(KIRIN_HYPHA_APP_REF_TRIAL\s+"[^"]+" OFF\)\s*include\(cmake\/AppProductTargets.cmake\)/);
+  assert.match(read('CMakeLists.txt'), /if\(APPLE\)\s*set\(_app_default ON\)\s*else\(\)\s*set\(_app_default OFF\)\s*endif\(\)\s*option\(KIRIN_HYPHA_APP_REF_TRIAL\s+"[^"]+" \$\{_app_default\}\)\s*include\(cmake\/AppProductTargets.cmake\)/);
   const targets = read('cmake/AppProductTargets.cmake');
   assert.match(targets, /if\(APPLE AND KIRIN_HYPHA_APP_REF_TRIAL\)[\s\S]*add_library\(hypha_mac_post_app_product_service STATIC[\s\S]*add_library\(hypha_app_native_admission STATIC/);
   const service = read('src/app_compare/PostHelperMacService.cpp');
@@ -667,4 +667,18 @@ test('the product helper rechecks native permission before any queued audio writ
   const owner = readFileSync(new URL('../juce_shell/tools/app_compare_mac/HelperProductTapAudioOwner.h', import.meta.url), 'utf8');
   assert.match(owner, /const bool authorized = currentPermissionMatches\(\);[\s\S]*?tap\.service\(authorized\)[\s\S]*?encoder->frame\(epoch, authorized,[\s\S]*?const bool authorizedAtSend = currentPermissionMatches\(\);\s*if \(! authorizedAtSend\)\s*return false;\s*return writer\.send/);
   assert.match(owner, /bool currentPermissionMatches\(\) const noexcept\s*\{\s*if \(! admission\.available\(\)\)[\s\S]*?current\.epoch == epoch[\s\S]*?current\.clockDomain == expected\.clockDomain/);
+});
+
+test('distributed macOS configure asks for APP in POST and does not compile it in PRE', () => {
+  const read = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
+  for (const file of ['scripts/build_juce_universal.sh', 'scripts/build_aax_universal.sh', 'scripts/build_hypha.mjs']) {
+    const source = read(file);
+    assert.equal([...source.matchAll(/-DKIRIN_HYPHA_APP_REF_TRIAL=ON\b/g)].length, 1, file);
+  }
+  assert.doesNotMatch(read('scripts/build_aax_windows.ps1'), /APP_REF_TRIAL/);
+  const product = read('juce_shell/CMakeLists.txt');
+  const pre = product.match(/if\("\$\{TARGET\}" STREQUAL "KirinHyphaPRE"\)(\s*target_compile_definitions\(\$\{TARGET\} PRIVATE KIRIN_HYPHA_PRE_DISPLAY=1\)\s*)else\(\)/);
+  assert.ok(pre, 'the explicit PRE block must be present');
+  assert.doesNotMatch(pre[1], /APP_REF_TRIAL/);
+  assert.equal([...product.matchAll(/if\(KIRIN_HYPHA_APP_REF_TRIAL\)/g)].length, 1);
 });

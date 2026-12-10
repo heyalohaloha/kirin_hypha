@@ -39,7 +39,8 @@ echo "==> cmake configure (universal: x86_64;arm64 + universal staticlib)"
 cmake -S juce_shell -B juce_shell/build-universal \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
-  -DKIRIN_FFI_LIB="$ROOT/target/universal/libkirin_hypha_ffi.a"
+  -DKIRIN_FFI_LIB="$ROOT/target/universal/libkirin_hypha_ffi.a" \
+  -DKIRIN_HYPHA_APP_REF_TRIAL=ON
 
 echo "==> cmake build (Release, universal)"
 cmake --build juce_shell/build-universal --config Release --clean-first --parallel "$BUILD_JOBS"

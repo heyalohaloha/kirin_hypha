@@ -140,8 +140,12 @@ option(KIRIN_HYPHA_KIMERA_APP_LICENSE_CONFIRMED
 option(KIRIN_HYPHA_AAX_DISTRIBUTION_BUILD
     "Stamp AAX bundles as distribution candidates independently of optional typography" OFF)
 
-option(KIRIN_HYPHA_APP_REF_TRIAL
-    "Enable only for a private POST APP audition candidate, not for distribution" OFF)
+if(APPLE)
+    set(_app_default ON)
+else()
+    set(_app_default OFF)
+endif()
+option(KIRIN_HYPHA_APP_REF_TRIAL "Build APP comparison into POST; OFF removes it" ${_app_default})
 include(cmake/AppProductTargets.cmake)
 
 set(KIRIN_HYPHA_DATA_SOURCES
