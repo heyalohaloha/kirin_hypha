@@ -1,19 +1,74 @@
 //! Processor-owned non-RT MEASURE lifetime and owned view projection.
 //! The current live-meter ABI does not own MeasureResultAdapter and is not used here.
 
-use kirin_measure::measure_export::{Basis, ExportError, Source};
-use kirin_measure::measure_presentation::{CurveCoverage, VisualPoint};
-use kirin_measure::measure_result_owner::adapter::{MeasureResultAdapter, RunState};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+
 use crate::measure_export_ffi::MeasureFileRequests;
+use kirin_measure::measure_export::{Basis, ExportError, MeasureDocument, Source};
+use kirin_measure::measure_presentation::{CurveCoverage, VisualPoint};
+use kirin_measure::measure_result_owner::adapter::{
+    MeasureResultAdapter, RunFailure, RunState, Update, WorkerEvent,
+};
+use kirin_measure::measure_result_owner::{MeasureRunContext, MeasureTicket};
+
+type TerminalResult = Result<Box<MeasureDocument>, RunFailure>;
+
+/// Single-use completion endpoint for one specific local, non-RT worker.
+/// Its endpoint cannot provide or substitute a ticket.
+pub struct MeasureCompletion(SyncSender<TerminalResult>);
+
+impl MeasureCompletion {
+    pub fn finish(self, result: Result<Box<MeasureDocument>, RunFailure>) -> bool {
+        self.0.try_send(result).is_ok()
+    }
+}
 
 /// Opaque to the editor and independent of the replaceable live engine.
 pub struct KirinMeasureDisplayOwner {
     adapter: MeasureResultAdapter,
     files: MeasureFileRequests,
+    pending: Option<(MeasureTicket, Receiver<TerminalResult>)>,
+}
+
+impl KirinMeasureDisplayOwner {
+    /// A non-RT producer receives an endpoint, never access to the owner.
+    /// Start alone supplies no result and does not start capture or playback.
+    pub fn begin_local_result(&mut self, context: MeasureRunContext) -> Option<MeasureCompletion> {
+        let ticket = self.adapter.begin(context)?;
+        self.files.retire(&mut self.adapter);
+        let (send, receive) = mpsc::sync_channel(1);
+        self.pending = Some((ticket, receive));
+        Some(MeasureCompletion(send))
+    }
+
+    fn receive_terminal(&mut self) {
+        let Some((ticket, pending)) = self.pending.as_ref() else {
+            return;
+        };
+        let ticket = *ticket;
+        let event = match pending.try_recv() {
+            Ok(Ok(document)) => WorkerEvent::Complete { ticket, document },
+            Ok(Err(reason)) => WorkerEvent::Failed { ticket, reason },
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => WorkerEvent::Failed {
+                ticket,
+                reason: RunFailure::AnalysisFailed,
+            },
+        };
+        self.pending = None;
+        if matches!(self.adapter.deliver(event), Update::Rejected(_)) {
+            // An invalid final document is not a retry, a zero, or a ready state.
+            let _ = self.adapter.deliver(WorkerEvent::Failed {
+                ticket,
+                reason: RunFailure::AnalysisFailed,
+            });
+        }
+    }
 }
 
 impl Drop for KirinMeasureDisplayOwner {
     fn drop(&mut self) {
+        self.pending = None;
         self.files.retire(&mut self.adapter);
         if let RunState::Pending(ticket) | RunState::Stopping(ticket) = self.adapter.state() {
             self.adapter.cancel(ticket);
@@ -29,6 +84,7 @@ pub extern "C" fn kirin_hypha_measure_display_owner_create() -> *mut KirinMeasur
         Box::into_raw(Box::new(KirinMeasureDisplayOwner {
             adapter,
             files: MeasureFileRequests::default(),
+            pending: None,
         }))
     })
 }
@@ -42,6 +98,18 @@ pub unsafe extern "C" fn kirin_hypha_measure_display_owner_destroy(
 ) {
     if !owner.is_null() {
         drop(unsafe { Box::from_raw(owner) });
+    }
+}
+
+/// # Safety
+/// A non-null pointer must be the live handle returned by create, exclusively
+/// borrowed for this non-RT call. The worker can only own the one-shot endpoint.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_measure_display_owner_service(
+    owner: *mut KirinMeasureDisplayOwner,
+) {
+    if let Some(owner) = unsafe { owner.as_mut() } {
+        owner.receive_terminal();
     }
 }
 

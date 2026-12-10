@@ -24,6 +24,8 @@ void KirinHyphaProcessorBase::timerCallback()
         measureDisplayOwnerInitialised = true;
         measureDisplayOwner = kirin_hypha_measure_display_owner_create();
     }
+    if (measureDisplayOwner != nullptr)
+        kirin_hypha_measure_display_owner_service (measureDisplayOwner);
 #endif
     // B-126 + Logic stopped-state fix: non-RT enable poll on the message thread.
     if (! writesEnabled.load (std::memory_order_acquire)
