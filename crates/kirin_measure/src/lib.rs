@@ -37,6 +37,8 @@ pub mod log_bands;
 pub mod measure_auto_inventory;
 #[path = "measure_analysis/processing_load.rs"]
 pub mod measure_processing_load;
+#[path = "measure_analysis/low_band.rs"]
+pub mod measure_low_band;
 pub mod measure_export;
 mod measure_json;
 pub mod measure_presentation;
