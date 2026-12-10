@@ -15,7 +15,7 @@ import {
 import { loadMacAaxBundleManifest } from './kirin_hypha_aax_bundles.mjs';
 import { loadMacShipBundleManifest } from './kirin_hypha_ship_bundles.mjs';
 import { normalizeContainerDirectories, verifyContainerDirectories } from './pkg_payload_modes.mjs';
-import { APP_HELPER, stageAppHelper, verifyExpandedAppHelper } from './pkg_app_helper.mjs';
+import { APP_HELPER, stageAppHelper, verifyExpandedAppHelper, verifySignedAppHelper } from './pkg_app_helper.mjs';
 import { inspectMacBundle, inspectMacTree, validatePublicKey } from '../updates/update_key_binding.mjs';
 import {
   readReleaseSourceIdentity,
@@ -397,8 +397,7 @@ function buildPackage() {
   const helperBuildRoot = shipManifest.defaultBuildRoot;
   if (!SKIP_SIGN) {
     const helper = path.join(helperBuildRoot, APP_HELPER.sourceRelative);
-    run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', helper]);
-    run('codesign', ['--verify', '--deep', '--strict', '--check-notarization', '--verbose=2', helper]);
+    verifySignedAppHelper(helper, run);
   }
   const helperRelative = stageAppHelper(helperBuildRoot, payloadRoot, VERSION, run, { universal: true });
   normalizeContainerDirectories(payloadRoot, [

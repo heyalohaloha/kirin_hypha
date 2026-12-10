@@ -8,6 +8,17 @@ export const APP_HELPER = Object.freeze({
   executable: 'HyphaAppHelper',
 });
 
+// Same fixed publisher and identifier as PostHelperMacBundleInspection.cpp;
+// a valid signature from a different team is not a valid APP payload.
+const PRODUCT_REQUIREMENT = 'anchor apple generic and identifier "com.kirinmastering.hypha.apphelper"'
+  + ' and certificate leaf[subject.OU] = "7N8BSMA684"';
+
+export function verifySignedAppHelper(bundlePath, run) {
+  run('codesign', ['--verify', '--deep', '--strict', '--all-architectures',
+    '-R=' + PRODUCT_REQUIREMENT, '--verbose=2', bundlePath]);
+  run('codesign', ['--verify', '--deep', '--strict', '--check-notarization', '--verbose=2', bundlePath]);
+}
+
 function requireType(file, directory = false) {
   const stat = fs.lstatSync(file);
   if (directory ? !stat.isDirectory() : !stat.isFile()) throw new Error('Invalid APP helper path: ' + file);
@@ -23,7 +34,7 @@ export function verifyAppHelper(bundlePath, version, run, { universal = false } 
   const binaryDirectory = path.join(contents, 'MacOS');
   requireType(binaryDirectory, true);
   const binary = path.join(binaryDirectory, APP_HELPER.executable);
-  if (!(requireType(binary).mode & 0o111)) throw new Error('APP helper executable must be executable');
+  if (!(requireType(binary).mode & 0o100)) throw new Error('APP helper executable must be executable');
   const info = JSON.parse(run('plutil', ['-convert', 'json', '-o', '-', plist], { capture: true }));
   if (info.CFBundleIdentifier !== APP_HELPER.bundleId
       || info.CFBundleExecutable !== APP_HELPER.executable
@@ -77,7 +88,13 @@ export function verifyExpandedAppHelper(expandedRoot, version, run) {
     throw new Error('Expanded package must have exactly one APP helper at the system location');
   }
   const app = matches[0];
-  if (requireType(app, true).mode & 0o022) throw new Error('Packaged APP helper is writable by group or others');
+  const contents = path.join(app, 'Contents');
+  const macos = path.join(contents, 'MacOS');
+  for (const member of [app, contents, macos]) {
+    if (requireType(member, true).mode & 0o022) throw new Error('Packaged APP helper directory is writable by group or others');
+  }
+  const binary = path.join(macos, APP_HELPER.executable);
+  if (requireType(binary).mode & 0o022) throw new Error('Packaged APP helper executable is writable by group or others');
   verifyAppHelper(app, version, run, { universal: true });
   return app;
 }
