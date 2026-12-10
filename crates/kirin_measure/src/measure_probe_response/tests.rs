@@ -224,7 +224,9 @@ fn product_stepped_probe_keeps_each_settled_compressor_level_and_repeat_spread()
         // step represent settling, not steady gain. Do not mix them, the
         // sync prefix, or neighboring levels into the measured RMS.
         let captured = body
-            .chunks_exact(FRAMES)
+            .as_chunks::<FRAMES>()
+            .0
+            .iter()
             .zip(level_pairs_dbfs)
             .flat_map(|(step, (pre_peak, post_peak))| {
                 let gain = 10.0_f64.powf((post_peak - pre_peak) / 20.0);

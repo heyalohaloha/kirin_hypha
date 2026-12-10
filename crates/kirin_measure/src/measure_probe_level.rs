@@ -80,7 +80,9 @@ mod tests {
         let model = ChannelLayout::by_id(LayoutId::Mono);
         let mut direct = AbsoluteLevelAnalyzer::new(48_000, model).unwrap();
         let reference: Vec<_> = captured
-            .chunks_exact(4800)
+            .as_chunks::<4800>()
+            .0
+            .iter()
             .map(|block| direct.analyze(block).unwrap())
             .collect();
         let reference_tp = reference
@@ -120,7 +122,9 @@ mod tests {
         let mut engine =
             crate::MeasureEngine::new(48_000, ChannelLayout::by_id(LayoutId::Stereo)).unwrap();
         let per_block = input
-            .chunks_exact(9_600)
+            .as_chunks::<9_600>()
+            .0
+            .iter()
             .map(|chunk| {
                 let f64s = chunk.iter().map(|&v| f64::from(v)).collect::<Vec<_>>();
                 engine.push(&f64s).unwrap()
