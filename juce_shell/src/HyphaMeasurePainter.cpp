@@ -44,6 +44,37 @@ void paintEmptyAuto (juce::Graphics& g, juce::Rectangle<int> panel)
         g.drawFittedText ("—", value, juce::Justification::centred, 1);
     }
 }
+
+void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel)
+{
+    auto room = panel.reduced (8, 4);
+    g.setColour (juce::Colour { 0xffd6d0c6 });
+    if (room.getWidth() < 195 || room.getHeight() < 85)
+    {
+        g.drawFittedText ("NO RESULT", room, juce::Justification::centred, 1);
+        return;
+    }
+    auto harmonics = room.removeFromRight (juce::jmin (130, room.getWidth() / 3)).reduced (4, 0);
+    g.drawFittedText ("HARMONICS · dBc", harmonics.removeFromTop (18), juce::Justification::centredLeft, 1);
+    const auto harmonicHeight = harmonics.getHeight() / 8;
+    for (int order = 2; order <= 9; ++order)
+    {
+        auto row = harmonics.removeFromTop (harmonicHeight);
+        const auto value = row.removeFromRight (14);
+        g.drawFittedText (juce::String ("H") + juce::String (order), row, juce::Justification::centredLeft, 1);
+        g.drawFittedText ("—", value, juce::Justification::centred, 1);
+    }
+    auto headers = room.removeFromTop (18).reduced (4, 0);
+    auto difference = headers.removeFromRight (42);
+    g.drawFittedText ("RESPONSE · PRE / POST dBFS", headers, juce::Justification::centredLeft, 1);
+    g.drawFittedText ("Δ dB", difference, juce::Justification::centredRight, 1);
+    g.drawFittedText ("Hz", room.removeFromBottom (14), juce::Justification::centred, 1);
+    const auto plot = room.reduced (4, 2);
+    g.setColour (juce::Colour { 0xff554e46 });
+    g.drawRect (plot.toFloat());
+    g.setColour (juce::Colour { 0xffd6d0c6 });
+    g.drawFittedText ("NO RESULT", plot, juce::Justification::centred, 1);
+}
 }
 void attachControls (juce::Component& view, juce::TextButton& a, juce::TextButton& s, juce::TextButton& g)
 {
@@ -85,6 +116,7 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     g.setFont (14.0f);
     g.drawFittedText (name, area.removeFromTop (24).reduced (8, 0), juce::Justification::centredLeft, 1);
     if (mode == Mode::automatic) paintEmptyAuto (g, area);
+    else if (mode == Mode::signal) paintEmptySignal (g, area);
     else g.drawFittedText ("NO RESULT", area, juce::Justification::centred, 1);
 }
 }
