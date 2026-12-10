@@ -6,6 +6,8 @@ use std::num::NonZeroU8;
 pub mod imd;
 #[path = "measure_purpose_time.rs"]
 pub mod time;
+#[path = "measure_purpose_burst.rs"]
+pub mod burst;
 
 use crate::measure_probe_signal::{Probe, ProbeError, ProbePlan, ProbeTable};
 
@@ -55,7 +57,8 @@ pub struct PreparedPurposePlan<'a> {
 }
 
 /// Dispatch for the existing single-table Probe family. Two-tone uses
-/// the separate imd::ImdDesignRecipe preparation path, never a v1 substitute.
+/// the separate imd::ImdDesignRecipe path; burst uses burst::TimeBurstPlan.
+/// Neither is substituted into an existing v1 stimulus.
 pub fn prepare_for_purpose<'a>(
     purpose: MeasurementPurpose,
     plan: ProbePlan<'a>,
