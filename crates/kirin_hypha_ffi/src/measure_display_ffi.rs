@@ -85,6 +85,51 @@ impl KirinMeasureDisplayOwner {
         })
     }
 
+    /// This is a read operation. Waiting or failure is not a zero result,
+    /// and a new selection cannot acquire the previous trial's frame.
+    pub fn display_state(&self) -> RunState {
+        self.adapter.state()
+    }
+
+    /// Capture the selection once for an AUTO overview and its detail pages.
+    /// Only an accepted trial can provide a frame to reuse on those pages.
+    pub fn capture_display_selection(
+        &self,
+        ids: &[&str],
+        max_points: usize,
+    ) -> Result<Option<MeasureDisplayFrame>, ExportError> {
+        let (RunState::Ready(ticket) | RunState::Partial(ticket)) = self.display_state() else {
+            return Ok(None);
+        };
+        self.copy_selected_frame(ticket, ids, max_points)
+    }
+
+    /// Reuse the selected trial when a detail requests different rows. Never
+    /// refresh a stale view with rows from whichever trial is current now.
+    pub fn copy_display_detail(
+        &self,
+        selection: &MeasureDisplayFrame,
+        ids: &[&str],
+        max_points: usize,
+    ) -> Result<Option<MeasureDisplayFrame>, ExportError> {
+        if !self.frame_is_current(selection) {
+            return Ok(None);
+        }
+        self.copy_selected_frame(selection.ticket, ids, max_points)
+    }
+
+    /// Summary cards may read only from an owned frame still valid here.
+    pub fn current_summary_rows<'a>(
+        &self,
+        frame: &'a MeasureDisplayFrame,
+    ) -> Option<&'a [Option<MeasureDisplaySeries>]> {
+        self.frame_is_current(frame).then_some(frame.series.as_slice())
+    }
+
+    fn frame_is_current(&self, frame: &MeasureDisplayFrame) -> bool {
+        self.display_state() == frame.state
+    }
+
     /// Copy AUTO/SIGNAL requests from one accepted run, in their requested order.
     /// Missing IDs remain None; no L/R IDs or values are manufactured here.
     pub fn copy_selected_frame(
@@ -103,10 +148,7 @@ impl KirinMeasureDisplayOwner {
         id: Option<&str>,
         axis: MeasurePlotAxis,
     ) -> MeasurePlotRow<'a> {
-        if !matches!(
-            self.adapter.state(),
-            RunState::Ready(current) | RunState::Partial(current) if current == frame.ticket
-        ) {
+        if !self.frame_is_current(frame) {
             return MeasurePlotRow::Stale;
         }
         frame.plot_row(id, axis)
@@ -245,9 +287,9 @@ pub struct MeasurePlotGeometry {
 /// basis, units and per-point state; a missing entry is not a numeric zero.
 #[derive(Debug)]
 pub struct MeasureDisplayFrame {
-    pub ticket: MeasureTicket,
-    pub state: RunState,
-    pub series: Vec<Option<MeasureDisplaySeries>>,
+    ticket: MeasureTicket,
+    state: RunState,
+    series: Vec<Option<MeasureDisplaySeries>>,
 }
 
 /// Prepared axes only. Frequency stays in Hz and does not identify the
