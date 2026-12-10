@@ -1,13 +1,41 @@
 //! Explicit selection of an accepted local SIGNAL result, not auto-capture.
-use super::{KirinMeasureDisplayOwner, MeasureDisplayFrame, MeasurePlotAxis, RunState};
-use kirin_measure::measure_ab_slots::{Slot, SlotError, SlotResult};
+use super::{
+    KirinMeasureDisplayOwner, MeasureDisplayFrame, MeasurePlotAxis, MeasureTicket, RunState,
+};
+use kirin_measure::measure_ab_slots::{MeasureAbSlots, Slot, SlotError, SlotResult};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum AbSelectionError {
     NoCurrentAcceptedResult,
     StaleOrForeignView,
     NoPlottableCurve,
+    AlreadyPinnedToOtherSlot,
     Ineligible(SlotError),
+}
+
+#[derive(Default)]
+pub(super) struct AbViewState {
+    slots: MeasureAbSlots,
+    // Tickets identify non-RT completions, independently of time or chain labels.
+    a: Option<MeasureTicket>,
+    b: Option<MeasureTicket>,
+}
+
+impl AbViewState {
+    fn other_ticket(&self, slot: Slot) -> Option<MeasureTicket> {
+        match slot {
+            Slot::A => self.b,
+            Slot::B => self.a,
+        }
+    }
+
+    fn replace(&mut self, slot: Slot, ticket: MeasureTicket, result: SlotResult) {
+        self.slots.replace(slot, result);
+        match slot {
+            Slot::A => self.a = Some(ticket),
+            Slot::B => self.b = Some(ticket),
+        }
+    }
 }
 
 impl KirinMeasureDisplayOwner {
@@ -26,6 +54,11 @@ impl KirinMeasureDisplayOwner {
         if current != frame.ticket || !self.frame_is_current(frame) {
             return Err(AbSelectionError::StaleOrForeignView);
         }
+        // These controls compare two independent measurements. Keeping the
+        // opposite slot unchanged avoids showing the same completion twice.
+        if self.ab_slots.other_ticket(slot) == Some(current) {
+            return Err(AbSelectionError::AlreadyPinnedToOtherSlot);
+        }
         // The row must already exist in this displayed frame with this axis.
         // Missing or unsupported identifiers must not produce a drawing.
         if self
@@ -41,15 +74,15 @@ impl KirinMeasureDisplayOwner {
         let source = accepted.document();
         let pinned = SlotResult::new(source.condition_name.clone(), source.clone())
             .map_err(AbSelectionError::Ineligible)?;
-        self.ab_slots.replace(slot, pinned);
+        self.ab_slots.replace(slot, current, pinned);
         Ok(())
     }
 
     pub fn pinned_measure(&self, slot: Slot) -> Option<&SlotResult> {
-        self.ab_slots.selected(slot)
+        self.ab_slots.slots.selected(slot)
     }
 
     pub fn ab_overlay(&self) -> Result<(&SlotResult, &SlotResult), SlotError> {
-        self.ab_slots.overlay()
+        self.ab_slots.slots.overlay()
     }
 }

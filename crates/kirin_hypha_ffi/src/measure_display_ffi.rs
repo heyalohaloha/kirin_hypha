@@ -89,7 +89,7 @@ impl MeasureCompletion {
 pub struct KirinMeasureDisplayOwner {
     adapter: MeasureResultAdapter,
     files: MeasureFileRequests,
-    ab_slots: kirin_measure::measure_ab_slots::MeasureAbSlots,
+    ab_slots: ab::AbViewState,
     pending: Option<(MeasureTicket, Receiver<TerminalResult>)>,
 }
 
