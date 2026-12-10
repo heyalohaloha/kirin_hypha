@@ -1,10 +1,13 @@
 //! Processor-owned non-RT MEASURE lifetime and owned view projection.
 //! The current live-meter ABI does not own MeasureResultAdapter and is not used here.
 
-use std::io;
+use std::{io, num::NonZeroU32};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 
 use crate::measure_export_ffi::{MeasureFileRequest, MeasureFileRequests};
+use kirin_measure::measure_completed_document::{
+    completed_local_document, CompletedDocumentError, CompletedLocalMeasurement,
+};
 use kirin_measure::measure_export::{Basis, ExportError, MeasureDocument, Source};
 use kirin_measure::measure_presentation::{
     evidence_segments, ordinary_segments, CurveCoverage, EvidenceSegment, VisualPoint,
@@ -19,11 +22,40 @@ type TerminalResult = Result<Box<MeasureDocument>, RunFailure>;
 
 /// Single-use completion endpoint for one specific local, non-RT worker.
 /// Its endpoint cannot provide or substitute a ticket.
-pub struct MeasureCompletion(SyncSender<TerminalResult>);
+pub struct MeasureCompletion {
+    send: SyncSender<TerminalResult>,
+    context: MeasureRunContext,
+    planned_points: NonZeroU32,
+}
+
+#[derive(Debug)]
+pub enum MeasureCompletionError {
+    Document(CompletedDocumentError),
+    Retired,
+}
 
 impl MeasureCompletion {
-    pub fn finish(self, result: Result<Box<MeasureDocument>, RunFailure>) -> bool {
-        self.0.try_send(result).is_ok()
+    /// Send only a completed v1 result derived from this endpoint's start
+    /// conditions. A document cannot substitute a different source or plan.
+    pub fn complete(
+        self,
+        observed: CompletedLocalMeasurement,
+    ) -> Result<(), MeasureCompletionError> {
+        let validated = completed_local_document(self.context, self.planned_points, observed);
+        match validated {
+            Ok(document) => self
+                .send
+                .try_send(Ok(Box::new(document)))
+                .map_err(|_| MeasureCompletionError::Retired),
+            Err(error) => {
+                let _ = self.send.try_send(Err(RunFailure::AnalysisFailed));
+                Err(MeasureCompletionError::Document(error))
+            }
+        }
+    }
+
+    pub fn fail(self, reason: RunFailure) -> bool {
+        self.send.try_send(Err(reason)).is_ok()
     }
 }
 
@@ -37,12 +69,20 @@ pub struct KirinMeasureDisplayOwner {
 impl KirinMeasureDisplayOwner {
     /// A non-RT producer receives an endpoint, never access to the owner.
     /// Start alone supplies no result and does not start capture or playback.
-    pub fn begin_local_result(&mut self, context: MeasureRunContext) -> Option<MeasureCompletion> {
-        let ticket = self.adapter.begin(context)?;
+    pub fn begin_local_result(
+        &mut self,
+        context: MeasureRunContext,
+        planned_points: NonZeroU32,
+    ) -> Option<MeasureCompletion> {
+        let ticket = self.adapter.begin(context.clone())?;
         self.files.retire(&mut self.adapter);
         let (send, receive) = mpsc::sync_channel(1);
         self.pending = Some((ticket, receive));
-        Some(MeasureCompletion(send))
+        Some(MeasureCompletion {
+            send,
+            context,
+            planned_points,
+        })
     }
 
     /// Copy AUTO/SIGNAL requests from one accepted run, in their requested order.
