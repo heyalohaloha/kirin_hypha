@@ -1,27 +1,38 @@
 //! Explicit selection of an accepted local SIGNAL result, not auto-capture.
-use super::{KirinMeasureDisplayOwner, MeasureTicket, RunState};
+use super::{KirinMeasureDisplayOwner, MeasureDisplayFrame, MeasurePlotAxis, RunState};
 use kirin_measure::measure_ab_slots::{Slot, SlotError, SlotResult};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum AbSelectionError {
     NoCurrentAcceptedResult,
-    WrongTicket,
+    StaleOrForeignView,
+    NoPlottableCurve,
     Ineligible(SlotError),
 }
 
 impl KirinMeasureDisplayOwner {
-    /// Pin only after an explicit user action carrying a display ticket.
+    /// Pin only after an explicit user action carrying its displayed frame.
     /// Never treat selection of an A/B overlay as acceptance of a pending run.
     pub fn pin_accepted_measure(
         &mut self,
         slot: Slot,
-        ticket: MeasureTicket,
+        frame: &MeasureDisplayFrame,
+        curve_id: &str,
+        axis: MeasurePlotAxis,
     ) -> Result<(), AbSelectionError> {
         let RunState::Ready(current) = self.adapter.state() else {
             return Err(AbSelectionError::NoCurrentAcceptedResult);
         };
-        if current != ticket {
-            return Err(AbSelectionError::WrongTicket);
+        if current != frame.ticket || !self.frame_is_current(frame) {
+            return Err(AbSelectionError::StaleOrForeignView);
+        }
+        // The row must already exist in this displayed frame with this axis.
+        // Missing or unsupported identifiers must not produce a drawing.
+        if self
+            .current_plot_geometry(frame, Some(curve_id), axis)
+            .is_none_or(|curve| curve.ordinary.is_empty() && curve.evidence.is_empty())
+        {
+            return Err(AbSelectionError::NoPlottableCurve);
         }
         let accepted = self
             .adapter
