@@ -4,6 +4,8 @@ use std::num::NonZeroU8;
 
 #[path = "measure_purpose_imd.rs"]
 pub mod imd;
+#[path = "measure_purpose_time.rs"]
+pub mod time;
 
 use crate::measure_probe_signal::{Probe, ProbeError, ProbePlan, ProbeTable};
 
