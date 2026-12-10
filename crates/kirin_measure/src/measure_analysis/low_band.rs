@@ -2,6 +2,65 @@
 //! No host capture, band filters, or inference about perception.
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LowBandPreRinging {
+    /// Energy strictly before the independently located main arrival minus guard,
+    /// divided by the energy of the entire observed impulse window.
+    pub leading_energy_fraction: f64,
+    /// How far before main arrival the first excursion above the supplied
+    /// detection floor appears. No above-floor excursion is not a zero duration.
+    pub observed_lead_ms: Option<f64>,
+}
+
+/// Non-RT only. Accepts an already validated band-limited response on the
+/// same time base as the independent main-arrival index. The caller must
+/// exclude ambiguous arrivals, low-coherence bins and truncated response
+/// windows. Never infer alignment, the floor, or a latency correction here.
+pub fn pre_ringing(
+    impulse: &[f32],
+    main_arrival: usize,
+    guard_frames: usize,
+    sample_rate_hz: u32,
+    detection_floor: f32,
+) -> Option<LowBandPreRinging> {
+    let leading_end = main_arrival.checked_sub(guard_frames)?;
+    if leading_end == 0
+        || main_arrival >= impulse.len().checked_sub(1)?
+        || !(8_000..=384_000).contains(&sample_rate_hz)
+        || !detection_floor.is_finite()
+        || detection_floor <= 0.0
+    {
+        return None;
+    }
+
+    let (mut leading_energy, mut total_energy) = (0.0_f64, 0.0_f64);
+    let (mut first_excursion, mut main_above_floor) = (None, false);
+    for (frame, &value) in impulse.iter().enumerate() {
+        if !value.is_finite() {
+            return None;
+        }
+        let power = f64::from(value).powi(2);
+        total_energy += power;
+        if frame < leading_end {
+            leading_energy += power;
+            if first_excursion.is_none() && value.abs() > detection_floor {
+                first_excursion = Some(frame);
+            }
+        } else if frame >= main_arrival && value.abs() > detection_floor {
+            main_above_floor = true;
+        }
+    }
+    if !main_above_floor {
+        return None;
+    }
+
+    Some(LowBandPreRinging {
+        leading_energy_fraction: leading_energy / total_energy,
+        observed_lead_ms: first_excursion
+            .map(|frame| (main_arrival - frame) as f64 * 1_000.0 / f64::from(sample_rate_hz)),
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MonoFold {
     Decibels(f64),
     CompleteCancellation,
