@@ -445,7 +445,9 @@ void View::paint (juce::Graphics& g)
     else if (selectedDomain == Domain::level) paintLevel (g, bodyArea);
     else if (selectedDomain == Domain::time && ! externalAnalysisBodyActive)
         paintTime (g, bodyArea);
-    else if (selectedDomain == Domain::measure) measure_face::paint (g, bodyArea, measureSound.getToggleState(), measureSignal.getToggleState());
+    else if (selectedDomain == Domain::measure)
+        measure_face::paint (g, bodyArea, measureSound.getToggleState(),
+                             measureSignal.getToggleState(), measureStatusCaption);
     else if (selectedDomain == Domain::space)
         space_field::paint (g, bodyArea, observatoryFrame.meter, monoSumHistory,
                             currentFactsAvailable(),

@@ -16,6 +16,16 @@ void KirinHyphaProcessorBase::handleAsyncUpdate()
     serviceReferencePendingAudition();  // 準備の完了の知らせは次の周期を待たない
 }
 
+std::uint8_t KirinHyphaProcessorBase::measureViewState() const noexcept
+{
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+        manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
+        return kirin_hypha_measure_display_owner_state (measureDisplayOwner);
+#endif
+    return KIRIN_MEASURE_VIEW_UNKNOWN;
+}
+
 void KirinHyphaProcessorBase::timerCallback()
 {
 #if ! KIRIN_HYPHA_PRE_DISPLAY

@@ -277,6 +277,27 @@ pub unsafe extern "C" fn kirin_hypha_measure_display_owner_service(
     }
 }
 
+/// Read the owner status on the non-RT UI/service thread without starting anything.
+///
+/// # Safety
+/// If non-null, owner must be the live handle and not concurrently mutated.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_measure_display_owner_state(
+    owner: *const KirinMeasureDisplayOwner,
+) -> u8 {
+    // Keep codes in sync with the local view constants in kirin_hypha_ffi.h.
+    match unsafe { owner.as_ref() }.map(KirinMeasureDisplayOwner::display_state) {
+        None => 0,
+        Some(RunState::Idle) => 1,
+        Some(RunState::Pending(_)) => 2,
+        Some(RunState::Stopping(_)) => 3,
+        Some(RunState::Partial(_)) => 4,
+        Some(RunState::Cancelled(_)) => 5,
+        Some(RunState::Failed(_, _)) => 6,
+        Some(RunState::Ready(_)) => 7,
+    }
+}
+
 /// Renderer-ready evidence from the complete, unfiltered planned grid.
 pub struct MeasurePlotGeometry {
     pub ordinary: Vec<[(f64, f64); 2]>,

@@ -4,12 +4,12 @@ namespace hypha::measure_face
 {
 namespace
 {
-void paintEmptyAuto (juce::Graphics& g, juce::Rectangle<int> panel)
+void paintEmptyAuto (juce::Graphics& g, juce::Rectangle<int> panel, const juce::String& caption)
 {
     auto room = panel.reduced (8, 4);
     auto header = room.removeFromTop (20);
     g.setColour (juce::Colour { 0xffb9b3aa });
-    g.drawFittedText ("AUTO MEASURE  —  STATE UNKNOWN", header, juce::Justification::centredLeft, 1);
+    g.drawFittedText (caption, header, juce::Justification::centredLeft, 1);
     if (room.getWidth() < 175 || room.getHeight() < 70)
     {
         g.drawFittedText ("NO RESULT", room, juce::Justification::centred, 1);
@@ -122,7 +122,7 @@ void layoutControls (juce::Rectangle<int> body, bool visible, juce::TextButton& 
     }
 }
 
-void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signal)
+void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signal, const juce::String& caption)
 {
     auto area = body.reduced (8);
     area.removeFromTop (32);
@@ -136,7 +136,7 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     g.setColour (juce::Colour { 0xffeee5d6 });
     g.setFont (14.0f);
     g.drawFittedText (name, area.removeFromTop (24).reduced (8, 0), juce::Justification::centredLeft, 1);
-    if (mode == Mode::automatic) paintEmptyAuto (g, area);
+    if (mode == Mode::automatic) paintEmptyAuto (g, area, caption);
     else if (mode == Mode::signal) paintEmptySignal (g, area);
     else paintEmptySound (g, area);
 }

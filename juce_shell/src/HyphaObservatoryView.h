@@ -77,6 +77,12 @@ public:
     juce::Component& feedbackDetailsAnchor() noexcept { return statusButton; }
     void setDomain (Domain);
     Domain domain() const noexcept { return selectedDomain; }
+    void setMeasureStatusCaption (juce::String caption)
+    {
+        if (caption == measureStatusCaption) return;
+        measureStatusCaption = std::move (caption);
+        repaint();
+    }
     void setSurroundMeasurementOnly (bool enabled); void setCandidateMeasurementIsolated (bool isolated);
     void setMeasurementFormatHeld (bool held)
     {
@@ -388,6 +394,7 @@ private:
     void chooseMeterContext (meter_context::MeterContext);
     Domain lastMeasurementDomain = Domain::level;
     Domain selectedDomain = Domain::level;
+    juce::String measureStatusCaption { "STATE UNKNOWN" };
     ObservationTarget selectedTarget = ObservationTarget::absolute;
     TimeRange timeRange = TimeRange::seconds30;
     KirinObservatoryFrame observatoryFrame {}; W5LevelPresentation w5Level;

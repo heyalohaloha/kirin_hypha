@@ -79,6 +79,22 @@ void KirinHyphaEditor::timerCallback()
        #endif
         return;
     }
+    if (isPost && observatoryView.domain() == hypha::observatory::Domain::measure)
+    {
+        const char* status = "STATE UNKNOWN";
+        switch (processorRef.measureViewState())
+        {
+            case KIRIN_MEASURE_VIEW_IDLE:      status = "NOT MEASURED"; break;
+            case KIRIN_MEASURE_VIEW_PENDING:   status = "RESULT PENDING"; break;
+            case KIRIN_MEASURE_VIEW_STOPPING:  status = "STOP PENDING"; break;
+            case KIRIN_MEASURE_VIEW_CANCELLED: status = "CANCELLED"; break;
+            case KIRIN_MEASURE_VIEW_FAILED:    status = "RESULT UNAVAILABLE"; break;
+            case KIRIN_MEASURE_VIEW_PARTIAL:   status = "PARTIAL RESULT NOT DISPLAYED"; break;
+            case KIRIN_MEASURE_VIEW_READY:     status = "RESULT NOT DISPLAYED"; break;
+            default: break;
+        }
+        observatoryView.setMeasureStatusCaption (status);
+    }
     observatoryView.advanceTimePresentation (juce::Time::getMillisecondCounterHiRes());
     // The Hybrid VU needle follows the audio thread's moving-coil state at frame rate
     // (HyphaVuLiveTap.h); the 100 ms meter publication stays the footer's and Capture's source.
