@@ -1,0 +1,250 @@
+//! U04 PRE single-block copy. The executable audio callback is not bound here.
+//! On the shipping host/format policy (empty) this always preserves output.
+use crate::measure_probe_gate::{BlockEvidence, Decision, ProbeGate, Withhold};
+use crate::measure_probe_signal::ProbeTable;
+use crate::measure_probe_stages::{ProbeStages, StageState, Trial, VerdictEvidence};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WriteResult {
+    PassThrough(Withhold),
+    Wrote { frames: u32, finished: bool },
+}
+
+/// A PRE indicator is available only after this trial emitted a block.
+/// Render the existing TEST SIGNAL label and Stop control, not a new entry.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ActiveTestSignal {
+    pub trial: Trial,
+    pub peak_linear: f32,
+}
+
+/// PRE can show the actual written peak and wire Stop to the same trial.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TestSignalReadout {
+    pub stop_trial: Trial,
+    pub emitted_peak_dbfs: Option<f32>,
+}
+
+impl ActiveTestSignal {
+    /// Non-RT presentation only. A zero block is not displayed as its
+    /// configured peak (or a made-up finite floor).
+    pub fn readout(self) -> TestSignalReadout {
+        let emitted_peak_dbfs = (self.peak_linear.is_finite() && self.peak_linear > 0.0)
+            .then(|| 20.0 * self.peak_linear.log10());
+        TestSignalReadout {
+            stop_trial: self.trial,
+            emitted_peak_dbfs,
+        }
+    }
+}
+
+/// Copy-only PRE display observation. The caller uses the same monotonic
+/// clock as BlockEvidence and replaces this snapshot after every callback,
+/// including None on stop or loss of output.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TestSignalSnapshot {
+    active: ActiveTestSignal,
+    observed_ns: u64,
+    valid_for_ns: u64,
+}
+
+impl TestSignalSnapshot {
+    /// A suspended callback must not leave TEST SIGNAL and its level visible.
+    /// The caller supplies a timestamp on the same clock; reversal fails closed.
+    pub fn at(self, now_ns: u64) -> Option<ActiveTestSignal> {
+        let age = now_ns.checked_sub(self.observed_ns)?;
+        (age <= self.valid_for_ns).then_some(self.active)
+    }
+    /// Refresh the existing display only from current callback evidence.
+    pub fn readout_at(self, now_ns: u64) -> Option<TestSignalReadout> {
+        self.at(now_ns).map(ActiveTestSignal::readout)
+    }
+}
+
+pub struct PreparedProbeWrite<'a> {
+    trial: Trial,
+    table: &'a ProbeTable,
+    offset: usize,
+    last_emitted_peak: Option<f32>,
+    emitted_this_trial: bool,
+    snapshot: Option<TestSignalSnapshot>,
+}
+
+impl<'a> PreparedProbeWrite<'a> {
+    /// Verify the completed table and its level before entering the callback.
+    pub fn prepare_offline(trial: Trial, table: &'a ProbeTable) -> Option<Self> {
+        if !(-12_000..=0).contains(&trial.peak_cdbfs) || trial.ordinal == 0 {
+            return None;
+        }
+        let cap = 10.0f64.powf(f64::from(trial.peak_cdbfs) / 2000.0) as f32;
+        if table.samples().is_empty()
+            || table
+                .samples()
+                .iter()
+                .any(|value| !value.is_finite() || value.abs() > cap)
+        {
+            return None;
+        }
+        Some(Self {
+            trial,
+            table,
+            offset: 0,
+            last_emitted_peak: None,
+            emitted_this_trial: false,
+            snapshot: None,
+        })
+    }
+
+    /// Read from the callback owner after the previous block. Queued or
+    /// merely armed work cannot show an active indicator.
+    pub fn active_test_signal(&self, stages: &ProbeStages) -> Option<ActiveTestSignal> {
+        if stages.state() != StageState::Checking(self.trial) {
+            return None;
+        }
+        self.last_emitted_peak.map(|peak_linear| ActiveTestSignal {
+            trial: self.trial,
+            peak_linear,
+        })
+    }
+
+    /// Projection for the PRE display owner; no clock reads on this path.
+    pub fn test_signal_snapshot(&self, stages: &ProbeStages) -> Option<TestSignalSnapshot> {
+        self.active_test_signal(stages)?;
+        self.snapshot
+    }
+
+    /// Consume Stop on the callback owner. A click made during output can
+    /// arrive just after the final block concealed the indicator; while the
+    /// same trial is still checking, it must cancel the pending verdict.
+    pub fn stop_test_signal(
+        &mut self,
+        stages: &mut ProbeStages,
+        gate: &mut ProbeGate,
+        expected: Trial,
+    ) -> bool {
+        if self.trial != expected || !self.emitted_this_trial || !stages.interrupt(expected) {
+            return false;
+        }
+        self.last_emitted_peak = None;
+        self.snapshot = None;
+        gate.stop_exact(expected.route);
+        true
+    }
+
+    /// Deliver the exact trial's independent observation through the writer.
+    /// Success requires all planned samples; definite early hazards still stop.
+    pub fn conclude_observed_trial(
+        &mut self,
+        stages: &mut ProbeStages,
+        gate: &mut ProbeGate,
+        evidence: VerdictEvidence,
+    ) -> bool {
+        if self.trial != evidence.trial
+            || !self.emitted_this_trial
+            || !stages.conclude_after_write(evidence, self.offset == self.table.samples().len())
+        {
+            return false;
+        }
+        if matches!(stages.state(), StageState::Stopped(_)) {
+            gate.stop_exact(self.trial.route);
+        }
+        self.last_emitted_peak = None;
+        self.snapshot = None;
+        true
+    }
+
+    /// Operates only on a verified complete block, with no allocation or I/O.
+    /// A disallowed block never writes, even on interruption during a probe.
+    pub fn block(
+        &mut self,
+        stages: &mut ProbeStages,
+        gate: &mut ProbeGate,
+        facts: BlockEvidence,
+        output: &mut [&mut [f32]],
+    ) -> WriteResult {
+        self.last_emitted_peak = None;
+        self.snapshot = None;
+        if stages.state() != StageState::Checking(self.trial) {
+            // A stale writer may not stop a newer trial or its gate.
+            return WriteResult::PassThrough(Withhold::RouteChanged);
+        }
+        if facts.route != Some(self.trial.route) || facts.sample_rate != self.table.rate_hz() {
+            stages.withhold_trial(self.trial, Withhold::RouteChanged);
+            gate.stop();
+            return WriteResult::PassThrough(Withhold::RouteChanged);
+        }
+        if self.offset >= self.table.samples().len() {
+            // The gate was closed at completion; await the separate verdict.
+            return WriteResult::PassThrough(Withhold::NotRequested);
+        }
+        if !(1..=4096).contains(&facts.frames)
+            || !(1..=2).contains(&output.len())
+            || output
+                .iter()
+                .any(|channel| channel.len() != facts.frames as usize)
+        {
+            stages.withhold_trial(self.trial, Withhold::StateUnknown);
+            gate.stop();
+            return WriteResult::PassThrough(Withhold::StateUnknown);
+        }
+        let result = self.copy_authorized(gate.block(facts), output, facts.frames);
+        self.snapshot = self.snapshot_for_block(stages, facts.callback_ns, facts.frames);
+        match result {
+            WriteResult::PassThrough(reason) => {
+                stages.withhold_trial(self.trial, reason);
+            }
+            WriteResult::Wrote { finished: true, .. } => {
+                gate.finish_exact(self.trial.route);
+            }
+            WriteResult::Wrote { .. } => {}
+        }
+        result
+    }
+
+    fn snapshot_for_block(
+        &self,
+        stages: &ProbeStages,
+        callback_ns: Option<u64>,
+        frames: u32,
+    ) -> Option<TestSignalSnapshot> {
+        let active = self.active_test_signal(stages)?;
+        let observed_ns = callback_ns.filter(|&time| time > 0)?;
+        let callback_span_ns = u64::from(frames) * 1_000_000_000 / u64::from(self.table.rate_hz());
+        Some(TestSignalSnapshot {
+            active,
+            observed_ns,
+            // Use the gate's callback-continuity window, not a new UI delay.
+            valid_for_ns: (callback_span_ns * 4).max(100_000_000),
+        })
+    }
+
+    fn copy_authorized(
+        &mut self,
+        decision: Decision,
+        output: &mut [&mut [f32]],
+        frames: u32,
+    ) -> WriteResult {
+        if let Decision::PassThrough(reason) = decision {
+            return WriteResult::PassThrough(reason);
+        }
+        let end = (self.offset + frames as usize).min(self.table.samples().len());
+        let slice = &self.table.samples()[self.offset..end];
+        for channel in output {
+            channel[..slice.len()].copy_from_slice(slice);
+        }
+        self.emitted_this_trial |= !slice.is_empty();
+        self.offset = end;
+        self.last_emitted_peak = (end < self.table.samples().len()).then(|| {
+            slice
+                .iter()
+                .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
+        });
+        WriteResult::Wrote {
+            frames: slice.len() as u32,
+            finished: end == self.table.samples().len(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

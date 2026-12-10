@@ -1,0 +1,184 @@
+//! MEASURE U02: POST output fencing. No host-facing binding or audio capture.
+use crate::measure_probe_gate::{PostMuteProof, Route};
+
+const QUIET_TAIL_PEAK: f32 = 1.0e-5; // strictly below -100 dBFS
+const TAIL_LIMIT_SECONDS: u32 = 30;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum State {
+    #[default]
+    Idle,
+    Muting(Route),
+    Tail {
+        route: Route,
+        minimum_frames: u32,
+        elapsed_frames: u32,
+    },
+    TailActive(Route),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PostMuteStatus {
+    PassThrough,
+    Muted,
+    TailActive,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PostOutputReceipt {
+    pub status: PostMuteStatus,
+    /// The PRE may use this only for the exact same, currently armed route.
+    /// A receipt is issued after this block's output has actually been cleared.
+    pub ready: Option<PostMuteProof>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PostMute {
+    state: State,
+    rate: u32,
+    quiet_seen: bool,
+    release_requested: bool,
+}
+
+impl PostMute {
+    pub fn begin_exact(&mut self, route: Route, rate: u32) -> bool {
+        if self.state != State::Idle
+            || route.plan == 0
+            || route.prepare_epoch == 0
+            || route.exact_pair == 0
+            || !(8_000..=384_000).contains(&rate)
+        {
+            return false;
+        }
+        self.rate = rate;
+        self.quiet_seen = false;
+        self.release_requested = false;
+        self.state = State::Muting(route);
+        true
+    }
+
+    /// Called only after PRE has stopped. Missing/excess latency means hold
+    /// output in the fail-closed tail until a new block proves it is quiet and
+    /// the user explicitly releases it; do not reuse an earlier quiet proof.
+    pub fn pre_stopped(&mut self, route: Route, proven_delay_frames: Option<u32>) -> bool {
+        if self.state != State::Muting(route) {
+            return false;
+        }
+        self.quiet_seen = false;
+        self.state = match proven_delay_frames.filter(|&delay| delay <= self.rate * 2) {
+            Some(delay) => State::Tail {
+                route,
+                minimum_frames: self.rate + delay,
+                elapsed_frames: 0,
+            },
+            None => State::TailActive(route),
+        };
+        true
+    }
+
+    /// Explicit release is only a request. It is consumed by the next
+    /// still-muted block, and that block must independently prove silence.
+    pub fn request_quiet_tail_release(&mut self, route: Route) -> bool {
+        if self.state != State::TailActive(route) || !self.quiet_seen || self.release_requested {
+            return false;
+        }
+        self.release_requested = true;
+        true
+    }
+
+    /// Invoke after POST has consumed the input. Idle never reads or modifies
+    /// samples. While active, every supplied output is zeroed even if its
+    /// layout is invalid; an invalid block can provide no proof to PRE.
+    pub fn clear_output(
+        &mut self,
+        out: &mut [&mut [f32]],
+        frames: u32,
+        observed_rate: Option<u32>,
+        observed_route: Option<Route>,
+        callback_ns: Option<u64>,
+    ) -> PostOutputReceipt {
+        if self.state == State::Idle {
+            return PostOutputReceipt {
+                status: PostMuteStatus::PassThrough,
+                ready: None,
+            };
+        }
+
+        let complete = (1..=4096).contains(&frames)
+            && (1..=2).contains(&out.len())
+            && out.iter().all(|ch| ch.len() == frames as usize);
+        let route = match self.state {
+            State::Idle => unreachable!("returned before touching inactive output"),
+            State::Muting(route) | State::Tail { route, .. } | State::TailActive(route) => route,
+        };
+        let same_context = observed_rate == Some(self.rate) && observed_route == Some(route);
+        let mut quiet = complete && same_context;
+        for channel in out {
+            for sample in channel.iter_mut() {
+                quiet &= sample.is_finite() && sample.abs() < QUIET_TAIL_PEAK;
+                *sample = 0.0;
+            }
+        }
+        self.quiet_seen = quiet;
+        if !same_context {
+            // Missing or changed live route/format cannot certify an old route
+            // or clear its pending tail release.
+            self.state = State::TailActive(route);
+            self.release_requested = false;
+            return PostOutputReceipt {
+                status: PostMuteStatus::TailActive,
+                ready: None,
+            };
+        }
+        match self.state {
+            State::Idle => unreachable!("returned before touching inactive output"),
+            State::Muting(route) => PostOutputReceipt {
+                status: PostMuteStatus::Muted,
+                ready: callback_ns
+                    .filter(|&time| complete && time > 0)
+                    .map(|time| PostMuteProof::from_cleared_output(route, time, self.rate)),
+            },
+            State::Tail {
+                route,
+                minimum_frames,
+                elapsed_frames,
+            } => {
+                let elapsed = elapsed_frames.saturating_add(if complete { frames } else { 0 });
+                let limit = self.rate * TAIL_LIMIT_SECONDS;
+                self.state = if elapsed > limit || (elapsed == limit && !quiet) {
+                    State::TailActive(route)
+                } else if elapsed >= minimum_frames && quiet {
+                    State::Idle // This entire block was still muted.
+                } else {
+                    State::Tail {
+                        route,
+                        minimum_frames,
+                        elapsed_frames: elapsed,
+                    }
+                };
+                PostOutputReceipt {
+                    status: if self.state == State::TailActive(route) {
+                        PostMuteStatus::TailActive
+                    } else {
+                        PostMuteStatus::Muted
+                    },
+                    ready: None,
+                }
+            }
+            State::TailActive(_) => {
+                // Do not unmute because an earlier block was quiet. A failed
+                // request is consumed, not carried into later silence.
+                if std::mem::take(&mut self.release_requested) && quiet {
+                    self.state = State::Idle;
+                }
+                PostOutputReceipt {
+                    status: PostMuteStatus::TailActive,
+                    ready: None,
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

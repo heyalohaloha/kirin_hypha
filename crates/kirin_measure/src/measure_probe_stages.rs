@@ -1,0 +1,188 @@
+//! U04's stage policy only. This module cannot generate or write audio.
+use crate::measure_probe_gate::{Route, Withhold};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_PREPARATION: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Trial {
+    pub(crate) preparation: u64,
+    pub route: Route,
+    pub ordinal: u8,
+    pub peak_cdbfs: i16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VerdictEvidence {
+    pub trial: Trial,
+    /// None means there was no usable independent observation of the pair.
+    pub reached_exact_post: Option<bool>,
+    /// Some(false) requires an independent, actually observed quiet witness.
+    /// Missing, disconnected, or unreadable observation is None.
+    pub heard_by_other_instance: Option<bool>,
+    pub peak_gain_db: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Trip {
+    NoPath,
+    Leak,
+    GainTooHigh,
+    StateUnknown,
+    Interrupted,
+    Withheld(Withhold),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StageState {
+    AwaitingPress(Trial),
+    Checking(Trial),
+    Complete,
+    Stopped(Trip),
+}
+
+#[derive(Debug)]
+pub struct ProbeStages {
+    limit_cdbfs: i16,
+    state: StageState,
+    last_press: u64,
+}
+
+impl ProbeStages {
+    /// Reserve a new preparation identity off the audio thread.
+    /// Even a rebuilt stage on the same route cannot inherit stale UI events.
+    pub fn prepare(route: Route, limit_cdbfs: i16) -> Option<Self> {
+        if route.plan == 0
+            || route.prepare_epoch == 0
+            || route.exact_pair == 0
+            || !(-12_000..=0).contains(&limit_cdbfs)
+        {
+            return None;
+        }
+        let mut current = NEXT_PREPARATION.load(Ordering::Relaxed);
+        let preparation = loop {
+            let next = current.checked_add(1)?;
+            match NEXT_PREPARATION.compare_exchange_weak(
+                current,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break next,
+                Err(observed) => current = observed,
+            }
+        };
+        Some(Self {
+            limit_cdbfs,
+            state: StageState::AwaitingPress(Trial {
+                preparation,
+                route,
+                ordinal: 1,
+                peak_cdbfs: (-6_000i16).min(limit_cdbfs),
+            }),
+            last_press: 0,
+        })
+    }
+
+    pub fn state(&self) -> StageState {
+        self.state
+    }
+
+    /// An explicit, increasing user press, valid for only the expected stage.
+    pub fn press(&mut self, press_seq: u64, expected_trial: Trial) -> bool {
+        if press_seq <= self.last_press {
+            return false;
+        }
+        self.last_press = press_seq;
+        if self.state != StageState::AwaitingPress(expected_trial) {
+            return false;
+        }
+        self.state = StageState::Checking(expected_trial);
+        true
+    }
+
+    /// Cancel only the current trial. Late completion for this trial cannot
+    /// advance the plan, and a stale writer cannot cancel a different trial.
+    pub fn interrupt(&mut self, trial: Trial) -> bool {
+        self.stop_trial(trial, Trip::Interrupted)
+    }
+
+    /// Preserve the blocked callback reason without letting a late update
+    /// relabel a manual stop or an unrelated trial.
+    pub(crate) fn withhold_trial(&mut self, trial: Trial, reason: Withhold) -> bool {
+        self.stop_trial(trial, Trip::Withheld(reason))
+    }
+
+    fn stop_trial(&mut self, trial: Trial, reason: Trip) -> bool {
+        if self.state != StageState::Checking(trial) {
+            return false;
+        }
+        self.state = StageState::Stopped(reason);
+        true
+    }
+
+    /// This moves only the plan. It never arms an audio callback or resumes
+    /// after an interruption. The on-block gate still owns any rendering.
+    pub(crate) fn conclude_after_write(
+        &mut self,
+        evidence: VerdictEvidence,
+        completed_write: bool,
+    ) -> bool {
+        let StageState::Checking(expected) = self.state else {
+            return false;
+        };
+        if evidence.trial != expected {
+            return false;
+        }
+        if !completed_write
+            && evidence.heard_by_other_instance != Some(true)
+            && !evidence
+                .peak_gain_db
+                .is_some_and(|gain| gain.is_finite() && gain >= 20.0)
+        {
+            return false;
+        }
+        let trip = if evidence.heard_by_other_instance == Some(true) {
+            Some(Trip::Leak)
+        } else if !completed_write {
+            Some(Trip::GainTooHigh)
+        } else if evidence.reached_exact_post == Some(false) {
+            Some(Trip::NoPath)
+        } else if evidence.reached_exact_post.is_none()
+            || evidence.heard_by_other_instance.is_none()
+        {
+            Some(Trip::StateUnknown)
+        } else if let Some(gain) = evidence.peak_gain_db.filter(|value| value.is_finite()) {
+            (gain >= 20.0).then_some(Trip::GainTooHigh)
+        } else if expected.ordinal > 1 {
+            Some(Trip::StateUnknown)
+        } else {
+            None // The first low pilot proves path and leak only.
+        };
+        if let Some(reason) = trip {
+            self.state = StageState::Stopped(reason);
+        } else if expected.ordinal >= 4 && expected.peak_cdbfs == self.limit_cdbfs {
+            self.state = StageState::Complete;
+        } else {
+            let next_level = match expected.ordinal {
+                1 => -4_000,
+                2 => -2_000,
+                _ => expected.peak_cdbfs.saturating_add(600),
+            }
+            .min(self.limit_cdbfs);
+            self.state = StageState::AwaitingPress(Trial {
+                ordinal: expected.ordinal + 1,
+                peak_cdbfs: next_level,
+                ..expected
+            });
+        }
+        true
+    }
+    #[cfg(test)]
+    fn conclude(&mut self, evidence: VerdictEvidence) -> bool {
+        self.conclude_after_write(evidence, true)
+    }
+}
+
+#[cfg(test)]
+mod tests;
