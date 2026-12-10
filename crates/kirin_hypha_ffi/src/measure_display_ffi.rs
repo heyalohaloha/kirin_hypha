@@ -52,6 +52,22 @@ impl KirinMeasureDisplayOwner {
         copy_selected_frame(&self.adapter, ticket, ids, max_points)
     }
 
+    /// A copied frame is not presentation authority once selection advances.
+    pub fn current_plot_row<'a>(
+        &self,
+        frame: &'a MeasureDisplayFrame,
+        id: Option<&str>,
+        axis: MeasurePlotAxis,
+    ) -> MeasurePlotRow<'a> {
+        if !matches!(
+            self.adapter.state(),
+            RunState::Ready(current) | RunState::Partial(current) if current == frame.ticket
+        ) {
+            return MeasurePlotRow::Stale;
+        }
+        frame.plot_row(id, axis)
+    }
+
     fn receive_terminal(&mut self) {
         let Some((ticket, pending)) = self.pending.as_ref() else {
             return;
@@ -131,6 +147,51 @@ pub struct MeasureDisplayFrame {
     pub ticket: MeasureTicket,
     pub state: RunState,
     pub series: Vec<Option<MeasureDisplaySeries>>,
+}
+
+/// Prepared axes only. Frequency stays in Hz and does not identify the
+/// ordinate. Phase and group delay need their own approved views.
+#[derive(Clone, Copy, Debug)]
+pub enum MeasurePlotAxis {
+    AbsoluteLevel,
+    ResponseDifference,
+    HarmonicRelativeLevel,
+}
+
+impl MeasurePlotAxis {
+    const fn unit(self) -> &'static str {
+        match self {
+            Self::AbsoluteLevel => "dBFS",
+            Self::ResponseDifference => "dB",
+            Self::HarmonicRelativeLevel => "dBc",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum MeasurePlotRow<'a> {
+    Stale,
+    Unassigned,
+    Missing,
+    AxisMismatch,
+    Admitted(&'a MeasureDisplaySeries),
+}
+
+impl MeasureDisplayFrame {
+    /// Select a named read-only row from this frame. No positional or unit
+    /// fallback: the window provides the exact series ID and expected axis.
+    fn plot_row(&self, id: Option<&str>, axis: MeasurePlotAxis) -> MeasurePlotRow<'_> {
+        let Some(id) = id else {
+            return MeasurePlotRow::Unassigned;
+        };
+        let Some(series) = self.series.iter().flatten().find(|series| series.id == id) else {
+            return MeasurePlotRow::Missing;
+        };
+        if series.unit != axis.unit() {
+            return MeasurePlotRow::AxisMismatch;
+        }
+        MeasurePlotRow::Admitted(series)
+    }
 }
 
 fn copy_selected_frame(
