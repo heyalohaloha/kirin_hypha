@@ -414,6 +414,10 @@ private:
     juce::AudioParameterBool* bypassParam = nullptr;   // owned by AudioProcessor (addParameter)
     std::vector<float> interleaveScratch;              // pre-allocated in prepareToPlay (RT-safe; no alloc in processBlock)
     size_t scratchCapacitySamples = 0;                 // B-125: cached interleaveScratch capacity (prealloc-max); processBlock's oversized guard
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+    bool measureDisplayOwnerInitialised = false; // non-RT POST service only
+    KirinMeasureDisplayOwner* measureDisplayOwner = nullptr;
+#endif
     juce::CriticalSection handleLock;                  // guards hyphaHandle vs editor poll / create / destroy
     KirinHypha* hyphaHandle = nullptr;                 // owned; reused across same-format prepareToPlay; destroyed on incompatible reprepare/dtor
     hypha::signal_state_contract::HostComponentActivation hostComponentActivation; // guarded by handleLock; spans prepares

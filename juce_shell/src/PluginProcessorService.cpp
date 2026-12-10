@@ -18,6 +18,13 @@ void KirinHyphaProcessorBase::handleAsyncUpdate()
 
 void KirinHyphaProcessorBase::timerCallback()
 {
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (role == Role::Post && !measureDisplayOwnerInitialised)
+    {
+        measureDisplayOwnerInitialised = true;
+        measureDisplayOwner = kirin_hypha_measure_display_owner_create();
+    }
+#endif
     // B-126 + Logic stopped-state fix: non-RT enable poll on the message thread.
     if (! writesEnabled.load (std::memory_order_acquire)
         && enablePending.load (std::memory_order_acquire))

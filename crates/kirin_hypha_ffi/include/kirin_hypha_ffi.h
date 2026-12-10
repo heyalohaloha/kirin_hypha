@@ -39,6 +39,11 @@
 extern "C" {
 #endif
 /* C / C++ shell が Rust ABI の数値を直書きしないための共有状態契約. */
+typedef struct KirinMeasureDisplayOwner KirinMeasureDisplayOwner;
+/* Non-RT POST processor only. No transport, capture, chooser, or meter polling. */
+KirinMeasureDisplayOwner *kirin_hypha_measure_display_owner_create(void);
+void kirin_hypha_measure_display_owner_destroy(KirinMeasureDisplayOwner *owner);
+
 #define KIRIN_SIGNAL_STATE_INACTIVE 0u
 #define KIRIN_SIGNAL_STATE_ACTIVE 1u
 #define KIRIN_SIGNAL_STATE_BYPASSED 2u

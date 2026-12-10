@@ -1,9 +1,49 @@
-//! Owned projection for a future non-RT MEASURE view call.
+//! Processor-owned non-RT MEASURE lifetime and owned view projection.
 //! The current live-meter ABI does not own MeasureResultAdapter and is not used here.
 
 use kirin_measure::measure_export::{Basis, ExportError, Source};
 use kirin_measure::measure_presentation::{CurveCoverage, VisualPoint};
 use kirin_measure::measure_result_owner::adapter::{MeasureResultAdapter, RunState};
+use crate::measure_export_ffi::MeasureFileRequests;
+
+/// Opaque to the editor and independent of the replaceable live engine.
+pub struct KirinMeasureDisplayOwner {
+    adapter: MeasureResultAdapter,
+    files: MeasureFileRequests,
+}
+
+impl Drop for KirinMeasureDisplayOwner {
+    fn drop(&mut self) {
+        self.files.retire(&mut self.adapter);
+        if let RunState::Pending(ticket) | RunState::Stopping(ticket) = self.adapter.state() {
+            self.adapter.cancel(ticket);
+        }
+        // Accepted tickets die with the adapter. No ticket or borrowed result escapes to C.
+    }
+}
+
+/// Call once on the POST processor's non-RT service path.
+#[no_mangle]
+pub extern "C" fn kirin_hypha_measure_display_owner_create() -> *mut KirinMeasureDisplayOwner {
+    MeasureResultAdapter::new().map_or(std::ptr::null_mut(), |adapter| {
+        Box::into_raw(Box::new(KirinMeasureDisplayOwner {
+            adapter,
+            files: MeasureFileRequests::default(),
+        }))
+    })
+}
+
+/// # Safety
+/// A non-null pointer must come from create and have no outstanding calls.
+/// This consumes it exactly once, outside the audio thread.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_measure_display_owner_destroy(
+    owner: *mut KirinMeasureDisplayOwner,
+) {
+    if !owner.is_null() {
+        drop(unsafe { Box::from_raw(owner) });
+    }
+}
 
 /// Values must be copied while the non-RT result owner is held. No pointer or
 /// string view into the adapter may outlive that owner or reach the UI bridge.
