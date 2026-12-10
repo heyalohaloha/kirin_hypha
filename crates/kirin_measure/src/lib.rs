@@ -35,6 +35,8 @@ pub mod local_blind_capture_protocol;
 pub mod local_blind_capture_result;
 pub mod log_bands;
 pub mod measure_auto_inventory;
+#[path = "measure_analysis/processing_load.rs"]
+pub mod measure_processing_load;
 pub mod measure_export;
 mod measure_json;
 pub mod measure_presentation;
