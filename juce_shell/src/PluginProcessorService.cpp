@@ -26,6 +26,22 @@ std::uint8_t KirinHyphaProcessorBase::measureViewState() const noexcept
     return KIRIN_MEASURE_VIEW_UNKNOWN;
 }
 
+std::uint8_t KirinHyphaProcessorBase::pollMeasureSound (KirinMeasureSoundView& out) const noexcept
+{
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+    auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+    if (manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
+    {
+        const juce::ScopedTryLock lock (handleLock);
+        if (lock.isLocked() && hyphaHandle != nullptr)
+            return kirin_hypha_poll_measure_sound (hyphaHandle, sizeof (out), &out);
+    }
+#else
+    juce::ignoreUnused (out);
+#endif
+    return KIRIN_MEASURE_SOUND_UNAVAILABLE;
+}
+
 void KirinHyphaProcessorBase::timerCallback()
 {
 #if ! KIRIN_HYPHA_PRE_DISPLAY

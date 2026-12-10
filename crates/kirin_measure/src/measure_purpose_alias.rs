@@ -79,6 +79,8 @@ impl FoldStimulusPlan {
     /// This only allocates a table off the real-time thread and grants no
     /// permission to emit it. Keep the control's carrier and window unchanged.
     pub fn render_offline(&self) -> Result<ProbeTable, FoldStimulusError> {
-        self.plan.build_offline().map_err(FoldStimulusError::InvalidWaveform)
+        self.plan
+            .build_offline()
+            .map_err(FoldStimulusError::InvalidWaveform)
     }
 }

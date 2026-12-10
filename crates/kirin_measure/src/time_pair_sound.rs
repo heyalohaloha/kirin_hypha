@@ -1,0 +1,67 @@
+//! Cache three values only when the existing TIME matcher proves the same window.
+use crate::meter_session::time_observation::TimeWirePoint;
+use std::collections::VecDeque;
+
+// The meter grid is 10 Hz. The bound also protects against malformed cadence.
+const MAX_POINTS: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SoundPairPoint {
+    pub observed: u64,
+    pub pre_lufs_m: f64,
+    pub post_lufs_m: f64,
+    pub delta_lu: f64,
+}
+
+#[derive(Default)]
+pub(super) struct SoundPairHistory(VecDeque<SoundPairPoint>);
+
+impl SoundPairHistory {
+    pub(super) fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub(super) fn observe(
+        &mut self,
+        pre: TimeWirePoint,
+        post: TimeWirePoint,
+        admitted_delta: Option<f64>,
+    ) {
+        let (Some(a), Some(b), Some(delta)) = (pre.values[0], post.values[0], admitted_delta)
+        else {
+            // Do not bridge an unmeasured aperture.
+            self.clear();
+            return;
+        };
+        if !(a.is_finite() && b.is_finite() && delta.is_finite()) {
+            self.clear();
+            return;
+        }
+        if self.0.back().is_some_and(|last| {
+            post.observed.saturating_sub(last.observed) > u64::from(post.span.sample_rate) / 6
+        }) {
+            self.clear();
+        }
+        let cutoff = post
+            .observed
+            .saturating_sub(6 * u64::from(post.span.sample_rate));
+        while self.0.front().is_some_and(|p| p.observed <= cutoff) || self.0.len() >= MAX_POINTS {
+            self.0.pop_front();
+        }
+        self.0.push_back(SoundPairPoint {
+            observed: post.observed,
+            pre_lufs_m: a,
+            post_lufs_m: b,
+            delta_lu: delta,
+        });
+    }
+
+    pub(super) fn recent(&self, cutoff: u64, rate: u32) -> Vec<SoundPairPoint> {
+        let lower = cutoff.saturating_sub(6 * u64::from(rate));
+        self.0
+            .iter()
+            .copied()
+            .filter(|p| p.observed > lower && p.observed <= cutoff)
+            .collect()
+    }
+}

@@ -116,14 +116,20 @@ impl AutoInventory {
         if ticket != self.ticket {
             return None;
         }
-        Some(self.rows.iter().fold((0, 0), |(done, total), row| match *row {
-            AutoItemState::Planned { evaluated, planned } => {
-                (done + u64::from(evaluated), total + u64::from(planned.get()))
-            }
-            AutoItemState::Observed { points } => {
-                (done + u64::from(points.get()), total + u64::from(points.get()))
-            }
-            AutoItemState::NotPlanned | AutoItemState::Uncalibrated => (done, total),
-        }))
+        Some(
+            self.rows
+                .iter()
+                .fold((0, 0), |(done, total), row| match *row {
+                    AutoItemState::Planned { evaluated, planned } => (
+                        done + u64::from(evaluated),
+                        total + u64::from(planned.get()),
+                    ),
+                    AutoItemState::Observed { points } => (
+                        done + u64::from(points.get()),
+                        total + u64::from(points.get()),
+                    ),
+                    AutoItemState::NotPlanned | AutoItemState::Uncalibrated => (done, total),
+                }),
+        )
     }
 }

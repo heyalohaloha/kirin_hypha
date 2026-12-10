@@ -107,7 +107,10 @@ impl PreparedImdRecipe {
         let frames = u64::from(self.frames);
         let rate_hz = u64::from(self.rate_hz);
         let bin = move |hz| (u64::from(hz) * frames / rate_hz) as usize;
-        (self.carrier_hz.map(bin), self.product_hz.iter().copied().map(bin))
+        (
+            self.carrier_hz.map(bin),
+            self.product_hz.iter().copied().map(bin),
+        )
     }
 
     /// Allocate a body-only offline table. Controls have the same individual
@@ -115,15 +118,23 @@ impl PreparedImdRecipe {
     /// them separately. Capture a no-op path with BothCarriers for the floor.
     pub fn render_offline(&self, stimulus: ImdStimulus) -> Box<[f64]> {
         let ceiling = 10.0_f64.powf(self.peak_ceiling_dbfs / 20.0);
-        let [lo, hi] = self.carrier_hz.map(|hz| {
-            std::f64::consts::TAU * f64::from(hz) / f64::from(self.rate_hz)
-        });
+        let [lo, hi] = self
+            .carrier_hz
+            .map(|hz| std::f64::consts::TAU * f64::from(hz) / f64::from(self.rate_hz));
         let [a, b] = self.relative_amplitude;
         (0..self.frames)
             .map(|n| {
                 let n = f64::from(n);
-                let low = if stimulus == ImdStimulus::UpperOnly { 0.0 } else { a * (lo * n).sin() };
-                let high = if stimulus == ImdStimulus::LowerOnly { 0.0 } else { b * (hi * n).sin() };
+                let low = if stimulus == ImdStimulus::UpperOnly {
+                    0.0
+                } else {
+                    a * (lo * n).sin()
+                };
+                let high = if stimulus == ImdStimulus::LowerOnly {
+                    0.0
+                } else {
+                    b * (hi * n).sin()
+                };
                 ceiling * (low + high)
             })
             .collect()

@@ -5,6 +5,9 @@ use crate::meter_session::time_observation::{TimeRawPoint, TimeSourceSpan, TimeW
 mod auxiliary;
 #[path = "time_pair_seek.rs"]
 mod seek;
+#[path = "time_pair_sound.rs"]
+mod sound;
+pub use sound::SoundPairPoint;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct TimePublication {
@@ -64,6 +67,7 @@ pub struct TimeComparisonView {
 
 #[derive(Default)]
 pub(super) struct TimeComparisonState {
+    sound: sound::SoundPairHistory,
     pre_span: Option<TimeSourceSpan>,
     post_span: Option<TimeSourceSpan>,
     pre_run: u64,
@@ -90,6 +94,7 @@ impl TimeComparisonState {
     }
 
     pub(super) fn fail(&mut self, reason: TimeComparisonReason) {
+        self.sound.clear();
         self.point = None;
         self.reason = reason;
         self.reference_window_pending = false;
@@ -136,6 +141,7 @@ impl TimeComparisonState {
             // Different latest transport starts can be publication lag across a wrap. Retain
             // the accumulated pass displacement: equal start numbers on later passes do not
             // authorize a new correspondence. Source/span changes still retire it below.
+            self.sound.clear();
             self.point = None;
             self.reason = TimeComparisonReason::Incompatible;
             self.reference_window_pending = false;
@@ -271,6 +277,7 @@ impl TimeComparisonState {
                     difference(local.wire.values[i], remote.values[i])
                 }
             });
+            self.sound.observe(**remote, local.wire, values[0]);
             let joined = TimeRawPoint {
                 wire: TimeWirePoint {
                     values,
@@ -348,6 +355,30 @@ impl TimeComparisonState {
         {
             self.fail(TimeComparisonReason::Missing);
         }
+    }
+
+    pub(super) fn sound_window(
+        &self,
+        expected: &TimeComparisonView,
+        cutoff: u64,
+    ) -> Option<Vec<SoundPairPoint>> {
+        use crate::meter_session::time_observation::TIME_COMPARISON_TTL;
+        // A cache refresh between the two UI try-locks cannot substitute a
+        // new playback lineage under the earlier authority and cutoff.
+        if self.reason != TimeComparisonReason::Active
+            || expected.post_span.channels != 2
+            || self.post_span != Some(expected.post_span)
+            || self.pre_span != Some(expected.pre_span)
+            || self.pre_run != expected.pre_run
+            || self.post_run != expected.post_run
+            || self
+                .point
+                .as_ref()
+                .is_none_or(|p| p.completed.elapsed() >= TIME_COMPARISON_TTL)
+        {
+            return None;
+        }
+        Some(self.sound.recent(cutoff, expected.post_span.sample_rate))
     }
 
     pub(super) fn view(

@@ -743,6 +743,8 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     add_test(NAME kirin_vu_needle_motion COMMAND KirinVuNeedleMotionTests)
     add_executable(KirinMeasureSurfaceContractTests tests/measure_surface_contract_test.cpp)
     target_compile_features(KirinMeasureSurfaceContractTests PRIVATE cxx_std_17)
+    target_include_directories(KirinMeasureSurfaceContractTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../crates/kirin_hypha_ffi/include)
     target_link_libraries(KirinMeasureSurfaceContractTests PRIVATE juce::juce_gui_basics)
     add_test(NAME kirin_measure_surface_contract COMMAND KirinMeasureSurfaceContractTests)
     juce_add_console_app(KirinUiRenderContractTests

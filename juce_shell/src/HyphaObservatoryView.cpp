@@ -1,7 +1,6 @@
 #include "HyphaObservatoryView.h"
 #include "HyphaHybridVuPainter.h"
 #include "HyphaSpacePainter.h"
-#include "HyphaMeasurePainter.h"
 #include "HyphaTimeHistoryPainter.h"
 #include "HyphaObservationEquality.h"
 #include "HyphaSurfaceMaterial.h"
@@ -66,7 +65,7 @@ View::View (Role roleIn, std::shared_ptr<const metric_face::MetricChassisPair> c
     spaceButton.onClick = [this] { if (onDomainChange) onDomainChange (Domain::space); };
     measureButton.onClick = [this] { if (onDomainChange) onDomainChange (Domain::measure); };
     measureButton.setComponentID ("observatory-measure");
-    measure_face::attachControls (*this, measureAuto, measureSound, measureSignal);
+    measure_face::attachControls (*this, measureAuto, measureSound, measureSignal); measureSound.onClick = [this] { measureSoundSnapshot = {}; measureSoundMissing.clear(); repaint(); };
     configureHeaderSelectors();
     int focusOrder = 2;
     for (auto* button : { &trackButton, &twoMixButton, &referenceButton, &levelButton, &timeButton,
@@ -446,8 +445,7 @@ void View::paint (juce::Graphics& g)
     else if (selectedDomain == Domain::time && ! externalAnalysisBodyActive)
         paintTime (g, bodyArea);
     else if (selectedDomain == Domain::measure)
-        measure_face::paint (g, bodyArea, measureSound.getToggleState(),
-                             measureSignal.getToggleState(), measureStatusCaption);
+        paintMeasureBody (g, bodyArea);
     else if (selectedDomain == Domain::space)
         space_field::paint (g, bodyArea, observatoryFrame.meter, monoSumHistory,
                             currentFactsAvailable(),

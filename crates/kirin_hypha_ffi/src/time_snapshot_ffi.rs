@@ -49,6 +49,8 @@ mod w5_level;
 pub(super) use level::{level_values, paired_boundary_values, LevelBusy, PairedBoundary};
 #[path = "time_comparison_current.rs"]
 mod current;
+#[path = "time_measure_sound_ffi.rs"]
+mod measure_sound;
 
 fn opaque(value: impl Hash) -> u64 {
     let mut hash = std::collections::hash_map::DefaultHasher::new();

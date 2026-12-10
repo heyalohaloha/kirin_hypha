@@ -39,7 +39,12 @@ impl HistoryStimulusPlan {
         if !(-120.0..=0.0).contains(&peak_ceiling_dbfs) || PINK_PEAK_DBFS > peak_ceiling_dbfs {
             return Err(HistoryPlanError::InvalidCeiling);
         }
-        let Probe::Sine { hz, frames, peak_dbfs } = body.probe else {
+        let Probe::Sine {
+            hz,
+            frames,
+            peak_dbfs,
+        } = body.probe
+        else {
             return Err(HistoryPlanError::UnexpectedReadoutShape);
         };
         let cycles = hz * f64::from(frames) / f64::from(body.rate_hz);
@@ -53,7 +58,9 @@ impl HistoryStimulusPlan {
         if !(-120.0..=peak_ceiling_dbfs).contains(&peak_dbfs) {
             return Err(HistoryPlanError::InvalidCeiling);
         }
-        let shared_body = body.build_offline().map_err(HistoryPlanError::InvalidWaveform)?;
+        let shared_body = body
+            .build_offline()
+            .map_err(HistoryPlanError::InvalidWaveform)?;
         let loud_prefix = ProbePlan {
             rate_hz: shared_body.rate_hz(),
             seed: conditioning_seed,
@@ -65,14 +72,20 @@ impl HistoryStimulusPlan {
         }
         .build_offline()
         .map_err(HistoryPlanError::InvalidWaveform)?;
-        Ok(Self { loud_prefix, shared_body })
+        Ok(Self {
+            loud_prefix,
+            shared_body,
+        })
     }
 
     /// Coordinates inside the generated stimulus; not host time or an
     /// assertion that the conditioning route was actually quiet.
     pub fn windows(&self) -> [Range<usize>; 2] {
         let boundary = self.loud_prefix.samples().len();
-        [0..boundary, boundary..boundary + self.shared_body.samples().len()]
+        [
+            0..boundary,
+            boundary..boundary + self.shared_body.samples().len(),
+        ]
     }
 
     pub fn render_offline(&self, condition: HistoryCondition) -> Box<[f32]> {

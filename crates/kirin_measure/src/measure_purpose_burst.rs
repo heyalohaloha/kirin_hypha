@@ -82,8 +82,7 @@ impl TimeBurstPlan {
     /// Prepare a single baseband table: the authorized caller, not this
     /// module, owns L/R routing and any measured source or observation.
     pub fn render_offline(&self) -> Box<[f64]> {
-        let omega = std::f64::consts::TAU * f64::from(CARRIER_HZ)
-            / f64::from(self.sample_rate_hz);
+        let omega = std::f64::consts::TAU * f64::from(CARRIER_HZ) / f64::from(self.sample_rate_hz);
         let cycles = f64::from(BURST_CYCLES);
         let magnitude = 10.0_f64.powf(self.level_bound_dbfs / 20.0);
         let mut samples = vec![0.0_f64; self.windows.tail.end as usize];

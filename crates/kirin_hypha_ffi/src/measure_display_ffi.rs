@@ -1,8 +1,8 @@
 //! Processor-owned non-RT MEASURE lifetime and owned view projection.
 //! The current live-meter ABI does not own MeasureResultAdapter and is not used here.
 
-use std::{io, num::NonZeroU32};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+use std::{io, num::NonZeroU32};
 
 use crate::measure_export_ffi::{MeasureFileRequest, MeasureFileRequests};
 use kirin_measure::measure_completed_document::{
@@ -17,6 +17,31 @@ use kirin_measure::measure_result_owner::adapter::{
     WorkerEvent,
 };
 use kirin_measure::measure_result_owner::{MeasureRunContext, MeasureTicket};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SoundViewUnavailable {
+    AuthorityUnavailable,
+    NoAlignedLoudness,
+}
+
+/// UI-only projection: blanks remain empty until an exact live TIME pair is available.
+pub fn measure_sound_view(
+    exchange: &kirin_measure::meter_delta_history::MeterDeltaHistoryExchange,
+    expected: &kirin_measure::meter_delta_history::TimeComparisonView,
+    cutoff: u64,
+) -> Result<Vec<kirin_measure::meter_delta_history::SoundPairPoint>, SoundViewUnavailable> {
+    let points = exchange
+        .paired_sound_window(expected, cutoff)
+        .ok_or(SoundViewUnavailable::AuthorityUnavailable)?;
+    if points.is_empty() {
+        return Err(SoundViewUnavailable::NoAlignedLoudness);
+    }
+    Ok(points)
+}
+
+#[path = "measure_display_ab.rs"]
+mod ab;
+pub use ab::AbSelectionError;
 
 type TerminalResult = Result<Box<MeasureDocument>, RunFailure>;
 
@@ -63,6 +88,7 @@ impl MeasureCompletion {
 pub struct KirinMeasureDisplayOwner {
     adapter: MeasureResultAdapter,
     files: MeasureFileRequests,
+    ab_slots: ab::AbViewState,
     pending: Option<(MeasureTicket, Receiver<TerminalResult>)>,
 }
 
@@ -123,7 +149,8 @@ impl KirinMeasureDisplayOwner {
         &self,
         frame: &'a MeasureDisplayFrame,
     ) -> Option<&'a [Option<MeasureDisplaySeries>]> {
-        self.frame_is_current(frame).then_some(frame.series.as_slice())
+        self.frame_is_current(frame)
+            .then_some(frame.series.as_slice())
     }
 
     fn frame_is_current(&self, frame: &MeasureDisplayFrame) -> bool {
@@ -202,7 +229,8 @@ impl KirinMeasureDisplayOwner {
         request: &MeasureFileRequest,
         writer: impl FnOnce(&[u8]) -> io::Result<()>,
     ) -> Result<(), SelectedExportError> {
-        self.files.write_selected(&mut self.adapter, request, writer)
+        self.files
+            .write_selected(&mut self.adapter, request, writer)
     }
 
     fn receive_terminal(&mut self) {
@@ -248,6 +276,7 @@ pub extern "C" fn kirin_hypha_measure_display_owner_create() -> *mut KirinMeasur
         Box::into_raw(Box::new(KirinMeasureDisplayOwner {
             adapter,
             files: MeasureFileRequests::default(),
+            ab_slots: Default::default(),
             pending: None,
         }))
     })
@@ -366,7 +395,8 @@ fn copy_selected_frame(
 ) -> Result<Option<MeasureDisplayFrame>, ExportError> {
     const MAX_SERIES: usize = 32;
     let state = adapter.state();
-    if !matches!(state, RunState::Ready(current) | RunState::Partial(current) if current == ticket) {
+    if !matches!(state, RunState::Ready(current) | RunState::Partial(current) if current == ticket)
+    {
         return Ok(None);
     }
     if ids.len() > MAX_SERIES {
@@ -381,7 +411,11 @@ fn copy_selected_frame(
         }
         series.push(next);
     }
-    Ok(Some(MeasureDisplayFrame { ticket, state, series }))
+    Ok(Some(MeasureDisplayFrame {
+        ticket,
+        state,
+        series,
+    }))
 }
 
 /// Values must be copied while the non-RT result owner is held. No pointer or

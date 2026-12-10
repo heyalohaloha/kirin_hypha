@@ -133,6 +133,7 @@ public:
     // --- B-072: POST pairing surface (used by the editor only when isPostRole()) ----------
     bool isPostRole() const { return role == Role::Post; }
     std::uint8_t measureViewState() const noexcept;
+    std::uint8_t pollMeasureSound (KirinMeasureSoundView&) const noexcept;
     int  licenseCode() const { return cachedLicenseCode.load (std::memory_order_acquire); } // 0=Os 1=Sense 2=Unknown
     void refreshLicenseForUserAction();                 // editor open / Keep / pair menu only; no periodic disk polling
     bool isRecording() const;                          // FFI kirin_hypha_is_recording (Watch/Record toggle)
@@ -419,10 +420,7 @@ private:
     juce::AudioParameterBool* bypassParam = nullptr;   // owned by AudioProcessor (addParameter)
     std::vector<float> interleaveScratch;              // pre-allocated in prepareToPlay (RT-safe; no alloc in processBlock)
     size_t scratchCapacitySamples = 0;                 // B-125: cached interleaveScratch capacity (prealloc-max); processBlock's oversized guard
-#if ! KIRIN_HYPHA_PRE_DISPLAY
-    bool measureDisplayOwnerInitialised = false; // non-RT POST service only
-    KirinMeasureDisplayOwner* measureDisplayOwner = nullptr;
-#endif
+    #include "MeasureProcessorMembers.h"
     juce::CriticalSection handleLock;                  // guards hyphaHandle vs editor poll / create / destroy
     KirinHypha* hyphaHandle = nullptr;                 // owned; reused across same-format prepareToPlay; destroyed on incompatible reprepare/dtor
     hypha::signal_state_contract::HostComponentActivation hostComponentActivation; // guarded by handleLock; spans prepares
