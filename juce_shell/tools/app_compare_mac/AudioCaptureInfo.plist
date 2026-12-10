@@ -9,4 +9,5 @@
 <key>CFBundleVersion</key><string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
 <key>NSAudioCaptureUsageDescription</key>
 <string>Hypha compares audio from the app you select. Audio is not saved or sent outside this Mac.</string>
+<key>KirinHyphaProductControlProtocol</key><integer>1</integer>
 </dict></plist>

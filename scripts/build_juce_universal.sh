@@ -44,6 +44,7 @@ cmake -S juce_shell -B juce_shell/build-universal \
 
 echo "==> cmake build (Release, universal)"
 cmake --build juce_shell/build-universal --config Release --clean-first --parallel "$BUILD_JOBS"
+cmake --build juce_shell/build-universal --config Release --target hypha_app_helper --parallel "$BUILD_JOBS"
 
 for role in PRE POST; do
   plist="juce_shell/build-universal/KirinHypha${role}_artefacts/Release/AU/Kirin Hypha ${role}.component/Contents/Info.plist"

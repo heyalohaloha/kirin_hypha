@@ -140,6 +140,7 @@ export function createPlan(options, { root = PROJECT_ROOT, host = process.platfo
   commands.push({ ...command('cmake', configure), env: buildEnvironment }, { ...command('cmake', ['--build', buildDir,
     '--config', 'Release', '--target',
     ...['PRE', 'POST'].flatMap((role) => formats.map((format) => `KirinHypha${role}_${format}`)),
+    ...(platform === 'macos' ? ['hypha_app_helper'] : []),
     '--parallel', String(options.jobs)]), env: buildEnvironment });
   return { root, platform, arch, label, buildDir, version, formats, preparation, commands, updatePublicKey,
     manifestPath: path.join(buildDir, 'hypha-build.json') };
