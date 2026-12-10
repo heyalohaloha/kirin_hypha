@@ -40,6 +40,10 @@ pub fn measure_sound_view(
     Ok(points)
 }
 
+#[path = "measure_display_ab.rs"]
+mod ab;
+pub use ab::AbSelectionError;
+
 type TerminalResult = Result<Box<MeasureDocument>, RunFailure>;
 
 /// Single-use completion endpoint for one specific local, non-RT worker.
@@ -85,6 +89,7 @@ impl MeasureCompletion {
 pub struct KirinMeasureDisplayOwner {
     adapter: MeasureResultAdapter,
     files: MeasureFileRequests,
+    ab_slots: kirin_measure::measure_ab_slots::MeasureAbSlots,
     pending: Option<(MeasureTicket, Receiver<TerminalResult>)>,
 }
 
@@ -272,6 +277,7 @@ pub extern "C" fn kirin_hypha_measure_display_owner_create() -> *mut KirinMeasur
         Box::into_raw(Box::new(KirinMeasureDisplayOwner {
             adapter,
             files: MeasureFileRequests::default(),
+            ab_slots: Default::default(),
             pending: None,
         }))
     })
