@@ -2,6 +2,49 @@
 
 namespace hypha::measure_face
 {
+namespace
+{
+void paintEmptyAuto (juce::Graphics& g, juce::Rectangle<int> panel)
+{
+    auto room = panel.reduced (8, 4);
+    auto header = room.removeFromTop (20);
+    g.setColour (juce::Colour { 0xffb9b3aa });
+    g.drawFittedText ("AUTO MEASURE  —  STATE UNKNOWN", header, juce::Justification::centredLeft, 1);
+    if (room.getWidth() < 175 || room.getHeight() < 70)
+    {
+        g.drawFittedText ("NO RESULT", room, juce::Justification::centred, 1);
+        return;
+    }
+    auto cards = room.removeFromRight (juce::jmin (152, room.getWidth() / 3)).reduced (4, 0);
+    auto plot = room.reduced (4, 2);
+    auto scale = plot.removeFromRight (38);
+    auto xAxis = plot.removeFromBottom (15);
+    auto yAxis = plot.removeFromLeft (42);
+    g.drawFittedText ("Hz", xAxis, juce::Justification::centred, 1);
+    g.drawFittedText ("dBFS", yAxis, juce::Justification::centredLeft, 1);
+    g.drawFittedText ("|Δ| dB", scale.removeFromTop (15), juce::Justification::centred, 1);
+    g.drawFittedText ("—", scale, juce::Justification::centred, 1);
+    g.setColour (juce::Colour { 0xff554e46 });
+    auto canvas = plot.toFloat();
+    g.drawRect (canvas);
+    for (int i = 1; i < 5; ++i)
+    {
+        const float portion = static_cast<float> (i) / 5.0f;
+        g.drawVerticalLine (juce::roundToInt (canvas.getX() + canvas.getWidth() * portion), canvas.getY(), canvas.getBottom());
+        g.drawHorizontalLine (juce::roundToInt (canvas.getY() + canvas.getHeight() * portion), canvas.getX(), canvas.getRight());
+    }
+    g.setColour (juce::Colour { 0xffd6d0c6 });
+    g.drawFittedText ("NO RESULT", plot, juce::Justification::centred, 1);
+    const auto rowHeight = cards.getHeight() / 6;
+    for (const auto* title : { "RESPONSE", "KNEE", "RATIO", "ATTACK", "RELEASE", "THD+N" })
+    {
+        auto row = cards.removeFromTop (rowHeight);
+        const auto value = row.removeFromRight (14);
+        g.drawFittedText (title, row, juce::Justification::centredLeft, 1);
+        g.drawFittedText ("—", value, juce::Justification::centred, 1);
+    }
+}
+}
 void attachControls (juce::Component& view, juce::TextButton& a, juce::TextButton& s, juce::TextButton& g)
 {
     a.setComponentID ("measure-auto"); s.setComponentID ("measure-sound"); g.setComponentID ("measure-signal");
@@ -41,6 +84,7 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     g.setColour (juce::Colour { 0xffeee5d6 });
     g.setFont (14.0f);
     g.drawFittedText (name, area.removeFromTop (24).reduced (8, 0), juce::Justification::centredLeft, 1);
-    g.drawFittedText ("NO RESULT", area, juce::Justification::centred, 1);
+    if (mode == Mode::automatic) paintEmptyAuto (g, area);
+    else g.drawFittedText ("NO RESULT", area, juce::Justification::centred, 1);
 }
 }
