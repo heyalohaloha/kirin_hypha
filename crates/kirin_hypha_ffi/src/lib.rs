@@ -73,6 +73,7 @@ use kirin_measure::{
 
 pub mod abi_contract;
 mod analysis_display_ffi;
+pub mod measure_display_ffi;
 mod attack_ffi;
 mod audition_admission_ffi;
 pub mod channel_abi;
