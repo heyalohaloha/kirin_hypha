@@ -14,6 +14,8 @@ pub mod alias;
 pub mod stereo;
 #[path = "measure_purpose_peak.rs"]
 pub mod peak;
+#[path = "measure_purpose_history.rs"]
+pub mod history;
 
 use crate::measure_probe_signal::{Probe, ProbeError, ProbePlan, ProbeTable};
 
