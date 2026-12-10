@@ -133,6 +133,7 @@ public:
     // --- B-072: POST pairing surface (used by the editor only when isPostRole()) ----------
     bool isPostRole() const { return role == Role::Post; }
     std::uint8_t measureViewState() const noexcept;
+    std::uint8_t pollMeasureSound (KirinMeasureSoundView&) const noexcept;
     int  licenseCode() const { return cachedLicenseCode.load (std::memory_order_acquire); } // 0=Os 1=Sense 2=Unknown
     void refreshLicenseForUserAction();                 // editor open / Keep / pair menu only; no periodic disk polling
     bool isRecording() const;                          // FFI kirin_hypha_is_recording (Watch/Record toggle)

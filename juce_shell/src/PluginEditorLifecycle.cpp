@@ -78,6 +78,7 @@ void KirinHyphaEditor::timerCallback()
         dropWaitingRequests();
         syncAnalysisDemand();
        #endif
+        observatoryView.setMeasureSound ({}, {});
         return;
     }
     if (isPost && observatoryView.domain() == hypha::observatory::Domain::measure)
@@ -96,6 +97,19 @@ void KirinHyphaEditor::timerCallback()
         }
         observatoryView.setMeasureStatusCaption (hypha::text_style::shownText (status));
     }
+    if (isPost && observatoryView.measureSoundSelected())
+    {
+        KirinMeasureSoundView frame {};
+        const auto state = processorRef.pollMeasureSound (frame);
+        if (state != KIRIN_MEASURE_SOUND_READY || frame.count > KIRIN_MEASURE_SOUND_POINTS)
+            frame = {};
+        const char* missing = state == KIRIN_MEASURE_SOUND_NO_PAIR ? "Select a PRE and POST pair"
+            : state == KIRIN_MEASURE_SOUND_NO_ALIGNED_LOUDNESS ? "No aligned PRE and POST loudness"
+            : "SOUND data unavailable";
+        observatoryView.setMeasureSound (frame, frame.count == 0 ? hypha::text_style::shownText (missing) : juce::String {});
+    }
+    else
+        observatoryView.setMeasureSound ({}, {});
     observatoryView.advanceTimePresentation (juce::Time::getMillisecondCounterHiRes());
     // The Hybrid VU needle follows the audio thread's moving-coil state at frame rate
     // (HyphaVuLiveTap.h); the 100 ms meter publication stays the footer's and Capture's source.

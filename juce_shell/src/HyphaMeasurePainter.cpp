@@ -1,4 +1,5 @@
 #include "HyphaMeasurePainter.h"
+#include <cmath>
 
 namespace hypha::measure_face
 {
@@ -76,26 +77,68 @@ void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel)
     g.drawFittedText ("NO RESULT", plot, juce::Justification::centred, 1);
 }
 
-void paintEmptySound (juce::Graphics& g, juce::Rectangle<int> panel)
+void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
+                 const KirinMeasureSoundView& view, const juce::String& missing)
 {
     auto room = panel.reduced (8, 4);
     g.setColour (juce::Colour { 0xffd6d0c6 });
-    if (room.getWidth() < 180 || room.getHeight() < 85)
+    if (view.count == 0 || view.count > KIRIN_MEASURE_SOUND_POINTS)
     {
-        g.drawFittedText ("NO RESULT", room, juce::Justification::centred, 1);
+        g.drawFittedText (missing, room, juce::Justification::centred, 2);
         return;
     }
-    auto history = room.removeFromTop (room.getHeight() / 3);
-    g.drawFittedText ("6 s HISTORY", history.removeFromTop (16), juce::Justification::centredLeft, 1);
+    if (room.getWidth() < 180 || room.getHeight() < 85)
+        return;
+    auto main = room.removeFromTop (room.getHeight() * 2 / 3);
+    auto delta = room;
+    const auto line = [&] (juce::Rectangle<int> box, auto value, double lo, double hi,
+                           juce::Colour colour, bool dashed)
+    {
+        g.setColour (colour);
+        juce::Point<float> previous;
+        double previousTime = 0.0;
+        bool present = false;
+        for (uint32_t i = 0; i < view.count; ++i)
+        {
+            const auto& item = view.points[i];
+            const auto t = item.seconds_before_cutoff;
+            const auto y = value (item);
+            if (! std::isfinite (t) || ! std::isfinite (y) || t < 0.0 || t > 6.0 || y < lo || y > hi)
+            {
+                present = false;
+                continue;
+            }
+            const auto point = juce::Point<float> { box.getRight() - float (t / 6.0) * box.getWidth(),
+                box.getBottom() - float ((y - lo) / (hi - lo)) * box.getHeight() };
+            if (present && previousTime > t && previousTime - t <= 0.17)
+            {
+                if (dashed)
+                {
+                    const float pattern[] { 4.0f, 3.0f };
+                    g.drawDashedLine (juce::Line<float> { previous, point }, pattern, 2, 1.3f);
+                }
+                else g.drawLine (juce::Line<float> { previous, point }, 1.3f);
+            }
+            else
+                g.fillEllipse (point.x - 1.4f, point.y - 1.4f, 2.8f, 2.8f);
+            present = true;
+            previous = point;
+            previousTime = t;
+        }
+    };
+    g.drawFittedText ("PRE -- / POST — · LUFS-M", main.removeFromTop (16), juce::Justification::centredLeft, 1);
+    g.drawFittedText ("POST − PRE · LU", delta.removeFromTop (16), juce::Justification::centredLeft, 1);
+    g.drawFittedText ("−6 s                                        0 s", delta.removeFromBottom (15),
+                      juce::Justification::centred, 1);
     g.setColour (juce::Colour { 0xff554e46 });
-    g.drawRect (history.toFloat().reduced (1.0f));
-    room.removeFromTop (4);
-    g.setColour (juce::Colour { 0xffd6d0c6 });
-    auto row = room.removeFromTop (18);
-    g.drawFittedText ("PRE / POST · dBFS", row.removeFromLeft (row.getWidth() * 2 / 3), juce::Justification::centredLeft, 1);
-    g.drawFittedText ("Δ dB  —", row, juce::Justification::centredRight, 1);
-    g.drawFittedText ("NO RESULT", room, juce::Justification::centred, 1);
+    g.drawRect (main.toFloat());
+    g.drawRect (delta.toFloat());
+    g.drawHorizontalLine (delta.getCentreY(), float (delta.getX()), float (delta.getRight()));
+    line (main, [] (const auto& p) { return p.pre_lufs_m; }, -72.0, 12.0, juce::Colour { 0xff7be1e5 }, true);
+    line (main, [] (const auto& p) { return p.post_lufs_m; }, -72.0, 12.0, juce::Colour { 0xffedcf96 }, false);
+    line (delta, [] (const auto& p) { return p.delta_lu; }, -24.0, 24.0, juce::Colour { 0xffc695ff }, false);
 }
+
 }
 void attachControls (juce::Component& view, juce::TextButton& a, juce::TextButton& s, juce::TextButton& g)
 {
@@ -122,7 +165,8 @@ void layoutControls (juce::Rectangle<int> body, bool visible, juce::TextButton& 
     }
 }
 
-void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signal, const juce::String& caption)
+void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signal, const juce::String& caption,
+            const KirinMeasureSoundView& soundView, const juce::String& soundMissing)
 {
     auto area = body.reduced (8);
     area.removeFromTop (32);
@@ -138,6 +182,6 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     g.drawFittedText (name, area.removeFromTop (24).reduced (8, 0), juce::Justification::centredLeft, 1);
     if (mode == Mode::automatic) paintEmptyAuto (g, area, caption);
     else if (mode == Mode::signal) paintEmptySignal (g, area);
-    else paintEmptySound (g, area);
+    else paintSound (g, area, soundView, soundMissing);
 }
 }

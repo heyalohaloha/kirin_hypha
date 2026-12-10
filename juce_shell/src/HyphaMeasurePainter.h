@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "kirin_hypha_measure_display_ffi.h"
 
 namespace hypha::measure_face
 {
@@ -11,5 +12,6 @@ constexpr Mode selectedMode (bool sound, bool signal) noexcept
 
 void attachControls (juce::Component&, juce::TextButton&, juce::TextButton&, juce::TextButton&);
 void layoutControls (juce::Rectangle<int>, bool, juce::TextButton&, juce::TextButton&, juce::TextButton&);
-void paint (juce::Graphics&, juce::Rectangle<int>, bool sound, bool signal, const juce::String& caption);
+void paint (juce::Graphics&, juce::Rectangle<int>, bool sound, bool signal, const juce::String& caption,
+            const KirinMeasureSoundView&, const juce::String& soundMissing);
 }

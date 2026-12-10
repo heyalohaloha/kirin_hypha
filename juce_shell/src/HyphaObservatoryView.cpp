@@ -65,7 +65,7 @@ View::View (Role roleIn, std::shared_ptr<const metric_face::MetricChassisPair> c
     spaceButton.onClick = [this] { if (onDomainChange) onDomainChange (Domain::space); };
     measureButton.onClick = [this] { if (onDomainChange) onDomainChange (Domain::measure); };
     measureButton.setComponentID ("observatory-measure");
-    measure_face::attachControls (*this, measureAuto, measureSound, measureSignal);
+    measure_face::attachControls (*this, measureAuto, measureSound, measureSignal); measureSound.onClick = [this] { measureSoundSnapshot = {}; measureSoundMissing.clear(); repaint(); };
     configureHeaderSelectors();
     int focusOrder = 2;
     for (auto* button : { &trackButton, &twoMixButton, &referenceButton, &levelButton, &timeButton,
