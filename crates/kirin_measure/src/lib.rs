@@ -52,6 +52,7 @@ pub mod measure_probe_response;
 pub mod measure_probe_signal;
 pub mod measure_probe_stages;
 pub mod measure_probe_write;
+pub mod measure_purpose_plan;
 pub mod measure_result_owner;
 pub mod measure_thread;
 mod meter_clock;
