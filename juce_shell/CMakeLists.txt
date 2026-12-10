@@ -376,6 +376,7 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
         src/HyphaObservatoryLevelStrips.cpp
         src/HyphaTimePageNavigation.cpp
         src/HyphaSpacePainter.cpp
+        src/HyphaMeasurePainter.cpp
         src/HyphaMonoSumPainter.cpp
         src/HyphaTimeHistoryLayout.cpp
         src/HyphaTimeHistoryPainter.cpp
@@ -703,6 +704,7 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_PREVIEW_RENDERER)
         src/HyphaObservatoryLiveCompare.cpp
         src/HyphaObservatoryViewState.cpp
         src/HyphaSpacePainter.cpp
+        src/HyphaMeasurePainter.cpp
         src/HyphaMonoSumPainter.cpp
         src/HyphaTimeHistoryLayout.cpp
         src/HyphaTimeHistoryPainter.cpp
@@ -739,6 +741,10 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     add_executable(KirinVuNeedleMotionTests tests/VuNeedleMotionTest.cpp)
     target_compile_features(KirinVuNeedleMotionTests PRIVATE cxx_std_17)
     add_test(NAME kirin_vu_needle_motion COMMAND KirinVuNeedleMotionTests)
+    add_executable(KirinMeasureSurfaceContractTests tests/measure_surface_contract_test.cpp)
+    target_compile_features(KirinMeasureSurfaceContractTests PRIVATE cxx_std_17)
+    target_link_libraries(KirinMeasureSurfaceContractTests PRIVATE juce::juce_gui_basics)
+    add_test(NAME kirin_measure_surface_contract COMMAND KirinMeasureSurfaceContractTests)
     juce_add_console_app(KirinUiRenderContractTests
         PRODUCT_NAME "Kirin UI Render Contract Tests")
     target_sources(KirinUiRenderContractTests PRIVATE
@@ -805,6 +811,7 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
         src/HyphaObservatoryLevelStrips.cpp
         src/HyphaTimePageNavigation.cpp
         src/HyphaSpacePainter.cpp
+        src/HyphaMeasurePainter.cpp
         src/HyphaMonoSumPainter.cpp
         src/HyphaTimeHistoryLayout.cpp
         src/HyphaTimeHistoryPainter.cpp
@@ -1234,6 +1241,7 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_AUDITION_TESTS)
         src/HyphaObservatoryLiveCompare.cpp
         src/HyphaObservatoryViewState.cpp
         src/HyphaSpacePainter.cpp
+        src/HyphaMeasurePainter.cpp
         src/HyphaMonoSumPainter.cpp
         src/HyphaTimeHistoryLayout.cpp
         src/HyphaTimeHistoryPainter.cpp

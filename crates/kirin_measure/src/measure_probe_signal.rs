@@ -8,6 +8,10 @@ const MAX_RATE: u32 = 384_000;
 const MAX_SECONDS: u32 = 8;
 const MAX_STEPS: usize = 128;
 
+pub(crate) fn max_body_frames(rate_hz: u32) -> u32 {
+    (rate_hz.saturating_mul(MAX_SECONDS)).max(RESPONSE_FRAMES)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LevelStep {
     pub frames: u32,
@@ -80,7 +84,7 @@ impl ProbePlan<'_> {
             return Err(ProbeError::InvalidRate);
         }
         let fmax = self.rate_hz as f64 * 0.45;
-        let max_frames = (self.rate_hz * MAX_SECONDS).max(RESPONSE_FRAMES);
+        let max_frames = max_body_frames(self.rate_hz);
         let frames_ok = |frames| (2..=max_frames).contains(&frames);
         let frequency = |hz: f64| {
             if hz.is_finite() && hz > 0.0 && hz <= fmax {

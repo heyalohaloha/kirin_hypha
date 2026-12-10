@@ -150,7 +150,8 @@ void KirinHyphaEditor::setObservatoryDomain (hypha::observatory::Domain domain)
    #endif
     watchTransient.ownsLocalTime = false;
     observatoryDomain = domain;
-    processorRef.setObservatoryDomainPreference (hypha::observatory::stateValue (domain));
+    if (domain != hypha::observatory::Domain::measure)
+        processorRef.setObservatoryDomainPreference (hypha::observatory::stateValue (domain));
     observatoryView.setDomain (domain);
 #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (domain != hypha::observatory::Domain::frequency)

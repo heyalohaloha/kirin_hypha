@@ -17,6 +17,7 @@ void KirinHyphaEditor::performShortcut (Command command)
         case Command::showTime:       requestObservatoryDomain (Domain::time); return;
         case Command::showFrequency:  requestObservatoryDomain (Domain::frequency); return;
         case Command::showSpace:      requestObservatoryDomain (Domain::space); return;
+        case Command::showMeasure:    requestObservatoryDomain (Domain::measure); return;
         case Command::showReference:  requestObservatoryDomain (Domain::reference); return;
         case Command::showAbsolute:
         case Command::showDelta:

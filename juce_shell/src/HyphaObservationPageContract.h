@@ -22,7 +22,7 @@ constexpr PageCapabilities pageCapabilities (Role role, Domain domain,
     if (role == Role::pre)
         return { ObservationTarget::absolute, false, domain == Domain::time,
                  domain == Domain::time, "PRE input measurements" };
-    if (domain == Domain::space || domain == Domain::reference)
+    if (domain == Domain::space || domain == Domain::reference || domain == Domain::measure)
         return { ObservationTarget::absolute, false, false, false,
                  "Local measurements; PRE subtraction does not apply" };
     if (domain == Domain::time && page == Page::perceptual)

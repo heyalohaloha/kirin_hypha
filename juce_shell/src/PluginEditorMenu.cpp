@@ -130,9 +130,9 @@ void KirinHyphaEditor::showDomainMenu()
     juce::Component::SafePointer<KirinHyphaEditor> safe (this);
     menu.showMenuAsync (options, [safe] (int result)
     {
-        if (safe == nullptr || result < 300 || result >= 304) return;
-        safe->requestObservatoryDomain (
-            static_cast<hypha::observatory::Domain> (result - 300));
+        constexpr auto choices = hypha::surface_presentation::measurementDomains;
+        if (safe == nullptr || result < 300 || static_cast<size_t> (result - 300) >= choices.size()) return;
+        safe->requestObservatoryDomain (choices[static_cast<size_t> (result - 300)]);
     });
 }
 

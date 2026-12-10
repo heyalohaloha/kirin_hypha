@@ -16,8 +16,27 @@ void KirinHyphaProcessorBase::handleAsyncUpdate()
     serviceReferencePendingAudition();  // 準備の完了の知らせは次の周期を待たない
 }
 
+std::uint8_t KirinHyphaProcessorBase::measureViewState() const noexcept
+{
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+        manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
+        return kirin_hypha_measure_display_owner_state (measureDisplayOwner);
+#endif
+    return KIRIN_MEASURE_VIEW_UNKNOWN;
+}
+
 void KirinHyphaProcessorBase::timerCallback()
 {
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (role == Role::Post && !measureDisplayOwnerInitialised)
+    {
+        measureDisplayOwnerInitialised = true;
+        measureDisplayOwner = kirin_hypha_measure_display_owner_create();
+    }
+    if (measureDisplayOwner != nullptr)
+        kirin_hypha_measure_display_owner_service (measureDisplayOwner);
+#endif
     // B-126 + Logic stopped-state fix: non-RT enable poll on the message thread.
     if (! writesEnabled.load (std::memory_order_acquire)
         && enablePending.load (std::memory_order_acquire))

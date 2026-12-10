@@ -6,6 +6,8 @@ KirinHyphaProcessorBase::~KirinHyphaProcessorBase()
     stopTimer(); // Stop the non-RT enable poll before teardown.
     localBlindCapture.stop();
 #if ! KIRIN_HYPHA_PRE_DISPLAY
+    kirin_hypha_measure_display_owner_destroy (measureDisplayOwner);
+    measureDisplayOwner = nullptr;
     referenceAuditionController.reset();
 #endif
 #if KIRIN_HYPHA_GUIDE_TRANSPORT

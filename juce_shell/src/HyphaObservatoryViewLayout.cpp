@@ -1,6 +1,7 @@
 #include "HyphaObservatoryView.h"
 #include "HyphaTextStyle.h"
 #include "HyphaSurfacePresentation.h"
+#include "HyphaMeasurePainter.h"
 #include "HyphaFooterNoticeFont.h"
 namespace hypha::observatory
 {
@@ -33,7 +34,7 @@ void View::resized()
     vuCalibrationControl.setPresentationContext (context);
     vuCalibrationControl.setVisible (hybridVuVisible());
     luFace.hideControls();
-    for (auto* button : { &levelButton, &timeButton, &frequencyButton, &spaceButton,
+    for (auto* button : { &levelButton, &timeButton, &frequencyButton, &spaceButton, &measureButton, &measureAuto, &measureSound, &measureSignal,
                           &referenceButton, &domainCycleButton, &targetButton, &deltaButton,
                           &timeRangeButton, &timeRangeMenuButton, &compactLoudnessButton, &compactRangeButton,
                           &trackButton, &twoMixButton, &scaleButton, &sizeButton, &operationsButton,
@@ -63,7 +64,7 @@ void View::resized()
         guideArea = {};
         sessionArea = {};
         footerArea = {};
-        for (auto* button : { &levelButton, &timeButton, &frequencyButton, &spaceButton,
+        for (auto* button : { &levelButton, &timeButton, &frequencyButton, &spaceButton, &measureButton, &measureAuto, &measureSound, &measureSignal,
                               &referenceButton, &domainCycleButton, &targetButton, &deltaButton,
                               &timeRangeButton, &timeRangeMenuButton, &compactLoudnessButton, &compactRangeButton,
                               &trackButton, &twoMixButton, &scaleButton, &sizeButton, &operationsButton,
@@ -165,12 +166,16 @@ void View::resized()
     frequencyButton.setVisible (! measurementOnlySurround && ! singleDomainControl);
     unavailable::set (frequencyButton, domainCapabilities (role).frequency, "Available in POST");
     spaceButton.setVisible (! measurementOnlySurround && ! singleDomainControl);
+    const auto measureAvailable = role == Role::post && ! measurementOnlySurround;
+    measureButton.setVisible (measureAvailable && ! singleDomainControl);
+    measure_face::layoutControls (bodyArea, measureAvailable && selectedDomain == Domain::measure && ! recordDisplayShowing(),
+                                  measureAuto, measureSound, measureSignal);
     if (singleDomainControl)
         domainCycleButton.setBounds (navigation);
     else
     {
         auto remaining = navigation;
-        const auto domainCount = measurementOnlySurround ? 2 : 4;
+        const auto domainCount = measurementOnlySurround ? 2 : (measureAvailable ? 5 : 4);
         const auto width = remaining.getWidth() / domainCount;
         levelButton.setBounds (remaining.removeFromLeft (width));
         timeButton.setBounds (measurementOnlySurround ? remaining
@@ -179,11 +184,12 @@ void View::resized()
             frequencyButton.setBounds (remaining.removeFromLeft (width));
         if (! measurementOnlySurround)
             spaceButton.setBounds (remaining.removeFromLeft (width));
+        if (measureAvailable) measureButton.setBounds (remaining);
     }
 
     const bool splitTargets = role == Role::post
                            && isFullDensity (preset.density);
-    const bool reference = selectedDomain == Domain::reference;
+    const bool reference = selectedDomain == Domain::reference || selectedDomain == Domain::measure;
     targetButton.setVisible (role == Role::post && ! reference);
     deltaButton.setVisible (splitTargets && ! reference && capabilities().targetSelectable);
     auto targetArea = toJuce (layout.observationTarget);

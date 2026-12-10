@@ -1,13 +1,13 @@
 #include "HyphaObservatoryView.h"
 #include "HyphaHybridVuPainter.h"
 #include "HyphaSpacePainter.h"
+#include "HyphaMeasurePainter.h"
 #include "HyphaTimeHistoryPainter.h"
 #include "HyphaObservationEquality.h"
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaTextStyle.h"
 #include "HyphaLanguage.h"
 #include <utility>
-
 namespace hypha::observatory
 {
 namespace
@@ -25,6 +25,7 @@ const char* domainName (Domain domain)
         case Domain::frequency: return "FREQ";
         case Domain::space:     return "SPACE";
         case Domain::reference: return "REF";
+        case Domain::measure:   return "MEASURE";
     }
     return "LEVEL";
 }
@@ -39,7 +40,6 @@ void styleButton (juce::TextButton& button)
     button.setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }
 }
-
 View::View (Role roleIn, std::shared_ptr<const metric_face::MetricChassisPair> candidateChassis) : role (roleIn)
 {
     metricSelection.candidateChassis = std::move (candidateChassis);
@@ -49,7 +49,7 @@ View::View (Role roleIn, std::shared_ptr<const metric_face::MetricChassisPair> c
     addAndMakeVisible (informationButton);
     informationButton.setExplicitFocusOrder (1);
     informationButton.onClick = [this] { if (onInformation) onInformation(); };
-    for (auto* button : { &levelButton, &timeButton, &frequencyButton, &spaceButton,
+    for (auto* button : { &levelButton, &timeButton, &frequencyButton, &spaceButton, &measureButton,
                           &referenceButton,
                           &domainCycleButton, &targetButton, &deltaButton, &timeRangeButton, &timeRangeMenuButton,
                           &compactLoudnessButton, &compactRangeButton,
@@ -64,10 +64,13 @@ View::View (Role roleIn, std::shared_ptr<const metric_face::MetricChassisPair> c
     timeButton.onClick = [this] { if (onDomainChange) onDomainChange (Domain::time); };
     frequencyButton.onClick = [this] { if (onDomainChange) onDomainChange (Domain::frequency); };
     spaceButton.onClick = [this] { if (onDomainChange) onDomainChange (Domain::space); };
+    measureButton.onClick = [this] { if (onDomainChange) onDomainChange (Domain::measure); };
+    measureButton.setComponentID ("observatory-measure");
+    measure_face::attachControls (*this, measureAuto, measureSound, measureSignal);
     configureHeaderSelectors();
     int focusOrder = 2;
     for (auto* button : { &trackButton, &twoMixButton, &referenceButton, &levelButton, &timeButton,
-                          &frequencyButton, &spaceButton, &domainCycleButton, &targetButton, &deltaButton })
+                          &frequencyButton, &spaceButton, &measureButton, &domainCycleButton, &targetButton, &deltaButton })
         button->setExplicitFocusOrder (focusOrder++);
     referenceButton.setComponentID ("observatory-reference");
     levelButton.setComponentID ("observatory-level"); timeButton.setComponentID ("observatory-time");
@@ -146,7 +149,6 @@ View::View (Role roleIn, std::shared_ptr<const metric_face::MetricChassisPair> c
     configureComparisonEntries();
     updateControls();
 }
-
 void View::setDomain (Domain value)
 {
     value = sanitizeDomain (role, value);
@@ -167,7 +169,6 @@ void View::setDomain (Domain value)
     resized();
     repaint();
 }
-
 void View::setTimeRange (TimeRange value)
 {
     if (timeRange == value)
@@ -182,7 +183,6 @@ void View::setTimeRange (TimeRange value)
     updateControls();
     repaint (bodyArea);
 }
-
 void View::setTarget (ObservationTarget value)
 {
     if (! targetAllowed (role, value) || selectedTarget == value)
@@ -200,7 +200,6 @@ void View::setTarget (ObservationTarget value)
     resized();
     repaint();
 }
-
 void View::setDeltaTargetEnabled (bool enabled)
 {
     if (deltaTargetEnabled == enabled)
@@ -208,7 +207,6 @@ void View::setDeltaTargetEnabled (bool enabled)
     deltaTargetEnabled = enabled;
     updateControls();
 }
-
 void View::setConnection (juce::String text, juce::Colour colour, ConnectionState state)
 {
     if (connectionText == text && connectionColour == colour && connectionState == state)
@@ -353,6 +351,7 @@ void View::updateControls()
     frequencyButton.setToggleState (selectedDomain == Domain::frequency, juce::dontSendNotification);
     spaceButton.setToggleState (selectedDomain == Domain::space, juce::dontSendNotification);
     referenceButton.setToggleState (selectedDomain == Domain::reference, juce::dontSendNotification);
+    measureButton.setToggleState (selectedDomain == Domain::measure, juce::dontSendNotification);
     domainCycleButton.setToggleState (true, juce::dontSendNotification);
     domainCycleButton.setButtonText (domainName (selectedDomain));
     const bool fullCockpit = isFullDensity (currentPreset().density);
@@ -446,6 +445,9 @@ void View::paint (juce::Graphics& g)
     else if (selectedDomain == Domain::level) paintLevel (g, bodyArea);
     else if (selectedDomain == Domain::time && ! externalAnalysisBodyActive)
         paintTime (g, bodyArea);
+    else if (selectedDomain == Domain::measure)
+        measure_face::paint (g, bodyArea, measureSound.getToggleState(),
+                             measureSignal.getToggleState(), measureStatusCaption);
     else if (selectedDomain == Domain::space)
         space_field::paint (g, bodyArea, observatoryFrame.meter, monoSumHistory,
                             currentFactsAvailable(),
