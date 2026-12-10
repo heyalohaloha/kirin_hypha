@@ -1,19 +1,31 @@
 #include "HyphaMeasurePainter.h"
+#include "HyphaTextStyle.h"
 #include <cmath>
 
 namespace hypha::measure_face
 {
 namespace
 {
-void paintEmptyAuto (juce::Graphics& g, juce::Rectangle<int> panel, const juce::String& caption)
+using typography::TextRole;
+
+void drawLabel (juce::Graphics& g, const presentation::Context& context, TextRole role,
+                const juce::String& text, juce::Rectangle<int> bounds,
+                juce::Justification justification, int lines = 1)
+{
+    g.setFont (labelFont (context, role, typography::Composition::visualization));
+    text_style::drawLines (g, text, bounds, justification, lines);
+}
+
+void paintEmptyAuto (juce::Graphics& g, juce::Rectangle<int> panel,
+                     const presentation::Context& context, const juce::String& caption)
 {
     auto room = panel.reduced (8, 4);
     auto header = room.removeFromTop (20);
     g.setColour (juce::Colour { 0xffb9b3aa });
-    g.drawFittedText (caption, header, juce::Justification::centredLeft, 1);
+    drawLabel (g, context, TextRole::status, caption, header, juce::Justification::centredLeft);
     if (room.getWidth() < 175 || room.getHeight() < 70)
     {
-        g.drawFittedText ("NO RESULT", room, juce::Justification::centred, 1);
+        drawLabel (g, context, TextRole::status, "NO RESULT", room, juce::Justification::centred);
         return;
     }
     auto cards = room.removeFromRight (juce::jmin (152, room.getWidth() / 3)).reduced (4, 0);
@@ -21,10 +33,11 @@ void paintEmptyAuto (juce::Graphics& g, juce::Rectangle<int> panel, const juce::
     auto scale = plot.removeFromRight (38);
     auto xAxis = plot.removeFromBottom (15);
     auto yAxis = plot.removeFromLeft (42);
-    g.drawFittedText ("Hz", xAxis, juce::Justification::centred, 1);
-    g.drawFittedText ("dBFS", yAxis, juce::Justification::centredLeft, 1);
-    g.drawFittedText ("|Δ| dB", scale.removeFromTop (15), juce::Justification::centred, 1);
-    g.drawFittedText ("—", scale, juce::Justification::centred, 1);
+    drawLabel (g, context, TextRole::axis, "Hz", xAxis, juce::Justification::centred);
+    drawLabel (g, context, TextRole::axis, "dBFS", yAxis, juce::Justification::centredLeft);
+    drawLabel (g, context, TextRole::axis, juce::String::fromUTF8 (u8"|Δ| dB"), scale.removeFromTop (15),
+               juce::Justification::centred);
+    drawLabel (g, context, TextRole::readout, juce::String::fromUTF8 (u8"—"), scale, juce::Justification::centred);
     g.setColour (juce::Colour { 0xff554e46 });
     auto canvas = plot.toFloat();
     g.drawRect (canvas);
@@ -35,56 +48,62 @@ void paintEmptyAuto (juce::Graphics& g, juce::Rectangle<int> panel, const juce::
         g.drawHorizontalLine (juce::roundToInt (canvas.getY() + canvas.getHeight() * portion), canvas.getX(), canvas.getRight());
     }
     g.setColour (juce::Colour { 0xffd6d0c6 });
-    g.drawFittedText ("NO RESULT", plot, juce::Justification::centred, 1);
+    drawLabel (g, context, TextRole::status, "NO RESULT", plot, juce::Justification::centred);
     const auto rowHeight = cards.getHeight() / 6;
     for (const auto* title : { "RESPONSE", "KNEE", "RATIO", "ATTACK", "RELEASE", "THD+N" })
     {
         auto row = cards.removeFromTop (rowHeight);
         const auto value = row.removeFromRight (14);
-        g.drawFittedText (title, row, juce::Justification::centredLeft, 1);
-        g.drawFittedText ("—", value, juce::Justification::centred, 1);
+        drawLabel (g, context, TextRole::legend, title, row, juce::Justification::centredLeft);
+        drawLabel (g, context, TextRole::readout, juce::String::fromUTF8 (u8"—"), value, juce::Justification::centred);
     }
 }
 
-void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel)
+void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel,
+                       const presentation::Context& context)
 {
     auto room = panel.reduced (8, 4);
     g.setColour (juce::Colour { 0xffd6d0c6 });
     if (room.getWidth() < 195 || room.getHeight() < 85)
     {
-        g.drawFittedText ("NO RESULT", room, juce::Justification::centred, 1);
+        drawLabel (g, context, TextRole::status, "NO RESULT", room, juce::Justification::centred);
         return;
     }
     auto harmonics = room.removeFromRight (juce::jmin (130, room.getWidth() / 3)).reduced (4, 0);
-    g.drawFittedText ("HARMONICS · dBc", harmonics.removeFromTop (18), juce::Justification::centredLeft, 1);
+    drawLabel (g, context, TextRole::legend, juce::String::fromUTF8 (u8"HARMONICS · dBc"), harmonics.removeFromTop (18),
+               juce::Justification::centredLeft);
     const auto harmonicHeight = harmonics.getHeight() / 8;
     for (int order = 2; order <= 9; ++order)
     {
         auto row = harmonics.removeFromTop (harmonicHeight);
         const auto value = row.removeFromRight (14);
-        g.drawFittedText (juce::String ("H") + juce::String (order), row, juce::Justification::centredLeft, 1);
-        g.drawFittedText ("—", value, juce::Justification::centred, 1);
+        drawLabel (g, context, TextRole::legend, juce::String ("H") + juce::String (order), row,
+               juce::Justification::centredLeft);
+        drawLabel (g, context, TextRole::readout, juce::String::fromUTF8 (u8"—"), value, juce::Justification::centred);
     }
     auto headers = room.removeFromTop (18).reduced (4, 0);
     auto difference = headers.removeFromRight (42);
-    g.drawFittedText ("RESPONSE · PRE / POST dBFS", headers, juce::Justification::centredLeft, 1);
-    g.drawFittedText ("Δ dB", difference, juce::Justification::centredRight, 1);
-    g.drawFittedText ("Hz", room.removeFromBottom (14), juce::Justification::centred, 1);
+    drawLabel (g, context, TextRole::legend, juce::String::fromUTF8 (u8"RESPONSE · PRE / POST dBFS"), headers,
+               juce::Justification::centredLeft);
+    drawLabel (g, context, TextRole::axis, juce::String::fromUTF8 (u8"Δ dB"), difference,
+               juce::Justification::centredRight);
+    drawLabel (g, context, TextRole::axis, "Hz", room.removeFromBottom (14), juce::Justification::centred);
     const auto plot = room.reduced (4, 2);
     g.setColour (juce::Colour { 0xff554e46 });
     g.drawRect (plot.toFloat());
     g.setColour (juce::Colour { 0xffd6d0c6 });
-    g.drawFittedText ("NO RESULT", plot, juce::Justification::centred, 1);
+    drawLabel (g, context, TextRole::status, "NO RESULT", plot, juce::Justification::centred);
 }
 
 void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
-                 const KirinMeasureSoundView& view, const juce::String& missing)
+                 const presentation::Context& context, const KirinMeasureSoundView& view,
+                 const juce::String& missing)
 {
     auto room = panel.reduced (8, 4);
     g.setColour (juce::Colour { 0xffd6d0c6 });
     if (view.count == 0 || view.count > KIRIN_MEASURE_SOUND_POINTS)
     {
-        g.drawFittedText (missing, room, juce::Justification::centred, 2);
+        drawLabel (g, context, TextRole::status, missing, room, juce::Justification::centred, 2);
         return;
     }
     if (room.getWidth() < 180 || room.getHeight() < 85)
@@ -126,10 +145,12 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
             previousTime = t;
         }
     };
-    g.drawFittedText ("PRE -- / POST — · LUFS-M", main.removeFromTop (16), juce::Justification::centredLeft, 1);
-    g.drawFittedText ("POST − PRE · LU", delta.removeFromTop (16), juce::Justification::centredLeft, 1);
-    g.drawFittedText ("−6 s                                        0 s", delta.removeFromBottom (15),
-                      juce::Justification::centred, 1);
+    drawLabel (g, context, TextRole::legend, juce::String::fromUTF8 (u8"PRE -- / POST — · LUFS-M"), main.removeFromTop (16),
+               juce::Justification::centredLeft);
+    drawLabel (g, context, TextRole::legend, juce::String::fromUTF8 (u8"POST − PRE · LU"), delta.removeFromTop (16),
+               juce::Justification::centredLeft);
+    drawLabel (g, context, TextRole::axis, juce::String::fromUTF8 (u8"−6 s                                        0 s"), delta.removeFromBottom (15),
+               juce::Justification::centred);
     g.setColour (juce::Colour { 0xff554e46 });
     g.drawRect (main.toFloat());
     g.drawRect (delta.toFloat());
@@ -165,7 +186,8 @@ void layoutControls (juce::Rectangle<int> body, bool visible, juce::TextButton& 
     }
 }
 
-void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signal, const juce::String& caption,
+void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signal,
+            const presentation::Context& context, const juce::String& caption,
             const KirinMeasureSoundView& soundView, const juce::String& soundMissing)
 {
     auto area = body.reduced (8);
@@ -178,10 +200,10 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     const auto mode = selectedMode (sound, signal);
     const auto* name = mode == Mode::sound ? "SOUND" : mode == Mode::signal ? "SIGNAL" : "AUTO";
     g.setColour (juce::Colour { 0xffeee5d6 });
-    g.setFont (14.0f);
-    g.drawFittedText (name, area.removeFromTop (24).reduced (8, 0), juce::Justification::centredLeft, 1);
-    if (mode == Mode::automatic) paintEmptyAuto (g, area, caption);
-    else if (mode == Mode::signal) paintEmptySignal (g, area);
-    else paintSound (g, area, soundView, soundMissing);
+    drawLabel (g, context, TextRole::sectionTitle, name, area.removeFromTop (24).reduced (8, 0),
+               juce::Justification::centredLeft);
+    if (mode == Mode::automatic) paintEmptyAuto (g, area, context, caption);
+    else if (mode == Mode::signal) paintEmptySignal (g, area, context);
+    else paintSound (g, area, context, soundView, soundMissing);
 }
 }

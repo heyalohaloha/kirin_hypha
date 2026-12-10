@@ -28,6 +28,6 @@ private:
     void paintMeasureBody (juce::Graphics& g, juce::Rectangle<int> area)
     {
         measure_face::paint (g, area, measureSound.getToggleState(),
-                             measureSignal.getToggleState(), measureStatusCaption,
+                             measureSignal.getToggleState(), presentationContext(), measureStatusCaption,
                              measureSoundSnapshot, measureSoundMissing);
     }
