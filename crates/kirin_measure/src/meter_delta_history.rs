@@ -24,7 +24,7 @@ use pair_observation::DeltaHistoryState;
 #[path = "time_pair_observation.rs"]
 mod time_pair;
 use time_pair::TimePublication;
-pub use time_pair::{TimeComparisonReason, TimeComparisonView};
+pub use time_pair::{SoundPairPoint, TimeComparisonReason, TimeComparisonView};
 #[path = "chain_observation.rs"]
 pub mod chain;
 #[path = "meter_chain_join.rs"]

@@ -25,6 +25,23 @@ impl MeterDeltaHistoryExchange {
         delta.time.pre_observed()
     }
 
+    /// Non-RT read of paired momentary loudness, or no frame while the shared cache is busy.
+    pub fn paired_sound_window(
+        &self,
+        binding_revision: u64,
+        span: crate::meter_session::TimeSourceSpan,
+        cutoff: u64,
+    ) -> Option<Vec<SoundPairPoint>> {
+        let delta = self.delta.try_lock().ok()?;
+        let binding = delta.pair_key()?.post_binding.as_ref()?;
+        if binding.generation != binding_revision
+            || binding_revision != self.time_authority_revision()
+        {
+            return None;
+        }
+        Some(delta.time.sound_window(span, cutoff))
+    }
+
     pub fn time_comparison(
         &self,
         resolution: MeterHistoryResolution,
