@@ -26,7 +26,7 @@ test('producer read-only context agrees with the frozen coordinator, including c
       'reaper_record_quality', 'reaper_run'],
     ls_release: ['aax_bundle_verify', 'aax_notarization_receipt', 'aax_submission_archive', 'build_kirin_hypha_pkg',
       'hypha_release_contract', 'hypha_release_criteria', 'hypha_release_light_evidence', 'hypha_release_light_policy',
-      'kirin_hypha_aax_bundles', 'kirin_hypha_ship_bundles', 'pkg_payload_modes', 'pkg_release_recovery',
+      'kirin_hypha_aax_bundles', 'kirin_hypha_ship_bundles', 'pkg_app_helper', 'pkg_payload_modes', 'pkg_release_recovery',
       'pkg_staple', 'pkg_staple_bytes', 'release_scope', 'release_source_identity', 'release_stages'],
     provenance: ['asset_gate', 'legal_delivery'],
     updates: ['update_binary_slices', 'update_key_binding'],
