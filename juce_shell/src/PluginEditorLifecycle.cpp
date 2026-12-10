@@ -2,6 +2,7 @@
 #include "PluginEditorLu.h"
 #include "HyphaMeterMaterialPreference.h"
 #include "HyphaLocalBlindUiContract.h"
+#include "HyphaTextStyle.h"
 
 KirinHyphaEditor::~KirinHyphaEditor()
 {
@@ -93,7 +94,7 @@ void KirinHyphaEditor::timerCallback()
             case KIRIN_MEASURE_VIEW_READY:     status = "RESULT NOT DISPLAYED"; break;
             default: break;
         }
-        observatoryView.setMeasureStatusCaption (status);
+        observatoryView.setMeasureStatusCaption (hypha::text_style::shownText (status));
     }
     observatoryView.advanceTimePresentation (juce::Time::getMillisecondCounterHiRes());
     // The Hybrid VU needle follows the audio thread's moving-coil state at frame rate

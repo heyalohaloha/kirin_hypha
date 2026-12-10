@@ -1,7 +1,6 @@
 #include "HyphaObservatoryView.h"
 #include "HyphaHybridVuPainter.h"
 #include "HyphaSpacePainter.h"
-#include "HyphaMeasurePainter.h"
 #include "HyphaTimeHistoryPainter.h"
 #include "HyphaObservationEquality.h"
 #include "HyphaSurfaceMaterial.h"
@@ -446,8 +445,7 @@ void View::paint (juce::Graphics& g)
     else if (selectedDomain == Domain::time && ! externalAnalysisBodyActive)
         paintTime (g, bodyArea);
     else if (selectedDomain == Domain::measure)
-        measure_face::paint (g, bodyArea, measureSound.getToggleState(),
-                             measureSignal.getToggleState(), measureStatusCaption);
+        paintMeasureBody (g, bodyArea);
     else if (selectedDomain == Domain::space)
         space_field::paint (g, bodyArea, observatoryFrame.meter, monoSumHistory,
                             currentFactsAvailable(),

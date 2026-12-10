@@ -1,4 +1,5 @@
 #pragma once
+#include "HyphaMeasurePainter.h"
 #include "HyphaLevelReadout.h"
 #include "HyphaSessionPresentation.h"
 #include <functional>
@@ -77,12 +78,6 @@ public:
     juce::Component& feedbackDetailsAnchor() noexcept { return statusButton; }
     void setDomain (Domain);
     Domain domain() const noexcept { return selectedDomain; }
-    void setMeasureStatusCaption (juce::String caption)
-    {
-        if (caption == measureStatusCaption) return;
-        measureStatusCaption = std::move (caption);
-        repaint();
-    }
     void setSurroundMeasurementOnly (bool enabled); void setCandidateMeasurementIsolated (bool isolated);
     void setMeasurementFormatHeld (bool held)
     {
@@ -394,7 +389,6 @@ private:
     void chooseMeterContext (meter_context::MeterContext);
     Domain lastMeasurementDomain = Domain::level;
     Domain selectedDomain = Domain::level;
-    juce::String measureStatusCaption { "STATE UNKNOWN" };
     ObservationTarget selectedTarget = ObservationTarget::absolute;
     TimeRange timeRange = TimeRange::seconds30;
     KirinObservatoryFrame observatoryFrame {}; W5LevelPresentation w5Level;
@@ -467,10 +461,9 @@ private:
     observatory_world::Backdrop background;
     int displayedEditorWidth = 0;
     juce::String displayedSizeLabel;
-    Button levelButton { "LEVEL", true };
-    Button timeButton { "TIME", true };
-    Button frequencyButton { "FREQ", true };
-    Button spaceButton { "SPACE", true }, measureButton { "MEASURE", true }, measureAuto { "AUTO", true }, measureSound { "SOUND", true }, measureSignal { "SIGNAL", true };
+    Button levelButton { "LEVEL", true }, timeButton { "TIME", true },
+           frequencyButton { "FREQ", true }, spaceButton { "SPACE", true };
+    #include "HyphaObservatoryMeasure.h"
     Button referenceButton { "REFERENCE", false };
     Button domainCycleButton { {}, true };
     Button targetButton { {}, false };
