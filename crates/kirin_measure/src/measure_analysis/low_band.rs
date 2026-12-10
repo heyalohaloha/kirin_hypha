@@ -156,3 +156,66 @@ pub fn physical_modulation_depth_db(envelope: &[f32], floor: f32) -> Option<f64>
     }
     Some(20.0 * (f64::from(max) / f64::from(min)).log10())
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LowBandGainTransition {
+    /// Bounds from the observed pairs of points that bracket 10% and 90%.
+    /// Lower bound zero means unresolved at this observation resolution.
+    pub lower_ms: f64,
+    pub upper_ms: f64,
+}
+
+/// A gain envelope from one eligible carrier-frequency step. The caller
+/// independently establishes both steady gain plateaus and uses envelope
+/// windows long enough to span the carrier period. Do not infer anything
+/// from audio peaks, unavailable trigger material or a non-stationary run.
+pub fn gain_transition_bounds(
+    envelope: &[f32],
+    initial_gain: f32,
+    final_gain: f32,
+    frames_per_observation: u32,
+    sample_rate_hz: u32,
+) -> Option<LowBandGainTransition> {
+    if !(8_000..=384_000).contains(&sample_rate_hz)
+        || frames_per_observation == 0
+        || envelope.len() < 2
+        || !initial_gain.is_finite()
+        || !final_gain.is_finite()
+        || initial_gain < 0.0
+        || final_gain < 0.0
+        || initial_gain == final_gain
+    {
+        return None;
+    }
+    let baseline = f64::from(initial_gain);
+    let change = f64::from(final_gain) - baseline;
+    let mut first_mid = None;
+    let mut first_late = None;
+    for (i, &gain) in envelope.iter().enumerate() {
+        if !gain.is_finite() || gain < 0.0 {
+            return None;
+        }
+        let progress = (f64::from(gain) - baseline) / change;
+        if i == 0 && progress >= 0.1 {
+            return None;
+        }
+        if first_mid.is_none() && progress >= 0.1 {
+            first_mid = Some(i);
+        } else if first_mid.is_some() && progress < 0.1 {
+            // A recrossing makes this onset or recovery ambiguous.
+            return None;
+        }
+        if first_late.is_none() && progress >= 0.9 {
+            first_late = Some(i);
+        } else if first_late.is_some() && progress < 0.9 {
+            return None;
+        }
+    }
+
+    let discrete_gap = first_late?.checked_sub(first_mid?)?;
+    let step_ms = 1_000.0 * f64::from(frames_per_observation) / f64::from(sample_rate_hz);
+    Some(LowBandGainTransition {
+        lower_ms: discrete_gap.saturating_sub(1) as f64 * step_ms,
+        upper_ms: (discrete_gap as f64 + 1.0) * step_ms,
+    })
+}
