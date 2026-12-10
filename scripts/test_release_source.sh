@@ -72,7 +72,7 @@ run node --test scripts/ls_release/aax_notarization_flow.test.mjs
 run node scripts/test_build_aax_universal.mjs
 run node --test scripts/research/review/review.test.mjs
 run node --test scripts/research/review/evaluate_review_answers.test.mjs
-run node --test scripts/ls_release/release_metadata.test.mjs scripts/ls_release/windows_primary_metadata.test.mjs scripts/ls_release/pkg_payload_modes.test.mjs
+run node --test scripts/ls_release/release_metadata.test.mjs scripts/ls_release/windows_primary_metadata.test.mjs scripts/ls_release/pkg_payload_modes.test.mjs scripts/ls_release/pkg_app_helper.test.mjs
 run node --test scripts/windows/windows_installer.test.mjs scripts/windows/unsigned_vst3_provenance.test.mjs scripts/windows/windows_vst3_bundle.test.mjs
 run node --test scripts/windows/inno_signing.test.mjs
 run node --test scripts/updates/update_manifest.test.mjs scripts/updates/update_key_binding.test.mjs scripts/updates/update_binary_slices.test.mjs scripts/updates/winhttp_transport.test.mjs scripts/updates/macos_transport.test.mjs scripts/check_hypha_update_ui.mjs scripts/check_hypha_update_isolation.mjs
