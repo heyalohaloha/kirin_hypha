@@ -5,12 +5,24 @@ if(APPLE AND NOT TARGET hypha_app_helper)
         "${CMAKE_CURRENT_LIST_DIR}/SelectedProcessTap.mm")
     target_compile_options(hypha_app_helper PRIVATE -fobjc-arc)
     target_link_libraries(hypha_app_helper PRIVATE "-framework AppKit" "-framework CoreAudio")
+    # A repository-owned implementation can link the current OS admission
+    # source explicitly. Missing linkage keeps the product receiver disabled.
+    if(TARGET hypha_app_native_admission)
+        target_link_libraries(hypha_app_helper PRIVATE hypha_app_native_admission)
+        target_compile_definitions(hypha_app_helper PRIVATE HYPHA_APP_NATIVE_ADMISSION_TARGET=1)
+    endif()
+    set(_hypha_helper_version "${PROJECT_VERSION}")
+    if(NOT _hypha_helper_version)
+        set(_hypha_helper_version "1.1.60")
+    endif()
     set_target_properties(hypha_app_helper PROPERTIES
         OUTPUT_NAME HyphaAppHelper
         OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED YES
         MACOSX_BUNDLE_GUI_IDENTIFIER com.kirinmastering.hypha.apphelper
-        MACOSX_BUNDLE_SHORT_VERSION_STRING 1.1.60
-        MACOSX_BUNDLE_BUNDLE_VERSION 1.1.60
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${_hypha_helper_version}"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${_hypha_helper_version}"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/KirinHyphaAppHelper_artefacts/Release"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/KirinHyphaAppHelper_artefacts/Release"
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_LIST_DIR}/AudioCaptureInfo.plist"
         XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED NO)
     add_test(NAME hypha_app_helper_synthetic_smoke

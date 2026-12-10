@@ -15,7 +15,12 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
     // Not locked on the audio thread: JUCE suspends processing around prepare/release,
     // so hyphaHandle is stable here. (The editor poll and create/destroy use handleLock.)
     if (hyphaHandle == nullptr)
+    {
+   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+        noteHostBlockWithoutPostAppOutput();
+   #endif
         return;
+    }
 
     // Enable writes once, deferred to the message-thread Timer so any
     // setStateInformation (identity / pair name restore) can win before the io_thread snapshots
@@ -59,6 +64,9 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
             bypassed, isNonRealtime(), isUsingDoublePrecision() ? 64 : 32);
         processLiveCompare (buffer, processClock, bypassed, isNonRealtime(), false);
         pushPairedAnalysis (0, static_cast<std::uint32_t> (numCh), 0);
+   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+        noteHostBlockWithoutPostAppOutput();
+   #endif
         return;
     }
 #if KIRIN_HYPHA_GUIDE_TRANSPORT

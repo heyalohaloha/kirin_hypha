@@ -59,6 +59,7 @@ test('macOS plans two FFI architectures and all six targets in one incremental n
   const build = p.commands.at(-1).args;
   assert.equal(build.filter(a => /^KirinHypha(?:PRE|POST)_/.test(a)).length, 6);
   assert.ok(p.commands.find(c => c.tool === 'cmake').args.includes('-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64'));
+  assert.ok(p.commands.find(c => c.tool === 'cmake').args.includes('-DKIRIN_HYPHA_APP_REF_TRIAL=ON'));
   assert.ok(!JSON.stringify(p).includes('--clean-first'));
   assert.ok(!JSON.stringify(p).includes('wraptool'));
   assert.equal(p.commands.find(c => c.tool === 'cmake').env.KIRIN_HYPHA_UPDATE_PUBLIC_KEY_INPUT, '');
@@ -69,6 +70,7 @@ test('Windows plans explicit MSVC x64, four targets, one FFI build, and no AU', 
   assert.equal(p.commands.filter(c => c.tool === 'cargo').length, 1);
   assert.ok(p.commands[0].args.includes('x86_64-pc-windows-msvc'));
   assert.ok(p.commands.find(c => c.tool === 'cmake').args.includes('Visual Studio 17 2022'));
+  assert.ok(!p.commands.find(c => c.tool === 'cmake').args.some(arg => arg.startsWith('-DKIRIN_HYPHA_APP_REF_TRIAL=')));
   assert.equal(p.commands.at(-1).args.filter(a => /^KirinHypha(?:PRE|POST)_/.test(a)).length, 4);
   assert.ok(!p.commands.at(-1).args.some(a => a.endsWith('_AU')));
 });

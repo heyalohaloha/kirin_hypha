@@ -15,6 +15,7 @@ import {
 import { loadMacAaxBundleManifest } from './kirin_hypha_aax_bundles.mjs';
 import { loadMacShipBundleManifest } from './kirin_hypha_ship_bundles.mjs';
 import { normalizeContainerDirectories, verifyContainerDirectories } from './pkg_payload_modes.mjs';
+import { APP_HELPER, stageAppHelper, verifyExpandedAppHelper, verifySignedAppHelper } from './pkg_app_helper.mjs';
 import { inspectMacBundle, inspectMacTree, validatePublicKey } from '../updates/update_key_binding.mjs';
 import {
   readReleaseSourceIdentity,
@@ -193,7 +194,7 @@ function writePreinstall(filePath) {
       ]),
     ),
   ];
-  const systemRemovals = removalPaths
+  const systemRemovals = [...new Set([...removalPaths, APP_HELPER.installRelative])]
     .map((relative) => `remove_bundle ${shellSingleQuote(`/${relative}`)}`)
     .join('\n');
   const userRemovals = removalPaths
@@ -265,6 +266,7 @@ function verifyPackagedPayload(packagePath, releaseIdentity) {
     if (anchors.length !== 1) throw new Error('Expanded PKG must contain one plug-in payload root');
     verifyContainerDirectories(anchors[0].slice(0, -anchor.length - 1), [
       ...bundles.map((bundle) => bundle.install_relative),
+      APP_HELPER.installRelative,
       ...(process.env.KIRIN_HYPHA_LEGAL_DIR ? [LEGAL_RELATIVE] : []),
     ]);
     if (process.env.KIRIN_HYPHA_LEGAL_DIR) {
@@ -276,6 +278,9 @@ function verifyPackagedPayload(packagePath, releaseIdentity) {
       const expected = verifyLegalDelivery(process.env.KIRIN_HYPHA_LEGAL_DIR, releaseIdentity.commit);
       if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error('Expanded PKG legal inventory mismatch');
     }
+    const expandedHelper = verifyExpandedAppHelper(expanded, VERSION, run);
+    // The actual archived helper must also satisfy the runtime publisher.
+    if (!SKIP_SIGN) verifySignedAppHelper(expandedHelper, run, { checkNotarization: false });
     const updateCheck = inspectMacTree(expanded, UPDATE_PUBLIC_KEY, WITH_AAX ? 6 : 4);
     if (!WITH_AAX) return updateCheck;
     const expectedNames = aaxManifest.bundles.map((bundle) => path.basename(bundle.install_relative));
@@ -390,8 +395,16 @@ function buildPackage() {
     }
   }
   verifyShipBundleContract(payloadRoot);
+  // The ship manifest already resolves its build root to an absolute path.
+  const helperBuildRoot = shipManifest.defaultBuildRoot;
+  if (!SKIP_SIGN) {
+    const helper = path.join(helperBuildRoot, APP_HELPER.sourceRelative);
+    verifySignedAppHelper(helper, run);
+  }
+  const helperRelative = stageAppHelper(helperBuildRoot, payloadRoot, VERSION, run, { universal: true });
   normalizeContainerDirectories(payloadRoot, [
     ...packageBundles.map((bundle) => bundle.install_relative),
+    helperRelative,
     ...(legalDelivery ? [LEGAL_RELATIVE] : []),
   ]);
 

@@ -1,5 +1,9 @@
 #include "PluginProcessor.h"
 #include "reference_audition/ReferenceTrackingGain.h"
+#if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) \
+    && defined (HYPHA_POST_APP_PRODUCT_SERVICE_TARGET) && ! KIRIN_HYPHA_PRE_DISPLAY
+ #include "app_compare/PostHelperMacProductPortFactory.h"
+#endif
 
 void KirinHyphaProcessorBase::requestServiceTimer()
 {
@@ -18,6 +22,21 @@ void KirinHyphaProcessorBase::handleAsyncUpdate()
 
 void KirinHyphaProcessorBase::timerCallback()
 {
+    // Both direct message-thread scheduling and async scheduling reach this
+    // callback. Do not tie the one-shot POST binding to only the async path.
+   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) \
+       && defined (HYPHA_POST_APP_PRODUCT_SERVICE_TARGET) && ! KIRIN_HYPHA_PRE_DISPLAY
+    if (role == Role::Post && ! postAppMountAttempted)
+    {
+        postAppMountAttempted = true;
+        postAppPort = hypha::app_compare::makeVerifiedMacPostAppProductPort (appRefOutput);
+    }
+    if (role == Role::Post && postAppPort)
+        postAppPort->observeHost ({hostProcessHeartbeatValue(),
+                                  postAppReturnObserved.load (std::memory_order_acquire),
+                                  postAppReturnCallback.load (std::memory_order_acquire),
+                                  heartbeatLive()});
+   #endif
     // B-126 + Logic stopped-state fix: non-RT enable poll on the message thread.
     if (! writesEnabled.load (std::memory_order_acquire)
         && enablePending.load (std::memory_order_acquire))

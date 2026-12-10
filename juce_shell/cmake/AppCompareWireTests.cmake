@@ -1,4 +1,7 @@
 if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
+    add_executable(KirinAppCompareFactsTests tests/AppCompareFactsTest.cpp)
+    target_compile_features(KirinAppCompareFactsTests PRIVATE cxx_std_17)
+    add_test(NAME kirin_app_compare_facts COMMAND KirinAppCompareFactsTests)
     add_executable(KirinAppCompareRefOutputTests tests/AppCompareRefOutputTest.cpp)
     target_compile_features(KirinAppCompareRefOutputTests PRIVATE cxx_std_17)
     add_test(NAME kirin_app_compare_ref_output COMMAND KirinAppCompareRefOutputTests)

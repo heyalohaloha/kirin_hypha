@@ -42,6 +42,30 @@ struct TapBlock
 using BlockSink = bool (*)(void*, const TapBlock&) noexcept;
 using InvalidateSink = void (*)(void*, std::uint64_t) noexcept;
 
+// A product source grant comes only from a currently authenticated picker
+// confirmation. It cannot be re-created from a PID or persisted setting.
+class PickerChosenSource final
+{
+public:
+    PickerChosenSource() noexcept = default;
+    PickerChosenSource(const PickerChosenSource&) = delete;
+    PickerChosenSource& operator=(const PickerChosenSource&) = delete;
+    PickerChosenSource(PickerChosenSource&& other) noexcept
+        : selected(other.selected), epoch(other.epoch), host(other.host) { other.clear(); }
+    bool hasSelection() const noexcept { return selected.pid > 1 && epoch != 0; }
+
+private:
+    PickerChosenSource(ProcessIdentity process, std::uint64_t generation, int parent) noexcept
+        : selected(process), epoch(generation), host(parent) {}
+    void clear() noexcept { selected = {}; epoch = 0; host = 0; }
+    ProcessIdentity selected {};
+    std::uint64_t epoch = 0;
+    int host = 0;
+    friend class ProductPickerRows;
+    friend class HelperProductSelectionSession;
+    friend class SelectedProcessTap;
+};
+
 class SelectedProcessTap final
 {
 public:
@@ -54,11 +78,17 @@ public:
     // not an OS permission override. Core Audio owns the system-audio consent.
     StartResult start(ProcessIdentity selected, bool explicitStart, std::uint64_t generation,
                       BlockSink, InvalidateSink, void* context);
+    // A distinct product entry. Consumes the one picker grant; successful
+    // construction is not a portable permission receipt or output proof.
+    StartResult startProduct(PickerChosenSource&&, std::uint64_t currentOffer,
+                             BlockSink, InvalidateSink, void* context);
     // Called by the permission/lifecycle controller, independently of callback delivery.
     // Unknown or revoked authorization fails closed; this never starts a new tap.
     bool service(bool permissionStillKnown) noexcept;
     void stop() noexcept;
 private:
+    StartResult startImpl(ProcessIdentity, bool, std::uint64_t, int productHost,
+                          BlockSink, InvalidateSink, void*);
     struct Impl;
     std::unique_ptr<Impl> impl;
 };

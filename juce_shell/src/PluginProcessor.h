@@ -44,8 +44,12 @@
 #include "reference_audition/ReferenceComparisonController.h"
 #include "reference_audition/ReferenceLiveALevel.h"
 #include "update/UpdateServiceOwner.h"
+#include "app_compare/PostHelperRefControl.h"
 #if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
  #include "app_compare/AppCompareRefOutput.h"
+ #if defined (__APPLE__)
+  #include "app_compare/PostHelperProcessorPort.h"
+ #endif
 #endif
 namespace hypha::snapshots { class Source; }
 class LiveTimingFixtureAccess; // non-shipping synthetic-host / atomic-receipt fixture only
@@ -390,7 +394,8 @@ private:
     void prepareLiveCompareForPreparedFormat();
     void stopLiveCompareForFormatChange();
     void processLiveCompare (juce::AudioBuffer<float>&, const hypha::HostProcessClock&,
-                             bool bypassed, bool nonRealtimeMode, bool outputTaken) noexcept;
+                             bool bypassed, bool nonRealtimeMode, bool outputTaken,
+                             bool* ordinaryPostUnchanged = nullptr) noexcept;
     void processComparisonPaths (juce::AudioBuffer<float>&, const hypha::HostProcessClock&,
                                  bool timelineActive,
                                  bool bypassed, bool nonRealtimeMode);
@@ -412,9 +417,7 @@ private:
 
     void prepareEngineForHost (double sampleRate, int samplesPerBlock);
     hypha::PlaybackIngressOwner playbackIngress; // host-quiescent lifecycle; no Watch publication
-#if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
-    hypha::app_compare::RefOutput appRefOutput {true};
-#endif
+    #include "app_compare/PostAppProcessorMembers.h"
     juce::AudioParameterBool* bypassParam = nullptr;   // owned by AudioProcessor (addParameter)
     std::vector<float> interleaveScratch;              // pre-allocated in prepareToPlay (RT-safe; no alloc in processBlock)
     size_t scratchCapacitySamples = 0;                 // B-125: cached interleaveScratch capacity (prealloc-max); processBlock's oversized guard

@@ -5,7 +5,7 @@
 #include "live_compare/LiveCompareWrapperNames.h"
 // Audio Thread. Both roles advance their continuous clock and gap detector on every callback.
 void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buffer, const hypha::HostProcessClock& clock,
-                                                  bool bypassed, bool nonRealtimeMode, bool outputTaken) noexcept
+                                                  bool bypassed, bool nonRealtimeMode, bool outputTaken, bool* ordinaryPostUnchanged) noexcept
 {
     using Reason = hypha::live_compare::RecoveryReason;
     auto spanToken = liveCompare.renderer.wholeMatch.captureToken();
@@ -182,6 +182,8 @@ void KirinHyphaProcessorBase::processLiveCompare (juce::AudioBuffer<float>& buff
         liveCompare.preAudible.store (false, std::memory_order_release);
         liveCompare.preWaiting.store (false, std::memory_order_release);
         liveCompare.postActual.store (1.0f, std::memory_order_release);
+        if (ordinaryPostUnchanged != nullptr)
+            *ordinaryPostUnchanged = usable && ! outputTaken && block.playing && frames > 0;
         liveCompare.lastGains.coherent = false; // a later session never outputs an idle-time tuple
         if (liveCompare.w5Watch.release.call)
             hypha::live_compare::finishW5Post (liveCompare, hyphaHandle, channels, w5OrdinaryWatch());
