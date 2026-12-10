@@ -144,3 +144,9 @@ KIRIN_HYPHA_LU_LEASE_V2	LU shared-zero owner lease file version marker; never di
 Check Preset	Fixed product name, retained in both languages; typography wrapping token (not a separate UI label)
 Hypha APP QA	Fixed diagnostic-only test helper window identifier; separate from the shipped editor and its localized instructions
 Hypha APP (private)	Fixed Core Audio aggregate endpoint identifier for the private test helper; not a user instruction
+anchor apple generic and identifier "com.kirinmastering.hypha.apphelper" and certificate leaf[subject.OU] = "7N8BSMA684"	署名検証条件（非表示）
+Kirin Hypha	製品フォルダ名（変更しない）
+/Library/Application Support/Kirin Hypha/APP/HyphaAppHelper.app/Contents/MacOS/HyphaAppHelper	実行ファイルの固定パス（非表示）
+/Library/Application Support/Kirin Hypha/APP/HyphaAppHelper.app	補助アプリの固定パス（非表示）
+Hypha APP	固定製品名（翻訳しない）
+Choose an app	アプリを選んでください（補助バンドルの ja.lproj で翻訳）
