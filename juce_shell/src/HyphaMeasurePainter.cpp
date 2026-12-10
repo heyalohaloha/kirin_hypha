@@ -95,6 +95,16 @@ void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel,
     drawLabel (g, context, TextRole::status, "NO RESULT", plot, juce::Justification::centred);
 }
 
+void strokeSoundLine (juce::Graphics& g, juce::Line<float> segment, bool dashed)
+{
+    if (dashed)
+    {
+        const float pattern[] { 4.0f, 3.0f };
+        g.drawDashedLine (segment, pattern, 2, 1.3f);
+    }
+    else g.drawLine (segment, 1.3f);
+}
+
 void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
                  const presentation::Context& context, const KirinMeasureSoundView& view,
                  const juce::String& missing)
@@ -111,9 +121,9 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
     constexpr int legendHeight = 16;
     constexpr int timeAxisHeight = 15;
     const auto trendHeight = room.getHeight() - 2 * legendHeight - timeAxisHeight;
-    const auto loudnessLegend = room.removeFromTop (legendHeight);
+    auto loudnessLegend = room.removeFromTop (legendHeight);
     auto main = room.removeFromTop (trendHeight * 2 / 3);
-    const auto deltaLegend = room.removeFromTop (legendHeight);
+    auto deltaLegend = room.removeFromTop (legendHeight);
     auto timeAxis = room.removeFromBottom (timeAxisHeight);
     auto delta = room;
     const auto line = [&] (juce::Rectangle<int> box, auto value, double lo, double hi,
@@ -140,14 +150,7 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
                 box.getY() + float ((hi - y) / (hi - lo)) * float (box.getHeight() - 1)
             };
             if (present && previousTime > t && previousTime - t <= 0.17)
-            {
-                if (dashed)
-                {
-                    const float pattern[] { 4.0f, 3.0f };
-                    g.drawDashedLine (juce::Line<float> { previous, point }, pattern, 2, 1.3f);
-                }
-                else g.drawLine (juce::Line<float> { previous, point }, 1.3f);
-            }
+                strokeSoundLine (g, juce::Line<float> { previous, point }, dashed);
             else
                 g.fillEllipse (point.x - 1.4f, point.y - 1.4f, 2.8f, 2.8f);
             present = true;
@@ -155,10 +158,24 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
             previousTime = t;
         }
     };
-    drawLabel (g, context, TextRole::legend, juce::String::fromUTF8 (u8"PRE -- / POST — · LUFS-M"), loudnessLegend,
-               juce::Justification::centredLeft);
-    drawLabel (g, context, TextRole::legend, juce::String::fromUTF8 (u8"POST − PRE · LU"), deltaLegend,
-               juce::Justification::centredLeft);
+    const auto preColour = COL_SPECTRUM_PRE;
+    const auto postColour = COL_SPECTRUM_POST;
+    const auto deltaColour = COL_SPECTRUM_DELTA;
+    const auto legend = [&] (juce::Rectangle<int> bounds, const juce::String& name,
+                              juce::Colour colour, bool dashed)
+    {
+        const auto sample = bounds.removeFromLeft (23).reduced (2, 0).toFloat();
+        g.setColour (colour);
+        const juce::Line<float> mark { { sample.getX(), sample.getCentreY() },
+                                       { sample.getRight(), sample.getCentreY() } };
+        strokeSoundLine (g, mark, dashed);
+        g.setColour (juce::Colour { 0xffd6d0c6 });
+        drawLabel (g, context, TextRole::legend, name, bounds, juce::Justification::centredLeft);
+    };
+    legend (loudnessLegend.removeFromLeft (55), "PRE", preColour, true);
+    legend (loudnessLegend.removeFromLeft (61), "POST", postColour, false);
+    drawLabel (g, context, TextRole::unit, "LUFS-M", loudnessLegend, juce::Justification::centredRight);
+    legend (deltaLegend, juce::String::fromUTF8 (u8"POST − PRE · LU"), deltaColour, false);
     // Use the graph ends, not padded text, to place the time labels.
     auto startTick = timeAxis.removeFromLeft (48);
     auto endTick = timeAxis.removeFromRight (48);
@@ -169,9 +186,9 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
     g.drawRect (main.toFloat());
     g.drawRect (delta.toFloat());
     g.drawHorizontalLine (delta.getCentreY(), float (delta.getX()), float (delta.getRight()));
-    line (main, [] (const auto& p) { return p.pre_lufs_m; }, -72.0, 12.0, juce::Colour { 0xff7be1e5 }, true);
-    line (main, [] (const auto& p) { return p.post_lufs_m; }, -72.0, 12.0, juce::Colour { 0xffedcf96 }, false);
-    line (delta, [] (const auto& p) { return p.delta_lu; }, -24.0, 24.0, juce::Colour { 0xffc695ff }, false);
+    line (main, [] (const auto& p) { return p.pre_lufs_m; }, -72.0, 12.0, preColour, true);
+    line (main, [] (const auto& p) { return p.post_lufs_m; }, -72.0, 12.0, postColour, false);
+    line (delta, [] (const auto& p) { return p.delta_lu; }, -24.0, 24.0, deltaColour, false);
 }
 
 }
