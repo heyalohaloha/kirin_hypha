@@ -2,7 +2,6 @@
 #include "PluginEditorLu.h"
 #include "HyphaMeterMaterialPreference.h"
 #include "HyphaLocalBlindUiContract.h"
-#include "HyphaTextStyle.h"
 
 KirinHyphaEditor::~KirinHyphaEditor()
 {
@@ -95,7 +94,7 @@ void KirinHyphaEditor::timerCallback()
             case KIRIN_MEASURE_VIEW_READY:     status = "RESULT NOT DISPLAYED"; break;
             default: break;
         }
-        observatoryView.setMeasureStatusCaption (hypha::text_style::shownText (status));
+        observatoryView.setMeasureStatusCaption (status);
     }
     if (isPost && observatoryView.measureSoundSelected())
     {
@@ -106,7 +105,7 @@ void KirinHyphaEditor::timerCallback()
         const char* missing = state == KIRIN_MEASURE_SOUND_NO_PAIR ? "Select a PRE and POST pair"
             : state == KIRIN_MEASURE_SOUND_NO_ALIGNED_LOUDNESS ? "No aligned PRE and POST loudness"
             : "SOUND data unavailable";
-        observatoryView.setMeasureSound (frame, frame.count == 0 ? hypha::text_style::shownText (missing) : juce::String {});
+        observatoryView.setMeasureSound (frame, frame.count == 0 ? juce::String (missing) : juce::String {});
     }
     else
         observatoryView.setMeasureSound ({}, {});

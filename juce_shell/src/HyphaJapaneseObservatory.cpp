@@ -61,6 +61,7 @@ const Entry entries[] = {
     { "CHOOSE A SONG IN B OR C", u8"BかCで曲を選ぶ" },
     { "CHOOSE A SONG IN POST REFERENCE", u8"POSTのReferenceで曲を選ぶ" },
     { "STATE UNKNOWN", u8"測定状態を確認できません" },
+    { "NO RESULT", u8"結果なし" },
     { "RESULT PENDING", u8"測定結果を確定中" },
     { "Select a PRE and POST pair", u8"PREとPOSTのペアを選んでください" },
     { "No aligned PRE and POST loudness", u8"同じ区間のPREとPOSTのラウドネスがありません" },
