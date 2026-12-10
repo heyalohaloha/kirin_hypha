@@ -55,7 +55,9 @@ pub fn measure_interval(
     {
         return None;
     }
-    let duration_ns = post_started.monotonic_ns.checked_sub(pre_finished.monotonic_ns)?;
+    let duration_ns = post_started
+        .monotonic_ns
+        .checked_sub(pre_finished.monotonic_ns)?;
     (duration_ns != 0).then_some(ProcessingLoadSample {
         duration_ns,
         frames: block.frames,

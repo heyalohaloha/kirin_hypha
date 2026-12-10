@@ -77,8 +77,7 @@ pub fn waveform_bias(unfiltered_steady: &[f32]) -> Option<LowBandBias> {
     }
     Some(LowBandBias {
         mean_dc: sum / unfiltered_steady.len() as f64,
-        positive_to_negative_peak_db: (hi > 0.0 && lo < 0.0)
-            .then(|| 20.0 * (hi / -lo).log10()),
+        positive_to_negative_peak_db: (hi > 0.0 && lo < 0.0).then(|| 20.0 * (hi / -lo).log10()),
     })
 }
 

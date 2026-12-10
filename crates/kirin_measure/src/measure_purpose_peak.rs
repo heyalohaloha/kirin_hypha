@@ -40,7 +40,11 @@ impl QuarterRatePeakPlan {
         {
             return Err(PeakPlanError::InvalidLevel);
         }
-        Ok(Self { rate_hz, frames, ideal_peak_dbfs })
+        Ok(Self {
+            rate_hz,
+            frames,
+            ideal_peak_dbfs,
+        })
     }
 
     pub fn carrier_hz(&self) -> f64 {
@@ -59,8 +63,8 @@ impl QuarterRatePeakPlan {
     /// Explicit single-lane two-channel tables; the quiet lane is not proof
     /// of measured silence or isolation. This does not start an audio device.
     pub fn render_offline(&self, lane: PeakLane) -> Box<[[f32; 2]]> {
-        let amplitude = (10.0_f64.powf(self.ideal_peak_dbfs / 20.0)
-            / std::f64::consts::SQRT_2) as f32;
+        let amplitude =
+            (10.0_f64.powf(self.ideal_peak_dbfs / 20.0) / std::f64::consts::SQRT_2) as f32;
         let phases = [amplitude, -amplitude, -amplitude, amplitude];
         (0..self.frames)
             .map(|i| match lane {

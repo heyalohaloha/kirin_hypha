@@ -73,7 +73,13 @@ impl DynamicsTimingPlan {
     }
 
     pub fn settings(&self) -> (u32, u32, [f64; 2], f64, NonZeroU8) {
-        (self.rate_hz, self.carrier_hz, self.levels_dbfs, self.peak_ceiling_dbfs, self.repeats)
+        (
+            self.rate_hz,
+            self.carrier_hz,
+            self.levels_dbfs,
+            self.peak_ceiling_dbfs,
+            self.repeats,
+        )
     }
 
     /// Coordinates inside the body, not DAW position or observations.
@@ -93,7 +99,10 @@ impl DynamicsTimingPlan {
             rate_hz: self.rate_hz,
             seed: 0,
             sync_peak_dbfs: None,
-            probe: Probe::Steps { hz: f64::from(self.carrier_hz), steps: &self.steps },
+            probe: Probe::Steps {
+                hz: f64::from(self.carrier_hz),
+                steps: &self.steps,
+            },
         }
         .build_offline()
         .map_err(|_| DynamicsPlanError::InvalidWaveform)

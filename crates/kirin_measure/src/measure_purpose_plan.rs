@@ -2,20 +2,20 @@
 //! This non-RT boundary cannot grant route permission or start the host.
 use std::num::NonZeroU8;
 
-#[path = "measure_purpose_imd.rs"]
-pub mod imd;
-#[path = "measure_purpose_time.rs"]
-pub mod time;
-#[path = "measure_purpose_burst.rs"]
-pub mod burst;
 #[path = "measure_purpose_alias.rs"]
 pub mod alias;
-#[path = "measure_purpose_stereo.rs"]
-pub mod stereo;
-#[path = "measure_purpose_peak.rs"]
-pub mod peak;
+#[path = "measure_purpose_burst.rs"]
+pub mod burst;
 #[path = "measure_purpose_history.rs"]
 pub mod history;
+#[path = "measure_purpose_imd.rs"]
+pub mod imd;
+#[path = "measure_purpose_peak.rs"]
+pub mod peak;
+#[path = "measure_purpose_stereo.rs"]
+pub mod stereo;
+#[path = "measure_purpose_time.rs"]
+pub mod time;
 
 use crate::measure_probe_signal::{Probe, ProbeError, ProbePlan, ProbeTable};
 
@@ -94,7 +94,11 @@ pub fn prepare_for_purpose<'a>(
             let Some(first) = steps.first() else {
                 return Err(Error::DegenerateSteps);
             };
-            if !steps.iter().skip(1).any(|step| step.peak_dbfs != first.peak_dbfs) {
+            if !steps
+                .iter()
+                .skip(1)
+                .any(|step| step.peak_dbfs != first.peak_dbfs)
+            {
                 return Err(Error::DegenerateSteps);
             }
             if repeats.get() < 3 {
@@ -119,10 +123,12 @@ pub fn prepare_for_purpose<'a>(
     let level_within_ceiling = |level: f64| level.is_finite() && level <= peak_ceiling_dbfs;
     if !plan.sync_peak_dbfs.is_none_or(level_within_ceiling)
         || !match plan.probe {
-            Probe::Sine { peak_dbfs, .. } | Probe::Sweep { peak_dbfs } | Probe::Pink { peak_dbfs, .. } => {
-                level_within_ceiling(peak_dbfs)
-            }
-            Probe::Steps { steps, .. } => steps.iter().all(|step| level_within_ceiling(step.peak_dbfs)),
+            Probe::Sine { peak_dbfs, .. }
+            | Probe::Sweep { peak_dbfs }
+            | Probe::Pink { peak_dbfs, .. } => level_within_ceiling(peak_dbfs),
+            Probe::Steps { steps, .. } => steps
+                .iter()
+                .all(|step| level_within_ceiling(step.peak_dbfs)),
         }
     {
         return Err(Error::ExceedsCeiling);
