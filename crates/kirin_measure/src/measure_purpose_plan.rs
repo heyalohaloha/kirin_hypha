@@ -8,6 +8,8 @@ pub mod imd;
 pub mod time;
 #[path = "measure_purpose_burst.rs"]
 pub mod burst;
+#[path = "measure_purpose_alias.rs"]
+pub mod alias;
 
 use crate::measure_probe_signal::{Probe, ProbeError, ProbePlan, ProbeTable};
 
