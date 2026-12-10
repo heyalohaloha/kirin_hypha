@@ -1,13 +1,15 @@
 //! Processor-owned non-RT MEASURE lifetime and owned view projection.
 //! The current live-meter ABI does not own MeasureResultAdapter and is not used here.
 
+use std::io;
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 
-use crate::measure_export_ffi::MeasureFileRequests;
+use crate::measure_export_ffi::{MeasureFileRequest, MeasureFileRequests};
 use kirin_measure::measure_export::{Basis, ExportError, MeasureDocument, Source};
 use kirin_measure::measure_presentation::{CurveCoverage, VisualPoint};
 use kirin_measure::measure_result_owner::adapter::{
-    MeasureResultAdapter, RunFailure, RunState, Update, WorkerEvent,
+    MeasureResultAdapter, PrepareExportError, RunFailure, RunState, SelectedExportError, Update,
+    WorkerEvent,
 };
 use kirin_measure::measure_result_owner::{MeasureRunContext, MeasureTicket};
 
@@ -66,6 +68,35 @@ impl KirinMeasureDisplayOwner {
             return MeasurePlotRow::Stale;
         }
         frame.plot_row(id, axis)
+    }
+
+    /// Only the editor's currently presented trial can initiate a save.
+    /// A stale click does not retire a newer pending chooser.
+    pub fn prepare_selected_export(
+        &mut self,
+        ticket: MeasureTicket,
+    ) -> Result<MeasureFileRequest, PrepareExportError> {
+        if !matches!(
+            self.adapter.state(),
+            RunState::Ready(current) | RunState::Partial(current) if current == ticket
+        ) {
+            return Err(PrepareExportError::NoCurrentResult);
+        }
+        self.files.prepare(&mut self.adapter)
+    }
+
+    pub fn cancel_selected_export(&mut self, request: &MeasureFileRequest) -> bool {
+        self.files.cancel(&mut self.adapter, request)
+    }
+
+    /// Destination selection and user approval are external to the owner.
+    /// Its request token can only be consumed once, for the prepared bytes.
+    pub fn write_selected_export(
+        &mut self,
+        request: &MeasureFileRequest,
+        writer: impl FnOnce(&[u8]) -> io::Result<()>,
+    ) -> Result<(), SelectedExportError> {
+        self.files.write_selected(&mut self.adapter, request, writer)
     }
 
     fn receive_terminal(&mut self) {
