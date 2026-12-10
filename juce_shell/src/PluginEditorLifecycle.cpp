@@ -188,6 +188,7 @@ hypha::watch::ViewCodes KirinHyphaEditor::readWatchView (bool& blind)
                 case Domain::frequency: view[0] = 3; view[1] = 8; break;
                 case Domain::space:     view[0] = 4; view[1] = 9; break;
                 case Domain::reference: view[0] = 5; view[1] = 10; break;
+                case Domain::measure:   return {}; // No Watch wire domain for MEASURE.
             }
             if (view[0] == 2)
             {

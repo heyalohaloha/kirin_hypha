@@ -39,12 +39,13 @@ void verifyRecordBodyOwnership()
     auto* attack = component<hypha::AttackComponent> (*editor);
     require (view && spectrum && absolute && attack, "Record uses the shipping component tree");
     struct Case { Domain domain; AnalysisPage page; juce::Component* expected; const char* name; };
-    const std::array<Case, 6> cases {{
+    const std::array<Case, 7> cases {{
         { Domain::frequency, AnalysisPage::spectrum, spectrum, "FREQ" },
         { Domain::time, AnalysisPage::perceptual, absolute, "SHARP" },
         { Domain::time, AnalysisPage::absolute, absolute, "LIVE" },
         { Domain::time, AnalysisPage::attack, attack, "ATTACK" },
         { Domain::space, AnalysisPage::meters, nullptr, "SPACE" },
+        { Domain::measure, AnalysisPage::meters, nullptr, "MEASURE" },
         { Domain::level, AnalysisPage::meters, nullptr, "LEVEL" },
     }};
     for (const auto& test : cases)

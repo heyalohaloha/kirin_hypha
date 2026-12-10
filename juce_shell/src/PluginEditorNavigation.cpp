@@ -14,7 +14,8 @@ void KirinHyphaEditor::requestObservatoryDomain (hypha::observatory::Domain doma
 {
     if (refusedByBlind()) return;
     if (! isPost && (domain == hypha::observatory::Domain::frequency
-                     || domain == hypha::observatory::Domain::reference))
+                     || domain == hypha::observatory::Domain::reference
+                     || domain == hypha::observatory::Domain::measure))
     {
         showToast ("Available in POST");
         return;

@@ -10,10 +10,10 @@
 
 namespace hypha::surface_presentation
 {
-// TRACK, 2MIX and REFERENCE share the header, separate from the four measurement tabs.
+// TRACK, 2MIX and REFERENCE share the header, separate from the measurement tabs.
 constexpr std::array measurementDomains { observatory::Domain::level, observatory::Domain::time,
-                                        observatory::Domain::frequency, observatory::Domain::space };
-constexpr std::array measurementLabels { "LEVEL", "TIME", "FREQ", "SPACE" };
+                                        observatory::Domain::frequency, observatory::Domain::space, observatory::Domain::measure };
+constexpr std::array measurementLabels { "LEVEL", "TIME", "FREQ", "SPACE", "MEASURE" };
 constexpr std::array<observatory::Rect, 3> headerSelectors (observatory::Rect slot,
     observatory::Density density, int trackWidth, int twoMixWidth, int referenceWidth) noexcept
 {
@@ -35,6 +35,7 @@ enum class Id
     spectrum,
     psb,
     space,
+    measure,
     reference,
     referenceAccess,
     localBlind,
@@ -60,6 +61,7 @@ constexpr std::array descriptors {
     Descriptor { Id::spectrum, "FREQ", typography::Composition::visualization },
     Descriptor { Id::psb, "PSB", typography::Composition::visualization },
     Descriptor { Id::space, "SPACE", typography::Composition::visualization },
+    Descriptor { Id::measure, "MEASURE", typography::Composition::visualization },
     Descriptor { Id::reference, "REF", typography::Composition::information },
     Descriptor { Id::referenceAccess, "REFERENCE ACCESS", typography::Composition::information },
     Descriptor { Id::localBlind, "PRE / POST BLIND", typography::Composition::information },
@@ -97,6 +99,7 @@ constexpr Id forDomain (observatory::Domain domain,
         case Domain::time: return forTimePage (timePage);
         case Domain::frequency: return Id::spectrum;
         case Domain::space: return Id::space;
+        case Domain::measure: return Id::measure;
         case Domain::reference: return Id::reference;
     }
     return Id::level;

@@ -1,0 +1,15 @@
+#pragma once
+#include <juce_gui_basics/juce_gui_basics.h>
+
+namespace hypha::measure_face
+{
+enum class Mode { automatic, sound, signal };
+constexpr Mode selectedMode (bool sound, bool signal) noexcept
+{
+    return sound ? Mode::sound : signal ? Mode::signal : Mode::automatic;
+}
+
+void attachControls (juce::Component&, juce::TextButton&, juce::TextButton&, juce::TextButton&);
+void layoutControls (juce::Rectangle<int>, bool, juce::TextButton&, juce::TextButton&, juce::TextButton&);
+void paint (juce::Graphics&, juce::Rectangle<int>, bool sound, bool signal);
+}

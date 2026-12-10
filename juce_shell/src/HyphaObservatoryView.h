@@ -463,7 +463,7 @@ private:
     Button levelButton { "LEVEL", true };
     Button timeButton { "TIME", true };
     Button frequencyButton { "FREQ", true };
-    Button spaceButton { "SPACE", true };
+    Button spaceButton { "SPACE", true }, measureButton { "MEASURE", true }, measureAuto { "AUTO", true }, measureSound { "SOUND", true }, measureSignal { "SIGNAL", true };
     Button referenceButton { "REFERENCE", false };
     Button domainCycleButton { {}, true };
     Button targetButton { {}, false };
