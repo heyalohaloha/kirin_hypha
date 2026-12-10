@@ -55,6 +55,7 @@ pub mod measure_probe_write;
 pub mod measure_processing_load;
 pub mod measure_purpose_plan;
 pub mod measure_result_owner;
+pub mod measure_signal_curve_key;
 pub mod measure_thread;
 mod meter_clock;
 pub mod meter_delta_history;
