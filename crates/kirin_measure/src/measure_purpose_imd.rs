@@ -104,7 +104,9 @@ impl PreparedImdRecipe {
     }
 
     pub fn analysis_bins(&self) -> ([usize; 2], impl Iterator<Item = usize> + '_) {
-        let bin = |hz| ((u64::from(hz) * u64::from(self.frames)) / u64::from(self.rate_hz)) as usize;
+        let frames = u64::from(self.frames);
+        let rate_hz = u64::from(self.rate_hz);
+        let bin = move |hz| (u64::from(hz) * frames / rate_hz) as usize;
         (self.carrier_hz.map(bin), self.product_hz.iter().copied().map(bin))
     }
 
