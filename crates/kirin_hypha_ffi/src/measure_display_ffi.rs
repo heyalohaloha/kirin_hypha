@@ -41,6 +41,17 @@ impl KirinMeasureDisplayOwner {
         Some(MeasureCompletion(send))
     }
 
+    /// Copy AUTO/SIGNAL requests from one accepted run, in their requested order.
+    /// Missing IDs remain None; no L/R IDs or values are manufactured here.
+    pub fn copy_selected_frame(
+        &self,
+        ticket: MeasureTicket,
+        ids: &[&str],
+        max_points: usize,
+    ) -> Result<Option<MeasureDisplayFrame>, ExportError> {
+        copy_selected_frame(&self.adapter, ticket, ids, max_points)
+    }
+
     fn receive_terminal(&mut self) {
         let Some((ticket, pending)) = self.pending.as_ref() else {
             return;
@@ -111,6 +122,41 @@ pub unsafe extern "C" fn kirin_hypha_measure_display_owner_service(
     if let Some(owner) = unsafe { owner.as_mut() } {
         owner.receive_terminal();
     }
+}
+
+/// One read-only projection of an accepted trial. Series contain their own
+/// basis, units and per-point state; a missing entry is not a numeric zero.
+#[derive(Debug)]
+pub struct MeasureDisplayFrame {
+    pub ticket: MeasureTicket,
+    pub state: RunState,
+    pub series: Vec<Option<MeasureDisplaySeries>>,
+}
+
+fn copy_selected_frame(
+    adapter: &MeasureResultAdapter,
+    ticket: MeasureTicket,
+    ids: &[&str],
+    max_points: usize,
+) -> Result<Option<MeasureDisplayFrame>, ExportError> {
+    const MAX_SERIES: usize = 32;
+    let state = adapter.state();
+    if !matches!(state, RunState::Ready(current) | RunState::Partial(current) if current == ticket) {
+        return Ok(None);
+    }
+    if ids.len() > MAX_SERIES {
+        return Err(ExportError::TooLarge);
+    }
+    let mut remaining = max_points;
+    let mut series = Vec::with_capacity(ids.len());
+    for id in ids {
+        let next = copy_current_series(adapter, id, remaining)?;
+        if let Some(value) = &next {
+            remaining -= value.points.len();
+        }
+        series.push(next);
+    }
+    Ok(Some(MeasureDisplayFrame { ticket, state, series }))
 }
 
 /// Values must be copied while the non-RT result owner is held. No pointer or
