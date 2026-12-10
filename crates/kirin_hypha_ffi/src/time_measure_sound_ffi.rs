@@ -58,13 +58,8 @@ fn read(engine: &KirinHyphaEngine) -> Result<KirinMeasureSoundView, u8> {
     {
         return Err(NO_ALIGNED_LOUDNESS);
     }
-    let paired = crate::measure_display_ffi::measure_sound_view(
-        exchange,
-        before.pair.generation,
-        span,
-        cutoff,
-    )
-    .map_err(|_| NO_ALIGNED_LOUDNESS)?;
+    let paired = crate::measure_display_ffi::measure_sound_view(exchange, &view, cutoff)
+        .map_err(|_| NO_ALIGNED_LOUDNESS)?;
     let mut frame = KirinMeasureSoundView {
         count: 0,
         points: [KirinMeasureSoundPoint::default(); MAX_POINTS],

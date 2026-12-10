@@ -359,21 +359,26 @@ impl TimeComparisonState {
 
     pub(super) fn sound_window(
         &self,
-        post_span: TimeSourceSpan,
+        expected: &TimeComparisonView,
         cutoff: u64,
-    ) -> Vec<SoundPairPoint> {
+    ) -> Option<Vec<SoundPairPoint>> {
         use crate::meter_session::time_observation::TIME_COMPARISON_TTL;
+        // A cache refresh between the two UI try-locks cannot substitute a
+        // new playback lineage under the earlier authority and cutoff.
         if self.reason != TimeComparisonReason::Active
-            || post_span.channels != 2
-            || self.post_span != Some(post_span)
+            || expected.post_span.channels != 2
+            || self.post_span != Some(expected.post_span)
+            || self.pre_span != Some(expected.pre_span)
+            || self.pre_run != expected.pre_run
+            || self.post_run != expected.post_run
             || self
                 .point
                 .as_ref()
                 .is_none_or(|p| p.completed.elapsed() >= TIME_COMPARISON_TTL)
         {
-            return Vec::new();
+            return None;
         }
-        self.sound.recent(cutoff, post_span.sample_rate)
+        Some(self.sound.recent(cutoff, expected.post_span.sample_rate))
     }
 
     pub(super) fn view(

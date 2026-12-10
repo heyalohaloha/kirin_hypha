@@ -27,12 +27,11 @@ pub enum SoundViewUnavailable {
 /// UI-only projection: blanks remain empty until an exact live TIME pair is available.
 pub fn measure_sound_view(
     exchange: &kirin_measure::meter_delta_history::MeterDeltaHistoryExchange,
-    binding_revision: u64,
-    span: kirin_measure::meter_session::TimeSourceSpan,
+    expected: &kirin_measure::meter_delta_history::TimeComparisonView,
     cutoff: u64,
 ) -> Result<Vec<kirin_measure::meter_delta_history::SoundPairPoint>, SoundViewUnavailable> {
     let points = exchange
-        .paired_sound_window(binding_revision, span, cutoff)
+        .paired_sound_window(expected, cutoff)
         .ok_or(SoundViewUnavailable::AuthorityUnavailable)?;
     if points.is_empty() {
         return Err(SoundViewUnavailable::NoAlignedLoudness);
