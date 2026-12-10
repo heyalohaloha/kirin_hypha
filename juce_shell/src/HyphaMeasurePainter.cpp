@@ -75,6 +75,27 @@ void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel)
     g.setColour (juce::Colour { 0xffd6d0c6 });
     g.drawFittedText ("NO RESULT", plot, juce::Justification::centred, 1);
 }
+
+void paintEmptySound (juce::Graphics& g, juce::Rectangle<int> panel)
+{
+    auto room = panel.reduced (8, 4);
+    g.setColour (juce::Colour { 0xffd6d0c6 });
+    if (room.getWidth() < 180 || room.getHeight() < 85)
+    {
+        g.drawFittedText ("NO RESULT", room, juce::Justification::centred, 1);
+        return;
+    }
+    auto history = room.removeFromTop (room.getHeight() / 3);
+    g.drawFittedText ("6 s HISTORY", history.removeFromTop (16), juce::Justification::centredLeft, 1);
+    g.setColour (juce::Colour { 0xff554e46 });
+    g.drawRect (history.toFloat().reduced (1.0f));
+    room.removeFromTop (4);
+    g.setColour (juce::Colour { 0xffd6d0c6 });
+    auto row = room.removeFromTop (18);
+    g.drawFittedText ("PRE / POST · dBFS", row.removeFromLeft (row.getWidth() * 2 / 3), juce::Justification::centredLeft, 1);
+    g.drawFittedText ("Δ dB  —", row, juce::Justification::centredRight, 1);
+    g.drawFittedText ("NO RESULT", room, juce::Justification::centred, 1);
+}
 }
 void attachControls (juce::Component& view, juce::TextButton& a, juce::TextButton& s, juce::TextButton& g)
 {
@@ -117,6 +138,6 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     g.drawFittedText (name, area.removeFromTop (24).reduced (8, 0), juce::Justification::centredLeft, 1);
     if (mode == Mode::automatic) paintEmptyAuto (g, area);
     else if (mode == Mode::signal) paintEmptySignal (g, area);
-    else g.drawFittedText ("NO RESULT", area, juce::Justification::centred, 1);
+    else paintEmptySound (g, area);
 }
 }
