@@ -6,7 +6,9 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 
 use crate::measure_export_ffi::{MeasureFileRequest, MeasureFileRequests};
 use kirin_measure::measure_export::{Basis, ExportError, MeasureDocument, Source};
-use kirin_measure::measure_presentation::{CurveCoverage, VisualPoint};
+use kirin_measure::measure_presentation::{
+    evidence_segments, ordinary_segments, CurveCoverage, EvidenceSegment, VisualPoint,
+};
 use kirin_measure::measure_result_owner::adapter::{
     MeasureResultAdapter, PrepareExportError, RunFailure, RunState, SelectedExportError, Update,
     WorkerEvent,
@@ -68,6 +70,28 @@ impl KirinMeasureDisplayOwner {
             return MeasurePlotRow::Stale;
         }
         frame.plot_row(id, axis)
+    }
+
+    /// Project only current, unit-matched rows using U29 geometry. Do not
+    /// collapse missing positions or pass evidence envelopes as ordinary lines.
+    pub fn current_plot_geometry(
+        &self,
+        frame: &MeasureDisplayFrame,
+        id: Option<&str>,
+        axis: MeasurePlotAxis,
+    ) -> Option<MeasurePlotGeometry> {
+        let MeasurePlotRow::Admitted(series) = self.current_plot_row(frame, id, axis) else {
+            return None;
+        };
+        let grid: Vec<_> = series
+            .points
+            .iter()
+            .map(|point| (point.frequency_hz, point.visual))
+            .collect();
+        Some(MeasurePlotGeometry {
+            ordinary: ordinary_segments(&grid).collect(),
+            evidence: evidence_segments(&grid).collect(),
+        })
     }
 
     /// Only the editor's currently presented trial can initiate a save.
@@ -169,6 +193,12 @@ pub unsafe extern "C" fn kirin_hypha_measure_display_owner_service(
     if let Some(owner) = unsafe { owner.as_mut() } {
         owner.receive_terminal();
     }
+}
+
+/// Renderer-ready evidence from the complete, unfiltered planned grid.
+pub struct MeasurePlotGeometry {
+    pub ordinary: Vec<[(f64, f64); 2]>,
+    pub evidence: Vec<EvidenceSegment>,
 }
 
 /// One read-only projection of an accepted trial. Series contain their own
