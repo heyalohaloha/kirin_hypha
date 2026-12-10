@@ -108,11 +108,19 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
     }
     if (room.getWidth() < 180 || room.getHeight() < 85)
         return;
-    auto main = room.removeFromTop (room.getHeight() * 2 / 3);
+    constexpr int legendHeight = 16;
+    constexpr int timeAxisHeight = 15;
+    const auto trendHeight = room.getHeight() - 2 * legendHeight - timeAxisHeight;
+    const auto loudnessLegend = room.removeFromTop (legendHeight);
+    auto main = room.removeFromTop (trendHeight * 2 / 3);
+    const auto deltaLegend = room.removeFromTop (legendHeight);
+    auto timeAxis = room.removeFromBottom (timeAxisHeight);
     auto delta = room;
     const auto line = [&] (juce::Rectangle<int> box, auto value, double lo, double hi,
                            juce::Colour colour, bool dashed)
     {
+        const juce::Graphics::ScopedSaveState scopedState (g);
+        if (! g.reduceClipRegion (box)) return;
         g.setColour (colour);
         juce::Point<float> previous;
         double previousTime = 0.0;
@@ -127,8 +135,10 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
                 present = false;
                 continue;
             }
-            const auto point = juce::Point<float> { box.getRight() - float (t / 6.0) * box.getWidth(),
-                box.getBottom() - float ((y - lo) / (hi - lo)) * box.getHeight() };
+            const auto point = juce::Point<float> {
+                box.getX() + float (1.0 - t / 6.0) * float (box.getWidth() - 1),
+                box.getY() + float ((hi - y) / (hi - lo)) * float (box.getHeight() - 1)
+            };
             if (present && previousTime > t && previousTime - t <= 0.17)
             {
                 if (dashed)
@@ -145,12 +155,16 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
             previousTime = t;
         }
     };
-    drawLabel (g, context, TextRole::legend, juce::String::fromUTF8 (u8"PRE -- / POST — · LUFS-M"), main.removeFromTop (16),
+    drawLabel (g, context, TextRole::legend, juce::String::fromUTF8 (u8"PRE -- / POST — · LUFS-M"), loudnessLegend,
                juce::Justification::centredLeft);
-    drawLabel (g, context, TextRole::legend, juce::String::fromUTF8 (u8"POST − PRE · LU"), delta.removeFromTop (16),
+    drawLabel (g, context, TextRole::legend, juce::String::fromUTF8 (u8"POST − PRE · LU"), deltaLegend,
                juce::Justification::centredLeft);
-    drawLabel (g, context, TextRole::axis, juce::String::fromUTF8 (u8"−6 s                                        0 s"), delta.removeFromBottom (15),
-               juce::Justification::centred);
+    // Use the graph ends, not padded text, to place the time labels.
+    auto startTick = timeAxis.removeFromLeft (48);
+    auto endTick = timeAxis.removeFromRight (48);
+    drawLabel (g, context, TextRole::axis, juce::String::fromUTF8 (u8"−6 s"), startTick,
+               juce::Justification::centredLeft);
+    drawLabel (g, context, TextRole::axis, "0 s", endTick, juce::Justification::centredRight);
     g.setColour (juce::Colour { 0xff554e46 });
     g.drawRect (main.toFloat());
     g.drawRect (delta.toFloat());
