@@ -3,6 +3,10 @@ if(APPLE AND NOT TARGET hypha_app_helper)
     add_executable(hypha_app_helper MACOSX_BUNDLE EXCLUDE_FROM_ALL
         "${CMAKE_CURRENT_LIST_DIR}/HelperMain.mm"
         "${CMAKE_CURRENT_LIST_DIR}/SelectedProcessTap.mm")
+    set(_hypha_helper_ja "${CMAKE_CURRENT_LIST_DIR}/ja.lproj/Localizable.strings")
+    set_source_files_properties("${_hypha_helper_ja}" PROPERTIES
+        MACOSX_PACKAGE_LOCATION "Resources/ja.lproj")
+    target_sources(hypha_app_helper PRIVATE "${_hypha_helper_ja}")
     target_compile_options(hypha_app_helper PRIVATE -fobjc-arc)
     target_link_libraries(hypha_app_helper PRIVATE "-framework AppKit" "-framework CoreAudio")
     # A repository-owned implementation can link the current OS admission
