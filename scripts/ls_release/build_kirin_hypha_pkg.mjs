@@ -393,7 +393,8 @@ function buildPackage() {
     }
   }
   verifyShipBundleContract(payloadRoot);
-  const helperBuildRoot = path.join(ROOT, shipManifest.defaultBuildRoot);
+  // The ship manifest already resolves its build root to an absolute path.
+  const helperBuildRoot = shipManifest.defaultBuildRoot;
   if (!SKIP_SIGN) {
     const helper = path.join(helperBuildRoot, APP_HELPER.sourceRelative);
     run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', helper]);
