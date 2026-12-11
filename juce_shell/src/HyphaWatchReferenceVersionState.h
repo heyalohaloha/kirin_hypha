@@ -24,8 +24,6 @@ inline KirinWatchReferenceVersionStateV1 capture (const reference_audition::Snap
     out.switching = role.publicationReturn != 0 ? 3u
         : snapshot.switchingSlot == 1 || role.songSwitchSettling || role.selectionRetargeting ? 2u
         : exact && snapshot.versionReady ? 1u : 0u;
-    if (snapshot.expiredCrossRoleBlindId != 0 && !snapshot.startIntent.id && !snapshot.versionReady && out.switching == 0)
-        out.switching = 4u;
     if (exact && snapshot.audibleComparisonSlot == 1 && !role.songSwitchSettling && role.bSelected
         && snapshot.switchingSlot != 1 && role.auditionPages == AuditionPageState::ready)
         out.audible_key = out.selected_key; // During the ramp the old audible Version ID is not a published fact.
