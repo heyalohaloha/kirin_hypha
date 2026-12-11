@@ -448,12 +448,7 @@ private:
     // restored state waits to be applied) must not write it back over the restored size.
     hypha::observatory::EditorSize editorSizeWritten {};
     std::uint32_t editorSizeStoredStamp = 0; // Raw preference, before the display limits it.
-    void applyObservedEditorSize (std::uint32_t stamp, hypha::observatory::EditorSize size)
-    {
-        if (editorSizeStoredStamp != stamp) editorSizeStateDirty = false;
-        editorSizeStoredStamp = stamp; editorSizeWritten = size;
-        setSize (size.width, size.height);
-    }
+    void applyObservedEditorSize (std::uint32_t stamp, hypha::observatory::EditorSize size);
     // Local Blind holds the editor at 900 x 600 for a while; that size is not the user's to save.
     bool blindHoldsEditorSize() const noexcept
     {
