@@ -260,6 +260,7 @@ void KirinHyphaProcessorBase::stageWatchPsb (uint64_t window, const KirinPsbView
     const auto channels = getTotalNumInputChannels();
     const bool eligible = (channels == 1 || channels == 2) && heartbeatLive()
         && hostTransportReport() == HostTransportReport::playing
+        && ! liveCompare.authority.restoring()
         && analysisPairingLoopBlock() != live_compare::LoopPairingBlock::auCycle
         && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
     if (! eligible || ! busyWhileShown)
