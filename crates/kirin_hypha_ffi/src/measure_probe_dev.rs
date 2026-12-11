@@ -38,6 +38,8 @@ const PILOT_REJECTED: u8 = 2;
 pub struct DevPilotWorker {
     reader: PostCaptureReader,
     delivered: Option<FinishedPostCapture>,
+    max_pre_roll: usize,
+    max_lag: usize,
     verdict: Arc<AtomicU8>,
 }
 
@@ -225,6 +227,7 @@ impl DevMeasureProbeReservation {
         &mut self,
         capture_id: NonZeroU64,
         channels: usize,
+        capture_frames: u64,
         capture_deadline: Instant,
     ) -> Option<(post_ingress::PostIngress, post_ingress::PostCaptureReader)> {
         if self.service_run_deadline()
@@ -271,7 +274,7 @@ impl DevMeasureProbeReservation {
             self.binding,
             capture_id,
             channels,
-            self.expected_capture_frames,
+            capture_frames,
             self.sample_rate_hz,
             Arc::clone(&self.callback_watermark_ns),
             Arc::clone(&self.owner_live),
@@ -290,9 +293,21 @@ impl DevMeasureProbeReservation {
         &mut self,
         capture_id: NonZeroU64,
         channels: usize,
+        max_pre_roll: u32,
+        max_lag: u32,
         capture_deadline: Instant,
     ) -> Option<(post_ingress::PostIngress, DevPilotWorker)> {
-        let (ingress, reader) = self.prepare_post_repeat(capture_id, channels, capture_deadline)?;
+        // These margins are local capture budgets, not part of the emitted
+        // signal nor evidence that the program ran. The POST reader must
+        // reserve real samples, never pad the pilot search at a boundary.
+        if max_pre_roll > self.sample_rate_hz || max_lag > self.sample_rate_hz * 2 {
+            return None;
+        }
+        let capture_frames = self
+            .expected_capture_frames
+            .checked_add(u64::from(max_pre_roll) + u64::from(max_lag))?;
+        let (ingress, reader) =
+            self.prepare_post_repeat(capture_id, channels, capture_frames, capture_deadline)?;
         let verdict = Arc::new(AtomicU8::new(PILOT_PENDING));
         self.pilot_turn = Some((capture_deadline, Arc::clone(&verdict)));
         Some((
@@ -300,6 +315,8 @@ impl DevMeasureProbeReservation {
             DevPilotWorker {
                 reader,
                 delivered: None,
+                max_pre_roll: max_pre_roll as usize,
+                max_lag: max_lag as usize,
                 verdict,
             },
         ))
@@ -313,7 +330,6 @@ impl DevMeasureProbeReservation {
         worker: &mut DevPilotWorker,
         emitted: Option<&WrittenProbeSpan>,
         channel: usize,
-        max_lag: usize,
     ) -> DevPilotWorkerTurn {
         let Some(lease_live) = self
             .active_repeat
@@ -336,7 +352,6 @@ impl DevMeasureProbeReservation {
             || self
                 .capture_channels
                 .is_none_or(|channels| channel >= channels)
-            || max_lag > self.sample_rate_hz as usize * 2
         {
             return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
         }
@@ -357,7 +372,13 @@ impl DevMeasureProbeReservation {
         let Some(capture) = worker.delivered.take() else {
             return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
         };
-        let observed = self.inspect_initial_pilot(&capture, emitted, channel, max_lag);
+        let observed = self.inspect_initial_pilot(
+            &capture,
+            emitted,
+            channel,
+            worker.max_pre_roll,
+            worker.max_lag,
+        );
         // Correlation may cross the repeat boundary even if the whole run
         // still has time. Do not count a proof completed after this lease.
         if self.service_run_deadline()
@@ -391,6 +412,7 @@ impl DevMeasureProbeReservation {
         captured: &post_ingress::FinishedPostCapture,
         emitted: &WrittenProbeSpan,
         channel: usize,
+        max_pre_roll: usize,
         max_lag: usize,
     ) -> Result<PilotTake, DelayError> {
         let trial = emitted.trial();
@@ -436,6 +458,9 @@ impl DevMeasureProbeReservation {
             .checked_sub(post_host.start)
             .and_then(|n| usize::try_from(n).ok())
             .ok_or(DelayError::NoProof)?;
+        if offset > max_pre_roll {
+            return Err(DelayError::NoProof);
+        }
         let requested = pilot
             .len()
             .checked_add(max_lag)
