@@ -82,8 +82,11 @@ impl AbsoluteTimeline {
                     return false;
                 }
             } else {
-                let history_samples = i64::from(frame.sample_rate) * ABSOLUTE_HISTORY_SECONDS;
-                if frame.presentation_end_samples - newest.presentation_end_samples
+                let history_samples =
+                    u64::from(frame.sample_rate) * ABSOLUTE_HISTORY_SECONDS as u64;
+                if frame
+                    .presentation_end_samples
+                    .abs_diff(newest.presentation_end_samples)
                     >= history_samples
                 {
                     self.frames.clear();
@@ -94,9 +97,12 @@ impl AbsoluteTimeline {
             self.frames.pop_front();
         }
         self.frames.push_back(frame);
-        let history_samples = i64::from(frame.sample_rate) * ABSOLUTE_HISTORY_SECONDS;
+        let history_samples = u64::from(frame.sample_rate) * ABSOLUTE_HISTORY_SECONDS as u64;
         while self.frames.front().is_some_and(|oldest| {
-            frame.presentation_end_samples - oldest.presentation_end_samples > history_samples
+            frame
+                .presentation_end_samples
+                .abs_diff(oldest.presentation_end_samples)
+                > history_samples
         }) {
             self.frames.pop_front();
         }
@@ -262,7 +268,7 @@ impl AbsoluteContinuousAnalyzer {
             });
         }
         while self.pending_core.front().is_some_and(|(endpoint, _)| {
-            *endpoint < presentation_end_samples - 8 * self.aperture_samples as i64
+            *endpoint < presentation_end_samples.saturating_sub(8 * self.aperture_samples as i64)
         }) {
             self.pending_core.pop_front();
         }
