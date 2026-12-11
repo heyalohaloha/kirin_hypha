@@ -249,6 +249,9 @@ private:
     void followLiveCompare (const hypha::live_compare::Status&, double now);
     void stopLiveCompareAuto (const juce::String& notice);
     double liveCompareStartAfterReturnUntil = 0.0;  // INV-LC14：RETURN してから始める LISTEN の押し
+    KirinWatchChainAbV1 chainWatchMenu {};
+    double chainWatchMenuUntil = 0.0;
+    uint64_t chainWatchMenuTicket = 0;
     juce::String liveCompareStartAfterReturnCandidate; // PRE2 for this unsaved, confirmed press
     juce::String liveCompareStartAfterReturnKey;     // 押したときの組み（PRE が替われば捨てる）
     bool liveCompareStartAfterReturnBlind = false;   // その押しが BLIND（false は LISTEN）

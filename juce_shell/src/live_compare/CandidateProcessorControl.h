@@ -145,6 +145,7 @@ hypha::live_compare::StartResult KirinHyphaProcessorBase::startCandidateCompare 
         }
     }
     if (!began) return abandonBeforeTransfer (stale ? StartResult::notReady : StartResult::comparisonBusy);
+    state.watchReturnProvenAt.store (0, std::memory_order_release);
     // A PRE may already have observed begin. Keep the normal drain/exclusion lifecycle in that case.
     state.tail.store (0, std::memory_order_release); state.tailPre.clear(); state.tailWithdrawal.reset();
     if (stale || !currentStart())
@@ -233,6 +234,7 @@ void KirinHyphaProcessorBase::serviceCandidateCompare()
                 && state.quietFrames.load() >= static_cast<std::uint64_t> (preparedFormat.sampleRate * 4.0);
             if (proven)
             {
+                state.watchReturnProvenAt.store (callbackWallNanos(), std::memory_order_release);
                 state.tailHold.clear();
                 state.tail.store (0, std::memory_order_release); state.tailPre.clear(); state.tailWithdrawal.reset();
                 state.returnObserver.retire(); state.returnObserver.collect();
@@ -306,7 +308,7 @@ void KirinHyphaProcessorBase::serviceCandidateCompare()
                 && state.quietFrames.load() >= static_cast<std::uint64_t> (preparedFormat.sampleRate * 4.0));
             if (!stillProven && !expired) return;
             // Ended by the deadline alone: the tail stays out of PRE's alignment until it is proven.
-            if (stillProven) { state.tailHold.clear(); state.returnObserver.retire(); state.returnObserver.collect(); }
+            if (stillProven) { state.watchReturnProvenAt.store (callbackWallNanos(), std::memory_order_release); state.tailHold.clear(); state.returnObserver.retire(); state.returnObserver.collect(); }
             else
             {
                 state.tailPre = state.originalPre;

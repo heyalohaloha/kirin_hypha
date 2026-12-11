@@ -1,4 +1,5 @@
 #include "HyphaPairLabels.h"
+#include "HyphaWatchReferenceState.h"
 // Included once by PluginEditorLiveCompare.cpp. A/B uses the ordinary LIVE controls thereafter.
 #if ! KIRIN_HYPHA_PRE_DISPLAY
 void KirinHyphaEditor::showCandidateCompareMenu()
@@ -14,6 +15,9 @@ void KirinHyphaEditor::showCandidateCompareMenu()
     menu.setLookAndFeel (&pairMenuLookAndFeel());
     menu.addSectionHeader ("A/B: PRE2");
     juce::Array<KirinHyphaProcessorBase::PreCandidate> choices;
+    chainWatchMenu = {};
+    chainWatchMenuUntil = nowSecs() + 10.0;
+    chainWatchMenuTicket = processorRef.restoreOrPairTicket();
     const auto candidates = processorRef.enumeratePreCandidatesForMenu();
     const auto claims = processorRef.enumeratePostPairClaims();
     for (const auto& candidate : candidates)
@@ -22,10 +26,12 @@ void KirinHyphaEditor::showCandidateCompareMenu()
             choices.add (candidate);
             // Marked, not refused: the chain is the listener's to arrange.
             const auto claimed = hypha::pair_labels::claimedByOtherPost (candidate, processorRef.instanceId(), claims);
+            if (! claimed) chainWatchMenu.availability = 1u;
             menu.addItem (choices.size(), (claimed ? "In use by another POST: " : "")
                 + hypha::pair_labels::menuLabel (candidates, candidate));
         }
     if (choices.isEmpty()) { showToast ("A/B: add PRE2 between A and B"); return; }
+    if (!chainWatchMenu.availability) chainWatchMenu.availability = 2u;
     const auto ticket = processorRef.restoreOrPairTicket();
     juce::Component::SafePointer<KirinHyphaEditor> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&observatoryView.candidateAnchor())
@@ -40,6 +46,10 @@ void KirinHyphaEditor::showCandidateCompareMenu()
 void KirinHyphaEditor::confirmCandidateCompare (const juce::String& pre2, std::uint64_t ticket)
 {
     if (ticket != processorRef.restoreOrPairTicket()) return;
+    chainWatchMenu = {};
+    chainWatchMenu.opaque_pre2 = hypha::watch_reference_state::opaque ("pre2", pre2);
+    chainWatchMenu.placement = 1u; chainWatchMenu.phase = 1u; chainWatchMenu.reason = 1u;
+    chainWatchMenuUntil = nowSecs() + 10.0; chainWatchMenuTicket = ticket;
     juce::PopupMenu menu;
     menu.setLookAndFeel (&pairMenuLookAndFeel());
     menu.addSectionHeader (juce::String::fromUTF8 (u8"PRE1 → A → PRE2 → B → POST"));
@@ -51,13 +61,23 @@ void KirinHyphaEditor::confirmCandidateCompare (const juce::String& pre2, std::u
         .withDeletionCheck (*this).withMinimumWidth (280).withMaximumNumColumns (1),
         [safe, pre2, ticket] (int selected)
         {
-            if (safe == nullptr || selected != 1 || ticket != safe->processorRef.restoreOrPairTicket()) return;
+            if (safe == nullptr || ticket != safe->processorRef.restoreOrPairTicket()) return;
+            if (selected != 1) { safe->chainWatchMenu = {}; return; }
             safe->startCandidateConfirmed (pre2, ticket);
         });
 }
 void KirinHyphaEditor::startCandidateConfirmed (const juce::String& pre2, std::uint64_t ticket, bool waitForReturn)
 {
     const auto result = processorRef.startCandidateCompare (pre2, true, ticket);
+    using S = hypha::live_compare::StartResult;
+    chainWatchMenu.opaque_pre2 = hypha::watch_reference_state::opaque ("pre2", pre2);
+    chainWatchMenuTicket = ticket; chainWatchMenuUntil = nowSecs() + 10.0;
+    chainWatchMenu.placement = 2u;
+    chainWatchMenu.phase = result == S::started ? 2u : result == S::returnRequired || result == S::returnPending ? 1u : 4u;
+    chainWatchMenu.reason = result == S::formatChanged ? 4u : result == S::returnRequired || result == S::returnPending ? 5u
+        : result == S::comparisonBusy ? 3u : result == S::preUnavailable || result == S::notReady ? 2u
+        : result == S::unsupportedLayout ? 8u : result == S::noPair ? 9u : result == S::preMultiMono ? 10u : 0u;
+    if (result == S::formatChanged) chainWatchMenu.format_state = 2u;
     const auto generation = processorRef.liveCompareStatus().sessionGeneration;
     const bool fault = refreshLiveCompare();  // a fault it just published is not covered by the bounce notice
     if (waitForReturn && (result == hypha::live_compare::StartResult::returnRequired
