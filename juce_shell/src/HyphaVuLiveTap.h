@@ -52,8 +52,11 @@ public:
         if (interleaved == nullptr || frames <= 0 || channels <= 0 || ! std::isfinite (rate) || rate < 8'000.0) return;
         const int tapped = std::min (channels, maxChannels);
         const auto currentSpan = span.load (std::memory_order_acquire);
+        // An unknown or nonrepresentable endpoint cannot prove continuity for a host position.
+        const bool positionValid = hasPosition && position <= std::numeric_limits<std::int64_t>::max() - frames;
         bool continuous = tracking && currentSpan == seenSpan && tapped == activeChannels && playing == lastPlaying;
-        if (continuous && playing && hasPosition && lastHasPosition && position != expectedPosition) continuous = false;
+        if (continuous && playing && positionValid && lastHasPosition && position != expectedPosition) continuous = false;
+        if (hasPosition && ! positionValid) continuous = false;
         if (callbackNanos != 0 && lastNanos != 0)
         {
             // The wall time owed is the previous block plus whatever earlier blocks ran ahead of real
@@ -70,8 +73,8 @@ public:
         seenSpan = currentSpan;
         activeChannels = tapped;
         lastPlaying = playing;
-        lastHasPosition = hasPosition;
-        expectedPosition = position + frames;
+        lastHasPosition = positionValid;
+        expectedPosition = positionValid ? position + frames : 0;
         lastNanos = callbackNanos;
         lastBlockNanos = toNanos (frames);
         finiteInput = true;
