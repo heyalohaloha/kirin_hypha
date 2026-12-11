@@ -30,11 +30,6 @@ double within (double value, double lo, double hi) noexcept
 }
 }
 
-bool ReferenceWatchMeterReceipt::sameObservation (const ReferenceWatchMeterReceipt& previous) const noexcept
-{
-    return std::equal (summary.identity, summary.identity + 8, previous.summary.identity);
-}
-
 std::optional<KirinWatchReferenceMetersV1> ReferenceWatchMeterReceipt::matchedCue (int64_t sourceStart, int64_t sourceEnd) const noexcept
 {
     const auto& row = summary;

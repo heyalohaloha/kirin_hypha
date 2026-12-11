@@ -2,6 +2,7 @@
 
 #include "kirin_hypha_reference_board_ffi.h"
 #include "kirin_hypha_watch_reference_ffi.h"
+#include <algorithm>
 #include <optional>
 
 namespace hypha::reference_audition
@@ -16,7 +17,12 @@ struct ReferenceWatchMeterReceipt
     double observedAtMs = 0.0;
     bool hasSpectrum = false, hasSpace = false;
 
-    bool sameObservation (const ReferenceWatchMeterReceipt&) const noexcept;
+    // The worker is also used by read-only native targets without the
+    // POST projection. Comparing the receipt identity needs no projection.
+    bool sameObservation (const ReferenceWatchMeterReceipt& other) const noexcept
+    {
+        return std::equal (summary.identity, summary.identity + 8, other.summary.identity);
+    }
     std::optional<KirinWatchReferenceMetersV1> matchedCue(int64_t sourceStart, int64_t sourceEnd) const noexcept;
 };
 }
