@@ -14,7 +14,8 @@ public:
     }
     bool measureSoundSelected() const noexcept
     {
-        return selectedDomain == Domain::measure && measureSound.getToggleState();
+        return selectedDomain == Domain::measure && measureSound.getToggleState()
+            && role == Role::post && ! recordDisplayShowing();
     }
     bool measureResponsePresented() const noexcept
     {
