@@ -88,6 +88,19 @@ impl AutoGainGrid {
         true
     }
 
+    pub(crate) fn observed_cells(&self, ticket: MeasureTicket) -> Option<usize> {
+        if ticket != self.ticket {
+            return None;
+        }
+        Some(
+            self.coarse
+                .iter()
+                .flatten()
+                .filter(|cell| cell.is_some())
+                .count(),
+        )
+    }
+
     /// Refine only fully observed coarse tiles. Type and shape of the result
     /// do not imply the worker may emit a signal or that a plan passed U07.
     pub fn refinement_points(&self, ticket: MeasureTicket) -> Option<Vec<RefinementPoint>> {
