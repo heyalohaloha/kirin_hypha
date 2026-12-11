@@ -35,7 +35,7 @@ struct Shape {
     energy_delta_db: Option<f64>,
 }
 
-fn db(value: f32) -> Option<f64> {
+pub(super) fn db(value: f32) -> Option<f64> {
     (-400.0..=400.0).contains(&value).then(|| {
         let rounded = (f64::from(value) * 100.0).round() / 100.0;
         if rounded == 0.0 {
