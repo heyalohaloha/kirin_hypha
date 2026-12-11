@@ -98,7 +98,10 @@ void ReferenceComparisonController::observeAInput (const juce::AudioBuffer<float
         if (afterPlayingArrival) afterPlayingArrival();
        #endif
     }
-    lastCallbackPlayedVersion = validPlayingBlock && normalOutputSlot.load (std::memory_order_acquire) == 1;
+    // A zero-frame callback in an otherwise playing route does not erase
+    // the most recent real V block. An actual stop, invalid clock, or bypass does.
+    if (buffer.getNumSamples() > 0 || !valid || !playing || !allowed)
+        lastCallbackPlayedVersion = validPlayingBlock && normalOutputSlot.load (std::memory_order_acquire) == 1;
 }
 // Each role with an output path (the selected one, or one still fading back to A) renders from A.
 // Their deviations from A are summed, so a switch between roles crossfades and never sums two full sources.
@@ -113,6 +116,11 @@ bool ReferenceComparisonController::renderSelectedB (juce::AudioBuffer<float>& b
         const decltype (noteExit)& note;
         ~AtComparisonExit() noexcept { note(); }
     } retirementObservation {noteExit};
+    if (buffer.getNumSamples() <= 0)
+    {
+        if (attenuationApplied) *attenuationApplied = false;
+        return false; // No output, but no change to the last rendered role or its return envelope.
+    }
     const auto safety = blindSafetyEpoch.load (std::memory_order_acquire);
     const int target = normalOutputSlot.load (std::memory_order_acquire);
     RuntimeV2Controller* paths[3] {};
