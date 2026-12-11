@@ -21,3 +21,6 @@ bool kirin_hypha_poll_meter_display(KirinHypha* handle, KirinWatchDisplay* out);
 }
 static_assert(sizeof(KirinPsbView) == 192, "PSB ABI drift");
 #endif
+
+/* UI only. Retains the normalized shares, never dB; null withdraws. */
+void kirin_hypha_watch_spectrum_psb(KirinHypha*, const KirinPsbView*, size_t);

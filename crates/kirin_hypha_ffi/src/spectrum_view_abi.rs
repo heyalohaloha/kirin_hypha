@@ -125,6 +125,9 @@ unsafe fn poll_spectrum_batch(
             return false;
         }
         let engine = unsafe { &*handle };
+        if watch_current.is_some() {
+            engine.watch_share.observe_spectrum_psb(None);
+        }
         let Some(snapshot) = engine.poll_spectrum_batch() else {
             if watch_current.is_some() {
                 engine.watch_share.observe_spectrum_compare(None, 0);

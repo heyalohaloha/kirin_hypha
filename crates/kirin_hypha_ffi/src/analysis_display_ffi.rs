@@ -21,6 +21,42 @@ pub struct KirinPsbView {
     pub shares: [f64; 20],
 }
 
+/// # Safety
+/// Live handle under its UI owner; non-null view must be readable at this ABI size.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_watch_spectrum_psb(
+    handle: *mut KirinHyphaEngine,
+    view: *const KirinPsbView,
+    size: usize,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(engine) = (unsafe { handle.as_ref() }) else {
+            return;
+        };
+        let row = if size == std::mem::size_of::<KirinPsbView>() {
+            unsafe { view.as_ref() }
+        } else {
+            None
+        };
+        engine.watch_share.observe_spectrum_psb(
+            row.filter(|r| {
+                r.status == spectrum_status_to_abi(SpectrumViewStatus::Active)
+                    && r.has_data == 1
+                    && r.is_delta == 1
+                    && r.reserved == 0
+            })
+            .map(|r| kirin_measure::watch_link::PsbInput {
+                rate: r.sample_rate,
+                aperture: r.aperture_samples,
+                channels: r.channels,
+                end: r.presentation_end_samples,
+                state_epoch: r.state_epoch_samples,
+                shares: r.shares,
+            }),
+        );
+    }));
+}
+
 fn to_c_psb(snapshot: SpectrumViewSnapshot) -> KirinPsbView {
     use kirin_measure::phase_d::display::valid_shares;
     let mut out = KirinPsbView {
