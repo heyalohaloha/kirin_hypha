@@ -124,8 +124,14 @@ inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s
     if (role->cueId.isNotEmpty() && binding.sourceCueStartSample >= 0
         && binding.sourceCueEndSample > binding.sourceCueStartSample && binding.sourceCueEndSample <= out.song_end)
     { out.cue_start = binding.sourceCueStartSample; out.cue_end = binding.sourceCueEndSample; }
-    if (s.aWindowTarget.slot == slot && s.aWindowTarget.epoch != 0)
-        out.a_window_blocks = static_cast<uint32_t> (std::clamp (binding.aDisplayWindowBlocks, 0, aWindowMaximumBlocks));
+    // Version does not use this A window, and SONG's A timeline is from start.
+    if (slot != 1 && cueSelected && s.visualPreferences
+        && s.aWindowTarget.slot == slot && s.aWindowTarget.epoch != 0)
+    {
+        const auto wanted = s.visualPreferences->aWindows().blocksOf (slot, binding.cueLengthBlocks);
+        if (wanted > 0 && wanted <= aWindowMaximumBlocks && binding.aDisplayWindowBlocks == wanted)
+            out.a_window_blocks = static_cast<uint32_t> (wanted);
+    }
     return out;
 }
 }
