@@ -236,7 +236,8 @@ bool SpectrumComponent::captureWatchLowPeaks (KirinWatchSpectrumLowPeaksV1& out)
 {
     if (! isShowing() || ! lowScope || psbObservation || midSideObservation || ! signalActive || resumeCurve
         || ! currentSnapshotValid() || ! currentPostSnapshotValid() || ! peakReadout.ready()
-        || spectrumContinuity == 0 || pairingLoopBlock == live_compare::LoopPairingBlock::auCycle
+        || spectrumContinuity == 0
+        || (! absoluteObservation && pairingLoopBlock == live_compare::LoopPairingBlock::auCycle)
         || spectrum_geometry::viewOnly (spectrum_geometry::visualScaleFor (getLocalBounds().toFloat()))
         || snapshot.min_hz != spectrum_scope::lowMinimumHz || snapshot.max_hz != spectrum_scope::lowMaximumHz)
         return false;
