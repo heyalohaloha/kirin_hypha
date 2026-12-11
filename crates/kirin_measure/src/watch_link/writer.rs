@@ -323,6 +323,14 @@ impl Writer {
             spectrum_marks::append(&mut wire, &self.metadata, now, MAX_WATCH_BYTES);
             spectrum_psb::append(&mut wire, &self.metadata, now, MAX_WATCH_BYTES);
         }
+        if !frame.blind
+            && frame.opened.is_some()
+            && frame
+                .view
+                .is_some_and(|(view, _)| view.is_frequency_spectrum())
+        {
+            spectrum_low_peaks::append(&mut wire, &self.metadata, now, MAX_WATCH_BYTES);
+        }
         let reverse = (!defer_view).then(|| ReverseProjection {
             published_view: if selected[..count].iter().any(|(name, _)| *name == "view") {
                 frame

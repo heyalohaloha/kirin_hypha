@@ -45,8 +45,10 @@ mod reverse;
 mod reverse_publication;
 pub use reverse::{CurrentAck, WatchRequest};
 mod spectrum_compare;
+mod spectrum_low_peaks;
 mod spectrum_marks;
 mod spectrum_psb;
+pub use spectrum_low_peaks::LowPeaksInput;
 pub use spectrum_marks::SpectrumMarksInput;
 pub use spectrum_psb::PsbInput;
 mod view;
@@ -110,6 +112,7 @@ struct Metadata {
     spectrum_compare: Option<Arc<spectrum_compare::StampedCompare>>,
     spectrum_marks: Option<Arc<spectrum_marks::StampedMarks>>,
     spectrum_psb: Option<Arc<spectrum_psb::StampedPsb>>,
+    spectrum_low_peaks: Option<Arc<spectrum_low_peaks::StampedLowPeaks>>,
     opened: Option<u64>,
     touched: Option<u64>,
     view: Option<WatchView>,
@@ -277,6 +280,7 @@ impl WatchMetadata {
                 row.spectrum_compare = None;
                 row.spectrum_marks = None;
                 row.spectrum_psb = None;
+                row.spectrum_low_peaks = None;
             }
             row.opened = opened;
             row.touched = opened.and(touched);
