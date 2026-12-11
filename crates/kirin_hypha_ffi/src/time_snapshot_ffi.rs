@@ -474,3 +474,6 @@ mod watch_time_pair;
 
 #[path = "watch_pre_needle_ffi.rs"]
 mod watch_pre_needle;
+
+#[path = "watch_reference_lu_detail_ffi.rs"]
+mod watch_reference_lu_detail;

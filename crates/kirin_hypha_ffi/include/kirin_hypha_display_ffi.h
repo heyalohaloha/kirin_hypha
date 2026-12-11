@@ -47,6 +47,15 @@ void kirin_hypha_watch_meter_detail(KirinHypha*, uint64_t epoch, uint64_t genera
 void kirin_hypha_watch_pre_needle(KirinHypha*, uint8_t face, uint8_t status, uint64_t revision, bool post,
     bool live, double display_pre_db, bool display_window_pending);
 
+typedef struct {
+    uint64_t revision;
+    int64_t follow_sample;
+    uint32_t follow_rate;
+    uint8_t role, zero_scope, window, reserved;
+    double zero_lufs, band[3], follow[2];
+} KirinWatchReferenceLuDetailV1;
+void kirin_hypha_watch_reference_lu_detail(KirinHypha*, const KirinWatchReferenceLuDetailV1*, size_t);
+
 #ifdef __cplusplus
 }
 static_assert(sizeof(KirinPsbView) == 192, "PSB ABI drift");
