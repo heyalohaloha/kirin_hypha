@@ -110,6 +110,8 @@ namespace hypha::reference_audition
                                                bool normalReturnAllowed, bool normalTarget, std::uint64_t currentBlindSafety,
                                                float* normalBlend, bool* loweredBlind) noexcept
     {
+        // An empty callback has no audition or loss-of-audition evidence.
+        if (buffer.getNumSamples() <= 0) return false;
         const bool activeTransport = auditionAllowed
                                   && latestPlaying.load (std::memory_order_acquire)
                                   && positionValid;
