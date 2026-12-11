@@ -95,8 +95,11 @@ export function verifyExpandedAppHelper(expandedRoot, version, run) {
   for (const member of [app, contents, macos]) {
     if (requireType(member, true).mode & 0o022) throw new Error('Packaged APP helper directory is writable by group or others');
   }
-  const binary = path.join(macos, APP_HELPER.executable);
-  if (requireType(binary).mode & 0o022) throw new Error('Packaged APP helper executable is writable by group or others');
+  // The metadata controls the helper's product protocol and bundle identity.
+  // A read-only directory does not make an existing writable file read-only.
+  for (const member of [path.join(contents, 'Info.plist'), path.join(macos, APP_HELPER.executable)]) {
+    if (requireType(member).mode & 0o022) throw new Error('Packaged APP helper file is writable by group or others: ' + member);
+  }
   verifyAppHelper(app, version, run, { universal: true });
   return app;
 }
