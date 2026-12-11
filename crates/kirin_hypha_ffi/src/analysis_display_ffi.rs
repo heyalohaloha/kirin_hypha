@@ -270,3 +270,6 @@ mod watch_time_sharp;
 
 #[path = "watch_meter_detail_ffi.rs"]
 mod watch_meter_detail;
+
+#[path = "watch_chain_ab_ffi.rs"]
+mod watch_chain_ab;

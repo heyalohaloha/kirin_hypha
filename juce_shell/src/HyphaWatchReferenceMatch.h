@@ -1,0 +1,50 @@
+#pragma once
+#include "HyphaWatchReferenceState.h"
+
+namespace hypha::watch_reference_match
+{
+inline KirinWatchReferenceMatchV1 capture (const reference_audition::Snapshot& state, uint64_t revision)
+{
+    using namespace reference_audition;
+    using Start = ReferenceStartIntent;
+    KirinWatchReferenceMatchV1 out {};
+    const auto missing = std::numeric_limits<double>::quiet_NaN();
+    out.gain = out.peak_shortfall = out.range_shortfall = out.attenuation = missing;
+    out.revision = revision;
+    if (!state.referenceEditorEpoch || !state.libraryReceived || state.blindPhase != BlindPhase::inactive) return out;
+    const auto slot = state.audibleComparisonSlot ? state.audibleComparisonSlot : state.comparisonSlot;
+    const auto* role = slot == 1 ? state.versionSelection.get() : slot == 2 ? state.checkSelection.get()
+        : slot == 3 ? state.referenceSelection.get() : nullptr;
+    if (!role || role->blindPhase != BlindPhase::inactive) return out;
+    out.role = watch_reference_state::roleCode (slot);
+    const bool original = role->comparisonFallbackOriginal;
+    if (role->matchFailure == MatchFailure::ceilingExceeded) out.match_state = 3u;
+    else if (role->matchFailure == MatchFailure::sourceLevelUnavailable) out.match_state = 4u;
+    else if (role->matchFailure == MatchFailure::liveLevelUnavailable) out.match_state = 5u;
+    else if (original) out.match_state = 6u;
+    else if (role->tracking == TrackingState::following) out.match_state = 2u;
+    else if (role->tracking == TrackingState::fixed) out.match_state = 1u;
+    if (state.audibleComparisonSlot == slot && role->bSelected && role->state == RuntimeState::ready
+        && !role->selectionRetargeting && !role->songSwitchSettling && role->transportPlaying && !original
+        && role->tracking != TrackingState::none)
+    {
+        out.gain = role->appliedGainDb;
+        out.range_shortfall = role->rangeShortfallDb;
+    }
+    if (role->matchFailure == MatchFailure::ceilingExceeded || std::isfinite (out.gain))
+        out.peak_shortfall = role->peakShortfallDb;
+    if (state.watchAReturning) out.lower_state = 2u;
+    else if (std::isfinite (state.heldAttenuationDb) && state.heldAttenuationDb < 0.0)
+    { out.lower_state = 1u; out.attenuation = state.heldAttenuationDb; }
+    if (state.expiredCrossRoleBlindId && (state.expiredCrossRoleSlot == 2 || state.expiredCrossRoleSlot == 3))
+    { out.handoff_source = watch_reference_state::roleCode (state.expiredCrossRoleSlot); out.handoff_phase = 3u;
+      out.handoff_attempt = state.expiredCrossRoleBlindId; }
+    else if (state.watchCrossRoleWaiting && state.startIntent.kind == Start::Kind::versionBlind
+        && (state.audibleComparisonSlot == 2 || state.audibleComparisonSlot == 3))
+    {
+        out.handoff_source = watch_reference_state::roleCode (state.audibleComparisonSlot);
+        out.handoff_phase = state.startIntent.phase == Start::Phase::committing ? 2u : 1u;
+    }
+    return out;
+}
+}

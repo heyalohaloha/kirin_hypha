@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "HyphaWatchReferenceVersionState.h"
 #include "HyphaReferenceTargetView.h"
 #include "HyphaReferencePendingUI.h"
 #if ! KIRIN_HYPHA_PRE_DISPLAY
@@ -424,8 +425,13 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
     if (referenceView.isVisible() && isVisible() && (getPeer() == nullptr || isShowing()))
     {
         const auto selection = referenceView.watchVersionSelection();
+        const auto group = referenceView.watchVersionGroup();
+        const auto at = juce::Time::getMillisecondCounterHiRes();
+        const auto* identified = referenceIdentifyAtMs > at && referenceIdentifyAtMs - at <= 3000.0
+            ? &referenceVersionIdentity : nullptr;
+        const auto state = hypha::watch_reference_version_state::capture (runtime, selection, group, identified);
         processorRef.stageReferenceSeriesWatch (&referenceView.state(), &runtime, this,
-                                                 referenceView.watchVersionGroup(), &selection);
+                                                 group, &selection, runtime.comparisonSlot == 1 ? &state : nullptr);
     }
 }
 #endif

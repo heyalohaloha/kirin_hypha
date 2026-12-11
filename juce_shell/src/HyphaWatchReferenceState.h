@@ -1,0 +1,91 @@
+#pragma once
+#include "reference_audition/ReferenceAuditionController.h"
+#include "kirin_hypha_display_ffi.h"
+#include <algorithm>
+#include <iterator>
+
+namespace hypha::watch_reference_state
+{
+inline uint64_t opaque (const char* kind, const juce::String& id)
+{
+    static const auto secret = juce::Uuid().toString();
+    return id.isEmpty() ? 0u : static_cast<uint64_t> ((secret + ":" + kind + ":" + id).hashCode64());
+}
+inline uint8_t roleCode (int slot) noexcept { return slot == 1 ? 3u : slot == 2 ? 2u : slot == 3 ? 1u : 0u; }
+
+inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s,
+    const juce::String& owningRole, uint64_t revision)
+{
+    using namespace reference_audition;
+    KirinWatchReferenceStateV1 out {};
+    out.revision = revision;
+    out.follow_offset_s = std::numeric_limits<double>::quiet_NaN();
+    if (s.referenceEditorEpoch == 0 || ! s.libraryReceived || s.blindPhase != BlindPhase::inactive) return out;
+    const auto slot = s.comparisonSlot;
+    const auto* role = slot == 1 ? s.versionSelection.get() : slot == 2 ? s.checkSelection.get()
+        : slot == 3 ? s.referenceSelection.get() : nullptr;
+    if (! role || role->blindPhase != BlindPhase::inactive) return out;
+    out.role = roleCode (slot);
+    out.flags = owningRole == (slot == 2 ? "C" : slot == 3 ? "B" : "") ? 1u : 0u;
+    const auto cue = role->presetId + "/" + role->checkId + "/" + role->candidateId + "/" + role->cueId;
+    const auto song = role->presetId + "/" + role->checkId + "/" + role->candidateId;
+    const bool cueSelected = slot != 1 && (slot != 2 || !s.visualPreferences || !s.visualPreferences->checkSong());
+    if (cueSelected) out.flags |= 2u;
+    out.keys[0] = opaque ("set", slot == 3 ? s.selectedSongSetId : role->presetId);
+    out.keys[1] = opaque ("check", role->checkId.isEmpty() ? juce::String {} : role->presetId + "/" + role->checkId);
+    out.keys[2] = role->candidateId.isNotEmpty() ? opaque ("song", song) : 0u;
+    out.keys[3] = role->cueId.isNotEmpty() ? opaque ("cue", cue) : 0u;
+    out.keys[4] = cueSelected ? (out.keys[3] ? opaque ("cue_scope", cue) : 0u)
+        : out.keys[2] ? opaque ("song_scope", song) : 0u;
+    const bool following = s.followA && role->followA && slot != 1;
+    out.follow_mode = following ? out.role : 0u;
+    if (following) out.follow_offset_s = role->followOffsetSeconds;
+    if (slot != 1 && out.keys[3] && !role->selectionRetargeting && role->state == RuntimeState::ready)
+    {
+        out.flags |= 4u;
+        if (!following && !s.followA && (role->cueLoops || role->cueWraps)) out.flags |= 8u;
+    }
+    const auto* detail = role->detailedMeasurement.get();
+    if (slot == 2)
+    {
+        const std::array<const char*, 8> allowed { "waveform", "spectrum_full", "spectrum_low", "balance",
+                                                    "loudness", "dynamics", "transient", "stereo" };
+        for (size_t i = 0; i < std::min (role->viewBindings.size(), std::size (out.view_names)); ++i)
+        {
+            const auto found = std::find_if (allowed.begin(), allowed.end(), [&] (const char* name) { return role->viewBindings[i] == name; });
+            if (found != allowed.end()) out.view_names[i] = static_cast<uint8_t> (found - allowed.begin() + 1);
+            if (role->state == RuntimeState::ready || role->state == RuntimeState::verifying)
+            {
+                const bool ready = detail != nullptr && (out.view_names[i] == 1 ? detail->waveform.has_value()
+                    : out.view_names[i] == 2 ? detail->spectrum.has_value()
+                    : out.view_names[i] == 5 ? detail->loudness.has_value()
+                    : out.view_names[i] == 6 ? detail->dynamics.has_value()
+                    : out.view_names[i] == 7 ? detail->transient.has_value()
+                    : out.view_names[i] == 8 && detail->stereo.has_value());
+                if (ready) out.view_ready[i] = 2u;
+                else if (role->state == RuntimeState::verifying) out.view_ready[i] = 1u;
+            }
+        }
+    }
+    out.measure_state = cueSelected ? (role->cueLevelAvailable && role->cueSpectrum ? 2u : 0u)
+        : (role->songSpectrum && std::isfinite (role->songIntegratedLoudness) ? 2u : 0u);
+    if (!out.measure_state && role->state == RuntimeState::verifying) out.measure_state = 1u;
+    if (!s.visualTimeline || !detail) return out;
+    const auto& binding = s.visualTimeline->binding;
+    const auto board = slot == 2 ? KIRIN_REF_BOARD_ROLE_C : slot == 1 ? KIRIN_REF_BOARD_ROLE_V : 0u;
+    if (binding.hidden || binding.boardRole != board || !binding.source
+        || binding.presetId != role->presetId || binding.checkId != role->checkId
+        || binding.source->sourceFileSha256 != detail->sourceFileSha256
+        || binding.source->sourcePcmSha256 != detail->sourcePcmSha256) return out;
+    const auto& audio = binding.source->audio;
+    if (audio.sampleRateHz < 8000 || audio.sampleRateHz > 384000 || audio.channels < 1 || audio.channels > 2)
+        return out;
+    out.sample_rate = static_cast<uint32_t> (audio.sampleRateHz);
+    out.song_end = audio.totalSampleFrames;
+    if (binding.sourceCueStartSample >= 0 && binding.sourceCueEndSample <= out.song_end)
+    { out.cue_start = binding.sourceCueStartSample; out.cue_end = binding.sourceCueEndSample; }
+    if (s.aWindowTarget.slot == slot && s.aWindowTarget.epoch != 0)
+        out.a_window_blocks = static_cast<uint32_t> (std::clamp (binding.aDisplayWindowBlocks, 0, aWindowMaximumBlocks));
+    return out;
+}
+}

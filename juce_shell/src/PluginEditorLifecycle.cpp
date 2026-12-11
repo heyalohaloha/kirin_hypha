@@ -180,6 +180,12 @@ void KirinHyphaEditor::timerCallback()
     if (isPost) observatoryView.setLocalBlindEntryEnabled (processorRef.localBlindProductSupported()
                     && hypha::local_blind_ui::productEntryEnabled (processorRef.wrapperType));
     const bool liveFault = isPost && refreshLiveCompare();
+    if (isPost)
+    {
+        if (chainWatchMenuUntil < nowSecs() || chainWatchMenuTicket != processorRef.restoreOrPairTicket())
+            chainWatchMenu = {};
+        processorRef.stageWatchChainAb (watchWindowId, informationBlockedByBlind() ? nullptr : &chainWatchMenu);
+    }
     if (isPost) { serviceLiveCompareStartAfterReturn(); serviceAfterTailPress(); serviceReferenceRematch(); requestKeepPair (true); }
    #endif
     publishWatchWindow (true, watchRestoredView ? hypha::watch::Cause::restore : hypha::watch::Cause::host);

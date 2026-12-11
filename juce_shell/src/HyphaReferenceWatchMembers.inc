@@ -25,7 +25,8 @@
     void stageReferenceWatchMetersLocked(const hypha::reference_audition::Snapshot*, std::uint64_t);
     void stageReferenceSeriesWatch (const hypha::reference_ui::State*, const hypha::reference_audition::Snapshot*,
                                     const void* editor, uint8_t versionGroup = 0,
-                                    const hypha::reference_audition::VisualViewChoice* selection = nullptr);
+                                    const hypha::reference_audition::VisualViewChoice* selection = nullptr,
+                                    const KirinWatchReferenceVersionStateV1* versionState = nullptr);
     struct ReferenceWatchSeriesStage
     {
         const void* editor = nullptr;
@@ -35,6 +36,7 @@
         uint8_t requestedGroup = 0;
         std::shared_ptr<const hypha::reference_audition::ReferenceWatchBalance> balance;
         std::shared_ptr<const hypha::reference_audition::ReferenceWatchVersion> version;
+        std::optional<KirinWatchReferenceVersionStateV1> versionState;
     };
     struct ReferenceWatchSeriesSent
     {

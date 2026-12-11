@@ -8,6 +8,7 @@
 #include "reference_audition/ReferenceWatchVersion.h"
 #include "HyphaReferenceComponent.h"
 #include "HyphaReferenceStages.h"
+#include "HyphaWatchReferenceMatch.h"
 #endif
 
 void KirinHyphaProcessorBase::clearReferenceWatchMetersLocked() noexcept
@@ -107,6 +108,7 @@ void KirinHyphaProcessorBase::clearReferenceWatchSeriesLocked() noexcept
     {
         if (prior.balance) kirin_hypha_watch_set_reference_balance (hyphaHandle, 0, nullptr, 0);
         if (prior.version) kirin_hypha_watch_set_reference_version (hyphaHandle, 0, nullptr, 0);
+        kirin_hypha_watch_reference_version_state (hyphaHandle, nullptr, 0);
     }
     prior = {};
 }
@@ -119,7 +121,7 @@ void KirinHyphaProcessorBase::clearReferenceWatchOutputsLocked() noexcept
 
 void KirinHyphaProcessorBase::stageReferenceSeriesWatch (const hypha::reference_ui::State* state,
     const hypha::reference_audition::Snapshot* snapshot, const void* editor, uint8_t versionGroup,
-    const hypha::reference_audition::VisualViewChoice* selection)
+    const hypha::reference_audition::VisualViewChoice* selection, const KirinWatchReferenceVersionStateV1* versionState)
 {
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     const auto* manager = juce::MessageManager::getInstanceWithoutCreating();
@@ -190,11 +192,12 @@ void KirinHyphaProcessorBase::stageReferenceSeriesWatch (const hypha::reference_
         if (next.version && next.version->fields.group != WatchVersion::state)
             next.observedAt = next.version->observedAtMs;
     }
-    if (!next.balance && !next.version) { invalidate(); return; }
+    if (state->comparisonSlot == 1 && versionState) next.versionState = *versionState;
+    if (!next.balance && !next.version && !next.versionState) { invalidate(); return; }
     next.snapshot = ++referenceWatchSnapshot;
     stage = std::move (next);
    #else
-    juce::ignoreUnused (state, snapshot, editor, versionGroup, selection);
+    juce::ignoreUnused (state, snapshot, editor, versionGroup, selection, versionState);
    #endif
 }
 
@@ -203,17 +206,39 @@ void KirinHyphaProcessorBase::stageReferenceWatchOutputsLocked (const juce::Stri
 {
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     stageReferenceWatchMetersLocked (roleName == "C" ? runtime : nullptr, revision);
+    if (hyphaHandle != nullptr && runtime != nullptr && referenceLuAllowed())
+    {
+        const auto state = hypha::watch_reference_state::capture (*runtime, roleName, revision);
+        kirin_hypha_watch_reference_state (hyphaHandle, state.role ? &state : nullptr, state.role ? sizeof (state) : 0);
+        const auto match = hypha::watch_reference_match::capture (*runtime, revision);
+        kirin_hypha_watch_reference_match (hyphaHandle, match.role ? &match : nullptr, match.role ? sizeof (match) : 0);
+    }
     const auto& stage = referenceWatchSeriesStage;
     auto& prior = referenceWatchSeriesSent;
     const auto now = juce::Time::getMillisecondCounterHiRes();
     const auto age = now - stage.observedAt;
     const auto engine = analysisApplication.generation();
-    if (runtime == nullptr || hyphaHandle == nullptr || !referenceLuAllowed() || stage.engine != engine
-        || stage.snapshot == 0 || stage.key != seriesKey (*runtime) || !(age >= 0 && age < 1500)
-        || (stage.balance && roleName != "B"))
+    const bool current = runtime != nullptr && hyphaHandle != nullptr && referenceLuAllowed()
+        && stage.engine == engine && stage.snapshot != 0 && stage.key == seriesKey (*runtime);
+    if (!current || (stage.balance && roleName != "B"))
     { clearReferenceWatchSeriesLocked(); return; }
     if (prior.handle != hyphaHandle || prior.engine != engine || prior.revision != revision || prior.key != stage.key)
         clearReferenceWatchSeriesLocked();
+    const auto capturedAge = now - stage.capturedAt;
+    if (stage.versionState && capturedAge >= 0.0 && capturedAge < 750.0)
+    {
+        auto version = *stage.versionState;
+        version.revision = revision;
+        if (version.media_remaining_ms != UINT32_MAX)
+        {
+            version.media_remaining_ms -= std::min (version.media_remaining_ms, static_cast<uint32_t> (capturedAge));
+            if (version.media_remaining_ms == 0 && (version.media_state == 1 || version.media_state == 2))
+            { version.media_state = 0; version.switching = 4u; }
+        }
+        kirin_hypha_watch_reference_version_state (hyphaHandle, &version, sizeof (version));
+    }
+    else kirin_hypha_watch_reference_version_state (hyphaHandle, nullptr, 0);
+    if (!(age >= 0.0 && age < 1500.0)) return; // Existing captured plots have a separate clock.
     // Rust owns the immutable packet after admission and rotates its parts
     // independently. Do not rebuild it or renew its age on a service repaint.
     if (prior.snapshot == stage.snapshot

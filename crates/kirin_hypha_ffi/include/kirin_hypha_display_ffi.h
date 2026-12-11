@@ -56,6 +56,40 @@ typedef struct {
 } KirinWatchReferenceLuDetailV1;
 void kirin_hypha_watch_reference_lu_detail(KirinHypha*, const KirinWatchReferenceLuDetailV1*, size_t);
 
+typedef struct {
+    uint64_t revision, keys[5];
+    int64_t cue_start, cue_end, song_end;
+    double follow_offset_s;
+    uint32_t sample_rate, a_window_blocks;
+    uint8_t role, flags, measure_state, follow_mode;
+    uint8_t view_names[3], view_ready[3], reserved[2];
+} KirinWatchReferenceStateV1;
+void kirin_hypha_watch_reference_state(KirinHypha*, const KirinWatchReferenceStateV1*, size_t);
+
+typedef struct {
+    uint64_t revision, handoff_attempt;
+    double gain, peak_shortfall, range_shortfall, attenuation;
+    uint8_t role, match_state, lower_state, handoff_source, handoff_phase, reserved[3];
+} KirinWatchReferenceMatchV1;
+void kirin_hypha_watch_reference_match(KirinHypha*, const KirinWatchReferenceMatchV1*, size_t);
+
+typedef struct {
+    uint64_t opaque_pre2, format_epoch;
+    uint32_t rate;
+    uint8_t channels, availability, placement, phase, reason, side, audio_qualified, format_state;
+    uint8_t return_state, tail_proof, reserved[2];
+} KirinWatchChainAbV1;
+void kirin_hypha_watch_chain_ab(KirinHypha*, const KirinWatchChainAbV1*, size_t);
+
+typedef struct {
+    uint64_t revision, selected_key, audible_key, candidate_key;
+    int64_t start, end;
+    double confidence;
+    uint32_t rate, candidate_rank, media_remaining_ms;
+    uint8_t selection, alignment, auto_state, switching, whole_selection, media_state, content_match, reserved;
+} KirinWatchReferenceVersionStateV1;
+void kirin_hypha_watch_reference_version_state(KirinHypha*, const KirinWatchReferenceVersionStateV1*, size_t);
+
 #ifdef __cplusplus
 }
 static_assert(sizeof(KirinPsbView) == 192, "PSB ABI drift");

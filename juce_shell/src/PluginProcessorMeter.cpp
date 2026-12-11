@@ -2,6 +2,7 @@
 #include "kirin_hypha_display_ffi.h"
 #include "kirin_hypha_record_binding_ffi.h"
 #include <algorithm>
+#include <cmath>
 
 bool KirinHyphaProcessorBase::pollWatchDisplay (KirinWatchDisplay& out) const
 {
@@ -61,6 +62,51 @@ void KirinHyphaProcessorBase::stageWatchRunSummary (uint64_t window, const Kirin
     const bool active = run && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
         && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
     kirin_hypha_watch_run_summary (hyphaHandle, active ? run : nullptr, active ? sizeof (*run) : 0);
+}
+
+void KirinHyphaProcessorBase::stageWatchChainAb (uint64_t window, const KirinWatchChainAbV1* menu) noexcept
+{
+    using namespace hypha::live_compare;
+    if (! window || watchWindows.selectedId() != window || role != Role::Post) return;
+    const juce::ScopedTryLock lock (handleLock);
+    if (! lock.isLocked() || hyphaHandle == nullptr) return;
+    if (menu == nullptr || isNonRealtime() || isHostRecording() || liveCompare.authority.restoring())
+    { kirin_hypha_watch_chain_ab (hyphaHandle, nullptr, 0); return; }
+    auto packet = *menu;
+    const auto status = liveCompareStatus();
+    const bool candidate = candidateCompareActive();
+    const auto at = liveCompare.candidate.watchReturnProvenAt.load (std::memory_order_acquire);
+    const auto now = callbackWallNanos();
+    const bool returnProven = at && now >= at && now - at <= 1'500'000'000ull
+        && !formatChangeHeld.load (std::memory_order_acquire);
+    packet.format_epoch = liveCompare.formatGeneration.load (std::memory_order_acquire);
+    const auto rate = preparedFormat.sampleRate;
+    packet.rate = std::isfinite (rate) && rate >= 8000 && rate <= 384000 ? static_cast<uint32_t> (rate) : 0u;
+    const auto channels = getTotalNumInputChannels();
+    packet.channels = channels == 1 || channels == 2 ? static_cast<uint8_t> (channels) : 0u;
+    const bool running = heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+        && !candidateHostInactive() && !candidateBypassed() && !status.interrupted && !status.finishing;
+    const bool qualified = candidate && status.active && running && status.verdict == Verdict::accepted
+        && ! status.timingReentryPending && !status.preWaiting && referenceOutputSlot() == 0
+        && (! status.preSelected || status.preAudible);
+    if (candidate)
+    {
+        packet.availability = 2u; packet.placement = 2u;
+        packet.phase = status.active && running ? 3u : 1u;
+        packet.reason = !running ? 7u : !qualified ? 6u : 0u;
+        if (qualified) { packet.side = status.preAudible ? 1u : 2u; packet.audio_qualified = 1u; }
+        else if (status.active && running && status.preWaiting) packet.side = 3u;
+    }
+    if (status.observation == RecoveryReason::formatChanged || (candidate && status.reason == RecoveryReason::formatChanged && !qualified))
+    { packet.format_state = 2u; packet.reason = 4u; }
+    else if (formatChangeHeld.load (std::memory_order_acquire)) packet.format_state = 3u;
+    else if (qualified) packet.format_state = 1u;
+    if (candidateTailPending()) { packet.return_state = 1u; packet.tail_proof = 1u; }
+    else if (candidateReturning()) { packet.return_state = 2u; packet.tail_proof = 1u; }
+    else if (returnProven && ! candidate) { packet.return_state = 3u; packet.tail_proof = 2u; }
+    else if (packet.phase == 4u) packet.return_state = 4u;
+    const bool present = candidate || packet.return_state || packet.phase || packet.availability || packet.placement;
+    kirin_hypha_watch_chain_ab (hyphaHandle, present ? &packet : nullptr, present ? sizeof (packet) : 0);
 }
 
 void KirinHyphaProcessorBase::stageWatchPreNeedle (uint64_t window, const hypha::metric_needle::Frame* frame) noexcept

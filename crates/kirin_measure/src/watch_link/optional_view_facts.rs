@@ -13,6 +13,9 @@ pub(super) fn append(wire: &mut String, row: &Metadata, frame: &Frame<'_>, now: 
     if view.is_frequency_spectrum() {
         spectrum_low_peaks::append(wire, row, now, MAX_WATCH_BYTES);
     }
+    if view.has_meter_detail() {
+        chain_ab::append(wire, row, now, MAX_WATCH_BYTES);
+    }
     if view.is_time_or_level_pair() {
         time_pair_proof::append(wire, row, now, MAX_WATCH_BYTES);
     }
@@ -20,6 +23,11 @@ pub(super) fn append(wire: &mut String, row: &Metadata, frame: &Frame<'_>, now: 
         meter_run_summary::append(wire, row, now, MAX_WATCH_BYTES);
     }
     time_sharp::append(wire, row, now, MAX_WATCH_BYTES, view);
+    if view.is_reference() && frame.measurement == Some(Measurement::TwoMix) {
+        reference_state::append(wire, row, now, MAX_WATCH_BYTES);
+        reference_match::append(wire, row, now, MAX_WATCH_BYTES);
+        reference_version_state::append(wire, row, now, MAX_WATCH_BYTES);
+    }
     if view.is_sharp_needle() {
         meter_pre_needle::append(wire, row, now, MAX_WATCH_BYTES);
         if frame.measurement == Some(Measurement::TwoMix) {

@@ -223,7 +223,6 @@ RuntimeV2Controller& ReferenceComparisonController::viewed() noexcept
 {
     return slotController (viewedSlot.load (std::memory_order_acquire));
 }
-
 Snapshot ReferenceComparisonController::snapshot()
 {
     const auto b = version.snapshot(), c = check.snapshot(), r = reference.snapshot();
@@ -232,12 +231,13 @@ Snapshot ReferenceComparisonController::snapshot()
     const juce::ScopedLock lock (selectionLock);
     const auto slot = viewedSlot.load (std::memory_order_acquire);
     auto result = slot == 1 ? b : slot == 3 ? r : c;
-    result.heldAttenuationDb = heldA.targetDb();
+    result.heldAttenuationDb = heldA.targetDb(); result.watchAReturning = heldA.returning();
     result.visualTimeline = visual.snapshot();
     result.visualPreferences = visualPreferences;
     result.aWindowTarget = { slot, aWindowEpoch };
     result.referenceRestoreEpoch = restoreEpoch;
-    result.startIntent = startOwner.view();
+    result.startIntent = startOwner.view(); result.watchCrossRoleWaiting = result.startIntent.id != 0
+        && crossRoleRequest.load (std::memory_order_acquire) == result.startIntent.id;
     result.expiredCrossRoleBlindId = expiredCrossRoleBlindId; result.expiredCrossRoleSlot = expiredCrossRoleSlot;
     result.referenceSafetyEpoch = blindSafetyEpoch.load (std::memory_order_acquire);
     result.offlineRenderEpoch = offlineRenderEpoch.load (std::memory_order_acquire);

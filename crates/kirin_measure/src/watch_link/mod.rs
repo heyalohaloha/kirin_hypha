@@ -1,6 +1,8 @@
 //! Additive local Watch projection; only the existing non-audio lease owner calls the writer.
 
+mod chain_ab;
 mod context;
+pub use chain_ab::ChainAbInput;
 mod display;
 pub use display::LocalWatchDisplay;
 mod focus;
@@ -37,6 +39,12 @@ pub use reference_version::{ReferenceVersionPart, VersionInput, VersionPairInput
 mod reference_compare;
 pub use reference_compare::ReferenceCompare;
 mod reference_lu;
+mod reference_match;
+pub use reference_match::ReferenceMatchInput;
+mod reference_state;
+mod reference_version_state;
+pub use reference_state::ReferenceStateInput;
+pub use reference_version_state::ReferenceVersionStateInput;
 mod reference_lu_detail;
 pub use reference_lu::{ReferenceLu, ReferenceLuWindow, ReferenceLuZero};
 pub use reference_lu_detail::ReferenceLuDetailInput;
@@ -119,6 +127,10 @@ struct Metadata {
     name: Option<String>,
     measurement: Option<Measurement>,
     reference_lu: Option<ReferenceLu>,
+    reference_version_state: Option<Arc<reference_version_state::Stamp>>,
+    chain_ab: Option<Arc<chain_ab::Stamp>>,
+    reference_match: Option<Arc<reference_match::Stamp>>,
+    reference_state: Option<Arc<reference_state::Stamp>>,
     reference_lu_detail: Option<Arc<reference_lu_detail::Stamp>>,
     reference_compare: Option<ReferenceCompare>,
     reference_meters: Option<Arc<reference_wire_parts::StampedMeters>>,
@@ -195,6 +207,9 @@ impl WatchMetadata {
                     // A tick between setters must never re-admit the old C data.
                     row.reference_compare = None;
                     row.reference_lu_detail = None;
+                    row.reference_state = None;
+                    row.reference_match = None;
+                    row.reference_version_state = None;
                     row.reference_meters = None;
                     row.reference_series = reference_series::SeriesState::default();
                 }
@@ -300,6 +315,7 @@ impl WatchMetadata {
                     .is_ok_and(|state| state.owns_request_origin(row));
             if blind || row.opened != opened || row.view != view {
                 row.spectrum_compare = None;
+                row.chain_ab = None;
                 row.time_pair_proof = None;
                 row.time_sharp = None;
                 row.sharp_needle = None;

@@ -73,6 +73,10 @@ pub(super) fn facet<'a>(frame: &Frame<'a>) -> Option<Facet<'a>> {
 }
 
 impl WatchView {
+    pub(super) fn is_reference(self) -> bool {
+        self.domain == "reference" && self.page == "reference"
+    }
+
     pub(super) fn has_meter_detail(self) -> bool {
         (self.domain == "level" && matches!(self.page, "summary" | "vu"))
             || (self.domain == "time" && self.page != "sharp")
