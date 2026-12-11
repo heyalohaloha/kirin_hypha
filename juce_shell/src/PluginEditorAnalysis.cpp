@@ -305,7 +305,8 @@ bool KirinHyphaEditor::refreshAnalysisViews (
             {
                 KirinSpectrumBatch batch {};
                 uint64_t postContinuity = 0, deltaContinuity = 0;
-                if (processorRef.pollSpectrumBatch (batch, &postContinuity, &deltaContinuity, watchWindowId, canShare))
+                const bool canShareDelta = canShare && observatoryView.target() == hypha::observatory::ObservationTarget::delta;
+                if (processorRef.pollSpectrumBatch (batch, &postContinuity, &deltaContinuity, watchWindowId, canShareDelta))
                     spectrumView.setBatch (batch, postContinuity, deltaContinuity);
             }
         }
