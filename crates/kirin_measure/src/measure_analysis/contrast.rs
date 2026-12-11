@@ -157,10 +157,10 @@ pub fn loudness_share(
     channels: usize,
 ) -> Option<LoudnessShare> {
     if !(8000..=384_000).contains(&rate)
-        || rate % 10 != 0
+        || !rate.is_multiple_of(10)
         || !(1..=2).contains(&channels)
         || pre.len() != post.len()
-        || pre.len() % channels != 0
+        || !pre.len().is_multiple_of(channels)
         || !(rate as usize / 10..=rate as usize * 6).contains(&(pre.len() / channels))
         || pre.iter().chain(post).any(|n| !n.is_finite())
     {
