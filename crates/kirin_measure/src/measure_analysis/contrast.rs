@@ -84,8 +84,15 @@ pub fn spectral_contrast(
     {
         return None;
     }
+    // A verified identical PRE/POST observation (e.g. bypass) needs
+    // only one analysis. Never infer identity from a level or a hash alone.
+    let identical = pre == post;
     let pre_lufs = integrated(pre, sample_rate, channels as u32)?;
-    let post_lufs = integrated(post, sample_rate, channels as u32)?;
+    let post_lufs = if identical {
+        pre_lufs
+    } else {
+        integrated(post, sample_rate, channels as u32)?
+    };
     // Scale the louder side down to the quieter side. No clipping and no host write.
     let target = pre_lufs.min(post_lufs);
     let gains = [pre_lufs, post_lufs].map(|lufs| 10.0_f64.powf((target - lufs) / 20.0));
@@ -139,7 +146,11 @@ pub fn spectral_contrast(
     };
     for start in (0..=pre.len() / channels - SIZE).step_by(HOP) {
         let p = analyze_frame(pre, start, gains[0]);
-        let q = analyze_frame(post, start, gains[1]);
+        let q = if identical {
+            p
+        } else {
+            analyze_frame(post, start, gains[1])
+        };
         for k in 0..BANDS {
             if let (Some(a), Some(b)) = (p[k], q[k]) {
                 samples[k][0].push(a);
@@ -183,7 +194,11 @@ pub fn loudness_share(
         return None;
     }
     let pre_percent = weighted_shares(pre, rate, channels)?;
-    let post_percent = weighted_shares(post, rate, channels)?;
+    let post_percent = if pre == post {
+        pre_percent
+    } else {
+        weighted_shares(post, rate, channels)?
+    };
     Some(LoudnessShare {
         pre_percent,
         post_percent,
