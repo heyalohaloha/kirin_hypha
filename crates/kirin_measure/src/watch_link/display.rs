@@ -122,11 +122,19 @@ impl LocalWatchDisplay {
             WatchRead::Known(observation) => Some(*observation),
             _ => None,
         };
-        if !writer.owner.is_empty() && writer.owner != owner {
-            // A successor may still see the prior writer's last shelf observation.
-            // Do not timestamp it again under the new ownership.
+        let path_changed = writer
+            .snapshot_path
+            .as_deref()
+            .is_some_and(|path| path != watch_path);
+        if path_changed || (!writer.owner.is_empty() && writer.owner != owner) {
+            // Same editor/engine can rebind after a restored identity or lease replacement.
+            // Neither the prior meter stamp nor staged optional values own this destination.
             writer.meter_clock.retire_observation();
             writer.mix_cache = mix_display::Cache::default();
+            self.metadata.retire_format_observations();
+        }
+        if writer.snapshot_path.as_deref() != Some(watch_path) {
+            writer.snapshot_path = Some(watch_path.to_owned());
         }
         let monotonic = Instant::now();
         let meter = writer.meter_clock.read(source, monotonic, now);

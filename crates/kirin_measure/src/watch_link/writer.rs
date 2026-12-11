@@ -5,6 +5,7 @@ use super::*;
 pub(super) struct Writer {
     pub(super) metadata: Arc<Metadata>,
     pub(super) owner: String,
+    pub(super) snapshot_path: Option<std::path::PathBuf>,
     pub(super) seq: u64,
     pub(super) facts: Vec<FacetState>,
     pub(super) last_view: Option<(WatchView, Cause)>,
