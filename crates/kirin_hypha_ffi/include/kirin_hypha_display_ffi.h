@@ -56,6 +56,16 @@ typedef struct {
 } KirinWatchReferenceLuDetailV1;
 void kirin_hypha_watch_reference_lu_detail(KirinHypha*, const KirinWatchReferenceLuDetailV1*, size_t);
 
+typedef struct {
+    uint64_t revision, keys[5];
+    int64_t cue_start, cue_end, song_end;
+    double follow_offset_s;
+    uint32_t sample_rate, a_window_blocks;
+    uint8_t role, flags, measure_state, follow_mode;
+    uint8_t view_names[3], view_ready[3], reserved[2];
+} KirinWatchReferenceStateV1;
+void kirin_hypha_watch_reference_state(KirinHypha*, const KirinWatchReferenceStateV1*, size_t);
+
 #ifdef __cplusplus
 }
 static_assert(sizeof(KirinPsbView) == 192, "PSB ABI drift");

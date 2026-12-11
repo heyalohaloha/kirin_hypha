@@ -136,3 +136,6 @@ pub unsafe extern "C" fn kirin_hypha_watch_set_reference_meters(
         0
     })
 }
+
+#[path = "watch_reference_state_ffi.rs"]
+mod state;
