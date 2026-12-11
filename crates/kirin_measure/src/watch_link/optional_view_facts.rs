@@ -22,6 +22,7 @@ pub(super) fn append(wire: &mut String, row: &Metadata, frame: &Frame<'_>, now: 
     time_sharp::append(wire, row, now, MAX_WATCH_BYTES, view);
     if view.is_reference() && frame.measurement == Some(Measurement::TwoMix) {
         reference_state::append(wire, row, now, MAX_WATCH_BYTES);
+        reference_match::append(wire, row, now, MAX_WATCH_BYTES);
     }
     if view.is_sharp_needle() {
         meter_pre_needle::append(wire, row, now, MAX_WATCH_BYTES);

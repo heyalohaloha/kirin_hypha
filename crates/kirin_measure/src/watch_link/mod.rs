@@ -37,6 +37,8 @@ pub use reference_version::{ReferenceVersionPart, VersionInput, VersionPairInput
 mod reference_compare;
 pub use reference_compare::ReferenceCompare;
 mod reference_lu;
+mod reference_match;
+pub use reference_match::ReferenceMatchInput;
 mod reference_state;
 pub use reference_state::ReferenceStateInput;
 mod reference_lu_detail;
@@ -121,6 +123,7 @@ struct Metadata {
     name: Option<String>,
     measurement: Option<Measurement>,
     reference_lu: Option<ReferenceLu>,
+    reference_match: Option<Arc<reference_match::Stamp>>,
     reference_state: Option<Arc<reference_state::Stamp>>,
     reference_lu_detail: Option<Arc<reference_lu_detail::Stamp>>,
     reference_compare: Option<ReferenceCompare>,
@@ -199,6 +202,7 @@ impl WatchMetadata {
                     row.reference_compare = None;
                     row.reference_lu_detail = None;
                     row.reference_state = None;
+                    row.reference_match = None;
                     row.reference_meters = None;
                     row.reference_series = reference_series::SeriesState::default();
                 }
