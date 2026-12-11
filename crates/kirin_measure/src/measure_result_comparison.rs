@@ -107,7 +107,12 @@ fn changed(
         return None;
     };
     let delta = (current_db - previous_db).abs();
-    if !delta.is_finite() || delta < CHANGE_DB {
+    // Binary subtraction of already-rounded decimal dB values can put the
+    // exact 0.05 dB boundary one or two representable steps below the rule.
+    // Bound the allowance to arithmetic error, never to display precision.
+    let subtraction_error =
+        (2.0 * f64::EPSILON * current_db.abs().max(previous_db.abs()).max(CHANGE_DB)).min(1e-10);
+    if !delta.is_finite() || delta + subtraction_error < CHANGE_DB {
         return None;
     }
     Some(ChangedMetric {
