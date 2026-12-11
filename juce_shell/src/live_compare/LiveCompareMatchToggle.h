@@ -19,8 +19,12 @@ hypha::live_compare::MatchToggle KirinHyphaProcessorBase::setLiveCompareMatchOn 
     if (mapping == nullptr || mapping->ring() == nullptr
         || mapping->ring()->header.ownerClosed.load (std::memory_order_acquire) != 0)
         return {};
+    const auto session = liveCompare.sessionGeneration.load (std::memory_order_acquire);
+    const auto playback = liveCompare.playbackRun.load (std::memory_order_acquire);
     const auto identity = gainIdentity (*mapping->ring(), liveCompare.authority.ticket());
     mapping.reset(); // the identity is a value; do not hold a borrow across measureLiveCompare().
+    const auto gains = readGainSnapshot (liveCompare);
+    if (! gains.coherent) return {};
     auto& memory = liveCompare.matchMemory;
     const auto decibels = [] (float linear) { return 20.0 * std::log10 (static_cast<double> (linear)); };
     MatchToggle result;
@@ -28,18 +32,27 @@ hypha::live_compare::MatchToggle KirinHyphaProcessorBase::setLiveCompareMatchOn 
     {
         if (! memory.identity.same (identity)) return {};
         const auto now = measureLiveCompare(); // before the lease: it reads only the history
-        if (now.ok() && std::isfinite (now.prePeakDbtp)) memory.peakDbtp = std::max (memory.peakDbtp, now.prePeakDbtp);
+        result.peakDbtp = now.ok() && std::isfinite (now.prePeakDbtp)
+            ? std::max (memory.peakDbtp, now.prePeakDbtp) : memory.peakDbtp;
         const double kept = decibels (memory.pre);
-        result.gainDb = ceilingCappedGainDb (kept, decibels (memory.ceiling), memory.peakDbtp);
+        result.gainDb = ceilingCappedGainDb (kept, decibels (memory.ceiling), result.peakDbtp);
         result.shortDb = kept - result.gainDb;
-        result.peakDbtp = memory.peakDbtp;
     }
-    const auto gains = readGainSnapshot (liveCompare);
-    if (! on && (! gains.coherent || ! gains.retained || ! gains.identity.same (identity)))
-        return {};
+    if (! on && (! gains.retained || ! gains.identity.same (identity))) return {};
+    const auto stillSelected = [&] {
+        const auto current = liveCompare.ring.borrowControl();
+        return current && current->ring() && current->ring()->header.ownerClosed.load (std::memory_order_acquire) == 0
+            && liveCompare.authority.permitted() && liveCompare.sessionActive.load (std::memory_order_acquire)
+            && ! liveCompare.completion.pending() && ! liveCompare.blind.command().active()
+            && session == liveCompare.sessionGeneration.load (std::memory_order_acquire)
+            && playback == liveCompare.playbackRun.load (std::memory_order_acquire)
+            && on == liveCompare.matchOff.load (std::memory_order_acquire)
+            && identity.same (gainIdentity (*current->ring(), liveCompare.authority.ticket()));
+    };
+    if (! stillSelected()) return {};
     GainUpdate update (liveCompare.gainRevision, gains.revision);
-    if (! update)
-        return {}; // another writer landed since the snapshot: press again
+    if (! update || ! stillSelected())
+        return {}; // never apply an earlier peak/approval to a new output owner
     result.turned = true;
     if (! on)
     {
@@ -52,14 +65,15 @@ hypha::live_compare::MatchToggle KirinHyphaProcessorBase::setLiveCompareMatchOn 
         liveCompare.matchOff.store (true, std::memory_order_release);
         return result;
     }
-    liveCompare.matchPeakDbtp = memory.peakDbtp;
+    memory.peakDbtp = result.peakDbtp;
+    liveCompare.matchPeakDbtp = result.peakDbtp;
     liveCompare.gainApproval.bind (identity);
     liveCompare.ceilingLinear.store (memory.ceiling, std::memory_order_release);
     liveCompare.gain.store (result.shortDb > 0.0 ? static_cast<float> (std::pow (10.0, result.gainDb / 20.0)) : memory.pre,
                             std::memory_order_release);
     liveCompare.postTarget.store (std::min (memory.post, gains.post), std::memory_order_release);
-    liveCompare.matchRun.store (liveCompare.playbackRun.load (std::memory_order_acquire), std::memory_order_release);
-    liveCompare.matchGeneration.store (liveCompare.sessionGeneration.load (std::memory_order_acquire), std::memory_order_release);
+    liveCompare.matchRun.store (playback, std::memory_order_release);
+    liveCompare.matchGeneration.store (session, std::memory_order_release);
     liveCompare.matchLimited.store (memory.limited || (! following && result.shortDb > 0.0), std::memory_order_release);
     liveCompare.matched.store (true, std::memory_order_release);
     liveCompare.matchRetained.store (true, std::memory_order_release);
