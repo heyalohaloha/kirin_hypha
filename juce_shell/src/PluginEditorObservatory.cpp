@@ -331,12 +331,10 @@ void KirinHyphaEditor::refreshObservatory()
     if (processorRef.scaleModePreference() != observatoryView.scaleMode())
         observatoryView.setScaleMode (processorRef.scaleModePreference());
     updateResizeLimits();
-    const auto restoredSize = juce::jmin ((size_t) processorRef.spectrumSizePreference(),
-                                         hypha::observatory::sizePresets.size() - 1u);
+    const auto restoredSize = juce::jmin ((size_t) processorRef.spectrumSizePreference(), hypha::observatory::sizePresets.size() - 1u);
     const auto sizeStamp = processorRef.observatoryEditorSizePreference();
     const auto stored = hypha::observatory::unpackEditorSize (sizeStamp);
-    const auto restoredEditorSize = hypha::observatory::validEditorSize (stored.width, stored.height)
-        ? sizeConstrainer.allowedSize (stored) : stored;
+    const auto restoredEditorSize = hypha::observatory::validEditorSize (stored.width, stored.height) ? sizeConstrainer.allowedSize (stored) : stored;
     if (hypha::observatory::validEditorSize (restoredEditorSize.width, restoredEditorSize.height)
        #if ! KIRIN_HYPHA_PRE_DISPLAY
         // The old saved restoredEditorSize is not a new host restore while REF holds its temporary window.

@@ -82,8 +82,7 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     const auto allowedInitial = sizeConstrainer.allowedSize ({ initialWidth, initialHeight });
     initialWidth = allowedInitial.width;
     initialHeight = allowedInitial.height;
-    // Opening a saved window on a smaller display is presentation, not a user resize.
-    // Keep the stored dimensions intact and do not mark the host project dirty.
+    // Clamping the presentation on open must not replace the host's saved size.
     applyObservedEditorSize (storedSizeStamp, { initialWidth, initialHeight });
     editorSizePersistenceReady = true;
     observatoryView.onBodyLayoutChanged = [this] { layoutBodyAndFeedback(); };
