@@ -10,6 +10,7 @@
 #include "HyphaPresentationContext.h"
 #include "kirin_hypha_ffi.h"
 #include "kirin_hypha_navigation_snapshot_ffi.h"
+#include "kirin_hypha_time_snapshot_ffi.h"
 
 namespace hypha::run_summary
 {

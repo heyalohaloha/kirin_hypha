@@ -46,7 +46,8 @@ fn shipped_au_and_vst3_compile_the_same_editor_processor_and_control_contract() 
         );
     }
     assert!(juce_editor.contains("unpackEditorSize"));
-    assert!(juce_editor.contains("setSize (initialWidth, initialHeight)"));
+    assert!(juce_editor
+        .contains("applyObservedEditorSize (storedSizeStamp, { initialWidth, initialHeight })"));
     assert!(juce_editor.contains("observatoryView.setBounds (scaleRoot.getLocalBounds())"));
     assert!(juce_editor.contains("observatoryView.connectionBounds()"));
     assert!(juce_editor.contains("observatoryView.bodyBounds()"));
@@ -348,7 +349,9 @@ fn optional_analysis_is_post_only_on_demand_and_isolated_from_existing_schemas()
 
     let editor = read_repo("juce_shell/src/PluginEditor.cpp")
         + &read_repo("juce_shell/src/PluginEditorAnalysis.cpp");
-    let observatory_editor = read_repo("juce_shell/src/PluginEditorObservatory.cpp");
+    // setObservatoryDomain は行数の上限のため PluginEditorNavigation.cpp にある（B-10784）。
+    let observatory_editor = read_repo("juce_shell/src/PluginEditorObservatory.cpp")
+        + &read_repo("juce_shell/src/PluginEditorNavigation.cpp");
     let resize_contract = read_repo("juce_shell/src/HyphaObservatoryResizeContract.h");
     let time_navigation = read_repo("juce_shell/src/HyphaTimePageNavigation.cpp");
     let time_navigation_header = read_repo("juce_shell/src/HyphaTimePageNavigation.h");
@@ -389,8 +392,7 @@ fn optional_analysis_is_post_only_on_demand_and_isolated_from_existing_schemas()
     assert!(editor.contains("scaleRoot.setBufferedToImage (false)"));
     assert!(resize_contract.contains("return { width, height, 1.0f };"));
     assert!(observatory_editor.contains("observatoryEditorSizePreference"));
-    assert!(observatory_editor
-        .contains("setSize (restoredEditorSize.width, restoredEditorSize.height)"));
+    assert!(observatory_editor.contains("applyObservedEditorSize (sizeStamp, restoredEditorSize)"));
 
     let ui_contract = read_repo("juce_shell/src/HyphaSpectrumUiContract.h");
     for fixed_size in [
