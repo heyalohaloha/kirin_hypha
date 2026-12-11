@@ -29,9 +29,7 @@ struct Wire {
 }
 pub(super) struct StampedLowPeaks {
     at: Instant,
-    continuity: u64,
-    end: i64,
-    rate: u32,
+
     json: String,
 }
 impl WatchMetadata {
@@ -51,9 +49,12 @@ impl WatchMetadata {
                 && p.points.len() <= 3
                 && p.points.iter().all(|(hz, _)| (20.0..=300.0).contains(hz))
         }) {
-            if prior.is_some_and(|p| {
-                p.continuity == input.continuity && p.rate == input.rate && input.end <= p.end
-            }) {
+            if current
+                .last_spectrum_low_peaks
+                .is_some_and(|(stream, rate, end)| {
+                    stream == input.continuity && rate == input.rate && input.end <= end
+                })
+            {
                 return;
             }
             let round = |v: f32| (v * 100.0).round() / 100.0;
@@ -74,11 +75,10 @@ impl WatchMetadata {
                     .collect(),
             };
             if let Some(json) = serde_json::to_string(&row).ok().filter(|v| v.len() <= 512) {
-                Arc::make_mut(&mut current).spectrum_low_peaks = Some(Arc::new(StampedLowPeaks {
+                let metadata = Arc::make_mut(&mut current);
+                metadata.last_spectrum_low_peaks = Some((input.continuity, input.rate, input.end));
+                metadata.spectrum_low_peaks = Some(Arc::new(StampedLowPeaks {
                     at: Instant::now(),
-                    continuity: input.continuity,
-                    end: input.end,
-                    rate: input.rate,
                     json,
                 }));
                 return;

@@ -151,6 +151,7 @@ struct Metadata {
     spectrum_psb: Option<Arc<spectrum_psb::StampedPsb>>,
     last_spectrum_psb: Option<spectrum_psb::Receipt>,
     spectrum_low_peaks: Option<Arc<spectrum_low_peaks::StampedLowPeaks>>,
+    last_spectrum_low_peaks: Option<(u64, u32, i64)>,
     opened: Option<u64>,
     touched: Option<u64>,
     view: Option<WatchView>,
