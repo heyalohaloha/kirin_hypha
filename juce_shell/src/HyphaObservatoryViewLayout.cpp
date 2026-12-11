@@ -60,6 +60,8 @@ void View::resized()
     if (hybridVuVisible())
     {
         bodyArea = getLocalBounds();
+        layoutMeasureAb (bodyArea, false);
+        layoutMeasureFile (bodyArea, false);
         connectionArea = {};
         guideArea = {};
         sessionArea = {};

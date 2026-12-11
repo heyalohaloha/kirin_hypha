@@ -26,15 +26,18 @@ public:
         }
         repaint();
     }
+    bool measurePanelVisible() const noexcept
+    {
+        return selectedDomain == Domain::measure && role == Role::post && ! measurementOnlySurround
+            && ! recordDisplayShowing() && ! hybridVuVisible();
+    }
     bool measureSoundSelected() const noexcept
     {
-        return selectedDomain == Domain::measure && measureSound.getToggleState()
-            && role == Role::post && ! recordDisplayShowing();
+        return measurePanelVisible() && measureSound.getToggleState();
     }
     bool measureResponsePresented() const noexcept
     {
-        return selectedDomain == Domain::measure && measureSignal.getToggleState()
-            && role == Role::post && ! recordDisplayShowing();
+        return measurePanelVisible() && measureSignal.getToggleState();
     }
     bool needsMeasureAbRefresh (std::uint64_t token) const noexcept
     {
@@ -117,8 +120,7 @@ public:
 
     bool measureFilePresented() const noexcept
     {
-        return selectedDomain == Domain::measure && role == Role::post
-            && ! measureDisclosureBlocked && ! recordDisplayShowing();
+        return measurePanelVisible() && ! measureDisclosureBlocked;
     }
     std::uint64_t measureFileOverflowToken() const noexcept
     {
