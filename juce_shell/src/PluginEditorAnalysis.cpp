@@ -281,7 +281,10 @@ bool KirinHyphaEditor::refreshAnalysisViews (
         if (psb)
         {
             KirinPsbView frame {};
-            if (processorRef.pollPsb (frame, watchWindowId, canShare)) spectrumView.setPsbSnapshot (frame);
+            const auto received = processorRef.pollPsb (frame);
+            if (received) spectrumView.setPsbSnapshot (frame);
+            const auto shown = canShare && spectrumView.canSharePsbDelta();
+            processorRef.stageWatchPsb (watchWindowId, received && shown ? &frame : nullptr, ! received && shown);
         }
         else
         {

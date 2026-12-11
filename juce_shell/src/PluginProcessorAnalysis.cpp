@@ -244,22 +244,25 @@ bool KirinHyphaProcessorBase::attackStats (KirinAttackStats& out) const
         && kirin_hypha_attack_stats (hyphaHandle, &out);
 }
 
-bool KirinHyphaProcessorBase::pollPsb (KirinPsbView& out, uint64_t watchWindow, bool canShare) const
+bool KirinHyphaProcessorBase::pollPsb (KirinPsbView& out) const
 {
     const juce::ScopedLock sl (handleLock);
-    if (role != Role::Post || hyphaHandle == nullptr) return false;
-    const bool got = kirin_hypha_poll_psb (hyphaHandle, &out);
-    if (watchWindow != 0 && watchWindows.selectedId() == watchWindow)
-    {
-        const auto channels = getTotalNumInputChannels();
-        const bool eligible = canShare && (channels == 1 || channels == 2) && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
-            && analysisPairingLoopBlock() != live_compare::LoopPairingBlock::auCycle
-            && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
-        // A busy read has no new PSB observation; hard withdrawal still takes effect now.
-        if (got || ! eligible)
-            kirin_hypha_watch_spectrum_psb (hyphaHandle, eligible ? &out : nullptr, eligible ? sizeof (out) : 0);
-    }
-    return got;
+    return role == Role::Post && hyphaHandle != nullptr && kirin_hypha_poll_psb (hyphaHandle, &out);
+}
+
+void KirinHyphaProcessorBase::stageWatchPsb (uint64_t window, const KirinPsbView* shown, bool busyWhileShown) const
+{
+    if (role != Role::Post || window == 0 || watchWindows.selectedId() != window) return;
+    const juce::ScopedTryLock sl (handleLock);
+    if (! sl.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
+    const auto channels = getTotalNumInputChannels();
+    const bool eligible = (channels == 1 || channels == 2) && heartbeatLive()
+        && hostTransportReport() == HostTransportReport::playing
+        && analysisPairingLoopBlock() != live_compare::LoopPairingBlock::auCycle
+        && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+    if (! eligible || ! busyWhileShown)
+        kirin_hypha_watch_spectrum_psb (hyphaHandle, eligible ? shown : nullptr,
+                                      eligible && shown != nullptr ? sizeof (*shown) : 0);
 }
 
 bool KirinHyphaProcessorBase::setSpectrumChannelMode (uint8_t channelMode)
