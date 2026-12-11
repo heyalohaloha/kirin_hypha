@@ -72,8 +72,15 @@ impl KirinMeasureDisplayOwner {
             .current_result()
             .ok_or(AbSelectionError::NoCurrentAcceptedResult)?;
         let source = accepted.document();
-        let pinned = SlotResult::new(source.condition_name.clone(), source.clone())
-            .map_err(AbSelectionError::Ineligible)?;
+        // A custom condition name is optional. Keep the exact measured pair's
+        // recorded name instead of rejecting an otherwise eligible result.
+        let label = if source.condition_name.trim().is_empty() {
+            &source.pair_name
+        } else {
+            &source.condition_name
+        };
+        let pinned =
+            SlotResult::new(label.clone(), source.clone()).map_err(AbSelectionError::Ineligible)?;
         self.ab_slots.replace(slot, current, pinned);
         Ok(())
     }
