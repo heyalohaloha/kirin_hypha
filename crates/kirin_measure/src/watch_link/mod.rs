@@ -6,6 +6,7 @@ pub use chain_ab::ChainAbInput;
 mod display;
 pub use display::LocalWatchDisplay;
 mod focus;
+mod format_scope;
 mod meter_detail;
 mod meter_display;
 pub use meter_detail::MeterDetailPrefs;
@@ -161,6 +162,7 @@ struct Metadata {
 pub struct WatchMetadata {
     inner: Mutex<Arc<Metadata>>,
     blind_barrier: AtomicBool,
+    format_scope: std::sync::atomic::AtomicU64,
     local_view_edits: reverse_publication::LocalEdits,
     reverse_enabled: AtomicBool,
     shared_reverse_permission: permission::SharedPermission,

@@ -493,3 +493,6 @@ mod reverse_abi_tests {
         assert_eq!(ticket.reserved, [9; 4]);
     }
 }
+
+#[path = "watch_format_scope_ffi.rs"]
+mod watch_format_scope;

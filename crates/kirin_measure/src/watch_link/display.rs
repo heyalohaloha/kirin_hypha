@@ -151,6 +151,7 @@ impl LocalWatchDisplay {
             .filter(|_| request.is_some() && self.metadata.reverse_enabled.load(Ordering::Acquire));
         // The ordinary path reads fresh facts under the same lock order as apply.
         // No metadata or reverse mutex is held across filesystem checks or serialization.
+        let format_scope = self.metadata.format_scope.load(Ordering::Acquire);
         let tick = self.metadata.reverse_tick(
             &mut writer,
             eligible,
@@ -300,7 +301,9 @@ impl LocalWatchDisplay {
                 }
                 // Blind can arrive after this tick took its metadata snapshot.
                 // Do not commit a stale extended projection at that boundary.
-                if !blind && self.metadata.blind_barrier.load(Ordering::Acquire) {
+                if (!blind && self.metadata.blind_barrier.load(Ordering::Acquire))
+                    || format_scope != self.metadata.format_scope.load(Ordering::Acquire)
+                {
                     next = None;
                 }
                 let bytes = next

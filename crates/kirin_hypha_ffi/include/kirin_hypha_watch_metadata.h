@@ -9,6 +9,8 @@ extern "C" {
 void kirin_hypha_watch_set_track(KirinHypha* handle, const uint8_t* bytes, size_t len);
 /* Local non-audio preference. 0 (or unknown)=absent, 1=track, 2=2mix. */
 void kirin_hypha_watch_set_measurement(KirinHypha* handle, uint8_t code);
+/* Non-audio host format path only. Keeps the visible window and permission unchanged. */
+void kirin_hypha_watch_retire_format_observations(KirinHypha* handle);
 /* Non-audio, local producer only. Revision 0 retires the observation.
  * Window 0=M, 1=S, 2=I; zero 0=no song, 1=no value, 2=ready.
  * UTF-8 label is at most 320 bytes; use NaN for unavailable values. */
