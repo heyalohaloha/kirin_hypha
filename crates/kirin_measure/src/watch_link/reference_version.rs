@@ -318,12 +318,16 @@ impl ReferenceVersionPart {
             if input.centers.len() != 64 {
                 return None;
             }
-            if input.pair_range.is_some_and(|range| {
-                input
-                    .centers
-                    .iter()
-                    .any(|hz| *hz > f64::from(range.rate_hz) * 0.5)
-            }) {
+            // The shared 64-point axis is fixed. A low-rate pair keeps the
+            // axis but must mark unobservable bands missing on both sides.
+            let nyquist = f64::from(input.pair_range?.rate_hz) * 0.5;
+            let pair = input.series.first()?;
+            if input
+                .centers
+                .iter()
+                .zip(pair.a.iter().zip(&pair.v))
+                .any(|(&hz, (a, v))| hz >= nyquist && (!a.is_nan() || !v.is_nan()))
+            {
                 return None;
             }
             Some(Tone {
