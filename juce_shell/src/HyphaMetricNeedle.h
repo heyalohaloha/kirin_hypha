@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -103,15 +104,19 @@ public:
     const Frame& current() const noexcept { return last; }
     bool replace (Frame next)
     {
-        if (seen && next.liveMetricBusy && sameLiveMetricContext (last, next))
+        const auto now = Clock::now();
+        if (seen && next.liveMetricBusy && now < liveDeadline && sameLiveMetricContext (last, next))
         {
-            // BUSY does not publish new numbers. The next available Rust frame
-            // alone can validate or retire the previous measurement and reason.
+            // A short BUSY interval may retain display continuity, but must
+            // not refresh the previous live measurement or its reason.
             next.own = last.own;
             next.pre = last.pre;
             next.liveWindowPending = last.liveWindowPending;
             next.context.pairState = last.context.pairState;
         }
+        if (!next.liveMetricBusy)
+            liveDeadline = (std::isfinite (next.own) || std::isfinite (next.pre) || next.liveWindowPending)
+                ? now + std::chrono::milliseconds (200) : Clock::time_point {};
         next.liveMetricBusy = false;
         const bool redraw = !seen || !sameFrameForPaint (last, next);
         last = std::move (next);
@@ -130,6 +135,8 @@ private:
             && x.sampleRate == y.sampleRate && x.channels == y.channels && x.pairRevision == y.pairRevision
             && (y.pairState < 0 || x.pairState == y.pairState);
     }
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point liveDeadline {};
     Frame last;
     bool seen = false;
 };
