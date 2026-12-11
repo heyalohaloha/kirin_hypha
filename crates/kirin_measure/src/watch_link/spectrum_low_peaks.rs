@@ -15,7 +15,7 @@ pub struct LowPeaksInput<'a> {
 #[derive(Serialize)]
 struct Peak {
     hz: f32,
-    db: Option<f32>,
+    db: Option<f64>,
 }
 #[derive(Serialize)]
 struct Wire {
@@ -69,7 +69,7 @@ impl WatchMetadata {
                     .iter()
                     .map(|(hz, db)| Peak {
                         hz: round(*hz),
-                        db: (-400.0..=400.0).contains(db).then(|| round(*db)),
+                        db: super::spectrum_compare::db(*db),
                     })
                     .collect(),
             };

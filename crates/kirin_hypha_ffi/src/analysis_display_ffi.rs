@@ -87,7 +87,11 @@ fn to_c_psb(snapshot: SpectrumViewSnapshot) -> KirinPsbView {
         }
     } else if snapshot.analysis_mode == AnalysisViewMode::Perceptual {
         if let Some(frame) = snapshot.perceptual_difference {
-            if frame.channel_mode != SpectrumChannelMode::Lr {
+            // Never label an old exact pair with a newly selected channel layout.
+            if frame.channel_mode != SpectrumChannelMode::Lr
+                || frame.channels != snapshot.channels
+                || !matches!(frame.channels, 1 | 2)
+            {
                 return out;
             }
             if let Some((pre, post)) = frame

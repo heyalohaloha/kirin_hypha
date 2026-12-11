@@ -239,6 +239,7 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
         KIRIN_FREQ_CADENCE(batchSeed);
         setSnapshot (batch.frames[0]);
         spectrumContinuity = continuity;
+        markedContinuity = 0; // Keep local MARK, retire its Watch receipt on a new segment.
         watchSegmentStart = batch.frames[0].presentation_end_samples;
         first = 1u;
     }
@@ -286,10 +287,13 @@ void SpectrumComponent::queueSnapshot (const KirinSpectrumView& next, uint64_t c
     if (! haveSnapshot || ! previousValid || ! nextValid || layoutChanged || clockBreak || resumeCurve)
     {
         if (identityChanged || layoutChanged || resumeCurve || next.presentation_end_samples <= pendingSnapshot.presentation_end_samples) peakReadout.clear();
+        if (identityChanged || layoutChanged || clockBreak || ! previousValid || ! nextValid || resumeCurve)
+        {
+            markedContinuity = 0;
+            watchSegmentStart = next.presentation_end_samples;
+        }
         setSnapshot (next);
         spectrumContinuity = continuity;
-        if (identityChanged || layoutChanged || clockBreak || ! previousValid)
-            watchSegmentStart = next.presentation_end_samples;
         return;
     }
 
