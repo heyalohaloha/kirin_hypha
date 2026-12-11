@@ -5,7 +5,7 @@ use crate::measure_probe_signal::{
 use crate::{
     measure_export::PlotPoint,
     measure_presentation::repeats::{
-        prepare_repeat_point, RepeatObservation, RepeatPointScope, RepeatUnit,
+        prepare_repeat_point, subtraction_roundoff, RepeatObservation, RepeatPointScope, RepeatUnit,
     },
     measure_result_owner::MeasureTicket,
 };
@@ -319,10 +319,18 @@ pub fn summarize_gain_repeats(
             result.push(RepeatedGain::Unavailable);
             continue;
         }
-        let spread_db = a.max(b).max(c) - a.min(b).min(c);
-        result.push(if spread_db < 0.01 {
+        const LIMIT_DB: f64 = 0.01;
+        let low = a.min(b).min(c);
+        let high = a.max(b).max(c);
+        let spread_db = high - low;
+        result.push(if !spread_db.is_finite() {
+            RepeatedGain::Unavailable
+        } else if spread_db + subtraction_roundoff(low, high, LIMIT_DB) < LIMIT_DB {
+            // Add only the small observed offsets, not three potentially large
+            // absolute values. Keep the average within the measured endpoints.
+            let average = low + ((a - low) + (b - low) + (c - low)) / 3.0;
             RepeatedGain::Measured {
-                gain_db: (a + b + c) / 3.0,
+                gain_db: average.clamp(low, high),
                 spread_db,
             }
         } else {
