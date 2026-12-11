@@ -124,12 +124,17 @@ bool AttackComponent::mouseDownV2 (juce::Point<int> point)
                         ? location (e.interval.upper.value) : left;
                     dots.push_back ({ v2->cohort->events[hit], (left + right) * .5f, std::abs (right - left) * .5f });
                 }
-                selectionLaneV2 = static_cast<int> (i); selectionPlotV2 = shape.lanes[i].axis;
+                // A click on another value axis is not another click on
+                // the previous lane's cluster, even at the same screen x.
+                const auto lane = static_cast<int> (i);
+                if (selectionLaneV2 != lane) v2->selection.escape();
+                selectionLaneV2 = lane; selectionPlotV2 = shape.lanes[i].axis;
                 v2->selection.begin (dots, static_cast<float> (point.x));
                 if (v2->selection.live) v2->goLive(); else v2->changedSelection();
                 repaint(); return true;
             }
     if (! shape.history.contains (point)) return false;
+    if (selectionLaneV2 >= 0) v2->selection.escape(); // The history uses a time axis.
     selectionLaneV2 = -1; selectionPlotV2 = {};
     v2->selection.begin (attack_v2::visibleEvents (*v2, shape), static_cast<float> (point.x));
     if (v2->selection.live) v2->goLive(); else v2->changedSelection();
