@@ -1,0 +1,169 @@
+//! Detached M01b boundary, not connected to the shipping callback.
+//! This transports accepted POST PCM only. It never authorizes a host, changes
+//! samples, or creates an independent path into MeasureCompletion.
+use std::{
+    num::NonZeroU64,
+    sync::{
+        atomic::{AtomicU8, Ordering},
+        Arc,
+    },
+};
+
+use super::ProbeRunBinding;
+
+const OPEN: u8 = 0;
+const SEALED: u8 = 1;
+const INVALID: u8 = 2;
+const MAX_CALLBACK_FRAMES: usize = 4096;
+const BUFFERED_CALLBACKS: usize = 8;
+
+pub struct PostIngress {
+    binding: ProbeRunBinding,
+    tx: rtrb::Producer<f32>,
+    state: Arc<AtomicU8>,
+    channels: usize,
+    frame_limit: u64,
+    next: u64,
+}
+
+pub struct PostCaptureReader {
+    binding: ProbeRunBinding,
+    capture_id: NonZeroU64,
+    rx: rtrb::Consumer<f32>,
+    state: Arc<AtomicU8>,
+    expected_samples: usize,
+    samples: Vec<f32>,
+    delivered: bool,
+}
+
+pub struct FinishedPostCapture {
+    pub binding: ProbeRunBinding,
+    pub capture_id: NonZeroU64,
+    pub samples: Vec<f32>,
+}
+
+pub enum PostCapturePoll {
+    Pending,
+    Invalid,
+    Delivered,
+    Ready(FinishedPostCapture),
+}
+
+/// Non-RT only, for one exact repeat and its POST processor. Read and write
+/// must never share a thread. Retire both halves off the audio thread.
+pub(super) fn prepare(
+    binding: ProbeRunBinding,
+    capture_id: NonZeroU64,
+    channels: usize,
+    expected_frames: u64,
+) -> Option<(PostIngress, PostCaptureReader)> {
+    if !(1..=2).contains(&channels) || expected_frames == 0 {
+        return None;
+    }
+    let expected_samples = usize::try_from(expected_frames)
+        .ok()?
+        .checked_mul(channels)?;
+    let (tx, rx) = rtrb::RingBuffer::new(
+        expected_samples.min(MAX_CALLBACK_FRAMES * BUFFERED_CALLBACKS * channels),
+    );
+    let state = Arc::new(AtomicU8::new(OPEN));
+    Some((
+        PostIngress {
+            binding,
+            tx,
+            state: Arc::clone(&state),
+            channels,
+            frame_limit: expected_frames,
+            next: 0,
+        },
+        PostCaptureReader {
+            binding,
+            capture_id,
+            rx,
+            state,
+            expected_samples,
+            samples: Vec::new(),
+            delivered: false,
+        },
+    ))
+}
+
+impl PostIngress {
+    /// Single POST audio producer only, with PCM already admitted by the
+    /// independent route/mute gate. `first_frame` is relative to this capture;
+    /// it is never inferred from how much data the worker managed to read.
+    pub fn push(
+        &mut self,
+        binding: ProbeRunBinding,
+        first_frame: u64,
+        channels: usize,
+        pcm: &[f32],
+    ) -> bool {
+        if binding != self.binding || self.state.load(Ordering::Relaxed) != OPEN || pcm.is_empty() {
+            return false;
+        }
+        let frames = pcm.len() / self.channels;
+        let Some(end) = first_frame.checked_add(frames as u64) else {
+            self.cancel();
+            return false;
+        };
+        if channels != self.channels
+            || !pcm.len().is_multiple_of(self.channels)
+            || frames > MAX_CALLBACK_FRAMES
+            || first_frame != self.next
+            || end > self.frame_limit
+            || pcm.iter().any(|sample| !sample.is_finite())
+            || self.tx.push_entire_slice(pcm).is_err()
+        {
+            self.cancel();
+            return false;
+        }
+        self.next = end;
+        if self.next == self.frame_limit {
+            self.state.store(SEALED, Ordering::Release);
+        }
+        true
+    }
+
+    /// An interruption poisons an unfinished capture; later callbacks cannot
+    /// repair the hole or seal it. Caller must not invoke this for other runs.
+    pub fn cancel(&mut self) {
+        if self.state.load(Ordering::Relaxed) == OPEN {
+            self.state.store(INVALID, Ordering::Release);
+        }
+    }
+}
+
+impl PostCaptureReader {
+    /// Called only by the one non-RT run worker. Observe the seal before the
+    /// final drain so a just-published final block cannot look truncated.
+    pub fn poll(&mut self) -> PostCapturePoll {
+        if self.delivered {
+            return PostCapturePoll::Delivered;
+        }
+        let state = self.state.load(Ordering::Acquire);
+        if state == INVALID {
+            self.samples.clear();
+            return PostCapturePoll::Invalid;
+        }
+        // Bound one poll even if the producer continues while we consume.
+        for _ in 0..self.rx.slots() {
+            let Ok(sample) = self.rx.pop() else {
+                break;
+            };
+            self.samples.push(sample);
+        }
+        if state != SEALED {
+            return PostCapturePoll::Pending;
+        }
+        if self.samples.len() != self.expected_samples {
+            return PostCapturePoll::Invalid;
+        }
+        self.delivered = true;
+        PostCapturePoll::Ready(FinishedPostCapture {
+            binding: self.binding,
+            capture_id: self.capture_id,
+            samples: std::mem::take(&mut self.samples),
+        })
+    }
+}

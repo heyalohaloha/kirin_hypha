@@ -1,6 +1,6 @@
 //! Development-only, non-RT probe reservation inside the FFI crate.
 //! No C ABI, host admission, source generation, audio callbacks, or document output.
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
 
 use kirin_measure::{
     measure_export::Source,
@@ -14,6 +14,9 @@ use kirin_measure::{
 };
 
 use crate::measure_display_ffi::{KirinMeasureDisplayOwner, MeasureCompletion};
+
+#[path = "measure_probe_post_ingress.rs"]
+pub mod post_ingress;
 
 /// Hand across the future SPSC boundary as a value, never as an owner pointer.
 /// Match the exact trial and result owner generation. Independently reserved
@@ -36,6 +39,7 @@ impl ProbeRunBinding {
 pub struct DevMeasureProbeReservation {
     binding: ProbeRunBinding,
     stages: ProbeStages,
+    expected_capture_frames: u64,
     _pre_gate: ProbeGate,
     _post_mute: PostMute,
     completion: Option<MeasureCompletion>,
@@ -58,6 +62,7 @@ impl DevMeasureProbeReservation {
         let StageState::AwaitingPress(trial) = stages.state() else {
             return None;
         };
+        let expected_capture_frames = context.plan.recorded_capture_frames()?;
         let completion = owner.begin_local_result(context, planned_points)?;
         // The mutable owner is exclusive throughout this reservation; this is
         // the generation just issued by begin_local_result, not a UI selection.
@@ -68,6 +73,7 @@ impl DevMeasureProbeReservation {
         Some(Self {
             binding: ProbeRunBinding { trial, ticket },
             stages,
+            expected_capture_frames,
             _pre_gate: ProbeGate::default(),
             _post_mute: PostMute::default(),
             completion: Some(completion),
@@ -80,6 +86,21 @@ impl DevMeasureProbeReservation {
 
     pub fn stage(&self) -> StageState {
         self.stages.state()
+    }
+
+    /// Non-RT preparation for one independent, future POST repeat.
+    /// This does not provide PCM admission, attachment, or a completion endpoint.
+    pub fn prepare_post_repeat(
+        &self,
+        capture_id: NonZeroU64,
+        channels: usize,
+    ) -> Option<(post_ingress::PostIngress, post_ingress::PostCaptureReader)> {
+        post_ingress::prepare(
+            self.binding,
+            capture_id,
+            channels,
+            self.expected_capture_frames,
+        )
     }
 
     /// Consume the lease without allowing the caller to fabricate a completion.
