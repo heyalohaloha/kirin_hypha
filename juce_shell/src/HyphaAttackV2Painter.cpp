@@ -73,10 +73,10 @@ void timeStrip (juce::Graphics& g, const State& state, const Geometry& shape, co
     const auto* cohort = state.cohort.get();
     const auto end = historyEnd (state);
     const auto rate = historyRate (state);
+    const auto first = historyStart (end, rate);
     attack_stage::paint (g, shape.history.toFloat(), 3, .18f, all || shape.head.isEmpty());
     if (all || shape.head.isEmpty())
     {
-        const auto first = end - static_cast<std::int64_t> (rate) * 6;
         attack_painter::drawEnvelope (g, state.waveform, shape.history, first, end, rate,
                                      attack_painter::WaveformStyle::continuous, 0.8f);
         if (state.target == KIRIN_TARGET_DELTA)
@@ -108,9 +108,9 @@ void timeStrip (juce::Graphics& g, const State& state, const Geometry& shape, co
         }
         text (g, label, axis, c, typography::TextRole::axis, COL_NORMAL,
               juce::Justification::centred);
-        if (rate != 0)
+        if (rate != 0 && (! navigationHistory (state) || state.clock.ceiling() >= 0))
         {
-            text (g, juce::String (static_cast<double> (end) / rate - 6.0, 2) + "s", axis, c, typography::TextRole::axis, COL_NORMAL);
+            text (g, juce::String (static_cast<double> (first) / rate, 2) + "s", axis, c, typography::TextRole::axis, COL_NORMAL);
             text (g, juce::String (static_cast<double> (end) / rate, 2) + "s", axis, c, typography::TextRole::axis, COL_NORMAL,
                   juce::Justification::centredRight);
         }
