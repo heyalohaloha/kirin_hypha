@@ -130,3 +130,83 @@ fn legacy_mix_budget_retirement_and_total_capacity_remain_independent() {
     next.append(&mut absent, offer(None, MAX_WATCH_BYTES, now));
     assert!(!absent.contains("reference_meters"));
 }
+
+#[test]
+fn board_observation_outside_wire_aperture_does_not_erase_independent_values() {
+    use crate::channel_layout::ChannelLayout;
+    use crate::reference_board_receipt::{
+        BoardClock, BoardFact, BoardIdentity, BoardMetric, BoardWarmup, BoardWindow,
+        ReferenceBoardReceipt, ReferenceBoardRole, SampleRange,
+    };
+    use crate::CaptureClockSource;
+
+    let identity = BoardIdentity {
+        clock: BoardClock {
+            owner: 1,
+            clock_id: 1,
+            timeline_epoch: 1,
+            kind: CaptureClockSource::AudioRenderTimeline,
+        },
+        generation: 1,
+        role: ReferenceBoardRole::C,
+        selection: 1,
+        mapping: 1,
+        gain_epoch: 1,
+    };
+    let window = BoardWindow {
+        identity,
+        host: SampleRange {
+            start: 4_800,
+            end: 19_200,
+        },
+        mapped_source: SampleRange {
+            start: 4_800,
+            end: 19_200,
+        },
+        sample_rate: 48_000,
+        layout: ChannelLayout::stereo(),
+        metric: BoardMetric::Vu,
+        filter_origin_host: 0,
+    };
+    let receipt = ReferenceBoardReceipt {
+        identity,
+        sequence: 4,
+        warmup: BoardWarmup {
+            observed_frames: 19_200,
+            exact_100ms_cells: 4,
+            has_full_spectral_aperture: false,
+            cue_sealed_at_exact_end: false,
+        },
+        vu: Some(BoardFact {
+            window,
+            value: [Some(-160.0), Some(-22.0)],
+        }),
+        lufs_s: None,
+        true_peak: Some(BoardFact {
+            window: BoardWindow {
+                metric: BoardMetric::TruePeak,
+                host: SampleRange {
+                    start: 0,
+                    end: 19_200,
+                },
+                mapped_source: SampleRange {
+                    start: 0,
+                    end: 19_200,
+                },
+                ..window
+            },
+            value: -13.2,
+        }),
+        psr: None,
+        crest: None,
+        frequency: None,
+        lufs_i: None,
+        space: None,
+    };
+    let json =
+        serde_json::to_value(ReferenceMeters::from_board_receipt(28, &receipt, window).unwrap())
+            .unwrap();
+    assert!(json["values"]["vu"][0].is_null());
+    assert_eq!(json["values"]["vu"][1], -22.0);
+    assert_eq!(json["values"]["true_peak"], -13.2);
+}

@@ -102,6 +102,14 @@ impl ReferenceMeters {
             return None;
         }
         let unknown = f64::NAN;
+        // Trusted board facts can legitimately be outside the Watch C wire
+        // aperture (for example a VU observation below -150 dBFS).
+        // Retain independent facts, but never clamp or invent a visible floor.
+        let meter = |value: Option<f64>, limits: std::ops::RangeInclusive<f64>| {
+            value
+                .filter(|value| limits.contains(value))
+                .unwrap_or(unknown)
+        };
         let space =
             value_at(&receipt.space, &end).filter(|_| receipt.warmup.exact_100ms_cells >= 30);
         let mono = space.and_then(|space| value_at(&space.mono_sum, &end));
@@ -119,22 +127,20 @@ impl ReferenceMeters {
                 channels: u8::try_from(end.layout.channel_count()).ok()?,
                 sample_rate_hz: end.sample_rate,
                 end_sample_exclusive: end.host.end,
-                lufs_s: value_at(&receipt.lufs_s, &end).copied().unwrap_or(unknown),
+                lufs_s: meter(value_at(&receipt.lufs_s, &end).copied(), -150.0..=60.0),
                 lufs_i: if receipt.warmup.cue_sealed_at_exact_end {
-                    value_at(&receipt.lufs_i, &end).copied().unwrap_or(unknown)
+                    meter(value_at(&receipt.lufs_i, &end).copied(), -150.0..=60.0)
                 } else {
                     unknown
                 },
-                true_peak: value_at(&receipt.true_peak, &end)
-                    .copied()
-                    .unwrap_or(unknown),
-                psr: value_at(&receipt.psr, &end).copied().unwrap_or(unknown),
-                crest: value_at(&receipt.crest, &end).copied().unwrap_or(unknown),
+                true_peak: meter(value_at(&receipt.true_peak, &end).copied(), -150.0..=60.0),
+                psr: meter(value_at(&receipt.psr, &end).copied(), -150.0..=150.0),
+                crest: meter(value_at(&receipt.crest, &end).copied(), 0.0..=150.0),
                 vu: value_at(&receipt.vu, &end)
                     .filter(|_| receipt.warmup.exact_100ms_cells >= 3)
                     .copied()
                     .unwrap_or([None; 2])
-                    .map(|v| v.unwrap_or(unknown)),
+                    .map(|v| meter(v, -150.0..=0.0)),
                 correlation: space.and_then(|v| v.correlation).unwrap_or(unknown),
                 balance: space.and_then(|v| v.balance_db).unwrap_or(unknown),
                 balance_state: space.map_or(0, |v| match v.balance_state {
