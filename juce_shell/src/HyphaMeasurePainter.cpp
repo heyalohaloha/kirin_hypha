@@ -363,7 +363,10 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
             if (present && previousTime > t && previousTime - t <= 0.17)
                 g.drawLine (juce::Line<float> { previous, point }, thickness);
             else
-                g.fillEllipse (point.x - 1.4f, point.y - 1.4f, 2.8f, 2.8f);
+            {
+                const auto radius = 0.7f + thickness * 0.5f;
+                g.fillEllipse (point.x - radius, point.y - radius, 2.0f * radius, 2.0f * radius);
+            }
             present = drawn = true;
             previous = point;
             previousTime = t;
@@ -404,8 +407,9 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
     g.drawRect (main.toFloat());
     g.drawRect (delta.toFloat());
     g.drawHorizontalLine (delta.getCentreY(), float (delta.getX()), float (delta.getRight()));
-    const auto pre = line (main, [] (const auto& p) { return p.pre_lufs_m; }, loudnessLow, loudnessHigh, preColour, 1.25f);
+    // Draw thick POST first and PRE on top, so an actual zero difference still shows both traces.
     const auto post = line (main, [] (const auto& p) { return p.post_lufs_m; }, loudnessLow, loudnessHigh, postColour, 2.0f);
+    const auto pre = line (main, [] (const auto& p) { return p.pre_lufs_m; }, loudnessLow, loudnessHigh, preColour, 1.25f);
     const auto difference = line (delta, [] (const auto& p) { return p.delta_lu; }, -deltaLimit, deltaLimit, deltaColour, 1.3f);
     g.setColour (juce::Colour { 0xffd6d0c6 });
     if (! pre && ! post)
