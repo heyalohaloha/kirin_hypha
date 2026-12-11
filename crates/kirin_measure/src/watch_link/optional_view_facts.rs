@@ -57,9 +57,9 @@ pub(super) fn append(
         reference_version_state::append(wire, row, now, MAX_WATCH_BYTES);
     }
     if view.is_sharp_needle() {
-        meter_pre_needle::append(wire, row, now, MAX_WATCH_BYTES);
+        meter_pre_needle::append(wire, row, now, MAX_WATCH_BYTES, live_signal);
         if frame.measurement == Some(Measurement::TwoMix) {
-            reference_lu_detail::append(wire, row, now, MAX_WATCH_BYTES);
+            reference_lu_detail::append(wire, row, now, MAX_WATCH_BYTES, live_signal);
         }
     }
 }
