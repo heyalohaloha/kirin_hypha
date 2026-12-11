@@ -136,10 +136,10 @@ fn same_lap_since_presented(
     session: &mut PostSession,
     latest: Option<(i64, i64)>,
     laps: (Option<u64>, Option<u64>),
-) -> bool {
+) -> (bool, bool) {
     let Some(presented) = session.last_presented_end_samples else {
         session.spectrum_wrap = None;
-        return true;
+        return (true, true);
     };
     let mut sides = session
         .spectrum_wrap
@@ -161,7 +161,11 @@ fn same_lap_since_presented(
     );
     // Motion to another endpoint in the same lap cannot account for an
     // independently proved wrap on the other side.
-    sides.post_moved == sides.pre_moved && post_lap_changed == pre_lap_changed
+    let matching_lap_change = post_lap_changed == pre_lap_changed;
+    (
+        sides.post_moved == sides.pre_moved && matching_lap_change,
+        matching_lap_change,
+    )
 }
 
 fn joined_spectrum_status(
@@ -197,8 +201,11 @@ pub(super) fn store_joined_spectrum(
         local.and_then(SpectrumHistory::transport_lap),
         remote.and_then(SpectrumHistory::transport_lap),
     );
-    let same_lap = same_lap_since_presented(session, latest_endpoints, laps);
-    if let Some(difference) = differences.last() {
+    let (same_lap, matching_lap_change) = same_lap_since_presented(session, latest_endpoints, laps);
+    // A worker can complete a short loop between reads and catch up past
+    // the old endpoint. Exact, increasing coordinates are still different
+    // takes when only one side's lap token changed.
+    if let Some(difference) = differences.last().filter(|_| matching_lap_change) {
         let endpoint = difference.presentation_end_samples;
         let exact_endpoint_is_current =
             latest_endpoints.is_some_and(|(post, pre)| post == endpoint && pre == endpoint);
