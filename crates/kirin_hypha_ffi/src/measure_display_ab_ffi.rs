@@ -139,9 +139,13 @@ impl KirinMeasureDisplayOwner {
     }
 
     fn response_overlay(&self, out: &mut KirinMeasureAbView) -> u8 {
+        // Transient/partial states share the zero presentation token.
+        // Never attach current samples to that token: the next transient
+        // state would otherwise leave those samples painted as current.
         if let Some((_, series)) = self
             .adapter
             .current_result()
+            .filter(|_| matches!(self.display_state(), RunState::Ready(_)))
             .and_then(|result| measured_harmonics(result.document()))
         {
             out.current_harmonics = series;
