@@ -233,10 +233,15 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
     uint32_t firstInBatch = 0u;
     // A proven POST seek can leave a previous lap first in the rolling batch.
     // Recover its new suffix, not arbitrary out-of-order packets in one lap.
-    if (absoluteObservation && continuity != 0u && continuity != spectrumContinuity)
+    if (absoluteObservation && continuity != 0u)
         for (uint32_t index = 1u; index < batch.count; ++index)
             if (batch.frames[index].presentation_end_samples <= batch.frames[index - 1u].presentation_end_samples)
                 firstInBatch = index;
+    // A later poll can still carry the same old prefix. It is eligible
+    // only if its suffix starts at or before an already accepted endpoint.
+    if (firstInBatch != 0u && continuity == spectrumContinuity
+        && (! havePendingSnapshot || batch.frames[firstInBatch].presentation_end_samples
+            > pendingSnapshot.presentation_end_samples)) return;
     for (uint32_t index = firstInBatch; index < batch.count; ++index)
     {
         const auto& frame = batch.frames[index];
