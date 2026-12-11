@@ -85,16 +85,13 @@ ReferenceStartIntent::Id ReferenceComparisonController::requestBlind (ReferenceS
    #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
     if (afterBlindPressTime) afterBlindPressTime();
    #endif
-    if (!callbackFresh)
-        for (auto* role : { &version, &check, &reference }) role->retireExplicitAReturn();
     const auto state = snapshot();
     const auto who = startIdentity (1);
     if (!who.editor || !(who == pressed.identity) || !state.versionSelection || state.aWindowTarget.slot != 1
         || !state.versionArmable || state.blindLowerAApprovalRequired != approveLower
         || pressed.window != state.aWindowTarget.epoch
         || who.sourceSelection != state.versionSelection->selectionGeneration
-        || pendingInputSafety.load (std::memory_order_acquire) == 0
-        || outputDecision (output_owner::Activity::versionBlind).refused() || trialActive()) return 0;
+        || pendingInputSafety.load (std::memory_order_acquire) == 0 || trialActive()) return 0;
 
     const auto& v = *state.versionSelection;
     const ReferenceBlindApproval offer { v.blindCalibrationGeneration, v.blindRequiredAAttenuationDb };
@@ -111,6 +108,11 @@ ReferenceStartIntent::Id ReferenceComparisonController::requestBlind (ReferenceS
             || pendingAudition.identity != v.playbackIdentity || pendingAudition.pressSelection != who.sourceSelection
             || pendingAudition.safetyEpoch != pendingSafety) return 0;
     }
+    // A stale editor, selection, window, or approval must not release a
+    // return gate. The normal service owns independent callback retirement.
+    if (!callbackFresh)
+        for (auto* role : { &version, &check, &reference }) role->retireExplicitAReturn();
+    if (outputDecision (output_owner::Activity::versionBlind).refused()) return 0;
     const bool live = !queueChanged && callbackFresh && v.transportPlaying && v.transportPositionValid;
     // A stopped wait cannot steal C/B. A fresh Play press uses the existing output-owner table instead.
     const bool crossRole = normalOutputSlot.load() > 1 || switchSlot.load() > 1
