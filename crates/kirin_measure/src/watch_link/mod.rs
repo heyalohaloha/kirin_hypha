@@ -1,6 +1,8 @@
 //! Additive local Watch projection; only the existing non-audio lease owner calls the writer.
 
+mod chain_ab;
 mod context;
+pub use chain_ab::ChainAbInput;
 mod display;
 pub use display::LocalWatchDisplay;
 mod focus;
@@ -123,6 +125,7 @@ struct Metadata {
     name: Option<String>,
     measurement: Option<Measurement>,
     reference_lu: Option<ReferenceLu>,
+    chain_ab: Option<Arc<chain_ab::Stamp>>,
     reference_match: Option<Arc<reference_match::Stamp>>,
     reference_state: Option<Arc<reference_state::Stamp>>,
     reference_lu_detail: Option<Arc<reference_lu_detail::Stamp>>,
@@ -308,6 +311,7 @@ impl WatchMetadata {
                     .is_ok_and(|state| state.owns_request_origin(row));
             if blind || row.opened != opened || row.view != view {
                 row.spectrum_compare = None;
+                row.chain_ab = None;
                 row.time_pair_proof = None;
                 row.time_sharp = None;
                 row.sharp_needle = None;

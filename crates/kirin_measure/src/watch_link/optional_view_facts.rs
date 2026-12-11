@@ -13,6 +13,9 @@ pub(super) fn append(wire: &mut String, row: &Metadata, frame: &Frame<'_>, now: 
     if view.is_frequency_spectrum() {
         spectrum_low_peaks::append(wire, row, now, MAX_WATCH_BYTES);
     }
+    if view.has_meter_detail() {
+        chain_ab::append(wire, row, now, MAX_WATCH_BYTES);
+    }
     if view.is_time_or_level_pair() {
         time_pair_proof::append(wire, row, now, MAX_WATCH_BYTES);
     }
