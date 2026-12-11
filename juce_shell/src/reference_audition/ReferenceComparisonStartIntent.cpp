@@ -36,6 +36,7 @@ ReferenceStartIntent::Identity ReferenceComparisonController::startIdentity (int
 bool ReferenceComparisonController::recordAuditionIntent (PendingIntent& next)
 {
     const auto identity = startIdentity (next.view.slot);
+    if (next.switching && identity.sourceSelection != next.pressSelection) return false;
     next.intentId = startOwner.reserveAudition (next.view.slot, identity, true);
     return next.intentId != 0;
 }
