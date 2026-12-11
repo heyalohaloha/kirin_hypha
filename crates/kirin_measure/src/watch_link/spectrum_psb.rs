@@ -37,9 +37,17 @@ pub(super) struct Receipt {
     channels: u8,
 }
 
+impl Receipt {
+    fn covers(self, next: Self) -> bool {
+        self.epoch == next.epoch
+            && self.rate == next.rate
+            && self.channels == next.channels
+            && self.end >= next.end
+    }
+}
+
 pub(super) struct StampedPsb {
     at: Instant,
-    receipt: Receipt,
     json: String,
 }
 
@@ -64,11 +72,7 @@ impl PsbInput {
             psb_delta_db: None,
             psb_delta_ratio: self.shares.map(|value| {
                 let v = (value * 1_000_000.0).round() / 1_000_000.0;
-                if v == 0.0 {
-                    0.0
-                } else {
-                    v
-                }
+                if v == 0.0 { 0.0 } else { v }
             }),
             bark_start: 0,
             bark_step: 1.2,
@@ -102,13 +106,9 @@ impl WatchMetadata {
             };
             // Withdrawal clears the wire, not the identity of its last sample.
             // Showing the same completed slot again must not give it a new clock.
-            if current.last_spectrum_psb == Some(receipt)
-                || prior.is_some_and(|p| {
-                    p.receipt.epoch == receipt.epoch
-                        && p.receipt.rate == receipt.rate
-                        && p.receipt.channels == receipt.channels
-                        && receipt.end <= p.receipt.end
-                })
+            if current
+                .last_spectrum_psb
+                .is_some_and(|last| last.covers(receipt))
             {
                 return;
             }
@@ -120,7 +120,6 @@ impl WatchMetadata {
                 row.last_spectrum_psb = Some(receipt);
                 row.spectrum_psb = Some(Arc::new(StampedPsb {
                     at: Instant::now(),
-                    receipt,
                     json,
                 }));
                 return;
