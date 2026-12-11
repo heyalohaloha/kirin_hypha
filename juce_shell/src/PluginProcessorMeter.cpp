@@ -68,7 +68,7 @@ void KirinHyphaProcessorBase::stageWatchChainAb (uint64_t window, const KirinWat
     using namespace hypha::live_compare;
     if (! window || watchWindows.selectedId() != window || role != Role::Post) return;
     const juce::ScopedTryLock lock (handleLock);
-    if (! lock.isLocked() || hyphaHandle == nullptr) return;
+    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
     if (menu == nullptr || isNonRealtime() || isHostRecording() || liveCompare.authority.restoring())
     { kirin_hypha_watch_chain_ab (hyphaHandle, nullptr, 0); return; }
     auto packet = *menu;
@@ -86,7 +86,8 @@ void KirinHyphaProcessorBase::stageWatchChainAb (uint64_t window, const KirinWat
     packet.channels = channels == 1 || channels == 2 ? static_cast<uint8_t> (channels) : 0u;
     const bool running = heartbeatLive() && hostTransportReport() == HostTransportReport::playing
         && !candidateHostInactive() && !candidateBypassed() && !status.interrupted && !status.finishing;
-    const bool qualified = candidate && status.active && running && !formatHeld && status.verdict == Verdict::accepted
+    const bool qualified = candidate && status.active && running && packet.channels != 0
+        && !formatHeld && status.verdict == Verdict::accepted
         && ! status.timingReentryPending && !status.preWaiting && referenceOutputSlot() == 0
         && (! status.preSelected || status.preAudible);
     if (candidate)
