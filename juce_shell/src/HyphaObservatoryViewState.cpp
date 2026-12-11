@@ -204,7 +204,7 @@ void View::setRunSummaryMode (bool active)
     if (showRunSummary == active)
         return;
     showRunSummary = active;
-    clearRunSummary();
+    runHistoryRevision.reset(); // One fresh typed read on return; keep the last accepted display.
     repaint (bodyArea);
 }
 
