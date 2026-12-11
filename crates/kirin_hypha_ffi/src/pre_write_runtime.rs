@@ -112,7 +112,8 @@ impl KirinHyphaEngine {
                     Arc::clone(&self.watch_share),
                     layout.channel_count(),
                 )
-                .with_capture_tracker(Arc::clone(&record_take_tracker)),
+                .with_capture_tracker(Arc::clone(&record_take_tracker))
+                .with_signal_state(Arc::clone(&signal_state)),
             );
             let sample_rate = self.sample_rate;
             Box::new(move || {

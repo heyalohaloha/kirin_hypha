@@ -231,6 +231,7 @@ impl KirinHyphaEngine {
                     layout.channel_count(),
                 )
                 .with_capture_tracker(Arc::clone(&record_take_tracker))
+                .with_signal_state(Arc::clone(&signal_state))
                 .with_audition(Arc::clone(&comparison_audition_active))
                 .with_spectrum(Arc::clone(&self.spectrum_runtime)),
             );
