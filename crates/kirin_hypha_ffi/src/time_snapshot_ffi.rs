@@ -264,7 +264,7 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
         };
         let span = session.time_source_span();
         let snapshot = session.snapshot();
-        let local = session.time_raw_tail(1).pop();
+        let local = session.time_raw_latest().cloned();
         let cutoff = snapshot.observed_frames;
         let lower = cutoff.saturating_sub(request.duration_frames);
         let local_main = if main_target != KIRIN_TARGET_DELTA {

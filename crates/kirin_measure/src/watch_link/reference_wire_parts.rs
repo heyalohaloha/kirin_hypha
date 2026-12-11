@@ -1,5 +1,6 @@
 //! Optional Reference extensions only after the prior Watch payload has fit.
 use super::ReferenceMeters;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 const METERS_CAP: &str = "\"reference_meters/1\"";
@@ -8,6 +9,7 @@ const FRESH: Duration = Duration::from_millis(1_500);
 pub(super) struct StampedMeters {
     pub(super) value: ReferenceMeters,
     entered: Instant,
+    json: OnceLock<Option<String>>,
 }
 
 impl StampedMeters {
@@ -15,7 +17,15 @@ impl StampedMeters {
         Self {
             value,
             entered: Instant::now(),
+            json: OnceLock::new(),
         }
+    }
+
+    // The writer serializes immutable snapshots outside the metadata lock.
+    fn wire_json(&self) -> Option<&str> {
+        self.json
+            .get_or_init(|| serde_json::to_string(&self.value).ok())
+            .as_deref()
     }
 
     fn live(&self, now: Instant) -> bool {
@@ -56,12 +66,12 @@ impl WireReference {
             .row
             .filter(|row| row.value.reference_revision == revision && row.live(offer.now));
         let (value, next) = if let Some(row) = live {
-            let Ok(json) = serde_json::to_string(&row.value) else {
+            let Some(json) = row.wire_json() else {
                 return self;
             };
             (json, Some(revision))
         } else if self.sent_revision == Some(revision) {
-            ("null".to_owned(), None)
+            ("null", None)
         } else {
             return self;
         };
@@ -71,7 +81,7 @@ impl WireReference {
             offer.max_bytes,
             "reference_meters",
             METERS_CAP,
-            &value,
+            value,
         ) {
             return self;
         }

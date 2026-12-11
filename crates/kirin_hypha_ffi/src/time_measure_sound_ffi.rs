@@ -37,7 +37,10 @@ fn read(engine: &KirinHyphaEngine) -> Result<KirinMeasureSoundView, u8> {
     let session = session.try_lock().map_err(|_| UNAVAILABLE)?;
     let span = session.time_source_span();
     let snapshot = session.snapshot();
-    let local = session.time_raw_tail(1).pop().ok_or(NO_ALIGNED_LOUDNESS)?;
+    let local = session
+        .time_raw_latest()
+        .cloned()
+        .ok_or(NO_ALIGNED_LOUDNESS)?;
     drop(session);
     let cutoff = snapshot.observed_frames;
     if span.channels != 2

@@ -101,10 +101,15 @@ void KirinHyphaEditor::chooseMeasureResultFile (std::uint64_t presentation)
         // A native dialog may call back before the editor's hidden-state timer.
         const auto showing = safe->isVisible() && (safe->getPeer() == nullptr || safe->isShowing());
         if (selected == juce::File {} || ! showing || ! safe->observatoryView.measureFilePresented()
-            || safe->informationBlockedByBlind()
-            || safe->processorRef.measureFilePresentation() != presentation)
+            || safe->informationBlockedByBlind())
         {
             safe->processorRef.cancelMeasureFile (request);
+            return;
+        }
+        if (safe->processorRef.measureFilePresentation() != presentation)
+        {
+            safe->processorRef.cancelMeasureFile (request);
+            safe->showActionNotice ("The displayed measurement is no longer available to save");
             return;
         }
         const auto result = safe->processorRef.writeMeasureFile (request, selected);

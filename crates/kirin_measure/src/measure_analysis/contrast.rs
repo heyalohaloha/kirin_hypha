@@ -239,13 +239,14 @@ fn weighted_shares(samples: &[f32], rate: u32, channels: usize) -> Option<[Optio
         .collect();
     let weight: [f64; HOP] =
         std::array::from_fn(|i| (i..SIZE).step_by(HOP).map(|k| hop_window[k].powi(2)).sum());
-    let bins: Vec<_> = (0..SIZE)
-        .map(|k| {
-            let hz = k.min(SIZE - k) as f64 * f64::from(rate) / SIZE as f64;
-            EDGES_HZ.partition_point(|edge| *edge <= hz)
-        })
-        .collect();
-    let present: [bool; BANDS] = std::array::from_fn(|i| bins[1..].contains(&i));
+    // Index the same positive and mirrored negative bins once. Neither
+    // membership tests for every inverse FFT nor nonexistent bands are needed.
+    let mut band_bins: [Vec<usize>; BANDS] = std::array::from_fn(|_| Vec::new());
+    for k in 1..SIZE {
+        let hz = k.min(SIZE - k) as f64 * f64::from(rate) / SIZE as f64;
+        band_bins[EDGES_HZ.partition_point(|edge| *edge <= hz)].push(k);
+    }
+    let present = band_bins.each_ref().map(|bins| !bins.is_empty());
     let mut planner = FftPlanner::<f64>::new();
     let forward = planner.plan_fft_forward(SIZE);
     let inverse = planner.plan_fft_inverse(SIZE);
@@ -257,7 +258,13 @@ fn weighted_shares(samples: &[f32], rate: u32, channels: usize) -> Option<[Optio
     ];
     let mut spectrum = vec![Complex64::default(); SIZE];
     let mut isolated = vec![Complex64::default(); SIZE];
-    let mut overlap: [Vec<f64>; BANDS] = std::array::from_fn(|_| vec![0.0; SIZE * channels]);
+    let mut overlap: [Vec<f64>; BANDS] = std::array::from_fn(|band| {
+        if present[band] {
+            vec![0.0; SIZE * channels]
+        } else {
+            Vec::new()
+        }
+    });
     // An absent band has no observation or meter. In particular, the
     // lowest sample rates must not depend on a silence-window report for
     // bands above Nyquist that were never isolated in this run.
@@ -287,16 +294,13 @@ fn weighted_shares(samples: &[f32], rate: u32, channels: usize) -> Option<[Optio
                 *slot = Complex64::new(sample * hop_window[i], 0.0);
             }
             forward.process_with_scratch(&mut spectrum, &mut scratch);
-            for (band, target) in overlap.iter_mut().enumerate() {
-                if !present[band] {
+            for (bins, target) in band_bins.iter().zip(&mut overlap) {
+                if bins.is_empty() {
                     continue;
                 }
-                for (i, dest) in isolated.iter_mut().enumerate() {
-                    *dest = if i != 0 && bins[i] == band {
-                        spectrum[i]
-                    } else {
-                        Complex64::default()
-                    };
+                isolated.fill(Complex64::default());
+                for &i in bins {
+                    isolated[i] = spectrum[i];
                 }
                 inverse.process_with_scratch(&mut isolated, &mut scratch);
                 for i in 0..SIZE {
@@ -308,7 +312,7 @@ fn weighted_shares(samples: &[f32], rate: u32, channels: usize) -> Option<[Optio
             let count = HOP.min(frames - start as usize);
             let mut offset = 0;
             for (i, gain) in weight.iter().enumerate().take(count) {
-                for band in &mut overlap {
+                for band in overlap.iter_mut().filter(|band| !band.is_empty()) {
                     for channel in 0..channels {
                         band[i * channels + channel] /= *gain;
                     }
@@ -335,7 +339,7 @@ fn weighted_shares(samples: &[f32], rate: u32, channels: usize) -> Option<[Optio
                 }
             }
         }
-        for band in &mut overlap {
+        for band in overlap.iter_mut().filter(|band| !band.is_empty()) {
             band.copy_within(HOP * channels.., 0);
             band[(SIZE - HOP) * channels..].fill(0.0);
         }

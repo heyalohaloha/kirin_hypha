@@ -65,7 +65,8 @@ impl MeterSession {
         self.time.tail(capacity)
     }
 
-    pub(crate) fn time_raw_latest(&self) -> Option<&TimeRawPoint> {
+    /// Latest exact observation without allocating a one-element history.
+    pub fn time_raw_latest(&self) -> Option<&TimeRawPoint> {
         self.time.latest()
     }
 
