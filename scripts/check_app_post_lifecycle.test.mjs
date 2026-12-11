@@ -136,12 +136,22 @@ test('REF commands admit a fresh verified choose and fence Change to actual reti
   assert.doesNotMatch(bind, /launchApplication|socket\(|CoreAudio/);
 });
 
-test('actual E observation follows the output write and every refused callback clears it', () => {
+test('actual E observation follows the output write and every refused owned callback clears it', () => {
   const render = readFileSync(new URL('../juce_shell/src/app_compare/AppCompareRefOutput.h', import.meta.url), 'utf8');
   const block = render.slice(render.indexOf('bool render ('), render.indexOf('private:'));
-  assert.equal((block.match(/return noOutput\(\)/g) || []).length, 4);
-  assert.doesNotMatch(block, /return false;/);
-  assert.ok(block.indexOf('out[ch][i] =') < block.indexOf('noteOutput (epoch);'));
+  const acquiredAt = block.indexOf('const auto revision');
+  assert.ok(acquiredAt > 0);
+  const beforeOwnership = block.slice(0, acquiredAt);
+  assert.match(beforeOwnership, /if \(! armed\(\)\) return false;\s*const EndpointAccess access \(endpointBusy\);\s*if \(! access.owns \|\| ! armed\(\)\) return false;/);
+  assert.equal((beforeOwnership.match(/return false;/g) || []).length, 2);
+  assert.doesNotMatch(beforeOwnership, /noteOutput|noOutput|audioReader/);
+  const owned = block.slice(acquiredAt);
+  assert.equal((owned.match(/return noOutput\(\)/g) || []).length, 4);
+  assert.doesNotMatch(owned, /return false;/);
+  assert.match(render, /observedOutputEpoch\(\) const noexcept\s*\{\s*if \(! armed\(\)[\s\S]*?return 0;/);
+  assert.match(render, /readerFenced\(\) const noexcept\s*\{ return ! armed\(\) && ! endpointBusy.load/);
+  const writeAt = owned.indexOf('out[ch][i] =');
+  assert.ok(writeAt >= 0 && owned.indexOf('noteOutput (epoch);') > writeAt);
   assert.match(block, /noteOutput \(epoch\);[\s\S]*?observedRevision.store \(revision, std::memory_order_release\);\s+return true;/);
   assert.match(render, /bool noOutput\(\) noexcept \{ noteOutput \(0\); return false; \}/);
   assert.match(render, /outputEpoch.store \(0, std::memory_order_release\);/);
@@ -283,7 +293,10 @@ test('capture stop falls closed without inferring a protected source or denied p
   assert.match(binding, /! isCurrent\(epoch\) \|\| ! sameSelectedSource\(proof\)/);
   assert.match(binding, /CaptureEnding::stoppedOrUnknown: return apply\(epoch, Event::captureUnavailable\)/);
   assert.match(binding, /CaptureEnding::permissionDenied: return apply\(epoch, Event::permissionDenied\)/);
-  assert.doesNotMatch(binding, /protectedSource|allowE|audioReady/);
+  // B-10511: only the typed protectedAudio ending may name protectedSource; unknown endings stay captureUnavailable.
+  assert.match(binding, /CaptureEnding::protectedAudio: return apply\(epoch, Event::protectedSource\)/);
+  assert.equal((binding.match(/protectedSource/g) || []).length, 1);
+  assert.doesNotMatch(binding, /allowE|audioReady/);
   const send = session();
   listening(send);
   assert.deepEqual(send(2, 'captureUnavailable'), { phase: 'listening' });
@@ -319,7 +332,8 @@ test('processor exposes only an authenticated non-RT product port, not a QA endp
   const body = read('src/PluginProcessorPostApp.cpp');
   assert.equal((body.match(/postAppPort->authenticatedProduct\(\)/g) || []).length, 2);
   assert.equal((body.match(/role == Role::Post && onPostAppControlThread\(\) && postAppPort/g) || []).length, 2);
-  assert.match(body, /heartbeatLive\(\), appRefOutput.observedOutputEpoch\(\)/);
+  assert.match(body, /const auto facts = currentPostAppHostFacts\(\);\s*return hypha::app_compare::presentAuthenticatedPostAppSnapshot\(\s*snapshot, facts.hostLive, appRefOutput.observedOutputEpoch\(\), facts.aEpoch\)/);
+  assert.match(body, /postAppOutputWitness.read \(host, heartbeatLive\(\), requested, after\)/);
   assert.match(body, /return Result::unavailable/);
   assert.doesNotMatch(body, /appRefTrialEndpoint|launchPostHelperMac|select\(/);
   assert.match(read('src/ProcessorPostAppMembers.h'), /std::unique_ptr<hypha::app_compare::PostHelperProcessorPort> postAppPort;/);
@@ -527,7 +541,10 @@ test('POST will not report ordinary A from a callback preceding the return reque
   const control = read('PluginProcessorPostApp.cpp');
   const callback = read('PluginProcessorAudition.cpp');
   assert.match(control, /postAppReturnAfterCallback.store\(hostProcessHeartbeatValue\(\)[\s\S]*postAppReturnRequested.store\(returning \? before.generation/);
-  assert.match(control, /witnessCallback > requestedAfter && witnessCallback == hostProcessHeartbeatValue\(\)/);
+  const witness = read('app_compare/PostAppOutputWitness.h');
+  assert.match(witness, /if \(before % 2 != 0 \|\| ! live \|\| requested == 0 \|\| host <= requestedAfter\)\s*return result;/);
+  assert.match(witness, /before == revision.load\(\) && epoch == requested && callback == host/);
+  assert.match(control, /postAppOutputWitness.read \(host, heartbeatLive\(\), requested, after\);\s*if \(hostProcessHeartbeatValue\(\) != host\)\s*return \{host, 0, 0, result.hostLive\};/);
   assert.match(callback, /postAppReturnRequested.load \(std::memory_order_acquire\) == appReturning[\s\S]*callback > postAppReturnAfterCallback.load/);
   assert.match(callback, /ordinaryPostUnchanged && ! referenceAttenuated && ! appRefOutput.armed\(\)/);
 });
@@ -568,15 +585,28 @@ test('same-turn effect revocation cannot be followed by APP transport activity',
   assert.match(code, /void serviceActive\(\) noexcept[\s\S]*! controlSessionAuthenticated\(lastEpoch\)[\s\S]*pollConfirmedChoice/);
 });
 
-test('APP native denial and protected audio keep their reasons without selecting E', () => {
-  const url = new URL('../juce_shell/src/app_compare/PostHelperMacProductOwner.h', import.meta.url);
-  const b = readFileSync(url, 'utf8');
-  const denied = b.slice(b.indexOf('// These are actual separately observed native terminal facts'),
-                         b.indexOf('child->armApprovedIngress'));
-  assert.match(denied, /Admission::permissionDenied\s*\|\| facts.permission == Admission::protectedAudio/);
-  assert.match(denied, /C::Event::permissionDenied : C::Event::protectedSource/);
-  assert.match(denied, /commands.observe\(lastEpoch, event\)[\s\S]*dispatchPostHelperEffect[\s\S]*return;/);
-  assert.doesNotMatch(denied, /select\(true\)|permission == Admission::unknown/);
+test('APP preserves verified refusal reasons and does not infer them from an unknown native end', () => {
+  const read = file => readFileSync(new URL('../juce_shell/src/app_compare/' + file, import.meta.url), 'utf8');
+  const owner = read('PostHelperMacProductOwner.h');
+  const from = owner.indexOf('if (availability == Native::unavailable');
+  const until = owner.indexOf('nativePermission = Admission::userPermitted;', from);
+  assert.ok(from >= 0 && until > from);
+  const unknown = owner.slice(from, until);
+  assert.match(unknown, /const auto rejected = child->observeNativeUnavailable\(commands\);[\s\S]*?dispatchPostHelperEffect\(\*this, lastEpoch, rejected.effect\)\)\s*child->retire\(route\);\s*return;/);
+  assert.doesNotMatch(unknown, /select\(true\)|enableApprovedAudition\(|armApprovedIngress\(/);
+  const session = read('PostHelperMacWorkerSession.h');
+  assert.match(session, /observeNativeUnavailable\(PostHelperRefCommands& owner\) noexcept[\s\S]*?owner.observeCaptureEnded\(epoch,[\s\S]*?Ending::stoppedOrUnknown\);/);
+  assert.match(session, /if \(permission == Admission::permissionDenied \|\| permission == Admission::protectedAudio\)\s*\{\s*retire\(route\);\s*return Result::retired;/);
+  const commands = read('PostHelperRefCommands.h');
+  assert.match(commands, /if \(permission == CaptureAdmission::permissionDenied\)\s*return observe\(epoch, Event::permissionDenied\);\s*if \(permission == CaptureAdmission::protectedAudio\)\s*return observe\(epoch, Event::protectedSource\);/);
+  assert.match(commands, /observeCaptureEnded\(std::uint64_t epoch, SourceEvidence proof,\s*CaptureEnding ending\) noexcept\s*\{\s*if \(! isCurrent\(epoch\) \|\| ! sameSelectedSource\(proof\)/);
+  assert.match(commands, /case CaptureEnding::permissionDenied: return apply\(epoch, Event::permissionDenied\);\s*case CaptureEnding::protectedAudio: return apply\(epoch, Event::protectedSource\);/);
+  assert.match(commands, /case CaptureEnding::stoppedOrUnknown: return apply\(epoch, Event::captureUnavailable\);/);
+  const lifecycle = read('PostHelperLifecycle.h');
+  assert.match(lifecycle, /case Event::permissionDenied:\s*return finish\(Reason::permission\);/);
+  assert.match(lifecycle, /case Event::protectedSource:\s*return finish\(Reason::protectedAudio\);/);
+  assert.match(lifecycle, /case Event::captureUnavailable:\s*return finish\(Reason::captureUnavailable\);/);
+  assert.match(lifecycle, /constexpr Outcome finish\(Reason reason\) noexcept[\s\S]*?return \{phase, restoreA \| retire, reason\};/);
 });
 
 test('product helper mounts only from a separately linked live native admission source', () => {
@@ -611,7 +641,7 @@ test('APP trial links its POST service and helper to the live native format', ()
   const service = read('src/app_compare/PostHelperMacService.cpp');
   assert.match(service, /verifyPostHelperLaunchAvailability\(mailbox, 1, HYPHA_POST_APP_PRODUCT_VERSION\)[\s\S]*owner\.serviceOneTurn\(evidence\)/);
   assert.doesNotMatch(service, /select\(true\)/);
-  assert.match(read('src/app_compare/PostHelperMacProductOwner.h'), /child->admittedOffer\(\)[\s\S]*format->identity\.sessionLow = offer\.challengeLow/);
+  assert.match(read('src/app_compare/PostHelperMacProductOwner.h'), /const auto hello = child->admittedOffer\(\);\s*auto& expected = facts.expected;[\s\S]*?expected.identity.sessionLow = hello.challengeLow;\s*expected.identity.sessionHigh = hello.challengeHigh;[\s\S]*?agreePostHelperAudioFormat\(hello, native, expected, facts.maximumFrameAgeNs\)/);
   const native = read('tools/app_compare_mac/HelperProductNativeAdmission.mm');
   assert.match(native, /@available\(macOS 14\.2, \*\)[\s\S]*NSAudioCaptureUsageDescription[\s\S]*currentNativeFormat\(\)/);
   assert.match(read('src/app_compare/PostHelperProductFacts.h'), /kAudioHardwarePropertyDefaultOutputDevice[\s\S]*kAudioDevicePropertyNominalSampleRate/);
@@ -643,8 +673,8 @@ test('POST callbacks that skip comparisons cannot prolong output evidence', () =
 test('active native APP transport retires before reading on changed independent format evidence', () => {
   const r = n => readFileSync(new URL('../juce_shell/src/app_compare/' + n, import.meta.url), 'utf8');
   const session = r('PostHelperMacWorkerSession.h');
-  assert.match(session, /stillMatchesPostHelperAudioFormat\(\*approvedIngress, epoch, expected, maximumAgeNs\)[\s\S]*retire\(route\);[\s\S]*audio.service\(/);
-  assert.match(r('PostHelperMacProductOwner.h'), /readAudio\(route, facts.permission, facts.expected, facts.maximumFrameAgeNs\)/);
+  assert.match(session, /if \(! stillMatchesPostHelperAudioFormat\(\*approvedIngress, epoch, expected, maximumAgeNs\)\s*\|\| ! verifyPostHelperMacSource\(channel, epoch, selectedSource\)\)\s*\{\s*retire\(route\);\s*return Result::retired;\s*\}\s*const auto result = audio.service\(/);
+  assert.match(r('PostHelperMacProductOwner.h'), /nativePermission = Admission::userPermitted;[\s\S]*?readAudio\(route, nativePermission, facts.expected, facts.maximumFrameAgeNs\)/);
 });
 
 test('verified native APP entry is visible before the first chooser without an audio claim', () => {
