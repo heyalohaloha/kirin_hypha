@@ -16,6 +16,7 @@ pub(super) struct Writer {
     pub(super) last_reverse_offer: Option<request::Target>,
     pub(super) last_published_acks: Vec<request::Ack>,
     pub(super) projection_version: Option<u64>,
+    reference_wire: reference_wire_parts::WireReference,
 }
 
 pub(super) struct WireProjection {
@@ -24,6 +25,7 @@ pub(super) struct WireProjection {
     facts: Vec<FacetState>,
     blind: bool,
     reverse: Option<ReverseProjection>,
+    reference_wire: reference_wire_parts::WireReference,
 }
 
 struct ReverseProjection {
@@ -40,6 +42,7 @@ impl WireProjection {
         writer.seq = self.seq;
         writer.facts = self.facts;
         writer.blind = self.blind;
+        writer.reference_wire = self.reference_wire;
         if let Some(reverse) = self.reverse {
             writer.published_view = reverse.published_view;
             writer.last_view = reverse.last_view;
@@ -267,6 +270,28 @@ impl Writer {
                 wire.insert_str(at, &extra);
             }
         }
+        let reference_wire = if reset {
+            reference_wire_parts::WireReference::default()
+        } else {
+            self.reference_wire
+        };
+        let reference_wire = reference_wire.append(
+            &mut wire,
+            reference_wire_parts::MetersOffer {
+                row: self.metadata.reference_meters.as_deref(),
+                revision: (!frame.blind)
+                    .then(|| {
+                        frame
+                            .mix_display
+                            .and_then(mix_display::Cached::reference_revision)
+                    })
+                    .flatten(),
+                mix_selected: mix_insert_at.is_some(),
+                in_link_from: prefix.len(),
+                now: std::time::Instant::now(),
+                max_bytes: MAX_WATCH_BYTES,
+            },
+        );
         let reverse = (!defer_view).then(|| ReverseProjection {
             published_view: if selected[..count].iter().any(|(name, _)| *name == "view") {
                 frame
@@ -292,6 +317,7 @@ impl Writer {
             facts,
             blind: frame.blind,
             reverse,
+            reference_wire,
         })
     }
 }

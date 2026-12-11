@@ -7,7 +7,7 @@ use crate::stereo_meter::{BalanceState, STEREO_FIELD_SIZE};
 #[path = "mix_display_spectrum.rs"]
 mod spectrum;
 use serde::Serialize;
-use spectrum::Spectrum;
+pub(super) use spectrum::Spectrum;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
@@ -257,6 +257,10 @@ struct Wire<'a> {
 }
 
 impl Cached {
+    pub(super) fn reference_revision(&self) -> Option<u64> {
+        self.sample.reference_lu.as_ref().map(ReferenceLu::revision)
+    }
+
     pub(super) fn render(&self, seq: u64) -> Option<String> {
         let mut encoded = self.encoded.borrow_mut();
         if encoded.as_ref().is_none_or(|(old, _)| *old != seq) {
@@ -315,7 +319,7 @@ struct Level {
 
 #[derive(PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Balance {
+pub(super) enum Balance {
     Numeric,
     LeftOnly,
     RightOnly,
@@ -323,15 +327,15 @@ enum Balance {
 }
 
 #[derive(PartialEq, Serialize)]
-struct Space {
-    correlation: Option<f64>,
-    balance_db: Option<f64>,
-    balance_state: Balance,
-    field_size: usize,
-    field_observations: u8,
-    field: Option<String>,
-    mono_sum_db: [Option<f64>; 32],
-    mono_sum_approximate_below_hz: Option<f64>,
+pub(super) struct Space {
+    pub(super) correlation: Option<f64>,
+    pub(super) balance_db: Option<f64>,
+    pub(super) balance_state: Balance,
+    pub(super) field_size: usize,
+    pub(super) field_observations: u8,
+    pub(super) field: Option<String>,
+    pub(super) mono_sum_db: [Option<f64>; 32],
+    pub(super) mono_sum_approximate_below_hz: Option<f64>,
 }
 
 fn rounded(value: Option<f64>, scale: f64) -> Option<f64> {
@@ -394,7 +398,7 @@ impl From<&MeterSessionSnapshot> for Sample {
     }
 }
 
-fn base64(bytes: &[u8]) -> String {
+pub(super) fn base64(bytes: &[u8]) -> String {
     const KEYS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut result = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {

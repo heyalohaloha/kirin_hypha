@@ -22,15 +22,6 @@
 //! ## heartbeat（必須配線）
 //! Measure Threadはheartbeatが約3秒止まるとInactiveへ移して結果をclearする。本FFIでは
 //! **`push_samples` が heartbeat を進める**。
-use std::ffi::CStr;
-use std::os::raw::{c_char, c_void};
-use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
 use kirin_measure::channel_layout::ChannelLayout;
 use kirin_measure::engine::SessionSummary;
 use kirin_measure::mono_sum::MONO_SUM_BAND_COUNT;
@@ -69,6 +60,14 @@ use kirin_measure::{
     PERCEPTUAL_DIFFERENCE_TIMELINE_CAPACITY, SPECTRUM_BAND_COUNT,
     SPECTRUM_DIFFERENCE_TIMELINE_CAPACITY, STEREO_FIELD_BINS, STEREO_FIELD_SIZE,
 };
+use std::ffi::CStr;
+use std::os::raw::{c_char, c_void};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub mod abi_contract;
 mod analysis_display_ffi;
 mod attack_ffi;
@@ -117,6 +116,7 @@ mod spectrum_mid_side_ffi;
 mod spectrum_view_abi;
 mod transport_block_ffi;
 mod watch_display_ffi;
+mod watch_reference_projection_ffi;
 use analysis_display_ffi::{to_c_absolute_batch, to_c_perceptual, to_c_perceptual_batch};
 pub use attack_ffi::*;
 pub use audition_admission_ffi::{kirin_hypha_begin_local_blind, kirin_hypha_end_local_blind};
