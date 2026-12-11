@@ -150,7 +150,9 @@ impl<'a> PreparedProbeWrite<'a> {
         now_ns: u64,
     ) -> Option<TestSignalReadout> {
         let (snapshot, press) = self.snapshot.zip(self.snapshot_press)?;
-        if gate.owning_signal_press(self.trial.route) != Some(press) {
+        if stages.checking_press(self.trial) != Some(press)
+            || gate.owning_signal_press(self.trial.route) != Some(press)
+        {
             return None;
         }
         snapshot.readout_for(stages.state(), now_ns)
@@ -171,13 +173,18 @@ impl<'a> PreparedProbeWrite<'a> {
         gate: &mut ProbeGate,
         expected: Trial,
     ) -> bool {
+        let Some(press) = stages.checking_press(expected) else {
+            return false;
+        };
         if self.trial != expected || !self.emitted_this_trial || !stages.interrupt(expected) {
             return false;
         }
         self.last_emitted_peak = None;
         self.snapshot = None;
         self.snapshot_press = None;
-        gate.stop_exact(expected.route);
+        if gate.owning_signal_press(expected.route) == Some(press) {
+            gate.stop_exact(expected.route);
+        }
         true
     }
 
@@ -189,13 +196,18 @@ impl<'a> PreparedProbeWrite<'a> {
         gate: &mut ProbeGate,
         evidence: VerdictEvidence,
     ) -> bool {
+        let Some(press) = stages.checking_press(evidence.trial) else {
+            return false;
+        };
         if self.trial != evidence.trial
             || !self.emitted_this_trial
             || !stages.conclude_after_write(evidence, self.offset == self.table.samples().len())
         {
             return false;
         }
-        if matches!(stages.state(), StageState::Stopped(_)) {
+        if matches!(stages.state(), StageState::Stopped(_))
+            && gate.owning_signal_press(self.trial.route) == Some(press)
+        {
             gate.stop_exact(self.trial.route);
         }
         self.last_emitted_peak = None;
@@ -216,18 +228,22 @@ impl<'a> PreparedProbeWrite<'a> {
         self.last_emitted_peak = None;
         self.snapshot = None;
         self.snapshot_press = None;
-        if stages.state() != StageState::Checking(self.trial) {
+        let Some(press) = stages.checking_press(self.trial) else {
             // A stale writer may not stop a newer trial or its gate.
             return WriteResult::PassThrough(Withhold::RouteChanged);
-        }
-        if facts.route != Some(self.trial.route) || facts.sample_rate != self.table.rate_hz() {
-            stages.withhold_trial(self.trial, Withhold::RouteChanged);
-            gate.stop();
-            return WriteResult::PassThrough(Withhold::RouteChanged);
-        }
+        };
         if self.offset >= self.table.samples().len() {
             // The gate was closed at completion; await the separate verdict.
             return WriteResult::PassThrough(Withhold::NotRequested);
+        }
+        if gate.owning_signal_press(self.trial.route) != Some(press) {
+            stages.withhold_trial(self.trial, Withhold::NotRequested);
+            return WriteResult::PassThrough(Withhold::NotRequested);
+        }
+        if facts.route != Some(self.trial.route) || facts.sample_rate != self.table.rate_hz() {
+            stages.withhold_trial(self.trial, Withhold::RouteChanged);
+            gate.stop_exact(self.trial.route);
+            return WriteResult::PassThrough(Withhold::RouteChanged);
         }
         if !(1..=4096).contains(&facts.frames)
             || !(1..=2).contains(&output.len())
@@ -236,7 +252,7 @@ impl<'a> PreparedProbeWrite<'a> {
                 .any(|channel| channel.len() != facts.frames as usize)
         {
             stages.withhold_trial(self.trial, Withhold::StateUnknown);
-            gate.stop();
+            gate.stop_exact(self.trial.route);
             return WriteResult::PassThrough(Withhold::StateUnknown);
         }
         let result = self.copy_authorized(gate.block(facts), output, facts.frames);
@@ -285,8 +301,11 @@ impl<'a> PreparedProbeWrite<'a> {
             self.last_emitted_peak = None;
             self.snapshot = None;
             self.snapshot_press = None;
+            let press = stages.checking_press(self.trial);
             stages.withhold_trial(self.trial, Withhold::StateUnknown);
-            gate.stop_exact(self.trial.route);
+            if press.is_some() && gate.owning_signal_press(self.trial.route) == press {
+                gate.stop_exact(self.trial.route);
+            }
             return WriteResult::PassThrough(Withhold::StateUnknown);
         }
         let result = self.block(stages, gate, facts, output);

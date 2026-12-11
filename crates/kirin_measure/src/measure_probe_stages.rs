@@ -98,6 +98,10 @@ impl ProbeStages {
         true
     }
 
+    pub(crate) fn checking_press(&self, trial: Trial) -> Option<u64> {
+        (self.state == StageState::Checking(trial)).then_some(self.last_press)
+    }
+
     /// Cancel only the current trial. Late completion for this trial cannot
     /// advance the plan, and a stale writer cannot cancel a different trial.
     pub fn interrupt(&mut self, trial: Trial) -> bool {
