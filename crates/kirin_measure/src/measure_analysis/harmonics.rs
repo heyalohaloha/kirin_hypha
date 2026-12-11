@@ -24,10 +24,13 @@ pub struct HarmonicReadback {
     pub fundamental_dbfs: f64,
     /// Consecutive orders starting at two, in request order.
     pub harmonics: Vec<DistortionDbc>,
-    /// Distortion power of exactly those requested orders.
-    pub thd: DistortionDbc,
-    /// Broadband residual power, excluding DC and the carrier.
-    pub thd_plus_noise: DistortionDbc,
+    /// All harmonic orders through 20 kHz, strictly below Nyquist.
+    /// Missing when no higher harmonic fits within that band.
+    pub thd: Option<DistortionDbc>,
+    pub thd_upper_frequency_hz: f64,
+    /// 20 Hz–20 kHz residual divided by total RMS in the same band.
+    /// Missing when the capture cannot establish that entire band.
+    pub thd_plus_noise: Option<DistortionDbc>,
 }
 
 pub fn coherent_harmonics(
@@ -76,34 +79,57 @@ pub fn coherent_harmonics(
         return None;
     }
     let dbc = |p: f64| 10.0 * (p.log10() - fundamental.log10());
-    let mut thd_upper = 0.0;
-    let mut unresolved = false;
+    let read_bin = |p: f64| {
+        if p <= bin_floor {
+            DistortionDbc::AtMost(dbc(bin_floor))
+        } else {
+            DistortionDbc::Observed(dbc(p))
+        }
+    };
     let harmonics = (2..=usize::from(highest_order))
-        .map(|order| {
-            let p = power(order * f);
-            if p <= bin_floor {
-                unresolved = true;
-                thd_upper += bin_floor;
-                DistortionDbc::AtMost(dbc(bin_floor))
-            } else {
-                thd_upper += p;
-                DistortionDbc::Observed(dbc(p))
-            }
-        })
+        .map(|order| read_bin(power(order * f)))
         .collect();
-    let residual: f64 = (1..=n / 2).filter(|&bin| bin != f).map(power).sum();
+
+    let high_bin_20k = (20_000 * n as u64 / u64::from(sample_rate_hz)) as usize;
+    let thd_end = high_bin_20k.min(n.div_ceil(2) - 1);
+    let last_order = thd_end / f;
+    let thd = if last_order >= 2 {
+        let mut upper = 0.0;
+        let mut unresolved = false;
+        for order in 2..=last_order {
+            let p = power(order * f);
+            unresolved |= p <= bin_floor;
+            upper += p.max(bin_floor);
+        }
+        Some(if unresolved {
+            DistortionDbc::AtMost(dbc(upper))
+        } else {
+            DistortionDbc::Observed(dbc(upper))
+        })
+    } else {
+        None
+    };
+
+    let low_bin_20hz = (20 * n as u64).div_ceil(u64::from(sample_rate_hz)) as usize;
+    let thd_plus_noise = (sample_rate_hz >= 40_000 && (low_bin_20hz..=high_bin_20k).contains(&f))
+        .then(|| {
+            let residual: f64 = (low_bin_20hz..=high_bin_20k)
+                .filter(|&bin| bin != f)
+                .map(power)
+                .sum();
+            let total = fundamental + residual;
+            let relative_db = |p: f64| 10.0 * (p.min(total).log10() - total.log10());
+            if residual <= residual_floor {
+                DistortionDbc::AtMost(relative_db(residual_floor))
+            } else {
+                DistortionDbc::Observed(relative_db(residual))
+            }
+        });
     Some(HarmonicReadback {
         fundamental_dbfs: 10.0 * fundamental.log10(),
         harmonics,
-        thd: if unresolved {
-            DistortionDbc::AtMost(dbc(thd_upper))
-        } else {
-            DistortionDbc::Observed(dbc(thd_upper))
-        },
-        thd_plus_noise: if residual <= residual_floor {
-            DistortionDbc::AtMost(dbc(residual_floor))
-        } else {
-            DistortionDbc::Observed(dbc(residual))
-        },
+        thd,
+        thd_upper_frequency_hz: 20_000.0_f64.min(f64::from(sample_rate_hz) / 2.0),
+        thd_plus_noise,
     })
 }
