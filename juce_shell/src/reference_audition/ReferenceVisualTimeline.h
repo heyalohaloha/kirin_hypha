@@ -16,7 +16,7 @@ struct VisualBinding
 {
     std::shared_ptr<const RuntimeSource> source;
     std::shared_ptr<const RuntimeDetailedMeasurement> overview;
-    juce::String key, presetId, presetRevisionId, checkId;
+    juce::String key, presetId, presetRevisionId, checkId, candidateId, cueId;
     std::int64_t hostRate = 0, hostAnchor = 0, sourceAnchor = 0, hostPosition = -1;
     int channels = 0;
     uint32_t boardRole = 0; // controller's actually selected C or V, not the requested board

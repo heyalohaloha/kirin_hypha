@@ -98,8 +98,9 @@ inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s
     if (!s.visualTimeline || !detail) return out;
     const auto& binding = s.visualTimeline->binding;
     const auto board = slot == 2 ? KIRIN_REF_BOARD_ROLE_C : slot == 1 ? KIRIN_REF_BOARD_ROLE_V : 0u;
-    if (binding.hidden || binding.boardRole != board || !binding.source
+    if (binding.hidden || binding.boardRole != board || !binding.source || role->selectionRetargeting
         || binding.presetId != role->presetId || binding.checkId != role->checkId
+        || role->candidateId.isEmpty() || binding.candidateId != role->candidateId || binding.cueId != role->cueId
         || binding.source->sourceFileSha256 != detail->sourceFileSha256
         || binding.source->sourcePcmSha256 != detail->sourcePcmSha256) return out;
     const auto& audio = binding.source->audio;
@@ -107,7 +108,8 @@ inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s
         return out;
     out.sample_rate = static_cast<uint32_t> (audio.sampleRateHz);
     out.song_end = audio.totalSampleFrames;
-    if (binding.sourceCueStartSample >= 0 && binding.sourceCueEndSample <= out.song_end)
+    if (role->cueId.isNotEmpty() && binding.sourceCueStartSample >= 0
+        && binding.sourceCueEndSample > binding.sourceCueStartSample && binding.sourceCueEndSample <= out.song_end)
     { out.cue_start = binding.sourceCueStartSample; out.cue_end = binding.sourceCueEndSample; }
     if (s.aWindowTarget.slot == slot && s.aWindowTarget.epoch != 0)
         out.a_window_blocks = static_cast<uint32_t> (std::clamp (binding.aDisplayWindowBlocks, 0, aWindowMaximumBlocks));
