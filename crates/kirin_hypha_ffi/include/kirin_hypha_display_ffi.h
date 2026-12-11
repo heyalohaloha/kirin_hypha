@@ -73,6 +73,14 @@ typedef struct {
 } KirinWatchReferenceMatchV1;
 void kirin_hypha_watch_reference_match(KirinHypha*, const KirinWatchReferenceMatchV1*, size_t);
 
+typedef struct {
+    uint64_t opaque_pre2, format_epoch;
+    uint32_t rate;
+    uint8_t channels, availability, placement, phase, reason, side, audio_qualified, format_state;
+    uint8_t return_state, tail_proof, reserved[2];
+} KirinWatchChainAbV1;
+void kirin_hypha_watch_chain_ab(KirinHypha*, const KirinWatchChainAbV1*, size_t);
+
 #ifdef __cplusplus
 }
 static_assert(sizeof(KirinPsbView) == 192, "PSB ABI drift");
