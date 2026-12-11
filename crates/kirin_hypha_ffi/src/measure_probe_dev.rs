@@ -96,6 +96,8 @@ pub struct DevMeasureProbeReservation {
     sample_rate_hz: u32,
     limit_cdbfs: i16,
     reference: ProbeTable,
+    initial_pilot: Box<[f32]>,
+    initial_program: [u8; 32],
     _pre_gate: ProbeGate,
     _post_mute: PostMute,
     completion: Option<MeasureCompletion>,
@@ -144,7 +146,17 @@ impl DevMeasureProbeReservation {
             .ok()?;
         // The only attached development worker needs an actual pilot.
         // A body-only plan belongs to a different, future capture runner.
-        if !(32..=4096).contains(&reference.sync_frames()) || Instant::now() >= run_deadline {
+        let pilot_frames = reference.sync_frames();
+        if !(32..=4096).contains(&pilot_frames) {
+            return None;
+        }
+        // Cache one exact prepared stage digest and its small pilot before
+        // starting. Each real capture need not allocate or hash a full sweep.
+        let initial = reference.attenuated_offline(limit_cdbfs, trial.peak_cdbfs)?;
+        let initial_program = initial.program_digest();
+        let initial_pilot = initial.samples().get(..pilot_frames)?.into();
+        drop(initial);
+        if Instant::now() >= run_deadline {
             return None;
         }
         let completion = owner.begin_local_result(context, planned_points)?;
@@ -171,6 +183,8 @@ impl DevMeasureProbeReservation {
             sample_rate_hz,
             limit_cdbfs,
             reference,
+            initial_pilot,
+            initial_program,
             _pre_gate: ProbeGate::default(),
             _post_mute: PostMute::default(),
             completion: Some(completion),
@@ -396,21 +410,12 @@ impl DevMeasureProbeReservation {
         {
             return Err(DelayError::NoProof);
         }
-        let emitted_program = self
-            .reference
-            .attenuated_offline(self.limit_cdbfs, trial.peak_cdbfs)
-            .ok_or(DelayError::Invalid)?;
-        let samples = emitted_program.samples();
-        if pre_end.checked_sub(pre_start.position) != Some(samples.len() as i64)
-            || !emitted.matches_program(&emitted_program)
+        if pre_end.checked_sub(pre_start.position) != Some(self.reference.samples().len() as i64)
+            || !emitted.matches_program_digest(self.initial_program)
         {
             return Err(DelayError::NoProof);
         }
-        let pilot_n = emitted_program.sync_frames();
-        let pilot = samples
-            .get(..pilot_n)
-            .filter(|pilot| pilot.len() >= 32)
-            .ok_or(DelayError::NoProof)?;
+        let pilot = &self.initial_pilot;
         // Align the search to where the PRE actually emitted, with a
         // bounded lag budget. Never construct missing samples at an edge.
         let offset = pre_start
@@ -418,7 +423,10 @@ impl DevMeasureProbeReservation {
             .checked_sub(post_host.start)
             .and_then(|n| usize::try_from(n).ok())
             .ok_or(DelayError::NoProof)?;
-        let requested = pilot_n.checked_add(max_lag).ok_or(DelayError::Invalid)?;
+        let requested = pilot
+            .len()
+            .checked_add(max_lag)
+            .ok_or(DelayError::Invalid)?;
         let channels = captured.channels();
         let pcm = captured.samples().ok_or(DelayError::NoProof)?;
         let end = offset.checked_add(requested).ok_or(DelayError::Invalid)?;
