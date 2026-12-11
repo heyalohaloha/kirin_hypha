@@ -14,7 +14,7 @@ constexpr auto visualization = typography::Composition::visualization;
 const auto postColour = juce::Colour (attack_ui::waveformColour), preColour = juce::Colour (attack_ui::preTraceColour);
 juce::Point<float> position (std::size_t at, std::size_t count, double level, juce::Rectangle<float> plot)
 {
-    return { plot.getX() + plot.getWidth() * static_cast<float> (at) / static_cast<float> (count > 1 ? count - 1 : 1),
+    return { plot.getX() + plot.getWidth() * static_cast<float> (at) / static_cast<float> (count - 1),
              plot.getBottom() - plot.getHeight() * static_cast<float> (std::clamp ((level + 120.0) / 120.0, 0.0, 1.0)) };
 }
 void edge (juce::Graphics& g, juce::Point<float> a, juce::Point<float> b, juce::Colour colour)
@@ -56,18 +56,9 @@ void measured (juce::Graphics& g, const double* points, const std::uint8_t* mask
 void allShape (juce::Graphics& g, const KirinAttackDetail& detail, juce::Rectangle<float> plot, juce::Colour colour)
 {
     const auto count = std::min (detail.shape_count, static_cast<std::uint32_t> (KIRIN_ATTACK_SHAPE_CAPACITY));
-    for (std::size_t i = 0; i < count; ++i)
-    {
-        if (! std::isfinite (detail.shape[i])) continue;
-        const auto current = position (i, count, detail.shape[i], plot);
-        if (i > 0 && std::isfinite (detail.shape[i - 1]))
-            edge (g, position (i - 1, count, detail.shape[i - 1], plot), current, colour);
-        else if (i + 1 == count || ! std::isfinite (detail.shape[i + 1]))
-        {
-            g.setColour (colour);
-            g.fillEllipse (current.x - .7f, current.y - .7f, 1.4f, 1.4f);
-        }
-    }
+    for (std::size_t i = 1; i < count; ++i)
+        if (std::isfinite (detail.shape[i - 1]) && std::isfinite (detail.shape[i]))
+            edge (g, position (i - 1, count, detail.shape[i - 1], plot), position (i, count, detail.shape[i], plot), colour);
 }
 }
 void paintEnvelopes (juce::Graphics& g, const Presentation& p, const Geometry& geometry,
