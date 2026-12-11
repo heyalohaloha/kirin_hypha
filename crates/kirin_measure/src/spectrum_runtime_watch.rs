@@ -10,6 +10,7 @@ const LIVE_FOR: Duration = Duration::from_millis(250);
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct WatchSpectrumProof {
     identity: SnapshotIdentity,
+    continuity: Option<u64>,
     written_at: Instant,
     frame_end: i64,
     sample_rate: u32,
@@ -28,7 +29,9 @@ impl WatchSpectrumProof {
     /// older cached bands are themselves fresh against that source's current input.
     pub(crate) fn may_retain(self, newest: Self, now: Instant, input_end: i64) -> bool {
         self.identity == newest.identity
+            && self.continuity == newest.continuity
             && self.sample_rate == newest.sample_rate
+            && self.frame_end <= newest.frame_end
             && self.is_fresh(now, input_end)
     }
 }
@@ -56,37 +59,45 @@ impl SpectrumRuntime {
             return None;
         }
 
-        let read =
-            |written_at: Option<Instant>, primary: &SpectrumFrame, side: Option<&SpectrumFrame>| {
-                let input_end = self.latest_presentation_end()?;
-                let proof = WatchSpectrumProof {
-                    identity: before,
-                    written_at: written_at?,
-                    frame_end: primary.presentation_end_samples,
-                    sample_rate: primary.sample_rate,
-                };
-                if !proof.is_fresh(now, input_end)
-                    || primary.generation != selection.generation
-                    || primary.scope != selection.scope
-                    || primary.sample_rate != self.sample_rate
-                {
-                    return None;
-                }
-                Some((
-                    proof,
-                    input_end,
-                    copy.then(|| WatchSpectrumFrames {
-                        primary: primary.clone(),
-                        side: side.cloned(),
-                    }),
-                ))
+        let read = |written_at: Option<Instant>,
+                    continuity: Option<u64>,
+                    primary: &SpectrumFrame,
+                    side: Option<&SpectrumFrame>| {
+            let input_end = self.latest_presentation_end()?;
+            let proof = WatchSpectrumProof {
+                identity: before,
+                continuity,
+                written_at: written_at?,
+                frame_end: primary.presentation_end_samples,
+                sample_rate: primary.sample_rate,
             };
+            if !proof.is_fresh(now, input_end)
+                || primary.generation != selection.generation
+                || primary.scope != selection.scope
+                || primary.sample_rate != self.sample_rate
+            {
+                return None;
+            }
+            Some((
+                proof,
+                input_end,
+                copy.then(|| WatchSpectrumFrames {
+                    primary: primary.clone(),
+                    side: side.cloned(),
+                }),
+            ))
+        };
 
         let frames = if selection.mid_side {
             // Both halves are from one stamped stereo aperture, never from two independent reads.
             let pair = self.latest_mid_side.try_lock().ok()?;
             let frame = pair.value.as_ref().filter(|_| pair.identity == before)?;
-            read(pair.spectrum_written_at, &frame.mid, Some(&frame.side))?
+            read(
+                pair.spectrum_written_at,
+                None,
+                &frame.mid,
+                Some(&frame.side),
+            )?
         } else {
             let history = self.history.try_lock().ok()?;
             let frame = history.value.newest().filter(|frame| {
@@ -94,7 +105,8 @@ impl SpectrumRuntime {
                     && frame.view == selection.view.to_abi()
                     && frame.channel_mode == selection.channel_mode()
             })?;
-            read(history.spectrum_written_at, frame, None)?
+            let (_, _, continuity) = history.value.continuity_span()?;
+            read(history.spectrum_written_at, Some(continuity), frame, None)?
         };
         (self.is_enabled() && before == self.current_snapshot_identity()).then_some(frames)
     }
