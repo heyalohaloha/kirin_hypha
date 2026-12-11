@@ -24,6 +24,7 @@ pub struct LocalWatchDisplay {
     metadata: Arc<WatchMetadata>,
     channels: usize,
     tracker: Option<Arc<crate::record_take::RecordTakeTracker>>,
+    audition_active: Option<Arc<AtomicBool>>,
     writer: Mutex<Writer>,
 }
 
@@ -39,6 +40,7 @@ impl LocalWatchDisplay {
             metadata,
             channels,
             tracker: None,
+            audition_active: None,
             writer: Mutex::default(),
         }
     }
@@ -48,6 +50,11 @@ impl LocalWatchDisplay {
         tracker: Arc<crate::record_take::RecordTakeTracker>,
     ) -> Self {
         self.tracker = Some(tracker);
+        self
+    }
+
+    pub fn with_audition(mut self, active: Arc<AtomicBool>) -> Self {
+        self.audition_active = Some(active);
         self
     }
 
@@ -274,6 +281,10 @@ impl LocalWatchDisplay {
         writer.suppress_optional_view_facts = !fresh_scope || signal == SignalState::Bypassed;
         // The writer knows about a stop before the editor's next stage callback.
         writer.suppress_signal_view_facts = signal != SignalState::Active;
+        writer.suppress_pair_view_facts = self
+            .audition_active
+            .as_ref()
+            .is_some_and(|active| active.load(Ordering::Acquire));
         let append_pre = |wire: &mut String| {
             if post && !blind && fresh_scope && view.is_some_and(|(v, _)| v.has_meter_detail()) {
                 if let Some(((observation, source), stamp)) = mix_inputs {
