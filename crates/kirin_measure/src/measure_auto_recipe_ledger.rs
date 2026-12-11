@@ -124,6 +124,7 @@ impl AutoRecipeLedger {
             }
             prior = Some(recipe.item as usize);
             if recipe.item == AutoItem::Hardware
+                || context.plan.calibration_id.is_some()
                 || !same_environment(reference, context)
                 || !valid_pair_identity(
                     &context.project_hash,

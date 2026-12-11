@@ -112,7 +112,10 @@ impl DevMeasureProbeReservation {
         planned_points: NonZeroU32,
         run_deadline: Instant,
     ) -> Option<Self> {
-        if context.source != Source::Signal || Instant::now() >= run_deadline {
+        if context.source != Source::Signal
+            || context.plan.calibration_id.is_some()
+            || Instant::now() >= run_deadline
+        {
             return None;
         }
         let stages = ProbeStages::prepare(route, limit_cdbfs)?;
