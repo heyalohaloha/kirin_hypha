@@ -76,7 +76,7 @@ inline juce::String verify (const RuntimeSource& source, PathRevision pathRevisi
             if (auto* direct = dynamic_cast<VerifiedInput*> (input.get()); direct && direct->takeReadFailure())
                 return "reference_source_revalidating";
             if (!reader) return "reference_source_decode_failed";
-            if (static_cast<std::int64_t> (std::llround (reader->sampleRate)) != source.audio.sampleRateHz
+            if (!(std::abs (reader->sampleRate - static_cast<double> (source.audio.sampleRateHz)) < 0.5)
                 || reader->numChannels != source.audio.channels || reader->lengthInSamples != source.audio.totalSampleFrames)
                 return "reference_source_audio_mismatch";
             RuntimeFileRevision after;
@@ -107,7 +107,7 @@ inline juce::String verify (const RuntimeSource& source, PathRevision pathRevisi
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (std::make_unique<BorrowedInput> (stream)));
     if (stream.readFailed()) return "reference_source_read_failed";
     if (reader == nullptr) return "reference_source_decode_failed";
-    if (static_cast<std::int64_t> (std::llround (reader->sampleRate)) != source.audio.sampleRateHz
+    if (!(std::abs (reader->sampleRate - static_cast<double> (source.audio.sampleRateHz)) < 0.5)
         || reader->numChannels != source.audio.channels || reader->lengthInSamples != source.audio.totalSampleFrames)
         return "reference_source_audio_mismatch";
     if (!stream.revision (after) || !pathRevision (path, pathAfter)) return "reference_source_read_failed";
