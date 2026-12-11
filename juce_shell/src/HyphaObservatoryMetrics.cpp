@@ -261,7 +261,7 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
         text_style::drawEllipsized (
             g,
             comparison_presentation::statusText (observatoryFrame.comparison_state,
-                                                  observatoryFrame.comparison_reason),
+                                                  observatoryFrame.comparison_reason, observatoryFrame.meter_stalled != 0),
             statusArea.reduced (4, 1), juce::Justification::centred);
     }
     else if (compact && density != Density::compact)
