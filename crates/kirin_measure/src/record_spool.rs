@@ -70,13 +70,27 @@ impl RecordSpool {
             .create_new(true)
             .write(true)
             .open(&path)?;
-        let reader_seed = OpenOptions::new().read(true).open(&path)?;
+        let reader_seed = match OpenOptions::new().read(true).open(&path) {
+            Ok(reader) => reader,
+            Err(error) => {
+                // We own this newly created file, but no spool/Shared owner
+                // exists yet to clean it up. Close before unlinking on Windows.
+                drop(writer);
+                let _ = std::fs::remove_file(&path);
+                return Err(error);
+            }
+        };
 
         // POSIX keeps both open file descriptions alive after unlink and removes the spool
         // automatically on normal exit or crash. Windows retains the explicit path for Drop.
         #[cfg(unix)]
         let retained_path = {
-            std::fs::remove_file(&path)?;
+            if let Err(error) = std::fs::remove_file(&path) {
+                drop(reader_seed);
+                drop(writer);
+                let _ = std::fs::remove_file(&path);
+                return Err(error);
+            }
             None
         };
         #[cfg(not(unix))]
