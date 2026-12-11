@@ -158,8 +158,11 @@ DynamicsHops kirinHops (const RuntimeDetailedMeasurement& measurement, std::int6
             hops[DynamicsFact::onset][index - first] = static_cast<double> (onset[index]) / 32'767.0;
     }
     hops[DynamicsFact::attack].assign (count, nan);
-    for (std::size_t index = 0; index < count; ++index)
-        if (index < hops[DynamicsFact::peak].size() && index < hops[DynamicsFact::lufsM].size())
+    // Arrays can both contain values even when their local indices refer to
+    // different sample intervals. ATTACK needs a peak and LUFS-M from the same interval.
+    if (measurement.waveform && measurement.loudness && measurement.loudness->hopSamples > 0
+        && measurement.waveform->framesPerBin == measurement.loudness->hopSamples)
+        for (std::size_t index = 0; index < count; ++index)
             hops[DynamicsFact::attack][index] = attackOf (hops[DynamicsFact::peak][index], hops[DynamicsFact::lufsM][index]);
     return hops;
 }

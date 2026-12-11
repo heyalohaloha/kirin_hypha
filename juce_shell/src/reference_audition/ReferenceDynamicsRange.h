@@ -85,4 +85,11 @@ private:
     std::vector<KirinReferenceVisualBin> held;
     std::shared_ptr<const std::vector<KirinReferenceVisualBin>> published;
 };
+
+inline int exactTicksPerHop (std::int64_t sourceHop, std::int64_t rate) noexcept
+{
+    if (rate < 10 || rate % 10 != 0 || sourceHop <= 0 || sourceHop % (rate / 10) != 0) return 0;
+    const auto ticks = sourceHop / (rate / 10);
+    return ticks <= DynamicsTicks::capacity ? static_cast<int> (ticks) : 0;
+}
 }

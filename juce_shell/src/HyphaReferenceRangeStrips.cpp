@@ -360,20 +360,28 @@ bool paintCueRangeStrips (juce::Graphics& g, juce::Rectangle<float> bounds, cons
     const auto* measurement = cueMeasurement (state);
     const auto rate = measurement != nullptr ? static_cast<double> (measurement->audio.sampleRateHz) : 48'000.0;
     Sides sides;
-    if (measurement != nullptr)
+    auto measuredPart = state.cuePart;
+    if (measurement != nullptr && measurement->audio.totalSampleFrames > 0)
     {
-        const auto start = std::isfinite (state.cueStartSeconds) ? std::llround (state.cueStartSeconds * rate) : 0;
-        const auto end = std::isfinite (state.cueEndSeconds) ? std::llround (state.cueEndSeconds * rate) : measurement->audio.totalSampleFrames;
-        sides.other = reference_audition::kirinHops (*measurement, start, end);
+        const auto frames = measurement->audio.totalSampleFrames;
+        const auto length = static_cast<double> (frames) / rate;
+        const bool haveBounds = std::isfinite (state.cueStartSeconds) && std::isfinite (state.cueEndSeconds)
+            && state.cueStartSeconds >= 0.0 && state.cueEndSeconds > state.cueStartSeconds
+            && state.cueEndSeconds <= length && state.cueSubstitute != CueSubstitute::wholeSong;
+        const auto start = haveBounds ? std::llround (state.cueStartSeconds * rate) : 0;
+        const auto end = haveBounds ? std::llround (state.cueEndSeconds * rate) : frames;
+        const bool haveCue = haveBounds && start < end && end <= frames;
+        sides.other = reference_audition::kirinHops (*measurement, haveCue ? start : 0, haveCue ? end : frames);
+        if (!haveCue) measuredPart = reference_audition::CuePart::whole;
         sides.crestName = reference_audition::crestLabel (measurement);
     }
     const auto timeline = state.visualTimeline;
     const auto& ticks = timeline ? timeline->aTicks : nullptr;
     const auto window = timeline ? std::clamp (timeline->binding.matchWindowBlocks, minimumATicks, reference_audition::DynamicsTicks::capacity) : 0;
     const auto used = ticks ? std::min (static_cast<int> (ticks->size()), window) : 0;
-    const auto binsPerHop = sides.other.hopSamples > 0
-        ? std::max (1, static_cast<int> (std::llround (static_cast<double> (sides.other.hopSamples) * 10.0 / rate))) : 1;
-    if (used >= minimumATicks)
+    const auto binsPerHop = sides.other.hopSamples > 0 && measurement != nullptr
+        ? reference_audition::exactTicksPerHop (sides.other.hopSamples, measurement->audio.sampleRateHz) : 1;
+    if (binsPerHop > 0 && used >= minimumATicks)
         sides.a = reference_audition::aggregateHops (ticks->data() + (ticks->size() - static_cast<size_t> (used)), static_cast<size_t> (used),
                                                      binsPerHop, timeline->aTickChannels);
     sides.aReady = sides.a.size() > 0;
@@ -387,9 +395,13 @@ bool paintCueRangeStrips (juce::Graphics& g, juce::Rectangle<float> bounds, cons
     surface_material::paintPanel (g, bounds, 0.72f);
     window_material::paintInterior (g, frame, bounds);
     help::note (bounds.withHeight (28.0f), help_text::strips);
-    const auto aLegend = sides.aReady ? "A LAST " + juce::String (juce::roundToInt (used / 10.0)) + " s" : juce::String ("A WAITING");
+    const auto usedTicks = static_cast<int> (sides.a.size()) * binsPerHop;
+    const auto usedSeconds = usedTicks % 10 == 0 ? juce::String (usedTicks / 10) : juce::String (usedTicks / 10.0, 1);
+    const auto aLegend = sides.aReady
+        ? "A LAST " + usedSeconds + " s"
+        : binsPerHop == 0 ? i18n::tr ("A WINDOW NOT COMPARABLE") : juce::String ("A WAITING");
     paintReferenceHeader (g, bounds, binding.toUpperCase(),
-        aLegend + " / " + cuePartLegend ("C", state.cuePart, nan, nan, false)
+        aLegend + " / " + cuePartLegend ("C", measuredPart, nan, nan, false)
                 + (anyHeard && ! matched ? " / LEVEL NOT MATCHED" : ""), context);
     paintRows (g, bounds.reduced (14.0f, 8.0f), prepared, sides, context);
     return true;

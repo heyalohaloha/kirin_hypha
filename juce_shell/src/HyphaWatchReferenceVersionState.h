@@ -1,5 +1,6 @@
 #pragma once
 #include "HyphaWatchReferenceState.h"
+#include "kirin_hypha_reference_board_ffi.h"
 #include "reference_audition/ReferenceVersionIdentify.h"
 #include <algorithm>
 #include <cmath>

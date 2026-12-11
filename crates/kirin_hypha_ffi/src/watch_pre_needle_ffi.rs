@@ -43,15 +43,18 @@ pub unsafe extern "C" fn kirin_hypha_watch_pre_needle(
             (display_pre_db.is_finite()
                 && pre.is_finite()
                 && (pre - display_pre_db).abs() < 0.000_001)
-                .then_some(display_pre_db)
+                .then_some(pre)
         });
+        // A local baseline can still be shown without a qualified PRE/POST
+        // publication. Its generation must not masquerade as a paired observation.
+        let proved_scope = proof.and(scope.as_ref());
         engine.watch_share.observe_pre_needle(Some(PreNeedleInput {
             face,
             status,
             reference_revision: revision,
             post,
-            epoch: scope.as_ref().map(|s| s.measurement_epoch),
-            generation: scope.as_ref().map(|s| s.generation),
+            epoch: proved_scope.map(|s| s.measurement_epoch),
+            generation: proved_scope.map(|s| s.generation),
             until: proof.map(|p| p.until),
             pre_now_db: proved_display,
             psr_preparing: display_window_pending

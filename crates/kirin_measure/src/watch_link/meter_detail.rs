@@ -142,7 +142,11 @@ pub(super) fn append(
             }
         })
     };
-    let tp_window = snapshot.stereo.true_peak_full_400ms
+    // B08 describes the left/right measuring aperture, not a mono Centre window.
+    let has_lr_role = snapshot.layout.index_of(ChannelRole::Left).is_some()
+        || snapshot.layout.index_of(ChannelRole::Right).is_some();
+    let tp_window = has_lr_role
+        && snapshot.stereo.true_peak_full_400ms
         && snapshot.continuous_observed_frames >= u64::from(snapshot.sample_rate / 10 * 4);
     let tp = |role| {
         tp_window
@@ -155,6 +159,25 @@ pub(super) fn append(
             .flatten()
     };
     let tp_max = number(snapshot.summary.max_true_peak);
+    let tp_lower = snapshot
+        .summary
+        .max_true_peak
+        .filter(|x| (-400.0..=400.0).contains(x))
+        .map(|x| {
+            // Rounding an unfinished maximum up would overstate the proven bound.
+            let hundredths = (x * 100.0).floor();
+            let rounded = hundredths / 100.0;
+            let bound = if rounded > x {
+                (hundredths - 1.0) / 100.0
+            } else {
+                rounded
+            };
+            if bound == 0.0 {
+                0.0
+            } else {
+                bound
+            }
+        });
     let plr = number(snapshot.plr);
     let track = p.context == 1;
     let low = if p.scale == 0 { -60.0 } else { -36.0 };
@@ -196,7 +219,7 @@ pub(super) fn append(
             "ready"
         },
         max_true_peak_dbtp: (!p.coverage_pending).then_some(tp_max).flatten(),
-        max_true_peak_lower_bound_dbtp: p.coverage_pending.then_some(tp_max).flatten(),
+        max_true_peak_lower_bound_dbtp: p.coverage_pending.then_some(tp_lower).flatten(),
         plr_state: if track {
             "unsupported"
         } else if p.coverage_pending {

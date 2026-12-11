@@ -195,6 +195,7 @@ namespace hypha::reference_audition
         bool versionAuto = false; // 選んでいる Version は AUTO が選んだ（AUTO が選び直せる）
         bool separateComparisons = false, versionReady = false, checkReady = false;
         int comparisonSlot = 2, audibleComparisonSlot = 0;
+        int renderedComparisonSlot = 0;  // latest audio block output, not requested selection
         bool versionArmable = false, checkArmable = false;
         // B（REF）。選んだ B SET と曲、その役の状態（referenceSelection）。
         std::shared_ptr<const Snapshot> referenceSelection;

@@ -45,6 +45,8 @@ juce::Image View::createCaptureImage (int pixelWidth, int pixelHeight,
     frame.runSummary = runSummary;
     frame.observatoryFrame = observatoryFrame;
     frame.frameAvailable = frameAvailable;
+    if (selectedDomain == Domain::space)
+        frame.monoSumHistory = monoSumHistory;  // Freeze only the measured history, never the live display driver.
     frame.timePresentation = timePresentation;
     frame.sessionCoverage = sessionCoverage;
     frame.haveSessionCoverage = haveSessionCoverage;
@@ -77,6 +79,9 @@ juce::Image View::createCaptureImage (int pixelWidth, int pixelHeight,
         // A later live meter or chain must not fill gaps in a frozen chart.
         frame.frameAvailable = levelInspection.packetFrameAvailable;
         frame.observatoryFrame = frame.frameAvailable ? levelInspection.packetFrame : KirinObservatoryFrame {};
+        // Watch has no pinned receipt here; the latest PSR/CREST must not cross the HOLD boundary.
+        frame.watchDisplay = {};
+        frame.watchDisplayAvailable = false;
         frame.chainSnapshotAvailable = levelInspection.chainSnapshot.count > 0u;
         frame.chainSnapshot = levelInspection.chainSnapshot;
         frame.chainPoints = levelInspection.chainPoints;

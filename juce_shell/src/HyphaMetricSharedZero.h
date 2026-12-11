@@ -35,13 +35,14 @@ public:
         : root (std::move (directory)), owner (juce::Uuid().toString().removeCharacters ("-")) {}
 
     bool publish (const juce::String& scope, const SharedReferenceZero& zero,
-                  juce::int64 now = juce::Time::currentTimeMillis())
+                  juce::int64 now = juce::Time::currentTimeMillis(), bool retiring = false)
     {
-        if (!validScope (scope) || !metric (zero.face)) return false;
+        if (!validScope (scope) || !metric (zero.face)
+            || (retiring && zero.status != Status::unavailable)) return false;
         auto& slot = writes[index (zero.face)];
         // Scope or state changes wait at most one refresh interval. Old files
         // cannot be refreshed by calls suppressed by this rate limit.
-        if (slot.at != 0 && now >= slot.at && now - slot.at < refreshMs) return false;
+        if (!retiring && slot.at != 0 && now >= slot.at && now - slot.at < refreshMs) return false;
         const auto text = encoded (scope, owner, zero, now);
         const auto target = file (scope, zero.face);
         if (text.isEmpty() || root.isSymbolicLink() || target.isSymbolicLink()

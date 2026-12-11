@@ -2,6 +2,7 @@
 #include "reference_audition/ReferenceAuditionController.h"
 #include "reference_audition/ReferenceKirinSpectrum.h"
 #include "kirin_hypha_display_ffi.h"
+#include "kirin_hypha_reference_board_ffi.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -51,10 +52,17 @@ inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s
     out.keys[3] = role->cueId.isNotEmpty() ? opaque ("cue", cue) : 0u;
     out.keys[4] = cueSelected ? (out.keys[3] ? opaque ("cue_scope", cue) : 0u)
         : out.keys[2] ? opaque ("song_scope", song) : 0u;
-    const bool following = s.followA && role->followA && slot != 1;
+    const bool selectionChanging = role->selectionRetargeting || role->songSwitchSettling
+        || (slot == 3 && s.selectedSongId.isNotEmpty() && s.selectedSongId != song);
+    const bool confirmedRole = slot != 1 && out.keys[2] && !selectionChanging
+        && (slot != 3 || s.selectedSongId == song) && role->state == RuntimeState::ready;
+    const bool following = confirmedRole && s.followA && role->followA;
     out.follow_mode = following ? out.role : 0u;
-    if (following) out.follow_offset_s = role->followOffsetSeconds;
-    if (slot != 1 && out.keys[3] && !role->selectionRetargeting && role->state == RuntimeState::ready)
+    // The default 0 seconds does not prove a FOLLOW mapping exists yet.
+    if (following && role->transportPositionValid && (role->followHostRateSample >= 0 || role->followOutside != 0))
+        out.follow_offset_s = role->followOffsetSeconds;
+    const bool confirmedCue = confirmedRole && out.keys[3];
+    if (confirmedCue)
     {
         out.flags |= 4u;
         if (!following && !s.followA && (role->cueLoops || role->cueWraps)) out.flags |= 8u;
@@ -68,23 +76,24 @@ inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s
         {
             const auto found = std::find_if (allowed.begin(), allowed.end(), [&] (const char* name) { return role->viewBindings[i] == name; });
             if (found != allowed.end()) out.view_names[i] = static_cast<uint8_t> (found - allowed.begin() + 1);
-            if (role->state == RuntimeState::ready || role->state == RuntimeState::verifying)
+            if (selectionChanging)
+            {
+                if (out.view_names[i] != 0) out.view_ready[i] = 1u;
+            }
+            else if (role->state == RuntimeState::ready || role->state == RuntimeState::verifying)
             {
                 const auto id = out.view_names[i];
                 const auto hasSpectrum = [&] (double top)
                 {
                     const auto inBand = [top] (double hz) { return std::isfinite (hz) && hz >= 20.0 && hz <= top; };
-                    // C's visible FREQ uses the Cue curve first, not an unrelated whole-source array.
-                    if (const auto& cue = role->cueSpectrum; cue != nullptr)
-                    {
-                        const auto size = cue->centersHz.size();
-                        return size > 0 && cue->medianDb.size() == size && cue->p10Db.size() == size
-                            && cue->p90Db.size() == size && std::any_of (cue->centersHz.begin(), cue->centersHz.end(), inBand);
-                    }
-                    if (!detail || !detail->spectrum) return false;
-                    const auto& track = *detail->spectrum;
-                    return track.bandCentersHz.size() == track.medianMillidbfs.size()
-                        && std::any_of (track.bandCentersHz.begin(), track.bandCentersHz.end(), inBand);
+                    // C42 readiness describes the selected scope, not a substitute
+                    // curve that the local panel can explicitly label while waiting.
+                    const auto& selected = cueSelected ? role->cueSpectrum : role->songSpectrum;
+                    if (!selected) return false;
+                    const auto size = selected->centersHz.size();
+                    return size > 0 && selected->medianDb.size() == size && selected->p10Db.size() == size
+                        && selected->p90Db.size() == size
+                        && std::any_of (selected->centersHz.begin(), selected->centersHz.end(), inBand);
                 };
                 const bool ready = (id == 2 || id == 3) ? hasSpectrum (id == 3 ? 300.0 : 20000.0)
                     : detail != nullptr && (id == 1 ? detail->waveform.has_value()
@@ -95,14 +104,17 @@ inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s
             }
         }
     }
+    if (slot == 3 && s.selectedSongId.isEmpty()) return out;
+    if (selectionChanging) { out.measure_state = 1u; return out; }
     out.measure_state = cueSelected ? (role->cueLevelAvailable && role->cueSpectrum ? 2u : 0u)
         : (role->songSpectrum && std::isfinite (role->songIntegratedLoudness) ? 2u : 0u);
     if (!out.measure_state && role->state == RuntimeState::verifying) out.measure_state = 1u;
     if (!s.visualTimeline || !detail) return out;
     const auto& binding = s.visualTimeline->binding;
     const auto board = slot == 2 ? KIRIN_REF_BOARD_ROLE_C : slot == 1 ? KIRIN_REF_BOARD_ROLE_V : 0u;
-    if (binding.hidden || binding.boardRole != board || !binding.source
+    if (binding.hidden || binding.boardRole != board || !binding.source || role->selectionRetargeting
         || binding.presetId != role->presetId || binding.checkId != role->checkId
+        || role->candidateId.isEmpty() || binding.candidateId != role->candidateId || binding.cueId != role->cueId
         || binding.source->sourceFileSha256 != detail->sourceFileSha256
         || binding.source->sourcePcmSha256 != detail->sourcePcmSha256) return out;
     const auto& audio = binding.source->audio;
@@ -110,10 +122,17 @@ inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s
         return out;
     out.sample_rate = static_cast<uint32_t> (audio.sampleRateHz);
     out.song_end = audio.totalSampleFrames;
-    if (binding.sourceCueStartSample >= 0 && binding.sourceCueEndSample <= out.song_end)
+    if (role->cueId.isNotEmpty() && binding.sourceCueStartSample >= 0
+        && binding.sourceCueEndSample > binding.sourceCueStartSample && binding.sourceCueEndSample <= out.song_end)
     { out.cue_start = binding.sourceCueStartSample; out.cue_end = binding.sourceCueEndSample; }
-    if (s.aWindowTarget.slot == slot && s.aWindowTarget.epoch != 0)
-        out.a_window_blocks = static_cast<uint32_t> (std::clamp (binding.aDisplayWindowBlocks, 0, aWindowMaximumBlocks));
+    // Version does not use this A window, and SONG's A timeline is from start.
+    if (slot != 1 && cueSelected && s.visualPreferences
+        && s.aWindowTarget.slot == slot && s.aWindowTarget.epoch != 0)
+    {
+        const auto wanted = s.visualPreferences->aWindows().blocksOf (slot, binding.cueLengthBlocks);
+        if (wanted > 0 && wanted <= aWindowMaximumBlocks && binding.aDisplayWindowBlocks == wanted)
+            out.a_window_blocks = static_cast<uint32_t> (wanted);
+    }
     return out;
 }
 }

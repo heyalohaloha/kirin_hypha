@@ -320,9 +320,16 @@ void KirinHyphaProcessorBase::serviceReferenceMetrics()
         controller = referenceAuditionController;
         engine = analysisApplication.isReady() ? analysisApplication.generation() : 0;
     }
+    const auto retirePublishedMetricZeros = [&]
+    {
+        if (!metricChainDemand.currentOwnership (scope)) return;
+        for (std::size_t i = 0; i < 3; ++i)
+            shareMetricZero (scope, hypha::metric_needle::referenceZero ({}, false, sampleRate, channels, i), true);
+    };
     if (!controller)
     {
         shareLuZero ({});
+        retirePublishedMetricZeros();
         serviceReferenceLu (nullptr);
         metricChainDemand.selectionOwnership (scope, false, false);
         return;
@@ -335,6 +342,7 @@ void KirinHyphaProcessorBase::serviceReferenceMetrics()
         // alive until cancellation completes, even after this processor yields.
         controller->setMetricObservationEnabled (false);
         controller->setMetricOwnershipLease ({});
+        retirePublishedMetricZeros();
         // An unselected POST may publish availability only while no selected
         // owner holds the common lease. Release immediately, never monopolise it.
         const auto lease = metricChainDemand.ownership (scope);
@@ -464,15 +472,18 @@ void KirinHyphaProcessorBase::serviceReferenceLu (const hypha::lu_needle::Facts*
     referenceComparePendingClear = false;
 }
 
-void KirinHyphaProcessorBase::shareMetricZero (const juce::String& scope, const hypha::metric_needle::SharedReferenceZero& zero)
+void KirinHyphaProcessorBase::shareMetricZero (const juce::String& scope,
+    const hypha::metric_needle::SharedReferenceZero& zero, bool retiring)
 {
     jassert (juce::MessageManager::getInstance()->isThisTheMessageThread());
+    const auto ownership = metricChainDemand.currentOwnership (scope);
+    if (!ownership) return;
     // B/C have independent selection counters. The shared writer owns one
     // monotonic publication sequence so switching roles cannot go backwards.
     if (sharedMetricRevision == std::numeric_limits<std::uint64_t>::max()) return;
     auto sequenced = zero;
     sequenced.generation = ++sharedMetricRevision;
-    metricSharedZero.publish (scope, sequenced); // Publish only into the scope covered by the retained owner lease.
+    metricSharedZero.publish (scope, sequenced, juce::Time::currentTimeMillis(), retiring);
 }
 hypha::metric_needle::SharedReferenceZero KirinHyphaProcessorBase::sharedMetricZero (hypha::metric_needle::Face face, bool readable)
 {

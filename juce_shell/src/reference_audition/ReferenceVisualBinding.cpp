@@ -17,6 +17,8 @@ VisualBinding RuntimeV2Controller::visualBinding() const
     result.overview = result.source ? currentSnapshot.detailedMeasurement : nullptr;
     result.presetId = currentSnapshot.presetId;
     result.checkId = currentSnapshot.checkId;
+    result.candidateId = currentSnapshot.candidateId;
+    result.cueId = currentSnapshot.cueId;
     if (workspace)
         for (const auto& preset : workspace->presets)
             if (preset.sourcePresetArtifact.presetId == result.presetId)
@@ -50,7 +52,8 @@ VisualBinding RuntimeV2Controller::visualBinding() const
         result.key = result.source->sourceFileSha256 + ":" + juce::String (requestedConfiguration.generation)
             + ":" + juce::String (generation) + ":" + juce::String (calibration.pairedLoudnessDeltaDb, 9)
             + ":cue:" + juce::String (result.sourceCueStartSample) + ":" + juce::String (result.sourceCueEndSample);
-    result.key += ":selection:" + result.presetId + ":" + result.presetRevisionId + ":" + result.checkId;
+    result.key += ":selection:" + result.presetId + ":" + result.presetRevisionId + ":" + result.checkId
+        + ":" + result.candidateId + ":" + result.cueId;
     if (result.aligned)
     {
         result.gainDb = calibration.pairedLoudnessDeltaDb;

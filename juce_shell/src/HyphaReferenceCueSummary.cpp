@@ -312,9 +312,10 @@ void paintCueBar (juce::Graphics& g, juce::Rectangle<int> area, const State& sta
     help::note (area, follow ? help_text::cueBarFollow : song ? help_text::cueBarSong : help_text::cueBar);
     surface_material::paintPanel (g, area.toFloat(), 0.6f);
     const auto duration = state.sourceDurationSeconds;
-    if (! std::isfinite (duration) || duration <= 0.0
-        || (! follow && (! std::isfinite (state.cueStartSeconds) || ! std::isfinite (state.cueEndSeconds))))
-        return;
+    if (! std::isfinite (duration) || duration <= 0.0) return;
+    const bool exactCue = std::isfinite (state.cueStartSeconds) && std::isfinite (state.cueEndSeconds)
+        && state.cueStartSeconds >= 0.0 && state.cueEndSeconds > state.cueStartSeconds && state.cueEndSeconds <= duration;
+    if (! follow && ! song && ! exactCue) return;
     auto track = area.reduced (8, 5).toFloat();
     const auto x = [&track, duration] (double seconds)
     { return track.getX() + static_cast<float> (juce::jlimit (0.0, 1.0, seconds / duration)) * track.getWidth(); };
@@ -325,8 +326,6 @@ void paintCueBar (juce::Graphics& g, juce::Rectangle<int> area, const State& sta
     const auto tickStep = 10.0 * std::max (1.0, std::ceil (duration / (10.0 * visibleTicks)));
     for (int i = 1; i <= visibleTicks && i * tickStep < duration; ++i)
         g.drawVerticalLine (juce::roundToInt (x (i * tickStep)), track.getY() + track.getHeight() * 0.55f, track.getBottom());
-    const auto cue = follow ? track : juce::Rectangle<float>::leftTopRightBottom (x (state.cueStartSeconds), track.getY(),
-                                          std::max (x (state.cueEndSeconds), x (state.cueStartSeconds) + 2.0f), track.getBottom());
     if (song)
     {
         g.setColour (COL_FLORA.withAlpha (0.16f));
@@ -334,16 +333,19 @@ void paintCueBar (juce::Graphics& g, juce::Rectangle<int> area, const State& sta
         g.setColour (COL_FLORA_BR.withAlpha (0.8f));
         g.drawRoundedRectangle (track, 2.0f, 1.0f);
     }
-    if (! (song && follow))  // FOLLOW A は曲全体を鳴らすので、SONG の枠がそのまま鳴っている所
+    if ((follow && ! song) || (! follow && exactCue))
     {
-        // SONG の中の Cue は一段濃く、上下を詰めて重ねる（曲全体の枠と見分ける）。
+        // SONG の中で確かめられた Cue だけを、一段濃く描く。
+        const auto cue = follow ? track : juce::Rectangle<float>::leftTopRightBottom (
+            x (state.cueStartSeconds), track.getY(),
+            std::min (track.getRight(), std::max (x (state.cueEndSeconds), x (state.cueStartSeconds) + 2.0f)), track.getBottom());
         const auto playing = song ? cue.reduced (0.0f, 3.0f) : cue;
         g.setColour (COL_FLORA.withAlpha (song ? 0.42f : follow ? 0.08f : 0.16f));
         g.fillRoundedRectangle (playing, 2.0f);
         g.setColour (COL_FLORA_BR.withAlpha (follow ? 0.4f : 0.8f));
         g.drawRoundedRectangle (playing, 2.0f, 1.0f);
     }
-    if (std::isfinite (state.cuePlayheadSeconds))
+    if (std::isfinite (state.cuePlayheadSeconds) && state.cuePlayheadSeconds >= 0.0 && state.cuePlayheadSeconds <= duration)
     {
         g.setColour (COL_SPECTRUM_DELTA_BR);
         g.fillRect (juce::Rectangle<float> (x (state.cuePlayheadSeconds) - 0.75f, track.getY() - 2.0f, 1.5f, track.getHeight() + 4.0f));
@@ -355,6 +357,7 @@ void paintCueBar (juce::Graphics& g, juce::Rectangle<int> area, const State& sta
     g.setColour (COL_FLORA_BR);
     const auto offset = std::abs (state.followOffsetSeconds) < 0.005 ? juce::String() : " " + followOffsetText (state.followOffsetSeconds);
     text_style::drawEllipsized (g, (follow ? "FOLLOW A" + offset
+                                           : ! exactCue ? juce::String ("SONG")
                                            : "CUE " + referenceCueClock (state.cueStartSeconds) + "-" + referenceCueClock (state.cueEndSeconds)
                                                  + (state.cueLoops ? " / LOOP" : "")) + " / " + referenceCueClock (duration),
                                 labels, juce::Justification::centredRight);

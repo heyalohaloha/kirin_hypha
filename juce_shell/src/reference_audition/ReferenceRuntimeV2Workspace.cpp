@@ -394,8 +394,7 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             next.detailedMeasurement = measurement.measurement;
             next.measurementAvailable = true;
         }
-        // Cue の Kirin OS の値（ranges）。C の Match と B の追従に使う。V は曲全体の位置合わせで合わせる。
-        // 曲全体の範囲（SONG の比べる値）も同じ ranges から読む。
+        // ranges から C の MATCH・B の追従・SONG の値を読む。V は曲全体の位置を合わせる。
         if (! versionComparison)
         {
             const auto levels = readRangeLevels (root, *workspace, *candidate, *cue, *selectedSource);
@@ -411,11 +410,12 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         }
         next.cueWindowBlocks = cueWindowBlocks (cue->startSample, cue->endSample, cue->sampleRateHz);
         next.cueLengthBlocks = cueLengthBlocks (cue->startSample, cue->endSample, cue->sampleRateHz);
-        if (cue->sampleRateHz > 0 && selectedSource->audio.sampleRateHz > 0)  // C の画面の Cue の時間軸
+        if (selectedSource->audio.sampleRateHz > 0)
+            next.sourceDurationSeconds = static_cast<double> (selectedSource->audio.totalSampleFrames) / static_cast<double> (selectedSource->audio.sampleRateHz);
+        if (cue->sampleRateHz > 0)  // C の画面の Cue の時間軸
         {
             next.cueStartSeconds = static_cast<double> (cue->startSample) / static_cast<double> (cue->sampleRateHz);
             next.cueEndSeconds = static_cast<double> (cue->endSample) / static_cast<double> (cue->sampleRateHz);
-            next.sourceDurationSeconds = static_cast<double> (selectedSource->audio.totalSampleFrames) / static_cast<double> (selectedSource->audio.sampleRateHz);
             next.cueLoops = cue->loopEnabled;
         }
         for (const auto& binding : check->profileBindings)

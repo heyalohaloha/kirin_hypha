@@ -178,10 +178,22 @@ namespace
             return;
         const auto band = valueBand (plot, bandTop, bandBottom);
         juce::Path path;
-        juce::Point<float> newestPoint;
-        bool pathStarted = false;
+        juce::Point<float> lastPoint;
+        unsigned pointsInRun = 0;
         const auto newest = batch.latest.presentation_end_samples;
         const auto rate = static_cast<double> (batch.latest.sample_rate);
+        const auto paintIsolatedPoint = [&]
+        {
+            if (pointsInRun != 1u) return;
+            const float glowDiameter = 5.2f * scale;
+            const float coreDiameter = 2.4f * scale;
+            g.setColour (colour.withAlpha (0.20f));
+            g.fillEllipse (lastPoint.x - glowDiameter * 0.5f, lastPoint.y - glowDiameter * 0.5f,
+                           glowDiameter, glowDiameter);
+            g.setColour (colour.withAlpha (0.96f));
+            g.fillEllipse (lastPoint.x - coreDiameter * 0.5f, lastPoint.y - coreDiameter * 0.5f,
+                           coreDiameter, coreDiameter);
+        };
         for (uint32_t index = 0u; index < batch.count; ++index)
         {
             const auto& frame = batch.frames[index];
@@ -190,33 +202,25 @@ namespace
             const float x = plot.getRight()
                           - static_cast<float> (age / historySeconds) * plot.getWidth();
             const juce::Point<float> point { x, yFor (value, minimum, maximum, band) };
-            newestPoint = point;
-            // JUCE deliberately reports a move-only Path as empty because it has no drawable
-            // segment. Using Path::isEmpty() as the start sentinel therefore emits another
-            // moveTo for every history point and the complete multi-point LIVE curve vanishes.
-            // Track the first point explicitly so every later verified point becomes a line.
-            if (pathStarted)
+            if (index > 0u)
+            {
+                const auto& last = batch.frames[index - 1u];
+                if (frame.presentation_end_samples - last.presentation_end_samples != frame.aperture_samples
+                    || frame.state_epoch_samples != last.state_epoch_samples || frame.generation != last.generation)
+                {
+                    paintIsolatedPoint();
+                    pointsInRun = 0;
+                }
+            }
+            // JUCE reports a move-only Path as empty. Count this exact run instead.
+            if (pointsInRun > 0u)
                 path.lineTo (point);
             else
-            {
                 path.startNewSubPath (point);
-                pathStarted = true;
-            }
+            ++pointsInRun;
+            lastPoint = point;
         }
-        if (batch.count == 1u)
-        {
-            const float glowDiameter = 5.2f * scale;
-            const float coreDiameter = 2.4f * scale;
-            g.setColour (colour.withAlpha (0.20f));
-            g.fillEllipse (newestPoint.x - glowDiameter * 0.5f,
-                           newestPoint.y - glowDiameter * 0.5f,
-                           glowDiameter, glowDiameter);
-            g.setColour (colour.withAlpha (0.96f));
-            g.fillEllipse (newestPoint.x - coreDiameter * 0.5f,
-                           newestPoint.y - coreDiameter * 0.5f,
-                           coreDiameter, coreDiameter);
-            return;
-        }
+        paintIsolatedPoint();
         g.setColour (colour.withAlpha (0.94f));
         g.strokePath (path, juce::PathStrokeType (1.15f * scale,
                                                   juce::PathStrokeType::curved,

@@ -291,7 +291,8 @@ Snapshot ReferenceComparisonController::snapshot()
     result.librarySkipped = r.librarySkipped;
     result.libraryPreparation = r.libraryPreparation;
     result.selectedSongId = songId;
-    if (renderedSlot.load (std::memory_order_relaxed) == 3 && r.bSelected && ! r.songSwitchSettling)
+    result.renderedComparisonSlot = outputSlot();
+    if (result.renderedComparisonSlot == 3 && r.bSelected && ! r.songSwitchSettling)
         result.audibleSongId = r.presetId + "/" + r.checkId + "/" + r.candidateId;
     result.selectedSongSetId = std::any_of (r.songSets.begin(), r.songSets.end(), [this] (const auto& set) { return set.id == songSetId; })
         ? songSetId : r.songSets.empty() ? juce::String {} : r.songSets.front().id;
@@ -327,7 +328,6 @@ Snapshot ReferenceComparisonController::snapshot()
     if (priority == 3) result.referenceSelection = std::make_shared<const Snapshot> (reference.snapshot());
     return result;
 }
-
 // V の Version を選ぶ。V が鳴っていた（戻る保留・押した後の待ちを含む）なら、新しい Version が公開され次第、
 // 新しい MATCH で V のまま鳴らす。ほかの役（B・C）は止めない。
 // automatic（V の自動特定の AUTO）は、V を選んでいないときに V の選択だけを替える。V が鳴っている・戻る保留・
