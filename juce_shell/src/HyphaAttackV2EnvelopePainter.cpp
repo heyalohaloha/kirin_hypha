@@ -29,10 +29,10 @@ void average (juce::Graphics& g, const Point* points, std::size_t count,
         if (p.valid_count == 0 || (pre && ! p.has_pre)) continue;
         const auto mean = pre ? p.pre_mean : p.post_mean;
         const auto current = position (i, count, mean, plot);
-        if (i == 0 || ! p.connect_previous || points[i - 1].participating_bits != p.participating_bits)
+        if (i == 0 || ! p.connect_previous || points[i - 1].participating_bits != p.participating_bits
+            || points[i - 1].valid_count == 0 || (pre && ! points[i - 1].has_pre))
         { g.setColour (colour); g.fillEllipse (current.x - .7f, current.y - .7f, 1.4f, 1.4f); continue; }
         const auto& old = points[i - 1];
-        if (old.valid_count == 0 || (pre && ! old.has_pre)) continue;
         juce::Path range;
         range.startNewSubPath (position (i - 1, count, pre ? old.pre_min : old.post_min, plot));
         range.lineTo (position (i - 1, count, pre ? old.pre_max : old.post_max, plot));
