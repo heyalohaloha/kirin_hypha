@@ -381,9 +381,10 @@ impl DevMeasureProbeReservation {
             worker.max_pre_roll,
             worker.max_lag,
         );
-        // Correlation may cross the repeat boundary even if the whole run
-        // still has time. Do not count a proof completed after this lease.
+        // Correlation may cross the repeat boundary or explicit owner
+        // cancellation even if the whole run still has time.
         if self.service_run_deadline()
+            || !self.owner_live.load(Ordering::Acquire)
             || self
                 .active_repeat
                 .as_ref()
