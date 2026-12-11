@@ -125,7 +125,7 @@ impl SeriesState {
             if self
                 .version
                 .as_ref()
-                .is_some_and(|old| old.value.key != part.key)
+                .is_some_and(|old| !old.value.key.same_control(&part.key))
             {
                 self.version = None;
             }

@@ -76,6 +76,9 @@ impl VersionKey {
             && self.group == other.group
             && self.channels == other.channels
             && self.level == other.level
+            && self.gain == other.gain
+            && self.pair_range.map(|range| range.rate_hz)
+                == other.pair_range.map(|range| range.rate_hz)
             && self.whole_selection == other.whole_selection
             && self.source_total_frames == other.source_total_frames
             && self.source_rate_hz == other.source_rate_hz
