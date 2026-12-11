@@ -339,3 +339,31 @@ fn w5_ffi_sideband_publication_precedes_pcm_and_only_succeeds_once() {
         assert_eq!(probe.pcm.pop().unwrap().to_bits(), sample.to_bits());
     }
 }
+
+/// Non-audio, local C-view facts only.
+///
+/// # Safety
+/// The handle is serialized against retirement; non-null values with len 37
+/// point to 37 aligned, readable doubles.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_watch_set_reference_compare(
+    handle: *mut KirinHyphaEngine,
+    revision: u64,
+    scope: u8,
+    level: u8,
+    values: *const f64,
+    len: usize,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(engine) = (unsafe { handle.as_ref() }) else {
+            return;
+        };
+        let value = if revision != 0 && !values.is_null() && len == 37 {
+            let input = unsafe { &*values.cast::<[f64; 37]>() };
+            kirin_measure::watch_link::ReferenceCompare::new(revision, scope, level, input)
+        } else {
+            None
+        };
+        engine.watch_share.set_reference_compare(value);
+    }));
+}

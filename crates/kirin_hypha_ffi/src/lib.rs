@@ -70,7 +70,6 @@ use kirin_measure::{
     PERCEPTUAL_DIFFERENCE_TIMELINE_CAPACITY, SPECTRUM_BAND_COUNT,
     SPECTRUM_DIFFERENCE_TIMELINE_CAPACITY, STEREO_FIELD_BINS, STEREO_FIELD_SIZE,
 };
-
 pub mod abi_contract;
 mod analysis_display_ffi;
 mod attack_ffi;
@@ -78,9 +77,9 @@ mod audition_admission_ffi;
 pub mod channel_abi;
 mod comparison_abi;
 pub mod measure_display_ffi;
+pub mod measure_export_ffi;
 #[cfg(all(debug_assertions, feature = "measure-dev-boundary"))]
 pub mod measure_probe_dev;
-pub mod measure_export_ffi;
 pub use comparison_abi::*;
 mod capture_window_ffi;
 mod keep_all;
@@ -192,7 +191,6 @@ unsafe fn read_c_str(p: *const c_char) -> String {
     }
     unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
 }
-
 // B-118: IoThreadHandle は kirin_measure に移動（watchdog の Lazy slot 共有型）。FFI は import する。
 
 // `set_license` の C ABI コード。identity.rs:46 の enum 宣言順に一致させる:
