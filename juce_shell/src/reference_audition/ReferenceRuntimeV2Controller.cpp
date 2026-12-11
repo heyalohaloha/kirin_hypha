@@ -146,9 +146,12 @@ namespace hypha::reference_audition
         const juce::ScopedLock lock (stateLock);
         auto result = currentSnapshot;
         result.nativeMetrics = metricRuntime->snapshot();
+        const auto unit = result.nativeMetrics ? result.nativeMetrics->series : nullptr;
         if ((metricOwnershipManaged && (!metricOwnershipLease || !metricOwnershipEpoch.current()))
             || !ready.load (std::memory_order_acquire) || !metricObservationEnabled.load (std::memory_order_acquire)
-            || (result.nativeMetrics && result.nativeMetrics->selectionGeneration != requestedSelection.generation))
+            || (result.nativeMetrics && result.nativeMetrics->selectionGeneration != requestedSelection.generation)
+            || (unit && (static_cast<double> (unit->rate) != requestedConfiguration.sampleRate
+                         || static_cast<int> (unit->channels) != requestedConfiguration.channels)))
             result.nativeMetrics.reset();
         if (result.nativeMetrics && result.nativeMetrics->series)
         {

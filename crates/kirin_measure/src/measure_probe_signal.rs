@@ -14,6 +14,14 @@ pub(crate) fn max_body_frames(rate_hz: u32) -> u32 {
     (rate_hz.saturating_mul(MAX_SECONDS)).max(RESPONSE_FRAMES)
 }
 
+/// Bound a detached capture by the greatest representable source table,
+/// including a possible synchronization prefix. This is not admission.
+pub fn max_capture_frames(rate_hz: u32) -> Option<u32> {
+    (8_000..=MAX_RATE)
+        .contains(&rate_hz)
+        .then(|| max_body_frames(rate_hz) + SYNC_FRAMES)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LevelStep {
     pub frames: u32,
@@ -67,6 +75,25 @@ pub struct ProbeTable {
 impl ProbeTable {
     pub fn samples(&self) -> &[f32] {
         &self.samples
+    }
+
+    /// Non-RT: preserve the exact deterministic shape and synchronization
+    /// prefix while taking it down for a safety stage. Never amplify.
+    pub fn attenuated_offline(&self, from_cdbfs: i16, to_cdbfs: i16) -> Option<Self> {
+        if !(-12_000..=0).contains(&to_cdbfs) || !(to_cdbfs..=0).contains(&from_cdbfs) {
+            return None;
+        }
+        let gain = 10.0_f64.powf(f64::from(to_cdbfs - from_cdbfs) / 2000.0);
+        let cap = 10.0_f64.powf(f64::from(to_cdbfs) / 2000.0) as f32;
+        Some(Self {
+            samples: self
+                .samples
+                .iter()
+                .map(|sample| ((f64::from(*sample) * gain) as f32).clamp(-cap, cap))
+                .collect(),
+            sync_frames: self.sync_frames,
+            rate_hz: self.rate_hz,
+        })
     }
 
     pub fn rate_hz(&self) -> u32 {

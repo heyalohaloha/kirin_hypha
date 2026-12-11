@@ -54,6 +54,10 @@ impl PostMuteProof {
             sample_rate,
         }
     }
+
+    pub(crate) fn confirms(self, route: Route, rate: u32, callback_ns: u64) -> bool {
+        self.route == route && self.sample_rate == rate && self.callback_ns == callback_ns
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

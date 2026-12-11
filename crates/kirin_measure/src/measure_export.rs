@@ -11,6 +11,8 @@ mod hardware;
 #[path = "measure_export_modes.rs"]
 mod modes;
 pub use modes::{Basis, Source};
+#[path = "measure_export_probe_plan.rs"]
+mod probe_plan;
 
 pub const SCHEMA_VERSION: u16 = 1;
 // A bounded, reviewed local document. Do not accept a stream of unbounded

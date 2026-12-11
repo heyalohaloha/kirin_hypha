@@ -1,0 +1,284 @@
+//! Detached M01b boundary, not connected to the shipping callback.
+//! This transports accepted POST PCM only. It never authorizes a host, changes
+//! samples, or creates an independent path into MeasureCompletion.
+use std::{
+    num::NonZeroU64,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
+        Arc,
+    },
+};
+
+use super::ProbeRunBinding;
+use kirin_measure::{
+    measure_probe_post_mute::PostCaptureClear, measure_probe_signal::max_capture_frames,
+};
+
+const OPEN: u8 = 0;
+const SEALED: u8 = 1;
+const INVALID: u8 = 2;
+const MAX_CALLBACK_FRAMES: usize = 4096;
+const BUFFERED_CALLBACKS: usize = 8;
+
+pub(super) struct PostRepeatLease {
+    phase: AtomicU8,
+    owner_live: Arc<AtomicBool>,
+    last_callback_ns: AtomicU64,
+}
+
+pub(super) enum RepeatProgress {
+    Active,
+    Ended {
+        complete: bool,
+        last_callback_ns: u64,
+    },
+}
+
+impl PostRepeatLease {
+    pub(super) fn progress(&self) -> RepeatProgress {
+        let phase = self.phase.load(Ordering::Acquire);
+        if phase == OPEN {
+            RepeatProgress::Active
+        } else {
+            RepeatProgress::Ended {
+                complete: phase == SEALED,
+                last_callback_ns: self.last_callback_ns.load(Ordering::Relaxed),
+            }
+        }
+    }
+}
+
+pub struct PostIngress {
+    binding: ProbeRunBinding,
+    tx: rtrb::Producer<f32>,
+    state: Arc<PostRepeatLease>,
+    channels: usize,
+    frame_limit: u64,
+    next: u64,
+    rate: u32,
+    last_callback_ns: u64,
+}
+
+pub struct PostCaptureReader {
+    binding: ProbeRunBinding,
+    capture_id: NonZeroU64,
+    rx: rtrb::Consumer<f32>,
+    state: Arc<PostRepeatLease>,
+    expected_samples: usize,
+    channels: usize,
+    rate: u32,
+    samples: Vec<f32>,
+    delivered: bool,
+}
+
+pub struct FinishedPostCapture {
+    binding: ProbeRunBinding,
+    capture_id: NonZeroU64,
+    channels: usize,
+    rate: u32,
+    samples: Vec<f32>,
+}
+
+impl FinishedPostCapture {
+    pub fn binding(&self) -> ProbeRunBinding {
+        self.binding
+    }
+
+    pub fn capture_id(&self) -> NonZeroU64 {
+        self.capture_id
+    }
+
+    /// The worker must split interleaved PCM on this exact observed layout.
+    pub fn channels(&self) -> usize {
+        self.channels
+    }
+
+    pub fn sample_rate_hz(&self) -> u32 {
+        self.rate
+    }
+
+    pub fn samples(&self) -> &[f32] {
+        &self.samples
+    }
+}
+
+pub enum PostCapturePoll {
+    Pending,
+    Invalid,
+    Delivered,
+    Ready(FinishedPostCapture),
+}
+
+/// Non-RT only, for one exact repeat and its POST processor. Read and write
+/// must never share a thread. Retire both halves off the audio thread.
+pub(super) fn prepare(
+    binding: ProbeRunBinding,
+    capture_id: NonZeroU64,
+    channels: usize,
+    expected_frames: u64,
+    rate: u32,
+    prior_callback_ns: u64,
+    owner_live: Arc<AtomicBool>,
+) -> Option<(PostIngress, PostCaptureReader, Arc<PostRepeatLease>)> {
+    if !owner_live.load(Ordering::Acquire)
+        || !(1..=2).contains(&channels)
+        || !(1..=u64::from(max_capture_frames(rate)?)).contains(&expected_frames)
+    {
+        return None;
+    }
+    let expected_samples = usize::try_from(expected_frames)
+        .ok()?
+        .checked_mul(channels)?;
+    let mut samples = Vec::new();
+    samples.try_reserve_exact(expected_samples).ok()?;
+    let (tx, rx) = rtrb::RingBuffer::new(
+        expected_samples.min(MAX_CALLBACK_FRAMES * BUFFERED_CALLBACKS * channels),
+    );
+    let state = Arc::new(PostRepeatLease {
+        phase: AtomicU8::new(OPEN),
+        owner_live,
+        last_callback_ns: AtomicU64::new(prior_callback_ns),
+    });
+    Some((
+        PostIngress {
+            binding,
+            tx,
+            state: Arc::clone(&state),
+            channels,
+            frame_limit: expected_frames,
+            next: 0,
+            rate,
+            last_callback_ns: prior_callback_ns,
+        },
+        PostCaptureReader {
+            binding,
+            capture_id,
+            rx,
+            state: Arc::clone(&state),
+            expected_samples,
+            channels,
+            rate,
+            samples,
+            delivered: false,
+        },
+        state,
+    ))
+}
+
+impl PostIngress {
+    /// Single POST audio producer only, with PCM already admitted by the
+    /// independent route/mute gate. `first_frame` is relative to this capture;
+    /// it is never inferred from how much data the worker managed to read.
+    pub fn push(
+        &mut self,
+        binding: ProbeRunBinding,
+        first_frame: u64,
+        channels: usize,
+        callback_ns: u64,
+        cleared_output: &PostCaptureClear,
+        pcm: &[f32],
+    ) -> bool {
+        if !self.state.owner_live.load(Ordering::Acquire) {
+            self.cancel();
+            return false;
+        }
+        if binding != self.binding
+            || self.state.phase.load(Ordering::Relaxed) != OPEN
+            || pcm.is_empty()
+        {
+            return false;
+        }
+        let frames = pcm.len() / self.channels;
+        let Some(end) = first_frame.checked_add(frames as u64) else {
+            self.cancel();
+            return false;
+        };
+        if callback_ns <= self.last_callback_ns
+            || channels != self.channels
+            || !pcm.len().is_multiple_of(self.channels)
+            || frames > MAX_CALLBACK_FRAMES
+            || !cleared_output.confirms(
+                self.binding.trial.route,
+                self.rate,
+                callback_ns,
+                frames as u32,
+                channels,
+            )
+            || first_frame != self.next
+            || end > self.frame_limit
+            || pcm.iter().any(|sample| !sample.is_finite())
+            || self.tx.push_entire_slice(pcm).is_err()
+        {
+            self.cancel();
+            return false;
+        }
+        self.next = end;
+        self.last_callback_ns = callback_ns;
+        self.state
+            .last_callback_ns
+            .store(callback_ns, Ordering::Relaxed);
+        if self.next == self.frame_limit {
+            self.state.phase.store(SEALED, Ordering::Release);
+        }
+        true
+    }
+
+    /// An interruption poisons an unfinished capture; later callbacks cannot
+    /// repair the hole or seal it. Caller must not invoke this for other runs.
+    pub fn cancel(&mut self) {
+        if self.state.phase.load(Ordering::Relaxed) == OPEN {
+            self.state.phase.store(INVALID, Ordering::Release);
+        }
+    }
+}
+
+impl Drop for PostIngress {
+    fn drop(&mut self) {
+        // Only a sealed capture survives losing its producer. Shutdown can
+        // otherwise remove a callback without another chance to cancel it.
+        self.cancel();
+    }
+}
+
+impl PostCaptureReader {
+    /// Called only by the one non-RT run worker. Observe the seal before the
+    /// final drain so a just-published final block cannot look truncated.
+    pub fn poll(&mut self) -> PostCapturePoll {
+        if self.delivered {
+            return PostCapturePoll::Delivered;
+        }
+        if !self.state.owner_live.load(Ordering::Acquire) {
+            self.samples.clear();
+            return PostCapturePoll::Invalid;
+        }
+        let state = self.state.phase.load(Ordering::Acquire);
+        if state == INVALID {
+            self.samples.clear();
+            return PostCapturePoll::Invalid;
+        }
+        // Bound one poll even if the producer continues while we consume.
+        for _ in 0..self.rx.slots() {
+            let Ok(sample) = self.rx.pop() else {
+                break;
+            };
+            self.samples.push(sample);
+        }
+        if state != SEALED {
+            return PostCapturePoll::Pending;
+        }
+        if self.samples.len() != self.expected_samples
+            || !self.state.owner_live.load(Ordering::Acquire)
+        {
+            self.samples.clear();
+            return PostCapturePoll::Invalid;
+        }
+        self.delivered = true;
+        PostCapturePoll::Ready(FinishedPostCapture {
+            binding: self.binding,
+            capture_id: self.capture_id,
+            channels: self.channels,
+            rate: self.rate,
+            samples: std::mem::take(&mut self.samples),
+        })
+    }
+}

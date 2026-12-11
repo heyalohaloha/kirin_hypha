@@ -1,11 +1,18 @@
 //! Development-only, non-RT probe reservation inside the FFI crate.
-//! No C ABI, host admission, source generation, audio callbacks, or document output.
-use std::num::NonZeroU32;
+//! No C ABI, host admission, audio callbacks, or document output.
+use std::{
+    num::{NonZeroU32, NonZeroU64},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 
 use kirin_measure::{
     measure_export::Source,
     measure_probe_gate::{ProbeGate, Route},
     measure_probe_post_mute::PostMute,
+    measure_probe_signal::ProbeTable,
     measure_probe_stages::{ProbeStages, StageState, Trial},
     measure_result_owner::{
         adapter::{RunFailure, RunState},
@@ -14,6 +21,9 @@ use kirin_measure::{
 };
 
 use crate::measure_display_ffi::{KirinMeasureDisplayOwner, MeasureCompletion};
+
+#[path = "measure_probe_post_ingress.rs"]
+pub mod post_ingress;
 
 /// Hand across the future SPSC boundary as a value, never as an owner pointer.
 /// Match the exact trial and result owner generation. Independently reserved
@@ -36,6 +46,16 @@ impl ProbeRunBinding {
 pub struct DevMeasureProbeReservation {
     binding: ProbeRunBinding,
     stages: ProbeStages,
+    expected_capture_frames: u64,
+    planned_repeats: u8,
+    completed_repeats: u8,
+    active_repeat: Option<Arc<post_ingress::PostRepeatLease>>,
+    owner_live: Arc<AtomicBool>,
+    last_capture_id: u64,
+    last_callback_ns: u64,
+    sample_rate_hz: u32,
+    limit_cdbfs: i16,
+    reference: ProbeTable,
     _pre_gate: ProbeGate,
     _post_mute: PostMute,
     completion: Option<MeasureCompletion>,
@@ -58,6 +78,26 @@ impl DevMeasureProbeReservation {
         let StageState::AwaitingPress(trial) = stages.state() else {
             return None;
         };
+        let expected_capture_frames = context.plan.recorded_capture_frames()?;
+        let sample_rate_hz = context.sample_rate_hz;
+        let planned_repeats = context.plan.repeats;
+        // Do not move the owner to Pending for a signal which cannot be built
+        // from its recorded plan, or raise the permitted stage level beyond it.
+        let maximum_requested = context
+            .plan
+            .levels_dbfs
+            .iter()
+            .copied()
+            .chain(context.plan.sync_prefix.map(|prefix| prefix.peak_dbfs))
+            .reduce(f64::max)?;
+        let requested_cdbfs = maximum_requested * 100.0;
+        if !requested_cdbfs.is_finite() || (requested_cdbfs - f64::from(limit_cdbfs)).abs() > 1e-8 {
+            return None;
+        }
+        let reference = context
+            .plan
+            .build_recorded_probe_reference(sample_rate_hz)
+            .ok()?;
         let completion = owner.begin_local_result(context, planned_points)?;
         // The mutable owner is exclusive throughout this reservation; this is
         // the generation just issued by begin_local_result, not a UI selection.
@@ -68,6 +108,16 @@ impl DevMeasureProbeReservation {
         Some(Self {
             binding: ProbeRunBinding { trial, ticket },
             stages,
+            expected_capture_frames,
+            planned_repeats,
+            completed_repeats: 0,
+            active_repeat: None,
+            owner_live: Arc::new(AtomicBool::new(true)),
+            last_capture_id: 0,
+            last_callback_ns: 0,
+            sample_rate_hz,
+            limit_cdbfs,
+            reference,
             _pre_gate: ProbeGate::default(),
             _post_mute: PostMute::default(),
             completion: Some(completion),
@@ -82,6 +132,66 @@ impl DevMeasureProbeReservation {
         self.stages.state()
     }
 
+    /// Reference for the non-RT worker, always from the source plan already
+    /// reserved for this exact result. This is not proof that PRE emitted it.
+    /// Never use this generated table as a substitute for capture evidence.
+    pub fn planned_reference(&self) -> &ProbeTable {
+        &self.reference
+    }
+
+    /// Prepare the exact currently offered safety stage before handing it to
+    /// PRE. The stage must be the same immutable reservation, and building
+    /// its reference does not start or authorize audio.
+    pub fn reference_for_stage(&self, offered: Trial) -> Option<ProbeTable> {
+        if self.stages.state() != StageState::AwaitingPress(offered) {
+            return None;
+        }
+        self.reference
+            .attenuated_offline(self.limit_cdbfs, offered.peak_cdbfs)
+    }
+
+    /// Non-RT preparation for one independent, future POST repeat.
+    /// This does not provide PCM admission, attachment, or a completion endpoint.
+    pub fn prepare_post_repeat(
+        &mut self,
+        capture_id: NonZeroU64,
+        channels: usize,
+    ) -> Option<(post_ingress::PostIngress, post_ingress::PostCaptureReader)> {
+        if let Some(active) = self.active_repeat.as_ref() {
+            match active.progress() {
+                post_ingress::RepeatProgress::Active => return None,
+                post_ingress::RepeatProgress::Ended {
+                    complete,
+                    last_callback_ns,
+                } => {
+                    self.last_callback_ns = last_callback_ns;
+                    self.completed_repeats += u8::from(complete);
+                    self.active_repeat = None;
+                }
+            }
+        }
+        // Capture IDs must come from the independent recorder, not timestamps
+        // or a per-screen sequence. Permit no overlapping repeat and no reuse
+        // of an observed block, even after a failed capture left partial PCM.
+        if self.completed_repeats >= self.planned_repeats
+            || capture_id.get() <= self.last_capture_id
+        {
+            return None;
+        }
+        let (ingress, reader, lease) = post_ingress::prepare(
+            self.binding,
+            capture_id,
+            channels,
+            self.expected_capture_frames,
+            self.sample_rate_hz,
+            self.last_callback_ns,
+            Arc::clone(&self.owner_live),
+        )?;
+        self.last_capture_id = capture_id.get();
+        self.active_repeat = Some(lease);
+        Some((ingress, reader))
+    }
+
     /// Consume the lease without allowing the caller to fabricate a completion.
     pub fn reject(mut self, reason: RunFailure) -> bool {
         self.completion
@@ -92,6 +202,7 @@ impl DevMeasureProbeReservation {
 
 impl Drop for DevMeasureProbeReservation {
     fn drop(&mut self) {
+        self.owner_live.store(false, Ordering::Release);
         if let Some(endpoint) = self.completion.take() {
             let _ = endpoint.fail(RunFailure::SourceUnavailable);
         }
