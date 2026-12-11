@@ -1,6 +1,5 @@
 #include "HyphaMeasurePainter.h"
 #include "HyphaTextStyle.h"
-#include "HyphaLanguage.h"
 #include <cmath>
 
 namespace hypha::measure_face
@@ -26,7 +25,7 @@ void paintEmptyAuto (juce::Graphics& g, juce::Rectangle<int> panel,
     drawLabel (g, context, TextRole::status, caption, header, juce::Justification::centredLeft);
     if (room.getWidth() < 175 || room.getHeight() < 70)
     {
-        drawLabel (g, context, TextRole::status, i18n::tr ("NO RESULT"), room, juce::Justification::centred);
+        drawLabel (g, context, TextRole::status, "NO RESULT", room, juce::Justification::centred);
         return;
     }
     auto cards = room.removeFromRight (juce::jmin (152, room.getWidth() / 3)).reduced (4, 0);
@@ -49,13 +48,13 @@ void paintEmptyAuto (juce::Graphics& g, juce::Rectangle<int> panel,
         g.drawHorizontalLine (juce::roundToInt (canvas.getY() + canvas.getHeight() * portion), canvas.getX(), canvas.getRight());
     }
     g.setColour (juce::Colour { 0xffd6d0c6 });
-    drawLabel (g, context, TextRole::status, i18n::tr ("NO RESULT"), plot, juce::Justification::centred);
+    drawLabel (g, context, TextRole::status, "NO RESULT", plot, juce::Justification::centred);
     const auto rowHeight = cards.getHeight() / 6;
     for (const auto* title : { "RESPONSE", "KNEE", "RATIO", "ATTACK", "RELEASE", "THD+N" })
     {
         auto row = cards.removeFromTop (rowHeight);
         const auto value = row.removeFromRight (14);
-        drawLabel (g, context, TextRole::legend, i18n::tr (title), row, juce::Justification::centredLeft);
+        drawLabel (g, context, TextRole::legend, title, row, juce::Justification::centredLeft);
         drawLabel (g, context, TextRole::readout, juce::String::fromUTF8 (u8"—"), value, juce::Justification::centred);
     }
 }
@@ -67,11 +66,11 @@ void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel,
     g.setColour (juce::Colour { 0xffd6d0c6 });
     if (room.getWidth() < 195 || room.getHeight() < 85)
     {
-        drawLabel (g, context, TextRole::status, i18n::tr ("NO RESULT"), room, juce::Justification::centred);
+        drawLabel (g, context, TextRole::status, "NO RESULT", room, juce::Justification::centred);
         return;
     }
     auto harmonics = room.removeFromRight (juce::jmin (130, room.getWidth() / 3)).reduced (4, 0);
-    drawLabel (g, context, TextRole::legend, i18n::tr (u8"HARMONICS · dBc"), harmonics.removeFromTop (18),
+    drawLabel (g, context, TextRole::legend, juce::String::fromUTF8 (u8"HARMONICS · dBc"), harmonics.removeFromTop (18),
                juce::Justification::centredLeft);
     const auto harmonicHeight = harmonics.getHeight() / 8;
     for (int order = 2; order <= 9; ++order)
@@ -84,7 +83,7 @@ void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel,
     }
     auto headers = room.removeFromTop (18).reduced (4, 0);
     auto difference = headers.removeFromRight (42);
-    drawLabel (g, context, TextRole::legend, i18n::tr (u8"RESPONSE · PRE / POST dBFS"), headers,
+    drawLabel (g, context, TextRole::legend, juce::String::fromUTF8 (u8"RESPONSE · PRE / POST dBFS"), headers,
                juce::Justification::centredLeft);
     drawLabel (g, context, TextRole::axis, juce::String::fromUTF8 (u8"Δ dB"), difference,
                juce::Justification::centredRight);
@@ -93,7 +92,7 @@ void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel,
     g.setColour (juce::Colour { 0xff554e46 });
     g.drawRect (plot.toFloat());
     g.setColour (juce::Colour { 0xffd6d0c6 });
-    drawLabel (g, context, TextRole::status, i18n::tr ("NO RESULT"), plot, juce::Justification::centred);
+    drawLabel (g, context, TextRole::status, "NO RESULT", plot, juce::Justification::centred);
 }
 
 void strokeSoundLine (juce::Graphics& g, juce::Line<float> segment, bool dashed)
