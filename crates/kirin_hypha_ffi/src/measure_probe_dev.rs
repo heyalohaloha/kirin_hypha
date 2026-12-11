@@ -12,7 +12,7 @@ use std::{
 use kirin_measure::{
     measure_export::Source,
     measure_probe_delay::{DelayError, PilotTake},
-    measure_probe_gate::{ProbeGate, Route},
+    measure_probe_gate::{ProbeGate, ProbeRenderClock, Route},
     measure_probe_post_mute::PostMute,
     measure_probe_signal::ProbeTable,
     measure_probe_stages::{ProbeStages, StageState, Trial},
@@ -92,6 +92,7 @@ pub struct DevMeasureProbeReservation {
     pilot_turn: Option<(Instant, Arc<AtomicU8>)>,
     owner_live: Arc<AtomicBool>,
     last_capture_id: u64,
+    last_observed_pre_span: Option<(ProbeRenderClock, i64)>,
     callback_watermark_ns: Arc<AtomicU64>,
     sample_rate_hz: u32,
     limit_cdbfs: i16,
@@ -179,6 +180,7 @@ impl DevMeasureProbeReservation {
             pilot_turn: None,
             owner_live,
             last_capture_id: 0,
+            last_observed_pre_span: None,
             callback_watermark_ns: Arc::new(AtomicU64::new(0)),
             sample_rate_hz,
             limit_cdbfs,
@@ -370,6 +372,7 @@ impl DevMeasureProbeReservation {
         }
         match observed {
             Ok(take) => {
+                self.last_observed_pre_span = Some(emitted.range());
                 worker.verdict.store(PILOT_ADMITTED, Ordering::Release);
                 DevPilotWorkerTurn::Observed(take)
             }
@@ -404,6 +407,16 @@ impl DevMeasureProbeReservation {
         }
         let post_host = captured.host_span().ok_or(DelayError::NoProof)?;
         let (pre_start, pre_end) = emitted.range();
+        // Different POST capture IDs are not independent PRE writes. Neither
+        // a duplicate span nor a transport seek may become a second repeat.
+        if self.last_observed_pre_span.is_some_and(|(prior, end)| {
+            pre_start.source != prior.source
+                || pre_start.clock_id != prior.clock_id
+                || pre_start.epoch != prior.epoch
+                || pre_start.position < end
+        }) {
+            return Err(DelayError::NoProof);
+        }
         if post_host.source != pre_start.source
             || post_host.clock_id != pre_start.clock_id
             || post_host.epoch != pre_start.epoch
