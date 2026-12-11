@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "HyphaWatchReferenceState.h"
 #include "kirin_hypha_display_ffi.h"
 #include "kirin_hypha_record_binding_ffi.h"
 #include <algorithm>
@@ -93,6 +94,11 @@ void KirinHyphaProcessorBase::stageWatchChainAb (uint64_t window, const KirinWat
     if (candidate)
     {
         packet.availability = 2u; packet.placement = 2u;
+        // The transient menu can expire or show a different candidate.
+        // A live packet names only the PRE2 actually owned by this comparison.
+        const auto& ownerPre2 = liveCompare.candidate.selectedPre;
+        packet.opaque_pre2 = ownerPre2.empty() ? 0u
+            : hypha::watch_reference_state::opaque ("pre2", juce::String (ownerPre2));
         packet.phase = status.active && running ? 3u : 1u;
         packet.reason = !running ? 7u : !qualified ? 6u : 0u;
         if (qualified) { packet.side = status.preAudible ? 1u : 2u; packet.audio_qualified = 1u; }
