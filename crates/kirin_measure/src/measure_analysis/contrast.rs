@@ -32,12 +32,28 @@ fn range(points: &mut [f64]) -> Option<ContrastRange> {
     if points.is_empty() {
         return None;
     }
-    points.sort_unstable_by(f64::total_cmp);
-    let nearest = |pct: usize| points[(points.len() * pct).div_ceil(100) - 1];
+    // Pick the same nearest ranks without sorting the unasked middle values.
+    // Repeated ranks on short captures intentionally select the same point.
+    let rank = |pct: usize| (points.len() * pct).div_ceil(100) - 1;
+    let (p10, median, p90) = (rank(10), rank(50), rank(90));
+    let (lower, value, upper) = points.select_nth_unstable_by(median, f64::total_cmp);
+    let median_db = *value;
+    let p10_db = if p10 == median {
+        median_db
+    } else {
+        *lower.select_nth_unstable_by(p10, f64::total_cmp).1
+    };
+    let p90_db = if p90 == median {
+        median_db
+    } else {
+        *upper
+            .select_nth_unstable_by(p90 - median - 1, f64::total_cmp)
+            .1
+    };
     Some(ContrastRange {
-        p10_db: nearest(10),
-        median_db: nearest(50),
-        p90_db: nearest(90),
+        p10_db,
+        median_db,
+        p90_db,
     })
 }
 
