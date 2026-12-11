@@ -1,6 +1,9 @@
 //! Development-only, non-RT probe reservation inside the FFI crate.
 //! No C ABI, host admission, audio callbacks, or document output.
-use std::num::{NonZeroU32, NonZeroU64};
+use std::{
+    num::{NonZeroU32, NonZeroU64},
+    sync::Arc,
+};
 
 use kirin_measure::{
     measure_export::Source,
@@ -41,6 +44,11 @@ pub struct DevMeasureProbeReservation {
     binding: ProbeRunBinding,
     stages: ProbeStages,
     expected_capture_frames: u64,
+    planned_repeats: u8,
+    completed_repeats: u8,
+    active_repeat: Option<Arc<post_ingress::PostRepeatLease>>,
+    last_capture_id: u64,
+    last_callback_ns: u64,
     sample_rate_hz: u32,
     reference: ProbeTable,
     _pre_gate: ProbeGate,
@@ -67,6 +75,7 @@ impl DevMeasureProbeReservation {
         };
         let expected_capture_frames = context.plan.recorded_capture_frames()?;
         let sample_rate_hz = context.sample_rate_hz;
+        let planned_repeats = context.plan.repeats;
         // Do not move the owner to Pending for a signal which cannot be built
         // from its recorded plan, or raise the permitted stage level beyond it.
         let maximum_requested = context
@@ -95,6 +104,11 @@ impl DevMeasureProbeReservation {
             binding: ProbeRunBinding { trial, ticket },
             stages,
             expected_capture_frames,
+            planned_repeats,
+            completed_repeats: 0,
+            active_repeat: None,
+            last_capture_id: 0,
+            last_callback_ns: 0,
             sample_rate_hz,
             reference,
             _pre_gate: ProbeGate::default(),
@@ -121,17 +135,42 @@ impl DevMeasureProbeReservation {
     /// Non-RT preparation for one independent, future POST repeat.
     /// This does not provide PCM admission, attachment, or a completion endpoint.
     pub fn prepare_post_repeat(
-        &self,
+        &mut self,
         capture_id: NonZeroU64,
         channels: usize,
     ) -> Option<(post_ingress::PostIngress, post_ingress::PostCaptureReader)> {
-        post_ingress::prepare(
+        if let Some(active) = self.active_repeat.as_ref() {
+            match active.progress() {
+                post_ingress::RepeatProgress::Active => return None,
+                post_ingress::RepeatProgress::Ended {
+                    complete,
+                    last_callback_ns,
+                } => {
+                    self.last_callback_ns = last_callback_ns;
+                    self.completed_repeats += u8::from(complete);
+                    self.active_repeat = None;
+                }
+            }
+        }
+        // Capture IDs must come from the independent recorder, not timestamps
+        // or a per-screen sequence. Permit no overlapping repeat and no reuse
+        // of an observed block, even after a failed capture left partial PCM.
+        if self.completed_repeats >= self.planned_repeats
+            || capture_id.get() <= self.last_capture_id
+        {
+            return None;
+        }
+        let (ingress, reader, lease) = post_ingress::prepare(
             self.binding,
             capture_id,
             channels,
             self.expected_capture_frames,
             self.sample_rate_hz,
-        )
+            self.last_callback_ns,
+        )?;
+        self.last_capture_id = capture_id.get();
+        self.active_repeat = Some(lease);
+        Some((ingress, reader))
     }
 
     /// Consume the lease without allowing the caller to fabricate a completion.

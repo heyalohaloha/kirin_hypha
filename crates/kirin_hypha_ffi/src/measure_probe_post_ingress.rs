@@ -4,7 +4,7 @@
 use std::{
     num::NonZeroU64,
     sync::{
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicU64, AtomicU8, Ordering},
         Arc,
     },
 };
@@ -20,10 +20,37 @@ const INVALID: u8 = 2;
 const MAX_CALLBACK_FRAMES: usize = 4096;
 const BUFFERED_CALLBACKS: usize = 8;
 
+pub(super) struct PostRepeatLease {
+    phase: AtomicU8,
+    last_callback_ns: AtomicU64,
+}
+
+pub(super) enum RepeatProgress {
+    Active,
+    Ended {
+        complete: bool,
+        last_callback_ns: u64,
+    },
+}
+
+impl PostRepeatLease {
+    pub(super) fn progress(&self) -> RepeatProgress {
+        let phase = self.phase.load(Ordering::Acquire);
+        if phase == OPEN {
+            RepeatProgress::Active
+        } else {
+            RepeatProgress::Ended {
+                complete: phase == SEALED,
+                last_callback_ns: self.last_callback_ns.load(Ordering::Relaxed),
+            }
+        }
+    }
+}
+
 pub struct PostIngress {
     binding: ProbeRunBinding,
     tx: rtrb::Producer<f32>,
-    state: Arc<AtomicU8>,
+    state: Arc<PostRepeatLease>,
     channels: usize,
     frame_limit: u64,
     next: u64,
@@ -35,7 +62,7 @@ pub struct PostCaptureReader {
     binding: ProbeRunBinding,
     capture_id: NonZeroU64,
     rx: rtrb::Consumer<f32>,
-    state: Arc<AtomicU8>,
+    state: Arc<PostRepeatLease>,
     expected_samples: usize,
     channels: usize,
     rate: u32,
@@ -89,7 +116,8 @@ pub(super) fn prepare(
     channels: usize,
     expected_frames: u64,
     rate: u32,
-) -> Option<(PostIngress, PostCaptureReader)> {
+    prior_callback_ns: u64,
+) -> Option<(PostIngress, PostCaptureReader, Arc<PostRepeatLease>)> {
     if !(1..=2).contains(&channels)
         || !(1..=u64::from(max_capture_frames(rate)?)).contains(&expected_frames)
     {
@@ -103,7 +131,10 @@ pub(super) fn prepare(
     let (tx, rx) = rtrb::RingBuffer::new(
         expected_samples.min(MAX_CALLBACK_FRAMES * BUFFERED_CALLBACKS * channels),
     );
-    let state = Arc::new(AtomicU8::new(OPEN));
+    let state = Arc::new(PostRepeatLease {
+        phase: AtomicU8::new(OPEN),
+        last_callback_ns: AtomicU64::new(prior_callback_ns),
+    });
     Some((
         PostIngress {
             binding,
@@ -113,19 +144,20 @@ pub(super) fn prepare(
             frame_limit: expected_frames,
             next: 0,
             rate,
-            last_callback_ns: 0,
+            last_callback_ns: prior_callback_ns,
         },
         PostCaptureReader {
             binding,
             capture_id,
             rx,
-            state,
+            state: Arc::clone(&state),
             expected_samples,
             channels,
             rate,
             samples,
             delivered: false,
         },
+        state,
     ))
 }
 
@@ -142,7 +174,10 @@ impl PostIngress {
         cleared_output: PostOutputReceipt,
         pcm: &[f32],
     ) -> bool {
-        if binding != self.binding || self.state.load(Ordering::Relaxed) != OPEN || pcm.is_empty() {
+        if binding != self.binding
+            || self.state.phase.load(Ordering::Relaxed) != OPEN
+            || pcm.is_empty()
+        {
             return false;
         }
         let frames = pcm.len() / self.channels;
@@ -169,8 +204,11 @@ impl PostIngress {
         }
         self.next = end;
         self.last_callback_ns = callback_ns;
+        self.state
+            .last_callback_ns
+            .store(callback_ns, Ordering::Relaxed);
         if self.next == self.frame_limit {
-            self.state.store(SEALED, Ordering::Release);
+            self.state.phase.store(SEALED, Ordering::Release);
         }
         true
     }
@@ -178,8 +216,8 @@ impl PostIngress {
     /// An interruption poisons an unfinished capture; later callbacks cannot
     /// repair the hole or seal it. Caller must not invoke this for other runs.
     pub fn cancel(&mut self) {
-        if self.state.load(Ordering::Relaxed) == OPEN {
-            self.state.store(INVALID, Ordering::Release);
+        if self.state.phase.load(Ordering::Relaxed) == OPEN {
+            self.state.phase.store(INVALID, Ordering::Release);
         }
     }
 }
@@ -199,7 +237,7 @@ impl PostCaptureReader {
         if self.delivered {
             return PostCapturePoll::Delivered;
         }
-        let state = self.state.load(Ordering::Acquire);
+        let state = self.state.phase.load(Ordering::Acquire);
         if state == INVALID {
             self.samples.clear();
             return PostCapturePoll::Invalid;
