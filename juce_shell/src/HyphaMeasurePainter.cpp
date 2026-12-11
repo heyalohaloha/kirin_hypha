@@ -117,7 +117,11 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
         return;
     }
     if (room.getWidth() < 180 || room.getHeight() < 85)
+    {
+        drawLabel (g, context, TextRole::status, "Enlarge the window to see the SOUND plot",
+                   room, juce::Justification::centred, 2);
         return;
+    }
     constexpr int legendHeight = 16;
     constexpr int timeAxisHeight = 15;
     const auto trendHeight = room.getHeight() - 2 * legendHeight - timeAxisHeight;

@@ -75,6 +75,7 @@ const Entry entries[] = {
     { u8"PRE -- / POST — · LUFS-M", u8"PRE 破線／POST 実線 · LUFS-M" },
     { u8"POST − PRE · LU", u8"POST − PRE · LU" },
     { "SOUND data unavailable", u8"SOUNDのデータを取得できません" },
+    { "Enlarge the window to see the SOUND plot", u8"SOUNDのグラフを見るには、画面を広げてください" },
     { "STOP PENDING", u8"停止処理中" },
     { "CANCELLED", u8"中止しました" },
     { "RESULT UNAVAILABLE", u8"測定結果を取得できません" },
