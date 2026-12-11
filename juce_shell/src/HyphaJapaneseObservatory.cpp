@@ -20,6 +20,7 @@ const Entry entries[] = {
     { "Meter face", u8"メーターの表示" },
     { "Choose VU / LU / PSR / CREST", u8"VU / LU / PSR / CRESTを選びます" },
     { "Choose VU / LU / PSR / CREST / SHARP", u8"VU / LU / PSR / CREST / SHARPを選びます" },
+    { "A WINDOW NOT COMPARABLE", u8"Aと比較できる計測間隔ではありません" },
     { "MEASURING", u8"計測中" },
     { "UNAVAILABLE", u8"利用できません" },
     // Why a LEVEL history button is greyed (2026-11-11).

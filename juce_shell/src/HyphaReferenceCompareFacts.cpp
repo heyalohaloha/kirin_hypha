@@ -67,11 +67,8 @@ WatchCompareFacts watchCompareFacts (const State& state)
     using namespace reference_audition;
     const auto c = kirinHops (*measurement, start, end);
     // A's observed bins are exactly 100 ms, never a rounded substitute for a source hop.
-    if (rate % 10 != 0 || rate < 10 || c.hopSamples <= 0 || c.hopSamples % (rate / 10) != 0)
-        return result;
-    const auto bins = c.hopSamples / (rate / 10);
-    if (bins > DynamicsTicks::capacity) return result;
-    const auto binsPerHop = static_cast<int> (bins);
+    const auto binsPerHop = exactTicksPerHop (c.hopSamples, rate);
+    if (binsPerHop == 0) return result;
     const auto ticks = timeline->aTicks;
     const auto window = std::clamp (timeline->binding.matchWindowBlocks, 30, DynamicsTicks::capacity);
     const auto used = ticks ? std::min (ticks->size(), static_cast<std::size_t> (window)) : 0u;
