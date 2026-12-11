@@ -4,6 +4,7 @@
 #include "HyphaObservationEquality.h"
 #include "HyphaVuNeedlePainter.h"
 #include <cmath>
+#include <limits>
 
 namespace hypha::hybrid_vu
 {
@@ -107,6 +108,12 @@ public:
 private:
     static juce::Image makeImage (juce::Point<int> size, float scale)
     {
+        const auto width = std::ceil (double (size.x) * scale);
+        const auto height = std::ceil (double (size.y) * scale);
+        // As for the frequency raster, only allocate representable ARGB dimensions.
+        constexpr auto maxPixels = double (std::numeric_limits<int>::max()) / 4.0;
+        if (! std::isfinite (width) || ! std::isfinite (height)
+            || width < 1 || height < 1 || width * height > maxPixels) return {};
         return { juce::Image::ARGB, juce::jmax (1, juce::roundToInt (size.x * scale)),
                  juce::jmax (1, juce::roundToInt (size.y * scale)), true };
     }
