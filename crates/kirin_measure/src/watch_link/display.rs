@@ -262,7 +262,9 @@ impl LocalWatchDisplay {
         let defer_view = tick.defer_view && reverse_enabled && !blind && !offline;
         let fresh_scope = tick.metadata_current && !offline && matches!(self.channels, 1 | 2);
         // A retained view is navigation only, not permission to replay old observations.
-        writer.suppress_optional_view_facts = !fresh_scope;
+        writer.suppress_optional_view_facts = !fresh_scope || signal == SignalState::Bypassed;
+        // The writer knows about a stop before the editor's next stage callback.
+        writer.suppress_signal_view_facts = signal != SignalState::Active;
         let append_pre = |wire: &mut String| {
             if post && !blind && fresh_scope && view.is_some_and(|(v, _)| v.has_meter_detail()) {
                 if let Some(((observation, source), stamp)) = mix_inputs {

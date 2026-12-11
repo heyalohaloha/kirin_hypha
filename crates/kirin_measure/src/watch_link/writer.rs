@@ -14,6 +14,7 @@ pub(super) struct Writer {
     pub(super) mix_cache: mix_display::Cache,
     pub(super) blind: bool,
     pub(super) suppress_optional_view_facts: bool,
+    pub(super) suppress_signal_view_facts: bool,
     pub(super) last_reverse_offer: Option<request::Target>,
     pub(super) last_published_acks: Vec<request::Ack>,
     pub(super) projection_version: Option<u64>,
@@ -328,6 +329,7 @@ impl Writer {
                 frame,
                 now,
                 revision.filter(|_| mix_insert_at.is_some()),
+                !self.suppress_signal_view_facts,
             );
         }
         let reverse = (!defer_view).then(|| ReverseProjection {
