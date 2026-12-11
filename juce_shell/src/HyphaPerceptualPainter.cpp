@@ -286,7 +286,18 @@ namespace
         {
             if (index == points.count || ! history.sampleAt (index).continuesPrevious)
             {
-                paintRun (g, points, runStart, index, plot, zeroY, scale);
+                if (index - runStart > 1u)
+                    paintRun (g, points, runStart, index, plot, zeroY, scale);
+                else if (index < points.count)
+                {
+                    // A one-point run has a measured observation but no line to stroke.
+                    // Keep its dot without joining across the gap or duplicating the newest marker.
+                    const auto point = points.values[runStart];
+                    const auto radius = 0.9f * scale;
+                    g.setColour (COL_SPECTRUM_DELTA.withAlpha (0.90f));
+                    g.fillEllipse (point.x - radius, point.y - radius,
+                                   2.0f * radius, 2.0f * radius);
+                }
                 runStart = index;
             }
         }
