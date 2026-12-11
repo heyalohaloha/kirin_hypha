@@ -17,6 +17,20 @@ impl RecordTakeTracker {
         let watch_offline =
             !block.recording && block.offline && block.position_valid && block.num_frames > 0;
         let watch_offline_active = self.watch_offline_active.load(Ordering::Acquire);
+        // A zero-frame callback at the exact pending endpoint adds no PCM and
+        // does not retire the existing offline prefix. A stop, unknown position
+        // or seek cannot retain it; the next non-empty block still proves continuity.
+        let same_offline_empty = watch_offline_active
+            && block.offline
+            && block.num_frames == 0
+            && block.position_valid
+            && self
+                .capture_last_raw_host_position_valid
+                .load(Ordering::Acquire)
+            && self
+                .capture_last_raw_host_position_end_samples
+                .load(Ordering::Acquire)
+                == block.position_samples;
         if watch_offline {
             if !watch_offline_active {
                 self.watch_offline_candidate_epoch
@@ -25,7 +39,8 @@ impl RecordTakeTracker {
                     .store(true, Ordering::Release);
                 self.watch_offline_active.store(true, Ordering::Release);
             }
-        } else if !(block.recording && block.offline && watch_offline_active) {
+        } else if !same_offline_empty && !(block.recording && block.offline && watch_offline_active)
+        {
             self.watch_offline_active.store(false, Ordering::Release);
             self.watch_offline_force_pending
                 .store(false, Ordering::Release);
