@@ -4,6 +4,7 @@
 
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaTheme.h"
+#include "HyphaLevelValueText.h"
 #include "HyphaTextStyle.h"
 
 #include <algorithm>
@@ -78,8 +79,8 @@ juce::String latestText (const std::vector<KirinMeterHistoryEntry>& history,
     {
         const auto value = rangeFor (*iterator, metric).mean;
         if (std::isfinite (value))
-            return ((delta || metric == Metric::correlation) && value >= 0.0 ? "+" : "")
-                 + juce::String (value, metric == Metric::correlation ? 2 : 1);
+            return observatory::level_value_text::valueText (
+                value, metric == Metric::correlation ? 2 : 1, delta || metric == Metric::correlation);
     }
     return "---";
 }
