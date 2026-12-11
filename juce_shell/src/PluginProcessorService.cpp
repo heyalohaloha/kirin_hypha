@@ -73,6 +73,7 @@ std::uint8_t KirinHyphaProcessorBase::readMeasureAbResponse (KirinMeasureAbView&
         return kirin_hypha_measure_ab_response_view (measureDisplayOwner, sizeof (out), &out);
 #endif
     out.a_count = out.b_count = out.current_count = out.a_label_len = out.b_label_len = 0;
+    out.current_harmonics = out.a_harmonics = out.b_harmonics = {};
     return KIRIN_MEASURE_AB_UNAVAILABLE;
 }
 
