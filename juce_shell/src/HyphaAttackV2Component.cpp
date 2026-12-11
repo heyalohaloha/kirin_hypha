@@ -145,6 +145,12 @@ bool AttackComponent::mouseDownV2 (juce::Point<int> point)
 }
 void AttackComponent::mouseDragV2 (juce::Point<int> point)
 {
+    // The keyboard can open Evidence during a drag that started outside it.
+    if (evidenceV2)
+    {
+        v2->selection.dragging = false;
+        return;
+    }
     const auto old = v2->selection.selected;
     v2->selection.drag (static_cast<float> (point.x));
     if (v2->selection.selected && (! old || ! attack_v2::sameEvent (*old, *v2->selection.selected)))
