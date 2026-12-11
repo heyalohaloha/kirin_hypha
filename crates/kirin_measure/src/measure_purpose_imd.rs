@@ -1,6 +1,10 @@
 //! U22/D01: analytically coherent two-tone recipe, with separate controls.
 //! No playback authority, host route, recording, or claim of standards compliance.
 
+#[path = "measure_analysis/intermodulation.rs"]
+mod analysis;
+pub use analysis::{ImdCapturedChannel, ImdObservedControls, ImdProductReadback, ImdReadback};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ImdDesignRecipe {
     LowHighSidebands,
