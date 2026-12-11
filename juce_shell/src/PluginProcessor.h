@@ -306,7 +306,7 @@ public:
     void setReferenceMetricObservationEnabled (bool); void serviceReferenceMetrics();
     void setLuChoicePreference (uint8_t packed); // the VU's LU face and its window, saved with the project
     void setPreSharpObservationEnabled (bool); bool pollPreSharp (KirinPreSharpFrame&) const;
-    void shareMetricZero (const juce::String& scope, const hypha::metric_needle::SharedReferenceZero&);
+    void shareMetricZero (const juce::String& scope, const hypha::metric_needle::SharedReferenceZero&, bool retiring = false);
     hypha::metric_needle::SharedReferenceZero sharedMetricZero (hypha::metric_needle::Face, bool readable);
     void shareLuZero (const hypha::lu_needle::Facts&); hypha::lu_needle::Facts sharedLuZero(); // POST to its PRE; message thread
     #include "HyphaReferenceWatchMembers.inc"
