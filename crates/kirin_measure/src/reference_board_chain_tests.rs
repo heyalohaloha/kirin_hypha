@@ -118,7 +118,7 @@ fn board_matches_the_native_meter_and_fft_from_the_same_pcm() {
     let n = &pcm[spectrum.window.host.start as usize * 2..spectrum.window.host.end as usize * 2];
     let left: Vec<_> = n.iter().step_by(2).copied().collect();
     let right: Vec<_> = n.iter().skip(1).step_by(2).copied().collect();
-    let analyzer =
+    let mut analyzer =
         SpectrumAnalyzer::new_for_scope(config.sample_rate, config.spectrum_scope).unwrap();
     let fft = analyzer
         .analyze_mode(
