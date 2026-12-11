@@ -154,6 +154,7 @@ pub struct W5LevelDelta {
     pub pre_pdc_generation: u64,
     pub post_pdc_generation: u64,
     pub post_observed: u64,
+    pub project_endpoint: i64,
     pub completed: Instant,
 }
 
@@ -261,6 +262,7 @@ pub fn current(
         pre_pdc_generation: post.pre_pdc_generation,
         post_pdc_generation: identity.post_pdc_generation,
         post_observed: post.observed,
+        project_endpoint: post.endpoint,
         completed: post_latest.completed,
     })
 }
