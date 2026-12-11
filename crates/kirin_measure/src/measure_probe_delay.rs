@@ -1,5 +1,6 @@
 //! U05: non-realtime delay estimation from the separately verified pilot.
 //! A result is a local candidate; this module does not publish PairDelay.
+use crate::measure_presentation::repeats::subtraction_roundoff;
 use crate::measure_probe_gate::Route;
 use rustfft::{num_complex::Complex, FftPlanner};
 
@@ -110,12 +111,16 @@ pub fn estimate_pilot_delay(
     if observed < MIN_CORRELATION || (observed - score).abs() > REMOTE_MARGIN {
         return Err(DelayError::NoProof);
     }
-    let fraction = if chosen > 0 && chosen < max_lag {
-        let left = direct_score(chosen - 1);
-        let right = direct_score(chosen + 1);
-        if left.max(right) - observed > 8.0 * f64::EPSILON {
-            return Err(DelayError::Ambiguous);
-        }
+    let left = chosen.checked_sub(1).map(direct_score);
+    let right = (chosen < max_lag).then(|| direct_score(chosen + 1));
+    if left
+        .into_iter()
+        .chain(right)
+        .any(|peak| peak - observed > 8.0 * f64::EPSILON)
+    {
+        return Err(DelayError::Ambiguous);
+    }
+    let fraction = if let (Some(left), Some(right)) = (left, right) {
         let curvature = left - 2.0 * observed + right;
         if curvature < -1.0e-12 {
             (0.5 * (left - right) / curvature).clamp(-0.5, 0.5)
@@ -141,7 +146,11 @@ fn consistent_delay(runs: [PilotDelay; 3]) -> Result<f64, DelayError> {
     }
     let mut lags = runs.map(|run| run.lag_samples);
     lags.sort_by(f64::total_cmp);
-    if lags[2] - lags[0] >= 1.0 {
+    const STRICT_SPREAD_SAMPLES: f64 = 1.0;
+    let spread = lags[2] - lags[0];
+    if spread + subtraction_roundoff(lags[0], lags[2], STRICT_SPREAD_SAMPLES)
+        >= STRICT_SPREAD_SAMPLES
+    {
         return Err(DelayError::Unstable);
     }
     Ok(lags[1])
