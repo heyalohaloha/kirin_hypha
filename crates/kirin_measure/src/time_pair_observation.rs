@@ -242,12 +242,12 @@ impl TimeComparisonState {
             .continuous_frames
             .min(latest.wire.continuous_frames)
             > rate;
-        let last_joined = self.last_joined;
         let post_run = self.post_run;
-        for local in post
-            .iter()
-            .filter(|p| p.wire.run == post_run && p.wire.observed > last_joined)
-        {
+        for local in post.iter().filter(|p| p.wire.run == post_run) {
+            // An earlier match from this batch may already have advanced it.
+            if local.wire.observed <= self.last_joined {
+                continue;
+            }
             let Some(key) = local.wire.exact_key() else {
                 continue;
             };
