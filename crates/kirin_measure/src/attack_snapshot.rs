@@ -154,8 +154,12 @@ impl AttackBandObservation {
             && self.actual_end <= self.requested_end
             && self.measure.is_none_or(|value| {
                 value.has_valid_layout()
+                    && value.sample_rate == self.event.sample_rate
+                    && value.channels == self.event.channels
                     && value.event_sample == self.event.event_sample
                     && value.span_end_sample == self.actual_end
+                    && ((value.span_end == BandSpanEnd::AudioEnd)
+                        == (self.finish == AttackFinish::AudioEnd))
             })
             && self
                 .head_valid
