@@ -229,12 +229,20 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
         setSnapshot (batch.latest);
         return;
     }
-    for (uint32_t index = 0u; index < batch.count; ++index)
+    const auto continuity = absoluteObservation ? postContinuity : deltaContinuity;
+    uint32_t firstInBatch = 0u;
+    // A proven POST seek can leave a previous lap first in the rolling batch.
+    // Recover its new suffix, not arbitrary out-of-order packets in one lap.
+    if (absoluteObservation && continuity != 0u && continuity != spectrumContinuity)
+        for (uint32_t index = 1u; index < batch.count; ++index)
+            if (batch.frames[index].presentation_end_samples <= batch.frames[index - 1u].presentation_end_samples)
+                firstInBatch = index;
+    for (uint32_t index = firstInBatch; index < batch.count; ++index)
     {
         const auto& frame = batch.frames[index];
         if (! validSnapshot (frame, absoluteObservation)
             || ! sameLayoutDefinition (frame, batch.latest)
-            || (index > 0u && frame.presentation_end_samples
+            || (index > firstInBatch && frame.presentation_end_samples
                 <= batch.frames[index - 1u].presentation_end_samples))
         {
             return;
@@ -253,7 +261,6 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
     const bool presentationMovedBackwards = pendingValid
         && batch.latest.presentation_end_samples
             < pendingSnapshot.presentation_end_samples;
-    const auto continuity = absoluteObservation ? postContinuity : deltaContinuity;
     // A new producer segment may have completely displaced the old segment in the recovery ring.
     const bool continuityChanged = continuity != spectrumContinuity;
     // A real relocation changes the producer identity; a same-segment older batch is stale.
@@ -261,23 +268,23 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
     if (resumeCurve && pendingValid && ! continuityChanged && ! definitionChanged
         && batch.latest.presentation_end_samples <= pendingSnapshot.presentation_end_samples)
         return;
-    uint32_t first = 0u;
+    uint32_t first = firstInBatch;
     if (continuityChanged || ! pendingValid || definitionChanged || presentationMovedBackwards)
     {
         peakReadout.clear();
         if (continuityChanged) haveSnapshot = false;
         KIRIN_FREQ_CADENCE(batchSeed);
-        setSnapshot (batch.frames[0]);
+        setSnapshot (batch.frames[firstInBatch]);
         spectrumContinuity = continuity;
         markedContinuity = 0; // Keep local MARK, retire its Watch receipt on a new segment.
         // The rolling display batch can include older measured segments.
         // Watch's one continuity ID names only the newest segment.
         auto head = batch.count - 1u;
-        while (head > 0u && static_cast<uint64_t> (batch.frames[head].presentation_end_samples)
+        while (head > firstInBatch && static_cast<uint64_t> (batch.frames[head].presentation_end_samples)
             - static_cast<uint64_t> (batch.frames[head - 1u].presentation_end_samples) <= batch.latest.sample_rate / 20u)
             --head;
         watchSegmentStart = batch.frames[head].presentation_end_samples;
-        first = 1u;
+        first = firstInBatch + 1u;
     }
     for (uint32_t index = first; index < batch.count; ++index)
     {
