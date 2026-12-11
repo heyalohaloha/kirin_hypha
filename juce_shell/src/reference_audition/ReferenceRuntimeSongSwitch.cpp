@@ -152,6 +152,15 @@ void RuntimeV2Controller::startSongPreload (const std::vector<juce::String>& wan
             if (preload.held.count (song->sourceArtifact.sha256) != 0) readyIds.push_back (id);
         }
     { const juce::ScopedLock lock (stateLock); songPreloadReady = std::move (readyIds); }
+    // Retry entries are only useful for the current bounded preload batch.
+    // Browsing new batches must not retain every failed or over-budget source.
+    for (auto entry = preload.retryAtMs.begin(); entry != preload.retryAtMs.end();)
+    {
+        if (keys.count (entry->first) == 0 || nowMs >= entry->second)
+            entry = preload.retryAtMs.erase (entry);
+        else
+            ++entry;
+    }
     for (auto entry = preload.held.begin(); entry != preload.held.end();)
     {
         if (keys.count (entry->first) != 0) { ++entry; continue; }
