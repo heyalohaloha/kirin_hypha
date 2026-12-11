@@ -298,6 +298,12 @@ impl LocalWatchDisplay {
         writer.suppress_optional_view_facts = !fresh_scope || signal == SignalState::Bypassed;
         // The writer knows about a stop before the editor's next stage callback.
         writer.suppress_signal_view_facts = signal != SignalState::Active;
+        // Some view facts (e.g. spectrum) have their own source clocks. Suppress
+        // only the live facts that were admitted by this meter publication.
+        writer.suppress_meter_view_facts = self
+            .publication
+            .as_ref()
+            .is_some_and(|publication| publication.stalled_at(monotonic));
         let append_pre = |wire: &mut String| {
             if post && !blind && fresh_scope && view.is_some_and(|(v, _)| v.has_meter_detail()) {
                 if let Some(((observation, source), stamp)) = mix_inputs {

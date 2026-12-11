@@ -16,6 +16,7 @@ pub(super) struct Writer {
     pub(super) blind: bool,
     pub(super) suppress_optional_view_facts: bool,
     pub(super) suppress_signal_view_facts: bool,
+    pub(super) suppress_meter_view_facts: bool,
     pub(super) suppress_pair_view_facts: bool,
     pub(super) last_reverse_offer: Option<request::Target>,
     pub(super) last_published_acks: Vec<request::Ack>,
@@ -332,6 +333,7 @@ impl Writer {
                 now,
                 revision.filter(|_| mix_insert_at.is_some()),
                 !self.suppress_signal_view_facts,
+                !self.suppress_meter_view_facts,
                 !self.suppress_pair_view_facts,
             );
         }

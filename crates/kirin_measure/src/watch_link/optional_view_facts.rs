@@ -8,6 +8,7 @@ pub(super) fn append(
     now: Instant,
     selected_mix_revision: Option<u64>,
     live_signal: bool,
+    live_meter: bool,
     ordinary_pair: bool,
 ) {
     if frame.blind || frame.opened.is_none() {
@@ -43,7 +44,7 @@ pub(super) fn append(
     if view.has_meter_detail() {
         chain_ab::append(wire, row, now, MAX_WATCH_BYTES, live_signal);
     }
-    if live_signal && ordinary_pair && view.is_time_or_level_pair() {
+    if live_signal && live_meter && ordinary_pair && view.is_time_or_level_pair() {
         time_pair_proof::append(wire, row, now, MAX_WATCH_BYTES);
     }
     if live_signal && view.is_run_summary() {
@@ -71,7 +72,7 @@ pub(super) fn append(
                 row,
                 now,
                 MAX_WATCH_BYTES,
-                live_signal && ordinary_pair,
+                live_signal && live_meter && ordinary_pair,
             );
         }
     }
