@@ -94,7 +94,7 @@ impl SpectrumRuntime {
             let frame = pair.value.as_ref().filter(|_| pair.identity == before)?;
             read(
                 pair.spectrum_written_at,
-                None,
+                (frame.continuity != 0).then_some(frame.continuity),
                 &frame.mid,
                 Some(&frame.side),
             )?
