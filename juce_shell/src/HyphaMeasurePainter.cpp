@@ -60,16 +60,40 @@ void paintEmptyAuto (juce::Graphics& g, juce::Rectangle<int> panel,
     }
 }
 
+juce::String pairedLegend (const char* slot, const std::uint8_t* label, std::uint32_t length)
+{
+    if (length == 0 || length > KIRIN_MEASURE_AB_LABEL_BYTES) return juce::String (slot);
+    const auto name = juce::String::fromUTF8 (reinterpret_cast<const char*> (label), int (length)).trim();
+    return name.isEmpty() ? juce::String (slot) : juce::String (slot) + "  " + name;
+}
+
 void paintHarmonics (juce::Graphics& g, juce::Rectangle<int> panel,
                      const presentation::Context& context, const KirinMeasureHarmonicSeries& a,
-                     const KirinMeasureHarmonicSeries* b)
+                     const KirinMeasureHarmonicSeries* b, const KirinMeasureAbView* labels = nullptr)
 {
     auto room = panel.reduced (5, 4);
-    if (room.getHeight() < 85) return;
     g.setColour (juce::Colour { 0xffd6d0c6 });
+    if (room.getHeight() < 118)
+    {
+        drawLabel (g, context, TextRole::status, "Enlarge the window to see HARMONICS",
+                   room, juce::Justification::centred, 2);
+        return;
+    }
     drawLabel (g, context, TextRole::legend, b ? "HARMONICS  A / B" : "HARMONICS",
                room.removeFromTop (17), juce::Justification::centredLeft);
     drawLabel (g, context, TextRole::unit, "dBc", room.removeFromTop (13), juce::Justification::centredRight);
+    if (b != nullptr && labels != nullptr && room.getHeight() >= 106)
+    {
+        auto names = room.removeFromTop (18);
+        names.removeFromLeft (21);
+        auto left = names.removeFromLeft (names.getWidth() / 2);
+        g.setColour (juce::Colour { 0xffe0bd7e });
+        drawLabel (g, context, TextRole::legend, pairedLegend ("A", labels->a_label, labels->a_label_len),
+                   left.reduced (2, 0), juce::Justification::centredRight);
+        g.setColour (juce::Colour { 0xff8a94a6 });
+        drawLabel (g, context, TextRole::legend, pairedLegend ("B", labels->b_label, labels->b_label_len),
+                   names.reduced (2, 0), juce::Justification::centredRight);
+    }
     const auto height = room.getHeight() / KIRIN_MEASURE_HARMONIC_ORDERS;
     const auto value = [] (const KirinMeasureHarmonicSeries& series, int index) {
         if ((series.measured_mask & (1u << index)) != 0 && std::isfinite (series.dbc[index]))
@@ -88,7 +112,7 @@ void paintHarmonics (juce::Graphics& g, juce::Rectangle<int> panel,
             drawLabel (g, context, TextRole::readout, value (*b, index), row.removeFromRight (row.getWidth() / 2),
                        juce::Justification::centredRight);
         }
-        g.setColour (COL_SPECTRUM_POST);
+        g.setColour (juce::Colour { 0xffe0bd7e });
         drawLabel (g, context, TextRole::readout, value (a, index), row, juce::Justification::centredRight);
     }
 }
@@ -214,12 +238,6 @@ void paintResponse (juce::Graphics& g, juce::Rectangle<int> panel,
         };
         curve (b, bCount, blue, 1.25f); curve (a, aCount, gold, 2.0f);
     }
-    const auto pairedLegend = [] (const char* slot, const std::uint8_t* label, std::uint32_t length)
-    {
-        if (length == 0 || length > KIRIN_MEASURE_AB_LABEL_BYTES) return juce::String (slot);
-        const auto name = juce::String::fromUTF8 (reinterpret_cast<const char*> (label), int (length)).trim();
-        return name.isEmpty() ? juce::String (slot) : juce::String (slot) + "  " + name;
-    };
     g.setColour (gold);
     if (! compare)
     {
@@ -381,9 +399,16 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
         const auto* current = ab != nullptr ? &ab->current_harmonics : nullptr;
         const auto* a = compare && ab != nullptr ? &ab->a_harmonics : current;
         const auto* b = compare && ab != nullptr ? &ab->b_harmonics : nullptr;
-        const bool haveHarmonics = area.getWidth() >= 335 && area.getHeight() >= 93 && a != nullptr && a->measured_mask != 0
+        const bool haveResponse = ab != nullptr
+            && (compare ? abStatus == KIRIN_MEASURE_AB_READY : ab->current_count != 0);
+        const bool haveHarmonics = a != nullptr && a->measured_mask != 0
             && (b == nullptr || b->measured_mask != 0);
-        if (haveHarmonics)
+        if (haveHarmonics && !haveResponse)
+        {
+            paintHarmonics (g, area, context, *a, b, area.getWidth() >= 195 ? ab : nullptr);
+            return;
+        }
+        if (haveHarmonics && area.getWidth() >= 335)
             paintHarmonics (g, area.removeFromRight (b == nullptr ? 93 : 135), context, *a, b);
         if (ab != nullptr && (compare || ab->current_count != 0))
             paintResponse (g, area, context, *ab, abStatus, compare);
