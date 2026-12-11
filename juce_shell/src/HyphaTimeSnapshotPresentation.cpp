@@ -69,6 +69,7 @@ bool expire (Component& component, double nowMs) noexcept
     component.facts.current.state = KIRIN_TIME_CURRENT_EXPIRED;
     component.facts.current.finite_mask = 0u;
     component.facts.current.remaining_ms = 0.0;
+    component.facts.history_hold = static_cast<std::uint8_t> (! component.history.empty());
     return true;
 }
 
