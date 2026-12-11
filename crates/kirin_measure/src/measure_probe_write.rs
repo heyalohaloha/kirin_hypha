@@ -13,7 +13,7 @@ pub enum WriteResult {
 /// A PRE indicator is available only after this trial emitted a block.
 /// Render the existing TEST SIGNAL label and Stop control, not a new entry.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ActiveTestSignal {
+struct ActiveTestSignal {
     pub trial: Trial,
     pub peak_linear: f32,
 }
@@ -42,7 +42,7 @@ impl ActiveTestSignal {
 /// clock as BlockEvidence and replaces this snapshot after every callback,
 /// including None on stop or loss of output.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TestSignalSnapshot {
+struct TestSignalSnapshot {
     active: ActiveTestSignal,
     observed_ns: u64,
     valid_for_ns: u64,
@@ -55,10 +55,7 @@ impl TestSignalSnapshot {
         let age = now_ns.checked_sub(self.observed_ns)?;
         (age <= self.valid_for_ns).then_some(self.active)
     }
-    /// The independent PRE display owner supplies its exact current stage.
-    /// A recently copied snapshot can outlive Stop or a route/trial change;
-    /// clock freshness alone is not permission to display or stop that sound.
-    pub fn readout_for(self, current: StageState, now_ns: u64) -> Option<TestSignalReadout> {
+    fn readout_for(self, current: StageState, now_ns: u64) -> Option<TestSignalReadout> {
         if current != StageState::Checking(self.active.trial) {
             return None;
         }
@@ -101,6 +98,7 @@ pub struct PreparedProbeWrite<'a> {
     emitted_this_trial: bool,
     emitted_span: Option<WrittenProbeSpan>,
     snapshot: Option<TestSignalSnapshot>,
+    snapshot_press: Option<u64>,
 }
 
 impl<'a> PreparedProbeWrite<'a> {
@@ -127,12 +125,13 @@ impl<'a> PreparedProbeWrite<'a> {
             emitted_this_trial: false,
             emitted_span: None,
             snapshot: None,
+            snapshot_press: None,
         })
     }
 
     /// Read from the callback owner after the previous block. Queued or
     /// merely armed work cannot show an active indicator.
-    pub fn active_test_signal(&self, stages: &ProbeStages) -> Option<ActiveTestSignal> {
+    fn active_test_signal(&self, stages: &ProbeStages) -> Option<ActiveTestSignal> {
         if stages.state() != StageState::Checking(self.trial) {
             return None;
         }
@@ -142,8 +141,23 @@ impl<'a> PreparedProbeWrite<'a> {
         })
     }
 
-    /// Projection for the PRE display owner; no clock reads on this path.
-    pub fn test_signal_snapshot(&self, stages: &ProbeStages) -> Option<TestSignalSnapshot> {
+    /// A copied observation requires the original callback owner's gate,
+    /// still on the same press, exact trial, and monotonic clock.
+    pub fn test_signal_readout(
+        &self,
+        stages: &ProbeStages,
+        gate: &ProbeGate,
+        now_ns: u64,
+    ) -> Option<TestSignalReadout> {
+        let (snapshot, press) = self.snapshot.zip(self.snapshot_press)?;
+        if gate.owning_signal_press(self.trial.route) != Some(press) {
+            return None;
+        }
+        snapshot.readout_for(stages.state(), now_ns)
+    }
+
+    #[cfg(test)]
+    fn test_signal_snapshot(&self, stages: &ProbeStages) -> Option<TestSignalSnapshot> {
         self.active_test_signal(stages)?;
         self.snapshot
     }
@@ -162,6 +176,7 @@ impl<'a> PreparedProbeWrite<'a> {
         }
         self.last_emitted_peak = None;
         self.snapshot = None;
+        self.snapshot_press = None;
         gate.stop_exact(expected.route);
         true
     }
@@ -185,6 +200,7 @@ impl<'a> PreparedProbeWrite<'a> {
         }
         self.last_emitted_peak = None;
         self.snapshot = None;
+        self.snapshot_press = None;
         true
     }
 
@@ -199,6 +215,7 @@ impl<'a> PreparedProbeWrite<'a> {
     ) -> WriteResult {
         self.last_emitted_peak = None;
         self.snapshot = None;
+        self.snapshot_press = None;
         if stages.state() != StageState::Checking(self.trial) {
             // A stale writer may not stop a newer trial or its gate.
             return WriteResult::PassThrough(Withhold::RouteChanged);
@@ -223,7 +240,6 @@ impl<'a> PreparedProbeWrite<'a> {
             return WriteResult::PassThrough(Withhold::StateUnknown);
         }
         let result = self.copy_authorized(gate.block(facts), output, facts.frames);
-        self.snapshot = self.snapshot_for_block(stages, facts.callback_ns, facts.frames);
         match result {
             WriteResult::PassThrough(reason) => {
                 stages.withhold_trial(self.trial, reason);
@@ -231,7 +247,10 @@ impl<'a> PreparedProbeWrite<'a> {
             WriteResult::Wrote { finished: true, .. } => {
                 gate.finish_exact(self.trial.route);
             }
-            WriteResult::Wrote { .. } => {}
+            WriteResult::Wrote { .. } => {
+                self.snapshot = self.snapshot_for_block(stages, facts.callback_ns, facts.frames);
+                self.snapshot_press = gate.owning_signal_press(self.trial.route);
+            }
         }
         result
     }
@@ -265,6 +284,7 @@ impl<'a> PreparedProbeWrite<'a> {
             self.emitted_span = None;
             self.last_emitted_peak = None;
             self.snapshot = None;
+            self.snapshot_press = None;
             stages.withhold_trial(self.trial, Withhold::StateUnknown);
             gate.stop_exact(self.trial.route);
             return WriteResult::PassThrough(Withhold::StateUnknown);
