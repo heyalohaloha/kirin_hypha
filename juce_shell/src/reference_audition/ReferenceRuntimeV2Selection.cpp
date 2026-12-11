@@ -379,8 +379,10 @@ namespace hypha::reference_audition
     void RuntimeV2Controller::endBlind() noexcept
     {
         // Blind が無ければ何もしない。REF を離れる・窓を閉じるときにも呼ばれ、聴いている V を止めてはいけない。
-        if (! blind.engaged()) return;
         const juce::ScopedLock lock (stateLock);
+        // After the Blind lifecycle settled, a normal V may already have published.
+        // Check the lifecycle under the same lock as normal selection adoption.
+        if (! blind.engaged()) return;
         cancelBlindReattachLocked();
         versionBlindWaiting.store (false, std::memory_order_release);
         ReferenceSessionRetirement cancelled;
