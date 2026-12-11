@@ -46,9 +46,17 @@ fn band_extent(values: &mut [f64]) -> Option<f64> {
         return None;
     }
     let tails = values.len().div_ceil(50).min(values.len() / 2);
-    values.sort_unstable_by(f64::total_cmp);
-    let low = values[..tails].iter().sum::<f64>();
-    let high = values[values.len() - tails..].iter().sum::<f64>();
+    // Only the lowest/highest 2% enter the metric. Partition the middle away
+    // without sorting it, then keep the original summation order in each tail.
+    values.select_nth_unstable_by(tails, f64::total_cmp);
+    let (low, rest) = values.split_at_mut(tails);
+    let high_start = rest.len() - tails;
+    rest.select_nth_unstable_by(high_start, f64::total_cmp);
+    let high = &mut rest[high_start..];
+    low.sort_unstable_by(f64::total_cmp);
+    high.sort_unstable_by(f64::total_cmp);
+    let low = low.iter().sum::<f64>();
+    let high = high.iter().sum::<f64>();
     // Both tails have the same number of bins, so the mean ratio is the sum ratio.
     if low <= 0.0 || high < low || !high.is_finite() {
         return None;
