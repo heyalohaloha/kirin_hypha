@@ -1,6 +1,10 @@
 #pragma once
 #include "HyphaWatchReferenceState.h"
 #include "reference_audition/ReferenceVersionIdentify.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
 
 namespace hypha::watch_reference_version_state
 {

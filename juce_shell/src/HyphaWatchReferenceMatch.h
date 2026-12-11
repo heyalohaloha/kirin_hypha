@@ -1,5 +1,7 @@
 #pragma once
 #include "HyphaWatchReferenceState.h"
+#include <cmath>
+#include <limits>
 
 namespace hypha::watch_reference_match
 {
