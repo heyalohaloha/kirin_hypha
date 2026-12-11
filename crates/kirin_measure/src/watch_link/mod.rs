@@ -208,6 +208,9 @@ impl WatchMetadata {
                     // Retire in the published row, not just the display cache.
                     // A tick between setters must never re-admit the old C data.
                     row.reference_compare = None;
+                    // Cue needle uses the metric selection's own revision namespace.
+                    // A changed Reference owner still invalidates its old receipt.
+                    row.sharp_needle = None;
                     row.reference_lu_detail = None;
                     row.reference_state = None;
                     row.reference_match = None;
