@@ -441,6 +441,11 @@ std::array<juce::Rectangle<float>, 3> visibleCells (juce::Rectangle<float> area,
 }
 }
 
+size_t referencePrimaryViewIndex (const State& state, presentation::Context context) noexcept
+{
+    return visibleViewIndex (state, context, 0);
+}
+
 std::array<juce::Rectangle<int>, 3> referenceAWindowAreas (juce::Rectangle<float> area, const State& state,
                                                            presentation::Context presentation)
 {

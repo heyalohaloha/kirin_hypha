@@ -1,6 +1,7 @@
 #include "HyphaReferenceNavigationModel.h"
 #include "HyphaReferenceCueSummary.h"
 #include "HyphaReferenceVersionPage.h"
+#include "HyphaReferenceVisuals.h"
 #include "HyphaMainFrame.h"
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaTheme.h"
@@ -379,8 +380,9 @@ void Component::paintCheckPageLabels (juce::Graphics& g) const
 
 int Component::checkFooterHeight() const noexcept
 {
-    const bool bands = ! listeningCheck() && ! current.viewBindings.empty()
-        && current.viewBindings.front().startsWith ("spectrum_") && current.viewBindings.front() != "spectrum_full";
+    if (listeningCheck() || current.viewBindings.empty()) return 0;
+    const auto& shown = current.viewBindings[referencePrimaryViewIndex (current, presentationContext)];
+    const bool bands = shown.startsWith ("spectrum_") && shown != "spectrum_full";
     return bands ? checkFooterRow + 4 : 0;
 }
 
