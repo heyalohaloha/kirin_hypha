@@ -60,6 +60,10 @@ fn rejects_wrong_abi_and_invalid_input_without_old_readout() {
         c.version = 2;
         assert_eq!(kirin_hypha_ref_board_v1_create(&c, &mut h), WRONG_ABI);
         assert!(h.is_null());
+        c = config(1);
+        c.rate = 768_000;
+        assert_eq!(kirin_hypha_ref_board_v1_create(&c, &mut h), INVALID);
+        assert!(h.is_null());
         assert_eq!(
             kirin_hypha_ref_board_v1_create(ptr::null(), &mut h),
             INVALID

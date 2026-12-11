@@ -18,7 +18,7 @@ void ReferenceBoardObservation::configure(Demand next, uint64_t nextLease, uint6
                                           int nextRate, int nextChannels) noexcept
 {
     const bool role = next.role == KIRIN_REF_BOARD_ROLE_C || next.role == KIRIN_REF_BOARD_ROLE_V;
-    if (!role || !nextLease || !nextInputEpoch || nextRate < 8000 || nextRate > 768000
+    if (!role || !nextLease || !nextInputEpoch || nextRate < 8000 || nextRate > KIRIN_REF_BOARD_MAX_RATE
         || nextChannels < 1 || nextChannels > 2 || next.scope > 1 || next.mode > 2
         || (nextChannels == 1 && next.mode != 0))
         next = {};

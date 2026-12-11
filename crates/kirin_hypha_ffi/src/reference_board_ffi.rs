@@ -101,7 +101,7 @@ impl Config {
         if self.generation == 0
             || self.mask != 0xff
             || self.reserved != 0
-            || !(8_000..=768_000).contains(&self.rate)
+            || !(8_000..=384_000).contains(&self.rate)
         {
             return None;
         }
