@@ -14,6 +14,14 @@ pub(crate) fn max_body_frames(rate_hz: u32) -> u32 {
     (rate_hz.saturating_mul(MAX_SECONDS)).max(RESPONSE_FRAMES)
 }
 
+/// Bound a detached capture by the greatest representable source table,
+/// including a possible synchronization prefix. This is not admission.
+pub fn max_capture_frames(rate_hz: u32) -> Option<u32> {
+    (8_000..=MAX_RATE)
+        .contains(&rate_hz)
+        .then(|| max_body_frames(rate_hz) + SYNC_FRAMES)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LevelStep {
     pub frames: u32,

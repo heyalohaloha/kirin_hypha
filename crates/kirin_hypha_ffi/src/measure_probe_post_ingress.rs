@@ -10,7 +10,9 @@ use std::{
 };
 
 use super::ProbeRunBinding;
-use kirin_measure::measure_probe_post_mute::PostOutputReceipt;
+use kirin_measure::{
+    measure_probe_post_mute::PostOutputReceipt, measure_probe_signal::max_capture_frames,
+};
 
 const OPEN: u8 = 0;
 const SEALED: u8 = 1;
@@ -61,12 +63,16 @@ pub(super) fn prepare(
     expected_frames: u64,
     rate: u32,
 ) -> Option<(PostIngress, PostCaptureReader)> {
-    if !(1..=2).contains(&channels) || expected_frames == 0 {
+    if !(1..=2).contains(&channels)
+        || !(1..=u64::from(max_capture_frames(rate)?)).contains(&expected_frames)
+    {
         return None;
     }
     let expected_samples = usize::try_from(expected_frames)
         .ok()?
         .checked_mul(channels)?;
+    let mut samples = Vec::new();
+    samples.try_reserve_exact(expected_samples).ok()?;
     let (tx, rx) = rtrb::RingBuffer::new(
         expected_samples.min(MAX_CALLBACK_FRAMES * BUFFERED_CALLBACKS * channels),
     );
@@ -88,7 +94,7 @@ pub(super) fn prepare(
             rx,
             state,
             expected_samples,
-            samples: Vec::new(),
+            samples,
             delivered: false,
         },
     ))
