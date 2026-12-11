@@ -10,6 +10,7 @@ public:
     {
         if (measureDisclosureBlocked == blocked) return;
         measureDisclosureBlocked = blocked;
+        if (blocked) clearMeasureTransientPresentation();
         repaint();
     }
     bool measureSoundSelected() const noexcept
@@ -138,7 +139,19 @@ public:
         if (measureSoundSelected()) repaint();
     }
 private:
-// In-class members of HyphaObservatoryView; retain the existing controls.
+    void clearMeasureTransientPresentation()
+    {
+        measureSoundSnapshot = {};
+        measureSoundMissing.clear();
+        clearMeasureAbPresentation();
+    }
+    void attachMeasureControls()
+    {
+        measure_face::attachControls (*this, measureAuto, measureSound, measureSignal);
+        for (auto* button : { &measureAuto, &measureSound, &measureSignal })
+            button->onClick = [this] { clearMeasureTransientPresentation(); resized(); repaint(); };
+    }
+
     KirinMeasureSoundView measureSoundSnapshot {};
     juce::String measureSoundMissing;
     juce::String measureStatusCaption { "STATE UNKNOWN" };
