@@ -50,3 +50,13 @@ impl MeterSession {
 #[cfg(test)]
 #[path = "meter_session_coverage_tests.rs"]
 mod tests;
+
+impl MeterSessionSnapshot {
+    pub fn active_seconds(&self) -> f64 {
+        if self.sample_rate == 0 {
+            0.0
+        } else {
+            self.active_frames as f64 / self.sample_rate as f64
+        }
+    }
+}

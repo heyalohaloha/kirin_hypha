@@ -32,6 +32,8 @@ pub struct StereoMeterSnapshot {
     pub sample_peak_dbfs: [Option<f64>; MAX_ABI_CHANNELS],
     pub sample_peak_hold_dbfs: [Option<f64>; MAX_ABI_CHANNELS],
     pub true_peak_dbtp: [Option<f64>; MAX_ABI_CHANNELS],
+    /// All four recent observations have exactly one-tenth second of samples.
+    pub true_peak_full_400ms: bool,
     /// True Peak of the latest exact 100 ms observation. The 400 ms `true_peak_dbtp` value
     /// remains available for the conventional level strips.
     pub instant_true_peak_dbtp: [Option<f64>; MAX_ABI_CHANNELS],
@@ -83,7 +85,7 @@ pub struct StereoMeter {
     channels: usize,
     sample_peak: [f64; MAX_ABI_CHANNELS],
     sample_peak_hold: [f64; MAX_ABI_CHANNELS],
-    true_peak_window: VecDeque<[f64; MAX_ABI_CHANNELS]>,
+    true_peak_window: VecDeque<([f64; MAX_ABI_CHANNELS], usize)>,
     max_true_peak: [f64; MAX_ABI_CHANNELS],
     vu_window: VecDeque<VuObservation>,
     vu_sum: VuObservation,
@@ -199,7 +201,7 @@ impl StereoMeter {
             *value = self.ebu.prev_true_peak(channel as u32).unwrap_or(0.0);
             self.max_true_peak[channel] = self.max_true_peak[channel].max(*value);
         }
-        self.true_peak_window.push_back(true_peak);
+        self.true_peak_window.push_back((true_peak, frame_count));
         while self.true_peak_window.len() > OBSERVATIONS_PER_TP_WINDOW {
             self.true_peak_window.pop_front();
         }
@@ -298,7 +300,7 @@ impl StereoMeter {
         let sample_peak_dbfs = self.map_channels(self.sample_peak, linear_to_db);
         let sample_peak_hold_dbfs = self.map_channels(self.sample_peak_hold, linear_to_db);
         let mut recent_true_peak = [0.0_f64; MAX_ABI_CHANNELS];
-        for observation in &self.true_peak_window {
+        for (observation, _) in &self.true_peak_window {
             for (channel, value) in recent_true_peak.iter_mut().enumerate().take(self.channels) {
                 *value = (*value).max(observation[channel]);
             }
@@ -307,7 +309,7 @@ impl StereoMeter {
         let instant_true_peak_dbtp = self.map_channels(
             self.true_peak_window
                 .back()
-                .copied()
+                .map(|(values, _)| *values)
                 .unwrap_or([0.0; MAX_ABI_CHANNELS]),
             linear_to_db,
         );
@@ -319,6 +321,12 @@ impl StereoMeter {
             sample_peak_dbfs,
             sample_peak_hold_dbfs,
             true_peak_dbtp,
+            true_peak_full_400ms: self.true_peak_window.len() == OBSERVATIONS_PER_TP_WINDOW
+                && self.sample_rate.is_multiple_of(10)
+                && self
+                    .true_peak_window
+                    .iter()
+                    .all(|(_, frames)| *frames == self.sample_rate as usize / 10),
             instant_true_peak_dbtp,
             max_true_peak_dbtp,
             vu_dbfs,

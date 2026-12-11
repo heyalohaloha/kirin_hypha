@@ -1,6 +1,37 @@
 //! Non-RT TIME access and worker-span retirement, separate from measurement feeding.
 use super::*;
 impl MeterSession {
+    /// Same run and a complete short-term aperture, never the ongoing Session maximum.
+    pub(super) fn observe_run_max_s(
+        &mut self,
+        clock: crate::meter_clock::MeterObservationClock,
+        lufs_s: Option<f64>,
+    ) {
+        let run = clock.run_id;
+        if !clock.usable_for_history
+            || run == 0
+            || self.run_max_lufs_s.is_some_and(|(id, _)| id != run)
+        {
+            self.run_max_lufs_s = None;
+        }
+        if clock.usable_for_history
+            && run != 0
+            && clock.continuous_frames >= 3 * u64::from(self.sample_rate)
+        {
+            if let Some(s) = lufs_s.filter(|s| s.is_finite()) {
+                self.run_max_lufs_s =
+                    Some((run, self.run_max_lufs_s.map_or(s, |(_, old)| old.max(s))));
+            }
+        }
+    }
+
+    pub(super) fn current_contiguous_observed_frames(&self) -> u64 {
+        self.time
+            .latest()
+            .filter(|p| p.wire.usable && p.wire.observed == self.observed_frames)
+            .map_or(0, |p| p.wire.continuous_frames)
+    }
+
     /// Lightweight local playback fact; reading it does not recompute Session statistics.
     pub fn time_is_active(&self) -> bool {
         self.state == MeterSessionState::Active
@@ -40,6 +71,7 @@ impl MeterSession {
         self.retire_w5();
         self.time.reset();
         self.clock.break_continuity();
+        self.run_max_lufs_s = None;
         self.engine.break_content_continuity();
         self.content_windows.clear();
         self.content_revision = self.content_revision.wrapping_add(1);

@@ -261,6 +261,11 @@ impl LocalWatchDisplay {
         };
         let defer_view = tick.defer_view && reverse_enabled && !blind && !offline;
         let append_pre = |wire: &mut String| {
+            if post && !blind && !offline && view.is_some_and(|(v, _)| v.has_meter_detail()) {
+                if let Some(((observation, source), stamp)) = mix_inputs {
+                    meter_detail::append(wire, &row, source, observation, stamp, monotonic);
+                }
+            }
             if !post && !blind && !offline && !owner.is_empty() {
                 if let Some(((observation, source), stamp)) = mix_inputs {
                     meter_pre_space::append(wire, source, observation, stamp, monotonic);

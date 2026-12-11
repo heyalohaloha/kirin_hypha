@@ -73,6 +73,11 @@ pub(super) fn facet<'a>(frame: &Frame<'a>) -> Option<Facet<'a>> {
 }
 
 impl WatchView {
+    pub(super) fn has_meter_detail(self) -> bool {
+        (self.domain == "level" && matches!(self.page, "summary" | "vu"))
+            || (self.domain == "time" && self.page != "sharp")
+    }
+
     pub(super) fn is_sharp_time(self) -> bool {
         self.domain == "time" && self.page == "sharp"
     }
