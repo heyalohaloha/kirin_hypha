@@ -281,10 +281,16 @@ bool KirinHyphaEditor::refreshAnalysisViews (
         if (psb)
         {
             KirinPsbView frame {};
+            const auto authority = processorRef.restoreOrPairTicket();
+            const auto format = processorRef.watchViewEngineGeneration();
             const auto received = processorRef.pollPsb (frame);
-            if (received) spectrumView.setPsbSnapshot (frame);
-            const auto shown = canShare && spectrumView.canSharePsbDelta();
-            processorRef.stageWatchPsb (watchWindowId, received && shown ? &frame : nullptr, ! received && shown);
+            if (authority == processorRef.restoreOrPairTicket() && format == processorRef.watchViewEngineGeneration())
+            {
+                if (received) spectrumView.setPsbSnapshot (frame);
+                const auto shown = canShare && spectrumView.canSharePsbDelta();
+                processorRef.stageWatchPsb (watchWindowId, received && shown ? &frame : nullptr,
+                                            ! received && shown, authority, format);
+            }
         }
         else
         {

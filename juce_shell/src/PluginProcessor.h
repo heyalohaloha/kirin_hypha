@@ -236,7 +236,8 @@ public:
     bool pollPerceptualBatch (KirinPerceptualBatch& out) const;
     bool pollAbsoluteBatch (KirinAbsoluteBatch& out) const;
     bool pollPsb (KirinPsbView& out) const;
-    void stageWatchPsb (uint64_t window, const KirinPsbView* shown, bool busyWhileShown) const;
+    void stageWatchPsb (uint64_t window, const KirinPsbView* shown, bool busyWhileShown,
+                        uint64_t authority, uint64_t format) const;
     bool pollAnalysisSlotLabel (juce::String& out) const;
     bool spectrumStats (KirinSpectrumStats& out) const; // read-only validation counters
     bool pollAttackBatch (KirinAttackBatch& out) const;

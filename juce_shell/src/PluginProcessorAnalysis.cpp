@@ -250,11 +250,13 @@ bool KirinHyphaProcessorBase::pollPsb (KirinPsbView& out) const
     return role == Role::Post && hyphaHandle != nullptr && kirin_hypha_poll_psb (hyphaHandle, &out);
 }
 
-void KirinHyphaProcessorBase::stageWatchPsb (uint64_t window, const KirinPsbView* shown, bool busyWhileShown) const
+void KirinHyphaProcessorBase::stageWatchPsb (uint64_t window, const KirinPsbView* shown, bool busyWhileShown,
+                                            uint64_t authority, uint64_t format) const
 {
     if (role != Role::Post || window == 0 || watchWindows.selectedId() != window) return;
     const juce::ScopedTryLock sl (handleLock);
-    if (! sl.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
+    if (! sl.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window
+        || format == 0 || format != watchViewEngineGeneration() || authority != restoreOrPairTicket()) return;
     const auto channels = getTotalNumInputChannels();
     const bool eligible = (channels == 1 || channels == 2) && heartbeatLive()
         && hostTransportReport() == HostTransportReport::playing
