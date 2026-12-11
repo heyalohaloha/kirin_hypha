@@ -137,7 +137,9 @@ bool ReferenceComparisonController::requestAuditionOnce (int slot, double loudne
     {
         RuntimeV2SourceRepository verifier (juce::File {});
         // 確かめ直しの間の押しも、押した時の A を持って待つ（FOLLOW A の曲の外で押した時、鳴り始める時の A で合わせない）。
-        if (verifier.verifySourceRevision (*binding.source).isNotEmpty()) return queueAudition (slot, safety, loudness, peak);
+        const auto pressed = slot == 1 ? state.versionSelection : slot == 2 ? state.checkSelection : state.referenceSelection;
+        if (verifier.verifySourceRevision (*binding.source).isNotEmpty())
+            return pressed && queueAudition (slot, safety, loudness, peak, nullptr, 0, pressed->playbackIdentity);
     }
     // C は A の音量が何も無いときだけ待たせる（A のまま。待ちの上限を超えたら理由を出す）。A の直近が Cue の長さに
     // 足りないあいだは、今ある A で合わせて鳴らし、たまったら合わせ直す（KirinHyphaEditor::serviceReferenceRematch）。
@@ -155,7 +157,7 @@ bool ReferenceComparisonController::requestAuditionOnce (int slot, double loudne
 
 // 押した役を待たせる（止まっている・A の音量を待つ・A を下げている途中）。再生で、準備でき次第鳴らす。
 bool ReferenceComparisonController::queueAudition (int slot, std::uint64_t safety, double loudness, double peak,
-    const RuntimeV2Controller::VersionBankBinding* pressedBank, std::uint64_t selection)
+    const RuntimeV2Controller::VersionBankBinding* pressedBank, std::uint64_t selection, const juce::String& expectedPlayback)
 {
     const juce::ScopedLock transaction (targetChoiceLock);
     if (slot == 3 && targets.snapshot().collection.selected.isNotEmpty()) return false;
@@ -165,7 +167,8 @@ bool ReferenceComparisonController::queueAudition (int slot, std::uint64_t safet
     { const juce::ScopedLock lock (gateLock); if (localBlindOwned || blindGuardOwned) return false; }
     const auto identity = (slot == 1 ? *state.versionSelection : slot == 2 ? *state.checkSelection
                                                                : *state.referenceSelection).playbackIdentity;
-    if (identity.isEmpty() || (pressedBank && state.versionSelection->selectionGeneration != selection)) return false;
+    if (identity.isEmpty() || (expectedPlayback.isNotEmpty() && identity != expectedPlayback)
+        || (pressedBank && state.versionSelection->selectionGeneration != selection)) return false;
     PendingIntent next;
     if (slot == 1)
     {
