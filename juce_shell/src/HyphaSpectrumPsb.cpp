@@ -91,7 +91,7 @@ void SpectrumComponent::setSignalActive (bool active)
     frames.setEnabled (active && animationVisible);
     if (! active)
     {
-        curveDirty = false; resumeCurve = true;
+        curveDirty = numericDirty = false; resumeCurve = true;
         psbMotion.stop();
         absolutePsbAvailable = deltaPsbAvailable = false;
     }
@@ -134,12 +134,12 @@ void SpectrumComponent::paint (juce::Graphics& g)
             focusTrail.get(), modeActionNotice, comparisonStatus, analysisOwnerNames, guideOverlay,
             &absoluteHistory, displaySettings.slowPeak() ? peakFall.values() : absoluteHistory.peakHold(), absoluteObservation,
             midSideObservation, shapeObservation,
-            haveSnapshot, signalActive && currentSnapshotValid()
+            haveSnapshot, signalActive && ! resumeCurve && currentSnapshotValid()
                 && (absoluteObservation || pairingLoopBlock != live_compare::LoopPairingBlock::auCycle),
             haveMark, hoverNormalisedX, focusFrequencyHz, channelMode, inputChannels, signalActive,
             presentationContext, pairingLoopBlock == live_compare::LoopPairingBlock::auCycle
                 ? pairingLoopBlock : live_compare::LoopPairingBlock::none,
-            signalActive && currentPostSnapshotValid(), lowScope, average, displaySettings,
+            signalActive && ! resumeCurve && currentPostSnapshotValid(), lowScope, average, displaySettings,
             &peakReadout.peaks, &backdrop, &spectrumPaths
         };
         spectrum_chrome::paint (g, getLocalBounds().toFloat(), state);
