@@ -10,6 +10,7 @@
 #include "HyphaReferencePreviewGain.h"
 #include "HyphaReferenceBalanceGain.h"
 #include "HyphaReferenceSongChoice.h"
+#include "reference_audition/ReferenceBlauertBands.h"
 #include "reference_audition/ReferenceVisualTimeline.h"
 
 // B の画面の Balance の重ね比べ（ALL）。ONE は今の形（A・選んだ曲・セットの帯）、ALL は A（金）と、左の一覧の
@@ -98,11 +99,11 @@ struct OverlayShape
 inline bool overlayShapeIncludes (const OverlayItem& item, const OverlayShape& shape, bool every) noexcept
 {
     if ((! every && item.line == nullptr) || ! item.drawable() || item.centers->size() != item.medians->size()) return false;
-    if (shape.count == 0) return true;
-    if (item.centers->size() != shape.centers.size()) return false;
-    for (size_t band = 0; band < shape.centers.size(); ++band)
-        if (! (std::abs ((*item.centers)[band] / shape.centers[band] - 1.0) < 1.0e-3)) return false;
-    return true;
+    // Even the first row must establish a real grid and contribute one known
+    // level per band; otherwise it would set the basis of every later row.
+    if (! std::all_of (item.medians->begin(), item.medians->end(), [] (float db) { return std::isfinite (db); })) return false;
+    const auto& grid = shape.count == 0 ? *item.centers : shape.centers;
+    return reference_audition::blauertBandsAligned (*item.centers, grid);
 }
 
 inline OverlayShape overlayShape (const std::vector<OverlayItem>& items, bool every = false)
