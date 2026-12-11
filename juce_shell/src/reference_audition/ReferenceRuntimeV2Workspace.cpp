@@ -26,7 +26,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         {
             appendRuntimePresetOptions (snapshot, workspace, trackChannels);
         }
-
         const RuntimeCheck* findCheck (const RuntimePreset& preset, const juce::String& id)
         {
             for (const auto& check : preset.checks)
@@ -34,7 +33,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
                     return &check;
             return nullptr;
         }
-
         const RuntimeCandidate* findCandidate (const RuntimeCheck& check, const juce::String& id)
         {
             for (const auto& candidate : check.candidates)
@@ -42,7 +40,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
                     return &candidate;
             return nullptr;
         }
-
         const RuntimeCue* findCue (const RuntimeCandidate& candidate, const juce::String& id)
         {
             for (const auto& cue : candidate.cues)
@@ -50,7 +47,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
                     return &cue;
             return nullptr;
         }
-
         // V は Cue に関わらず曲全体を鳴らす。
         RuntimeCue wholeVersionCue (const RuntimeCue& cue, const RuntimeSource& source)
         {
@@ -157,13 +153,18 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         if (prepareBeforeReturn.load (std::memory_order_acquire) && publicationChanged
             && bSelected.load (std::memory_order_acquire))
         {
-            Snapshot audible;
-            { const juce::ScopedLock lock (stateLock); audible = currentSnapshot; }
+            Snapshot audible; std::uint64_t gate;
+            { const juce::ScopedLock lock (stateLock); audible = currentSnapshot; gate = activeOutputGateToken.load(); }
             if (const auto change = audibleSelectionChange (*loaded.workspace, audible, sourceRepository,
                                                             configuration.channels, versionComparison); change != 0)
             {
-                publicationReturn.store (change, std::memory_order_release);  // 画面が A へ戻した理由を言う
-                failClosedToA();
+                const juce::ScopedLock lock (stateLock);
+                if (requestedConfiguration.generation == configuration.generation && gate != 0 && gate == activeOutputGateToken.load()
+                    && currentSnapshot.playbackIdentity == audible.playbackIdentity && bSelected.load())
+                {
+                    publicationReturn.store (change, std::memory_order_release);  // 画面が A へ戻した理由を言う
+                    failClosedToA();
+                }
             }
         }
         { const juce::ScopedLock lock (stateLock); workspace = loaded.workspace; }  // visualBinding がメッセージスレッドから読む
@@ -350,7 +351,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
                 preset->sourcePresetArtifact.revisionId, ! item.prepared });
         for (const auto& item : candidate->cues)
             next.cues.push_back ({ item.cueId, item.label, {}, false });
-
         const auto selectedSource = loadVerifiedSelectionSource (*candidate, selection, next, nowMs);
         if (! selectedSource) return;
         if (versionComparison && preset->versionEntry)
