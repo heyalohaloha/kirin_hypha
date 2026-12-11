@@ -3,7 +3,7 @@
 use std::{
     num::{NonZeroU32, NonZeroU64},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
         Arc,
     },
     time::Instant,
@@ -29,19 +29,26 @@ use crate::measure_display_ffi::{KirinMeasureDisplayOwner, MeasureCompletion};
 pub mod post_ingress;
 use post_ingress::{FinishedPostCapture, PostCapturePoll, PostCaptureReader};
 
+const PILOT_PENDING: u8 = 0;
+const PILOT_ADMITTED: u8 = 1;
+const PILOT_REJECTED: u8 = 2;
+
 /// The single non-RT reader owns one repeat, including a delivered capture
 /// waiting for its actual PRE write proof. It never owns the audio producer.
 pub struct DevPilotWorker {
     reader: PostCaptureReader,
     delivered: Option<FinishedPostCapture>,
+    verdict: Arc<AtomicU8>,
 }
 
-impl DevPilotWorker {
-    pub fn new(reader: PostCaptureReader) -> Self {
-        Self {
-            reader,
-            delivered: None,
-        }
+impl Drop for DevPilotWorker {
+    fn drop(&mut self) {
+        let _ = self.verdict.compare_exchange(
+            PILOT_PENDING,
+            PILOT_REJECTED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
     }
 }
 
@@ -81,6 +88,7 @@ pub struct DevMeasureProbeReservation {
     completed_repeats: u8,
     capture_channels: Option<usize>,
     active_repeat: Option<Arc<post_ingress::PostRepeatLease>>,
+    pilot_turn: Option<(Instant, Arc<AtomicU8>)>,
     owner_live: Arc<AtomicBool>,
     last_capture_id: u64,
     callback_watermark_ns: Arc<AtomicU64>,
@@ -145,6 +153,7 @@ impl DevMeasureProbeReservation {
             completed_repeats: 0,
             capture_channels: None,
             active_repeat: None,
+            pilot_turn: None,
             owner_live,
             last_capture_id: 0,
             callback_watermark_ns: Arc::new(AtomicU64::new(0)),
@@ -198,8 +207,20 @@ impl DevMeasureProbeReservation {
             match active.progress() {
                 post_ingress::RepeatProgress::Active => return None,
                 post_ingress::RepeatProgress::Ended { complete } => {
-                    self.completed_repeats += u8::from(complete);
+                    // PCM receipt alone does not finish a pilot worker's
+                    // repeat. While that worker is alive, wait only within
+                    // its lease; a rejected/abandoned pilot can be retried.
+                    let accepted = match self.pilot_turn.as_ref() {
+                        Some((deadline, verdict)) => match verdict.load(Ordering::Acquire) {
+                            PILOT_ADMITTED => complete,
+                            PILOT_PENDING if complete && Instant::now() < *deadline => return None,
+                            _ => false,
+                        },
+                        None => complete,
+                    };
+                    self.completed_repeats += u8::from(accepted);
                     self.active_repeat = None;
+                    self.pilot_turn = None;
                 }
             }
         }
@@ -232,6 +253,26 @@ impl DevMeasureProbeReservation {
         Some((ingress, reader))
     }
 
+    /// Reserve the single development worker before returning its producer.
+    pub fn prepare_initial_pilot_worker(
+        &mut self,
+        capture_id: NonZeroU64,
+        channels: usize,
+        capture_deadline: Instant,
+    ) -> Option<(post_ingress::PostIngress, DevPilotWorker)> {
+        let (ingress, reader) = self.prepare_post_repeat(capture_id, channels, capture_deadline)?;
+        let verdict = Arc::new(AtomicU8::new(PILOT_PENDING));
+        self.pilot_turn = Some((capture_deadline, Arc::clone(&verdict)));
+        Some((
+            ingress,
+            DevPilotWorker {
+                reader,
+                delivered: None,
+                verdict,
+            },
+        ))
+    }
+
     /// Keep draining the bounded POST ring while the actual PRE proof is
     /// in flight. Holding a capture here neither mints a witness nor clears
     /// the owner; a foreign reader or cancelled owner cannot observe it.
@@ -251,6 +292,12 @@ impl DevMeasureProbeReservation {
         };
         if !lease_live || !self.owner_live.load(Ordering::Acquire) {
             worker.delivered = None;
+            let _ = worker.verdict.compare_exchange(
+                PILOT_PENDING,
+                PILOT_REJECTED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
             return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
         }
         if emitted.is_some_and(|proof| proof.trial() != self.binding.trial)
@@ -265,7 +312,8 @@ impl DevMeasureProbeReservation {
             match worker.reader.poll() {
                 PostCapturePoll::Pending => return DevPilotWorkerTurn::Pending,
                 PostCapturePoll::Invalid => {
-                    return DevPilotWorkerTurn::Unavailable(DelayError::NoProof)
+                    worker.verdict.store(PILOT_REJECTED, Ordering::Release);
+                    return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
                 }
                 PostCapturePoll::Delivered => return DevPilotWorkerTurn::Consumed,
                 PostCapturePoll::Ready(capture) => worker.delivered = Some(capture),
@@ -277,11 +325,16 @@ impl DevMeasureProbeReservation {
         let Some(capture) = worker.delivered.take() else {
             return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
         };
-        self.inspect_initial_pilot(&capture, emitted, channel, max_lag)
-            .map_or_else(
-                DevPilotWorkerTurn::Unavailable,
-                DevPilotWorkerTurn::Observed,
-            )
+        match self.inspect_initial_pilot(&capture, emitted, channel, max_lag) {
+            Ok(take) => {
+                worker.verdict.store(PILOT_ADMITTED, Ordering::Release);
+                DevPilotWorkerTurn::Observed(take)
+            }
+            Err(reason) => {
+                worker.verdict.store(PILOT_REJECTED, Ordering::Release);
+                DevPilotWorkerTurn::Unavailable(reason)
+            }
+        }
     }
 
     /// Non-RT worker: inspect one actual initial safety pilot, independently
