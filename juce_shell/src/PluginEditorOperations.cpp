@@ -1,12 +1,14 @@
 #include "PluginEditor.h"
 #include "HyphaFeedbackLink.h"
 #include "HyphaKeepAvailability.h"
+#include "HyphaLanguage.h"
 #include "HyphaMeterMaterialPreference.h"
 #include "HyphaMeterMaterialMenu.h"
 
 namespace
 {
-    constexpr int measureSaveOverflowAction = 25;
+    constexpr int measureSaveOverflowAction = 25, measureAbPinAAction = 26,
+                  measureAbPinBAction = 27, measureAbCompareAction = 28;
     juce::String allKeepMenuLabel (int nReady)
     {
         return juce::String ("All Keep: ") + juce::String (nReady) + " ready POST"
@@ -21,7 +23,8 @@ void KirinHyphaEditor::showOperationsMenu()
     const auto options = hypha::kirin_popup::options (observatoryView.operationsMenuAnchor(), *this, getWidth());
     juce::Component::SafePointer<KirinHyphaEditor> safe (this);
     const auto saveResult = observatoryView.measureFileOverflowToken();
-    operationsMenu().showMenuAsync (options, [safe, saveResult] (int result)
+    const auto abOffer = observatoryView.measureAbMenuOffer();
+    operationsMenu().showMenuAsync (options, [safe, saveResult, abOffer] (int result)
     {
         if (safe == nullptr) return;
         if (result == measureSaveOverflowAction)
@@ -29,6 +32,16 @@ void KirinHyphaEditor::showOperationsMenu()
             // Preserve the result offered when this menu opened, not whatever
             // measurement might have completed before the click arrived.
             if (saveResult != 0) safe->chooseMeasureResultFile (saveResult);
+            return;
+        }
+        if (result == measureAbPinAAction || result == measureAbPinBAction || result == measureAbCompareAction)
+        {
+            if (! safe->informationBlockedByBlind())
+            {
+                const auto slot = static_cast<std::uint8_t> (result == measureAbPinAAction ? KIRIN_MEASURE_AB_SLOT_A
+                    : result == measureAbPinBAction ? KIRIN_MEASURE_AB_SLOT_B : 0);
+                safe->observatoryView.selectMeasureAbFromMenu (abOffer, slot);
+            }
             return;
         }
         safe->handleOperationsMenu (result);
@@ -83,8 +96,19 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
             menu.addItem (22, osOwned ? "Add NOTE at current position" : "Add NOTE: Kirin OS required", osOwned);
             addOsTrialMenuItem (menu, osOwned, OsTrialMenuPlace::note);
         }
-        if (observatoryView.measureFileOverflowToken() != 0 && ! informationBlockedByBlind())
-            menu.addItem (measureSaveOverflowAction, "Save result");
+        if (! informationBlockedByBlind())
+        {
+            if (observatoryView.measureFileOverflowToken() != 0)
+                menu.addItem (measureSaveOverflowAction, "Save result");
+            const auto abOffer = observatoryView.measureAbMenuOffer();
+            if (abOffer.pin)
+            {
+                menu.addItem (measureAbPinAAction, hypha::i18n::tr ("Keep this result as A"));
+                menu.addItem (measureAbPinBAction, hypha::i18n::tr ("Keep this result as B"));
+            }
+            if (abOffer.compare)
+                menu.addItem (measureAbCompareAction, hypha::i18n::tr ("Show A | B comparison"), true, abOffer.selected);
+        }
         if (observatoryDomain != hypha::observatory::Domain::reference)
             menu.addItem (21, "Save measurement image");
         else

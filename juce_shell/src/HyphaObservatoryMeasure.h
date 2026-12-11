@@ -6,6 +6,12 @@ public:
         measureStatusCaption = std::move (caption);
         repaint();
     }
+    void setMeasureDisclosureBlocked (bool blocked)
+    {
+        if (measureDisclosureBlocked == blocked) return;
+        measureDisclosureBlocked = blocked;
+        repaint();
+    }
     bool measureSoundSelected() const noexcept
     {
         return selectedDomain == Domain::measure && measureSound.getToggleState();
@@ -35,8 +41,9 @@ public:
             measureAbA.onClick = [this] { pinMeasureAb (KIRIN_MEASURE_AB_SLOT_A); };
             measureAbB.onClick = [this] { pinMeasureAb (KIRIN_MEASURE_AB_SLOT_B); };
             measureAbViewButton.setClickingTogglesState (true);
-            measureAbViewButton.onClick = [this] { resized(); repaint(); };
+            measureAbViewButton.onClick = [this] { ++measureAbMenuRevision; resized(); repaint(); };
         }
+        ++measureAbMenuRevision;
         measureAbPresented = true;
         measureAbToken = token;
         measureAbData = data;
@@ -47,7 +54,9 @@ public:
     void clearMeasureAbPresentation()
     {
         if (! measureAbPresented) return;
+        ++measureAbMenuRevision;
         measureAbPresented = false;
+        measureAbNeedsOverflow = false;
         measureAbToken = 0;
         measureAbStatus = KIRIN_MEASURE_AB_UNAVAILABLE;
         measureAbData.a_count = measureAbData.b_count = measureAbData.current_count = 0;
@@ -56,6 +65,39 @@ public:
         for (auto* button : { &measureAbA, &measureAbB, &measureAbViewButton })
             button->setVisible (false);
     }
+    struct MeasureAbMenuOffer
+    {
+        std::uint64_t revision = 0;
+        bool pin = false, compare = false, selected = false;
+    };
+
+    MeasureAbMenuOffer measureAbMenuOffer() const noexcept
+    {
+        if (! measureResponsePresented() || ! measureAbPresented || measureDisclosureBlocked
+            || ! measureAbNeedsOverflow)
+            return {};
+        return { measureAbMenuRevision,
+                 canPinMeasureAb() && ! measureAbA.isVisible() && ! measureAbB.isVisible(),
+                 hasMeasureAbSelection() && ! measureAbViewButton.isVisible(),
+                 measureAbSelected() };
+    }
+
+    void selectMeasureAbFromMenu (MeasureAbMenuOffer offered, std::uint8_t slot)
+    {
+        const auto current = measureAbMenuOffer();
+        if (offered.revision != current.revision || offered.selected != current.selected) return;
+        if (slot == 0 && offered.compare && current.compare)
+        {
+            ++measureAbMenuRevision;
+            measureAbViewButton.setToggleState (! current.selected, juce::dontSendNotification);
+            resized();
+            repaint();
+        }
+        else if ((slot == KIRIN_MEASURE_AB_SLOT_A || slot == KIRIN_MEASURE_AB_SLOT_B)
+                 && offered.pin && current.pin)
+            pinMeasureAb (slot);
+    }
+
     std::function<void (std::uint64_t, std::uint8_t)> onMeasureAbPin;
 
     bool measureFilePresented() const noexcept
@@ -103,14 +145,25 @@ private:
     Button measureSound { "SOUND", true }, measureSignal { "SIGNAL", true };
     Button measureAbA { "A", true }, measureAbB { "B", true }, measureAbViewButton { "A | B", true };
     KirinMeasureAbView measureAbData {};
-    std::uint64_t measureAbToken {};
+    std::uint64_t measureAbToken {}, measureAbMenuRevision { 1 };
     std::uint8_t measureAbStatus { KIRIN_MEASURE_AB_UNAVAILABLE };
-    bool measureAbControlsReady {}, measureAbPresented {};
+    bool measureAbControlsReady {}, measureAbPresented {}, measureDisclosureBlocked {}, measureAbNeedsOverflow {};
     bool measureAbSelected() const noexcept { return measureAbViewButton.getToggleState(); }
+    bool hasMeasureAbSelection() const noexcept
+    {
+        return measureAbStatus == KIRIN_MEASURE_AB_READY
+            || measureAbStatus == KIRIN_MEASURE_AB_DIFFERENT_PLAN
+            || measureAbStatus == KIRIN_MEASURE_AB_NO_CURVE
+            || measureAbStatus == KIRIN_MEASURE_AB_TOO_MANY_POINTS;
+    }
+    bool canPinMeasureAb() const noexcept
+    {
+        return ! measureAbSelected() && measureAbToken != 0
+            && (measureAbData.current_count != 0 || measureAbData.current_harmonics.measured_mask != 0);
+    }
     void pinMeasureAb (std::uint8_t slot)
     {
-        if (measureResponsePresented() && ! measureAbSelected()
-            && measureAbToken != 0 && (measureAbData.current_count != 0 || measureAbData.current_harmonics.measured_mask != 0) && onMeasureAbPin)
+        if (measureResponsePresented() && ! measureDisclosureBlocked && canPinMeasureAb() && onMeasureAbPin)
             onMeasureAbPin (measureAbToken, slot);
     }
     Button measureFileButton { "Save result", true };
@@ -134,19 +187,16 @@ private:
         const int compareWidth = compact ? 44 : 50;
         const int pinWidth = compact ? 27 : 32;
         const bool fits = row.getWidth() >= compareWidth + 2 * pinWidth;
+        measureAbNeedsOverflow = visible && ! fits;
         row = row.removeFromRight (juce::jmin (122, row.getWidth()));
         measureAbViewButton.setBounds (row.removeFromRight (compareWidth).reduced (1, 0));
         measureAbB.setBounds (row.removeFromRight (pinWidth).reduced (1, 0));
         measureAbA.setBounds (row.removeFromRight (pinWidth).reduced (1, 0));
-        const bool haveSelection = measureAbStatus == KIRIN_MEASURE_AB_READY
-            || measureAbStatus == KIRIN_MEASURE_AB_DIFFERENT_PLAN
-            || measureAbStatus == KIRIN_MEASURE_AB_NO_CURVE
-            || measureAbStatus == KIRIN_MEASURE_AB_TOO_MANY_POINTS;
+        const bool haveSelection = hasMeasureAbSelection();
         measureAbViewButton.setVisible (visible && fits && haveSelection);
         if (! haveSelection)
             measureAbViewButton.setToggleState (false, juce::dontSendNotification);
-        const bool pin = visible && fits && measureAbToken != 0 && (measureAbData.current_count != 0 || measureAbData.current_harmonics.measured_mask != 0)
-            && ! measureAbSelected();
+        const bool pin = visible && fits && canPinMeasureAb();
         measureAbA.setVisible (pin);
         measureAbB.setVisible (pin);
     }
@@ -155,5 +205,5 @@ private:
         measure_face::paint (g, area, measureSound.getToggleState(),
                              measureSignal.getToggleState(), presentationContext(), measureStatusCaption,
                              measureSoundSnapshot, measureSoundMissing,
-                             &measureAbData, measureAbStatus, measureAbSelected());
+                             &measureAbData, measureAbStatus, measureAbSelected(), measureDisclosureBlocked);
     }

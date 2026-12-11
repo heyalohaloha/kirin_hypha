@@ -3,7 +3,7 @@
 use std::{
     num::{NonZeroU32, NonZeroU64},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
         Arc,
     },
     time::Instant,
@@ -27,6 +27,40 @@ use crate::measure_display_ffi::{KirinMeasureDisplayOwner, MeasureCompletion};
 
 #[path = "measure_probe_post_ingress.rs"]
 pub mod post_ingress;
+use post_ingress::{FinishedPostCapture, PostCapturePoll, PostCaptureReader};
+
+const PILOT_PENDING: u8 = 0;
+const PILOT_ADMITTED: u8 = 1;
+const PILOT_REJECTED: u8 = 2;
+
+/// The single non-RT reader owns one repeat, including a delivered capture
+/// waiting for its actual PRE write proof. It never owns the audio producer.
+pub struct DevPilotWorker {
+    reader: PostCaptureReader,
+    delivered: Option<FinishedPostCapture>,
+    verdict: Arc<AtomicU8>,
+}
+
+impl Drop for DevPilotWorker {
+    fn drop(&mut self) {
+        let _ = self.verdict.compare_exchange(
+            PILOT_PENDING,
+            PILOT_REJECTED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
+}
+
+/// A development-worker turn. A pilot observation is delay evidence only;
+/// it is neither an accepted measurement nor permission to adjust the route.
+pub enum DevPilotWorkerTurn {
+    Pending,
+    PendingPreProof,
+    Observed(PilotTake),
+    Unavailable(DelayError),
+    Consumed,
+}
 
 /// Hand across the future SPSC boundary as a value, never as an owner pointer.
 /// Match the exact trial and result owner generation. Independently reserved
@@ -50,10 +84,12 @@ pub struct DevMeasureProbeReservation {
     binding: ProbeRunBinding,
     stages: ProbeStages,
     expected_capture_frames: u64,
+    run_deadline: Instant,
     planned_repeats: u8,
     completed_repeats: u8,
     capture_channels: Option<usize>,
     active_repeat: Option<Arc<post_ingress::PostRepeatLease>>,
+    pilot_turn: Option<(Instant, Arc<AtomicU8>)>,
     owner_live: Arc<AtomicBool>,
     last_capture_id: u64,
     callback_watermark_ns: Arc<AtomicU64>,
@@ -74,8 +110,9 @@ impl DevMeasureProbeReservation {
         route: Route,
         limit_cdbfs: i16,
         planned_points: NonZeroU32,
+        run_deadline: Instant,
     ) -> Option<Self> {
-        if context.source != Source::Signal {
+        if context.source != Source::Signal || Instant::now() >= run_deadline {
             return None;
         }
         let stages = ProbeStages::prepare(route, limit_cdbfs)?;
@@ -102,6 +139,9 @@ impl DevMeasureProbeReservation {
             .plan
             .build_recorded_probe_reference(sample_rate_hz)
             .ok()?;
+        if Instant::now() >= run_deadline {
+            return None;
+        }
         let completion = owner.begin_local_result(context, planned_points)?;
         // The mutable owner is exclusive throughout this reservation; this is
         // the generation just issued by begin_local_result, not a UI selection.
@@ -114,10 +154,12 @@ impl DevMeasureProbeReservation {
             binding: ProbeRunBinding { trial, ticket },
             stages,
             expected_capture_frames,
+            run_deadline,
             planned_repeats,
             completed_repeats: 0,
             capture_channels: None,
             active_repeat: None,
+            pilot_turn: None,
             owner_live,
             last_capture_id: 0,
             callback_watermark_ns: Arc::new(AtomicU64::new(0)),
@@ -164,15 +206,30 @@ impl DevMeasureProbeReservation {
         channels: usize,
         capture_deadline: Instant,
     ) -> Option<(post_ingress::PostIngress, post_ingress::PostCaptureReader)> {
-        if !self.owner_live.load(Ordering::Acquire) {
+        if self.service_run_deadline()
+            || !self.owner_live.load(Ordering::Acquire)
+            || capture_deadline > self.run_deadline
+        {
             return None;
         }
         if let Some(active) = self.active_repeat.as_ref() {
             match active.progress() {
                 post_ingress::RepeatProgress::Active => return None,
                 post_ingress::RepeatProgress::Ended { complete } => {
-                    self.completed_repeats += u8::from(complete);
+                    // PCM receipt alone does not finish a pilot worker's
+                    // repeat. While that worker is alive, wait only within
+                    // its lease; a rejected/abandoned pilot can be retried.
+                    let accepted = match self.pilot_turn.as_ref() {
+                        Some((deadline, verdict)) => match verdict.load(Ordering::Acquire) {
+                            PILOT_ADMITTED => complete,
+                            PILOT_PENDING if complete && Instant::now() < *deadline => return None,
+                            _ => false,
+                        },
+                        None => complete,
+                    };
+                    self.completed_repeats += u8::from(accepted);
                     self.active_repeat = None;
+                    self.pilot_turn = None;
                 }
             }
         }
@@ -205,13 +262,102 @@ impl DevMeasureProbeReservation {
         Some((ingress, reader))
     }
 
+    /// Reserve the single development worker before returning its producer.
+    pub fn prepare_initial_pilot_worker(
+        &mut self,
+        capture_id: NonZeroU64,
+        channels: usize,
+        capture_deadline: Instant,
+    ) -> Option<(post_ingress::PostIngress, DevPilotWorker)> {
+        let (ingress, reader) = self.prepare_post_repeat(capture_id, channels, capture_deadline)?;
+        let verdict = Arc::new(AtomicU8::new(PILOT_PENDING));
+        self.pilot_turn = Some((capture_deadline, Arc::clone(&verdict)));
+        Some((
+            ingress,
+            DevPilotWorker {
+                reader,
+                delivered: None,
+                verdict,
+            },
+        ))
+    }
+
+    /// Keep draining the bounded POST ring while the actual PRE proof is
+    /// in flight. Holding a capture here neither mints a witness nor clears
+    /// the owner; a foreign reader or cancelled owner cannot observe it.
+    pub fn poll_initial_pilot(
+        &mut self,
+        worker: &mut DevPilotWorker,
+        emitted: Option<&WrittenProbeSpan>,
+        channel: usize,
+        max_lag: usize,
+    ) -> DevPilotWorkerTurn {
+        let Some(lease_live) = self
+            .active_repeat
+            .as_ref()
+            .and_then(|lease| worker.reader.lease_live(lease))
+        else {
+            return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
+        };
+        if self.service_run_deadline() || !lease_live || !self.owner_live.load(Ordering::Acquire) {
+            worker.delivered = None;
+            let _ = worker.verdict.compare_exchange(
+                PILOT_PENDING,
+                PILOT_REJECTED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+            return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
+        }
+        if emitted.is_some_and(|proof| proof.trial() != self.binding.trial)
+            || self
+                .capture_channels
+                .is_none_or(|channels| channel >= channels)
+            || max_lag > self.sample_rate_hz as usize * 2
+        {
+            return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
+        }
+        if worker.delivered.is_none() {
+            match worker.reader.poll() {
+                PostCapturePoll::Pending => return DevPilotWorkerTurn::Pending,
+                PostCapturePoll::Invalid => {
+                    worker.verdict.store(PILOT_REJECTED, Ordering::Release);
+                    return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
+                }
+                PostCapturePoll::Delivered => return DevPilotWorkerTurn::Consumed,
+                PostCapturePoll::Ready(capture) => worker.delivered = Some(capture),
+            }
+        }
+        let Some(emitted) = emitted else {
+            return DevPilotWorkerTurn::PendingPreProof;
+        };
+        let Some(capture) = worker.delivered.take() else {
+            return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
+        };
+        let observed = self.inspect_initial_pilot(&capture, emitted, channel, max_lag);
+        if self.service_run_deadline() {
+            worker.verdict.store(PILOT_REJECTED, Ordering::Release);
+            return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
+        }
+        match observed {
+            Ok(take) => {
+                worker.verdict.store(PILOT_ADMITTED, Ordering::Release);
+                DevPilotWorkerTurn::Observed(take)
+            }
+            Err(reason) => {
+                worker.verdict.store(PILOT_REJECTED, Ordering::Release);
+                DevPilotWorkerTurn::Unavailable(reason)
+            }
+        }
+    }
+
     /// Non-RT worker: inspect one actual initial safety pilot, independently
     /// of whether the measured POST output itself was muted.
     /// Does not certify absence of leakage or authorize the next stage.
-    pub fn inspect_initial_pilot(
+    fn inspect_initial_pilot(
         &self,
         captured: &post_ingress::FinishedPostCapture,
-        emitted: WrittenProbeSpan,
+        emitted: &WrittenProbeSpan,
         channel: usize,
         max_lag: usize,
     ) -> Result<PilotTake, DelayError> {
@@ -283,6 +429,19 @@ impl DevMeasureProbeReservation {
             .load(Ordering::Acquire)
             .then_some(take)
             .ok_or(DelayError::NoProof)
+    }
+
+    /// Service even when no POST reader can start. Expiry retires the exact
+    /// reservation once and never reports a completed measurement.
+    pub fn service_run_deadline(&mut self) -> bool {
+        if Instant::now() < self.run_deadline {
+            return false;
+        }
+        self.owner_live.store(false, Ordering::Release);
+        if let Some(endpoint) = self.completion.take() {
+            let _ = endpoint.fail(RunFailure::SourceUnavailable);
+        }
+        true
     }
 
     /// Consume the lease without allowing the caller to fabricate a completion.

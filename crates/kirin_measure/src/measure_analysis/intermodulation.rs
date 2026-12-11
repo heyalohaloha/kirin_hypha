@@ -87,7 +87,20 @@ impl PreparedImdRecipe {
             ImdReference::UpperCarrier => high,
             ImdReference::CarrierAmplitudeSum => low + high,
         };
-        let controls: Vec<_> = spectra.map(|(_, bins)| bins).collect();
+        let ([lower_control, unintended_upper], lower_bins) = spectra.next()?;
+        let ([unintended_lower, upper_control], upper_bins) = spectra.next()?;
+        let ([bypass_lower, bypass_upper], bypass_bins) = spectra.next()?;
+        // An empty or mislabelled control is not evidence that the
+        // stimulus arrived without an IMD product.
+        if [lower_control, upper_control, bypass_lower, bypass_upper]
+            .into_iter()
+            .any(|carrier| carrier <= detection_floor_amplitude)
+            || unintended_upper > detection_floor_amplitude
+            || unintended_lower > detection_floor_amplitude
+        {
+            return None;
+        }
+        let controls = [lower_bins, upper_bins, bypass_bins];
         let levels: Vec<_> = mixed
             .into_iter()
             .enumerate()

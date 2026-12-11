@@ -139,9 +139,12 @@ impl KirinMeasureDisplayOwner {
     }
 
     fn response_overlay(&self, out: &mut KirinMeasureAbView) -> u8 {
+        // Share the harmonic token's acceptance predicate. A valid result
+        // wholly outside the displayed frequency range also has token zero;
+        // never attach those samples to a cached undisplayed state.
         if let Some((_, series)) = self
-            .adapter
-            .current_result()
+            .accepted_harmonic_frame()
+            .and_then(|_| self.adapter.current_result())
             .and_then(|result| measured_harmonics(result.document()))
         {
             out.current_harmonics = series;
