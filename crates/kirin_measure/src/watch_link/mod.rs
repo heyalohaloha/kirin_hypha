@@ -12,6 +12,20 @@ mod playback_passes;
 pub use playback_passes::{
     PlaybackPassEdge, PlaybackPassEnd, PlaybackPassEvent, PlaybackPassMetrics, PlaybackPasses,
 };
+mod reference_balance;
+pub use reference_balance::{
+    BalanceCurveInput, BalanceInput, BalanceLineInput, BalanceRowInput, BalanceShapeInput,
+    ReferenceBalance,
+};
+mod reference_balance_encoding;
+#[cfg(test)]
+mod reference_balance_tests;
+mod reference_series;
+mod reference_series_wire;
+mod reference_version;
+#[cfg(test)]
+mod reference_version_tests;
+pub use reference_version::{ReferenceVersionPart, VersionInput, VersionPairInput, VersionRange};
 mod reference_compare;
 pub use reference_compare::ReferenceCompare;
 mod reference_lu;
@@ -86,6 +100,7 @@ struct Metadata {
     reference_lu: Option<ReferenceLu>,
     reference_compare: Option<ReferenceCompare>,
     reference_meters: Option<Arc<reference_wire_parts::StampedMeters>>,
+    reference_series: reference_series::SeriesState,
     playback_passes: Option<Arc<PlaybackPasses>>,
     opened: Option<u64>,
     touched: Option<u64>,
@@ -148,6 +163,7 @@ impl WatchMetadata {
                     // A tick between setters must never re-admit the old C data.
                     row.reference_compare = None;
                     row.reference_meters = None;
+                    row.reference_series = reference_series::SeriesState::default();
                 }
                 row.reference_lu = observation;
             }
@@ -189,6 +205,32 @@ impl WatchMetadata {
         Arc::make_mut(&mut current).reference_meters =
             observation.map(|value| Arc::new(reference_wire_parts::StampedMeters::new(value)));
         true
+    }
+
+    /// Whole immutable B snapshot, admitted only for today's Reference owner/revision.
+    pub fn set_reference_balance(&self, value: Option<ReferenceBalance>) -> bool {
+        let Ok(mut current) = self.inner.lock() else {
+            return false;
+        };
+        let revision = current.reference_lu.as_ref().map(ReferenceLu::revision);
+        Arc::make_mut(&mut current).reference_series.set_balance(
+            value,
+            revision,
+            std::time::Instant::now(),
+        )
+    }
+
+    /// Bounded V input fragment. The read side sees only a complete group.
+    pub fn set_reference_version(&self, value: Option<ReferenceVersionPart>) -> bool {
+        let Ok(mut current) = self.inner.lock() else {
+            return false;
+        };
+        let revision = current.reference_lu.as_ref().map(ReferenceLu::revision);
+        Arc::make_mut(&mut current).reference_series.set_version(
+            value,
+            revision,
+            std::time::Instant::now(),
+        )
     }
 
     pub fn set_window(&self, opened: Option<u64>, view: Option<WatchView>) {

@@ -17,6 +17,7 @@ pub(super) struct Writer {
     pub(super) last_published_acks: Vec<request::Ack>,
     pub(super) projection_version: Option<u64>,
     reference_wire: reference_wire_parts::WireReference,
+    reference_series: reference_series_wire::SeriesWire,
 }
 
 pub(super) struct WireProjection {
@@ -26,6 +27,7 @@ pub(super) struct WireProjection {
     blind: bool,
     reverse: Option<ReverseProjection>,
     reference_wire: reference_wire_parts::WireReference,
+    reference_series: reference_series_wire::SeriesWire,
 }
 
 struct ReverseProjection {
@@ -43,6 +45,7 @@ impl WireProjection {
         writer.facts = self.facts;
         writer.blind = self.blind;
         writer.reference_wire = self.reference_wire;
+        writer.reference_series = self.reference_series;
         if let Some(reverse) = self.reverse {
             writer.published_view = reverse.published_view;
             writer.last_view = reverse.last_view;
@@ -275,20 +278,38 @@ impl Writer {
         } else {
             self.reference_wire
         };
+        let revision = if frame.blind {
+            None
+        } else {
+            frame
+                .mix_display
+                .and_then(mix_display::Cached::reference_revision)
+        };
+        let now = std::time::Instant::now();
         let reference_wire = reference_wire.append(
             &mut wire,
             reference_wire_parts::MetersOffer {
                 row: self.metadata.reference_meters.as_deref(),
-                revision: (!frame.blind)
-                    .then(|| {
-                        frame
-                            .mix_display
-                            .and_then(mix_display::Cached::reference_revision)
-                    })
-                    .flatten(),
+                revision,
                 mix_selected: mix_insert_at.is_some(),
                 in_link_from: prefix.len(),
-                now: std::time::Instant::now(),
+                now,
+                max_bytes: MAX_WATCH_BYTES,
+            },
+        );
+        let mut reference_series = if reset {
+            reference_series_wire::SeriesWire::default()
+        } else {
+            self.reference_series.clone()
+        };
+        reference_series.append(
+            &mut wire,
+            reference_series_wire::SeriesOffer {
+                source: &self.metadata.reference_series,
+                revision,
+                now,
+                mix_selected: mix_insert_at.is_some(),
+                in_link_from: prefix.len(),
                 max_bytes: MAX_WATCH_BYTES,
             },
         );
@@ -318,6 +339,7 @@ impl Writer {
             blind: frame.blind,
             reverse,
             reference_wire,
+            reference_series,
         })
     }
 }
