@@ -354,7 +354,7 @@ void KirinHyphaEditor::applyReferenceRoles (hypha::reference_ui::State& state,
     const bool pressWaits = pendingWaiting && state.pendingAudition.stage != hypha::reference_audition::PendingAuditionView::Stage::play;
     state.preparationOverdue = referencePreparationWatch.observe (
         watchedSlot, watchedStep, measuringA, state.osOnline, state.transportPlaying, juce::Time::getMillisecondCounterHiRes() / 1000.0,
-        pressWaits, state.pendingAudition.waitingOutsideVersion());
+        pressWaits, state.pendingAudition.waitingOutsideVersion(), state.pendingAudition.intentId);
     // B の曲は Kirin OS の Preset ではないので、Preset を開く・表示を準備する・Genre を編集する操作は出さない
     // （直し方は曲の側から）。
     if (runtime.comparisonSlot == 3) { state.actionText.clear(); state.action = {}; }
