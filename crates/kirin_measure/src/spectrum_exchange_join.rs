@@ -209,15 +209,28 @@ pub(super) fn store_joined_spectrum(
     local: Option<&SpectrumHistory>,
     remote: Option<&SpectrumHistory>,
 ) {
-    let latest_endpoints = local
-        .and_then(|history| history.newest())
-        .zip(remote.and_then(|history| history.newest()))
-        .map(|(post, pre)| (post.presentation_end_samples, pre.presentation_end_samples));
+    let latest = local
+        .and_then(SpectrumHistory::newest)
+        .zip(remote.and_then(SpectrumHistory::newest));
+    let latest_endpoints =
+        latest.map(|(post, pre)| (post.presentation_end_samples, pre.presentation_end_samples));
     let laps = (
         local.and_then(SpectrumHistory::transport_lap),
         remote.and_then(SpectrumHistory::transport_lap),
     );
     let (same_lap, matching_lap_change) = same_lap_since_presented(session, latest_endpoints, laps);
+    // Run the two-side lap fence first, even when the repeated endpoint will be skipped.
+    // A revoked presentation lease must still follow the ordinary recovery path.
+    if same_lap
+        && session.last_presented_at.is_some()
+        && latest.is_some_and(|(post, pre)| {
+            session.last_presented_end_samples == Some(post.presentation_end_samples)
+                && post.presentation_end_samples == pre.presentation_end_samples
+                && difference_post_minus_pre(post, pre).is_some()
+        })
+    {
+        return;
+    }
     // A worker can complete a short loop between reads and catch up past
     // the old endpoint. Exact, increasing coordinates are still different
     // takes when only one side's lap token changed.
