@@ -37,14 +37,41 @@ pub struct PostCaptureReader {
     rx: rtrb::Consumer<f32>,
     state: Arc<AtomicU8>,
     expected_samples: usize,
+    channels: usize,
+    rate: u32,
     samples: Vec<f32>,
     delivered: bool,
 }
 
 pub struct FinishedPostCapture {
-    pub binding: ProbeRunBinding,
-    pub capture_id: NonZeroU64,
-    pub samples: Vec<f32>,
+    binding: ProbeRunBinding,
+    capture_id: NonZeroU64,
+    channels: usize,
+    rate: u32,
+    samples: Vec<f32>,
+}
+
+impl FinishedPostCapture {
+    pub fn binding(&self) -> ProbeRunBinding {
+        self.binding
+    }
+
+    pub fn capture_id(&self) -> NonZeroU64 {
+        self.capture_id
+    }
+
+    /// The worker must split interleaved PCM on this exact observed layout.
+    pub fn channels(&self) -> usize {
+        self.channels
+    }
+
+    pub fn sample_rate_hz(&self) -> u32 {
+        self.rate
+    }
+
+    pub fn samples(&self) -> &[f32] {
+        &self.samples
+    }
 }
 
 pub enum PostCapturePoll {
@@ -94,6 +121,8 @@ pub(super) fn prepare(
             rx,
             state,
             expected_samples,
+            channels,
+            rate,
             samples,
             delivered: false,
         },
@@ -192,6 +221,8 @@ impl PostCaptureReader {
         PostCapturePoll::Ready(FinishedPostCapture {
             binding: self.binding,
             capture_id: self.capture_id,
+            channels: self.channels,
+            rate: self.rate,
             samples: std::mem::take(&mut self.samples),
         })
     }
