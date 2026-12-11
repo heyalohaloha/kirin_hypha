@@ -42,7 +42,9 @@ mod reference_lu;
 mod reference_match;
 pub use reference_match::ReferenceMatchInput;
 mod reference_state;
+mod reference_version_state;
 pub use reference_state::ReferenceStateInput;
+pub use reference_version_state::ReferenceVersionStateInput;
 mod reference_lu_detail;
 pub use reference_lu::{ReferenceLu, ReferenceLuWindow, ReferenceLuZero};
 pub use reference_lu_detail::ReferenceLuDetailInput;
@@ -125,6 +127,7 @@ struct Metadata {
     name: Option<String>,
     measurement: Option<Measurement>,
     reference_lu: Option<ReferenceLu>,
+    reference_version_state: Option<Arc<reference_version_state::Stamp>>,
     chain_ab: Option<Arc<chain_ab::Stamp>>,
     reference_match: Option<Arc<reference_match::Stamp>>,
     reference_state: Option<Arc<reference_state::Stamp>>,
@@ -206,6 +209,7 @@ impl WatchMetadata {
                     row.reference_lu_detail = None;
                     row.reference_state = None;
                     row.reference_match = None;
+                    row.reference_version_state = None;
                     row.reference_meters = None;
                     row.reference_series = reference_series::SeriesState::default();
                 }
