@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "HyphaObservatoryResizeContract.h"
 #include "HyphaObservatoryContract.h"
+#include "kirin_hypha_watch_metadata.h"
 
 void KirinHyphaProcessorBase::getStateInformation (juce::MemoryBlock& destData)
 {
@@ -72,6 +73,9 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
     stateInformationSeen.store (true, std::memory_order_release);
     // Revoke the old output before waiting for any non-RT pair operation.
     const auto restore = liveCompare.authority.restoringState();
+    // Even a preset restoring the same visible page creates a new observation boundary.
+    { const juce::ScopedLock lock (handleLock);
+      if (hyphaHandle != nullptr) kirin_hypha_watch_retire_format_observations (hyphaHandle); }
    #ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
     if (hypha::live_compare::afterLiveBlindRestoreFenceForTest) hypha::live_compare::afterLiveBlindRestoreFenceForTest();
    #endif

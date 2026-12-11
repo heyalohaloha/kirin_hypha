@@ -219,6 +219,7 @@ juce::String referenceCompareKey (const hypha::reference_audition::Snapshot& sna
     return field (snapshot.selectedSongSetId) + field (snapshot.selectedSongId)
         + field (c.presetId) + field (c.checkId) + field (c.candidateId) + field (c.cueId)
         + field (c.playbackIdentity)
+        + field (juce::String (static_cast<juce::uint64> (snapshot.referenceRestoreEpoch)))
         + field (juce::String (static_cast<juce::uint64> (c.selectionGeneration)))
         + field (juce::String (static_cast<juce::int64> (c.manifestRevision)))
         + field (juce::String (static_cast<juce::uint64> (pass)))
@@ -357,7 +358,7 @@ bool KirinHyphaProcessorBase::referenceLuAllowed() const
 #if KIRIN_HYPHA_PRE_DISPLAY
     return false;
 #else
-    if (role != Role::Post || isNonRealtime()
+    if (role != Role::Post || isNonRealtime() || liveCompare.authority.restoring()
         || meterContextPreference() != hypha::meter_context::MeterContext::twoMix)
         return false;
     using hypha::output_owner::State;
@@ -395,7 +396,7 @@ void KirinHyphaProcessorBase::serviceReferenceLu (const hypha::lu_needle::Facts*
         referenceLuRetirePending = false;
     };
     if (referenceLuRetirePending) retire();
-    if (!allowed || !analysisApplication.isReady() || generation != engine || hyphaHandle == nullptr)
+    if (!allowed || !referenceLuAllowed() || !analysisApplication.isReady() || generation != engine || hyphaHandle == nullptr)
     {
         retire();
         return;
