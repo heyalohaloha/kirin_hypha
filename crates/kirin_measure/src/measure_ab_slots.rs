@@ -3,6 +3,8 @@
 use crate::measure_export::{check_local_json_size, MeasureDocument, Source};
 use sha2::{Digest, Sha256};
 
+pub const MAX_SLOT_LABEL_CHARS: usize = 128;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
     A,
@@ -28,7 +30,10 @@ pub struct SlotResult {
 impl SlotResult {
     /// The product caller must supply a document from its accepted AUTO ticket.
     pub fn new(chain: String, document: MeasureDocument) -> Result<Self, SlotError> {
-        if chain.trim().is_empty() || chain.chars().count() > 128 || document.results.is_empty() {
+        if chain.trim().is_empty()
+            || chain.chars().count() > MAX_SLOT_LABEL_CHARS
+            || document.results.is_empty()
+        {
             return Err(SlotError::MissingResultOrLabel);
         }
         if document.source != Source::Signal || document.plan.signal.is_none() {

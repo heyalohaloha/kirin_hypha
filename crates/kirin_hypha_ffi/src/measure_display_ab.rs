@@ -6,7 +6,7 @@ use super::{
     MeasurePlotGeometry, MeasureTicket, RunState,
 };
 use kirin_measure::{
-    measure_ab_slots::{MeasureAbSlots, Slot, SlotError, SlotResult},
+    measure_ab_slots::{MeasureAbSlots, Slot, SlotError, SlotResult, MAX_SLOT_LABEL_CHARS},
     measure_export::Metric,
 };
 
@@ -102,15 +102,18 @@ impl KirinMeasureDisplayOwner {
             .current_result()
             .ok_or(AbSelectionError::NoCurrentAcceptedResult)?;
         let source = accepted.document();
-        // A custom condition name is optional. Keep the exact measured pair's
-        // recorded name instead of rejecting an otherwise eligible result.
-        let label = if source.condition_name.trim().is_empty() {
-            &source.pair_name
-        } else {
-            &source.condition_name
-        };
+        // Display labels have a smaller budget than the immutable document.
+        // A long or missing title cannot invalidate an accepted measurement.
+        let label: String = [source.condition_name.as_str(), source.pair_name.as_str()]
+            .into_iter()
+            .map(|name| name.trim_matches(|ch: char| ch.is_whitespace() || ch.is_control()))
+            .find(|name| !name.is_empty())
+            .unwrap_or("Measurement")
+            .chars()
+            .take(MAX_SLOT_LABEL_CHARS)
+            .collect();
         let pinned =
-            SlotResult::new(label.clone(), source.clone()).map_err(AbSelectionError::Ineligible)?;
+            SlotResult::new(label, source.clone()).map_err(AbSelectionError::Ineligible)?;
         self.ab_slots.replace(slot, current, pinned);
         Ok(())
     }

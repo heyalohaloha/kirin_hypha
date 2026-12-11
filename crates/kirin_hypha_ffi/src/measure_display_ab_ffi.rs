@@ -8,6 +8,7 @@ use crate::measure_display_ffi::{KirinMeasureDisplayOwner, MeasureDisplayFrame};
 use crate::measure_export_ffi::next_measure_token;
 use compact::write_curve;
 use harmonics::{measured_harmonics, KirinMeasureHarmonicSeries};
+use kirin_measure::measure_ab_slots::MAX_SLOT_LABEL_CHARS;
 use kirin_measure::measure_probe_signal::RESPONSE_FRAMES;
 use kirin_measure::measure_result_owner::adapter::RunState;
 use std::sync::atomic::AtomicU64;
@@ -16,7 +17,7 @@ const MAX_POINTS: usize = 512;
 // The canonical sweep has 65,537 independent bins including DC and Nyquist.
 // The ABI budget limits a drawing, not the accepted measurement document.
 const MAX_RAW_GRID: usize = RESPONSE_FRAMES as usize / 2 + 1;
-const LABEL_BYTES: usize = 512; // 128 Unicode scalars, up to four bytes each
+const LABEL_BYTES: usize = MAX_SLOT_LABEL_CHARS * 4; // 128 Unicode scalars, up to four bytes each
 const KEY: &str = "response";
 const AXIS: MeasurePlotAxis = MeasurePlotAxis::ResponseDifference;
 const HARMONICS: &str = "harmonics";
