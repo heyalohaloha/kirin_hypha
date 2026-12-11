@@ -118,11 +118,13 @@ void KirinHyphaProcessorBase::stageWatchPreNeedle (uint64_t window, const hypha:
 {
     if (! window || watchWindows.selectedId() != window) return;
     const juce::ScopedTryLock lock (handleLock);
-    if (! lock.isLocked() || hyphaHandle == nullptr) return;
+    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
     using namespace hypha::metric_needle;
     const bool post = role == Role::Post;
-    const bool eligible = frame && metric (frame->face) && ! formatChangeHeld.load (std::memory_order_acquire)
-        && !isNonRealtime() && !isHostRecording();
+    const auto channels = getTotalNumInputChannels();
+    const bool eligible = frame && metric (frame->face) && (channels == 1 || channels == 2)
+        && ! liveCompare.authority.restoring() && ! formatChangeHeld.load (std::memory_order_acquire)
+        && ! isNonRealtime() && ! isHostRecording();
     if (! eligible)
     {
         kirin_hypha_watch_pre_needle (hyphaHandle, 0, 0, 0, post, false, missing, false);
