@@ -5,6 +5,7 @@ mod display;
 pub use display::LocalWatchDisplay;
 mod focus;
 mod meter_display;
+mod meter_pre_space;
 mod mix_display;
 mod owned_file;
 mod permission;

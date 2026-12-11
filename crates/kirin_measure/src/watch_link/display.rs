@@ -260,19 +260,24 @@ impl LocalWatchDisplay {
             blind,
         };
         let defer_view = tick.defer_view && reverse_enabled && !blind && !offline;
+        let append_pre = |wire: &mut String| {
+            if !post && !blind && !offline && !owner.is_empty() {
+                if let Some(((observation, source), stamp)) = mix_inputs {
+                    meter_pre_space::append(wire, source, observation, stamp, monotonic);
+                }
+            }
+        };
         let written: std::io::Result<_> = match output {
             #[cfg(test)]
-            Output::Render => Ok(writer.append_with_reverse(
-                &legacy,
-                owner,
-                &frame,
-                FACETS,
-                (offer, acks),
-                defer_view,
-            )),
+            Output::Render => Ok(writer
+                .append_with_reverse(&legacy, owner, &frame, FACETS, (offer, acks), defer_view)
+                .map(|mut wire| {
+                    append_pre(&mut wire);
+                    wire
+                })),
             Output::Publish => (|| {
                 // Commit the link sequence only after the single atomic publication succeeds.
-                let next = writer.render_with_reverse(
+                let mut next = writer.render_with_reverse(
                     &legacy,
                     owner,
                     &frame,
@@ -280,6 +285,9 @@ impl LocalWatchDisplay {
                     (offer, acks),
                     defer_view,
                 );
+                if let Some(projection) = next.as_mut() {
+                    append_pre(&mut projection.wire);
+                }
                 let bytes = next
                     .as_ref()
                     .map_or(legacy.as_bytes(), |value| value.wire.as_bytes());
