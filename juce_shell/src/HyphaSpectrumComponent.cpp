@@ -108,8 +108,20 @@ void SpectrumComponent::setGuideFrequencyOverlay (
 
 void SpectrumComponent::setSnapshot (const KirinSpectrumView& next)
 {
-    if ((! signalActive && next.has_data != 0u)
-        || (haveSnapshot && std::memcmp (&snapshot, &next, sizeof (snapshot)) == 0))
+    if (! signalActive)
+    {
+        // POST-only facts also arrive with has_data == 0. Preserve the
+        // stopped curves and cutoff; let explicit non-active status through.
+        if (next.status != KIRIN_SPECTRUM_ACTIVE
+            && (! haveSnapshot || snapshot.status != next.status))
+        {
+            snapshot.status = next.status;
+            haveSnapshot = true;
+            repaint();
+        }
+        return;
+    }
+    if (haveSnapshot && std::memcmp (&snapshot, &next, sizeof (snapshot)) == 0)
         return;
     const bool nextValid = validSnapshot (next, absoluteObservation);
     if (resumeCurve && haveSnapshot && havePendingSnapshot && validSnapshot (pendingSnapshot, absoluteObservation))
@@ -205,8 +217,9 @@ void SpectrumComponent::setSnapshot (const KirinSpectrumView& next)
 void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t postContinuity, uint64_t deltaContinuity)
 {
     KIRIN_FREQ_CADENCE(batchCalls);
-    if (batch.count > KIRIN_SPECTRUM_BATCH_CAPACITY || (! signalActive && batch.latest.has_data != 0u))
+    if (batch.count > KIRIN_SPECTRUM_BATCH_CAPACITY)
         return;
+    if (! signalActive) { setSnapshot (batch.latest); return; }
     const bool latestValid = validSnapshot (batch.latest, absoluteObservation);
     // The FFI batch may carry POST-only history while this component is presenting exact delta.
     // That history is invalid for the current target, but its latest status is still factual and
@@ -285,7 +298,7 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
 void SpectrumComponent::queueSnapshot (const KirinSpectrumView& next, uint64_t continuity)
 {
     KIRIN_FREQ_CADENCE(queueCalls);
-    if (! signalActive && next.has_data != 0u) return;
+    if (! signalActive) { setSnapshot (next); return; }
     if (havePendingSnapshot && continuity == spectrumContinuity
         && std::memcmp (&pendingSnapshot, &next, sizeof (next)) == 0)
     {
