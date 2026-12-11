@@ -41,6 +41,14 @@ impl ReferenceLu {
         if !(1..=9_007_199_254_740_991).contains(&reference_revision) {
             return None;
         }
+        // A ready zero names a real loudness reference, independently of
+        // whether the optional live delta is available. Keep the selected
+        // revision/label on an absent zero, but never publish it as ready.
+        let zero = if zero == ReferenceLuZero::Ready && !zero_lufs.is_finite() {
+            ReferenceLuZero::NoValue
+        } else {
+            zero
+        };
         let finite =
             |value: f64| (zero == ReferenceLuZero::Ready && value.is_finite()).then_some(value);
         Some(Self {
