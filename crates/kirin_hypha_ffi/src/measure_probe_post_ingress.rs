@@ -4,7 +4,7 @@
 use std::{
     num::NonZeroU64,
     sync::{
-        atomic::{AtomicU64, AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
         Arc,
     },
 };
@@ -22,6 +22,7 @@ const BUFFERED_CALLBACKS: usize = 8;
 
 pub(super) struct PostRepeatLease {
     phase: AtomicU8,
+    owner_live: Arc<AtomicBool>,
     last_callback_ns: AtomicU64,
 }
 
@@ -117,8 +118,10 @@ pub(super) fn prepare(
     expected_frames: u64,
     rate: u32,
     prior_callback_ns: u64,
+    owner_live: Arc<AtomicBool>,
 ) -> Option<(PostIngress, PostCaptureReader, Arc<PostRepeatLease>)> {
-    if !(1..=2).contains(&channels)
+    if !owner_live.load(Ordering::Acquire)
+        || !(1..=2).contains(&channels)
         || !(1..=u64::from(max_capture_frames(rate)?)).contains(&expected_frames)
     {
         return None;
@@ -133,6 +136,7 @@ pub(super) fn prepare(
     );
     let state = Arc::new(PostRepeatLease {
         phase: AtomicU8::new(OPEN),
+        owner_live,
         last_callback_ns: AtomicU64::new(prior_callback_ns),
     });
     Some((
@@ -174,6 +178,10 @@ impl PostIngress {
         cleared_output: &PostCaptureClear,
         pcm: &[f32],
     ) -> bool {
+        if !self.state.owner_live.load(Ordering::Acquire) {
+            self.cancel();
+            return false;
+        }
         if binding != self.binding
             || self.state.phase.load(Ordering::Relaxed) != OPEN
             || pcm.is_empty()
@@ -239,6 +247,10 @@ impl PostCaptureReader {
         if self.delivered {
             return PostCapturePoll::Delivered;
         }
+        if !self.state.owner_live.load(Ordering::Acquire) {
+            self.samples.clear();
+            return PostCapturePoll::Invalid;
+        }
         let state = self.state.phase.load(Ordering::Acquire);
         if state == INVALID {
             self.samples.clear();
@@ -254,7 +266,10 @@ impl PostCaptureReader {
         if state != SEALED {
             return PostCapturePoll::Pending;
         }
-        if self.samples.len() != self.expected_samples {
+        if self.samples.len() != self.expected_samples
+            || !self.state.owner_live.load(Ordering::Acquire)
+        {
+            self.samples.clear();
             return PostCapturePoll::Invalid;
         }
         self.delivered = true;

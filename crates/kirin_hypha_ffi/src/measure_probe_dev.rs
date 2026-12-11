@@ -2,7 +2,10 @@
 //! No C ABI, host admission, audio callbacks, or document output.
 use std::{
     num::{NonZeroU32, NonZeroU64},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
 };
 
 use kirin_measure::{
@@ -47,6 +50,7 @@ pub struct DevMeasureProbeReservation {
     planned_repeats: u8,
     completed_repeats: u8,
     active_repeat: Option<Arc<post_ingress::PostRepeatLease>>,
+    owner_live: Arc<AtomicBool>,
     last_capture_id: u64,
     last_callback_ns: u64,
     sample_rate_hz: u32,
@@ -108,6 +112,7 @@ impl DevMeasureProbeReservation {
             planned_repeats,
             completed_repeats: 0,
             active_repeat: None,
+            owner_live: Arc::new(AtomicBool::new(true)),
             last_capture_id: 0,
             last_callback_ns: 0,
             sample_rate_hz,
@@ -180,6 +185,7 @@ impl DevMeasureProbeReservation {
             self.expected_capture_frames,
             self.sample_rate_hz,
             self.last_callback_ns,
+            Arc::clone(&self.owner_live),
         )?;
         self.last_capture_id = capture_id.get();
         self.active_repeat = Some(lease);
@@ -196,6 +202,7 @@ impl DevMeasureProbeReservation {
 
 impl Drop for DevMeasureProbeReservation {
     fn drop(&mut self) {
+        self.owner_live.store(false, Ordering::Release);
         if let Some(endpoint) = self.completion.take() {
             let _ = endpoint.fail(RunFailure::SourceUnavailable);
         }
