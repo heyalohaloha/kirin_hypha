@@ -219,7 +219,30 @@ void paintResponse (juce::Graphics& g, juce::Rectangle<int> panel,
     const auto blue = juce::Colour { 0xff8a94a6 };
     g.setColour (juce::Colour { 0xff554e46 });
     g.drawRect (plot);
-    g.drawHorizontalLine (juce::roundToInt (point ({ minHz, 0., 0 }).y), plot.getX(), plot.getRight());
+    const auto zeroY = juce::roundToInt (point ({ minHz, 0., 0 }).y);
+    g.drawHorizontalLine (zeroY, plot.getX(), plot.getRight());
+    g.setColour (juce::Colour { 0xffb9b3aa });
+    const auto levelName = [] (double db) { return juce::String (db, 0) + " dB"; };
+    const auto frequencyName = [] (double hz) {
+        return hz >= 1000.0 ? juce::String (hz / 1000.0, hz >= 10'000.0 ? 1 : 2) + " kHz"
+                            : juce::String (hz, hz < 100.0 ? 1 : 0) + " Hz";
+    };
+    const auto upper = yAxis.removeFromTop (16), lower = yAxis.removeFromBottom (16);
+    drawLabel (g, context, TextRole::axis, levelName (maxDb), upper, juce::Justification::centredRight);
+    drawLabel (g, context, TextRole::axis, levelName (minDb), lower, juce::Justification::centredRight);
+    if (zeroY >= yAxis.getY() + 8 && zeroY <= yAxis.getBottom() - 8)
+        drawLabel (g, context, TextRole::axis, "0 dB", yAxis.withY (zeroY - 8).withHeight (16),
+                   juce::Justification::centredRight);
+    xAxis.removeFromLeft (45);
+    if (maxHz > minHz && xAxis.getWidth() >= 124)
+    {
+        auto left = xAxis.removeFromLeft (xAxis.getWidth() / 2);
+        drawLabel (g, context, TextRole::axis, frequencyName (minHz), left, juce::Justification::centredLeft);
+        drawLabel (g, context, TextRole::axis, frequencyName (maxHz), xAxis, juce::Justification::centredRight);
+    }
+    else
+        drawLabel (g, context, TextRole::axis, maxHz > minHz ? juce::String ("Hz") : frequencyName (minHz),
+                   xAxis, juce::Justification::centred);
     {
         const juce::Graphics::ScopedSaveState clip (g);
         g.reduceClipRegion (room);
