@@ -3,6 +3,7 @@
 #include "HyphaReferenceComponent.h"
 #include "HyphaReferenceCueSummary.h"
 #include "reference_audition/ReferenceDynamicsRange.h"
+#include "kirin_hypha_reference_board_ffi.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -49,15 +50,20 @@ WatchCompareFacts watchCompareFacts (const State& state)
     const auto measurement = state.cueMeasurement;
     if (timeline == nullptr || measurement == nullptr || measurement->audio.sampleRateHz <= 0)
         return result;
+    const auto& binding = timeline->binding;
+    // CUE facts use the exact original-sample receipt. An absent Cue must
+    // never silently become the complete song or reuse the other selection.
+    if (binding.hidden || binding.boardRole != KIRIN_REF_BOARD_ROLE_C || !binding.source
+        || state.candidateId.isEmpty() || binding.candidateId != state.candidateId
+        || state.cueId.isEmpty() || binding.cueId != state.cueId
+        || binding.source->sourceFileSha256 != measurement->sourceFileSha256
+        || binding.source->sourcePcmSha256 != measurement->sourcePcmSha256
+        || binding.source->audio.sampleRateHz != measurement->audio.sampleRateHz
+        || binding.source->audio.totalSampleFrames != measurement->audio.totalSampleFrames)
+        return result;
     const auto rate = static_cast<double> (measurement->audio.sampleRateHz);
-    const auto frames = measurement->audio.totalSampleFrames;
-    const auto seconds = static_cast<double> (frames) / rate;
-    if (frames <= 0) return result;
-    const auto start = std::isfinite (state.cueStartSeconds)
-        ? std::llround (std::clamp (state.cueStartSeconds, 0.0, seconds) * rate) : 0;
-    const auto end = std::isfinite (state.cueEndSeconds)
-        ? std::llround (std::clamp (state.cueEndSeconds, 0.0, seconds) * rate) : frames;
-    if (end <= start) return result;
+    const auto start = binding.sourceCueStartSample, end = binding.sourceCueEndSample;
+    if (start < 0 || end <= start || end > measurement->audio.totalSampleFrames) return result;
     using namespace reference_audition;
     const auto c = kirinHops (*measurement, start, end);
     const auto ticks = timeline->aTicks;
