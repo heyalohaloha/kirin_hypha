@@ -12,8 +12,10 @@ use std::{
 
 use super::ProbeRunBinding;
 use kirin_measure::{
-    measure_probe_gate::ProbeRenderClock, measure_probe_post_mute::PostCaptureClear,
-    measure_probe_signal::max_capture_frames, CaptureClockSource,
+    measure_probe_gate::{ProbeRenderClock, Route},
+    measure_probe_post_mute::{PostCaptureClear, PostMute, PostOutputReceipt},
+    measure_probe_signal::max_capture_frames,
+    CaptureClockSource,
 };
 
 const OPEN: u8 = 0;
@@ -217,12 +219,71 @@ pub(super) fn prepare(
     ))
 }
 
+/// Original POST input and its exact native callback identity. Construct this
+/// at the POST caller, never from the output after U02 clears it.
+pub struct PostObservedBlock<'a> {
+    pub binding: ProbeRunBinding,
+    pub first_frame: u64,
+    pub sample_rate_hz: Option<u32>,
+    pub route: Option<Route>,
+    pub callback_ns: Option<u64>,
+    pub clock: Option<ProbeRenderClock>,
+    pub frames: u32,
+    pub channels: usize,
+    pub input: &'a [f32],
+}
+
 impl PostIngress {
+    /// Detached U02→SPSC bridge: one POST callback clears its output and
+    /// offers only its original input with that consumed clear receipt.
+    /// Never starts mute, admits a host, arms PRE, or allocates.
+    pub fn observe_muted_callback(
+        &mut self,
+        mute: &mut PostMute,
+        output: &mut [&mut [f32]],
+        block: PostObservedBlock<'_>,
+    ) -> (PostOutputReceipt, bool) {
+        // Do not let stale/incomplete observation skip the active safety
+        // fence. Only the exact valid block may be recorded after the clear.
+        let (receipt, clear) = mute.clear_output_for_capture(
+            output,
+            block.frames,
+            block.sample_rate_hz,
+            block.route,
+            block.callback_ns,
+            block.clock,
+        );
+        if block.binding != self.binding || self.state.phase.load(Ordering::Acquire) != OPEN {
+            return (receipt, false);
+        }
+        let accepted = match (clear, block.callback_ns) {
+            (Some(clear), Some(now))
+                if (1..=MAX_CALLBACK_FRAMES).contains(&(block.frames as usize))
+                    && block.channels == self.channels
+                    && block.input.len() == block.frames as usize * self.channels =>
+            {
+                self.push(
+                    block.binding,
+                    block.first_frame,
+                    block.channels,
+                    now,
+                    clear,
+                    block.input,
+                )
+            }
+            _ => {
+                self.cancel();
+                false
+            }
+        };
+        (receipt, accepted)
+    }
+
     /// Single POST audio producer only, with PCM already admitted by the
     /// independent route/mute gate. The callback's clear receipt is consumed:
     /// a subsequent reservation for the same route must not replay it.
     /// `first_frame` is relative to this capture, never inferred from read progress.
-    pub fn push(
+    fn push(
         &mut self,
         binding: ProbeRunBinding,
         first_frame: u64,
