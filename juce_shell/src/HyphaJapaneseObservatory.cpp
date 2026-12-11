@@ -102,6 +102,7 @@ const Entry entries[] = {
     { "Comparable RESPONSE curves unavailable", u8"比較できる周波数応答がありません" },
     { "RESPONSE curves exceed the display limit", u8"周波数応答の点数が表示上限を超えています" },
     { "RESPONSE scale unavailable", u8"周波数応答の目盛りを作れません" },
+    { "Enlarge the window to see RESPONSE", u8"周波数応答を見るには、画面を広げてください" },
     { "This result is already pinned or no longer displayed", u8"この結果は登録済みか、表示が切り替わっています" },
     { "NOT MEASURED IN KIRIN OS", u8"Kirin OSで未計測" },
     { "REF: NO VALUE HERE", u8"REF：この位置の値なし" },

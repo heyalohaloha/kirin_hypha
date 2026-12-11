@@ -183,7 +183,6 @@ void paintResponse (juce::Graphics& g, juce::Rectangle<int> panel,
                     const presentation::Context& context, const KirinMeasureAbView& frame,
                     std::uint8_t status, bool compare)
 {
-    constexpr auto capacity = KIRIN_MEASURE_AB_POINTS;
     auto room = panel.reduced (8, 4);
     if (compare && status != KIRIN_MEASURE_AB_READY)
     {
@@ -194,7 +193,7 @@ void paintResponse (juce::Graphics& g, juce::Rectangle<int> panel,
     }
     const auto aCount = compare ? frame.a_count : frame.current_count;
     const auto bCount = compare ? frame.b_count : 0;
-    if (aCount == 0 || aCount > capacity || bCount > capacity || (compare && bCount == 0))
+    if (aCount == 0 || aCount > KIRIN_MEASURE_AB_POINTS || bCount > KIRIN_MEASURE_AB_POINTS || (compare && bCount == 0))
         return;
     const auto* a = compare ? frame.a : frame.current;
     const auto* b = frame.b;
@@ -202,7 +201,9 @@ void paintResponse (juce::Graphics& g, juce::Rectangle<int> panel,
     auto xAxis = room.removeFromBottom (16);
     auto yAxis = room.removeFromLeft (45);
     const auto plot = room.reduced (1, 1).toFloat();
-    if (plot.getWidth() < 40 || plot.getHeight() < 28) return;
+    g.setColour (juce::Colour { 0xffd6d0c6 });
+    if (plot.getWidth() < 40 || plot.getHeight() < 28)
+        return drawLabel (g, context, TextRole::status, "Enlarge the window to see RESPONSE", panel.reduced (8, 4), juce::Justification::centred, 2);
     auto minHz = a[0].hz, maxHz = a[0].hz, minDb = 0., maxDb = 0.;
     const auto range = [&] (const KirinMeasureAbPoint* p, std::uint32_t count)
     {
