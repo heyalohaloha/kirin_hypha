@@ -73,14 +73,12 @@ private:
             const bool admitted = state.phase == Phase::matching || state.phase == Phase::listening;
             const auto format = admitted ? currentNativeFormat() : NativeFormatFacts {};
             PostHelperMacProductOwner::Evidence evidence {};
-            // Matching is only reached after the authenticated helper's explicit
-            // picker confirmation. Core Audio must still allow the actual tap.
-            evidence.permission = admitted && format.rateHz != 0 ? Admission::userPermitted : Admission::unknown;
-            evidence.offered.rateHz = format.rateHz;
-            evidence.offered.clockDomain = format.clockDomain;
-            evidence.offered.identity.formatGeneration = format.formatGeneration;
-            evidence.offered.layout = kirin::app_compare::wire::Layout::stereoLR;
-            evidence.expected = evidence.offered;
+            // Local expectation only. Machine format is not OS consent or
+            // the actual helper's offer; those arrive from the native tap.
+            evidence.expected.rateHz = format.rateHz;
+            evidence.expected.clockDomain = format.clockDomain;
+            evidence.expected.identity.formatGeneration = format.formatGeneration;
+            evidence.expected.layout = kirin::app_compare::wire::Layout::stereoLR;
             evidence.maximumFrameAgeNs = 200000000;
             const bool armed = route.armed();
             if (armed)

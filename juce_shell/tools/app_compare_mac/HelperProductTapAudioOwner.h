@@ -2,7 +2,11 @@
 
 #include "HelperProductAudioSender.h"
 #include "HelperProductControlLifetime.h"
+#include "../../src/app_compare/PostHelperNativeReady.h"
 #include <atomic>
+#include <cerrno>
+#include <chrono>
+#include <sys/socket.h>
 #include <limits>
 
 namespace hypha::app_compare::mac
@@ -72,6 +76,12 @@ public:
             retire(epoch);
             return false;
         }
+        if (! writePostHelperNativeReady(nativeReady.data(), nativeReady.size(), offer,
+                {approved.format.rate, approved.formatGeneration, approved.clockDomain, approved.format.channels}))
+        {
+            retire(epoch);
+            return false;
+        }
         return true;
     }
 
@@ -84,6 +94,27 @@ public:
         const bool authorized = currentPermissionMatches();
         if (! tap.service(authorized))
             return false;
+
+        if (nativeReadySent != nativeReady.size())
+        {
+            // A started native object alone is not consent or a current block.
+            // Finish the private receipt before writing even a byte of PCM.
+            if (produced.load(std::memory_order_acquire) == 0) return true;
+            if (! currentPermissionMatches()
+                || callbackEpoch.load(std::memory_order_acquire) != epoch)
+                return false;
+            const auto now = std::chrono::steady_clock::now();
+            if (nativeReadyDeadline == std::chrono::steady_clock::time_point {})
+                nativeReadyDeadline = now + std::chrono::milliseconds(250);
+            if (now >= nativeReadyDeadline) return false;
+            const auto sent = ::send(fd, nativeReady.data() + nativeReadySent,
+                                     nativeReady.size() - nativeReadySent, MSG_DONTWAIT);
+            if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+                return true;
+            if (sent <= 0) return false;
+            nativeReadySent += static_cast<std::size_t>(sent);
+            if (nativeReadySent != nativeReady.size()) return true;
+        }
 
         const auto r = consumed.load(std::memory_order_relaxed);
         if (! encoder->size() && r != produced.load(std::memory_order_acquire))
@@ -174,6 +205,10 @@ private:
     }
 
     ProductNativeAdmissionSource& admission;
+    std::array<std::uint8_t, postHelperNativeReadyBytes> nativeReady {};
+    std::size_t nativeReadySent = 0;
+    std::chrono::steady_clock::time_point nativeReadyDeadline {};
+
     ProductNativeAdmissionSource::Admission expected {};
     std::array<Block, slots> queue {};
     std::atomic<unsigned> produced {0}, consumed {0};

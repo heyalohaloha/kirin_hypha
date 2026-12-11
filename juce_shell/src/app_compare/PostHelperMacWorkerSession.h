@@ -3,9 +3,13 @@
 #include "PostHelperMacAudioPump.h"
 #include "PostHelperAudioFormatAgreement.h"
 #include "PostHelperAReturnWitness.h"
+#include "PostHelperNativeReady.h"
 
 #if defined(__APPLE__)
 #include <cassert>
+#include <cerrno>
+#include <chrono>
+#include <sys/socket.h>
 #include <optional>
 
 namespace hypha::app_compare
@@ -113,7 +117,47 @@ public:
             retire(route);
             return false;
         }
+        nativeStartDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         return true;
+    }
+
+    enum class NativeReadyState { pending, verified, retired };
+
+    NativeReadyState pollNativeReady(RefOutput& route) noexcept
+    {
+        if (nativeReadyReceipt)
+            return NativeReadyState::verified;
+        const auto fail = [&] { retire(route); return NativeReadyState::retired; };
+        const auto now = std::chrono::steady_clock::now();
+        if (! controlSessionAuthenticated(epoch) || ! channel.authorizedStart
+            || now >= nativeStartDeadline || (nativeReadyFilled && now >= nativeReadyFrameDeadline)
+            || ! verifyPostHelperMacSource(channel, epoch, selectedSource))
+            return fail();
+        const auto got = ::recv(channel.fd, nativeReadyBytes.data() + nativeReadyFilled,
+                                nativeReadyBytes.size() - nativeReadyFilled, MSG_DONTWAIT);
+        if (got < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+            return NativeReadyState::pending;
+        if (got <= 0) return fail();
+        if (nativeReadyFilled == 0) nativeReadyFrameDeadline = now + std::chrono::milliseconds(250);
+        nativeReadyFilled += static_cast<std::size_t>(got);
+        if (nativeReadyFilled != nativeReadyBytes.size()) return NativeReadyState::pending;
+        PostHelperNativeReady receipt {};
+        if (! readPostHelperNativeReady(nativeReadyBytes.data(), nativeReadyBytes.size(),
+                                       channel.admittedHello, receipt)
+            || ! verifyPostHelperMacSource(channel, epoch, selectedSource))
+            return fail();
+        nativeReadyReceipt = receipt;
+        return NativeReadyState::verified;
+    }
+
+    PostHelperAudioFormatOffer nativeAudioOffer() const noexcept
+    {
+        if (! nativeReadyReceipt || ! controlSessionAuthenticated(epoch)) return {};
+        const auto& ready = *nativeReadyReceipt;
+        using Layout = kirin::app_compare::wire::Layout;
+        return {epoch, {channel.admittedHello.challengeLow, channel.admittedHello.challengeHigh,
+                        static_cast<std::uint32_t>(epoch), ready.formatGeneration},
+                ready.rateHz, ready.clockDomain, ready.channels == 1 ? Layout::mono : Layout::stereoLR};
     }
 
     // This is a separate non-RT admission step, never derived from PCM.
@@ -127,7 +171,7 @@ public:
                             PostHelperRefCommands::CaptureAdmission permission) noexcept
     {
         using Admission = PostHelperRefCommands::CaptureAdmission;
-        if (! receiverQuiescent || route.armed() || approvedIngress
+        if (! receiverQuiescent || route.armed() || approvedIngress || ! nativeReadyReceipt
             || permission != Admission::userPermitted || ! owner.preparingCurrentSource(epoch)
             || ! controlSessionAuthenticated(epoch) || ! channel.authorizedStart
             || ! verifyPostHelperMacSource(channel, epoch, selectedSource))
@@ -304,6 +348,10 @@ public:
     }
 
 private:
+    std::array<std::uint8_t, postHelperNativeReadyBytes> nativeReadyBytes {};
+    std::size_t nativeReadyFilled = 0;
+    std::chrono::steady_clock::time_point nativeStartDeadline {}, nativeReadyFrameDeadline {};
+    std::optional<PostHelperNativeReady> nativeReadyReceipt;
     const std::uint64_t epoch;
     PostHelperMacLaunch channel;
     PostHelperMacAudioPump audio;
