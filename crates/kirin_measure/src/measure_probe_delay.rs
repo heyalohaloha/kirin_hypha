@@ -82,11 +82,13 @@ pub fn estimate_pilot_delay(
     if score < MIN_CORRELATION {
         return Err(DelayError::NoProof);
     }
-    if scores
-        .iter()
-        .enumerate()
-        .any(|(lag, &other)| lag.abs_diff(chosen) > 2 && other >= score - REMOTE_MARGIN)
-    {
+    if scores.iter().enumerate().any(|(lag, &other)| {
+        let distance = lag.abs_diff(chosen);
+        // Two adjacent equal samples can bracket one fractional peak.
+        // A tie spanning more than that does not prove a unique arrival.
+        (distance > 1 && score - other <= 8.0 * f64::EPSILON)
+            || (distance > 2 && other >= score - REMOTE_MARGIN)
+    }) {
         return Err(DelayError::Ambiguous);
     }
     let fraction = if chosen > 0 && chosen < max_lag {
