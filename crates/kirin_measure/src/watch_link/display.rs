@@ -298,6 +298,11 @@ impl LocalWatchDisplay {
                 if let Some(projection) = next.as_mut() {
                     append_pre(&mut projection.wire);
                 }
+                // Blind can arrive after this tick took its metadata snapshot.
+                // Do not commit a stale extended projection at that boundary.
+                if !blind && self.metadata.blind_barrier.load(Ordering::Acquire) {
+                    next = None;
+                }
                 let bytes = next
                     .as_ref()
                     .map_or(legacy.as_bytes(), |value| value.wire.as_bytes());
