@@ -64,7 +64,15 @@ pub fn qualified_sweep_response(
     floors: SweepNoiseFloor,
 ) -> Result<Vec<ResponseBin>, ResponseError> {
     let usable = |floor: f64| floor > 0.0 && (10.0 * floor).is_finite();
-    if source.len() != RESPONSE_FRAMES as usize || !usable(floors.source) || !usable(floors.capture)
+    // A delay of a complete FFT grid or longer is indistinguishable from
+    // a shorter wrapped position here. Full downstream coverage still has
+    // to be established by the caller before choosing the analysis span.
+    let wraps_aperture = matches!(basis, PhaseBasis::Aligned { delay_samples }
+        if delay_samples >= source.len() as f64);
+    if source.len() != RESPONSE_FRAMES as usize
+        || !usable(floors.source)
+        || !usable(floors.capture)
+        || wraps_aperture
     {
         return Err(ResponseError::Invalid);
     }
@@ -239,12 +247,17 @@ fn response_bins(
         } else {
             let h = y[i] / x[i] * Complex::from_polar(1.0, TAU * i as f64 * offset / n as f64);
             let mut phase = h.arg();
+            let mut gap = false;
             if let Some(prev) = previous {
                 phase += ((prev - phase) / TAU).round() * TAU;
+                gap = floors.is_some() && ambiguous_phase_edge(prev, phase);
             }
-            previous = Some(phase);
+            // The amplitude is independent of an ambiguous phase unwrap.
+            // The next qualified bin may start anew, but cannot connect the
+            // display through this unproven half-turn.
+            previous = (!gap).then_some(phase);
             bin.gain_db = Some(20.0 * h.norm().log10());
-            bin.phase_radians = Some(phase);
+            bin.phase_radians = previous;
         }
         out.push(bin);
     }
@@ -260,16 +273,17 @@ fn response_bins(
             // At a half-turn the neighboring phases admit either unwrap
             // direction. A centered difference must not turn that tie into
             // an apparently measured delay (including a false zero).
-            let ambiguous_edge = |a: f64, b: f64| {
-                let tolerance = 32.0 * f64::EPSILON * a.abs().max(b.abs()).max(PI);
-                ((b - a).abs() - PI).abs() <= tolerance
-            };
-            if !ambiguous_edge(left, center) && !ambiguous_edge(center, right) {
+            if !ambiguous_phase_edge(left, center) && !ambiguous_phase_edge(center, right) {
                 out[i].group_delay_seconds = Some((left - right) / (2.0 * TAU * bin_hz));
             }
         }
     }
     Ok(out)
+}
+
+fn ambiguous_phase_edge(a: f64, b: f64) -> bool {
+    let tolerance = 32.0 * f64::EPSILON * a.abs().max(b.abs()).max(PI);
+    ((b - a).abs() - PI).abs() <= tolerance
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
