@@ -2,6 +2,7 @@
 #define KIRIN_HYPHA_WATCH_REFERENCE_FFI_H
 
 #include "kirin_hypha_channels.h"
+#include "kirin_hypha_watch_reference_series_ffi.h"
 #include <stddef.h>
 #include <stdint.h>
 

@@ -1,4 +1,6 @@
 //! Borrowed message-thread ABI. Only validated, owned results leave this call.
+#[path = "watch_reference_series_ffi.rs"]
+mod series;
 use crate::KirinHyphaEngine;
 use kirin_measure::watch_link::{ReferenceMeterInput, ReferenceMeters};
 use std::mem::{align_of, size_of};

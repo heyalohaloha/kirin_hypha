@@ -1,6 +1,7 @@
 #include "ReferenceVerifiedReader.h"
 #include "ReferenceSourceSnapshot.h"
 #include "ReferenceVisualObservation.h"
+#include "ReferenceWatchMeters.h"
 #include "ReferenceTestCommitObserver.h"
 #include "ReferenceTargetPeakWindow.h"
 #include "ReferenceVisualAudio.h"
@@ -128,6 +129,30 @@ void VisualObservation::enqueue(const float* pcm,int frames,int channels,std::in
 }
 std::shared_ptr<const VisualTimeline> VisualObservation::snapshot() const
 { const juce::ScopedLock lock (snapshotLock); return published; }
+std::shared_ptr<const ReferenceWatchMeterReceipt> VisualObservation::watchMeters(const VisualTimeline& view) const noexcept
+{
+    const auto& receipt = view.watchMeters;
+    return receipt && boardWanted.load (std::memory_order_acquire) && !boardOverflow.load (std::memory_order_acquire)
+        && receipt->summary.identity[4] == inputGeneration() ? receipt : nullptr;
+}
+
+void VisualObservation::refreshWatchMeters(const ReferenceBoardObservation& board, bool wanted, double now)
+{
+    ReferenceWatchMeterReceipt candidate;
+    if (!wanted || !board.readWatchMeters (candidate))
+    {
+        if (timeline.watchMeters) { timeline.watchMeters.reset(); dirty = true; }
+        return;
+    }
+    // A missing report can retire the display, but it cannot cause the same
+    // underlying board sequence to acquire a new observation time after recovery.
+    if (lastWatchMeters && candidate.sameObservation (*lastWatchMeters)) return;
+    candidate.observedAtMs = now;
+    lastWatchMeters = std::make_shared<const ReferenceWatchMeterReceipt> (std::move (candidate));
+    timeline.watchMeters = lastWatchMeters;
+    dirty = true;
+}
+
 void VisualObservation::publish()
 {
     // 図の窓の A の要約（窓を替えても測ったものは捨てず、覚えている分から集計し直す）。
@@ -315,6 +340,7 @@ void VisualObservation::run()
             board.retire();
             if (timeline.observing || timeline.pairedObserving)
             { timeline.observing = timeline.pairedObserving = false; dirty = true; clearMeters(); kirinMeter.reset(); targetPeaks->reset(); printMeter.reset(); aSongMeter.interrupt(); }
+            refreshWatchMeters (board, false, 0.0);
             if (dirty) publish();
             readIndex.store (writeIndex.load (std::memory_order_acquire), std::memory_order_release);
             aWindowCatchingUp = false;
@@ -449,7 +475,12 @@ void VisualObservation::run()
         }
         const auto now = juce::Time::getMillisecondCounterHiRes();
         dirty = dirty || (timeline.binding.songWanted != bool (timeline.aSong)) || (timeline.aSong && aSongMeter.revision() != aSongRevision);
-        if (dirty && now >= nextPublish) { publish(); nextPublish = now + 100.0; }
+        if (now >= nextPublish)
+        {
+            refreshWatchMeters (board, requestBoard && boardWanted.load (std::memory_order_acquire), now);
+            if (dirty) publish();
+            nextPublish = now + 100.0;
+        }
         job.reset();
         if (read == writeIndex.load (std::memory_order_acquire)) wait (next.hidden ? 100 : 10);
     }

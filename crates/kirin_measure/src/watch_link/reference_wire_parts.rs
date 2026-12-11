@@ -65,31 +65,54 @@ impl WireReference {
         } else {
             return self;
         };
-        let field = format!(",\"reference_meters\":{value}");
-        let Some(tail) = wire.get(offer.in_link_from..) else {
+        if !append_extension(
+            wire,
+            offer.in_link_from,
+            offer.max_bytes,
+            "reference_meters",
+            METERS_CAP,
+            &value,
+        ) {
             return self;
-        };
-        let Some(first) = tail.find("\"caps\":[") else {
-            return self;
-        };
-        let first = offer.in_link_from + first + "\"caps\":[".len();
-        let Some(relative_end) = wire[first..].find(']') else {
-            return self;
-        };
-        let cap = if relative_end == 0 {
-            METERS_CAP.to_owned()
-        } else {
-            format!(",{METERS_CAP}")
-        };
-        if !wire.ends_with('}')
-            || field.len() > 12_288
-            || wire.len() + cap.len() + field.len() > offer.max_bytes
-        {
-            return self; // Never force out legacy link, mix, meter, or other facets.
         }
-        wire.insert_str(first + relative_end, &cap);
-        wire.insert_str(wire.len() - 1, &field);
         self.sent_revision = next;
         self
     }
+}
+
+/// The extension must fit after the existing row is final. Capability and
+/// value are admitted atomically; neither can displace a legacy facet.
+pub(super) fn append_extension(
+    wire: &mut String,
+    in_link_from: usize,
+    max_bytes: usize,
+    name: &str,
+    capability: &str,
+    value: &str,
+) -> bool {
+    let field = format!(",\"{name}\":{value}");
+    let Some(tail) = wire.get(in_link_from..) else {
+        return false;
+    };
+    let Some(first) = tail.find("\"caps\":[") else {
+        return false;
+    };
+    let first = in_link_from + first + "\"caps\":[".len();
+    let Some(relative_end) = wire[first..].find(']') else {
+        return false;
+    };
+    let extra = usize::from(relative_end != 0);
+    if !wire.ends_with('}')
+        || field.len() > 12_288
+        || wire.len() + extra + capability.len() + field.len() > max_bytes
+    {
+        return false;
+    }
+    let at = first + relative_end;
+    if extra == 1 {
+        wire.insert(at, ',');
+    }
+    wire.insert_str(at + extra, capability);
+    wire.insert_str(wire.len() - 1, &field);
+    true
 }

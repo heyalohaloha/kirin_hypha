@@ -93,6 +93,7 @@ impl MeasureCompletion {
         }
     }
 
+    #[cfg(all(debug_assertions, feature = "measure-dev-boundary"))]
     pub(super) fn active_flag(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.active)
     }

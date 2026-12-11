@@ -65,6 +65,7 @@ namespace hypha::reference_audition
 
     struct Snapshot
     {
+        std::shared_ptr<const ReferenceWatchMeterReceipt> referenceWatchMeters;
         std::shared_ptr<const ChangeNotes> changeNotes;
         juce::String changeNotesIssue;
         std::uint64_t changeNotesConfigurationGeneration = 0, changeNotesSelectionGeneration = 0;

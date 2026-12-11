@@ -219,7 +219,30 @@ void paintResponse (juce::Graphics& g, juce::Rectangle<int> panel,
     const auto blue = juce::Colour { 0xff8a94a6 };
     g.setColour (juce::Colour { 0xff554e46 });
     g.drawRect (plot);
-    g.drawHorizontalLine (juce::roundToInt (point ({ minHz, 0., 0 }).y), plot.getX(), plot.getRight());
+    const auto zeroY = juce::roundToInt (point ({ minHz, 0., 0 }).y);
+    g.drawHorizontalLine (zeroY, plot.getX(), plot.getRight());
+    g.setColour (juce::Colour { 0xffb9b3aa });
+    const auto levelName = [] (double db) { return juce::String (db, 0) + " dB"; };
+    const auto frequencyName = [] (double hz) {
+        return hz >= 1000.0 ? juce::String (hz / 1000.0, hz >= 10'000.0 ? 1 : 2) + " kHz"
+                            : juce::String (hz, hz < 100.0 ? 1 : 0) + " Hz";
+    };
+    const auto upper = yAxis.removeFromTop (16), lower = yAxis.removeFromBottom (16);
+    drawLabel (g, context, TextRole::axis, levelName (maxDb), upper, juce::Justification::centredRight);
+    drawLabel (g, context, TextRole::axis, levelName (minDb), lower, juce::Justification::centredRight);
+    if (zeroY >= yAxis.getY() + 8 && zeroY <= yAxis.getBottom() - 8)
+        drawLabel (g, context, TextRole::axis, "0 dB", yAxis.withY (zeroY - 8).withHeight (16),
+                   juce::Justification::centredRight);
+    xAxis.removeFromLeft (45);
+    if (maxHz > minHz && xAxis.getWidth() >= 124)
+    {
+        auto left = xAxis.removeFromLeft (xAxis.getWidth() / 2);
+        drawLabel (g, context, TextRole::axis, frequencyName (minHz), left, juce::Justification::centredLeft);
+        drawLabel (g, context, TextRole::axis, frequencyName (maxHz), xAxis, juce::Justification::centredRight);
+    }
+    else
+        drawLabel (g, context, TextRole::axis, maxHz > minHz ? juce::String ("Hz") : frequencyName (minHz),
+                   xAxis, juce::Justification::centred);
     {
         const juce::Graphics::ScopedSaveState clip (g);
         g.reduceClipRegion (room);
@@ -277,6 +300,21 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
     auto deltaLegend = room.removeFromTop (legendHeight);
     auto timeAxis = room.removeFromBottom (timeAxisHeight);
     auto delta = room;
+    double loudnessLow = -72.0, loudnessHigh = 12.0, deltaLimit = 24.0;
+    for (std::uint32_t index = 0; index < view.count; ++index)
+    {
+        const auto& sample = view.points[index];
+        if (!std::isfinite (sample.seconds_before_cutoff)
+            || sample.seconds_before_cutoff < 0.0 || sample.seconds_before_cutoff > 6.0) continue;
+        for (const auto level : { sample.pre_lufs_m, sample.post_lufs_m })
+        {
+            if (!std::isfinite (level) || std::abs (level) > 1000.0) continue;
+            loudnessLow = std::min (loudnessLow, std::floor (level / 6.0) * 6.0);
+            loudnessHigh = std::max (loudnessHigh, std::ceil (level / 6.0) * 6.0);
+        }
+        if (std::isfinite (sample.delta_lu) && std::abs (sample.delta_lu) <= 1000.0)
+            deltaLimit = std::max (deltaLimit, std::ceil (std::abs (sample.delta_lu) / 6.0) * 6.0);
+    }
     const auto line = [&] (juce::Rectangle<int> box, auto value, double lo, double hi,
                            juce::Colour colour, float thickness)
     {
@@ -291,7 +329,8 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
             const auto& item = view.points[i];
             const auto t = item.seconds_before_cutoff;
             const auto y = value (item);
-            if (! std::isfinite (t) || ! std::isfinite (y) || t < 0.0 || t > 6.0 || y < lo || y > hi)
+            if (! std::isfinite (t) || ! std::isfinite (y) || t < 0.0 || t > 6.0
+                || std::abs (y) > 1000.0 || y < lo || y > hi)
             {
                 present = false;
                 continue;
@@ -326,7 +365,13 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
     };
     legend (loudnessLegend.removeFromLeft (55), "PRE", preColour, 1.25f);
     legend (loudnessLegend.removeFromLeft (61), "POST", postColour, 2.0f);
-    drawLabel (g, context, TextRole::unit, "LUFS-M", loudnessLegend, juce::Justification::centredRight);
+    const auto loudnessUnit = loudnessLegend.getWidth() >= 135
+        ? juce::String (loudnessLow, 0) + " / " + juce::String (loudnessHigh, 0) + " LUFS-M"
+        : juce::String ("LUFS-M");
+    drawLabel (g, context, TextRole::unit, loudnessUnit, loudnessLegend, juce::Justification::centredRight);
+    if (deltaLegend.getWidth() >= 250)
+        drawLabel (g, context, TextRole::unit, juce::String::fromUTF8 (u8"±") + juce::String (deltaLimit, 0) + " LU",
+                   deltaLegend.removeFromRight (74), juce::Justification::centredRight);
     legend (deltaLegend, juce::String::fromUTF8 (u8"POST − PRE · LU"), deltaColour, 1.3f);
     // Use the graph ends, not padded text, to place the time labels.
     auto startTick = timeAxis.removeFromLeft (48);
@@ -338,9 +383,9 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
     g.drawRect (main.toFloat());
     g.drawRect (delta.toFloat());
     g.drawHorizontalLine (delta.getCentreY(), float (delta.getX()), float (delta.getRight()));
-    const auto pre = line (main, [] (const auto& p) { return p.pre_lufs_m; }, -72.0, 12.0, preColour, 1.25f);
-    const auto post = line (main, [] (const auto& p) { return p.post_lufs_m; }, -72.0, 12.0, postColour, 2.0f);
-    const auto difference = line (delta, [] (const auto& p) { return p.delta_lu; }, -24.0, 24.0, deltaColour, 1.3f);
+    const auto pre = line (main, [] (const auto& p) { return p.pre_lufs_m; }, loudnessLow, loudnessHigh, preColour, 1.25f);
+    const auto post = line (main, [] (const auto& p) { return p.post_lufs_m; }, loudnessLow, loudnessHigh, postColour, 2.0f);
+    const auto difference = line (delta, [] (const auto& p) { return p.delta_lu; }, -deltaLimit, deltaLimit, deltaColour, 1.3f);
     g.setColour (juce::Colour { 0xffd6d0c6 });
     if (! pre && ! post)
         drawLabel (g, context, TextRole::status, "No values in the displayed range", main,
@@ -367,7 +412,7 @@ void attachControls (juce::Component& view, juce::TextButton& a, juce::TextButto
 void layoutControls (juce::Rectangle<int> body, bool visible, juce::TextButton& a, juce::TextButton& s, juce::TextButton& g)
 {
     auto row = body.reduced (8).removeFromTop (26);
-    row = row.removeFromRight (juce::jmin (210, row.getWidth()));
+    row = row.removeFromRight (modeControlWidth (row.getWidth()));
     const auto width = row.getWidth() / 3;
     for (auto* b : { &a, &s, &g })
     {

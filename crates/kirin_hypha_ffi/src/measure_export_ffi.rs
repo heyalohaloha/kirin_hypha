@@ -25,13 +25,20 @@ pub struct MeasureFileRequests {
     presented: Option<(MeasureTicket, u64)>,
 }
 
+pub(crate) fn next_measure_token(last: &AtomicU64) -> Option<u64> {
+    let mut current = last.load(Ordering::Relaxed);
+    loop {
+        let next = current.checked_add(1)?;
+        match last.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return Some(next),
+            Err(observed) => current = observed,
+        }
+    }
+}
+
 fn next_presentation_id() -> Option<u64> {
     static LAST: AtomicU64 = AtomicU64::new(0);
-    LAST.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
-        old.checked_add(1)
-    })
-    .ok()
-    .map(|old| old + 1)
+    next_measure_token(&LAST)
 }
 
 impl MeasureFileRequests {

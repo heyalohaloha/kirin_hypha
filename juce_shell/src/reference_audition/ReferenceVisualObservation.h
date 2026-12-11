@@ -28,6 +28,7 @@ public:
     std::uint64_t inputGeneration() const noexcept { return accepting.load(std::memory_order_acquire) ? generation.load(std::memory_order_acquire) : 0; }
     void enqueue(const float*, int, int, std::int64_t, std::uint64_t, std::uint64_t) noexcept;
     std::shared_ptr<const VisualTimeline> snapshot() const;
+    std::shared_ptr<const ReferenceWatchMeterReceipt> watchMeters(const VisualTimeline&) const noexcept;
     // These calls are on the same RT producer, before A and after rendering.
     void beginBoardRecord (int clock) noexcept;
     void finishBoardRecord (BoardRenderedGain, int slot, std::int64_t host) noexcept;
@@ -71,6 +72,7 @@ private:
     Binding binding;
     const std::uint64_t boardOwner;
     VisualTimeline timeline;
+    std::shared_ptr<const ReferenceWatchMeterReceipt> lastWatchMeters; // worker-only, kept through withdrawal
     std::shared_ptr<const VisualTimeline> published;
     std::unique_ptr<juce::AudioFormatReader> reader;
     juce::AudioFormatManager formats;
@@ -98,6 +100,7 @@ private:
     void clearMeters();
     bool resetMeters();
     void consumePair (const Block&, ReferenceBoardObservation&, const ReferenceAnalysis::Lease&);
+    void refreshWatchMeters(const ReferenceBoardObservation&, bool, double);
     void consumeKirin (const Block&, int rate);
     void publish();
 };

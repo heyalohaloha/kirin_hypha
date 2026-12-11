@@ -6,6 +6,7 @@
 
 namespace
 {
+    constexpr int measureSaveOverflowAction = 25;
     juce::String allKeepMenuLabel (int nReady)
     {
         return juce::String ("All Keep: ") + juce::String (nReady) + " ready POST"
@@ -19,8 +20,19 @@ void KirinHyphaEditor::showOperationsMenu()
     processorRef.refreshLicenseForUserAction();
     const auto options = hypha::kirin_popup::options (observatoryView.operationsMenuAnchor(), *this, getWidth());
     juce::Component::SafePointer<KirinHyphaEditor> safe (this);
-    operationsMenu().showMenuAsync (options, [safe] (int result)
-    { if (safe != nullptr) safe->handleOperationsMenu (result); });
+    const auto saveResult = observatoryView.measureFileOverflowToken();
+    operationsMenu().showMenuAsync (options, [safe, saveResult] (int result)
+    {
+        if (safe == nullptr) return;
+        if (result == measureSaveOverflowAction)
+        {
+            // Preserve the result offered when this menu opened, not whatever
+            // measurement might have completed before the click arrived.
+            if (saveResult != 0) safe->chooseMeasureResultFile (saveResult);
+            return;
+        }
+        safe->handleOperationsMenu (result);
+    });
 }
 
 // MENU as it stands now, every level (built apart from showing it, so a test reads what is offered).
@@ -71,6 +83,8 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
             menu.addItem (22, osOwned ? "Add NOTE at current position" : "Add NOTE: Kirin OS required", osOwned);
             addOsTrialMenuItem (menu, osOwned, OsTrialMenuPlace::note);
         }
+        if (observatoryView.measureFileOverflowToken() != 0 && ! informationBlockedByBlind())
+            menu.addItem (measureSaveOverflowAction, "Save result");
         if (observatoryDomain != hypha::observatory::Domain::reference)
             menu.addItem (21, "Save measurement image");
         else

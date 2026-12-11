@@ -227,6 +227,7 @@ set(KIRIN_REFERENCE_AUDITION_SOURCES
     src/reference_audition/ReferenceVisualBinding.cpp
     src/reference_audition/ReferenceVisualObservation.cpp
     src/reference_audition/ReferenceBoardObservation.cpp
+    src/reference_audition/ReferenceWatchMeters.cpp
 
 
 
@@ -337,6 +338,7 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
         src/PluginProcessorMeasurementIngress.cpp
         src/PluginProcessorValidation.cpp
         src/PluginProcessorDisplayState.cpp
+        src/PluginProcessorReferenceWatch.cpp
         src/PluginProcessorGuideTransport.cpp src/PluginProcessorReference.cpp src/PluginProcessorReferenceLowerA.cpp
         src/PluginProcessorOutputOwnership.cpp src/PluginProcessorKeep.cpp
         src/PluginProcessorNote.cpp

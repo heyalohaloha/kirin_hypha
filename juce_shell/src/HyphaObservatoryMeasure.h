@@ -62,6 +62,10 @@ public:
     {
         return selectedDomain == Domain::measure && role == Role::post && ! recordDisplayShowing();
     }
+    std::uint64_t measureFileOverflowToken() const noexcept
+    {
+        return measureFilePresented() && ! measureFileButton.isVisible() ? measureFileToken : 0;
+    }
     void setMeasureFilePresentation (std::uint64_t presented)
     {
         if (measureFileToken == presented) return;
@@ -125,12 +129,15 @@ private:
         if (! measureAbControlsReady) return;
         const bool visible = available && measureResponsePresented() && measureAbPresented;
         auto row = body.reduced (8).removeFromTop (26);
-        row.removeFromRight (juce::jmin (210, row.getWidth()));
-        const bool fits = row.getWidth() >= 116;
+        row.removeFromRight (measure_face::modeControlWidth (row.getWidth()));
+        const bool compact = row.getWidth() < 116;
+        const int compareWidth = compact ? 44 : 50;
+        const int pinWidth = compact ? 27 : 32;
+        const bool fits = row.getWidth() >= compareWidth + 2 * pinWidth;
         row = row.removeFromRight (juce::jmin (122, row.getWidth()));
-        measureAbViewButton.setBounds (row.removeFromRight (50).reduced (1, 0));
-        measureAbB.setBounds (row.removeFromRight (32).reduced (1, 0));
-        measureAbA.setBounds (row.removeFromRight (32).reduced (1, 0));
+        measureAbViewButton.setBounds (row.removeFromRight (compareWidth).reduced (1, 0));
+        measureAbB.setBounds (row.removeFromRight (pinWidth).reduced (1, 0));
+        measureAbA.setBounds (row.removeFromRight (pinWidth).reduced (1, 0));
         const bool haveSelection = measureAbStatus == KIRIN_MEASURE_AB_READY
             || measureAbStatus == KIRIN_MEASURE_AB_DIFFERENT_PLAN
             || measureAbStatus == KIRIN_MEASURE_AB_NO_CURVE

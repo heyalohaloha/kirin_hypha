@@ -9,6 +9,7 @@
 #include "kirin_hypha_reference_visual_ffi.h"
 namespace hypha::reference_audition
 {
+struct ReferenceWatchMeterReceipt;
 struct VisualBinding
 {
     std::shared_ptr<const RuntimeSource> source;
@@ -45,6 +46,7 @@ struct VisualPairBin
 struct VisualTimeline
 {
     VisualBinding binding;
+    std::shared_ptr<const ReferenceWatchMeterReceipt> watchMeters; // immutable worker receipt, never the board handle
     std::vector<VisualPairBin> bins;
     std::shared_ptr<const KirinSpectrumWindow> aKirin; // A の直近の窓（Kirin OS の Cue と同じ定義。長さは binding.aDisplayWindowBlocks）
     LiveWindowLoudness aTargetLoudness; // Fresh-filter Integrated of exactly aKirin's ticks.
