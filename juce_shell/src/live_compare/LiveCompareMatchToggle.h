@@ -49,7 +49,7 @@ hypha::live_compare::MatchToggle KirinHyphaProcessorBase::setLiveCompareMatchOn 
             && session == liveCompare.sessionGeneration.load (std::memory_order_acquire)
             && playback == liveCompare.playbackRun.load (std::memory_order_acquire)
             && (! on || (compensation == liveCompare.compensationState.load (std::memory_order_acquire)
-                         && ! liveCompare.formatChangeHeld.load (std::memory_order_acquire)))
+                         && ! formatChangeHeld.load (std::memory_order_acquire)))
             && on == liveCompare.matchOff.load (std::memory_order_acquire)
             && identity.same (gainIdentity (*current->ring(), liveCompare.authority.ticket()));
     };
