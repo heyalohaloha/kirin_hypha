@@ -144,6 +144,24 @@ impl MeasureResultAdapter {
         }
     }
 
+    /// Internal AUTO ledger only: the final snapshot may use the exact last
+    /// worker count after acceptance, never a new run's or fabricated total.
+    pub(crate) fn progress_for(&self, ticket: MeasureTicket) -> Option<RunProgress> {
+        match self.state {
+            RunState::Pending(t)
+            | RunState::Stopping(t)
+            | RunState::Ready(t)
+            | RunState::Partial(t)
+            | RunState::Cancelled(t)
+            | RunState::Failed(t, _)
+                if t == ticket =>
+            {
+                self.progress
+            }
+            _ => None,
+        }
+    }
+
     pub fn cancel(&mut self, ticket: MeasureTicket) -> Update {
         if !matches!(
             self.state,

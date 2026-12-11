@@ -28,7 +28,7 @@ pub struct MeasureRunContext {
 }
 
 impl MeasureRunContext {
-    fn same_capture(&self, result: &MeasureDocument) -> bool {
+    pub(crate) fn same_capture(&self, result: &MeasureDocument) -> bool {
         self.project_hash == result.project_hash
             && self.pre_instance_id == result.pre_instance_id
             && self.post_instance_id == result.post_instance_id
