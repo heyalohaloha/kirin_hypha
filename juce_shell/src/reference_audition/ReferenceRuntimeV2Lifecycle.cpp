@@ -402,8 +402,11 @@ namespace hypha::reference_audition
             const bool fading = retiring || deferredRevokeWaiting();
             if (positionSearchJustFinished()) untilPoll = 0;
             // 音源の確かめを待つ間も Library の更新は定期に見る（鳴っている役が消えたら hash を待たずに止める）。
-            const bool selectionWaits = selectionGeneration != appliedSelectionGeneration && !verifyingSource (selectionGeneration);
             if (sourceCheckSlotFreed()) untilPoll = 0;
+            // A blocked source cannot start another hash on every worker tick.
+            // Keep periodic refresh so a disappearing active source still withdraws.
+            const bool selectionWaits = !sourceCheckBlocked && selectionGeneration != appliedSelectionGeneration
+                && !verifyingSource (selectionGeneration);
             const bool sourceChecked = sourceVerification.check.valid()
                 && sourceVerification.check.wait_for (std::chrono::seconds (0)) != std::future_status::timeout;
             if (! fading && !prepared && (selectionWaits || sourceChecked || untilPoll-- <= 0))
