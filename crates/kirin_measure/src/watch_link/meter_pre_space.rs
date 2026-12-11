@@ -62,7 +62,16 @@ pub(super) fn append(
         }
     };
     let stereo = &snapshot.stereo;
-    let balance_db = match stereo.balance_state {
+    // The retained StereoMeter window can outlive a seek. It is current PRE
+    // SPACE only once this continuous run spans all 30 observations.
+    let window_current =
+        snapshot.continuous_observed_frames >= u64::from((snapshot.sample_rate + 5) / 10) * 30;
+    let state = if window_current {
+        stereo.balance_state
+    } else {
+        BalanceState::Unavailable
+    };
+    let balance_db = match state {
         BalanceState::Numeric => stereo
             .balance_db
             .filter(|value| (-400.0..=400.0).contains(value))
@@ -71,9 +80,9 @@ pub(super) fn append(
     };
     let correlation = stereo
         .correlation
-        .filter(|value| (-1.0..=1.0).contains(value))
+        .filter(|value| window_current && (-1.0..=1.0).contains(value))
         .map(round);
-    let balance_state = match stereo.balance_state {
+    let balance_state = match state {
         BalanceState::Numeric if balance_db.is_some() => "numeric",
         BalanceState::LeftOnly => "left_only",
         BalanceState::RightOnly => "right_only",
