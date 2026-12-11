@@ -140,6 +140,7 @@ struct Metadata {
     reference_series: reference_series::SeriesState,
     playback_passes: Option<Arc<PlaybackPasses>>,
     spectrum_compare: Option<Arc<spectrum_compare::StampedCompare>>,
+    last_spectrum_compare: Option<(u64, i64)>,
     meter_run_summary: Option<Arc<meter_run_summary::StampedRun>>,
     meter_detail_prefs: Option<Arc<meter_detail::StampedPrefs>>,
     meter_pre_needle: Option<Arc<meter_pre_needle::Stamp>>,
