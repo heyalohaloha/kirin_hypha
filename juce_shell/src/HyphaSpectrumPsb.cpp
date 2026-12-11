@@ -71,6 +71,7 @@ void SpectrumComponent::setPsbSnapshot (const KirinPsbView& frame)
         && frame.presentation_end_samples % frame.aperture_samples == 0
         && frame.state_epoch_samples % frame.aperture_samples == 0;
     const bool validShares = frame.is_delta == 0 ? validAbsolutePsb (nextAbsolute) : validDeltaPsb (nextDelta);
+    if (ready && validShares && psbMotion.olderThanLatest (frame)) return;
     const bool available = psbMotion.accept (frame, ready && validShares, juce::Time::getMillisecondCounterHiRes());
     const bool nextAbsoluteAvailable = available && frame.is_delta == 0;
     const bool nextDeltaAvailable = available && frame.is_delta != 0;

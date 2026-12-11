@@ -1,5 +1,7 @@
 //! Non-RT AUTO refinement, in coordinates of one already-qualified gain plan.
-use crate::measure_result_owner::MeasureTicket;
+use crate::{
+    measure_presentation::repeats::subtraction_roundoff, measure_result_owner::MeasureTicket,
+};
 use std::{collections::BTreeSet, num::NonZeroU64};
 
 const COARSE_OCTAVE_POINTS: usize = 31;
@@ -35,6 +37,7 @@ pub struct AutoGainCell {
 struct GainSummary {
     median: f64,
     spread: f64,
+    unsettled: bool,
 }
 
 pub struct AutoGainGrid {
@@ -90,6 +93,8 @@ impl AutoGainGrid {
         *cell = Some(GainSummary {
             median: levels[1],
             spread,
+            unsettled: spread
+                > REPEAT_SPREAD_DB + subtraction_roundoff(levels[2], levels[0], REPEAT_SPREAD_DB),
         });
         // A capture of one recipe cell is not evidence of another. Consume
         // receipts only after all checks so a failed observation can retry.
@@ -153,14 +158,19 @@ impl AutoGainGrid {
                 ] else {
                     continue;
                 };
-                let unsettled = [a, b, c, d]
-                    .iter()
-                    .any(|cell| cell.spread > REPEAT_SPREAD_DB);
+                let unsettled = [a, b, c, d].iter().any(|cell| cell.unsettled);
                 let steep = [(a, b), (a, c), (b, d), (c, d)]
                     .iter()
                     .any(|(left, right)| {
                         let delta = (left.median - right.median).abs();
-                        delta.is_finite() && delta > NEIGHBOR_CHANGE_DB
+                        delta.is_finite()
+                            && delta
+                                > NEIGHBOR_CHANGE_DB
+                                    + subtraction_roundoff(
+                                        left.median,
+                                        right.median,
+                                        NEIGHBOR_CHANGE_DB,
+                                    )
                     });
                 if !unsettled && !steep {
                     continue;

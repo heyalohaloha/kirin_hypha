@@ -46,9 +46,21 @@ struct Wire {
     correlation: Option<RunRange>,
     clip_events: Vec<u64>,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Receipt {
+    epoch: u64,
+    generation: u64,
+    run: u64,
+    end: u64,
+}
+impl Receipt {
+    fn is_same_run(self, other: Self) -> bool {
+        self.epoch == other.epoch && self.generation == other.generation && self.run == other.run
+    }
+}
 pub(super) struct StampedRun {
     at: Instant,
-    key: (u64, u64, u64, u64),
+    receipt: Receipt,
     json: String,
 }
 impl RunSummaryInput {
@@ -121,21 +133,32 @@ impl WatchMetadata {
             && row.view.is_some_and(WatchView::is_run_summary);
         let prior = row.meter_run_summary.as_deref();
         if let Some(input) = input.filter(|_| allowed) {
-            let key = (input.epoch, input.generation, input.run, input.last);
+            let receipt = Receipt {
+                epoch: input.epoch,
+                generation: input.generation,
+                run: input.run,
+                end: input.last,
+            };
             if let Some(json) = input
                 .wire()
                 .and_then(|wire| serde_json::to_string(&wire).ok())
                 .filter(|v| v.len() <= 1536)
             {
-                let same_end = prior.filter(|p| p.key == key);
-                if same_end.is_some_and(|p| p.json == json) {
+                let same_end = prior.filter(|p| p.receipt == receipt);
+                if row.last_meter_run_summary.is_some_and(|last| {
+                    last.is_same_run(receipt)
+                        && (last.end > receipt.end
+                            || (last.end == receipt.end && same_end.is_none()))
+                }) || same_end.is_some_and(|p| p.json == json)
+                {
                     return;
                 }
-                // RUN range edits can change the displayed aggregate without
-                // creating one new observation. Do not refresh its lifetime.
+                // A visible range edit may change the aggregate without a new
+                // observation. Neither an edit nor withdrawal resets the clock.
                 let at = same_end.map_or_else(Instant::now, |p| p.at);
-                Arc::make_mut(&mut row).meter_run_summary =
-                    Some(Arc::new(StampedRun { at, key, json }));
+                let row = Arc::make_mut(&mut row);
+                row.last_meter_run_summary = Some(receipt);
+                row.meter_run_summary = Some(Arc::new(StampedRun { at, receipt, json }));
                 return;
             }
         }

@@ -96,6 +96,11 @@ public:
         if (latestValid) stopFence = latestValid;
         ready = false;
     }
+    bool olderThanLatest (const KirinPsbView& frame) const noexcept
+    {
+        return latestValid && sameScope (scopeOf (frame), *latestValid)
+            && frame.presentation_end_samples < latestValid->end;
+    }
     bool accept (const KirinPsbView& frame, bool valid, double now)
     {
         if (valid && stopFence && sameScope (scopeOf (frame), *stopFence)

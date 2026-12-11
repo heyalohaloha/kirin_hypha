@@ -113,6 +113,7 @@ pub struct PostCaptureHostSpan {
 pub struct FinishedPostCapture {
     binding: ProbeRunBinding,
     owner_live: Arc<AtomicBool>,
+    deadline: Instant,
     capture_id: NonZeroU64,
     channels: usize,
     rate: u32,
@@ -138,20 +139,20 @@ impl FinishedPostCapture {
         self.rate
     }
 
+    fn lease_live(&self) -> bool {
+        self.owner_live.load(Ordering::Acquire) && Instant::now() < self.deadline
+    }
+
     /// The sealed interval describes the original host callback grid; no
     /// playback or PRE arrival evidence is implied by this POST observation.
     pub fn host_span(&self) -> Option<PostCaptureHostSpan> {
-        self.owner_live
-            .load(Ordering::Acquire)
-            .then_some(self.host_span)
+        self.lease_live().then_some(self.host_span)
     }
 
-    /// Reading PCM is conditional on the same owner still being active.
+    /// Reading PCM requires both this repeat's lease and its active owner.
     /// Delivery of a sealed capture is not an independent result lifetime.
     pub fn samples(&self) -> Option<&[f32]> {
-        self.owner_live
-            .load(Ordering::Acquire)
-            .then_some(self.samples.as_slice())
+        self.lease_live().then_some(self.samples.as_slice())
     }
 }
 

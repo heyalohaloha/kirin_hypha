@@ -66,6 +66,7 @@ impl PostCaptureReader {
         PostCapturePoll::Ready(FinishedPostCapture {
             binding: self.binding,
             owner_live: Arc::clone(&self.state.owner_live),
+            deadline: self.state.deadline,
             capture_id: self.capture_id,
             channels: self.channels,
             rate: self.rate,

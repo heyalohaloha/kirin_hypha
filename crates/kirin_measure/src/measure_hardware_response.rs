@@ -1,7 +1,7 @@
 //! U30 raw spectral baseline correction. No use of calibrated output as a
 //! routing decision, front-panel action, or DAW delay correction.
-use super::{valid_dbfs, HardwareContext};
-use crate::measure_probe_response::ResponseBin;
+use super::{same_stimulus_level, valid_dbfs, HardwareContext};
+use crate::measure_probe_response::{ambiguous_phase_edge, ResponseBin};
 use std::f64::consts::{PI, TAU};
 
 #[derive(Clone, Copy, Debug)]
@@ -73,7 +73,7 @@ pub fn subtract_interface_response(
     let control = baseline.capture;
     if observed.context != control.context
         || observed.sweep_id != control.sweep_id
-        || (observed.stimulus_rms_dbfs - control.stimulus_rms_dbfs).abs() > 0.02
+        || !same_stimulus_level(observed.stimulus_rms_dbfs, control.stimulus_rms_dbfs)
         || observed.bins.len() != control.bins.len()
         || observed
             .bins
@@ -99,7 +99,13 @@ pub fn subtract_interface_response(
             let phase_radians = raw_phase.and_then(|raw| {
                 let phase = if let Some(previous) = previous_phase {
                     let delta = ((raw - previous + PI).rem_euclid(TAU)) - PI;
-                    previous + delta
+                    let corrected = previous + delta;
+                    // Either direction fits the same half turn. Do not
+                    // let that choice become a proven phase or group delay.
+                    if ambiguous_phase_edge(previous, corrected) {
+                        return None;
+                    }
+                    corrected
                 } else {
                     ((raw + PI).rem_euclid(TAU)) - PI
                 };

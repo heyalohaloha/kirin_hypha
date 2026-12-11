@@ -52,6 +52,13 @@ fn valid_dbfs(value: f64) -> bool {
     value.is_finite() && (-140.0..0.0).contains(&value)
 }
 
+/// The nominal ±0.02 dB window is inclusive. Compensate only for the
+/// representation error of subtracting these already-validated dBFS values.
+fn same_stimulus_level(observed: f64, reference: f64) -> bool {
+    let roundoff = f64::EPSILON * (observed.abs() + reference.abs());
+    (observed - reference).abs() <= 0.02 + roundoff
+}
+
 pub fn relative_hardware_level(
     context: HardwareContext,
     baseline: Option<HardwareBaseline>,
@@ -74,7 +81,7 @@ pub fn relative_hardware_level(
         return Err(HardwareLevelError::Uncalibrated);
     }
     // Nonlinear devices respond differently to different stimulus levels.
-    if (sent_rms_dbfs - baseline.sent_rms_dbfs).abs() > 0.02 {
+    if !same_stimulus_level(sent_rms_dbfs, baseline.sent_rms_dbfs) {
         return Err(HardwareLevelError::Uncalibrated);
     }
     let returned_dbu = baseline

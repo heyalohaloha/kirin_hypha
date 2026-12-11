@@ -26,6 +26,7 @@ namespace
             && std::isfinite (view.post_sharpness) && view.post_sharpness >= 0.0
             && std::isfinite (view.delta_sharpness)
             && view.state_epoch_samples % static_cast<int64_t> (view.aperture_samples) == 0
+            && view.presentation_end_samples % static_cast<int64_t> (view.aperture_samples) == 0
             && view.presentation_end_samples > view.state_epoch_samples;
     }
 
@@ -166,8 +167,7 @@ void PerceptualComponent::setBatch (const KirinPerceptualBatch& batch)
             return;
     }
     if (nextValid
-        && batch.frames[batch.count - 1u].presentation_end_samples
-            != next.presentation_end_samples)
+        && ! sameSnapshot (batch.frames[batch.count - 1u], next))
         return;
 
     if (nextValid && havePendingSnapshot && validSnapshot (pendingSnapshot) && sameScope (pendingSnapshot, next)

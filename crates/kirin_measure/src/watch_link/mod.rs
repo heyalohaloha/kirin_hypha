@@ -142,6 +142,7 @@ struct Metadata {
     spectrum_compare: Option<Arc<spectrum_compare::StampedCompare>>,
     last_spectrum_compare: Option<(u64, i64)>,
     meter_run_summary: Option<Arc<meter_run_summary::StampedRun>>,
+    last_meter_run_summary: Option<meter_run_summary::Receipt>,
     meter_detail_prefs: Option<Arc<meter_detail::StampedPrefs>>,
     meter_pre_needle: Option<Arc<meter_pre_needle::Stamp>>,
     time_pair_proof: Option<Arc<time_pair_proof::StampedTimePair>>,
