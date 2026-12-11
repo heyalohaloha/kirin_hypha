@@ -116,7 +116,7 @@ public:
         offlineRenderSeen.store (true, std::memory_order_release);
     }
     void forgetHeldAudition();
-    void cancelVersionMediaReattach() noexcept;
+    void cancelVersionMediaReattach (const void* editor = nullptr) noexcept;
     void selectA (bool allowFade = true, bool explicitPress = false) noexcept;
     // PRE/POST Blind・LIVE BLIND の Blind の枠を押さえる（表で調べて、gateLock の中で）。B・C・V の戻す控えを譲らせるのは
     // Rust の許可が通った後（bindLocalBlind）。断られたときに利用者の選択を黙って失わない。

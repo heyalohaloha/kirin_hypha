@@ -31,9 +31,11 @@ inline double samePlaceLufs (const reference_audition::RuntimeDetailedMeasuremen
     const auto found = measurement.loudness->series.find (series);
     if (found == measurement.loudness->series.end()) return nan;
     const auto sample = positionSeconds * static_cast<double> (measurement.audio.sampleRateHz);
-    const auto hops = static_cast<std::int64_t> (std::floor (sample / static_cast<double> (measurement.loudness->hopSamples)));
-    if (hops < 1 || static_cast<std::size_t> (hops) > found->second.size()) return nan;
-    const auto& value = found->second[static_cast<std::size_t> (hops - 1)];
+    const auto hops = std::floor (sample / static_cast<double> (measurement.loudness->hopSamples));
+    // Reject impossible positions before converting the floating-point hop index.
+    if (!std::isfinite (hops) || hops < 1.0 || hops >= 9007199254740992.0
+        || hops > static_cast<double> (found->second.size())) return nan;
+    const auto& value = found->second[static_cast<std::size_t> (hops) - 1];
     return value ? static_cast<double> (*value) / 1000.0 : nan;
 }
 

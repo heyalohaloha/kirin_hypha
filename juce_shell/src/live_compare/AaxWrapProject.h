@@ -15,12 +15,19 @@ inline void nameAaxWrapProject (BlockClock& block, double rate) noexcept
     {
         const auto length = block.loop.end - block.loop.start;
         const auto laps = std::ceil ((block.loop.start - block.loop.ppq) / length);
-        const auto samples = laps * length * 60.0 * rate / block.loop.bpm;
-        if (std::isfinite (laps) && std::isfinite (samples) && laps >= 1.0 && samples < 9007199254740992.0)
+        const auto correction = laps * length;
+        const auto samples = correction * 60.0 * rate / block.loop.bpm;
+        const auto wrappedPpq = block.loop.ppq + correction;
+        std::int64_t wrappedProject = 0;
+        if (!std::isfinite (laps) || !std::isfinite (samples) || !std::isfinite (wrappedPpq)
+            || laps < 1.0 || samples < 0.0 || samples >= 9007199254740992.0
+            || !checkedClockAdd (block.project, static_cast<std::int64_t> (std::llround (samples)), wrappedProject))
         {
-            block.loop.ppq += laps * length;
-            block.project += static_cast<std::int64_t> (std::llround (samples));
+            block.projectValid = false;
+            return;
         }
+        block.loop.ppq = wrappedPpq;
+        block.project = wrappedProject;
     }
 }
 }
