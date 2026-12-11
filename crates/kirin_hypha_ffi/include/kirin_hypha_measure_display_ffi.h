@@ -53,7 +53,8 @@ typedef struct KirinMeasureAbPoint {
     uint32_t join_previous;
 } KirinMeasureAbPoint;
 typedef struct KirinMeasureAbView {
-    uint32_t a_count, b_count;
+    uint32_t a_count, b_count, current_count;
+    KirinMeasureAbPoint current[KIRIN_MEASURE_AB_POINTS];
     KirinMeasureAbPoint a[KIRIN_MEASURE_AB_POINTS], b[KIRIN_MEASURE_AB_POINTS];
 } KirinMeasureAbView;
 uint64_t kirin_hypha_measure_ab_response_token(KirinMeasureDisplayOwner *owner);

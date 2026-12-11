@@ -42,6 +42,39 @@ std::uint8_t KirinHyphaProcessorBase::pollMeasureSound (KirinMeasureSoundView& o
     return KIRIN_MEASURE_SOUND_UNAVAILABLE;
 }
 
+std::uint64_t KirinHyphaProcessorBase::measureAbResponseToken() noexcept
+{
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+        manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
+        return kirin_hypha_measure_ab_response_token (measureDisplayOwner);
+#endif
+    return 0;
+}
+
+bool KirinHyphaProcessorBase::pinMeasureAbResponse (std::uint64_t token, std::uint8_t slot) noexcept
+{
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+        manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
+        return kirin_hypha_measure_ab_pin_response (measureDisplayOwner, token, slot) != 0;
+#else
+    juce::ignoreUnused (token, slot);
+#endif
+    return false;
+}
+
+std::uint8_t KirinHyphaProcessorBase::readMeasureAbResponse (KirinMeasureAbView& out) const noexcept
+{
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+        manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
+        return kirin_hypha_measure_ab_response_view (measureDisplayOwner, sizeof (out), &out);
+#endif
+    out.a_count = out.b_count = out.current_count = 0;
+    return KIRIN_MEASURE_AB_UNAVAILABLE;
+}
+
 void KirinHyphaProcessorBase::timerCallback()
 {
 #if ! KIRIN_HYPHA_PRE_DISPLAY

@@ -28,6 +28,8 @@ pub struct KirinMeasureAbPoint {
 pub struct KirinMeasureAbView {
     a_count: u32,
     b_count: u32,
+    current_count: u32,
+    current: [KirinMeasureAbPoint; MAX_POINTS],
     a: [KirinMeasureAbPoint; MAX_POINTS],
     b: [KirinMeasureAbPoint; MAX_POINTS],
 }
@@ -46,7 +48,7 @@ impl KirinMeasureDisplayOwner {
             .copy_selected_frame(ticket, &[KEY], MAX_POINTS)
             .ok()??;
         self.current_plot_geometry(&frame, Some(KEY), AXIS)
-            .filter(|g| !g.points.is_empty())?;
+            .filter(|g| !g.points.is_empty() && g.evidence_points.is_empty())?;
         Some(frame)
     }
 
@@ -96,6 +98,10 @@ impl KirinMeasureDisplayOwner {
     fn response_overlay(&self, out: &mut KirinMeasureAbView) -> u8 {
         out.a_count = 0;
         out.b_count = 0;
+        out.current_count = self
+            .accepted_response_frame()
+            .and_then(|frame| self.current_plot_geometry(&frame, Some(KEY), AXIS))
+            .map_or(0, |curve| write_curve(&curve, &mut out.current) as u32);
         let [a, b] = match self.ab_overlay_row(KEY, AXIS, MAX_POINTS * 2) {
             Ok(curves) => curves,
             Err(AbOverlayRowError::Selection(SlotError::MissingA)) => return MISSING_A,
@@ -189,5 +195,6 @@ pub unsafe extern "C" fn kirin_hypha_measure_ab_response_view(
     };
     out.a_count = 0;
     out.b_count = 0;
+    out.current_count = 0;
     unsafe { owner.as_ref() }.map_or(NONE, |p| p.response_overlay(out))
 }

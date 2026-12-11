@@ -1,5 +1,7 @@
 #include "HyphaMeasurePainter.h"
 #include "HyphaTextStyle.h"
+#include "HyphaLanguage.h"
+#include <algorithm>
 #include <cmath>
 
 namespace hypha::measure_face
@@ -93,6 +95,105 @@ void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel,
     g.drawRect (plot.toFloat());
     g.setColour (juce::Colour { 0xffd6d0c6 });
     drawLabel (g, context, TextRole::status, "NO RESULT", plot, juce::Justification::centred);
+}
+
+const char* abReason (std::uint8_t status)
+{
+    switch (status)
+    {
+        case KIRIN_MEASURE_AB_MISSING_A: return "Pin a completed measurement to A";
+        case KIRIN_MEASURE_AB_MISSING_B: return "Pin a completed measurement to B";
+        case KIRIN_MEASURE_AB_DIFFERENT_PLAN: return "A and B used different test plans";
+        case KIRIN_MEASURE_AB_NO_CURVE: return "Comparable RESPONSE curves unavailable";
+        case KIRIN_MEASURE_AB_TOO_MANY_POINTS: return "RESPONSE curves exceed the display limit";
+        default: return "Comparable RESPONSE curves unavailable";
+    }
+}
+
+void paintResponse (juce::Graphics& g, juce::Rectangle<int> panel,
+                    const presentation::Context& context, const KirinMeasureAbView& frame,
+                    std::uint8_t status, bool compare)
+{
+    constexpr auto capacity = KIRIN_MEASURE_AB_POINTS;
+    auto room = panel.reduced (8, 4);
+    if (compare && status != KIRIN_MEASURE_AB_READY)
+    {
+        g.setColour (juce::Colour { 0xffd6d0c6 });
+        drawLabel (g, context, TextRole::status, i18n::tr (abReason (status)), room,
+                   juce::Justification::centred, 2);
+        return;
+    }
+    const auto aCount = compare ? frame.a_count : frame.current_count;
+    const auto bCount = compare ? frame.b_count : 0;
+    if (aCount == 0 || aCount > capacity || bCount > capacity || (compare && bCount == 0))
+        return;
+    const auto* a = compare ? frame.a : frame.current;
+    const auto* b = frame.b;
+    auto legend = room.removeFromTop (19);
+    auto xAxis = room.removeFromBottom (16);
+    auto yAxis = room.removeFromLeft (45);
+    const auto plot = room.reduced (1, 1).toFloat();
+    if (plot.getWidth() < 40 || plot.getHeight() < 28) return;
+    auto minHz = a[0].hz, maxHz = a[0].hz, minDb = 0., maxDb = 0.;
+    const auto range = [&] (const KirinMeasureAbPoint* p, std::uint32_t count)
+    {
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            if (! std::isfinite (p[i].hz) || ! std::isfinite (p[i].db) || p[i].hz <= 0.0)
+                return false;
+            minHz = std::min (minHz, p[i].hz); maxHz = std::max (maxHz, p[i].hz);
+            minDb = std::min (minDb, p[i].db); maxDb = std::max (maxDb, p[i].db);
+        }
+        return true;
+    };
+    if (! range (a, aCount) || ! range (b, bCount)) return;
+    minDb = std::floor (minDb / 6.) * 6. - 6.;
+    maxDb = std::ceil (maxDb / 6.) * 6. + 6.;
+    const auto logLow = std::log (minHz), logHigh = std::log (maxHz);
+    const auto point = [&] (const KirinMeasureAbPoint& p) -> juce::Point<float>
+    {
+        const auto normalizedX = logHigh > logLow ? (std::log (p.hz) - logLow) / (logHigh - logLow) : 0.5;
+        return { plot.getX() + float (normalizedX * plot.getWidth()),
+                 plot.getY() + float ((maxDb - p.db) / (maxDb - minDb) * plot.getHeight()) };
+    };
+    const auto gold = juce::Colour { 0xffe0bd7e };
+    const auto blue = juce::Colour { 0xff8a94a6 };
+    g.setColour (juce::Colour { 0xff554e46 });
+    g.drawRect (plot);
+    g.drawHorizontalLine (juce::roundToInt (point ({ minHz, 0., 0 }).y), plot.getX(), plot.getRight());
+    {
+        const juce::Graphics::ScopedSaveState clip (g);
+        g.reduceClipRegion (room);
+        const auto curve = [&] (const KirinMeasureAbPoint* p, std::uint32_t count,
+                                juce::Colour color, float weight)
+        {
+            g.setColour (color);
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                const auto here = point (p[i]);
+                if (i > 0 && p[i].join_previous == 1)
+                    g.drawLine (juce::Line<float> { point (p[i-1]), here }, weight);
+                else
+                    g.fillEllipse (here.x - 1.5f, here.y - 1.5f, 3.0f, 3.0f);
+            }
+        };
+        curve (b, bCount, blue, 1.25f); curve (a, aCount, gold, 2.0f);
+    }
+    g.setColour (gold);
+    drawLabel (g, context, TextRole::legend, compare ? "A" : "RESPONSE",
+               legend.removeFromLeft (85), juce::Justification::centredLeft);
+    if (compare)
+    {
+        g.setColour (blue);
+        drawLabel (g, context, TextRole::legend, "B", legend, juce::Justification::centredLeft);
+    }
+    g.setColour (juce::Colour { 0xffd6d0c6 });
+    drawLabel (g, context, TextRole::axis, "dB", yAxis, juce::Justification::centredLeft);
+    drawLabel (g, context, TextRole::axis, juce::String (minHz, 0) + " Hz", xAxis.removeFromLeft (83),
+               juce::Justification::centredLeft);
+    if (maxHz != minHz)
+        drawLabel (g, context, TextRole::axis, juce::String (maxHz, 0) + " Hz", xAxis.removeFromRight (83),
+                   juce::Justification::centredRight);
 }
 
 void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
@@ -221,7 +322,8 @@ void layoutControls (juce::Rectangle<int> body, bool visible, juce::TextButton& 
 
 void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signal,
             const presentation::Context& context, const juce::String& caption,
-            const KirinMeasureSoundView& soundView, const juce::String& soundMissing)
+            const KirinMeasureSoundView& soundView, const juce::String& soundMissing,
+            const KirinMeasureAbView* ab, std::uint8_t abStatus, bool compare)
 {
     auto area = body.reduced (8);
     area.removeFromTop (32);
@@ -236,7 +338,13 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     drawLabel (g, context, TextRole::sectionTitle, name, area.removeFromTop (24).reduced (8, 0),
                juce::Justification::centredLeft);
     if (mode == Mode::automatic) paintEmptyAuto (g, area, context, caption);
-    else if (mode == Mode::signal) paintEmptySignal (g, area, context);
+    else if (mode == Mode::signal)
+    {
+        if (ab != nullptr && (compare || ab->current_count != 0))
+            paintResponse (g, area, context, *ab, abStatus, compare);
+        else
+            paintEmptySignal (g, area, context);
+    }
     else paintSound (g, area, context, soundView, soundMissing);
 }
 }

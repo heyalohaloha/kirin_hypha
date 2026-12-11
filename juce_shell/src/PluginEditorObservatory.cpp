@@ -47,6 +47,18 @@ void KirinHyphaEditor::configureMeterContext()
         observatoryView.setScaleMode (scale);
         processorRef.setScaleModePreference (scale);
     };
+    observatoryView.onMeasureAbPin = [this] (std::uint64_t token, std::uint8_t slot)
+    {
+        if (! processorRef.pinMeasureAbResponse (token, slot))
+        {
+            showActionNotice ("This result is already pinned or no longer displayed");
+            return;
+        }
+        KirinMeasureAbView frame {};
+        const auto next = processorRef.measureAbResponseToken();
+        const auto state = processorRef.readMeasureAbResponse (frame);
+        observatoryView.setMeasureAb (next, frame, state);
+    };
     observatoryView.onDomainMenu = [this] { showDomainMenu(); };
     observatoryView.onSizeMenu = [this] { showSizeMenu(); };
     observatoryView.onOperationsMenu = [this] { showOperationsMenu(); };

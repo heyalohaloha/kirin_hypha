@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "kirin_hypha_measure_display_ffi.h"
 #include "HyphaPresentationContext.h"
@@ -15,5 +16,7 @@ void attachControls (juce::Component&, juce::TextButton&, juce::TextButton&, juc
 void layoutControls (juce::Rectangle<int>, bool, juce::TextButton&, juce::TextButton&, juce::TextButton&);
 void paint (juce::Graphics&, juce::Rectangle<int>, bool sound, bool signal,
             const presentation::Context&, const juce::String& caption,
-            const KirinMeasureSoundView&, const juce::String& soundMissing);
+            const KirinMeasureSoundView&, const juce::String& soundMissing,
+            const KirinMeasureAbView* = nullptr, std::uint8_t abStatus = KIRIN_MEASURE_AB_UNAVAILABLE,
+            bool compare = false);
 }
