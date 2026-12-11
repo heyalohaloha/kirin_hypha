@@ -23,8 +23,8 @@ namespace
             && frame.state_epoch_samples
                 % static_cast<int64_t> (frame.aperture_samples) == 0
             && frame.presentation_end_samples > frame.state_epoch_samples
-            && (std::isnan (frame.lufs_m)
-                || (std::isfinite (frame.lufs_m) && frame.lufs_m <= 0.0))
+            // The chart's 0 LUFS top is a display scale, not a validity bound.
+            && (std::isnan (frame.lufs_m) || std::isfinite (frame.lufs_m))
             && (std::isnan (frame.true_peak)
                 || (std::isfinite (frame.true_peak) && frame.true_peak <= 24.0))
             && std::isfinite (frame.sharpness) && frame.sharpness >= 0.0;
