@@ -2,8 +2,11 @@
 use super::{AbOverlayRowError, MeasurePlotAxis, MeasurePlotGeometry, Slot, SlotError};
 #[path = "measure_display_ab_compact.rs"]
 mod compact;
+#[path = "measure_display_harmonics.rs"]
+mod harmonics;
 use crate::measure_display_ffi::{KirinMeasureDisplayOwner, MeasureDisplayFrame};
 use compact::write_curve;
+use harmonics::{measured_harmonics, KirinMeasureHarmonicSeries};
 use kirin_measure::measure_probe_signal::RESPONSE_FRAMES;
 use kirin_measure::measure_result_owner::adapter::RunState;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,6 +18,8 @@ const MAX_RAW_GRID: usize = RESPONSE_FRAMES as usize / 2 + 1;
 const LABEL_BYTES: usize = 512; // 128 Unicode scalars, up to four bytes each
 const KEY: &str = "response";
 const AXIS: MeasurePlotAxis = MeasurePlotAxis::ResponseDifference;
+const HARMONICS: &str = "harmonics";
+const HARMONIC_AXIS: MeasurePlotAxis = MeasurePlotAxis::HarmonicRelativeLevel;
 const NONE: u8 = 0;
 const READY: u8 = 1;
 const MISSING_A: u8 = 2;
@@ -44,6 +49,9 @@ pub struct KirinMeasureAbView {
     current: [KirinMeasureAbPoint; MAX_POINTS],
     a: [KirinMeasureAbPoint; MAX_POINTS],
     b: [KirinMeasureAbPoint; MAX_POINTS],
+    current_harmonics: KirinMeasureHarmonicSeries,
+    a_harmonics: KirinMeasureHarmonicSeries,
+    b_harmonics: KirinMeasureHarmonicSeries,
 }
 
 impl KirinMeasureDisplayOwner {
@@ -64,6 +72,19 @@ impl KirinMeasureDisplayOwner {
         Some(frame)
     }
 
+    fn accepted_harmonic_frame(&self) -> Option<MeasureDisplayFrame> {
+        measured_harmonics(self.adapter.current_result()?.document())?;
+        let RunState::Ready(ticket) = self.display_state() else {
+            return None;
+        };
+        let frame = self
+            .copy_selected_frame(ticket, &[HARMONICS], MAX_RAW_GRID)
+            .ok()??;
+        self.current_plot_geometry(&frame, Some(HARMONICS), HARMONIC_AXIS)
+            .filter(|geometry| !geometry.points.is_empty())?;
+        Some(frame)
+    }
+
     fn current_response_token(&mut self) -> u64 {
         let RunState::Ready(ticket) = self.display_state() else {
             self.ab_slots.presented_response = None;
@@ -75,7 +96,7 @@ impl KirinMeasureDisplayOwner {
             }
         }
         self.ab_slots.presented_response = None;
-        if self.accepted_response_frame().is_none() {
+        if self.accepted_response_frame().is_none() && self.accepted_harmonic_frame().is_none() {
             // An accepted document is immutable for this ticket. Do not
             // rebuild a large rejected or absent RESPONSE every editor tick.
             self.ab_slots.presented_response = Some((ticket, 0));
@@ -102,10 +123,14 @@ impl KirinMeasureDisplayOwner {
         if current_token != token || self.display_state() != RunState::Ready(ticket) {
             return false;
         }
-        let Some(frame) = self.accepted_response_frame() else {
+        let pinned = if let Some(frame) = self.accepted_response_frame() {
+            self.pin_accepted_measure(slot, &frame, KEY, AXIS)
+        } else if let Some(frame) = self.accepted_harmonic_frame() {
+            self.pin_accepted_measure(slot, &frame, HARMONICS, HARMONIC_AXIS)
+        } else {
             return false;
         };
-        if self.pin_accepted_measure(slot, &frame, KEY, AXIS).is_err() {
+        if pinned.is_err() {
             return false;
         }
         // A click on a different row or a later result needs a freshly presented token.
@@ -114,6 +139,28 @@ impl KirinMeasureDisplayOwner {
     }
 
     fn response_overlay(&self, out: &mut KirinMeasureAbView) -> u8 {
+        if let Some((_, series)) = self
+            .adapter
+            .current_result()
+            .and_then(|result| measured_harmonics(result.document()))
+        {
+            out.current_harmonics = series;
+        }
+        out.a_label_len = 0;
+        out.b_label_len = 0;
+        if let Ok((a, b)) = self.ab_overlay() {
+            out.a_label_len = write_label(a.chain(), &mut out.a_label);
+            out.b_label_len = write_label(b.chain(), &mut out.b_label);
+            if let (Some((a_basis, a)), Some((b_basis, b))) = (
+                measured_harmonics(a.document()),
+                measured_harmonics(b.document()),
+            ) {
+                if a_basis == b_basis {
+                    out.a_harmonics = a;
+                    out.b_harmonics = b;
+                }
+            }
+        }
         out.a_count = 0;
         out.b_count = 0;
         out.current_count = self
@@ -121,8 +168,6 @@ impl KirinMeasureDisplayOwner {
             .and_then(|frame| self.current_plot_geometry(&frame, Some(KEY), AXIS))
             .and_then(|curve| write_curve(&curve, &mut out.current))
             .unwrap_or(0) as u32;
-        out.a_label_len = 0;
-        out.b_label_len = 0;
         let [a, b] = match self.ab_overlay_row(KEY, AXIS, MAX_RAW_GRID * 2) {
             Ok(curves) => curves,
             Err(AbOverlayRowError::Selection(SlotError::MissingA)) => return MISSING_A,
@@ -143,17 +188,11 @@ impl KirinMeasureDisplayOwner {
         {
             return NO_CURVE;
         }
-        // Only label the exact two accepted curves drawn by this same view.
-        let Ok((a_slot, b_slot)) = self.ab_overlay() else {
-            return NO_CURVE;
-        };
         let (Some(a_count), Some(b_count)) =
             (write_curve(&a, &mut out.a), write_curve(&b, &mut out.b))
         else {
             return TOO_MANY;
         };
-        out.a_label_len = write_label(a_slot.chain(), &mut out.a_label);
-        out.b_label_len = write_label(b_slot.chain(), &mut out.b_label);
         out.a_count = a_count as u32;
         out.b_count = b_count as u32;
         READY
@@ -179,7 +218,7 @@ fn write_label(text: &str, out: &mut [u8; LABEL_BYTES]) -> u32 {
 
 /// # Safety
 /// The live POST owner is accessed exclusively on the message thread. Query this
-/// only for the presented SIGNAL RESPONSE row, and never to start a measurement.
+/// only for the presented SIGNAL view, and never to start a measurement.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_measure_ab_response_token(
     owner: *mut KirinMeasureDisplayOwner,
@@ -227,5 +266,8 @@ pub unsafe extern "C" fn kirin_hypha_measure_ab_response_view(
     out.current_count = 0;
     out.a_label_len = 0;
     out.b_label_len = 0;
+    out.current_harmonics = KirinMeasureHarmonicSeries::default();
+    out.a_harmonics = KirinMeasureHarmonicSeries::default();
+    out.b_harmonics = KirinMeasureHarmonicSeries::default();
     unsafe { owner.as_ref() }.map_or(NONE, |p| p.response_overlay(out))
 }

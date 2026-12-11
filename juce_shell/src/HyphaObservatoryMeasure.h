@@ -51,6 +51,7 @@ public:
         measureAbToken = 0;
         measureAbStatus = KIRIN_MEASURE_AB_UNAVAILABLE;
         measureAbData.a_count = measureAbData.b_count = measureAbData.current_count = 0;
+        measureAbData.current_harmonics = measureAbData.a_harmonics = measureAbData.b_harmonics = {};
         measureAbViewButton.setToggleState (false, juce::dontSendNotification);
         for (auto* button : { &measureAbA, &measureAbB, &measureAbViewButton })
             button->setVisible (false);
@@ -105,7 +106,7 @@ private:
     void pinMeasureAb (std::uint8_t slot)
     {
         if (measureResponsePresented() && ! measureAbSelected()
-            && measureAbToken != 0 && measureAbData.current_count != 0 && onMeasureAbPin)
+            && measureAbToken != 0 && (measureAbData.current_count != 0 || measureAbData.current_harmonics.measured_mask != 0) && onMeasureAbPin)
             onMeasureAbPin (measureAbToken, slot);
     }
     Button measureFileButton { "Save result", true };
@@ -137,7 +138,7 @@ private:
         measureAbViewButton.setVisible (visible && fits && haveSelection);
         if (! haveSelection)
             measureAbViewButton.setToggleState (false, juce::dontSendNotification);
-        const bool pin = visible && fits && measureAbToken != 0 && measureAbData.current_count != 0
+        const bool pin = visible && fits && measureAbToken != 0 && (measureAbData.current_count != 0 || measureAbData.current_harmonics.measured_mask != 0)
             && ! measureAbSelected();
         measureAbA.setVisible (pin);
         measureAbB.setVisible (pin);
