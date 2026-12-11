@@ -161,7 +161,10 @@ private:
         haveSessionCoverage = packetFrameAvailable && coverage != nullptr
             && coverage->version == 2 && coverage->struct_size == sizeof (*coverage)
             && coverage->session.generation == generation
-            && coverage->session.measurement_epoch == epoch;
+            && coverage->session.measurement_epoch == epoch
+            && coverage->session.sample_rate == packetFrame.meter.sample_rate
+            && coverage->session.channels == packetFrame.meter.channels
+            && coverage->session.observed_frames == packetFrame.meter.observed_frames;
         sessionCoverage = haveSessionCoverage ? *coverage : KirinMeterSessionV2 {};
     }
     void retainFrame (const KirinObservatoryFrame* frame, std::uint64_t historyCutoff)
