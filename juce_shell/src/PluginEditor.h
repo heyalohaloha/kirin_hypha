@@ -356,7 +356,7 @@ private:
     hypha::FeedbackStrip      feedbackStrip;              // compact sizes: toast > persistent error > Keeping
     std::unique_ptr<juce::FileChooser> captureChooser;
     std::unique_ptr<juce::FileChooser> measureFileChooser;
-    std::uint64_t measureFileRequest {};
+    std::uint64_t measureFileRequest {}, measureFileChosenPresentation {};
     void chooseMeasureResultFile (std::uint64_t presentation);
     void cancelMeasureResultFile();
 

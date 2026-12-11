@@ -48,7 +48,7 @@ bool KirinHyphaEditor::automaticNoticeMayShow() const
 void KirinHyphaEditor::cancelMeasureResultFile()
 {
     const auto request = measureFileRequest;
-    measureFileRequest = 0;
+    measureFileRequest = measureFileChosenPresentation = 0;
     if (request != 0) processorRef.cancelMeasureFile (request);
     measureFileChooser.reset();
 }
@@ -63,6 +63,7 @@ void KirinHyphaEditor::chooseMeasureResultFile (std::uint64_t presentation)
         return;
     }
     measureFileRequest = request;
+    measureFileChosenPresentation = presentation;
     const auto name = "Hypha-MEASURE-" + juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S") + ".json";
     measureFileChooser = std::make_unique<juce::FileChooser> (
         hypha::i18n::tr ("Save the measurement result"), juce::File::getSpecialLocation (
@@ -70,14 +71,15 @@ void KirinHyphaEditor::chooseMeasureResultFile (std::uint64_t presentation)
     juce::Component::SafePointer<KirinHyphaEditor> safe (this);
     measureFileChooser->launchAsync (juce::FileBrowserComponent::saveMode
                                        | juce::FileBrowserComponent::canSelectFiles,
-                                    [safe, request] (const juce::FileChooser& chooser)
+                                    [safe, request, presentation] (const juce::FileChooser& chooser)
     {
         if (safe == nullptr || safe->measureFileRequest != request) return;
         const auto selected = chooser.getResult();
-        safe->measureFileRequest = 0;
+        safe->measureFileRequest = safe->measureFileChosenPresentation = 0;
         // A native dialog may call back before the editor's hidden-state timer.
         const auto showing = safe->isVisible() && (safe->getPeer() == nullptr || safe->isShowing());
-        if (selected == juce::File {} || ! showing || ! safe->observatoryView.measureFilePresented())
+        if (selected == juce::File {} || ! showing || ! safe->observatoryView.measureFilePresented()
+            || safe->processorRef.measureFilePresentation() != presentation)
         {
             safe->processorRef.cancelMeasureFile (request);
             return;
