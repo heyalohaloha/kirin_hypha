@@ -274,13 +274,14 @@ bool KirinHyphaEditor::refreshAnalysisViews (
         spectrumView.setPairingLoopBlock (processorRef.analysisPairingLoopBlock());
         const auto selection = processorRef.spectrumDisplaySelection();
         const bool psb = spectrumView.isPsbObservation();
+        const bool canShare = spectrumView.isShowing() && ! informationBlockedByBlind();
         // A host restore can change the processor selection without any button callback.
         observatoryView.setDeltaTargetEnabled (psb || selection != KIRIN_SPECTRUM_SELECTION_MID_SIDE);
         if (! psb) spectrumView.setDisplaySelection (selection);
         if (psb)
         {
             KirinPsbView frame {};
-            if (processorRef.pollPsb (frame, watchWindowId)) spectrumView.setPsbSnapshot (frame);
+            if (processorRef.pollPsb (frame, watchWindowId, canShare)) spectrumView.setPsbSnapshot (frame);
         }
         else
         {
@@ -288,14 +289,14 @@ bool KirinHyphaEditor::refreshAnalysisViews (
             {
                 KirinMidSideSpectrumView frame {};
                 uint64_t continuity = 0;
-                if (processorRef.pollMidSideSpectrum (frame, &continuity))
+                if (processorRef.pollMidSideSpectrum (frame, &continuity, watchWindowId))
                     spectrumView.setMidSideSnapshot (frame, continuity);
             }
             else
             {
                 KirinSpectrumBatch batch {};
                 uint64_t postContinuity = 0, deltaContinuity = 0;
-                if (processorRef.pollSpectrumBatch (batch, &postContinuity, &deltaContinuity))
+                if (processorRef.pollSpectrumBatch (batch, &postContinuity, &deltaContinuity, watchWindowId, canShare))
                     spectrumView.setBatch (batch, postContinuity, deltaContinuity);
             }
         }
@@ -304,7 +305,6 @@ bool KirinHyphaEditor::refreshAnalysisViews (
         {
             KirinWatchSpectrumMarksV1 marks {};
             KirinWatchSpectrumLowPeaksV1 lowPeaks {};
-            const bool canShare = ! informationBlockedByBlind();
             const bool shown = canShare && spectrumView.captureWatchMarks (marks);
             const bool lowShown = canShare && spectrumView.captureWatchLowPeaks (lowPeaks);
             processorRef.stageSpectrumWatchMarks (watchWindowId, shown ? &marks : nullptr, lowShown ? &lowPeaks : nullptr);

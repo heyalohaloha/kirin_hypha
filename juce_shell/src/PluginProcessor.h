@@ -234,12 +234,12 @@ public:
     { return preferredSpectrumChannelMode.load (std::memory_order_acquire); }
     void stageSpectrumWatchMarks (uint64_t window, const KirinWatchSpectrumMarksV1*, const KirinWatchSpectrumLowPeaksV1*) noexcept;
     bool pollSpectrum (KirinSpectrumView& out) const;   // signed POST-PRE display snapshot
-    bool pollSpectrumBatch (KirinSpectrumBatch& out, uint64_t* postContinuity = nullptr, uint64_t* deltaContinuity = nullptr) const;
-    bool pollMidSideSpectrum (KirinMidSideSpectrumView& out, uint64_t* continuity = nullptr) const;
+    bool pollSpectrumBatch (KirinSpectrumBatch& out, uint64_t* postContinuity = nullptr, uint64_t* deltaContinuity = nullptr, uint64_t watchWindow = 0, bool canShare = false) const;
+    bool pollMidSideSpectrum (KirinMidSideSpectrumView& out, uint64_t* continuity = nullptr, uint64_t watchWindow = 0) const;
     bool pollPerceptual (KirinPerceptualView& out) const;
     bool pollPerceptualBatch (KirinPerceptualBatch& out) const;
     bool pollAbsoluteBatch (KirinAbsoluteBatch& out) const;
-    bool pollPsb (KirinPsbView& out, uint64_t watchWindow = 0) const;
+    bool pollPsb (KirinPsbView& out, uint64_t watchWindow = 0, bool canShare = false) const;
     bool pollAnalysisSlotLabel (juce::String& out) const;
     bool spectrumStats (KirinSpectrumStats& out) const; // read-only validation counters
     bool pollAttackBatch (KirinAttackBatch& out) const;
