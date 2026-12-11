@@ -471,13 +471,13 @@ impl PostCaptureReader {
             self.samples.clear();
             return PostCapturePoll::Invalid;
         }
-        self.delivered = true;
-        // The seal can have won before the lease ended, but the receiver
-        // itself cannot hand evidence to a worker after the deadline.
+        // Even a successful seal cannot authorize a late receipt.
         if !self.state.owner_live.load(Ordering::Acquire) || Instant::now() >= self.state.deadline {
+            self.state.phase.store(INVALID, Ordering::Release);
             self.samples.clear();
             return PostCapturePoll::Invalid;
         }
+        self.delivered = true;
         PostCapturePoll::Ready(FinishedPostCapture {
             binding: self.binding,
             owner_live: Arc::clone(&self.state.owner_live),
