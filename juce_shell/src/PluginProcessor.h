@@ -303,6 +303,11 @@ public:
     void shareMetricZero (const juce::String& scope, const hypha::metric_needle::SharedReferenceZero&);
     hypha::metric_needle::SharedReferenceZero sharedMetricZero (hypha::metric_needle::Face, bool readable);
     void shareLuZero (const hypha::lu_needle::Facts&); hypha::lu_needle::Facts sharedLuZero(); // POST to its PRE; message thread
+    struct ReferenceLuStamp { std::uint64_t engine = 0, revision = 0; KirinHypha* handle = nullptr; juce::String key; };
+    ReferenceLuStamp referenceLuStamp; // guarded by handleLock
+    std::uint64_t referenceLuRevision = 0; bool referenceLuRetirePending = false; // message thread
+    bool referenceLuAllowed() const;
+    void serviceReferenceLu (const hypha::lu_needle::Facts*, const juce::String& scope = {}, std::uint64_t engine = 0);
     bool isPlaying() const { return lastPlaying.load (std::memory_order_acquire); } // transport (POST pair lock)
     enum class HostTransportReport : uint8_t { absent, stopped, playing };
     HostTransportReport hostTransportReport() const noexcept { return lastHostTransport.load (std::memory_order_acquire); }

@@ -1,8 +1,10 @@
 #include "PluginProcessor.h"
 #include "HyphaObservatoryResizeContract.h"
 #include "HyphaMetricReferenceZero.h"
+#include "HyphaReferenceLuProjection.h"
 #include "kirin_hypha_vu_calibration_ffi.h"
 #include "kirin_hypha_watch_metadata.h"
+#include <algorithm>
 
 void KirinHyphaProcessorBase::setObservatoryDomainPreference (uint8_t value)
 {
@@ -208,10 +210,16 @@ void KirinHyphaProcessorBase::serviceReferenceMetrics()
     { metricChainDemand.request (scope, rate, channels, permitted && metricChainDemand.local()); return; }
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     std::shared_ptr<hypha::reference_audition::ReferenceComparisonController> controller;
-    { const juce::ScopedLock lock (handleLock); controller = referenceAuditionController; }
+    std::uint64_t engine = 0;
+    {
+        const juce::ScopedLock lock (handleLock);
+        controller = referenceAuditionController;
+        engine = analysisApplication.isReady() ? analysisApplication.generation() : 0;
+    }
     if (!controller)
     {
         shareLuZero ({});
+        serviceReferenceLu (nullptr);
         metricChainDemand.selectionOwnership (scope, false, false);
         return;
     }
@@ -229,6 +237,7 @@ void KirinHyphaProcessorBase::serviceReferenceMetrics()
         if (lease) shareLuZero (hypha::lu_needle::referenceFacts (selection,
             permitted && selection.libraryReceived, hypha::lu_needle::Window::integrated));
         metricChainDemand.selectionOwnership (scope, false, false);
+        serviceReferenceLu (nullptr);
         return;
     }
     // Only a selected Reference can serve PRE demand; do not scan the peer directory otherwise.
@@ -236,15 +245,85 @@ void KirinHyphaProcessorBase::serviceReferenceMetrics()
     const auto ownership = metricChainDemand.selectionOwnership (scope, selected, true);
     controller->setMetricOwnershipLease (wanted ? ownership : nullptr);
     controller->setMetricObservationEnabled (wanted && ownership != nullptr);
-    if (!ownership) return; // Never overwrite the actual chain owner's publication.
+    if (!ownership) { serviceReferenceLu (nullptr); return; }
     const auto runtime = controller->snapshot();
-    if (scope != hybridVuCalibrationScope()) return;
+    if (scope != hybridVuCalibrationScope()) { serviceReferenceLu (nullptr); return; }
     const bool readable = permitted && runtime.libraryReceived;
-    shareLuZero (hypha::lu_needle::referenceFacts (runtime, readable, hypha::lu_needle::Window::integrated));
+    const auto facts = hypha::lu_needle::referenceFacts (runtime, readable, hypha::lu_needle::Window::integrated);
+    shareLuZero (facts);
+    serviceReferenceLu (facts.readable ? &facts : nullptr, scope, engine);
     if (!wanted) return; // LU zero never starts a metric analysis worker.
     for (std::size_t i = 0; i < 3; ++i)
         shareMetricZero (scope, hypha::metric_needle::referenceZero (runtime, readable, sampleRate, channels, i));
    #endif
+}
+
+bool KirinHyphaProcessorBase::referenceLuAllowed() const
+{
+#if KIRIN_HYPHA_PRE_DISPLAY
+    return false;
+#else
+    if (role != Role::Post || isNonRealtime()
+        || meterContextPreference() != hypha::meter_context::MeterContext::twoMix)
+        return false;
+    using hypha::output_owner::State;
+    using hypha::output_owner::bit;
+    const auto blind = bit (State::liveBlind) | bit (State::localBlind) | bit (State::versionBlind);
+    return (outputStates() & blind) == 0;
+#endif
+}
+
+void KirinHyphaProcessorBase::serviceReferenceLu (const hypha::lu_needle::Facts* facts,
+                                                  const juce::String& scope, std::uint64_t engine)
+{
+    const auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+    if (manager == nullptr || ! manager->isThisTheMessageThread() || role != Role::Post) return;
+    namespace rlu = hypha::reference_lu_projection;
+    const bool allowed = facts != nullptr && engine != 0 && scope.isNotEmpty() && referenceLuAllowed();
+    if (!allowed) referenceLuRetirePending = true;
+    const juce::ScopedTryLock ownership (handleLock);
+    if (!ownership.isLocked()) return;
+    const auto generation = analysisApplication.generation();
+    const bool same = hyphaHandle != nullptr && referenceLuStamp.handle == hyphaHandle
+        && referenceLuStamp.engine == generation;
+    if (!same) referenceLuStamp = {};
+    const auto retire = [&]
+    {
+        if (referenceLuStamp.handle != nullptr)
+            kirin_hypha_watch_set_reference_lu (hyphaHandle, 2u, 0u, rlu::missing, rlu::missing, 0u, nullptr, 0u);
+        referenceLuStamp = {};
+        referenceLuRetirePending = false;
+    };
+    if (referenceLuRetirePending) retire();
+    if (!allowed || !analysisApplication.isReady() || generation != engine || hyphaHandle == nullptr)
+    {
+        retire();
+        return;
+    }
+    const auto key = juce::String (scope.length()) + ":" + scope
+        + juce::String (facts->song.length()) + ":" + facts->song + facts->role
+        + ":" + juce::String (static_cast<int> (facts->zero));
+    if (referenceLuStamp.key != key && referenceLuRevision == rlu::maxExactRevision)
+    {
+        retire();
+        referenceLuRevision = 0;
+    }
+    const auto revision = referenceLuStamp.key == key ? referenceLuStamp.revision : ++referenceLuRevision;
+    const rlu::Gate gate { true, true, true, true, true, referenceLuStamp.handle != nullptr };
+    const rlu::Observation observation { true, rlu::Window::integrated, static_cast<rlu::Zero> (facts->zero),
+                                         revision, facts->zeroLufs, std::nullopt };
+    const auto projected = rlu::project (gate, observation);
+    if (projected.action == rlu::Action::retire) { retire(); return; }
+    if (projected.action != rlu::Action::publish) return;
+    const auto utf8 = facts->song.toUTF8();
+    const auto* bytes = reinterpret_cast<const std::uint8_t*> (utf8.getAddress());
+    const auto size = static_cast<std::size_t> (facts->song.getNumBytesAsUTF8());
+    auto count = std::min (size, std::size_t { 320 });
+    while (count > 0 && count < size && (bytes[count] & 0xc0u) == 0x80u) --count;
+    kirin_hypha_watch_set_reference_lu (hyphaHandle, static_cast<std::uint8_t> (projected.window),
+        static_cast<std::uint8_t> (projected.zero), projected.deltaLu, projected.zeroLufs,
+        projected.revision, count == 0 ? nullptr : bytes, count);
+    referenceLuStamp = { generation, revision, hyphaHandle, key };
 }
 
 void KirinHyphaProcessorBase::shareMetricZero (const juce::String& scope, const hypha::metric_needle::SharedReferenceZero& zero)
