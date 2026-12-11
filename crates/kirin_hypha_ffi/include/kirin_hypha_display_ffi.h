@@ -66,6 +66,13 @@ typedef struct {
 } KirinWatchReferenceStateV1;
 void kirin_hypha_watch_reference_state(KirinHypha*, const KirinWatchReferenceStateV1*, size_t);
 
+typedef struct {
+    uint64_t revision, handoff_attempt;
+    double gain, peak_shortfall, range_shortfall, attenuation;
+    uint8_t role, match_state, lower_state, handoff_source, handoff_phase, reserved[3];
+} KirinWatchReferenceMatchV1;
+void kirin_hypha_watch_reference_match(KirinHypha*, const KirinWatchReferenceMatchV1*, size_t);
+
 #ifdef __cplusplus
 }
 static_assert(sizeof(KirinPsbView) == 192, "PSB ABI drift");
