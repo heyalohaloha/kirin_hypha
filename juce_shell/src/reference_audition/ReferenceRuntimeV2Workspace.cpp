@@ -58,7 +58,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             whole.label = "Full song";
             return whole;
         }
-
         // 0：同じ音を鳴らし続けられる。1：区間（Cue）か音源が変わった。2：曲・Check・区間が公開から無くなった。
         int audibleSelectionChange (const RuntimeWorkspace& publication, const Snapshot& audible,
                                     RuntimeV2SourceRepository& sources, int channels, bool wholeVersion)
@@ -94,14 +93,14 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             return;
         if (servicePreparedWorkspace (configuration)) return;
         if (! configuration.identity.library) writeCapability (root, configuration.identity, nowMs);
-        libraryOnline.store (configuration.identity.library && repository.libraryOnline (nowMs),
-                             std::memory_order_release);
+        const bool online = configuration.identity.library && repository.libraryOnline (nowMs);
         {
             auto preparation = configuration.identity.library ? repository.libraryPreparation (nowMs) : nullptr;
             auto adopted = configuration.identity.library && versionComparison ? repository.adoptedVersions() : nullptr;
             const juce::ScopedLock lock (stateLock);
-            libraryPreparation = std::move (preparation);
-            adoptedVersions = std::move (adopted);
+            if (requestedConfiguration.generation != configuration.generation) return;
+            libraryOnline.store (online, std::memory_order_release);
+            libraryPreparation = std::move (preparation); adoptedVersions = std::move (adopted);
         }
         KIRIN_REFERENCE_STAGE_FOR_TEST (this, "authority_load"); activeABinding = aBindingRepository.loadCurrent (configuration.identity);
         KIRIN_REFERENCE_STAGE_FOR_TEST (this, "authority_load_done");
@@ -167,7 +166,10 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
                 }
             }
         }
-        { const juce::ScopedLock lock (stateLock); workspace = loaded.workspace; }  // visualBinding がメッセージスレッドから読む
+        // visualBinding の読む workspace は現行構成からだけ。
+        { const juce::ScopedLock lock (stateLock);
+          if (requestedConfiguration.generation != configuration.generation) return;
+          workspace = loaded.workspace; }
         if (versionComparison && workspace->independentVersions)
         {
             const ReferenceChoice original { selection.presetId, selection.checkId, selection.candidateId, selection.cueId };
@@ -179,7 +181,7 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
                 if (id.isNotEmpty())
                 {
                     const juce::ScopedLock lock (stateLock);
-                    if (requestedSelection.generation == selection.generation)
+                    if (requestedSelection.generation == selection.generation && requestedConfiguration.generation == configuration.generation)
                     {
                         legacyVersionChoice = original.target();
                         selection.presetId = id; selection.checkId = id; selection.candidateId = id; selection.cueId = id;
@@ -426,7 +428,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         const bool rateDiffers = selectedSource->audio.sampleRateHz != next.hostSampleRateHz;
         const auto mappedCueStart = outputSample (cue->startSample, cue->sampleRateHz, next.hostSampleRateHz);
         const auto mappedCueEnd = outputSample (cue->endSample, cue->sampleRateHz, next.hostSampleRateHz);
-
         WorkspaceSelection prepared;
         prepared.configuration = configuration; prepared.selection = selection;
         prepared.next = std::move (next); prepared.candidate = *candidate;
@@ -496,5 +497,4 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         }
         KIRIN_REFERENCE_STAGE_FOR_TEST (this, "finish_selection"); finishWorkspaceSelection (std::move (prepared));
     }
-
 }
