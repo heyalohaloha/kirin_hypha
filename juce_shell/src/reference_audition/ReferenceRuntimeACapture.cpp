@@ -449,10 +449,13 @@ namespace hypha::reference_audition
         captureEnabled.store (true, std::memory_order_release);
         observationArmed.store (local && gridEnabled, std::memory_order_release);
         const bool hadFileReceipt = !local && receipt.has_value();
+        // Drain only this published batch. A continuing producer cannot occupy
+        // the control worker indefinitely by adding audio while it is reading.
+        const auto drainUntil = writeSlot.load (std::memory_order_acquire);
         for (;;)
         {
             const auto currentRead = readSlot.load (std::memory_order_relaxed);
-            if (currentRead == writeSlot.load (std::memory_order_acquire))
+            if (currentRead == drainUntil)
                 break;
             const auto block = blocks[currentRead];
             const auto* samples = queueSamples.data()
