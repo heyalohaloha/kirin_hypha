@@ -95,16 +95,6 @@ void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel,
     drawLabel (g, context, TextRole::status, "NO RESULT", plot, juce::Justification::centred);
 }
 
-void strokeSoundLine (juce::Graphics& g, juce::Line<float> segment, bool dashed)
-{
-    if (dashed)
-    {
-        const float pattern[] { 4.0f, 3.0f };
-        g.drawDashedLine (segment, pattern, 2, 1.3f);
-    }
-    else g.drawLine (segment, 1.3f);
-}
-
 void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
                  const presentation::Context& context, const KirinMeasureSoundView& view,
                  const juce::String& missing)
@@ -131,7 +121,7 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
     auto timeAxis = room.removeFromBottom (timeAxisHeight);
     auto delta = room;
     const auto line = [&] (juce::Rectangle<int> box, auto value, double lo, double hi,
-                           juce::Colour colour, bool dashed)
+                           juce::Colour colour, float thickness)
     {
         const juce::Graphics::ScopedSaveState scopedState (g);
         if (! g.reduceClipRegion (box)) return false;
@@ -154,7 +144,7 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
                 box.getY() + float ((hi - y) / (hi - lo)) * float (box.getHeight() - 1)
             };
             if (present && previousTime > t && previousTime - t <= 0.17)
-                strokeSoundLine (g, juce::Line<float> { previous, point }, dashed);
+                g.drawLine (juce::Line<float> { previous, point }, thickness);
             else
                 g.fillEllipse (point.x - 1.4f, point.y - 1.4f, 2.8f, 2.8f);
             present = drawn = true;
@@ -163,24 +153,24 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
         }
         return drawn;
     };
-    const auto preColour = COL_SPECTRUM_PRE;
+    const auto preColour = juce::Colour { 0xff968c80 };
     const auto postColour = COL_SPECTRUM_POST;
     const auto deltaColour = COL_SPECTRUM_DELTA;
     const auto legend = [&] (juce::Rectangle<int> bounds, const juce::String& name,
-                              juce::Colour colour, bool dashed)
+                              juce::Colour colour, float thickness)
     {
         const auto sample = bounds.removeFromLeft (23).reduced (2, 0).toFloat();
         g.setColour (colour);
         const juce::Line<float> mark { { sample.getX(), sample.getCentreY() },
                                        { sample.getRight(), sample.getCentreY() } };
-        strokeSoundLine (g, mark, dashed);
+        g.drawLine (mark, thickness);
         g.setColour (juce::Colour { 0xffd6d0c6 });
         drawLabel (g, context, TextRole::legend, name, bounds, juce::Justification::centredLeft);
     };
-    legend (loudnessLegend.removeFromLeft (55), "PRE", preColour, true);
-    legend (loudnessLegend.removeFromLeft (61), "POST", postColour, false);
+    legend (loudnessLegend.removeFromLeft (55), "PRE", preColour, 1.25f);
+    legend (loudnessLegend.removeFromLeft (61), "POST", postColour, 2.0f);
     drawLabel (g, context, TextRole::unit, "LUFS-M", loudnessLegend, juce::Justification::centredRight);
-    legend (deltaLegend, juce::String::fromUTF8 (u8"POST − PRE · LU"), deltaColour, false);
+    legend (deltaLegend, juce::String::fromUTF8 (u8"POST − PRE · LU"), deltaColour, 1.3f);
     // Use the graph ends, not padded text, to place the time labels.
     auto startTick = timeAxis.removeFromLeft (48);
     auto endTick = timeAxis.removeFromRight (48);
@@ -191,9 +181,9 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
     g.drawRect (main.toFloat());
     g.drawRect (delta.toFloat());
     g.drawHorizontalLine (delta.getCentreY(), float (delta.getX()), float (delta.getRight()));
-    const auto pre = line (main, [] (const auto& p) { return p.pre_lufs_m; }, -72.0, 12.0, preColour, true);
-    const auto post = line (main, [] (const auto& p) { return p.post_lufs_m; }, -72.0, 12.0, postColour, false);
-    const auto difference = line (delta, [] (const auto& p) { return p.delta_lu; }, -24.0, 24.0, deltaColour, false);
+    const auto pre = line (main, [] (const auto& p) { return p.pre_lufs_m; }, -72.0, 12.0, preColour, 1.25f);
+    const auto post = line (main, [] (const auto& p) { return p.post_lufs_m; }, -72.0, 12.0, postColour, 2.0f);
+    const auto difference = line (delta, [] (const auto& p) { return p.delta_lu; }, -24.0, 24.0, deltaColour, 1.3f);
     g.setColour (juce::Colour { 0xffd6d0c6 });
     if (! pre && ! post)
         drawLabel (g, context, TextRole::status, "No values in the displayed range", main,
