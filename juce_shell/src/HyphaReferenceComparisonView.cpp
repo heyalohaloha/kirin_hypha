@@ -177,7 +177,9 @@ void ComparisonView::rebuild()
 }
 juce::String ComparisonView::valuesAt (double seconds, bool compact) const
 {
-    if (!data || !data->binding.aligned || data->hop <= 0 || seconds < 0 || seconds > data->duration()) return "A  --    V  --";
+    if (!data || !data->binding.aligned || !data->binding.source || data->hop <= 0
+        || data->binding.source->audio.sampleRateHz <= 0 || !std::isfinite (seconds)
+        || seconds < 0 || seconds > data->duration()) return "A  --    V  --";
     const auto& source = *data->binding.source;
     // Values belong to completed bin endpoints; no interpolation or mean LUFS.
     const auto raw = seconds >= data->duration() ? double (data->bins.size()) - 1.0
@@ -195,7 +197,7 @@ juce::String ComparisonView::valuesAt (double seconds, bool compact) const
     // 両方そろう点を出す（時刻を添えるので、どの点かは分かる）。それも無ければ、ある方だけを出す。
     auto index = size_t (raw);
     auto [a, b] = valuesOf (index);
-    if (!std::isfinite (a) || !std::isfinite (b))
+    if (!compact && (!std::isfinite (a) || !std::isfinite (b)))
     {
         const auto first = std::max (0.0, std::floor (start * source.audio.sampleRateHz / data->hop) - 1.0);
         for (auto i = double (index) - 1.0; i >= first; i -= 1.0)
