@@ -5,6 +5,7 @@ use kirin_measure::measure_result_owner::adapter::RunState;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const MAX_POINTS: usize = 512;
+const LABEL_BYTES: usize = 512; // 128 Unicode scalars, up to four bytes each
 const KEY: &str = "response";
 const AXIS: MeasurePlotAxis = MeasurePlotAxis::ResponseDifference;
 const NONE: u8 = 0;
@@ -29,6 +30,10 @@ pub struct KirinMeasureAbView {
     a_count: u32,
     b_count: u32,
     current_count: u32,
+    a_label_len: u32,
+    b_label_len: u32,
+    a_label: [u8; LABEL_BYTES],
+    b_label: [u8; LABEL_BYTES],
     current: [KirinMeasureAbPoint; MAX_POINTS],
     a: [KirinMeasureAbPoint; MAX_POINTS],
     b: [KirinMeasureAbPoint; MAX_POINTS],
@@ -102,6 +107,8 @@ impl KirinMeasureDisplayOwner {
             .accepted_response_frame()
             .and_then(|frame| self.current_plot_geometry(&frame, Some(KEY), AXIS))
             .map_or(0, |curve| write_curve(&curve, &mut out.current) as u32);
+        out.a_label_len = 0;
+        out.b_label_len = 0;
         let [a, b] = match self.ab_overlay_row(KEY, AXIS, MAX_POINTS * 2) {
             Ok(curves) => curves,
             Err(AbOverlayRowError::Selection(SlotError::MissingA)) => return MISSING_A,
@@ -122,10 +129,33 @@ impl KirinMeasureDisplayOwner {
         {
             return NO_CURVE;
         }
+        // Only label the exact two accepted curves drawn by this same view.
+        let Ok((a_slot, b_slot)) = self.ab_overlay() else {
+            return NO_CURVE;
+        };
+        out.a_label_len = write_label(a_slot.chain(), &mut out.a_label);
+        out.b_label_len = write_label(b_slot.chain(), &mut out.b_label);
         out.a_count = write_curve(&a, &mut out.a) as u32;
         out.b_count = write_curve(&b, &mut out.b) as u32;
         READY
     }
+}
+
+fn write_label(text: &str, out: &mut [u8; LABEL_BYTES]) -> u32 {
+    out.fill(0);
+    let mut size = 0;
+    for ch in text.chars() {
+        let ch = if ch.is_control() { ' ' } else { ch };
+        let mut buffer = [0; 4];
+        let bytes = ch.encode_utf8(&mut buffer).as_bytes();
+        let end = size + bytes.len();
+        let Some(dst) = out.get_mut(size..end) else {
+            break;
+        };
+        dst.copy_from_slice(bytes);
+        size = end;
+    }
+    size as u32
 }
 
 fn write_curve(curve: &MeasurePlotGeometry, out: &mut [KirinMeasureAbPoint; MAX_POINTS]) -> usize {
@@ -196,5 +226,7 @@ pub unsafe extern "C" fn kirin_hypha_measure_ab_response_view(
     out.a_count = 0;
     out.b_count = 0;
     out.current_count = 0;
+    out.a_label_len = 0;
+    out.b_label_len = 0;
     unsafe { owner.as_ref() }.map_or(NONE, |p| p.response_overlay(out))
 }
