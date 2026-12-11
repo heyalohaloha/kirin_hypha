@@ -71,10 +71,11 @@ void KirinHyphaEditor::chooseMeasureResultFile (std::uint64_t presentation)
     }
     measureFileRequest = request;
     measureFileChosenPresentation = presentation;
-    const auto name = "Hypha-MEASURE-" + juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S") + ".json";
+    const auto name = "Hypha-MEASURE-" + juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S");
+    const auto destination = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+        .getNonexistentChildFile (name, ".json", true);
     measureFileChooser = std::make_unique<juce::FileChooser> (
-        hypha::i18n::tr ("Save the measurement result"), juce::File::getSpecialLocation (
-            juce::File::userDocumentsDirectory).getChildFile (name), "*.json", true);
+        hypha::i18n::tr ("Save the measurement result"), destination, "*.json", true);
     juce::Component::SafePointer<KirinHyphaEditor> safe (this);
     measureFileChooser->launchAsync (juce::FileBrowserComponent::saveMode
                                        | juce::FileBrowserComponent::canSelectFiles,
