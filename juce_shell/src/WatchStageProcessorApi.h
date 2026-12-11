@@ -8,5 +8,6 @@ void stageWatchMeterDetail (uint64_t, const KirinMeterSession*, int, bool, bool)
 void stageWatchChainAb (uint64_t, const KirinWatchChainAbV1*) noexcept;
 void stageWatchPreNeedle (uint64_t, const hypha::metric_needle::Frame*) noexcept;
 void stageSpectrumWatchMarks (uint64_t window, const KirinWatchSpectrumMarksV1*, const KirinWatchSpectrumLowPeaksV1*) noexcept;
+bool canShareLiveAnalysisWatch() const noexcept;
 bool pollObservatoryFrame (KirinObservatoryFrame& out) const;
 bool pollW5LevelDelta (const KirinObservatoryFrame&, KirinW5LevelDelta&, int64_t* endpoint = nullptr, uint32_t* pdc = nullptr);
