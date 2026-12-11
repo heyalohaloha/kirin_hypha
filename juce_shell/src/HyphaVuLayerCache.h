@@ -33,6 +33,17 @@ public:
             || connectionColour != state.connectionColour;
         const juce::Rectangle<int> local (0, 0, bounds.getWidth(), bounds.getHeight());
         const bool ivory = state.material == meter_material::Material::ivory;
+        const auto paintDirect = [&] {
+            ready = false;
+            juce::Graphics::ScopedSaveState saved (g);
+            g.reduceClipRegion (bounds);
+            if (ivory) paintIvoryWindowStatic (g, bounds, state);
+            else paintVuStatic (g, bounds, state);
+            paintVuDynamic (g, bounds, state);
+            if (! ivory) paintDialLayer (g, bounds, state, false);
+            paintNeedles (g, bounds, state, left, right);
+            paintDialLayer (g, bounds, state, true);
+        };
         if (staticChanged)
         {
             ++staticBuilds;
@@ -40,6 +51,7 @@ public:
             presentation = state.presentation; jungle = state.jungle;
             calibration = state.calibrationDbfs; material = state.material;
             staticImage = makeImage (size, scale);
+            if (! staticImage.isValid()) { paintDirect(); return; }
             juce::Graphics layer (staticImage);
             layer.addTransform (juce::AffineTransform::scale (scale));
             if (ivory)
@@ -51,6 +63,7 @@ public:
             {
                 paintVuStatic (layer, local, state);
                 dialBackground = makeImage (size, scale);
+                if (! dialBackground.isValid()) { paintDirect(); return; }
                 juce::Graphics dialBack (dialBackground);
                 dialBack.addTransform (juce::AffineTransform::scale (scale));
                 paintDialLayer (dialBack, local, state, false);
@@ -60,6 +73,7 @@ public:
         {
             channels = state.meter.channels;
             dialCaption = makeImage (size, scale);
+            if (! dialCaption.isValid()) { paintDirect(); return; }
             juce::Graphics caption (dialCaption);
             caption.addTransform (juce::AffineTransform::scale (scale));
             paintDialLayer (caption, local, state, true);
@@ -72,6 +86,7 @@ public:
             recording = state.recording; connectionText = state.connectionText;
             connectionColour = state.connectionColour;
             composite = staticImage.createCopy();
+            if (! composite.isValid()) { paintDirect(); return; }
             {
                 juce::Graphics layer (composite);
                 layer.addTransform (juce::AffineTransform::scale (scale));
