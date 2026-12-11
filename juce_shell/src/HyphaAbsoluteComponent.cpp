@@ -87,6 +87,8 @@ void AbsoluteComponent::setSignalActive (bool active)
     signalActive = active;
     if (! active)
     {
+        if (! waitingForFresh)
+            stopFence = havePendingBatch && pendingBatch.count > 0u ? pendingBatch.latest : KirinAbsoluteView {};
         waitingForFresh = true;
         haveNumericSnapshot = false;
     }
@@ -110,9 +112,8 @@ void AbsoluteComponent::setBatchAt (const KirinAbsoluteBatch& next, double nowMs
             if (batch.latest.status != next.latest.status) { batch.latest.status = next.latest.status; repaint(); }
             return;
         }
-        if (! signalActive || (havePendingBatch && pendingBatch.count > 0u
-            && sameScope (pendingBatch.latest, next.latest)
-            && next.latest.presentation_end_samples <= pendingBatch.latest.presentation_end_samples))
+        if (! signalActive || (validFrame (stopFence) && sameScope (stopFence, next.latest)
+            && next.latest.presentation_end_samples <= stopFence.presentation_end_samples))
             return;
         waitingForFresh = false;
     }
@@ -164,7 +165,7 @@ void AbsoluteComponent::setBatchAt (const KirinAbsoluteBatch& next, double nowMs
 void AbsoluteComponent::clearSnapshot()
 {
     // Clearing for a page or mode switch must not reopen input while the host is stopped.
-    waitingForFresh = ! signalActive;
+    waitingForFresh = waitingForFresh || ! signalActive;
     batch = {};
     pendingBatch = {};
     numericSnapshot = {};

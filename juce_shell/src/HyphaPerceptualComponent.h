@@ -61,6 +61,7 @@ public:
 private:
     KirinPerceptualView snapshot {};
     KirinPerceptualView pendingSnapshot {};
+    KirinPerceptualView stopFence {};
     perceptual_history::History history;
     bool haveSnapshot = false;
     bool signalActive = true;

@@ -73,6 +73,7 @@ void PerceptualComponent::setSignalActive (bool active)
     signalActive = active;
     if (! active)
     {
+        if (! waitingForFresh) stopFence = havePendingSnapshot ? pendingSnapshot : KirinPerceptualView {};
         waitingForFresh = true;
         curveDirty = numericDirty = false;
     }
@@ -88,9 +89,8 @@ bool PerceptualComponent::acceptAfterStop (const KirinPerceptualView& next, bool
         return false;
     }
     if (! signalActive) return false;
-    if (havePendingSnapshot && validSnapshot (pendingSnapshot)
-        && sameScope (pendingSnapshot, next)
-        && next.presentation_end_samples <= pendingSnapshot.presentation_end_samples) return false;
+    if (validSnapshot (stopFence) && sameScope (stopFence, next)
+        && next.presentation_end_samples <= stopFence.presentation_end_samples) return false;
     history.clear(); // Do not bridge the stopped interval with the new curve.
     waitingForFresh = false;
     return true;
@@ -166,8 +166,7 @@ void PerceptualComponent::setBatch (const KirinPerceptualBatch& batch)
     const bool resumed = waitingForFresh;
     // A rolling batch from the previous scope can straddle the stop. Only its
     // qualified latest frame is a known fresh anchor; older frames may predate the stop.
-    const bool resumeSameScope = resumed && havePendingSnapshot
-        && validSnapshot (pendingSnapshot) && sameScope (pendingSnapshot, next);
+    const bool resumeSameScope = resumed && validSnapshot (stopFence) && sameScope (stopFence, next);
     if (! acceptAfterStop (next, nextValid)) return;
     const bool previousValid = havePendingSnapshot && validSnapshot (pendingSnapshot);
     const bool layoutChanged = previousValid && nextValid && ! sameScope (pendingSnapshot, next);
@@ -230,7 +229,7 @@ void PerceptualComponent::setBatch (const KirinPerceptualBatch& batch)
 void PerceptualComponent::clearSnapshot()
 {
     // Clearing for a page or mode switch must not reopen input while the host is stopped.
-    waitingForFresh = ! signalActive;
+    waitingForFresh = waitingForFresh || ! signalActive;
     snapshot = {};
     pendingSnapshot = {};
     history.clear();
