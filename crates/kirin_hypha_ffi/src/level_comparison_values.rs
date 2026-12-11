@@ -102,6 +102,9 @@ fn acquire_comparison<T>(
     if before.signal != KIRIN_SIGNAL_STATE_ACTIVE {
         return Err(LevelBusy); // A stop raced an active acquisition; retry the local projection.
     }
+    if crate::observatory_progress::stalled_meter(engine, snapshot, before.signal) {
+        return Ok(None); // A known stopped measurement clock is not contention.
+    }
     if post_meter_only && (before.role != Some(PluginDataRole::Post) || before.audition_active) {
         return Ok(None);
     }
