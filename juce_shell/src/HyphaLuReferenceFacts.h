@@ -64,8 +64,7 @@ inline Facts referenceFacts (const reference_audition::Snapshot& runtime, bool r
     // The Cue's Integrated loudness; the whole song's when the Cue has no value.
     if (role->cueLevelAvailable && std::isfinite (role->cueIntegratedLoudness))
         facts.zeroLufs = role->cueIntegratedLoudness;
-    else if (role->measurementAvailable && std::isfinite (role->sourceIntegratedLoudness)
-             && role->sourceIntegratedLoudness < 0.0)
+    else if (role->measurementAvailable && std::isfinite (role->sourceIntegratedLoudness))
         facts.zeroLufs = role->sourceIntegratedLoudness;
     facts.zero = std::isfinite (facts.zeroLufs) ? Zero::ready : Zero::noValue;
     if (facts.zero != Zero::ready) return facts;

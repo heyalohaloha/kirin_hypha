@@ -280,8 +280,7 @@ void KirinHyphaEditor::applyReferenceRoles (hypha::reference_ui::State& state,
     // ときも状態の行が理由と直し方を言う。4 帯域は曲全体には無いので「—」。
     using hypha::reference_audition::WholeSongSpectrum;
     state.cueSubstitute = hypha::reference_ui::CueSubstitute::none;
-    if (! state.cueKirin && checkRole.detailedMeasurement && std::isfinite (checkRole.sourceIntegratedLoudness)
-        && checkRole.sourceIntegratedLoudness < 0.0)
+    if (! state.cueKirin && checkRole.detailedMeasurement && std::isfinite (checkRole.sourceIntegratedLoudness))
     {
         if (auto window = hypha::reference_audition::wholeSongWindow (*checkRole.detailedMeasurement))
         {
