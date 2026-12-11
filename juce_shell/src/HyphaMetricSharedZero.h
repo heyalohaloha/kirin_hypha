@@ -43,8 +43,9 @@ public:
         // cannot be refreshed by calls suppressed by this rate limit.
         if (slot.at != 0 && now >= slot.at && now - slot.at < refreshMs) return false;
         const auto text = encoded (scope, owner, zero, now);
-        if (text.isEmpty() || root.createDirectory().failed()
-            || !vu_calibration::writeAtomicText (file (scope, zero.face), text)) return false;
+        const auto target = file (scope, zero.face);
+        if (text.isEmpty() || root.isSymbolicLink() || target.isSymbolicLink()
+            || root.createDirectory().failed() || !vu_calibration::writeAtomicText (target, text)) return false;
         slot.at = now;
         return true;
     }
@@ -64,8 +65,10 @@ public:
             return fresh (slot.writtenAt, now) ? slot.zero : absent;
         slot.readAt = now;
         const auto target = file (scope, face);
+        if (root.isSymbolicLink() || target.isSymbolicLink() || !target.existsAsFile())
+        { slot.zero = absent; return absent; }
         const auto size = target.getSize();
-        if (!target.existsAsFile() || size <= 0 || size > 256) { slot.zero = absent; return absent; }
+        if (size <= 0 || size > 256) { slot.zero = absent; return absent; }
         auto record = decode (scope, face, rate, channels, target.loadFileAsString(), now);
         if (!record.valid) { slot.zero = absent; return absent; }
         // Retain high-water evidence across damaged or stale reads. A delayed
