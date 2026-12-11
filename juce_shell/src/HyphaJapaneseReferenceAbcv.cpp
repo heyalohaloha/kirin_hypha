@@ -61,6 +61,7 @@ const Entry entries[] = {
       u8"Cueと同じ長さの直近のAにCをもう一度合わせ、固定します。" },
     { "Play C matched to the latest A over the Cue's length.", u8"Cueと同じ長さの直近のAに合わせてCを鳴らします。" },
     { "C is not playing. Press C to play it matched.", u8"Cは鳴っていません。Cを押すと合わせて鳴らします。" },
+    { "C needs a measured source level in Kirin OS.", u8"Cの音量をKirin OSで測定してください。" },
     { "This Check plays at its original level.", u8"このCheckは元の音量で鳴らします。" },
     { "This Check matches True Peak when C starts. Press A, then C.", u8"このCheckはCを鳴らすときにTrue Peakで合わせます。Aを押してからCを押してください。" },
     { "PLAY A WITH V ALIGNED", u8"Vの位置に合わせてAを再生" },

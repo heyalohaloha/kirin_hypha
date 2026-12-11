@@ -61,6 +61,7 @@ void KirinHyphaEditor::wireReferenceRoles()
             case Result::notPlaying: showToast ("C is not playing. Press C to play it matched."); break;
             case Result::original: showToast ("This Check plays at its original level."); break;
             case Result::peakMatch: showToast ("This Check matches True Peak when C starts. Press A, then C."); break;
+            case Result::sourceLevelUnavailable: showToast ("C needs a measured source level in Kirin OS."); break;
             case Result::levelUnavailable:  // 断らずに待たせ、A がたまったら合わせる（2026-10-31）。期限は置かない
                 referenceRematchUntil = nowSecs();  // 待っている印（押した時刻。期限ではない）
                 referenceRematchNextAt = nowSecs() + 1.0;
@@ -389,7 +390,12 @@ void KirinHyphaEditor::serviceReferenceRematch()
     // Target first: a MATCH for another C never changes a gain.
     if (referenceRematchTarget() != referenceRematchKey) { referenceRematchUntil = 0.0; return; }
     using hypha::reference_ui::RematchWait;
-    const auto next = hypha::reference_ui::rematchWait (processorRef.rematchReferenceCheck());
-    if (next != RematchWait::wait) referenceRematchUntil = 0.0;
+    const auto result = processorRef.rematchReferenceCheck();
+    if (hypha::reference_ui::rematchWait (result) != RematchWait::wait)
+    {
+        if (! referenceRematchQuiet && result == hypha::reference_audition::RematchResult::sourceLevelUnavailable)
+            showToast ("C needs a measured source level in Kirin OS.");
+        referenceRematchUntil = 0.0;
+    }
 }
 #endif

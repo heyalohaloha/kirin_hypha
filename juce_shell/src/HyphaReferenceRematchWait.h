@@ -18,6 +18,7 @@ constexpr RematchWait rematchWait (reference_audition::RematchResult result) noe
         case R::levelUnavailable: return RematchWait::wait;
         case R::notPlaying:
         case R::original:
+        case R::sourceLevelUnavailable:
         case R::peakMatch:        return RematchWait::drop;
     }
     return RematchWait::drop;
