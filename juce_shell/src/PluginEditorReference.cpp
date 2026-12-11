@@ -157,6 +157,7 @@ bool KirinHyphaEditor::pressVersionBlind (bool approveLower)
     if (outputRefused (hypha::output_owner::Activity::versionBlind)) return false;
     const auto pressed = displayedBlindPress;
     const auto& screen = referenceView.state();
+    if (screen.playbackWait == hypha::reference_ui::PlaybackWait::postBypassed) return false;
     if (!approveLower && !hypha::reference_ui::canStartBlind (screen) && !hypha::reference_ui::canArmVersionBlind (screen))
         return false;
     if (hypha::reference_ui::versionBlindHeldByOtherRole (screen))
