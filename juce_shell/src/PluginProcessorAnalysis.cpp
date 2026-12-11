@@ -252,9 +252,11 @@ bool KirinHyphaProcessorBase::pollPsb (KirinPsbView& out, uint64_t watchWindow, 
     if (watchWindow != 0 && watchWindows.selectedId() == watchWindow)
     {
         const auto channels = getTotalNumInputChannels();
-        const bool current = got && canShare && (channels == 1 || channels == 2) && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+        const bool eligible = canShare && (channels == 1 || channels == 2) && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
             && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
-        kirin_hypha_watch_spectrum_psb (hyphaHandle, current ? &out : nullptr, current ? sizeof (out) : 0);
+        // A busy read has no new PSB observation; hard withdrawal still takes effect now.
+        if (got || ! eligible)
+            kirin_hypha_watch_spectrum_psb (hyphaHandle, eligible ? &out : nullptr, eligible ? sizeof (out) : 0);
     }
     return got;
 }
