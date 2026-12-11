@@ -160,3 +160,39 @@ fn exact_range_role_and_generation_do_not_cross_receipts() {
         kirin_hypha_ref_board_v1_drop(h);
     }
 }
+
+#[test]
+fn another_worker_cannot_drop_board_and_owner_drop_does_not_reset_a() {
+    use kirin_measure::MeasureEngine;
+    let c = config(1);
+    let mut a = MeasureEngine::new(c.rate, c.native().unwrap().layout).unwrap();
+    let pcm = [0.1_f32; 480];
+    let a_pcm = pcm.map(f64::from);
+    let _ = a.push(&a_pcm);
+    let before = a.total_frames();
+
+    unsafe {
+        let mut h = ptr::null_mut();
+        assert_eq!(kirin_hypha_ref_board_v1_create(&c, &mut h), OK);
+        assert_eq!(
+            kirin_hypha_ref_board_v1_push(h, pcm.as_ptr(), pcm.len(), &interval(1)),
+            OK
+        );
+        let address = h as usize;
+        // No other call overlaps this foreign call; its pointer still points to
+        // a live allocation. The wrong thread is never allowed to retire it.
+        std::thread::spawn(move || {
+            let h = address as *mut Handle;
+            let mut out = Summary::default();
+            assert_eq!(read(h, 1, &mut out), WRONG_THREAD);
+            kirin_hypha_ref_board_v1_drop(h);
+        })
+        .join()
+        .unwrap();
+        let mut out = Summary::default();
+        assert_eq!(read(h, 1, &mut out), OK);
+        kirin_hypha_ref_board_v1_drop(h);
+    }
+    let _ = a.push(&a_pcm);
+    assert_eq!(a.total_frames(), before + 240);
+}
