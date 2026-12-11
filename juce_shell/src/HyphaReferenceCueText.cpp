@@ -42,6 +42,9 @@ juce::String followOffsetText (double seconds)
 juce::String playingSection (const State& state)
 {
     using reference_audition::CuePart;
+    // The runtime withholds this ID while the audio callback is changing B.
+    // A requested song is not a proven playback section during that interval.
+    if (state.audibleComparisonSlot == 3 && state.audibleSongId.isEmpty()) return {};
     if (state.followA && (state.audibleComparisonSlot == 2 || state.audibleComparisonSlot == 3))
         return juce::String (roleLetter (state.audibleComparisonSlot)) + " FOLLOW A"
             + (std::abs (state.audibleFollowOffsetSeconds) < 0.005 ? juce::String() : " " + followOffsetText (state.audibleFollowOffsetSeconds));
@@ -54,9 +57,8 @@ juce::String playingSection (const State& state)
         return section ("C", state.cueSubstitute == CueSubstitute::wholeSong ? CuePart::cue : state.cuePart,
                         state.cueStartSeconds, state.cueEndSeconds, state.cueLoops);
     if (state.audibleComparisonSlot != 3) return {};
-    const auto& playing = state.audibleSongId.isNotEmpty() ? state.audibleSongId : state.songId;
     for (size_t index = 0; index < state.songFacts.size() && index < state.songs.size(); ++index)
-        if (state.songs[index].id == playing)
+        if (state.songs[index].id == state.audibleSongId)
         {
             const auto& fact = state.songFacts[index];
             return section ("B", fact.part, fact.partStartSeconds, fact.partEndSeconds, state.referenceWraps);

@@ -319,9 +319,11 @@ void paint (juce::Graphics& g,
     if (! state.snapshotValid || state.history.empty())
     {
         // Stopped: the six seconds already measured stay, dimmed, under the status.
-        if (! state.signalActive && ! state.history.empty())
+        if ((! state.signalActive || state.waitingForFresh) && ! state.history.empty())
             stopped_history::paintDimmed (g, [&] { paintHistory (g, plot, scale, state.history); });
         const auto text = ! state.signalActive ? juce::String ("INACTIVE")
+            : state.waitingForFresh && state.snapshot.status == KIRIN_SPECTRUM_ACTIVE
+                ? juce::String ("PREPARING ANALYSIS")
             : ! state.haveSnapshot && state.pairingLoopBlock == live_compare::LoopPairingBlock::auCycle
                 ? juce::String (pairing_loop_text::status (state.pairingLoopBlock)) : state.haveSnapshot
                             ? statusText (state.snapshot.status, state.analysisOwnerNames, state.pairingLoopBlock)

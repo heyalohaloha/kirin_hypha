@@ -47,6 +47,8 @@ void KirinHyphaEditor::configureMeterContext()
         observatoryView.setScaleMode (scale);
         processorRef.setScaleModePreference (scale);
     };
+    observatoryView.onMeasureModeChanged = [this] (auto mode) { processorRef.setMeasureModePreference (mode); };
+    observatoryView.restoreMeasureMode (processorRef.measureModePreference());
     observatoryView.onMeasureSaveFile = [this] (auto token) { chooseMeasureResultFile (token); };
     observatoryView.onMeasureAbPin = [this] (std::uint64_t token, std::uint8_t slot) { pinMeasureAbResult (token, slot); };
     observatoryView.onDomainMenu = [this] { showDomainMenu(); };
@@ -154,8 +156,7 @@ void KirinHyphaEditor::setObservatoryDomain (hypha::observatory::Domain domain)
         cancelMeasureResultFile();
     watchTransient.ownsLocalTime = false;
     observatoryDomain = domain;
-    if (domain != hypha::observatory::Domain::measure)
-        processorRef.setObservatoryDomainPreference (hypha::observatory::stateValue (domain));
+    processorRef.setObservatoryDomainPreference (hypha::observatory::stateValue (domain));
     observatoryView.setDomain (domain);
 #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (domain != hypha::observatory::Domain::frequency)

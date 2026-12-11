@@ -222,7 +222,10 @@ void View::setObservatoryFrame (const KirinObservatoryFrame& value, bool availab
         || observatoryFrame.meter.measurement_epoch != value.meter.measurement_epoch
         || observatoryFrame.meter.state != value.meter.state;
     if (frameAvailable && ! sameMeterSession (observatoryFrame.meter, value.meter))
+    {
         retireTimePresentation (true);
+        clearRunSummary();
+    }
     else if (frameAvailable && observatoryFrame.comparison_identity != value.comparison_identity)
         retireTimePresentation (false);
     observatoryFrame = value;

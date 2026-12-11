@@ -262,17 +262,19 @@ void paint (juce::Graphics& g, juce::Rectangle<float> bounds, const PaintState& 
     surface_material::paintObservationWell (g, plot);
     paintAxes (g, plot, scale, state.sharpnessOnly, state.presentation);
 
-    if (! state.signalActive || ! state.haveBatch || state.batch.count == 0u)
+    const bool held = ! state.signalActive || state.waitingForFresh;
+    if (held || ! state.haveBatch || state.batch.count == 0u)
     {
-        // Stopped: the six seconds already measured stay, dimmed, under the status.
-        if (! state.signalActive && state.haveBatch && state.batch.count > 0u)
+        // Retain already measured history beneath the stopped or waiting status.
+        if (held && state.haveBatch && state.batch.count > 0u)
             stopped_history::paintDimmed (g, [&] { paintTimeline (g, plot, scale, state); });
         const auto inactive = state.sharpnessOnly ? "INACTIVE / POST SHARPNESS"
                                                   : "INACTIVE / POST ABSOLUTE";
-        const auto status = ! state.signalActive ? juce::String (inactive) : state.haveBatch
-                              ? statusText (state.batch.latest.status,
-                                            state.analysisOwnerNames)
-                                            : juce::String ("PREPARING ANALYSIS");
+        const auto status = ! state.signalActive ? juce::String (inactive)
+            : state.waitingForFresh && state.batch.latest.status == KIRIN_SPECTRUM_ACTIVE
+                  ? juce::String ("PREPARING ANALYSIS")
+            : state.haveBatch ? statusText (state.batch.latest.status, state.analysisOwnerNames)
+                              : juce::String ("PREPARING ANALYSIS");
         g.setFont (monoFont (state.presentation, typography::TextRole::status,
                              typography::Composition::visualization));
         g.setColour (COL_MUTED.withAlpha (0.84f));

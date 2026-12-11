@@ -17,6 +17,7 @@ struct PaintState
     bool signalActive = true;
     bool sharpnessOnly = false;
     presentation::Context presentation = presentation::defaultContext();
+    bool waitingForFresh = false;
 };
 
 // LIVE keeps the measurement fact unavailable (NaN) while presenting it at the fixed scale's

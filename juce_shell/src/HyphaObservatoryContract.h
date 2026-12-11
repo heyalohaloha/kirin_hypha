@@ -440,7 +440,7 @@ constexpr std::uint8_t stateValue (TimeRange value) noexcept
 
 constexpr Domain domainFromState (Role role, std::uint8_t value) noexcept
 {
-    const auto decoded = value <= stateValue (Domain::reference)
+    const auto decoded = value <= stateValue (Domain::measure)
         ? static_cast<Domain> (value) : Domain::level;
     return sanitizeDomain (role, decoded);
 }
@@ -490,5 +490,8 @@ static_assert (! domainCapabilities (Role::pre).allows (Domain::frequency));
 static_assert (domainCapabilities (Role::post).allows (Domain::frequency));
 static_assert (! domainCapabilities (Role::pre).allows (Domain::reference));
 static_assert (domainCapabilities (Role::post).allows (Domain::reference));
+static_assert (stateValue (Domain::reference) == 4 && stateValue (Domain::measure) == 5);
+static_assert (domainFromState (Role::post, stateValue (Domain::measure)) == Domain::measure);
+static_assert (domainFromState (Role::pre, stateValue (Domain::measure)) == Domain::level);
 static_assert (nextDomain (Role::pre, Domain::time) == Domain::space);
 }

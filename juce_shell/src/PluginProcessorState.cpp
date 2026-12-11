@@ -42,6 +42,7 @@ void KirinHyphaProcessorBase::getStateInformation (juce::MemoryBlock& destData)
     displaySettings.write (xml);
     xml.setAttribute ("display_state_version", 5);
     xml.setAttribute ("observatory_domain", (int) observatoryDomainPreference());
+    if (role == Role::Post) xml.setAttribute ("measure_view_mode", (int) measureModePreference());
     xml.setAttribute ("observatory_target", (int) observatoryTargetPreference());
     xml.setAttribute ("observatory_time_range", (int) observatoryTimeRangePreference());
     xml.setAttribute ("observatory_size", (int) spectrumSizePreference());
@@ -92,7 +93,7 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
     uint8_t restoredFreqDisplay = KIRIN_SPECTRUM_CHANNEL_LR;
     uint8_t restoredFreqSingle = KIRIN_SPECTRUM_CHANNEL_LR;
     bool restoredShortTermLoudness = false;
-    uint8_t restoredObservatoryDomain = 0;
+    uint8_t restoredObservatoryDomain = 0, restoredMeasureMode = 0;
     uint8_t restoredObservatoryTarget = 0;
     uint8_t restoredObservatoryTimeRange = 0, restoredLuChoice = 0, restoredMetricFace = 255;
     // A state with no size (older JUCE, nih-plug) opens at the default 200%, as a new one does.
@@ -135,11 +136,19 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
             restoredPairInstanceId = xml->getStringAttribute ("paired_pre_instance_id");
             restoredPairProjectHash = xml->getStringAttribute ("paired_pre_project_hash");
             restoredShortTermLoudness = xml->getStringAttribute ("loudness_view") == "S";
+            if (role == Role::Post)
+            {
+                const auto mode = xml->getIntAttribute ("measure_view_mode", 0);
+                if (mode >= 0 && mode <= 2) restoredMeasureMode = static_cast<uint8_t> (mode);
+            }
             const int displayStateVersion = xml->getIntAttribute ("display_state_version", 0);
             if (displayStateVersion >= 2)
             {
-                restoredObservatoryDomain = (uint8_t) juce::jlimit (
-                    0, 4, xml->getIntAttribute ("observatory_domain", 0));
+                namespace obs = hypha::observatory;
+                const auto savedDomain = xml->getIntAttribute ("observatory_domain", 0);
+                if (savedDomain >= 0 && savedDomain <= obs::stateValue (obs::Domain::measure))
+                    restoredObservatoryDomain = obs::stateValue (obs::domainFromState (
+                        role == Role::Post ? obs::Role::post : obs::Role::pre, static_cast<uint8_t> (savedDomain)));
                 restoredObservatoryTarget = (uint8_t) juce::jlimit (
                     0, 1, xml->getIntAttribute ("observatory_target", 0));
                 restoredObservatoryTimeRange = (uint8_t) juce::jlimit (
@@ -239,6 +248,7 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
             automaticPair.inhibited.store (true, std::memory_order_release);
         // Additive display state keeps established defaults for older JUCE and nih-plug states.
         persistShortTermLoudness.store (restoredShortTermLoudness, std::memory_order_release);
+        preferredMeasureMode.store (restoredMeasureMode, std::memory_order_release);
         preferredObservatoryDomain.store (restoredObservatoryDomain, std::memory_order_release);
         preferredObservatoryTarget.store (restoredObservatoryTarget, std::memory_order_release);
         preferredObservatoryTimeRange.store (restoredObservatoryTimeRange,

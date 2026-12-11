@@ -109,14 +109,23 @@ void SpectrumComponent::setDisplaySelection (uint8_t selection)
 void SpectrumComponent::setMidSideSnapshot (const KirinMidSideSpectrumView& next, uint64_t continuity)
 {
     const bool valid = validMidSideSnapshot (next);
-    const bool continuing = midSideObservation && midSideSnapshotValid && valid
-                         && sameMidSideLayout (midSideSnapshot, next)
-                         && next.presentation_end_samples >= midSideSnapshot.presentation_end_samples
-                         && (continuity != 0 ? continuity == midSideContinuity
-                             : midSideContinuity == 0
-                               && next.presentation_end_samples - midSideSnapshot.presentation_end_samples
-                                  <= static_cast<int64_t> (next.sample_rate / 20u))
-                         && ! resumeCurve;
+    const bool sameSource = midSideObservation && midSideSnapshotValid
+        && sameMidSideLayout (midSideSnapshot, next) && continuity == midSideContinuity;
+    if (resumeCurve && midSideObservation && midSideSnapshotValid)
+    {
+        if (! valid)
+        {
+            snapshot.status = next.status;
+            repaint();
+            return; // Keep only the old cutoff as a fence, not as a live curve.
+        }
+        if (sameSource && next.presentation_end_samples <= midSideSnapshot.presentation_end_samples) return;
+    }
+    const bool continuing = sameSource && valid
+        && next.presentation_end_samples >= midSideSnapshot.presentation_end_samples
+        && (continuity != 0 || static_cast<std::uint64_t> (next.presentation_end_samples)
+                - static_cast<std::uint64_t> (midSideSnapshot.presentation_end_samples) <= next.sample_rate / 20u)
+        && ! resumeCurve;
     if (! continuing)
         clearInteractionState();
     resumeCurve = false;

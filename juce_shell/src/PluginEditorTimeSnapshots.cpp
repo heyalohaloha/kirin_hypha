@@ -7,17 +7,32 @@ void KirinHyphaEditor::refreshTimeSnapshot()
     if (started < nextTimeSnapshotMs) return;
     nextTimeSnapshotMs = started + 100.0;
     const auto range = observatoryView.historyRequest();
+    const auto rate = observatoryView.meterSampleRateForSnapshot();
+    const auto framesPerEntry = range.resolution == KIRIN_METER_HISTORY_10_HZ ? 0.1
+        : range.resolution == KIRIN_METER_HISTORY_1_HZ ? 1.0 : 10.0;
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (analysisPage == AnalysisPage::run)
     {
-        std::vector<KirinMeterHistoryEntry> history;
-        if (processorRef.pollMeterHistory (range.resolution, history, range.maxEntries, range.maxOutputEntries))
+        const auto meter = observatoryView.frameForPoll().meter;
+        if (rate > 0.0 && observatoryView.target() == hypha::observatory::ObservationTarget::absolute)
         {
-            observatoryView.setHistory (std::move (history));
-            updateTimePageNavigation();
+            const KirinTimeSnapshotRequestV2 request { 2, sizeof (request), sizeof (KirinTimeSnapshotV2),
+                sizeof (KirinTimeHistoryEntryV2), static_cast<uint64_t> (range.maxEntries * framesPerEntry * rate),
+                KIRIN_TIME_POST, range.resolution };
+            KirinTimeSnapshotV2 packet {};
+            std::vector<KirinTimeHistoryEntryV2> rows, unusedPsr;
+            if (hypha::snapshots::Source (processorRef).time (request, packet, rows, unusedPsr,
+                static_cast<unsigned> (range.maxOutputEntries), false) == KIRIN_SNAPSHOT_SUCCESS
+                && packet.post_span.epoch == meter.measurement_epoch
+                && packet.post_span.generation == meter.generation
+                && packet.post_span.sample_rate == meter.sample_rate
+                && packet.post_span.channels == meter.channels)
+            {
+                observatoryView.adoptRunHistory (packet.revision, rows);
+                updateTimePageNavigation();
+            }
         }
         const auto& summary = observatoryView.watchRunSummary();
-        const auto& meter = observatoryView.frameForPoll().meter;
         KirinWatchRunSummaryV1 wire {};
         // History and the meter frame arrive independently. Never borrow
         // a newly prepared rate/layout for a previously observed RUN.
@@ -54,10 +69,7 @@ void KirinHyphaEditor::refreshTimeSnapshot()
         return;
     }
    #endif
-    const auto rate = observatoryView.meterSampleRateForSnapshot();
     if (rate <= 0.0) return;
-    const auto framesPerEntry = range.resolution == KIRIN_METER_HISTORY_10_HZ ? 0.1
-        : range.resolution == KIRIN_METER_HISTORY_1_HZ ? 1.0 : 10.0;
     const auto target = ! isPost ? KIRIN_TIME_PRE
         : observatoryView.target() == hypha::observatory::ObservationTarget::delta
             ? KIRIN_TIME_DELTA : KIRIN_TIME_POST;

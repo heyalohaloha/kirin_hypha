@@ -4,6 +4,7 @@
 #include "HyphaSpectrumPeaks.h"
 #include "kirin_hypha_ffi.h"
 #include "kirin_hypha_display_ffi.h"
+#include <optional>
 #include <limits>
 
 namespace hypha::spectrum_display
@@ -88,18 +89,29 @@ public:
         const auto step = delta ? 0.01 : 0.05;
         return std::min (1.0, std::max (delta ? 0.02 : 0.10, std::ceil (peak / step) * step));
     }
-    void clear() noexcept { ready = false; shown.fill (0); ceiling = 0; }
-    void accept (const KirinPsbView& frame, bool valid, double now)
+    void clear() noexcept
+    { ready = false; latestValid.reset(); stopFence.reset(); shown.fill (0); ceiling = 0; }
+    void stop() noexcept
     {
-        const bool continuous = ready && valid && frame.is_delta == previous.is_delta
-            && frame.sample_rate == previous.sample_rate && frame.channels == previous.channels
-            && frame.state_epoch_samples == previous.state_epoch_samples
+        if (latestValid) stopFence = latestValid;
+        ready = false;
+    }
+    bool accept (const KirinPsbView& frame, bool valid, double now)
+    {
+        if (valid && stopFence && sameScope (scopeOf (frame), *stopFence)
+            && frame.presentation_end_samples <= stopFence->end)
+            return false;
+        if (valid) stopFence.reset();
+        const bool continuous = ready && valid && sameScope (scopeOf (frame), scopeOf (previous))
             && frame.presentation_end_samples >= previous.presentation_end_samples
-            && frame.presentation_end_samples - previous.presentation_end_samples <= frame.aperture_samples;
+            && static_cast<std::uint64_t> (frame.presentation_end_samples)
+                - static_cast<std::uint64_t> (previous.presentation_end_samples) <= frame.aperture_samples;
         std::copy (std::begin (frame.shares), std::end (frame.shares), target.begin());
         targetCeiling = ceilingFor (target, frame.is_delta != 0);
         if (! continuous) { shown = target; ceiling = targetCeiling; lastTick = now; }
         previous = frame; ready = valid;
+        if (valid) latestValid = scopeOf (frame);
+        return valid;
     }
     bool advance (double now)
     {
@@ -122,8 +134,25 @@ public:
     std::array<double, 20> shown {};
     double ceiling = 0;
 private:
+    struct Evidence
+    {
+        std::int64_t epoch, end;
+        std::uint32_t rate;
+        std::uint8_t channels, delta;
+    };
+    static Evidence scopeOf (const KirinPsbView& frame) noexcept
+    {
+        return { frame.state_epoch_samples, frame.presentation_end_samples, frame.sample_rate,
+                 frame.channels, frame.is_delta };
+    }
+    static bool sameScope (const Evidence& a, const Evidence& b) noexcept
+    {
+        return a.epoch == b.epoch && a.rate == b.rate && a.channels == b.channels && a.delta == b.delta;
+    }
     std::array<double, 20> target {};
     KirinPsbView previous {};
+    std::optional<Evidence> latestValid;
+    std::optional<Evidence> stopFence;
     double lastTick = 0, targetCeiling = 0;
     bool ready = false;
 };

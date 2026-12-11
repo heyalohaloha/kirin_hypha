@@ -27,8 +27,11 @@ fn read(engine: &KirinHyphaEngine) -> Result<KirinMeasureSoundView, u8> {
     if before.role != Some(PluginDataRole::Post) || before.signal != 1 || before.audition_active {
         return Err(UNAVAILABLE);
     }
-    if !before.pair.selection_intent || before.pair.exact.is_none() {
+    if !before.pair.selection_intent {
         return Err(NO_PAIR);
+    }
+    if before.pair.exact.is_none() {
+        return Err(NO_ALIGNED_LOUDNESS);
     }
     let session = engine.meter_session.as_ref().ok_or(UNAVAILABLE)?;
     let session = session.try_lock().map_err(|_| UNAVAILABLE)?;
@@ -53,7 +56,8 @@ fn read(engine: &KirinHyphaEngine) -> Result<KirinMeasureSoundView, u8> {
         .time_comparison(MeterHistoryResolution::Hz10, cutoff, cutoff, 0)
         .ok_or(UNAVAILABLE)?
         .map_err(|_| UNAVAILABLE)?
-        .ok_or(NO_PAIR)?;
+        // Selection exists; the exact binding or its current span has not reached TIME yet.
+        .ok_or(NO_ALIGNED_LOUDNESS)?;
     if !comparison_matches(&view, &before, span)
         || !current::same_live_axis(&view, span, Some(&local))
     {

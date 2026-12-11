@@ -232,8 +232,7 @@ public:
     void setScaleMode (meter_context::ScaleMode);
     meter_context::ScaleMode scaleMode() const noexcept { return selectedScaleMode; }
     void setExternalAnalysisBodyActive (bool);
-    void setRunSummaryMode (bool);
-    bool runSummaryAvailable() const noexcept { return runSummary.available(); } const run_summary::Result& watchRunSummary() const noexcept { return runSummary; }
+    #include "HyphaObservatoryRun.h"
     void setReferenceOwned (bool owned)
     {
         referenceOwned = owned;
@@ -415,7 +414,6 @@ private:
     meter_context::MeterContext selectedMeterContext = meter_context::defaultContext;
     meter_context::ScaleMode selectedScaleMode = meter_context::defaultScale;
     bool externalAnalysisBodyActive = false;
-    bool showRunSummary = false;
     analysis_navigation::Page analysisPage = analysis_navigation::Page::meters;
     bool attackPaired = false;
     bool deltaTargetEnabled = true;
@@ -441,7 +439,6 @@ private:
     juce::String captureVersion;
     capture::DisplayMetadata captureMetadata;
     std::vector<KirinMeterHistoryEntry> history; capture_history::LiveReadout nowReadout;
-    run_summary::Result runSummary;
     juce::Rectangle<int> bodyArea;
     juce::Rectangle<int> connectionArea;
     juce::Rectangle<int> guideArea;
