@@ -411,11 +411,12 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         }
         next.cueWindowBlocks = cueWindowBlocks (cue->startSample, cue->endSample, cue->sampleRateHz);
         next.cueLengthBlocks = cueLengthBlocks (cue->startSample, cue->endSample, cue->sampleRateHz);
-        if (cue->sampleRateHz > 0 && selectedSource->audio.sampleRateHz > 0)  // C の画面の Cue の時間軸
+        if (selectedSource->audio.sampleRateHz > 0)
+            next.sourceDurationSeconds = static_cast<double> (selectedSource->audio.totalSampleFrames) / static_cast<double> (selectedSource->audio.sampleRateHz);
+        if (cue->sampleRateHz > 0)  // C の画面の Cue の時間軸
         {
             next.cueStartSeconds = static_cast<double> (cue->startSample) / static_cast<double> (cue->sampleRateHz);
             next.cueEndSeconds = static_cast<double> (cue->endSample) / static_cast<double> (cue->sampleRateHz);
-            next.sourceDurationSeconds = static_cast<double> (selectedSource->audio.totalSampleFrames) / static_cast<double> (selectedSource->audio.sampleRateHz);
             next.cueLoops = cue->loopEnabled;
         }
         for (const auto& binding : check->profileBindings)
