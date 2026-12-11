@@ -255,6 +255,7 @@ bool KirinHyphaProcessorBase::canShareLiveAnalysisWatch() const noexcept
     const auto channels = getTotalNumInputChannels();
     return role == Role::Post && (channels == 1 || channels == 2) && heartbeatLive()
         && hostTransportReport() == HostTransportReport::playing && ! liveCompare.authority.restoring()
+        && ! candidateMeasurementIsolated() && (bypassParam == nullptr || ! bypassParam->get())
         && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
 }
 

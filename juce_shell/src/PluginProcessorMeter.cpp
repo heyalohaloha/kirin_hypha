@@ -133,8 +133,8 @@ void KirinHyphaProcessorBase::stageWatchPreNeedle (uint64_t window, const hypha:
     }
     const uint8_t status = frame->status == Status::ready ? 2u : frame->status == Status::measuring ? 1u
         : frame->reason == "no_valid_value" || frame->reason == "cue_too_short" || frame->reason == "audio_too_short" ? 3u : 0u;
-    const bool live = frame->context.playing && !frame->liveMetricBusy && heartbeatLive()
-        && hostTransportReport() == HostTransportReport::playing && !analysisPairingLoopBlocked();
+    const bool live = frame->context.playing && ! frame->liveMetricBusy && ! analysisPairingLoopBlocked()
+        && (post ? canShareLiveAnalysisWatch() : (heartbeatLive() && hostTransportReport() == HostTransportReport::playing));
     kirin_hypha_watch_pre_needle (hyphaHandle, static_cast<uint8_t> (frame->face), status,
         frame->context.referenceRevision, post, live, frame->pre, frame->liveWindowPending);
 }
