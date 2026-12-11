@@ -43,7 +43,7 @@ void KirinHyphaEditor::refreshDrumSnapshots (bool liveInput)
         nextDrumSummaryMs = 0.0;
         return; // Navigation must be established again before admitting aggregate facts.
     }
-    if (attackView.presentationSnapshotV2().live && now >= nextDrumSummaryMs)
+    if (navStatus == KIRIN_SNAPSHOT_SUCCESS && attackView.presentationSnapshotV2().live && now >= nextDrumSummaryMs)
     {
         nextDrumSummaryMs = now + 250.0;
         if (!drumSummary) drumSummary = std::make_unique<KirinAttackBandSummaryV2>();
