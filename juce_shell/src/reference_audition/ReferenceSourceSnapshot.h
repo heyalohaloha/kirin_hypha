@@ -190,7 +190,7 @@ private:
             if (!equal (before, after) || !equal (before, atPath))
                 { failure = "reference_source_revalidating"; return false; }
             if (!reader) { failure = "reference_source_decode_failed"; return false; }
-            if (static_cast<std::int64_t> (std::llround (reader->sampleRate)) != source.audio.sampleRateHz
+            if (!(std::abs (reader->sampleRate - static_cast<double> (source.audio.sampleRateHz)) < 0.5)
                 || reader->numChannels != source.audio.channels || reader->lengthInSamples != source.audio.totalSampleFrames)
                 { failure = "reference_source_audio_mismatch"; return false; }
         }

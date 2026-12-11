@@ -430,8 +430,22 @@ pub fn write_local_json(mut sink: impl Write, doc: &MeasureDocument) -> Result<(
 }
 
 pub(crate) fn encode_local_json(doc: &MeasureDocument) -> Result<Vec<u8>, ExportError> {
+    encode_bounded(doc, Vec::new())
+}
+
+// The preview has the same validation and exact pretty-JSON byte limit as
+// export, but has no use for a temporary copy of the whole serialized document.
+pub(crate) fn check_local_json_size(doc: &MeasureDocument) -> Result<(), ExportError> {
+    encode_bounded(doc, io::sink()).map(|_| ())
+}
+
+fn encode_bounded<W: Write>(doc: &MeasureDocument, sink: W) -> Result<W, ExportError> {
     validate(doc)?;
-    let mut bounded = BoundedDocument::default();
+    let mut bounded = BoundedDocument {
+        sink,
+        written: 0,
+        exceeded: false,
+    };
     if let Err(error) = serde_json::to_writer_pretty(&mut bounded, doc) {
         return Err(if bounded.exceeded {
             ExportError::TooLarge
@@ -439,32 +453,30 @@ pub(crate) fn encode_local_json(doc: &MeasureDocument) -> Result<Vec<u8>, Export
             ExportError::Json(error)
         });
     }
-    Ok(bounded.bytes)
+    Ok(bounded.sink)
 }
-
-#[derive(Default)]
-struct BoundedDocument {
-    bytes: Vec<u8>,
+struct BoundedDocument<W> {
+    sink: W,
+    written: usize,
     exceeded: bool,
 }
-
-impl Write for BoundedDocument {
+impl<W: Write> Write for BoundedDocument<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > MAX_LOCAL_JSON_BYTES - self.bytes.len() {
+        if bytes.len() > MAX_LOCAL_JSON_BYTES - self.written {
             self.exceeded = true;
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "measurement JSON size limit",
             ));
         }
-        self.bytes.write(bytes)
+        let n = self.sink.write(bytes)?;
+        self.written += n;
+        Ok(n)
     }
-
     fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+        self.sink.flush()
     }
 }
-
 /// Read a single local document through the same version, mode, numerical
 /// and per-point state checks as the writer. No file discovery or network.
 pub fn read_local_json(source: impl Read) -> Result<MeasureDocument, ExportError> {

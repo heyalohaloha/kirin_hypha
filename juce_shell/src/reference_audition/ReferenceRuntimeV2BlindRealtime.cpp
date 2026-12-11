@@ -47,7 +47,8 @@ namespace hypha::reference_audition
                                  std::int64_t mappedSourcePosition) noexcept
     {
         auto state = lifecycle.load (std::memory_order_acquire);
-        if ((state != armed && state != active && state != revealed) || ! positionValid)
+        if ((state != armed && state != active && state != revealed)
+            || ! positionValid || buffer.getNumSamples() <= 0)
             return false;
         callbacksInFlight.fetch_add (1, std::memory_order_acq_rel);
         state = lifecycle.load (std::memory_order_acquire);

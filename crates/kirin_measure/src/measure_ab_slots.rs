@@ -1,6 +1,6 @@
 //! Non-RT A/B slots for independently completed AUTO runs.
 //! This is not a live pair, a writer, or a source of cross-slot delta.
-use crate::measure_export::{encode_local_json, MeasureDocument, Source};
+use crate::measure_export::{check_local_json_size, MeasureDocument, Source};
 use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +34,7 @@ impl SlotResult {
         if document.source != Source::Signal || document.plan.signal.is_none() {
             return Err(SlotError::MissingSignalPlan);
         }
-        encode_local_json(&document).map_err(|_| SlotError::InvalidDocument)?;
+        check_local_json_size(&document).map_err(|_| SlotError::InvalidDocument)?;
         // The run's display ID is not a stimulus setting. Keep it in the
         // original document and hash the exact plan contents and sampling rate.
         let mut plan = document.plan.clone();

@@ -298,6 +298,12 @@ impl AutoInventory {
         let AutoItemState::Observed { points: completed } = *row else {
             return None;
         };
+        // An independently reported progress count is not the coarse gain
+        // evidence. Do not spend the one refinement reservation on a grid
+        // that has not yet received all cells counted by this run.
+        if coarse.observed_cells(ticket)? != usize::try_from(completed.get()).ok()? {
+            return None;
+        }
         let points = coarse.refinement_points(ticket)?;
         let more = u32::try_from(points.len()).ok()?;
         if more != 0 {

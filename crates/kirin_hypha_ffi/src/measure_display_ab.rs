@@ -22,6 +22,7 @@ pub enum AbOverlayRowError {
     Selection(SlotError),
     MissingRow(Slot),
     DifferentOrdinate,
+    TooManyPoints,
     InvalidDocument(ExportError),
     EmptyGeometry(Slot),
 }
@@ -126,6 +127,7 @@ impl KirinMeasureDisplayOwner {
         &self,
         id: &str,
         axis: MeasurePlotAxis,
+        max_points: usize,
     ) -> Result<[MeasurePlotGeometry; 2], AbOverlayRowError> {
         let (a, b) = self.ab_overlay().map_err(AbOverlayRowError::Selection)?;
         let a_row = named_row(Slot::A, a, id)?;
@@ -133,6 +135,14 @@ impl KirinMeasureDisplayOwner {
         if a_row.unit != b_row.unit || a_row.basis != b_row.basis || !axis.matches(id, &a_row.unit)
         {
             return Err(AbOverlayRowError::DifferentOrdinate);
+        }
+        if a_row
+            .curve
+            .len()
+            .checked_add(b_row.curve.len())
+            .is_none_or(|n| n > max_points)
+        {
+            return Err(AbOverlayRowError::TooManyPoints);
         }
         let geometry = |slot, result: &SlotResult, row: &Metric| {
             let rate = result.document().sample_rate_hz;

@@ -110,6 +110,10 @@ namespace hypha::reference_audition
     {
         const auto frames = input.getNumSamples();
         const auto channels = input.getNumChannels();
+        // With no PCM there is no sample interval to add or retire. The next
+        // real block still has to join the last observed sample exactly.
+        if (frames == 0 && positionValid && playing && aSelected && (channels == 1 || channels == 2)
+            && captureEnabled.load (std::memory_order_acquire)) return;
         const bool active = captureEnabled.load (std::memory_order_acquire)
                          && positionValid && playing && aSelected && startSample >= 0
                          && frames > 0 && frames <= maximumBlockFrames

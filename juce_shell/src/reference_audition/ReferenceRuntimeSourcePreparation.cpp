@@ -11,10 +11,12 @@ void observeReferenceSwitchVerification (const RuntimeV2Controller*, std::uint64
 void RuntimeV2Controller::serviceVersionReattachObservation (const Configuration& configuration,
     const RequestedSelection& selection, const RuntimeWorkspaceLoadResult& loaded)
 {
-    versionPublicationFresh = loaded.workspace && loaded.rejectionCode.isEmpty()
-        && (loaded.state == RuntimeWorkspaceLoadState::updated || loaded.state == RuntimeWorkspaceLoadState::unchanged);
     {
         const juce::ScopedLock lock (stateLock);
+        if (requestedConfiguration.generation != configuration.generation
+            || requestedSelection.generation != selection.generation) return;
+        versionPublicationFresh = loaded.workspace && loaded.rejectionCode.isEmpty()
+            && (loaded.state == RuntimeWorkspaceLoadState::updated || loaded.state == RuntimeWorkspaceLoadState::unchanged);
         freshVersionPublicationHash = versionPublicationFresh ? loaded.workspace->publicationHash : juce::String {};
         const auto& held = heldSelection.facts;
         if (held.reattachAudibleBaseline && bSelected.load (std::memory_order_acquire)

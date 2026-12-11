@@ -173,7 +173,9 @@ namespace hypha::reference_audition
         const auto rejectMatch = [&] (MatchFailure reason, double neededAttenuationDb = 0.0)
         {
             const juce::ScopedLock lock (stateLock);
-            if (normalSelectionGeneration.load (std::memory_order_acquire) == selectionGeneration)
+            if (normalSelectionGeneration.load (std::memory_order_acquire) == selectionGeneration
+                && auditionEpoch.load (std::memory_order_acquire) == epoch
+                && (expectedPlaybackIdentity.isEmpty() || currentSnapshot.playbackIdentity == expectedPlaybackIdentity))
             {
                 failMatchLocked (reason, neededAttenuationDb);
                 preparedNormalSelection.valid = false;
@@ -207,8 +209,8 @@ namespace hypha::reference_audition
         const juce::ScopedLock lock (stateLock);
         if (! ready.load (std::memory_order_acquire)
             || auditionEpoch.load (std::memory_order_acquire) != epoch
-            || normalSelectionGeneration.load (std::memory_order_acquire)
-                != selectionGeneration)
+            || normalSelectionGeneration.load (std::memory_order_acquire) != selectionGeneration
+            || (expectedPlaybackIdentity.isNotEmpty() && currentSnapshot.playbackIdentity != expectedPlaybackIdentity))
             return false;
         preparedNormalSelection = prepared;
         return true;
@@ -292,7 +294,12 @@ namespace hypha::reference_audition
                 && preparedNormalSelection.selectionGeneration == selectionGeneration;
             if (!publicationStillValid)
             {
-                if (!versionBankChanged && !awaitingReattachPublication) preparedNormalSelection.valid = false;
+                // A delayed start may have yielded the prepared slot to a newer press.
+                // It can retire only the facts it originally tried to adopt.
+                if (!versionBankChanged && !awaitingReattachPublication
+                    && preparedNormalSelection.auditionEpoch == epoch
+                    && preparedNormalSelection.selectionGeneration == selectionGeneration)
+                    preparedNormalSelection.valid = false;
             }
             else
             {
@@ -365,7 +372,13 @@ namespace hypha::reference_audition
             return StartResult::preparing;
         if (versionComparison && !blind.snapshot().eligible) return StartResult::preparing;
         const auto baseline = bAudibleConfirmations.load (std::memory_order_acquire);
-        { const juce::ScopedLock lock (stateLock); beginMatchLocked(); }
+        {
+            const juce::ScopedLock lock (stateLock);
+            if (normalSelectionGeneration.load (std::memory_order_acquire) != generation
+                || (expectedPlaybackIdentity.isNotEmpty() && currentSnapshot.playbackIdentity != expectedPlaybackIdentity))
+                return StartResult::stale;
+            beginMatchLocked();
+        }
         if (!prepareReferenceGain (loudness, peak, generation, expectedPlaybackIdentity))
         {
             if (!currentAttempt()) return StartResult::stale;

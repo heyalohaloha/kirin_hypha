@@ -28,16 +28,18 @@ void RuntimeV2Controller::claimVReaderSwap (SwapClock::time_point now)
     const auto view = readDeviceControlLocked (probe);
     if (!view || view->current.bank != binding.bank
         || (use != DeviceUse::normal && view->sourcePosition >= binding.bank->lengthInSamples())) return;
-    auto& standby = nextPages();
-    const auto reservation = discardedBank ? PageRetirementObservation::Ticket {}
-                                           : requestBankRetirementObservation (standby);
-    if (!discardedBank && !reservation.serial) return;
     const auto deadline = now + DevicePagePreparation::maximumBudget;
     DevicePagePreparation::Plan plan {id, sourceRepository, workerSource,
         requestedConfiguration.sampleRate, requestedConfiguration.channels, true,
         view->path.start, view->path.end, true, view->path.loops,
         {view->sourcePosition, probe.nextBlockFrames}, std::make_shared<revision_detail::DeviceReadWindow> (deadline)};
     if (!DevicePagePreparation::valid (plan)) return;
+    // An invalid candidate cannot use the render callback's one pending
+    // retirement observation or repeatedly replace it while nothing can move.
+    auto& standby = nextPages();
+    const auto reservation = discardedBank ? PageRetirementObservation::Ticket {}
+                                           : requestBankRetirementObservation (standby);
+    if (!discardedBank && !reservation.serial) return;
     if (use == DeviceUse::normal) swapNormalGeneration = id.normalSelection;
     pendingReads = plan.reads;
     pendingSwap = swapSerial + 1;

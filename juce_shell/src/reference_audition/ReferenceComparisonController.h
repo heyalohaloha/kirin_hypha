@@ -277,7 +277,8 @@ private:
                              double peak = std::numeric_limits<double>::quiet_NaN());
     bool queueAudition (int slot, std::uint64_t safetyEpoch, double loudness = std::numeric_limits<double>::quiet_NaN(),
                         double peak = std::numeric_limits<double>::quiet_NaN(),
-                        const RuntimeV2Controller::VersionBankBinding* pressedBank = nullptr, std::uint64_t selection = 0);
+                        const RuntimeV2Controller::VersionBankBinding* pressedBank = nullptr, std::uint64_t selection = 0,
+                        const juce::String& expectedPlayback = {});
     bool selectCheckRole (const std::function<bool()>& apply);
     bool preparingCheck() const { return switchSlot.load() == 2 && normalOutputSlot.load() == 2; }
     bool preparingReference() const { return switchSlot.load() == 3 && normalOutputSlot.load() == 3; }

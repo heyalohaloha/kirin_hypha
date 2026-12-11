@@ -100,7 +100,9 @@ public:
         deviceIO = DeviceIO::forPath (file);
         if (!deviceIO)
        #endif
-            handle = ::open (file.getFullPathName().toRawUTF8(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+            handle = ::open (file.getFullPathName().toRawUTF8(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+        // Regular audio files are unchanged. An input that vanished or is no
+        // longer a regular file must not tie up the Reference reader at open.
 #endif
         RuntimeFileRevision r;
         if (revision (r)) length = r.sizeBytes.getLargeIntValue();
@@ -158,6 +160,8 @@ public:
     }
     int read (void* data, int n) override
     {
+        if (n <= 0) return 0;
+        if (length < 0) { failed = true; return 0; }
 #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
         int expected = 2;
         if (hashingForTest && hashReadStarted && (persistentReadFailureForTest.load()
