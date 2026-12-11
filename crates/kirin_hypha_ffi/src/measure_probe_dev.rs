@@ -40,6 +40,7 @@ pub struct DevMeasureProbeReservation {
     binding: ProbeRunBinding,
     stages: ProbeStages,
     expected_capture_frames: u64,
+    sample_rate_hz: u32,
     _pre_gate: ProbeGate,
     _post_mute: PostMute,
     completion: Option<MeasureCompletion>,
@@ -63,6 +64,7 @@ impl DevMeasureProbeReservation {
             return None;
         };
         let expected_capture_frames = context.plan.recorded_capture_frames()?;
+        let sample_rate_hz = context.sample_rate_hz;
         let completion = owner.begin_local_result(context, planned_points)?;
         // The mutable owner is exclusive throughout this reservation; this is
         // the generation just issued by begin_local_result, not a UI selection.
@@ -74,6 +76,7 @@ impl DevMeasureProbeReservation {
             binding: ProbeRunBinding { trial, ticket },
             stages,
             expected_capture_frames,
+            sample_rate_hz,
             _pre_gate: ProbeGate::default(),
             _post_mute: PostMute::default(),
             completion: Some(completion),
@@ -100,6 +103,7 @@ impl DevMeasureProbeReservation {
             capture_id,
             channels,
             self.expected_capture_frames,
+            self.sample_rate_hz,
         )
     }
 

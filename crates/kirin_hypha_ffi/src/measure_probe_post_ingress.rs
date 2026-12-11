@@ -10,6 +10,7 @@ use std::{
 };
 
 use super::ProbeRunBinding;
+use kirin_measure::measure_probe_post_mute::PostOutputReceipt;
 
 const OPEN: u8 = 0;
 const SEALED: u8 = 1;
@@ -24,6 +25,8 @@ pub struct PostIngress {
     channels: usize,
     frame_limit: u64,
     next: u64,
+    rate: u32,
+    last_callback_ns: u64,
 }
 
 pub struct PostCaptureReader {
@@ -56,6 +59,7 @@ pub(super) fn prepare(
     capture_id: NonZeroU64,
     channels: usize,
     expected_frames: u64,
+    rate: u32,
 ) -> Option<(PostIngress, PostCaptureReader)> {
     if !(1..=2).contains(&channels) || expected_frames == 0 {
         return None;
@@ -75,6 +79,8 @@ pub(super) fn prepare(
             channels,
             frame_limit: expected_frames,
             next: 0,
+            rate,
+            last_callback_ns: 0,
         },
         PostCaptureReader {
             binding,
@@ -97,6 +103,8 @@ impl PostIngress {
         binding: ProbeRunBinding,
         first_frame: u64,
         channels: usize,
+        callback_ns: u64,
+        cleared_output: PostOutputReceipt,
         pcm: &[f32],
     ) -> bool {
         if binding != self.binding || self.state.load(Ordering::Relaxed) != OPEN || pcm.is_empty() {
@@ -107,7 +115,13 @@ impl PostIngress {
             self.cancel();
             return false;
         };
-        if channels != self.channels
+        if callback_ns <= self.last_callback_ns
+            || !cleared_output.confirms_cleared_callback(
+                self.binding.trial.route,
+                self.rate,
+                callback_ns,
+            )
+            || channels != self.channels
             || !pcm.len().is_multiple_of(self.channels)
             || frames > MAX_CALLBACK_FRAMES
             || first_frame != self.next
@@ -119,6 +133,7 @@ impl PostIngress {
             return false;
         }
         self.next = end;
+        self.last_callback_ns = callback_ns;
         if self.next == self.frame_limit {
             self.state.store(SEALED, Ordering::Release);
         }

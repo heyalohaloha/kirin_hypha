@@ -32,6 +32,17 @@ pub struct PostOutputReceipt {
     pub ready: Option<PostMuteProof>,
 }
 
+impl PostOutputReceipt {
+    /// Confirms this exact POST callback, not only an armed or tail state.
+    /// This does not establish stimulus arrival or an independent leak witness.
+    pub fn confirms_cleared_callback(self, route: Route, rate: u32, callback_ns: u64) -> bool {
+        self.status == PostMuteStatus::Muted
+            && self
+                .ready
+                .is_some_and(|proof| proof.confirms(route, rate, callback_ns))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PostMute {
     state: State,
