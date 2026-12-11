@@ -10,6 +10,7 @@ use crate::{
     measure_result_owner::MeasureTicket,
 };
 use rustfft::{num_complex::Complex, FftPlanner};
+use sha2::{Digest, Sha256};
 use std::{
     f64::consts::{PI, TAU},
     num::NonZeroU64,
@@ -77,6 +78,7 @@ pub struct QualifiedSweepObservation {
     capture_id: NonZeroU64,
     rate: u32,
     basis: PhaseBasis,
+    source_digest: [u8; 32],
     bins: Vec<ResponseBin>,
 }
 
@@ -90,12 +92,20 @@ impl QualifiedSweepObservation {
         basis: PhaseBasis,
         floors: SweepNoiseFloor,
     ) -> Result<Self, ResponseError> {
+        let bins = qualified_sweep_response(source, capture, rate, basis, floors)?;
+        // The same ticket/rate/grid cannot turn a different emitted sweep
+        // into a repeat. Compare the exact source body, not its label or level.
+        let mut source_digest = Sha256::new();
+        for sample in source {
+            source_digest.update(sample.to_bits().to_le_bytes());
+        }
         Ok(Self {
             ticket,
             capture_id,
             rate,
             basis,
-            bins: qualified_sweep_response(source, capture, rate, basis, floors)?,
+            source_digest: source_digest.finalize().into(),
+            bins,
         })
     }
 
@@ -106,9 +116,12 @@ impl QualifiedSweepObservation {
 
 fn same_sweep_repeats(ticket: MeasureTicket, runs: [&QualifiedSweepObservation; 3]) -> bool {
     let [a, b, c] = runs;
-    runs.iter()
-        .all(|run| run.ticket == ticket && run.rate == a.rate && run.basis == a.basis)
-        && a.capture_id != b.capture_id
+    runs.iter().all(|run| {
+        run.ticket == ticket
+            && run.rate == a.rate
+            && run.basis == a.basis
+            && run.source_digest == a.source_digest
+    }) && a.capture_id != b.capture_id
         && a.capture_id != c.capture_id
         && b.capture_id != c.capture_id
 }
