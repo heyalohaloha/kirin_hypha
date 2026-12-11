@@ -90,11 +90,18 @@ juce::String songALegend (int slots)
 
 bool kirinComparable (const State& state) noexcept
 {
-    if (! state.aKirin || ! state.cueKirin || state.aKirin->centersHz.size() != state.cueKirin->centersHz.size()
-        || state.cueKirin->medianDb.size() != state.cueKirin->centersHz.size())
+    if (! state.aKirin || ! state.cueKirin) return false;
+    const auto& a = *state.aKirin;
+    const auto& c = *state.cueKirin;
+    const auto count = a.centersHz.size();
+    if (count == 0 || c.centersHz.size() != count || a.medianDb.size() != count || c.medianDb.size() != count)
         return false;
-    for (size_t band = 0; band < state.aKirin->centersHz.size(); ++band)
-        if (std::abs (state.aKirin->centersHz[band] / state.cueKirin->centersHz[band] - 1.0) > 1.0e-3) return false;
+    for (size_t band = 0; band < count; ++band)
+    {
+        const auto aHz = a.centersHz[band], cHz = c.centersHz[band];
+        if (! std::isfinite (aHz) || ! std::isfinite (cHz) || aHz <= 0.0 || cHz <= 0.0
+            || std::abs (aHz / cHz - 1.0) > 1.0e-3) return false;
+    }
     return true;
 }
 
@@ -103,8 +110,11 @@ bool paintCueSpectrum (juce::Graphics& g, juce::Rectangle<float> area, const Sta
 {
     // C の Cue の値があるときだけ。A の窓がまだ足りなければ C だけを描き、A は「集めています」と出す。
     if (! state.separateComparisons || state.comparisonSlot != 2 || ! state.cueKirin) return false;
-    help::note (area, state.song.shown ? help_text::songSpectrum : help_text::cueSpectrum);
     const auto& cue = *state.cueKirin;
+    const auto count = cue.centersHz.size();
+    if (count == 0 || cue.medianDb.size() != count || cue.p10Db.size() != count || cue.p90Db.size() != count)
+        return false;
+    help::note (area, state.song.shown ? help_text::songSpectrum : help_text::cueSpectrum);
     const auto gain = chartGainDb (state);
     const bool matched = std::isfinite (gain);
     const auto shift = matched ? gain : 0.0;
