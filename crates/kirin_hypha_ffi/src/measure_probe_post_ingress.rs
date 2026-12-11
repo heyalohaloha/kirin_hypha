@@ -87,6 +87,7 @@ pub struct PostCaptureReader {
 
 pub struct FinishedPostCapture {
     binding: ProbeRunBinding,
+    owner_live: Arc<AtomicBool>,
     capture_id: NonZeroU64,
     channels: usize,
     rate: u32,
@@ -111,8 +112,12 @@ impl FinishedPostCapture {
         self.rate
     }
 
-    pub fn samples(&self) -> &[f32] {
-        &self.samples
+    /// Reading PCM is conditional on the same owner still being active.
+    /// Delivery of a sealed capture is not an independent result lifetime.
+    pub fn samples(&self) -> Option<&[f32]> {
+        self.owner_live
+            .load(Ordering::Acquire)
+            .then_some(self.samples.as_slice())
     }
 }
 
@@ -312,8 +317,13 @@ impl PostCaptureReader {
             return PostCapturePoll::Invalid;
         }
         self.delivered = true;
+        if !self.state.owner_live.load(Ordering::Acquire) {
+            self.samples.clear();
+            return PostCapturePoll::Invalid;
+        }
         PostCapturePoll::Ready(FinishedPostCapture {
             binding: self.binding,
+            owner_live: Arc::clone(&self.state.owner_live),
             capture_id: self.capture_id,
             channels: self.channels,
             rate: self.rate,
