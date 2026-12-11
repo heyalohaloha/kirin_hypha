@@ -15,7 +15,12 @@ void KirinHyphaEditor::refreshDrumSnapshots (bool liveInput)
     {
         const auto count = std::min (navigation->count, KIRIN_ATTACK_NAVIGATION_CAPACITY);
         drumNavigationKeys.assign (navigation->events, navigation->events + count);
-        attackView.setNavigationV2 (navigation->header, drumNavigationKeys, navigation->post, navigation->pre, now, liveInput && ! processorRef.isNonRealtime());
+        if (! attackView.setNavigationV2 (navigation->header, drumNavigationKeys, navigation->post,
+                                          navigation->pre, now, liveInput && ! processorRef.isNonRealtime()))
+        {
+            attackView.presentationTick (liveInput);
+            return; // A rejected header cannot select a new PRE/POST target or admit its summary.
+        }
         observatoryView.setAttackPaired ((navigation->header.flags & 1u) != 0);
         target = navigation->header.target;
     }
@@ -36,6 +41,7 @@ void KirinHyphaEditor::refreshDrumSnapshots (bool liveInput)
         attackView.retireV2 (navStatus == KIRIN_SNAPSHOT_RETIRED);
         observatoryView.setAttackPaired (false);
         nextDrumSummaryMs = 0.0;
+        return; // Navigation must be established again before admitting aggregate facts.
     }
     if (attackView.presentationSnapshotV2().live && now >= nextDrumSummaryMs)
     {
