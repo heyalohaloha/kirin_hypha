@@ -28,15 +28,12 @@ pub(super) fn exact_spectrum_differences(
     post: &SpectrumHistory,
     pre: &SpectrumHistory,
 ) -> Vec<SpectrumDifference> {
-    let pre = current_run(pre.frames(), |frame| frame.presentation_end_samples);
-    current_run(post.frames(), |frame| frame.presentation_end_samples)
-        .into_iter()
-        .filter_map(|post_frame| {
-            pre.iter()
-                .find(|frame| frame.presentation_end_samples == post_frame.presentation_end_samples)
-                .and_then(|pre_frame| difference_post_minus_pre(post_frame, pre_frame))
-        })
-        .collect()
+    exact_pairs(
+        post.frames(),
+        pre.frames(),
+        |frame| frame.presentation_end_samples,
+        difference_post_minus_pre,
+    )
 }
 
 #[cfg(test)]
@@ -54,13 +51,35 @@ pub(super) fn exact_perceptual_differences(
     post: &PerceptualHistory,
     pre: &PerceptualHistory,
 ) -> Vec<PerceptualDifference> {
-    let pre = current_run(pre.frames(), |frame| frame.presentation_end_samples);
-    current_run(post.frames(), |frame| frame.presentation_end_samples)
+    exact_pairs(
+        post.frames(),
+        pre.frames(),
+        |frame| frame.presentation_end_samples,
+        perceptual_difference_post_minus_pre,
+    )
+}
+
+fn exact_pairs<'a, T: 'a, R>(
+    post: impl DoubleEndedIterator<Item = &'a T>,
+    pre: impl DoubleEndedIterator<Item = &'a T>,
+    endpoint: impl Fn(&T) -> i64,
+    difference: impl Fn(&T, &T) -> Option<R>,
+) -> Vec<R> {
+    // Each current run has strictly increasing, unique endpoint coordinates.
+    // After passing a PRE endpoint it can never be an exact match later.
+    let mut pre = current_run(pre, &endpoint).into_iter().peekable();
+    current_run(post, &endpoint)
         .into_iter()
-        .filter_map(|post_frame| {
-            pre.iter()
-                .find(|frame| frame.presentation_end_samples == post_frame.presentation_end_samples)
-                .and_then(|pre_frame| perceptual_difference_post_minus_pre(post_frame, pre_frame))
+        .filter_map(|post| {
+            let key = endpoint(post);
+            while pre.peek().is_some_and(|point| endpoint(point) < key) {
+                pre.next();
+            }
+            if pre.peek().is_some_and(|point| endpoint(point) == key) {
+                difference(post, pre.next()?)
+            } else {
+                None
+            }
         })
         .collect()
 }
