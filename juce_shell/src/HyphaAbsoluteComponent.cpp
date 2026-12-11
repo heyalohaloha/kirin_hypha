@@ -163,7 +163,8 @@ void AbsoluteComponent::setBatchAt (const KirinAbsoluteBatch& next, double nowMs
 
 void AbsoluteComponent::clearSnapshot()
 {
-    waitingForFresh = false;
+    // Clearing for a page or mode switch must not reopen input while the host is stopped.
+    waitingForFresh = ! signalActive;
     batch = {};
     pendingBatch = {};
     numericSnapshot = {};

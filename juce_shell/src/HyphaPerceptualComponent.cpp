@@ -229,7 +229,8 @@ void PerceptualComponent::setBatch (const KirinPerceptualBatch& batch)
 
 void PerceptualComponent::clearSnapshot()
 {
-    waitingForFresh = false;
+    // Clearing for a page or mode switch must not reopen input while the host is stopped.
+    waitingForFresh = ! signalActive;
     snapshot = {};
     pendingSnapshot = {};
     history.clear();
