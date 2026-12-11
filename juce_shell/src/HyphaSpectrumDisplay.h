@@ -185,6 +185,7 @@ public:
         if (needs (plot, revision, settings, dpi))
         {
             prepare (plot, dpi);
+            if (! image.isValid()) { draw (g); ++builds; return; }
             juce::Graphics target (image);
             target.addTransform (juce::AffineTransform::translation (-plot.getX(), -plot.getY()).scaled (dpi));
             draw (target);
@@ -195,14 +196,18 @@ public:
     // The terrain already rasterizes its pixels. Keep that raster itself, avoiding a second
     // full-size image and compositing pass at every 30 Hz observation.
     template <typename Draw>
-    void paintRaster (juce::Graphics& g, juce::Rectangle<float> plot, uint64_t revision,
+    bool paintRaster (juce::Graphics& g, juce::Rectangle<float> plot, uint64_t revision,
                       display_settings::Values settings, Draw&& draw)
     {
         const auto dpi = cachePixelScale (g);
         if (needs (plot, revision, settings, dpi))
         {
             prepare (plot, dpi);
-            draw (image, dpi);
+            if (! image.isValid() || ! draw (image, dpi))
+            {
+                image = {};
+                return false; // The caller retains its flat history fallback.
+            }
             remember (plot, revision, settings, dpi);
         }
         const juce::Graphics::ScopedSaveState saved (g);
@@ -210,6 +215,7 @@ public:
         g.setOpacity (1);
         g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
         g.drawImage (image, { plot.getX(), plot.getY(), static_cast<float> (image.getWidth()) / dpi, static_cast<float> (image.getHeight()) / dpi });
+        return true;
     }
     unsigned builds = 0;
     bool enabled = true;

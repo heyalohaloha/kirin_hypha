@@ -348,9 +348,10 @@ void paintAbsoluteHistory (juce::Graphics& g,
     if (plot.isEmpty()) return;
     if (cache != nullptr && cache->enabled && history.size() >= 2 && plot.getWidth() >= spectrum_terrain::minimumPlotWidth)
     {
-        cache->paintRaster (g, plot, history.revision(), settings, [&] (juce::Image& image, float dpi)
-        { KIRIN_FREQ_SCOPE(profileRaster, history_raster_render_callback); spectrum_terrain::renderLevelLandscape (image, dpi, plot, history, settings, minimumHz, maximumHz); });
-        return;
+        if (cache->paintRaster (g, plot, history.revision(), settings, [&] (juce::Image& image, float dpi)
+            { KIRIN_FREQ_SCOPE(profileRaster, history_raster_render_callback); return spectrum_terrain::renderLevelLandscape (image, dpi, plot, history, settings, minimumHz, maximumHz); }))
+            return;
+        cache = nullptr; // An unavailable raster is not a completed background.
     }
     if (cache != nullptr)
     {
