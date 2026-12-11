@@ -383,6 +383,10 @@ void KirinHyphaEditor::refreshObservatory()
         observatoryView.clearChainObservation();
     }
     refreshObservatoryW5 (observatoryView, processorRef, frame, frameAvailable && !retainPacket, watchTransient.base.has_value());
+    processorRef.stageWatchTimePair (watchWindowId, ! informationBlockedByBlind()
+        && observatoryView.target() == hypha::observatory::ObservationTarget::delta
+        && (observatoryDomain == hypha::observatory::Domain::time || observatoryDomain == hypha::observatory::Domain::level),
+        frameAvailable && ! retainPacket && ! watchTransient.base.has_value() && observatoryView.w5LevelVisible() ? &frame : nullptr);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     spectrumView.setComparisonStatus (
         frameAvailable

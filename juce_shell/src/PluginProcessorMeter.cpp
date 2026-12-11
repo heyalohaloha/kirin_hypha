@@ -35,13 +35,31 @@ bool KirinHyphaProcessorBase::pollMeterSession (KirinMeterSession& out) const
     return hyphaHandle != nullptr && kirin_hypha_poll_meter_session (hyphaHandle, &out);
 }
 
+void KirinHyphaProcessorBase::stageWatchTimePair (uint64_t window, bool eligible, const KirinObservatoryFrame* level) noexcept
+{
+    if (role != Role::Post || ! window || watchWindows.selectedId() != window) return;
+    const bool active = eligible && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+        && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+    const auto cycle = analysisPairingLoopBlock();
+    const uint8_t blocked = cycle == hypha::live_compare::LoopPairingBlock::aaxLoop ? 1u
+        : cycle == hypha::live_compare::LoopPairingBlock::auCycle ? 2u : 0u;
+    const juce::ScopedTryLock lock (handleLock);
+    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
+    KirinW5LevelDelta w5 {};
+    int64_t endpoint = 0;
+    uint32_t delay = 0;
+    const bool haveW5 = active && blocked == 0 && level != nullptr && pollW5LevelDelta (*level, w5, &endpoint, &delay);
+    if (haveW5 && ! w5OrdinaryWatch()) delay = 0;
+    kirin_hypha_watch_time_pair_proof (hyphaHandle, active, blocked, haveW5 ? &w5 : nullptr, endpoint, delay);
+}
+
 bool KirinHyphaProcessorBase::pollObservatoryFrame (KirinObservatoryFrame& out) const
 {
     const juce::ScopedLock sl (handleLock);
     return hyphaHandle != nullptr && kirin_hypha_poll_observatory_frame (hyphaHandle, &out);
 }
 
-bool KirinHyphaProcessorBase::pollW5LevelDelta (const KirinObservatoryFrame& frame, KirinW5LevelDelta& out)
+bool KirinHyphaProcessorBase::pollW5LevelDelta (const KirinObservatoryFrame& frame, KirinW5LevelDelta& out, int64_t* endpoint, uint32_t* pdc)
 {
     using namespace hypha::live_compare;
     const juce::ScopedLock lock (handleLock);
@@ -56,13 +74,17 @@ bool KirinHyphaProcessorBase::pollW5LevelDelta (const KirinObservatoryFrame& fra
         if (selected.ticket != ticket || selected.format != format) return;
         KirinW5LevelDelta next {};
         const auto& m = frame.meter;
-        if (!kirin_hypha_poll_w5_level_delta (hyphaHandle, &selected.binding, ticket,
-                m.measurement_epoch, m.generation, m.observed_frames, &next)) return;
+        int64_t matchedEndpoint = 0;
+        const bool fetched = endpoint == nullptr
+            ? kirin_hypha_poll_w5_level_delta (hyphaHandle, &selected.binding, ticket, m.measurement_epoch, m.generation, m.observed_frames, &next)
+            : kirin_hypha_poll_w5_level_delta_watch (hyphaHandle, &selected.binding, ticket, m.measurement_epoch, m.generation, m.observed_frames, &next, &matchedEndpoint);
+        if (! fetched) return;
         TimingSnapshot pre;
         pre.ownerA = selected.binding.pre_owner[0];
         pre.ownerB = selected.binding.pre_owner[1];
         pre.generation = next.pre_generation;
         liveCompare.preparation.withCurrentW5Peer (ticket, pre, [&] (const RingHeader& peer) {
+            uint32_t matchedDelay = 0;
             if (next.post_pdc_generation)
             {
                 TimingSnapshot current;
@@ -80,11 +102,14 @@ bool KirinHyphaProcessorBase::pollW5LevelDelta (const KirinObservatoryFrame& fra
                     || now - current.block.wallNanos > ReaperPdcMailbox::lifetimeNanos
                     || peer.w5CurrentControl.load (std::memory_order_acquire) != current.block.w5Pdc.control
                     || peer.ownerClosed.load (std::memory_order_acquire) != 0) return;
+                matchedDelay = current.block.w5Pdc.delay;
             }
             if (liveCompare.authority.ticket() == ticket && w5OrdinaryWatch()
                 && liveCompare.formatGeneration.load (std::memory_order_acquire) == format)
             {
                 out = next;
+                if (endpoint != nullptr) *endpoint = matchedEndpoint;
+                if (pdc != nullptr) *pdc = matchedDelay;
                 valid = true;
             }
         });

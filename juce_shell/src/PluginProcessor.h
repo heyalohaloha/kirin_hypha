@@ -94,8 +94,9 @@ public:
     bool pollMeasureResult (KirinMeasureResult& out) const; bool pollWatchDisplay (KirinWatchDisplay& out) const;
     bool pollRecordDisplay (KirinRecordDisplay& out) const; bool pollMeterSession (KirinMeterSession& out) const;
     bool pollRecordWavBindingWaiting (bool& waiting) const;
+    void stageWatchTimePair (uint64_t window, bool eligible, const KirinObservatoryFrame* level) noexcept;
     bool pollObservatoryFrame (KirinObservatoryFrame& out) const;
-    bool pollW5LevelDelta (const KirinObservatoryFrame&, KirinW5LevelDelta&);
+    bool pollW5LevelDelta (const KirinObservatoryFrame&, KirinW5LevelDelta&, int64_t* endpoint = nullptr, uint32_t* pdc = nullptr);
     bool pollLevelSnapshot (KirinLevelSnapshot& out,
                             std::vector<KirinMeterHistoryEntry>& history,
                             std::array<KirinChainPoint, KIRIN_CHAIN_CAPACITY>& chain,
