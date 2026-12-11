@@ -161,9 +161,10 @@ private:
     {
         haveSessionCoverage = packetFrameAvailable && coverage != nullptr
             && coverage->version == 2 && coverage->struct_size == sizeof (*coverage)
-            && session_presentation::sameIdentity (packetFrame.meter, coverage->session)
-            && coverage->session.active_frames == packetFrame.meter.active_frames
-            && coverage->session.observed_frames == packetFrame.meter.observed_frames;
+            && coverage->summary_status <= KIRIN_SESSION_SUMMARY_PENDING_TAIL
+            && session_presentation::covers (*coverage, packetFrame.meter);
+        // Pin what covers this frame now, including an admitted 10 ms tail.
+        // No later publication can fill a gap in the pinned evidence.
         sessionCoverage = haveSessionCoverage ? *coverage : KirinMeterSessionV2 {};
     }
     void retainFrame (const KirinObservatoryFrame* frame, std::uint64_t historyCutoff)
