@@ -113,11 +113,10 @@ inline metric_needle::Frame facts (KirinHyphaProcessorBase& processor,
         }
     }
     if (runtime.followA && role->followA && role->transportPositionValid
-        && runtime.blindPhase == BlindPhase::inactive && role->blindPhase == BlindPhase::inactive
-        && std::isfinite (role->followPositionSeconds) && role->followPositionSeconds >= 0)
+        && runtime.blindPhase == BlindPhase::inactive && role->blindPhase == BlindPhase::inactive)
     {
-        const auto sample = role->followPositionSeconds * static_cast<double> (series.rate);
-        if (sample < static_cast<double> (series.sourceFrames))
+        const auto sample = lu_needle::followSourceSample (*role, series.rate);
+        if (sample >= 0 && static_cast<std::uint64_t> (sample) < series.sourceFrames)
             result.reference = metrics::atPosition (series.frames, static_cast<metrics::Metric> (index),
                 static_cast<std::uint64_t> (sample), series.sourceFrames, series.rate / 10);
     }
