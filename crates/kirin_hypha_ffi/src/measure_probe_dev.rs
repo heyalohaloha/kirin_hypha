@@ -200,7 +200,7 @@ impl DevMeasureProbeReservation {
 
     /// Non-RT preparation for one independent, future POST repeat.
     /// This does not provide PCM admission, attachment, or a completion endpoint.
-    pub fn prepare_post_repeat(
+    fn prepare_post_repeat(
         &mut self,
         capture_id: NonZeroU64,
         channels: usize,
@@ -225,7 +225,9 @@ impl DevMeasureProbeReservation {
                             PILOT_PENDING if complete && Instant::now() < *deadline => return None,
                             _ => false,
                         },
-                        None => complete,
+                        // A delivered reader lacking an attached worker
+                        // verdict is not proof of a valid PRE-to-POST trial.
+                        None => false,
                     };
                     self.completed_repeats += u8::from(accepted);
                     self.active_repeat = None;
