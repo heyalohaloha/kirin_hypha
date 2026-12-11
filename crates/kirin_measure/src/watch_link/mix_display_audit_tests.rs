@@ -34,6 +34,18 @@ fn watch_mix_display_spectrum_ages_the_cached_bands_not_the_newest_proof() {
         // A fresh *different* frame, with unchanged stream/selection/clock.
         // Its input lag is zero; the cache's is exactly the accepted bound in the lag case.
         let newest_end = if check_lag { 60_000 } else { 49_000 };
+        if check_lag {
+            // History keeps a frame only within sample_rate / 20 (2_400 samples) of the
+            // previous one; a single 48_000 -> 60_000 hop starts a second continuity segment
+            // and the cached bands are then rightly rejected. Walk the same segment instead.
+            for (ms, end) in [(5, 50_400), (10, 52_800), (15, 55_200), (20, 57_600)] {
+                runtime.seed_watch_spectrum_frame_for_test(
+                    t0 + Duration::from_millis(ms),
+                    end,
+                    -60.0,
+                );
+            }
+        }
         runtime.seed_watch_spectrum_frame_for_test(
             t0 + Duration::from_millis(last_good_ms),
             newest_end,
