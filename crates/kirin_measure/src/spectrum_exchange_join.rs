@@ -313,6 +313,20 @@ pub(super) fn store_joined_perceptual(
     local: Option<&PerceptualHistory>,
     remote: Option<&PerceptualHistory>,
 ) {
+    // If both sides still report the latest already presented exact point, verify only
+    // that point. Rebuilding every retained SHARP difference cannot change this view.
+    // Invalid newest data still falls through to the normal retained-history handling.
+    if local
+        .and_then(PerceptualHistory::newest)
+        .zip(remote.and_then(PerceptualHistory::newest))
+        .is_some_and(|(post, pre)| {
+            session.last_presented_end_samples == Some(post.presentation_end_samples)
+                && post.presentation_end_samples == pre.presentation_end_samples
+                && perceptual_difference_post_minus_pre(post, pre).is_some()
+        })
+    {
+        return;
+    }
     let differences = local.zip(remote).map_or_else(Vec::new, |(post, pre)| {
         exact_perceptual_differences(post, pre)
     });
