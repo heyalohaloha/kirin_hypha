@@ -34,6 +34,8 @@ pub struct ProcessingLoadSample {
     sample_rate_hz: u32,
     pair_epoch: u64,
     callback_epoch: u64,
+    thread_key: u64,
+    timebase_key: u64,
 }
 
 pub fn measure_interval(
@@ -64,6 +66,8 @@ pub fn measure_interval(
         sample_rate_hz: block.sample_rate_hz,
         pair_epoch: block.pair_epoch,
         callback_epoch: block.callback_epoch,
+        thread_key: pre_finished.thread_key,
+        timebase_key: pre_finished.timebase_key,
     })
 }
 
@@ -78,12 +82,17 @@ pub struct ProcessingLoadSummary {
     pub p99_budget_percent: f64,
 }
 
-/// Non-RT. Mixed formats, sessions, or repeated callbacks are not averaged.
+/// Non-RT. A summary covers one pair, format, actual thread and timebase.
+/// A reconfiguration or duplicate callback needs its own evidence, not a
+/// percentile blending the old and new contexts.
 pub fn summarize(samples: &[ProcessingLoadSample]) -> Option<ProcessingLoadSummary> {
     let first = samples.first()?;
     if samples.iter().any(|s| {
-        (s.frames, s.sample_rate_hz, s.pair_epoch)
-            != (first.frames, first.sample_rate_hz, first.pair_epoch)
+        s.frames != first.frames
+            || s.sample_rate_hz != first.sample_rate_hz
+            || s.pair_epoch != first.pair_epoch
+            || s.thread_key != first.thread_key
+            || s.timebase_key != first.timebase_key
     }) {
         return None;
     }
