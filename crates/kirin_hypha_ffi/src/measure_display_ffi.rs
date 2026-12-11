@@ -43,7 +43,7 @@ pub use ab::AbSelectionError;
 
 #[path = "measure_display_geometry.rs"]
 mod geometry;
-pub use geometry::{MeasureEvidencePoint, MeasurePlotGeometry};
+pub use geometry::{MeasureEvidencePoint, MeasurePlotAxis, MeasurePlotGeometry};
 
 type TerminalResult = Result<Box<MeasureDocument>, RunFailure>;
 
@@ -330,25 +330,6 @@ pub struct MeasureDisplayFrame {
     series: Vec<Option<MeasureDisplaySeries>>,
 }
 
-/// Prepared axes only. Frequency stays in Hz and does not identify the
-/// ordinate. Phase and group delay need their own approved views.
-#[derive(Clone, Copy, Debug)]
-pub enum MeasurePlotAxis {
-    AbsoluteLevel,
-    ResponseDifference,
-    HarmonicRelativeLevel,
-}
-
-impl MeasurePlotAxis {
-    const fn unit(self) -> &'static str {
-        match self {
-            Self::AbsoluteLevel => "dBFS",
-            Self::ResponseDifference => "dB",
-            Self::HarmonicRelativeLevel => "dBc",
-        }
-    }
-}
-
 #[derive(Debug)]
 pub enum MeasurePlotRow<'a> {
     Stale,
@@ -368,7 +349,7 @@ impl MeasureDisplayFrame {
         let Some(series) = self.series.iter().flatten().find(|series| series.id == id) else {
             return MeasurePlotRow::Missing;
         };
-        if series.unit != axis.unit() {
+        if !axis.matches(series) {
             return MeasurePlotRow::AxisMismatch;
         }
         MeasurePlotRow::Admitted(series)

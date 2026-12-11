@@ -59,3 +59,39 @@ impl MeasurePlotGeometry {
         }
     }
 }
+
+/// Frequency stays in Hz. Named phase and group delay require their own
+/// ordinate and are not interchangeable with amplitude.
+#[derive(Clone, Copy, Debug)]
+pub enum MeasurePlotAxis {
+    AbsoluteLevel,
+    ResponseDifference,
+    HarmonicRelativeLevel,
+    PhaseRadians,
+    GroupDelaySeconds,
+    GroupDelayMilliseconds,
+}
+
+impl MeasurePlotAxis {
+    const fn unit(self) -> &'static str {
+        match self {
+            Self::AbsoluteLevel => "dBFS",
+            Self::ResponseDifference => "dB",
+            Self::HarmonicRelativeLevel => "dBc",
+            Self::PhaseRadians => "rad",
+            Self::GroupDelaySeconds => "s",
+            Self::GroupDelayMilliseconds => "ms",
+        }
+    }
+
+    pub(super) fn matches(self, series: &MeasureDisplaySeries) -> bool {
+        series.unit == self.unit()
+            && match self {
+                Self::PhaseRadians => series.id == "phase",
+                Self::GroupDelaySeconds | Self::GroupDelayMilliseconds => {
+                    series.id == "group_delay"
+                }
+                _ => true,
+            }
+    }
+}
