@@ -40,11 +40,24 @@ pub(super) struct SeriesState {
     pub(super) balance: Option<Arc<Stamped<ReferenceBalance>>>,
     pub(super) version: Option<Arc<Stamped<VersionPacket>>>,
     assembling: Option<Arc<PendingVersion>>,
+    pub(super) balance_barrier: u64,
+    pub(super) version_barrier: u64,
     balance_floor: u64,
     version_floor: u64,
 }
 
 impl SeriesState {
+    fn withdraw_balance(&mut self) {
+        self.balance = None;
+        self.balance_barrier = self.balance_barrier.wrapping_add(1);
+    }
+
+    fn withdraw_version(&mut self) {
+        self.assembling = None;
+        self.version = None;
+        self.version_barrier = self.version_barrier.wrapping_add(1);
+    }
+
     pub(super) fn set_balance(
         &mut self,
         input: Option<ReferenceBalance>,
@@ -52,13 +65,13 @@ impl SeriesState {
         now: Instant,
     ) -> bool {
         let Some(value) = input else {
-            self.balance = None;
+            self.withdraw_balance();
             return true;
         };
         if Some(value.reference_revision) != revision
             || value.snapshot_revision < self.balance_floor
         {
-            self.balance = None;
+            self.withdraw_balance();
             return false;
         }
         if value.snapshot_revision == self.balance_floor {
@@ -74,7 +87,7 @@ impl SeriesState {
                 }));
                 return true;
             }
-            self.balance = None;
+            self.withdraw_balance();
             return false; // A withdrawn or changed snapshot cannot be revived under the same number.
         }
         self.balance_floor = value.snapshot_revision;
@@ -92,8 +105,7 @@ impl SeriesState {
         now: Instant,
     ) -> bool {
         let Some(part) = input else {
-            self.assembling = None;
-            self.version = None;
+            self.withdraw_version();
             return true;
         };
         let matches = |packet: &VersionPacket| {
@@ -103,8 +115,7 @@ impl SeriesState {
         };
         if Some(part.reference_revision) != revision || part.snapshot_revision < self.version_floor
         {
-            self.assembling = None;
-            self.version = None;
+            self.withdraw_version();
             return false;
         }
         if let Some(old) = self.version.as_ref().filter(|old| matches(&old.value)) {
@@ -116,7 +127,7 @@ impl SeriesState {
                 }));
                 return true;
             }
-            self.version = None;
+            self.withdraw_version();
             return false;
         }
         if part.snapshot_revision > self.version_floor {
@@ -127,10 +138,10 @@ impl SeriesState {
                 .as_ref()
                 .is_some_and(|old| !old.value.key.same_control(&part.key))
             {
-                self.version = None;
+                self.withdraw_version();
             }
             if part.index != 0 {
-                self.version = None;
+                self.withdraw_version();
                 return false;
             }
             self.assembling = Some(Arc::new(PendingVersion {
@@ -145,7 +156,7 @@ impl SeriesState {
             }));
         }
         let Some(pending) = self.assembling.as_mut() else {
-            self.version = None;
+            self.withdraw_version();
             return false;
         };
         let open = now
@@ -156,8 +167,7 @@ impl SeriesState {
             || pending.expected != part.count
             || part.index as usize > pending.value.pieces.len()
         {
-            self.assembling = None;
-            self.version = None;
+            self.withdraw_version();
             return false;
         }
         let pending = Arc::make_mut(pending);
@@ -165,8 +175,7 @@ impl SeriesState {
             if *prior == part.json {
                 return true;
             }
-            self.assembling = None;
-            self.version = None;
+            self.withdraw_version();
             return false;
         }
         pending.value.pieces.push(part.json);

@@ -183,7 +183,9 @@ void KirinHyphaEditor::layoutReferenceAudition()
     const bool reference = observatoryDomain == hypha::observatory::Domain::reference
         && ! observatoryView.hybridVuVisible() && ! localBlindOpen && ! liveBlindOpen;
     const bool access = hypha::reference_ui::needsAccessPanel (referenceView.state());
-    processorRef.setReferenceViewPresented (reference && isVisible() && (getPeer() == nullptr || isShowing()), this);
+    const auto presented = reference && isVisible() && (getPeer() == nullptr || isShowing());
+    processorRef.setReferenceViewPresented (presented, this);
+    if (!presented || access) processorRef.stageReferenceSeriesWatch (nullptr, nullptr, this);
     const bool referenceWasVisible = referenceView.isVisible(), accessWasVisible = referenceAccessView.isVisible();
     referenceView.setVisible (reference && ! access);
     if (referenceView.isVisible() && ! referenceWasVisible) referenceView.toFront (false);
@@ -410,5 +412,11 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
     versionBlindView.setScreen (hypha::reference_ui::versionBlindScreen (referenceView.state(), versionBlindNotice));
     referenceAccessView.setOwned (processorRef.licenseIsOs());
     layoutReferenceAudition();
+    if (referenceView.isVisible() && isVisible() && (getPeer() == nullptr || isShowing()))
+    {
+        const auto selection = referenceView.watchVersionSelection();
+        processorRef.stageReferenceSeriesWatch (&referenceView.state(), &runtime, this,
+                                                 referenceView.watchVersionGroup(), &selection);
+    }
 }
 #endif

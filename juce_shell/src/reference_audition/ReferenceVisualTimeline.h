@@ -10,6 +10,8 @@
 namespace hypha::reference_audition
 {
 struct ReferenceWatchMeterReceipt;
+struct ReferenceWatchBalance;
+struct ReferenceWatchVersion;
 struct VisualBinding
 {
     std::shared_ptr<const RuntimeSource> source;
@@ -43,10 +45,26 @@ struct VisualPairBin
     KirinReferenceVisualBin a {}, b {};
     std::uint64_t pass = 0;
 };
+struct WatchObservationEnd
+{
+    std::int64_t sample = -1;
+    double observedAtMs = 0;
+    bool fresh (double now) const noexcept
+    {
+        const auto age = now - observedAtMs;
+        return sample >= 0 && age >= 0.0 && age < 1500.0;
+    }
+    void retain (std::int64_t next, double now) noexcept
+    {
+        if (next < 0) { *this = {}; return; }
+        if (sample != next) { sample = next; observedAtMs = now; }
+    }
+};
 struct VisualTimeline
 {
     VisualBinding binding;
     std::shared_ptr<const ReferenceWatchMeterReceipt> watchMeters; // immutable worker receipt, never the board handle
+    WatchObservationEnd watchAEnd, watchPairTickEnd, watchPairToneEnd;
     std::vector<VisualPairBin> bins;
     std::shared_ptr<const KirinSpectrumWindow> aKirin; // A の直近の窓（Kirin OS の Cue と同じ定義。長さは binding.aDisplayWindowBlocks）
     LiveWindowLoudness aTargetLoudness; // Fresh-filter Integrated of exactly aKirin's ticks.

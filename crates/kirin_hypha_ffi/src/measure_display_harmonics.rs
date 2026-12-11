@@ -55,9 +55,7 @@ pub(super) fn measured_harmonics(
         if point.state != MeasureState::Measured {
             continue;
         }
-        let Some(dbc) = point.value.filter(|n| n.is_finite()) else {
-            return None;
-        };
+        let dbc = point.value.filter(|n| n.is_finite())?;
         bands.measured_mask |= bit;
         bands.dbc[index] = dbc;
     }

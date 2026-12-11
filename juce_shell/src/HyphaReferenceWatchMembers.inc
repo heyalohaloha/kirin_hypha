@@ -23,6 +23,33 @@
     ReferenceWatchMetersSent referenceWatchMetersSent; // protected by the existing handleLock
     void clearReferenceWatchMetersLocked() noexcept;
     void stageReferenceWatchMetersLocked(const hypha::reference_audition::Snapshot*, std::uint64_t);
+    void stageReferenceSeriesWatch (const hypha::reference_ui::State*, const hypha::reference_audition::Snapshot*,
+                                    const void* editor, uint8_t versionGroup = 0,
+                                    const hypha::reference_audition::VisualViewChoice* selection = nullptr);
+    struct ReferenceWatchSeriesStage
+    {
+        const void* editor = nullptr;
+        uint64_t engine = 0, snapshot = 0;
+        juce::String key, selectionKey;
+        double observedAt = 0.0, capturedAt = 0.0, groupStartedAt = 0.0;
+        uint8_t requestedGroup = 0;
+        std::shared_ptr<const hypha::reference_audition::ReferenceWatchBalance> balance;
+        std::shared_ptr<const hypha::reference_audition::ReferenceWatchVersion> version;
+    };
+    struct ReferenceWatchSeriesSent
+    {
+        KirinHypha* handle = nullptr;
+        uint64_t engine = 0, revision = 0;
+        juce::String key;
+        bool balance = false, version = false;
+    };
+    ReferenceWatchSeriesStage referenceWatchSeriesStage;
+    ReferenceWatchSeriesSent referenceWatchSeriesSent; // guarded by handleLock
+    uint64_t referenceWatchSnapshot = 0; // message thread
+    void clearReferenceWatchOutputsLocked() noexcept;
+    void clearReferenceWatchSeriesLocked() noexcept;
+    void stageReferenceWatchOutputsLocked (const juce::String& role,
+        const hypha::reference_audition::Snapshot*, std::uint64_t revision);
     bool referenceLuAllowed() const;
     void clearReferenceCompareWatch();
     void serviceReferenceLu (const hypha::lu_needle::Facts*, const juce::String& scope = {},
