@@ -155,7 +155,13 @@ fn same_lap_since_presented(
         sides.pre_moved |= pre != presented || laps.1 != sides.presented_laps.1;
     }
     session.spectrum_wrap = Some(sides);
-    sides.post_moved == sides.pre_moved
+    let (post_lap_changed, pre_lap_changed) = (
+        laps.0 != sides.presented_laps.0,
+        laps.1 != sides.presented_laps.1,
+    );
+    // Motion to another endpoint in the same lap cannot account for an
+    // independently proved wrap on the other side.
+    sides.post_moved == sides.pre_moved && post_lap_changed == pre_lap_changed
 }
 
 fn joined_spectrum_status(
@@ -240,6 +246,7 @@ pub(super) fn store_joined_spectrum(
         }
         let can_republish_same_endpoint = same_lap && laps.0.is_some() && laps.1.is_some();
         if exact_endpoint_is_current
+            && same_lap
             && (can_republish_same_endpoint || session.last_presented_at.is_some())
         {
             if session.last_presented_at.is_none() {
@@ -260,6 +267,11 @@ pub(super) fn store_joined_spectrum(
         .is_some_and(|presented| now.duration_since(presented) < PRESENTATION_HOLD)
     {
         return;
+    }
+    if !same_lap {
+        // Retain the rollback boundary, not the expired display lease. The
+        // same endpoint can become available once both sides prove movement.
+        session.last_presented_at = None;
     }
     let status = joined_spectrum_status(coordinator, session, now, local, remote);
     coordinator.store_spectrum_view(status, None, local);
