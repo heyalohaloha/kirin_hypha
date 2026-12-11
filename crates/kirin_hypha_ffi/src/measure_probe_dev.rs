@@ -50,6 +50,7 @@ pub struct DevMeasureProbeReservation {
     expected_capture_frames: u64,
     planned_repeats: u8,
     completed_repeats: u8,
+    capture_channels: Option<usize>,
     active_repeat: Option<Arc<post_ingress::PostRepeatLease>>,
     owner_live: Arc<AtomicBool>,
     last_capture_id: u64,
@@ -112,6 +113,7 @@ impl DevMeasureProbeReservation {
             expected_capture_frames,
             planned_repeats,
             completed_repeats: 0,
+            capture_channels: None,
             active_repeat: None,
             owner_live: Arc::new(AtomicBool::new(true)),
             last_capture_id: 0,
@@ -177,6 +179,9 @@ impl DevMeasureProbeReservation {
         // of an observed block, even after a failed capture left partial PCM.
         if self.completed_repeats >= self.planned_repeats
             || capture_id.get() <= self.last_capture_id
+            || self
+                .capture_channels
+                .is_some_and(|layout| layout != channels)
         {
             return None;
         }
@@ -190,6 +195,9 @@ impl DevMeasureProbeReservation {
             Arc::clone(&self.owner_live),
             capture_deadline,
         )?;
+        // The run's observed layout is fixed by its first admitted repeat.
+        // A different mono/stereo layout needs a new owner-issued ticket.
+        self.capture_channels = Some(channels);
         self.last_capture_id = capture_id.get();
         self.active_repeat = Some(lease);
         Some((ingress, reader))
