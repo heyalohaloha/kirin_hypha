@@ -1,5 +1,6 @@
 #include "HyphaTimeHistoryPainter.h"
 #include "HyphaTimeAxisContract.h"
+#include "HyphaTimeHistoryObservedTrace.h"
 
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaTheme.h"
@@ -163,7 +164,7 @@ void paintPsrLane (juce::Graphics& g,
     g.drawHorizontalLine (juce::roundToInt (psrY (plot, reference, delta)),
                           plot.getX(), plot.getRight());
 
-    juce::Path path;
+    ObservedTrace trace;
     bool open = false;
     uint64_t previousGeneration = 0u;
     uint64_t previousRun = 0u;
@@ -180,14 +181,16 @@ void paintPsrLane (juce::Graphics& g,
         const auto y = psrY (plot, value, delta);
         const bool newRun = ! open || entry.generation != previousGeneration
                          || entry.run_id != previousRun;
-        if (newRun) path.startNewSubPath (x, y); else path.lineTo (x, y);
+        trace.add (x, y, newRun);
         open = true;
         previousGeneration = entry.generation;
         previousRun = entry.run_id;
     }
     // Copper is a thin-line colour: no glow band and no filled range under the trace.
     g.setColour (COL_COPPER.withAlpha (0.92f));
-    g.strokePath (path, juce::PathStrokeType (1.1f, juce::PathStrokeType::curved,
+    trace.finish();
+    g.fillPath (trace.isolated);
+    g.strokePath (trace.line, juce::PathStrokeType (1.1f, juce::PathStrokeType::curved,
                                                juce::PathStrokeType::rounded));
 
     g.setColour (COL_TEXT_TERTIARY);
@@ -299,11 +302,9 @@ void paintMetric (juce::Graphics& g,
                  meter_context::ScaleMode scaleMode,
                  presentation::Context presentation)
 {
-    juce::Path mean;
+    ObservedTrace mean;
     juce::Path ranges;
-    juce::Path isolated;
     bool open = false;
-    bool lastRunIsSingle = false;
     uint64_t previousGeneration = 0u;
     uint64_t previousRun = 0u;
     float lastX = 0.0f;
@@ -333,16 +334,7 @@ void paintMetric (juce::Graphics& g,
         const float y = yFor (plot, visual.metric, range.mean, delta, scaleMode);
         const bool newRun = ! open || entry.generation != previousGeneration
                          || entry.run_id != previousRun;
-        if (newRun)
-        {
-            // An older one-point run has no stroke; keep that factual point, not a bridge.
-            if (lastRunIsSingle)
-                isolated.addEllipse (lastX - 0.9f, lastY - 0.9f, 1.8f, 1.8f);
-            mean.startNewSubPath (x, y);
-        }
-        else
-            mean.lineTo (x, y);
-        lastRunIsSingle = newRun;
+        mean.add (x, y, newRun);
         open = true;
         previousGeneration = entry.generation;
         previousRun = entry.run_id;
@@ -355,12 +347,12 @@ void paintMetric (juce::Graphics& g,
     g.setColour (visual.colour.withAlpha (0.16f));
     g.fillPath (ranges);
     g.setColour (visual.colour.withAlpha (0.14f));
-    g.strokePath (mean, juce::PathStrokeType (visual.glowWidth,
+    g.strokePath (mean.line, juce::PathStrokeType (visual.glowWidth,
                                                juce::PathStrokeType::curved,
                                                juce::PathStrokeType::rounded));
     g.setColour (visual.colour.withAlpha (0.92f));
-    g.fillPath (isolated);
-    g.strokePath (mean, juce::PathStrokeType (visual.lineWidth,
+    g.fillPath (mean.isolated);
+    g.strokePath (mean.line, juce::PathStrokeType (visual.lineWidth,
                                                juce::PathStrokeType::curved,
                                                juce::PathStrokeType::rounded));
     if (haveLast)
