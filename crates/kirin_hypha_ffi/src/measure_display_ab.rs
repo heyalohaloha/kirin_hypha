@@ -102,6 +102,18 @@ impl KirinMeasureDisplayOwner {
             .current_result()
             .ok_or(AbSelectionError::NoCurrentAcceptedResult)?;
         let source = accepted.document();
+        // Reopening the same immutable result can issue a different display
+        // ticket, but does not create a second independent measurement.
+        let other = match slot {
+            Slot::A => Slot::B,
+            Slot::B => Slot::A,
+        };
+        if self
+            .pinned_measure(other)
+            .is_some_and(|pinned| pinned.document() == source)
+        {
+            return Err(AbSelectionError::AlreadyPinnedToOtherSlot);
+        }
         // Display labels have a smaller budget than the immutable document.
         // A long or missing title cannot invalidate an accepted measurement.
         let label: String = [source.condition_name.as_str(), source.pair_name.as_str()]

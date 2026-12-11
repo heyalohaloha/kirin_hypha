@@ -77,16 +77,17 @@ void KirinHyphaProcessorBase::stageWatchChainAb (uint64_t window, const KirinWat
     const bool candidate = candidateCompareActive();
     const auto at = liveCompare.candidate.watchReturnProvenAt.load (std::memory_order_acquire);
     const auto now = callbackWallNanos();
-    const bool returnProven = at && now >= at && now - at <= 1'500'000'000ull
-        && !formatChangeHeld.load (std::memory_order_acquire);
     packet.format_epoch = liveCompare.formatGeneration.load (std::memory_order_acquire);
+    const bool formatHeld = formatChangeHeld.load (std::memory_order_acquire);
+    const bool returnProven = at && now >= at && now - at <= 1'500'000'000ull
+        && !formatHeld && packet.format_epoch == liveCompare.candidate.watchReturnFormatEpoch;
     const auto rate = preparedFormat.sampleRate;
     packet.rate = std::isfinite (rate) && rate >= 8000 && rate <= 384000 ? static_cast<uint32_t> (rate) : 0u;
     const auto channels = getTotalNumInputChannels();
     packet.channels = channels == 1 || channels == 2 ? static_cast<uint8_t> (channels) : 0u;
     const bool running = heartbeatLive() && hostTransportReport() == HostTransportReport::playing
         && !candidateHostInactive() && !candidateBypassed() && !status.interrupted && !status.finishing;
-    const bool qualified = candidate && status.active && running && status.verdict == Verdict::accepted
+    const bool qualified = candidate && status.active && running && !formatHeld && status.verdict == Verdict::accepted
         && ! status.timingReentryPending && !status.preWaiting && referenceOutputSlot() == 0
         && (! status.preSelected || status.preAudible);
     if (candidate)
@@ -99,7 +100,7 @@ void KirinHyphaProcessorBase::stageWatchChainAb (uint64_t window, const KirinWat
     }
     if (status.observation == RecoveryReason::formatChanged || (candidate && status.reason == RecoveryReason::formatChanged && !qualified))
     { packet.format_state = 2u; packet.reason = 4u; }
-    else if (formatChangeHeld.load (std::memory_order_acquire)) packet.format_state = 3u;
+    else if (formatHeld) packet.format_state = 3u;
     else if (qualified) packet.format_state = 1u;
     if (candidateTailPending()) { packet.return_state = 1u; packet.tail_proof = 1u; }
     else if (candidateReturning()) { packet.return_state = 2u; packet.tail_proof = 1u; }

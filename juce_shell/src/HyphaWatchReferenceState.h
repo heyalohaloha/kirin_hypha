@@ -3,13 +3,22 @@
 #include "kirin_hypha_display_ffi.h"
 #include <algorithm>
 #include <iterator>
+#include <juce_cryptography/juce_cryptography.h>
 
 namespace hypha::watch_reference_state
 {
 inline uint64_t opaque (const char* kind, const juce::String& id)
 {
+    if (id.isEmpty()) return 0;
+    // These keys are comparable only within this process; paired recipients
+    // must not receive a raw ID or a reversible polynomial string token.
     static const auto secret = juce::Uuid().toString();
-    return id.isEmpty() ? 0u : static_cast<uint64_t> ((secret + ":" + kind + ":" + id).hashCode64());
+    const auto material = juce::String (kind) + ":" + id + ":" + secret;
+    const auto digest = juce::SHA256 (material.toRawUTF8(), material.getNumBytesAsUTF8()).getRawData();
+    const auto* bytes = static_cast<const uint8_t*> (digest.getData());
+    uint64_t compact = 0;
+    for (unsigned i = 0; i < 8; ++i) compact = (compact << 8) | bytes[i];
+    return compact;
 }
 inline uint8_t roleCode (int slot) noexcept { return slot == 1 ? 3u : slot == 2 ? 2u : slot == 3 ? 1u : 0u; }
 

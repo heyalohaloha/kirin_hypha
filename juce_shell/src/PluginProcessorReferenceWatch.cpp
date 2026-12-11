@@ -238,7 +238,15 @@ void KirinHyphaProcessorBase::stageReferenceWatchOutputsLocked (const juce::Stri
         kirin_hypha_watch_reference_version_state (hyphaHandle, &version, sizeof (version));
     }
     else kirin_hypha_watch_reference_version_state (hyphaHandle, nullptr, 0);
-    if (!(age >= 0.0 && age < 1500.0)) return; // Existing captured plots have a separate clock.
+    // Expire the captured plots on their own clock; keep the separately
+    // witnessed Version switching state above, which did not use this capture.
+    if (!(age >= 0.0 && age < 1500.0))
+    {
+        if (prior.balance) kirin_hypha_watch_set_reference_balance (hyphaHandle, 0, nullptr, 0);
+        if (prior.version) kirin_hypha_watch_set_reference_version (hyphaHandle, 0, nullptr, 0);
+        prior = {};
+        return;
+    }
     // Rust owns the immutable packet after admission and rotates its parts
     // independently. Do not rebuild it or renew its age on a service repaint.
     if (prior.snapshot == stage.snapshot

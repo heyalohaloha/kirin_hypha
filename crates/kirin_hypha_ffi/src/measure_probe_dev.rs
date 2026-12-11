@@ -12,7 +12,7 @@ use std::{
 use kirin_measure::{
     measure_export::Source,
     measure_probe_delay::{DelayError, PilotTake},
-    measure_probe_gate::{ProbeGate, Route},
+    measure_probe_gate::{ProbeGate, ProbeRenderClock, Route},
     measure_probe_post_mute::PostMute,
     measure_probe_signal::ProbeTable,
     measure_probe_stages::{ProbeStages, StageState, Trial},
@@ -28,6 +28,8 @@ use crate::measure_display_ffi::{KirinMeasureDisplayOwner, MeasureCompletion};
 #[path = "measure_probe_post_ingress.rs"]
 pub mod post_ingress;
 use post_ingress::{FinishedPostCapture, PostCapturePoll, PostCaptureReader};
+#[path = "measure_probe_dev_pilot.rs"]
+mod pilot;
 
 const PILOT_PENDING: u8 = 0;
 const PILOT_ADMITTED: u8 = 1;
@@ -38,6 +40,8 @@ const PILOT_REJECTED: u8 = 2;
 pub struct DevPilotWorker {
     reader: PostCaptureReader,
     delivered: Option<FinishedPostCapture>,
+    max_pre_roll: usize,
+    max_lag: usize,
     verdict: Arc<AtomicU8>,
 }
 
@@ -92,6 +96,7 @@ pub struct DevMeasureProbeReservation {
     pilot_turn: Option<(Instant, Arc<AtomicU8>)>,
     owner_live: Arc<AtomicBool>,
     last_capture_id: u64,
+    last_observed_pre_span: Option<(ProbeRenderClock, i64)>,
     callback_watermark_ns: Arc<AtomicU64>,
     sample_rate_hz: u32,
     limit_cdbfs: i16,
@@ -179,6 +184,7 @@ impl DevMeasureProbeReservation {
             pilot_turn: None,
             owner_live,
             last_capture_id: 0,
+            last_observed_pre_span: None,
             callback_watermark_ns: Arc::new(AtomicU64::new(0)),
             sample_rate_hz,
             limit_cdbfs,
@@ -223,6 +229,7 @@ impl DevMeasureProbeReservation {
         &mut self,
         capture_id: NonZeroU64,
         channels: usize,
+        capture_frames: u64,
         capture_deadline: Instant,
     ) -> Option<(post_ingress::PostIngress, post_ingress::PostCaptureReader)> {
         if self.service_run_deadline()
@@ -269,7 +276,7 @@ impl DevMeasureProbeReservation {
             self.binding,
             capture_id,
             channels,
-            self.expected_capture_frames,
+            capture_frames,
             self.sample_rate_hz,
             Arc::clone(&self.callback_watermark_ns),
             Arc::clone(&self.owner_live),
@@ -288,9 +295,21 @@ impl DevMeasureProbeReservation {
         &mut self,
         capture_id: NonZeroU64,
         channels: usize,
+        max_pre_roll: u32,
+        max_lag: u32,
         capture_deadline: Instant,
     ) -> Option<(post_ingress::PostIngress, DevPilotWorker)> {
-        let (ingress, reader) = self.prepare_post_repeat(capture_id, channels, capture_deadline)?;
+        // These margins are local capture budgets, not part of the emitted
+        // signal nor evidence that the program ran. The POST reader must
+        // reserve real samples, never pad the pilot search at a boundary.
+        if max_pre_roll > self.sample_rate_hz || max_lag > self.sample_rate_hz * 2 {
+            return None;
+        }
+        let capture_frames = self
+            .expected_capture_frames
+            .checked_add(u64::from(max_pre_roll) + u64::from(max_lag))?;
+        let (ingress, reader) =
+            self.prepare_post_repeat(capture_id, channels, capture_frames, capture_deadline)?;
         let verdict = Arc::new(AtomicU8::new(PILOT_PENDING));
         self.pilot_turn = Some((capture_deadline, Arc::clone(&verdict)));
         Some((
@@ -298,6 +317,8 @@ impl DevMeasureProbeReservation {
             DevPilotWorker {
                 reader,
                 delivered: None,
+                max_pre_roll: max_pre_roll as usize,
+                max_lag: max_lag as usize,
                 verdict,
             },
         ))
@@ -311,7 +332,6 @@ impl DevMeasureProbeReservation {
         worker: &mut DevPilotWorker,
         emitted: Option<&WrittenProbeSpan>,
         channel: usize,
-        max_lag: usize,
     ) -> DevPilotWorkerTurn {
         let Some(lease_live) = self
             .active_repeat
@@ -334,7 +354,6 @@ impl DevMeasureProbeReservation {
             || self
                 .capture_channels
                 .is_none_or(|channels| channel >= channels)
-            || max_lag > self.sample_rate_hz as usize * 2
         {
             return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
         }
@@ -355,7 +374,13 @@ impl DevMeasureProbeReservation {
         let Some(capture) = worker.delivered.take() else {
             return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
         };
-        let observed = self.inspect_initial_pilot(&capture, emitted, channel, max_lag);
+        let observed = self.inspect_initial_pilot(
+            &capture,
+            emitted,
+            channel,
+            worker.max_pre_roll,
+            worker.max_lag,
+        );
         // Correlation may cross the repeat boundary even if the whole run
         // still has time. Do not count a proof completed after this lease.
         if self.service_run_deadline()
@@ -370,6 +395,7 @@ impl DevMeasureProbeReservation {
         }
         match observed {
             Ok(take) => {
+                self.last_observed_pre_span = Some(emitted.range());
                 worker.verdict.store(PILOT_ADMITTED, Ordering::Release);
                 DevPilotWorkerTurn::Observed(take)
             }
@@ -378,80 +404,6 @@ impl DevMeasureProbeReservation {
                 DevPilotWorkerTurn::Unavailable(reason)
             }
         }
-    }
-
-    /// Non-RT worker: inspect one actual initial safety pilot, independently
-    /// of whether the measured POST output itself was muted.
-    /// Does not certify absence of leakage or authorize the next stage.
-    fn inspect_initial_pilot(
-        &self,
-        captured: &post_ingress::FinishedPostCapture,
-        emitted: &WrittenProbeSpan,
-        channel: usize,
-        max_lag: usize,
-    ) -> Result<PilotTake, DelayError> {
-        let trial = emitted.trial();
-        if !captured
-            .binding()
-            .accepts(self.binding.ticket, self.binding.trial)
-            || trial != self.binding.trial
-            || channel >= captured.channels()
-            || captured.sample_rate_hz() != self.sample_rate_hz
-            || max_lag > self.sample_rate_hz as usize * 2
-            || !self.owner_live.load(Ordering::Acquire)
-        {
-            return Err(DelayError::NoProof);
-        }
-        let post_host = captured.host_span().ok_or(DelayError::NoProof)?;
-        let (pre_start, pre_end) = emitted.range();
-        if post_host.source != pre_start.source
-            || post_host.clock_id != pre_start.clock_id
-            || post_host.epoch != pre_start.epoch
-        {
-            return Err(DelayError::NoProof);
-        }
-        if pre_end.checked_sub(pre_start.position) != Some(self.reference.samples().len() as i64)
-            || !emitted.matches_program_digest(self.initial_program)
-        {
-            return Err(DelayError::NoProof);
-        }
-        let pilot = &self.initial_pilot;
-        // Align the search to where the PRE actually emitted, with a
-        // bounded lag budget. Never construct missing samples at an edge.
-        let offset = pre_start
-            .position
-            .checked_sub(post_host.start)
-            .and_then(|n| usize::try_from(n).ok())
-            .ok_or(DelayError::NoProof)?;
-        let requested = pilot
-            .len()
-            .checked_add(max_lag)
-            .ok_or(DelayError::Invalid)?;
-        let channels = captured.channels();
-        let pcm = captured.samples().ok_or(DelayError::NoProof)?;
-        let end = offset.checked_add(requested).ok_or(DelayError::Invalid)?;
-        let selected = pcm
-            .get(
-                offset.checked_mul(channels).ok_or(DelayError::Invalid)?
-                    ..end.checked_mul(channels).ok_or(DelayError::Invalid)?,
-            )
-            .ok_or(DelayError::NoProof)?;
-        let mono: Vec<_> = selected
-            .chunks_exact(channels)
-            .map(|frame| frame[channel])
-            .collect();
-        let take = PilotTake::from_capture(
-            trial.route,
-            captured.capture_id().get(),
-            self.sample_rate_hz,
-            pilot,
-            &mono,
-            max_lag,
-        )?;
-        self.owner_live
-            .load(Ordering::Acquire)
-            .then_some(take)
-            .ok_or(DelayError::NoProof)
     }
 
     /// Service even when no POST reader can start. Expiry retires the exact

@@ -234,6 +234,7 @@ void KirinHyphaProcessorBase::serviceCandidateCompare()
                 && state.quietFrames.load() >= static_cast<std::uint64_t> (preparedFormat.sampleRate * 4.0);
             if (proven)
             {
+                state.watchReturnFormatEpoch = liveCompare.formatGeneration.load (std::memory_order_acquire);
                 state.watchReturnProvenAt.store (callbackWallNanos(), std::memory_order_release);
                 state.tailHold.clear();
                 state.tail.store (0, std::memory_order_release); state.tailPre.clear(); state.tailWithdrawal.reset();
@@ -308,7 +309,7 @@ void KirinHyphaProcessorBase::serviceCandidateCompare()
                 && state.quietFrames.load() >= static_cast<std::uint64_t> (preparedFormat.sampleRate * 4.0));
             if (!stillProven && !expired) return;
             // Ended by the deadline alone: the tail stays out of PRE's alignment until it is proven.
-            if (stillProven) { state.watchReturnProvenAt.store (callbackWallNanos(), std::memory_order_release); state.tailHold.clear(); state.returnObserver.retire(); state.returnObserver.collect(); }
+            if (stillProven) { state.watchReturnFormatEpoch = liveCompare.formatGeneration.load (std::memory_order_acquire); state.watchReturnProvenAt.store (callbackWallNanos(), std::memory_order_release); state.tailHold.clear(); state.returnObserver.retire(); state.returnObserver.collect(); }
             else
             {
                 state.tailPre = state.originalPre;
