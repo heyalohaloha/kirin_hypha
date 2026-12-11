@@ -142,7 +142,11 @@ pub(super) fn append(
             }
         })
     };
-    let tp_window = snapshot.stereo.true_peak_full_400ms
+    // B08 describes the left/right measuring aperture, not a mono Centre window.
+    let has_lr_role = snapshot.layout.index_of(ChannelRole::Left).is_some()
+        || snapshot.layout.index_of(ChannelRole::Right).is_some();
+    let tp_window = has_lr_role
+        && snapshot.stereo.true_peak_full_400ms
         && snapshot.continuous_observed_frames >= u64::from(snapshot.sample_rate / 10 * 4);
     let tp = |role| {
         tp_window
