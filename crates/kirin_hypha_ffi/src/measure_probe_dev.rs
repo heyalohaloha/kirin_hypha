@@ -84,6 +84,7 @@ pub struct DevMeasureProbeReservation {
     binding: ProbeRunBinding,
     stages: ProbeStages,
     expected_capture_frames: u64,
+    run_deadline: Instant,
     planned_repeats: u8,
     completed_repeats: u8,
     capture_channels: Option<usize>,
@@ -109,8 +110,9 @@ impl DevMeasureProbeReservation {
         route: Route,
         limit_cdbfs: i16,
         planned_points: NonZeroU32,
+        run_deadline: Instant,
     ) -> Option<Self> {
-        if context.source != Source::Signal {
+        if context.source != Source::Signal || Instant::now() >= run_deadline {
             return None;
         }
         let stages = ProbeStages::prepare(route, limit_cdbfs)?;
@@ -137,6 +139,9 @@ impl DevMeasureProbeReservation {
             .plan
             .build_recorded_probe_reference(sample_rate_hz)
             .ok()?;
+        if Instant::now() >= run_deadline {
+            return None;
+        }
         let completion = owner.begin_local_result(context, planned_points)?;
         // The mutable owner is exclusive throughout this reservation; this is
         // the generation just issued by begin_local_result, not a UI selection.
@@ -149,6 +154,7 @@ impl DevMeasureProbeReservation {
             binding: ProbeRunBinding { trial, ticket },
             stages,
             expected_capture_frames,
+            run_deadline,
             planned_repeats,
             completed_repeats: 0,
             capture_channels: None,
@@ -200,7 +206,10 @@ impl DevMeasureProbeReservation {
         channels: usize,
         capture_deadline: Instant,
     ) -> Option<(post_ingress::PostIngress, post_ingress::PostCaptureReader)> {
-        if !self.owner_live.load(Ordering::Acquire) {
+        if self.service_run_deadline()
+            || !self.owner_live.load(Ordering::Acquire)
+            || capture_deadline > self.run_deadline
+        {
             return None;
         }
         if let Some(active) = self.active_repeat.as_ref() {
@@ -277,7 +286,7 @@ impl DevMeasureProbeReservation {
     /// in flight. Holding a capture here neither mints a witness nor clears
     /// the owner; a foreign reader or cancelled owner cannot observe it.
     pub fn poll_initial_pilot(
-        &self,
+        &mut self,
         worker: &mut DevPilotWorker,
         emitted: Option<&WrittenProbeSpan>,
         channel: usize,
@@ -290,7 +299,7 @@ impl DevMeasureProbeReservation {
         else {
             return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
         };
-        if !lease_live || !self.owner_live.load(Ordering::Acquire) {
+        if self.service_run_deadline() || !lease_live || !self.owner_live.load(Ordering::Acquire) {
             worker.delivered = None;
             let _ = worker.verdict.compare_exchange(
                 PILOT_PENDING,
@@ -325,7 +334,12 @@ impl DevMeasureProbeReservation {
         let Some(capture) = worker.delivered.take() else {
             return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
         };
-        match self.inspect_initial_pilot(&capture, emitted, channel, max_lag) {
+        let observed = self.inspect_initial_pilot(&capture, emitted, channel, max_lag);
+        if self.service_run_deadline() {
+            worker.verdict.store(PILOT_REJECTED, Ordering::Release);
+            return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
+        }
+        match observed {
             Ok(take) => {
                 worker.verdict.store(PILOT_ADMITTED, Ordering::Release);
                 DevPilotWorkerTurn::Observed(take)
@@ -340,7 +354,7 @@ impl DevMeasureProbeReservation {
     /// Non-RT worker: inspect one actual initial safety pilot, independently
     /// of whether the measured POST output itself was muted.
     /// Does not certify absence of leakage or authorize the next stage.
-    pub fn inspect_initial_pilot(
+    fn inspect_initial_pilot(
         &self,
         captured: &post_ingress::FinishedPostCapture,
         emitted: &WrittenProbeSpan,
@@ -415,6 +429,19 @@ impl DevMeasureProbeReservation {
             .load(Ordering::Acquire)
             .then_some(take)
             .ok_or(DelayError::NoProof)
+    }
+
+    /// Service even when no POST reader can start. Expiry retires the exact
+    /// reservation once and never reports a completed measurement.
+    pub fn service_run_deadline(&mut self) -> bool {
+        if Instant::now() < self.run_deadline {
+            return false;
+        }
+        self.owner_live.store(false, Ordering::Release);
+        if let Some(endpoint) = self.completion.take() {
+            let _ = endpoint.fail(RunFailure::SourceUnavailable);
+        }
+        true
     }
 
     /// Consume the lease without allowing the caller to fabricate a completion.
