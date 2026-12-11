@@ -122,19 +122,20 @@ impl WatchMetadata {
         let prior = row.meter_run_summary.as_deref();
         if let Some(input) = input.filter(|_| allowed) {
             let key = (input.epoch, input.generation, input.run, input.last);
-            if prior.is_some_and(|p| p.key == key) {
-                return;
-            }
             if let Some(json) = input
                 .wire()
                 .and_then(|wire| serde_json::to_string(&wire).ok())
                 .filter(|v| v.len() <= 1536)
             {
-                Arc::make_mut(&mut row).meter_run_summary = Some(Arc::new(StampedRun {
-                    at: Instant::now(),
-                    key,
-                    json,
-                }));
+                let same_end = prior.filter(|p| p.key == key);
+                if same_end.is_some_and(|p| p.json == json) {
+                    return;
+                }
+                // RUN range edits can change the displayed aggregate without
+                // creating one new observation. Do not refresh its lifetime.
+                let at = same_end.map_or_else(Instant::now, |p| p.at);
+                Arc::make_mut(&mut row).meter_run_summary =
+                    Some(Arc::new(StampedRun { at, key, json }));
                 return;
             }
         }
