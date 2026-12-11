@@ -49,6 +49,9 @@ pub use ab::{AbOverlayRowError, AbSelectionError};
 mod geometry;
 pub use geometry::{MeasureEvidencePoint, MeasurePlotAxis, MeasurePlotGeometry};
 
+#[path = "measure_display_file_ffi.rs"]
+mod file_ffi;
+
 type TerminalResult = Result<Box<MeasureDocument>, RunFailure>;
 type PendingResult = (MeasureTicket, Receiver<TerminalResult>, Arc<AtomicBool>);
 

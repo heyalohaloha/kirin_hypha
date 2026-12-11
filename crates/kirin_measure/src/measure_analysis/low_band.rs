@@ -299,3 +299,122 @@ pub fn coherent_low_harmonics(
     }
     Some(harmonics)
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ModulationControl {
+    HighOnly,
+    LowOnly,
+    Both,
+}
+
+/// Amplitudes from the same narrow high-band extractor. Trial IDs identify
+/// independent recorded controls; stimulus grid is the already witnessed cue,
+/// not a wall-clock timestamp or the UI's selected plotting range.
+pub struct HighBandEnvelope<'a> {
+    pub control: ModulationControl,
+    pub trial_id: std::num::NonZeroU64,
+    pub stimulus_grid: std::num::NonZeroU64,
+    pub relative_first_frame: i64,
+    pub sample_rate_hz: u32,
+    pub hop_frames: u32,
+    pub amplitudes: &'a [f32],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ControlledModulation {
+    pub observed_depth_db: f64,
+    pub high_only_depth_db: f64,
+    pub observed_low_cycles: f64,
+}
+
+/// Distinguishes invalid observation from a measured 0 dB modulation depth.
+/// A strong direct harmonic in the low-only control does not prove pumping.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ModulationRejection {
+    InvalidObservation,
+    LowCycleCoverage,
+    HighOnlyUnstable,
+    DirectHighBandEnergy,
+    MixedBelowFloor,
+}
+
+/// Compare three independent trials of the same planned cue. The caller must
+/// have separately qualified actual stimulus arrival, gains, carrier frequency
+/// and extraction. A matched sample grid alone does not establish any of them.
+pub fn controlled_high_band_modulation(
+    high_only: &HighBandEnvelope<'_>,
+    low_only: &HighBandEnvelope<'_>,
+    both: &HighBandEnvelope<'_>,
+    low_frequency_hz: f64,
+    high_frequency_hz: f64,
+    calibrated_floor: f32,
+    control_depth_limit_db: f64,
+) -> Result<ControlledModulation, ModulationRejection> {
+    use ModulationRejection::*;
+    let same_grid = |other: &HighBandEnvelope<'_>| {
+        high_only.stimulus_grid == other.stimulus_grid
+            && high_only.relative_first_frame == other.relative_first_frame
+            && high_only.sample_rate_hz == other.sample_rate_hz
+            && high_only.hop_frames == other.hop_frames
+            && high_only.amplitudes.len() == other.amplitudes.len()
+    };
+    if high_only.control != ModulationControl::HighOnly
+        || low_only.control != ModulationControl::LowOnly
+        || both.control != ModulationControl::Both
+        || high_only.trial_id == low_only.trial_id
+        || high_only.trial_id == both.trial_id
+        || low_only.trial_id == both.trial_id
+        || !same_grid(low_only)
+        || !same_grid(both)
+        || !(8_000..=384_000).contains(&high_only.sample_rate_hz)
+        || high_only.hop_frames == 0
+        || !(30.0..=120.0).contains(&low_frequency_hz)
+        || !(high_frequency_hz > 2.0 * low_frequency_hz
+            && high_frequency_hz + low_frequency_hz < f64::from(high_only.sample_rate_hz) * 0.5)
+        || !calibrated_floor.is_finite()
+        || calibrated_floor <= 0.0
+        || !control_depth_limit_db.is_finite()
+        || control_depth_limit_db < 0.0
+    {
+        return Err(InvalidObservation);
+    }
+    let elapsed_frames = high_only
+        .amplitudes
+        .len()
+        .checked_sub(1)
+        .and_then(|points| i64::try_from(points).ok())
+        .and_then(|points| points.checked_mul(i64::from(high_only.hop_frames)))
+        .filter(|offset| {
+            high_only
+                .relative_first_frame
+                .checked_add(*offset)
+                .is_some()
+        })
+        .ok_or(InvalidObservation)?;
+    let seconds_per_step = f64::from(high_only.hop_frames) / f64::from(high_only.sample_rate_hz);
+    let observed_low_cycles =
+        elapsed_frames as f64 * low_frequency_hz / f64::from(high_only.sample_rate_hz);
+    if observed_low_cycles < 2.0 || seconds_per_step * low_frequency_hz > 0.25 {
+        return Err(LowCycleCoverage);
+    }
+    if low_only
+        .amplitudes
+        .iter()
+        .any(|v| !v.is_finite() || *v < 0.0)
+    {
+        return Err(InvalidObservation);
+    }
+    if low_only.amplitudes.iter().any(|v| *v >= calibrated_floor) {
+        return Err(DirectHighBandEnergy);
+    }
+    let reference = physical_modulation_depth_db(high_only.amplitudes, calibrated_floor)
+        .filter(|depth| *depth <= control_depth_limit_db)
+        .ok_or(HighOnlyUnstable)?;
+    let observed =
+        physical_modulation_depth_db(both.amplitudes, calibrated_floor).ok_or(MixedBelowFloor)?;
+    Ok(ControlledModulation {
+        observed_depth_db: observed,
+        high_only_depth_db: reference,
+        observed_low_cycles,
+    })
+}

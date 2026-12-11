@@ -1,7 +1,13 @@
-//! Non-RT owner-side lifecycle for a future local file chooser.
-//! No C ABI is published until the product has a designated adapter owner.
+//! Non-RT owner-side lifecycle for the local file chooser.
 
-use std::{io, sync::Arc};
+use kirin_measure::measure_result_owner::MeasureTicket;
+use std::{
+    io,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+};
 
 use kirin_measure::measure_result_owner::adapter::{
     ExportIntent, MeasureResultAdapter, PrepareExportError, SelectedExportError,
@@ -15,9 +21,56 @@ pub struct MeasureFileRequest(Arc<u8>);
 #[derive(Default)]
 pub struct MeasureFileRequests {
     pending: Option<(MeasureFileRequest, ExportIntent)>,
+    bridge_request: Option<(u64, MeasureFileRequest)>,
+    presented: Option<(MeasureTicket, u64)>,
+}
+
+fn next_presentation_id() -> Option<u64> {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
+        old.checked_add(1)
+    })
+    .ok()
+    .map(|old| old + 1)
 }
 
 impl MeasureFileRequests {
+    pub(crate) fn presentation(&mut self, ticket: MeasureTicket) -> u64 {
+        if let Some((current, presented)) = self.presented {
+            if current == ticket {
+                return presented;
+            }
+        }
+        let Some(presented) = next_presentation_id() else {
+            return 0;
+        };
+        self.presented = Some((ticket, presented));
+        presented
+    }
+
+    pub(crate) fn prepare_bridge(
+        &mut self,
+        adapter: &mut MeasureResultAdapter,
+        ticket: MeasureTicket,
+        presentation: u64,
+    ) -> Option<u64> {
+        if self.presented != Some((ticket, presentation)) {
+            return None;
+        }
+        let id = next_presentation_id()?;
+        let request = self.prepare(adapter).ok()?;
+        self.bridge_request = Some((id, request));
+        self.presented = Some((ticket, presentation));
+        Some(id)
+    }
+
+    pub(crate) fn take_bridge(&mut self, id: u64) -> Option<MeasureFileRequest> {
+        if self.bridge_request.as_ref().map(|(pending, _)| *pending) != Some(id) {
+            return None;
+        }
+        self.bridge_request.take().map(|(_, request)| request)
+    }
+
     pub fn prepare(
         &mut self,
         adapter: &mut MeasureResultAdapter,
@@ -64,6 +117,8 @@ impl MeasureFileRequests {
 
     /// Use on selection retirement and before the adapter owner is destroyed.
     pub fn retire(&mut self, adapter: &mut MeasureResultAdapter) {
+        self.bridge_request = None;
+        self.presented = None;
         if let Some((_, intent)) = self.pending.take() {
             adapter.cancel_export(intent);
         }

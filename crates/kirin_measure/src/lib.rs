@@ -106,6 +106,9 @@ mod record_spool;
 pub mod record_take;
 pub mod record_writer;
 mod record_writer_claim;
+pub mod reference_board_chain;
+pub mod reference_board_receipt;
+mod reference_board_spectrum;
 pub mod reference_gain;
 pub mod resampler;
 pub mod reservation;
@@ -116,6 +119,7 @@ pub mod spectrum_exchange;
 mod spectrum_exchange_worker;
 mod spectrum_mid_side;
 pub mod spectrum_runtime;
+mod spectrum_runtime_assemblers;
 pub mod stereo_meter;
 pub mod storage;
 mod sync_recovery;
@@ -344,7 +348,6 @@ impl IdentityLifecycle {
         self.refcount.load(Ordering::SeqCst)
     }
 }
-
 static IDENTITY_LIFECYCLE: IdentityLifecycle = IdentityLifecycle::new();
 
 /// project_uuid / daw_session_id セルを空に戻す（内側 `String` を clear）。

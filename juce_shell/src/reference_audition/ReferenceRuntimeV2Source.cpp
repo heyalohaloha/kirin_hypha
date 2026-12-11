@@ -5,6 +5,7 @@
 
 #include <charconv>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <regex>
 #include <set>
@@ -92,10 +93,24 @@ namespace hypha::reference_audition
             if (stream == nullptr || ! stream->openedOk())
                 return false;
             bytes.setSize (static_cast<size_t> (receipt.bytes), false);
-            if (stream->read (bytes.getData(), static_cast<int> (receipt.bytes)) != receipt.bytes
+            auto* buffer = static_cast<char*> (bytes.getData());
+            for (int offset = 0; offset < receipt.bytes;)
+            {
+                const auto received = stream->read (buffer + offset, static_cast<int> (receipt.bytes) - offset);
+                if (received <= 0) return false;
+                offset += received;
+            }
+            // The receipt covers the entire opened stream, not a prefix of a
+            // file that grew after the path's size was read.
+            char extra {};
+            if (stream->read (&extra, 1) != 0 || stream->getStatus().failed()
                 || juce::SHA256 (bytes).toHexString() != receipt.sha256)
                 return false;
             const auto* raw = static_cast<const char*> (bytes.getData());
+            // JSON cannot contain a raw NUL. Reject before JUCE's text view
+            // can interpret a valid-looking prefix as the complete document.
+            if (std::memchr (raw, 0, static_cast<size_t> (receipt.bytes)) != nullptr)
+                return false;
             if (receipt.bytes >= 3 && static_cast<unsigned char> (raw[0]) == 0xef
                 && static_cast<unsigned char> (raw[1]) == 0xbb
                 && static_cast<unsigned char> (raw[2]) == 0xbf)

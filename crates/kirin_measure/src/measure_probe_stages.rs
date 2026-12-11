@@ -90,13 +90,10 @@ impl ProbeStages {
 
     /// An explicit, increasing user press, valid for only the expected stage.
     pub fn press(&mut self, press_seq: u64, expected_trial: Trial) -> bool {
-        if press_seq <= self.last_press {
+        if press_seq <= self.last_press || self.state != StageState::AwaitingPress(expected_trial) {
             return false;
         }
         self.last_press = press_seq;
-        if self.state != StageState::AwaitingPress(expected_trial) {
-            return false;
-        }
         self.state = StageState::Checking(expected_trial);
         true
     }
@@ -150,6 +147,7 @@ impl ProbeStages {
             Some(Trip::NoPath)
         } else if evidence.reached_exact_post.is_none()
             || evidence.heard_by_other_instance.is_none()
+            || evidence.peak_gain_db.is_some_and(|gain| !gain.is_finite())
         {
             Some(Trip::StateUnknown)
         } else if let Some(gain) = evidence.peak_gain_db.filter(|value| value.is_finite()) {

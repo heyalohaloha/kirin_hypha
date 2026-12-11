@@ -9,6 +9,7 @@ KirinHyphaEditor::~KirinHyphaEditor()
     processorRef.setReferenceMetricObservationEnabled (false);
     processorRef.setPreSharpObservationEnabled (false);
     stopTimer();
+    cancelMeasureResultFile();
     publishWatchWindow (false);
     processorRef.stageReferenceCompareWatch (nullptr, nullptr, this);
     removeMouseListener (&unavailableClicks);
@@ -79,6 +80,9 @@ void KirinHyphaEditor::timerCallback()
         syncAnalysisDemand();
        #endif
         observatoryView.setMeasureSound ({}, {});
+        observatoryView.clearMeasureAbPresentation();
+        observatoryView.setMeasureFilePresentation (0);
+        if (measureFileRequest != 0) cancelMeasureResultFile();
         return;
     }
     if (isPost && observatoryView.domain() == hypha::observatory::Domain::measure)
@@ -110,6 +114,20 @@ void KirinHyphaEditor::timerCallback()
     }
     else
         observatoryView.setMeasureSound ({}, {});
+    observatoryView.setMeasureFilePresentation (isPost && observatoryView.measureFilePresented()
+        ? processorRef.measureFilePresentation() : 0);
+    if (isPost && observatoryView.measureResponsePresented())
+    {
+        const auto token = processorRef.measureAbResponseToken();
+        if (observatoryView.needsMeasureAbRefresh (token))
+        {
+            KirinMeasureAbView frame {};
+            const auto state = processorRef.readMeasureAbResponse (frame);
+            observatoryView.setMeasureAb (token, frame, state);
+        }
+    }
+    else
+        observatoryView.clearMeasureAbPresentation();
     observatoryView.advanceTimePresentation (juce::Time::getMillisecondCounterHiRes());
     // The Hybrid VU needle follows the audio thread's moving-coil state at frame rate
     // (HyphaVuLiveTap.h); the 100 ms meter publication stays the footer's and Capture's source.

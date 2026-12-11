@@ -37,6 +37,41 @@ typedef struct KirinMeasureSoundView {
 typedef struct KirinHypha KirinHypha;
 uint8_t kirin_hypha_poll_measure_sound(const KirinHypha *handle,
                                       size_t out_size, KirinMeasureSoundView *out);
+/* POST message thread only. No result becomes admitted by opening the overlay. */
+#define KIRIN_MEASURE_AB_UNAVAILABLE 0u
+#define KIRIN_MEASURE_AB_READY 1u
+#define KIRIN_MEASURE_AB_MISSING_A 2u
+#define KIRIN_MEASURE_AB_MISSING_B 3u
+#define KIRIN_MEASURE_AB_DIFFERENT_PLAN 4u
+#define KIRIN_MEASURE_AB_NO_CURVE 5u
+#define KIRIN_MEASURE_AB_TOO_MANY_POINTS 6u
+#define KIRIN_MEASURE_AB_SLOT_A 1u
+#define KIRIN_MEASURE_AB_SLOT_B 2u
+#define KIRIN_MEASURE_AB_POINTS 512u
+typedef struct KirinMeasureAbPoint {
+    double hz, db;
+    uint32_t join_previous;
+} KirinMeasureAbPoint;
+typedef struct KirinMeasureAbView {
+    uint32_t a_count, b_count, current_count;
+    KirinMeasureAbPoint current[KIRIN_MEASURE_AB_POINTS];
+    KirinMeasureAbPoint a[KIRIN_MEASURE_AB_POINTS], b[KIRIN_MEASURE_AB_POINTS];
+} KirinMeasureAbView;
+uint64_t kirin_hypha_measure_ab_response_token(KirinMeasureDisplayOwner *owner);
+uint8_t kirin_hypha_measure_ab_pin_response(KirinMeasureDisplayOwner *owner,
+                                           uint64_t token, uint8_t slot);
+uint8_t kirin_hypha_measure_ab_response_view(const KirinMeasureDisplayOwner *owner,
+                                            size_t out_size, KirinMeasureAbView *out);
+/* U31: explicit local export only. Prepared bytes die with the accepted result. */
+#define KIRIN_MEASURE_FILE_STALE 0u
+#define KIRIN_MEASURE_FILE_WRITTEN 1u
+#define KIRIN_MEASURE_FILE_IO_FAILED 2u
+typedef uint8_t (*KirinMeasureLocalWriter)(void *destination, const uint8_t *bytes, size_t len);
+uint64_t kirin_hypha_measure_file_presentation(KirinMeasureDisplayOwner *owner);
+uint64_t kirin_hypha_measure_file_prepare(KirinMeasureDisplayOwner *owner, uint64_t presentation);
+uint8_t kirin_hypha_measure_file_cancel(KirinMeasureDisplayOwner *owner, uint64_t request_id);
+uint8_t kirin_hypha_measure_file_write(KirinMeasureDisplayOwner *owner, uint64_t request_id,
+                                       KirinMeasureLocalWriter writer, void *destination);
 #ifdef __cplusplus
 }
 #endif

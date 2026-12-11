@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "HyphaMeasureLocalFile.h"
 #include "reference_audition/ReferenceTrackingGain.h"
 
 void KirinHyphaProcessorBase::requestServiceTimer()
@@ -40,6 +41,88 @@ std::uint8_t KirinHyphaProcessorBase::pollMeasureSound (KirinMeasureSoundView& o
     juce::ignoreUnused (out);
 #endif
     return KIRIN_MEASURE_SOUND_UNAVAILABLE;
+}
+
+std::uint64_t KirinHyphaProcessorBase::measureAbResponseToken() noexcept
+{
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+        manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
+        return kirin_hypha_measure_ab_response_token (measureDisplayOwner);
+#endif
+    return 0;
+}
+
+bool KirinHyphaProcessorBase::pinMeasureAbResponse (std::uint64_t token, std::uint8_t slot) noexcept
+{
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+        manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
+        return kirin_hypha_measure_ab_pin_response (measureDisplayOwner, token, slot) != 0;
+#else
+    juce::ignoreUnused (token, slot);
+#endif
+    return false;
+}
+
+std::uint8_t KirinHyphaProcessorBase::readMeasureAbResponse (KirinMeasureAbView& out) const noexcept
+{
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+        manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
+        return kirin_hypha_measure_ab_response_view (measureDisplayOwner, sizeof (out), &out);
+#endif
+    out.a_count = out.b_count = out.current_count = 0;
+    return KIRIN_MEASURE_AB_UNAVAILABLE;
+}
+
+std::uint64_t KirinHyphaProcessorBase::measureFilePresentation() noexcept
+{
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+        manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
+        return kirin_hypha_measure_file_presentation (measureDisplayOwner);
+#endif
+    return 0;
+}
+
+std::uint64_t KirinHyphaProcessorBase::prepareMeasureFile (std::uint64_t presentation)
+{
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+        manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
+        return kirin_hypha_measure_file_prepare (measureDisplayOwner, presentation);
+#else
+    juce::ignoreUnused (presentation);
+#endif
+    return 0;
+}
+
+void KirinHyphaProcessorBase::cancelMeasureFile (std::uint64_t request) noexcept
+{
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+        manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
+        kirin_hypha_measure_file_cancel (measureDisplayOwner, request);
+#else
+    juce::ignoreUnused (request);
+#endif
+}
+
+std::uint8_t KirinHyphaProcessorBase::writeMeasureFile (std::uint64_t request, const juce::File& destination)
+{
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+        manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
+    {
+        auto local = destination;
+        return kirin_hypha_measure_file_write (measureDisplayOwner, request,
+                                              hypha::measure_file::writeNewJson, &local);
+    }
+#else
+    juce::ignoreUnused (request, destination);
+#endif
+    return KIRIN_MEASURE_FILE_STALE;
 }
 
 void KirinHyphaProcessorBase::timerCallback()

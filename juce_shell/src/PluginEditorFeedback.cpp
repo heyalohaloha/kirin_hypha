@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "HyphaLanguage.h"
 
 void KirinHyphaEditor::showToast (const juce::String& msg)
 {
@@ -41,4 +42,63 @@ bool KirinHyphaEditor::automaticNoticeMayShow() const
    #else
     return true;
    #endif
+}
+
+
+void KirinHyphaEditor::cancelMeasureResultFile()
+{
+    const auto request = measureFileRequest;
+    measureFileRequest = 0;
+    if (request != 0) processorRef.cancelMeasureFile (request);
+    measureFileChooser.reset();
+}
+
+void KirinHyphaEditor::pinMeasureAbResult (std::uint64_t token, std::uint8_t slot)
+{
+    if (! processorRef.pinMeasureAbResponse (token, slot))
+    {
+        showActionNotice ("This result is already pinned or no longer displayed");
+        return;
+    }
+    KirinMeasureAbView frame {};
+    const auto next = processorRef.measureAbResponseToken();
+    const auto state = processorRef.readMeasureAbResponse (frame);
+    observatoryView.setMeasureAb (next, frame, state);
+}
+
+void KirinHyphaEditor::chooseMeasureResultFile (std::uint64_t presentation)
+{
+    if (! isPost || ! observatoryView.measureFilePresented() || measureFileRequest != 0) return;
+    const auto request = processorRef.prepareMeasureFile (presentation);
+    if (request == 0)
+    {
+        showActionNotice ("The displayed measurement is no longer available to save");
+        return;
+    }
+    measureFileRequest = request;
+    const auto name = "Hypha-MEASURE-" + juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S") + ".json";
+    measureFileChooser = std::make_unique<juce::FileChooser> (
+        hypha::i18n::tr ("Save the measurement result"), juce::File::getSpecialLocation (
+            juce::File::userDocumentsDirectory).getChildFile (name), "*.json", true);
+    juce::Component::SafePointer<KirinHyphaEditor> safe (this);
+    measureFileChooser->launchAsync (juce::FileBrowserComponent::saveMode
+                                       | juce::FileBrowserComponent::canSelectFiles,
+                                    [safe, request] (const juce::FileChooser& chooser)
+    {
+        if (safe == nullptr || safe->measureFileRequest != request) return;
+        const auto selected = chooser.getResult();
+        safe->measureFileRequest = 0;
+        if (selected == juce::File {} || ! safe->observatoryView.measureFilePresented())
+        {
+            safe->processorRef.cancelMeasureFile (request);
+            return;
+        }
+        const auto result = safe->processorRef.writeMeasureFile (request, selected);
+        if (result == KIRIN_MEASURE_FILE_WRITTEN)
+            safe->showActionNotice ("Measurement result saved locally");
+        else if (result == KIRIN_MEASURE_FILE_STALE)
+            safe->showActionNotice ("The displayed measurement is no longer available to save");
+        else
+            safe->showActionNotice ("The result could not be saved. Choose a new JSON file");
+    });
 }

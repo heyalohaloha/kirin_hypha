@@ -30,6 +30,8 @@ pub struct TimingEvidence {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProcessingLoadSample {
     duration_ns: u64,
+    start_ns: u64,
+    end_ns: u64,
     block: HostBlockIdentity,
     thread_key: u64,
     timebase_key: u64,
@@ -45,6 +47,10 @@ pub fn measure_interval(
         || block.callback_epoch == 0
         || block.frames == 0
         || block.sample_rate_hz == 0
+        || block
+            .sample_position
+            .checked_add(i64::from(block.frames))
+            .is_none()
         || pre_finished.thread_key == 0
         || pre_finished.thread_key != post_started.thread_key
         || pre_finished.timebase_key == 0
@@ -59,6 +65,8 @@ pub fn measure_interval(
         .checked_sub(pre_finished.monotonic_ns)?;
     (duration_ns != 0).then_some(ProcessingLoadSample {
         duration_ns,
+        start_ns: pre_finished.monotonic_ns,
+        end_ns: post_started.monotonic_ns,
         block,
         thread_key: pre_finished.thread_key,
         timebase_key: pre_finished.timebase_key,
@@ -114,6 +122,17 @@ fn summarize(samples: &[ProcessingLoadSample]) -> Option<ProcessingLoadSummary> 
             || s.thread_key != first.thread_key
             || s.timebase_key != first.timebase_key
     }) {
+        return None;
+    }
+    let mut chronological: Vec<_> = samples
+        .iter()
+        .map(|sample| (sample.start_ns, sample.end_ns))
+        .collect();
+    chronological.sort_unstable();
+    // True same-thread PRE→POST execution spans cannot overlap. A delayed
+    // cross-block observation must not become a plausible p99 or median just
+    // because both endpoints carried related callback labels.
+    if chronological.windows(2).any(|pair| pair[0].1 > pair[1].0) {
         return None;
     }
     let mut ordered: Vec<_> = samples.iter().map(|s| s.duration_ns).collect();

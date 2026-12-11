@@ -1,6 +1,9 @@
 //! Non-RT AUTO inventory. A plan is not capture authority and carries no fake results.
 use std::num::NonZeroU32;
 
+#[path = "measure_auto_recipe_ledger.rs"]
+pub mod recipe_ledger;
+
 use crate::{
     measure_auto_grid::{AutoGainGrid, RefinementPoint},
     measure_result_owner::MeasureTicket,
