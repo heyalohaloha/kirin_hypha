@@ -300,6 +300,12 @@ bool KirinHyphaEditor::refreshAnalysisViews (
             }
         }
         spectrumView.presentationTick(); // Acquire first; VBlank advances between source polls.
+        if (watchWindowId != 0)
+        {
+            KirinWatchSpectrumMarksV1 marks {};
+            const bool shown = ! informationBlockedByBlind() && spectrumView.captureWatchMarks (marks);
+            processorRef.stageSpectrumWatchMarks (watchWindowId, shown ? &marks : nullptr);
+        }
     }
     else if (analysisPage == AnalysisPage::perceptual)
     {

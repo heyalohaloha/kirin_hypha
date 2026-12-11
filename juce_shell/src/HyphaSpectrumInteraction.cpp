@@ -204,6 +204,7 @@ void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
         {
             markedDelta = pendingDelta;
             markedDeltaValid = pendingDeltaValid;
+            markedEnd = (havePendingSnapshot ? pendingSnapshot : snapshot).presentation_end_samples;
             haveMark = true;
         }
         else
@@ -229,4 +230,40 @@ void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
     hoverNormalisedX = normalised;
     requestInteractionRepaint();
 }
+bool SpectrumComponent::captureWatchMarks (KirinWatchSpectrumMarksV1& out) const noexcept
+{
+    if (! isShowing() || absoluteObservation || psbObservation || midSideObservation
+        || ! currentSnapshotValid() || ! signalActive || ! haveSnapshot
+        || !(snapshot.max_hz > snapshot.min_hz)) return false;
+    out.sample_rate = snapshot.sample_rate;
+    out.min_hz = snapshot.min_hz;
+    out.max_hz = snapshot.max_hz;
+    out.shape = shapeObservation ? 1 : 0;
+    out.focus_hz = focusFrequencyHz > 0.0f ? focusFrequencyHz : hoverNormalisedX >= 0.0f
+        ? spectrum_geometry::frequencyForProbeNormalisedX (
+            hoverNormalisedX, snapshot.min_hz, snapshot.max_hz) : -1.0f;
+    if (focusTrail && focusTrail->currentSampleRate() == snapshot.sample_rate && focusFrequencyHz > 0.0f)
+    {
+        const auto x = spectrum_geometry::clampToBandCentreRange (
+            spectrum_geometry::normalisedXForFrequency (focusFrequencyHz, snapshot.min_hz, snapshot.max_hz));
+        const auto available = focusTrail->size();
+        const auto count = std::min (available, static_cast<size_t> (KIRIN_WATCH_FOCUS_TRAIL_CAPACITY));
+        for (size_t i = 0; i < count; ++i)
+        {
+            const auto at = count > 1 ? i * (available - 1) / (count - 1) : available - 1;
+            out.trail_end[i] = focusTrail->endpointAt (at);
+            out.trail_db[i] = focusTrail->valueAt (at, x);
+        }
+        out.trail_count = static_cast<uint32_t> (count);
+    }
+    if (haveMark)
+    {
+        out.have_mark = 1;
+        out.mark_end = markedEnd;
+        std::copy (markedDelta.begin(), markedDelta.end(), out.mark_db);
+        std::copy (markedDeltaValid.begin(), markedDeltaValid.end(), out.mark_valid);
+    }
+    return true;
+}
+
 }

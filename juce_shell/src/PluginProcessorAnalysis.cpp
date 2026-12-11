@@ -288,6 +288,14 @@ bool KirinHyphaProcessorBase::setSpectrumDisplaySelection (
     return true;
 }
 
+void KirinHyphaProcessorBase::stageSpectrumWatchMarks (uint64_t window, const KirinWatchSpectrumMarksV1* payload) noexcept
+{
+    if (role != Role::Post || window == 0 || watchWindows.selectedId() != window) return;
+    const juce::ScopedTryLock lock (handleLock);
+    if (lock.isLocked() && hyphaHandle != nullptr)
+        kirin_hypha_watch_spectrum_marks (hyphaHandle, payload, payload != nullptr ? sizeof (*payload) : 0);
+}
+
 bool KirinHyphaProcessorBase::pollSpectrum (KirinSpectrumView& out) const
 {
     if (role != Role::Post)

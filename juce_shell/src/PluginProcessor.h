@@ -230,6 +230,7 @@ public:
     { return preferredSpectrumDisplaySelection.load (std::memory_order_acquire); }
     uint8_t spectrumSingleChannelMode() const noexcept
     { return preferredSpectrumChannelMode.load (std::memory_order_acquire); }
+    void stageSpectrumWatchMarks (uint64_t window, const KirinWatchSpectrumMarksV1*) noexcept;
     bool pollSpectrum (KirinSpectrumView& out) const;   // signed POST-PRE display snapshot
     bool pollSpectrumBatch (KirinSpectrumBatch& out, uint64_t* postContinuity = nullptr, uint64_t* deltaContinuity = nullptr) const;
     bool pollMidSideSpectrum (KirinMidSideSpectrumView& out, uint64_t* continuity = nullptr) const;
