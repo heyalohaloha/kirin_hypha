@@ -18,6 +18,7 @@ use kirin_measure::{
 const OPEN: u8 = 0;
 const SEALED: u8 = 1;
 const INVALID: u8 = 2;
+const RECEIVED: u8 = 3;
 const MAX_CALLBACK_FRAMES: usize = 4096;
 const BUFFERED_CALLBACKS: usize = 8;
 
@@ -37,23 +38,29 @@ pub(super) enum RepeatProgress {
 }
 
 impl PostRepeatLease {
-    /// Non-RT only; a host stopping callbacks is not an unbounded wait.
+    // Non-RT only: a sealed producer is not yet a worker-received capture.
+    fn invalidate_unreceived(&self) {
+        let _ = self
+            .phase
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |phase| {
+                matches!(phase, OPEN | SEALED).then_some(INVALID)
+            });
+    }
+
     fn expire(&self) {
         if Instant::now() >= self.deadline {
-            let _ = self
-                .phase
-                .compare_exchange(OPEN, INVALID, Ordering::AcqRel, Ordering::Acquire);
+            self.invalidate_unreceived();
         }
     }
 
     pub(super) fn progress(&self) -> RepeatProgress {
         self.expire();
         let phase = self.phase.load(Ordering::Acquire);
-        if phase == OPEN {
+        if matches!(phase, OPEN | SEALED) {
             RepeatProgress::Active
         } else {
             RepeatProgress::Ended {
-                complete: phase == SEALED,
+                complete: phase == RECEIVED,
                 last_callback_ns: self.last_callback_ns.load(Ordering::Relaxed),
             }
         }
@@ -287,9 +294,16 @@ impl PostCaptureReader {
         if state != SEALED {
             return PostCapturePoll::Pending;
         }
+        self.state.expire();
         if self.samples.len() != self.expected_samples
             || !self.state.owner_live.load(Ordering::Acquire)
+            || self
+                .state
+                .phase
+                .compare_exchange(SEALED, RECEIVED, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
         {
+            self.state.invalidate_unreceived();
             self.samples.clear();
             return PostCapturePoll::Invalid;
         }
@@ -301,5 +315,12 @@ impl PostCaptureReader {
             rate: self.rate,
             samples: std::mem::take(&mut self.samples),
         })
+    }
+}
+
+impl Drop for PostCaptureReader {
+    fn drop(&mut self) {
+        // A stopped worker cannot count a sealed-but-undelivered capture.
+        self.state.invalidate_unreceived();
     }
 }
