@@ -428,10 +428,11 @@ namespace hypha::reference_audition
             ? fillConverted (*selected, pageStart)
             : decode->reader->read (&selected->audio, 0, framesPerPage,
                             pageStart, true, channels > 1);
-        // A source chunk that could not be authenticated only rejects this fill.
-        // Confirmed source outages still gate every page through the shared authority.
+        // A retired fill supplies neither page data nor decoder failure evidence.
+        const auto retired = [this, generation] { return refillShutdown.load (std::memory_order_acquire)
+            || normalReadSuspended (generation) || refillRetiredOpen.load (std::memory_order_acquire) == generation; };
         const bool verifiedRead = !decode->verifyReadResult || decode->verifyReadResult();
-        if (!verifiedRead) { requiredReadFailures.store (0, std::memory_order_release); failedPageStart.store (-1, std::memory_order_release); }
+        if (!verifiedRead && !retired()) { requiredReadFailures.store (0, std::memory_order_release); failedPageStart.store (-1, std::memory_order_release); }
         const bool stillReaderValid = !decode->verifyReaderIdentity || decode->verifyReaderIdentity();
         readerIdentityValid.store (stillReaderValid, std::memory_order_release);
         RuntimeFileRevision after;
@@ -444,11 +445,11 @@ namespace hypha::reference_audition
         // Capacity contention is retryable. Only actual failed reads of the
         // currently requested page count as repeated decoder failure.
         // A successful prefetch also retires earlier failure evidence for that page.
-        if (stillVerified && verifiedRead && readOk && generation == activeGeneration.load (std::memory_order_acquire)
+        if (!retired() && stillVerified && verifiedRead && readOk && generation == activeGeneration.load (std::memory_order_acquire)
             && failedPageStart.load (std::memory_order_acquire) == pageStart)
             requiredReadFailures.store (0, std::memory_order_release);
         const auto requested = juce::jmax<std::int64_t> (0, requestedPosition.load (std::memory_order_acquire));
-        if (stillVerified && verifiedRead && generation == activeGeneration.load (std::memory_order_acquire)
+        if (!retired() && stillVerified && verifiedRead && generation == activeGeneration.load (std::memory_order_acquire)
             && pageStart == (requested / framesPerPage) * framesPerPage)
         {
             if (failedPageStart.load (std::memory_order_relaxed) != pageStart)
@@ -459,16 +460,15 @@ namespace hypha::reference_audition
             requiredReadFailures.store (readOk ? 0u
                 : std::min (3u, requiredReadFailures.load (std::memory_order_relaxed) + 1u), std::memory_order_release);
         }
-        if (! readOk || !verifiedRead || !stillVerified || generation != activeGeneration.load (std::memory_order_acquire))
+        if (retired() || ! readOk || !verifiedRead || !stillVerified || generation != activeGeneration.load (std::memory_order_acquire))
         {
             selected->publicationSequence.fetch_add (1, std::memory_order_release);
             selected->state.store (empty, std::memory_order_release);
             return false;
         }
-        if (decode->verifySourceRejection && decode->verifySourceRejection())
+        if (const bool rejectedNow = decode->verifySourceRejection && decode->verifySourceRejection(); rejectedNow || retired())
         {
-            sourceRejected.store (true, std::memory_order_release);
-            sourceVerified.store (false, std::memory_order_release);
+            if (rejectedNow) { sourceRejected.store (true, std::memory_order_release); sourceVerified.store (false, std::memory_order_release); }
             selected->publicationSequence.fetch_add (1, std::memory_order_release);
             selected->state.store (empty, std::memory_order_release);
             return false;
