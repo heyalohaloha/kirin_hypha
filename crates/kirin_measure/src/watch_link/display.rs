@@ -174,6 +174,15 @@ impl LocalWatchDisplay {
             .filter(|_| request.is_some() && self.metadata.reverse_enabled.load(Ordering::Acquire));
         // The ordinary path reads fresh facts under the same lock order as apply.
         // No metadata or reverse mutex is held across filesystem checks or serialization.
+        let audition_active = self
+            .audition_active
+            .as_ref()
+            .is_some_and(|active| active.load(Ordering::Acquire));
+        if writer.suppress_pair_view_facts != audition_active {
+            // No pre-audition measurement can return at END without a new receipt.
+            self.metadata.retire_pair_observations();
+        }
+        writer.suppress_pair_view_facts = audition_active;
         let format_scope = self.metadata.format_scope.load(Ordering::Acquire);
         let tick = self.metadata.reverse_tick(
             &mut writer,
@@ -289,10 +298,6 @@ impl LocalWatchDisplay {
         writer.suppress_optional_view_facts = !fresh_scope || signal == SignalState::Bypassed;
         // The writer knows about a stop before the editor's next stage callback.
         writer.suppress_signal_view_facts = signal != SignalState::Active;
-        writer.suppress_pair_view_facts = self
-            .audition_active
-            .as_ref()
-            .is_some_and(|active| active.load(Ordering::Acquire));
         let append_pre = |wire: &mut String| {
             if post && !blind && fresh_scope && view.is_some_and(|(v, _)| v.has_meter_detail()) {
                 if let Some(((observation, source), stamp)) = mix_inputs {

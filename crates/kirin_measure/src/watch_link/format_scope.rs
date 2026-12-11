@@ -6,17 +6,9 @@ impl WatchMetadata {
     pub fn retire_format_observations(&self) {
         if let Ok(mut current) = self.inner.lock() {
             let row = Arc::make_mut(&mut current);
-            row.spectrum_compare = None;
-            row.spectrum_marks = None;
-            row.spectrum_psb = None;
-            row.spectrum_low_peaks = None;
-            row.time_pair_proof = None;
+            retire_pair(row);
             row.meter_run_summary = None;
-            row.time_sharp = None;
-            row.sharp_needle = None;
             row.meter_detail_prefs = None;
-            row.meter_pre_needle = None;
-            row.reference_lu_detail = None;
             row.reference_state = None;
             row.reference_match = None;
             row.chain_ab = None;
@@ -24,4 +16,24 @@ impl WatchMetadata {
             self.format_scope.fetch_add(1, Ordering::Release);
         }
     }
+
+    /// Non-audio writer boundary. Retain the independently owned A/B return facts.
+    pub(super) fn retire_pair_observations(&self) {
+        if let Ok(mut current) = self.inner.lock() {
+            retire_pair(Arc::make_mut(&mut current));
+            self.format_scope.fetch_add(1, Ordering::Release);
+        }
+    }
+}
+
+fn retire_pair(row: &mut Metadata) {
+    row.spectrum_compare = None;
+    row.spectrum_marks = None;
+    row.spectrum_psb = None;
+    row.spectrum_low_peaks = None;
+    row.time_pair_proof = None;
+    row.time_sharp = None;
+    row.sharp_needle = None;
+    row.meter_pre_needle = None;
+    row.reference_lu_detail = None;
 }
