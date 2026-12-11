@@ -72,8 +72,10 @@ bool View::sessionSummaryPending() const noexcept
 juce::String View::sessionMaximumBoundText (const KirinMeterSession* displayed) const
 {
     const auto value = (displayed != nullptr ? *displayed : cumulativeMeterForDisplay()).max_true_peak;
-    if (! sessionSummaryPending() || ! std::isfinite (value)) return {};
-    auto lower = std::floor (value * 10.0) / 10.0;
+    if (! sessionSummaryPending() || ! std::isfinite (value) || value < -400.0 || value > 400.0) return {};
+    const auto tenths = std::floor (value * 10.0);
+    auto lower = tenths / 10.0;
+    if (lower > value) lower = (tenths - 1.0) / 10.0;  // FP rounding must not raise a lower bound
     if (std::fpclassify (lower) == FP_ZERO) lower = 0.0;
     return juce::String (lower, 1).replace ("-", juce::String::fromUTF8 (u8"−"));
 }
