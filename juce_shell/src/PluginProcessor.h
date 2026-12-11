@@ -94,10 +94,7 @@ public:
     bool pollMeasureResult (KirinMeasureResult& out) const; bool pollWatchDisplay (KirinWatchDisplay& out) const;
     bool pollRecordDisplay (KirinRecordDisplay& out) const; bool pollMeterSession (KirinMeterSession& out) const;
     bool pollRecordWavBindingWaiting (bool& waiting) const;
-    void stageWatchTimePair (uint64_t window, bool eligible, const KirinObservatoryFrame* level) noexcept;
-    void stageWatchRunSummary (uint64_t window, const KirinWatchRunSummaryV1*) noexcept; void stageWatchSharp (uint64_t, const KirinPerceptualView*, const KirinAbsoluteView*, const KirinWatchSharpNeedleV1*, bool) noexcept;
-    void stageWatchMeterDetail (uint64_t, const KirinMeterSession*, int, bool, bool) noexcept; bool pollObservatoryFrame (KirinObservatoryFrame& out) const;
-    void stageWatchChainAb (uint64_t, const KirinWatchChainAbV1*) noexcept; void stageWatchPreNeedle (uint64_t, const hypha::metric_needle::Frame*) noexcept; bool pollW5LevelDelta (const KirinObservatoryFrame&, KirinW5LevelDelta&, int64_t* endpoint = nullptr, uint32_t* pdc = nullptr);
+    #include "WatchStageProcessorApi.h"
     bool pollLevelSnapshot (KirinLevelSnapshot& out,
                             std::vector<KirinMeterHistoryEntry>& history,
                             std::array<KirinChainPoint, KIRIN_CHAIN_CAPACITY>& chain,
@@ -232,7 +229,6 @@ public:
     { return preferredSpectrumDisplaySelection.load (std::memory_order_acquire); }
     uint8_t spectrumSingleChannelMode() const noexcept
     { return preferredSpectrumChannelMode.load (std::memory_order_acquire); }
-    void stageSpectrumWatchMarks (uint64_t window, const KirinWatchSpectrumMarksV1*, const KirinWatchSpectrumLowPeaksV1*) noexcept;
     bool pollSpectrum (KirinSpectrumView& out) const;   // signed POST-PRE display snapshot
     bool pollSpectrumBatch (KirinSpectrumBatch& out, uint64_t* postContinuity = nullptr, uint64_t* deltaContinuity = nullptr, uint64_t watchWindow = 0, bool canShare = false) const;
     bool pollMidSideSpectrum (KirinMidSideSpectrumView& out, uint64_t* continuity = nullptr, uint64_t watchWindow = 0) const;
