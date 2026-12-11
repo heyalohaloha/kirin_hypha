@@ -64,7 +64,10 @@
     {
         std::shared_ptr<SourceSnapshot> retired;
         const std::lock_guard<std::mutex> lock (mutex);
-        auto& e = entries[keyFor (source)];
+        const auto it = entries.find (keyFor (source));
+        // A proof retired while its detached copy was loading must not recreate the entry.
+        if (it == entries.end()) return 0;
+        auto& e = it->second;
         if (!expectedStamp || e.reattachStamp != expectedStamp || e.queued || !result.snapshot
             || !result.snapshot->hasPrivateCopy() || !snapshots.publishChecked (source, result.snapshot, retired)) return 0;
         e.revision = result.revision; e.complete = true; e.failure.clear(); e.transientFailure.clear();
