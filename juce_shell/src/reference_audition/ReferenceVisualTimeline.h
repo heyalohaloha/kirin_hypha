@@ -61,9 +61,9 @@ struct VisualTimeline
     std::int64_t hop = 0;
     std::uint64_t pass = 0, revision = 0;
     bool observing = false, pairedObserving = false;
-    // A の値（スペクトル・範囲の帯・位置合わせした区間・指紋）があるか。見ている役が替わっても A の値は残す。
+    // 他の役に属さない A の値だけ。位置合わせした区間は役の変更で無効になる。
     bool hasAData() const noexcept
-    { return aKirin || aTicks || aPairTicks || vPairTicks || aPairKirin || vPairKirin || aFingerprint; }
+    { return aKirin || aTicks || aSong || aFingerprint; }
     static std::int64_t outputSample (std::int64_t source, std::int64_t sourceRate, std::int64_t hostRate) noexcept
     {
         if (source < 0 || sourceRate < 8000 || sourceRate > 768000 || hostRate < 8000 || hostRate > 768000) return -1;

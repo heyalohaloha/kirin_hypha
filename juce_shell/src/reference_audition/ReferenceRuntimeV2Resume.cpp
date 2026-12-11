@@ -168,15 +168,19 @@ void RuntimeV2Controller::noteVersionPublicationForReattach (
     const RuntimeWorkspaceLoadResult& loaded)
 {
     const juce::ScopedLock lock (stateLock);
+    if (selection.generation != requestedSelection.generation
+        || configuration.generation != requestedConfiguration.generation) return;
     const auto now = ReferenceVersionReattachIntent::Clock::now();
     auto& previous = heldSelection.facts;
     if (previous.reattachAudibleBaseline
         && bAudibleConfirmations.load (std::memory_order_acquire) != *previous.reattachAudibleBaseline)
     {
+        if (preparedNormalSelection.selectionGeneration == previous.selectionGeneration
+            && preparedNormalSelection.reattachDeadline == previous.reattachDeadline)
+            preparedNormalSelection.reattachDeadline.reset();
         previous.reattachDeadline.reset();
         previous.reattachPublicationHash.clear();
         previous.reattachAudibleBaseline.reset();
-        preparedNormalSelection.reattachDeadline.reset();
     }
     if (versionReattachIntent
         && (!versionReattachIntent->intent.waiting (requestedSelection.generation, now)
@@ -197,8 +201,6 @@ void RuntimeV2Controller::noteVersionPublicationForReattach (
     const bool inBlind = blind.auditioning();
     if (versionReattachIntent || !workspace || !publishedSource
         || (!inBlind && (!heldSelection.valid || blind.ongoing()))
-        || selection.generation != requestedSelection.generation
-        || configuration.generation != requestedConfiguration.generation
         || appliedSelectionGeneration.load (std::memory_order_acquire) != selection.generation
         || (!inBlind && heldSelection.playbackIdentity != currentSnapshot.playbackIdentity)
         || currentSnapshot.presetId != selection.presetId

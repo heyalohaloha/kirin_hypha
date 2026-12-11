@@ -5,11 +5,30 @@
 #include "ReferenceCopyCorrespondence.h"
 #include <chrono>
 #include <cmath>
+#include <limits>
 namespace hypha::reference_audition
 {
     namespace {
         std::int64_t outputSample (std::int64_t sample, std::int64_t from, std::int64_t to)
         { return static_cast<std::int64_t> (std::llround (static_cast<long double> (sample) * to / from)); }
+
+        std::optional<std::int64_t> predictSourceStart (std::int64_t hostPosition,
+                                                        std::int64_t aStart, std::int64_t bStart,
+                                                        std::int64_t hostRate, std::int64_t sourceRate,
+                                                        std::int64_t sourceFrames) noexcept
+        {
+            if (hostRate <= 0 || sourceRate <= 0 || sourceFrames <= 0
+                || bStart < 0 || bStart >= sourceFrames
+                || (aStart > 0 && hostPosition < std::numeric_limits<std::int64_t>::min() + aStart)
+                || (aStart < 0 && hostPosition > std::numeric_limits<std::int64_t>::max() + aStart))
+                return {};
+            const auto delta = hostPosition - aStart;
+            const auto sourceDelta = std::round (static_cast<long double> (delta) * sourceRate / hostRate);
+            const auto begin = static_cast<long double> (-bStart);
+            const auto end = static_cast<long double> (sourceFrames - bStart);
+            if (sourceDelta < begin || sourceDelta >= end) return {};
+            return bStart + static_cast<std::int64_t> (sourceDelta);
+        }
     }
     void RuntimeV2Controller::retirePositionSearch()
     {
@@ -122,12 +141,23 @@ namespace hypha::reference_audition
                 if (libraryVersion && next.detailedMeasurement)
                 {
                     const auto previous = blind.snapshot();
-                    const auto predicted = previous.bStartSample + outputSample (
-                        capturedA->startSample - previous.aStartSample, hostRate, previous.bSampleRateHz);
+                    const auto predicted = previous.eligible
+                        ? predictSourceStart (capturedA->startSample, previous.aStartSample, previous.bStartSample,
+                                              hostRate, previous.bSampleRateHz, selectedSource->audio.totalSampleFrames)
+                        : std::nullopt;
+                    // Seeking outside the known B mapping cannot reuse it for
+                    // a following block. Withdraw it before a fresh whole-song search.
+                    if (previous.eligible && !predicted)
+                    {
+                        retirePositionSearch();
+                        if (blind.ongoing()) { invalidateBlind(); break; }
+                        failClosedToAFromAudioThread(); blind.clear(); calibrationObservation.clear();
+                        searchWholeSong = true; continue;
+                    }
                     RuntimeContentAlignment matched;
                     if (stagedPosition && !previous.eligible) matched = *staged->match;
                     else if (!finishPositionSearch (capturedA, selectedSource, next.detailedMeasurement,
-                                                    previous.eligible ? std::optional<std::int64_t> { predicted } : std::nullopt, matched))
+                                                    predicted, matched))
                     {
                         if (!previous.eligible) next.rejectionCode = positionSearch.reason;
                         break;
@@ -140,7 +170,7 @@ namespace hypha::reference_audition
                     }
                     const bool mappingChanged = previous.eligible
                         && ((capturedA->cuePcmSha256 == previous.aCuePcmSha256 && capturedA->startSample != previous.aStartSample)
-                            || (matched.established && referenceAlignmentMoved (matched.sourceStartSample, predicted, previous.bSampleRateHz, hostRate))
+                            || (matched.established && predicted && referenceAlignmentMoved (matched.sourceStartSample, *predicted, previous.bSampleRateHz, hostRate))
                             || matched.reason == "reference_alignment_content_changed"
                             || matched.reason == "reference_alignment_timing_changed");
                     const bool calibrationChanged = previous.eligible && matched.established

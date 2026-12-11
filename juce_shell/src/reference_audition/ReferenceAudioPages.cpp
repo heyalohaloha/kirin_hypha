@@ -148,7 +148,10 @@ namespace hypha::reference_audition
         sourceChannels = 0;
         fileChannels = 0;
         setPinnedCue (0, 0, false);
-        if (nextReader == nullptr || ! std::isfinite (hostSampleRate) || hostSampleRate <= 0.0
+        const auto supportedRate = [] (double rate) noexcept {
+            return std::isfinite (rate) && rate >= 8'000.0 && rate <= 768'000.0;
+        };
+        if (nextReader == nullptr || !supportedRate (hostSampleRate) || !supportedRate (nextReader->sampleRate)
             || (hostChannels != 1 && hostChannels != 2))
             return "runtime_format_invalid";
         const bool rateDiffers = std::abs (nextReader->sampleRate - hostSampleRate) > 0.001;
@@ -160,7 +163,9 @@ namespace hypha::reference_audition
         const auto readerChannels = static_cast<int> (nextReader->numChannels);
         if (readerChannels != hostChannels && ! (readerChannels == 1 && hostChannels == 2))
             return "channel_layout_unsupported";
-        if (nextReader->lengthInSamples <= 0)
+        const auto nextLength = std::ceil (static_cast<double> (nextReader->lengthInSamples)
+                                          * hostSampleRate / nextReader->sampleRate);
+        if (nextLength <= 0 || nextLength >= static_cast<double> (std::numeric_limits<std::int64_t>::max()))
             return "source_decode_failed";
 
         const auto nextPageFrames = juce::jmax (8'192, static_cast<int> (std::ceil (hostSampleRate)));
@@ -178,9 +183,7 @@ namespace hypha::reference_audition
         decode->sourceSampleRate = nextReader->sampleRate;
         decode->outputSampleRate = hostSampleRate;
         decode->sampleRateConversion = rateDiffers;
-        sourceLength = static_cast<std::int64_t> (std::ceil (
-            static_cast<double> (nextReader->lengthInSamples) * hostSampleRate
-            / nextReader->sampleRate));
+        sourceLength = static_cast<std::int64_t> (nextLength);
         decode->reader = std::move (nextReader);
         decode->openedAtGeneration = activeGeneration.fetch_add (1, std::memory_order_acq_rel) + 1;
         // A chosen Cue opens at its own head: that page and the next decode here, the rest in the refill.
@@ -324,7 +327,12 @@ namespace hypha::reference_audition
                 protectedStarts[protectedCount++] = start;
         };
         protect (current);
-        protect (current + framesPerPage);
+        if (current < length && length - current > framesPerPage)
+            protect (current + framesPerPage);
+        // A 16,384-frame song-start check can span three 8–16 kHz pages.
+        // Refill that interior/far range rather than leaving readiness blocked.
+        if (framesPerPage < 16'384 && current < length && length - current > 2LL * framesPerPage)
+            protect (current + 2LL * framesPerPage);
         protect (current - framesPerPage);
         {
             const juce::ScopedLock lockCue (cueLock);

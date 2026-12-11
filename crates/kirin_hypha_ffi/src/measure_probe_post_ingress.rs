@@ -7,6 +7,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
         Arc,
     },
+    time::Instant,
 };
 
 use super::ProbeRunBinding;
@@ -17,12 +18,14 @@ use kirin_measure::{
 const OPEN: u8 = 0;
 const SEALED: u8 = 1;
 const INVALID: u8 = 2;
+const RECEIVED: u8 = 3;
 const MAX_CALLBACK_FRAMES: usize = 4096;
 const BUFFERED_CALLBACKS: usize = 8;
 
 pub(super) struct PostRepeatLease {
     phase: AtomicU8,
     owner_live: Arc<AtomicBool>,
+    deadline: Instant,
     last_callback_ns: AtomicU64,
 }
 
@@ -35,13 +38,29 @@ pub(super) enum RepeatProgress {
 }
 
 impl PostRepeatLease {
+    // Non-RT only: a sealed producer is not yet a worker-received capture.
+    fn invalidate_unreceived(&self) {
+        let _ = self
+            .phase
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |phase| {
+                matches!(phase, OPEN | SEALED).then_some(INVALID)
+            });
+    }
+
+    fn expire(&self) {
+        if Instant::now() >= self.deadline {
+            self.invalidate_unreceived();
+        }
+    }
+
     pub(super) fn progress(&self) -> RepeatProgress {
+        self.expire();
         let phase = self.phase.load(Ordering::Acquire);
-        if phase == OPEN {
+        if matches!(phase, OPEN | SEALED) {
             RepeatProgress::Active
         } else {
             RepeatProgress::Ended {
-                complete: phase == SEALED,
+                complete: phase == RECEIVED,
                 last_callback_ns: self.last_callback_ns.load(Ordering::Relaxed),
             }
         }
@@ -119,8 +138,10 @@ pub(super) fn prepare(
     rate: u32,
     prior_callback_ns: u64,
     owner_live: Arc<AtomicBool>,
+    deadline: Instant,
 ) -> Option<(PostIngress, PostCaptureReader, Arc<PostRepeatLease>)> {
-    if !owner_live.load(Ordering::Acquire)
+    if Instant::now() >= deadline
+        || !owner_live.load(Ordering::Acquire)
         || !(1..=2).contains(&channels)
         || !(1..=u64::from(max_capture_frames(rate)?)).contains(&expected_frames)
     {
@@ -137,6 +158,7 @@ pub(super) fn prepare(
     let state = Arc::new(PostRepeatLease {
         phase: AtomicU8::new(OPEN),
         owner_live,
+        deadline,
         last_callback_ns: AtomicU64::new(prior_callback_ns),
     });
     Some((
@@ -218,17 +240,22 @@ impl PostIngress {
             .last_callback_ns
             .store(callback_ns, Ordering::Relaxed);
         if self.next == self.frame_limit {
-            self.state.phase.store(SEALED, Ordering::Release);
+            return self
+                .state
+                .phase
+                .compare_exchange(OPEN, SEALED, Ordering::Release, Ordering::Relaxed)
+                .is_ok();
         }
-        true
+        self.state.phase.load(Ordering::Relaxed) == OPEN
     }
 
     /// An interruption poisons an unfinished capture; later callbacks cannot
     /// repair the hole or seal it. Caller must not invoke this for other runs.
     pub fn cancel(&mut self) {
-        if self.state.phase.load(Ordering::Relaxed) == OPEN {
-            self.state.phase.store(INVALID, Ordering::Release);
-        }
+        let _ =
+            self.state
+                .phase
+                .compare_exchange(OPEN, INVALID, Ordering::Release, Ordering::Relaxed);
     }
 }
 
@@ -251,6 +278,7 @@ impl PostCaptureReader {
             self.samples.clear();
             return PostCapturePoll::Invalid;
         }
+        self.state.expire();
         let state = self.state.phase.load(Ordering::Acquire);
         if state == INVALID {
             self.samples.clear();
@@ -266,9 +294,16 @@ impl PostCaptureReader {
         if state != SEALED {
             return PostCapturePoll::Pending;
         }
+        self.state.expire();
         if self.samples.len() != self.expected_samples
             || !self.state.owner_live.load(Ordering::Acquire)
+            || self
+                .state
+                .phase
+                .compare_exchange(SEALED, RECEIVED, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
         {
+            self.state.invalidate_unreceived();
             self.samples.clear();
             return PostCapturePoll::Invalid;
         }
@@ -280,5 +315,12 @@ impl PostCaptureReader {
             rate: self.rate,
             samples: std::mem::take(&mut self.samples),
         })
+    }
+}
+
+impl Drop for PostCaptureReader {
+    fn drop(&mut self) {
+        // A stopped worker cannot count a sealed-but-undelivered capture.
+        self.state.invalidate_unreceived();
     }
 }

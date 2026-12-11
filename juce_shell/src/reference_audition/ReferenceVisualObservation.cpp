@@ -36,6 +36,7 @@ void VisualObservation::configure (double sampleRate, int channels)
     configuredRate = rate; configuredChannels = channels;
     generation.fetch_add (1, std::memory_order_acq_rel);
     formatChanges.fetch_add (1, std::memory_order_release);  // A FROM START は形式が替わった時に空にする
+    notify();
 }
 void VisualObservation::setPresented (bool value)
 {
@@ -45,6 +46,7 @@ void VisualObservation::setPresented (bool value)
     accepting.store (false, std::memory_order_release);
     generation.fetch_add (1, std::memory_order_acq_rel);
     if (!value) admission.reset();
+    notify();
 }
 void VisualObservation::pauseAdmission()
 {
@@ -52,11 +54,13 @@ void VisualObservation::pauseAdmission()
     paused = true; accepting.store (false, std::memory_order_release);
     generation.fetch_add (1, std::memory_order_acq_rel);
     admission.reset();
+    notify();
 }
 void VisualObservation::resumeObservation()
 {
     const juce::ScopedLock lock (controlLock);
     paused = false;
+    notify();
 }
 void VisualObservation::enqueue(const float* pcm,int frames,int channels,std::int64_t position,std::uint64_t epoch,std::uint64_t discontinuity) noexcept
 {
@@ -210,6 +214,7 @@ void VisualObservation::run()
     const juce::ScopedNoDenormals noDenormals;  // 無音の端で FFT・フィルタが非正規化数で遅くならない
     double nextPublish = 0;
     juce::String readerKey;
+    double reopenAfter = 0;
     std::uint64_t workerGeneration = 0;
     double nextRevisionCheck = 0.0; bool sourceUnchanged = false; juce::String checkedKey;
     while (!threadShouldExit())
@@ -234,7 +239,9 @@ void VisualObservation::run()
             if (dirty) publish();
             readIndex.store (writeIndex.load (std::memory_order_acquire), std::memory_order_release);
             aWindowCatchingUp = false;
-            wait (100); continue;
+            // Hidden or closed: do not poll. Any control change that can
+            // recreate the observation explicitly wakes this worker.
+            wait (-1); continue;
         }
         ReferenceAnalysis::Lease job;
         { const juce::ScopedLock lock(controlLock); job=admission; }
@@ -307,15 +314,24 @@ void VisualObservation::run()
                 {
                     RuntimeV2SourceRepository verifier (juce::File {});
                     const bool sourceAvailable = verifier.verifySourceRevision (*next.source).isEmpty();
-                    if (sourceAvailable && (readerKey != next.key || !reader))
-                    { reader = revision_detail::snapshotReader (formats, *next.source); readerKey = next.key; }
-                    std::int64_t position = 0;
-                    if (reader && sourceAvailable && next.mapPosition (block.position, position))
+                    if (readerKey != next.key)
+                    { reader.reset(); readerKey = next.key; reopenAfter = 0; }
+                    if (sourceAvailable && !reader && checkedAt >= reopenAfter)
                     {
+                        reader = revision_detail::snapshotReader (formats, *next.source);
+                        if (!reader) reopenAfter = juce::Time::getMillisecondCounterHiRes() + 150.0;
+                    }
+                    std::int64_t position = 0;
+                    const auto end = VisualTimeline::outputSample (next.source->audio.totalSampleFrames,
+                        next.source->audio.sampleRateHz, next.hostRate);
+                    if (reader && sourceAvailable && next.mapPosition (block.position, position)
+                        && position >= 0 && position < end)
+                    {
+                        const auto pairedFrames = static_cast<int> (juce::jmin<std::int64_t> (block.frames, end - position));
                         decoded = true;
-                        for (int offset = 0; offset < block.frames && decoded; offset += 256)
+                        for (int offset = 0; offset < pairedFrames && decoded; offset += 256)
                         {
-                            const auto frames = juce::jmin (256, block.frames-offset);
+                            const auto frames = juce::jmin (256, pairedFrames-offset);
                             decoded = readReferenceVisualAudio (*reader, position+offset, frames, int (next.hostRate),
                                 next.channels, bAudio, scratch, [this, epoch, &job] (const auto& convert) {
                                     const juce::ScopedLock lock (controlLock);
@@ -326,6 +342,10 @@ void VisualObservation::run()
                                 bPcm[size_t ((offset+i)*next.channels+c)] = bAudio.getSample (c,i);
                         }
                         decoded = decoded && verifier.verifySourceRevision (*next.source).isEmpty();
+                        // The same selection may have a recoverable reader failure.
+                        // Never retry it on every audio block or reuse that failed decoder.
+                        if (!decoded && analysis->current(job) && epoch == generation.load (std::memory_order_acquire))
+                        { reader.reset(); reopenAfter = juce::Time::getMillisecondCounterHiRes() + 150.0; }
                     }
                 }
             }

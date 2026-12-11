@@ -2,6 +2,7 @@
 #include "ReferenceRuntimeV2Model.h"
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <future>
 #include <map>
@@ -15,7 +16,7 @@ namespace hypha::reference_audition
 // 走らせ、走っている間は次の内容を 1 つだけ覚える（C の MATCH と再生の準備を遅らせない）。
 // 読み終えた revision と外した項目が前回と同じなら書かない。sets.json は manifest の後に追いつくので、同じ revision でも
 // 外した項目が変われば書く。作り直しの後に読んだ低い revision では戻さない。別の instance の掃除が消した知らせは次の周で
-// 同じ内容に戻す。書けなくても Reference は止めず、知らせず、次の内容でまた試す。
+// 同じ内容に戻す。失敗しても Reference は止めず、同じ内容は間隔を置いて一度だけ再試行し、新しい通知を優先する。
 class LibraryReceivedWriter final
 {
 public:
@@ -35,6 +36,7 @@ public:
 
 private:
     void startWrite (std::int64_t nowMs);
+    void retryOnce() noexcept;
 
     const juce::File folder;
     const Store store;
@@ -46,6 +48,8 @@ private:
     std::vector<RuntimeSkippedItem> latestSkipped;
     bool writePending = false;  // 今の内容がまだ走っていない
     bool latestStored = false;  // 今の内容を書けた（消えていたら書き直す）
+    bool retryUsed = false;
+    std::chrono::steady_clock::time_point retryAt {};
     std::shared_future<bool> running;  // packaged_task の結果。最後の参照を捨てても I/O を待たない
 };
 }

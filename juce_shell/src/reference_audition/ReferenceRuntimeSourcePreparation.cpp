@@ -130,21 +130,29 @@ std::optional<juce::String> RuntimeV2Controller::servicePrivateReattach (
 }
 
 std::shared_ptr<const RuntimeSource> RuntimeV2Controller::loadVerifiedSelectionSource (
-    const RuntimeCandidate& candidate, const RequestedSelection& selection, Snapshot& next, std::int64_t nowMs)
+    const RuntimeCandidate& candidate, const RequestedSelection& selection, std::uint64_t configuration,
+    Snapshot& next, std::int64_t nowMs)
 {
-        if ([&] {
-            const juce::ScopedLock lock (stateLock);
-            return reattachNeedsManualGeneration && reattachNeedsManualGeneration == selection.generation;
-        }())
+        const auto currentLocked = [&] {
+            return requestedConfiguration.generation == configuration
+                && requestedSelection.generation == selection.generation;
+        };
         {
-            next.state = RuntimeState::rejected;
-            next.rejectionCode = "reference_reattach_choose_source";
-            publish (std::move (next));
-            return {};
+            const juce::ScopedLock lock (stateLock);
+            if (!currentLocked()) return {};
+            if (reattachNeedsManualGeneration && reattachNeedsManualGeneration == selection.generation)
+            {
+                next.state = RuntimeState::rejected;
+                next.rejectionCode = "reference_reattach_choose_source";
+                publish (std::move (next));
+                return {};
+            }
         }
         const auto sourceLoad = sourceRepository.load (candidate);
         if (! sourceLoad.accepted())
         {
+            const juce::ScopedLock lock (stateLock);
+            if (!currentLocked()) return {};
             if (songsOnly.load (std::memory_order_acquire)
                 && holdSelectionForSourceRetry (sourceLoad.rejectionCode, true)) return {};
             failClosedToA();
@@ -178,6 +186,8 @@ std::shared_ptr<const RuntimeSource> RuntimeV2Controller::loadVerifiedSelectionS
             : std::optional<juce::String> {};
         if (privateProof && *privateProof == "reference_reattach_choose_source")
         {
+            const juce::ScopedLock lock (stateLock);
+            if (!currentLocked()) return {};
             next.state = RuntimeState::rejected;
             next.rejectionCode = *privateProof;
             publish (std::move (next));
@@ -223,6 +233,8 @@ std::shared_ptr<const RuntimeSource> RuntimeV2Controller::loadVerifiedSelectionS
                 && workerSourceGeneration == selection.generation && workerSource == selectedSource;
             if (monitorOnly && !publishedReader && status != 0 && reason != "reference_source_revalidating")
                 sourceVerifiedSelectionKey.clear();
+            const juce::ScopedLock lock (stateLock);
+            if (!currentLocked()) return {};
             if (!holdSelectionForSourceRetry (reason.isNotEmpty() ? reason : sourceFailure, reason.isNotEmpty())
                 && !ready.load (std::memory_order_acquire))
             {
@@ -233,6 +245,8 @@ std::shared_ptr<const RuntimeSource> RuntimeV2Controller::loadVerifiedSelectionS
         }
         if (sourceFailure.isNotEmpty())
         {
+            const juce::ScopedLock lock (stateLock);
+            if (!currentLocked()) return {};
             const bool keepsSelection = holdSelectionForSourceRetry (sourceFailure);
             if (nowMs >= sourceRetryAtMs)
             {
@@ -247,7 +261,6 @@ std::shared_ptr<const RuntimeSource> RuntimeV2Controller::loadVerifiedSelectionS
             bool transientReattach = false;
             if (sourceFailure == "reference_source_read_failed" && versionReattachWaiting())
             {
-                const juce::ScopedLock lock (stateLock);
                 const auto identity = ReferenceVersionReattachIntent::Identity::capture (selection.presetId, candidate, *selectedSource);
                 transientReattach = versionReattachIntent && versionReattachIntent->intent.source.sameAudio (identity);
             }
@@ -261,7 +274,11 @@ std::shared_ptr<const RuntimeSource> RuntimeV2Controller::loadVerifiedSelectionS
        #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
         observeReferenceSwitchVerification (this, selection.generation, *selectedSource, false);
        #endif
-        holdSelectionForSourceRetry ({});
+        {
+            const juce::ScopedLock lock (stateLock);
+            if (!currentLocked()) return {};
+            holdSelectionForSourceRetry ({});
+        }
         sourceRetryFailure.clear(); sourceRetryAtMs = 0; sourceRetryCount = 0; sourceRecheckPolls = 1;
         sourceCache.remember (candidate.sourceArtifact.sha256, selectedSource);
         return selectedSource;

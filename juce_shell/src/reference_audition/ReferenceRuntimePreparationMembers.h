@@ -107,7 +107,7 @@
         };
         static constexpr size_t preloadSongLimit = 8;
         static constexpr std::int64_t preloadByteLimit = 1024 * 1024 * 1024;
-        static constexpr size_t retiredSourceCheckLimit = 1;  // 押下の確かめは同時に 2 本まで。超えた押下は空きを待つ
+        static constexpr size_t sourceCheckLimit = 2;  // 押下の確かめは同時に 2 本まで。超えた押下は空きを待つ
         struct LiveLevelReading
         {
             double loudness = std::numeric_limits<double>::quiet_NaN();
@@ -134,10 +134,11 @@
         juce::String verifySourceBehindWorker (std::shared_ptr<const RuntimeSource>&, const juce::String& key,
                                                std::uint64_t generation, bool freshAttempt);
         bool verifyingSource (std::uint64_t generation) const;
+        size_t sourceChecksInFlight();
         bool sourceCheckSlotFreed();
         void retireSourceVerification();
         void finishWorkspaceSelection (WorkspaceSelection, const PreparedNormalSelection* audible = nullptr);
-        std::shared_ptr<const RuntimeSource> loadVerifiedSelectionSource (const RuntimeCandidate&, const RequestedSelection&, Snapshot&, std::int64_t);
+        std::shared_ptr<const RuntimeSource> loadVerifiedSelectionSource (const RuntimeCandidate&, const RequestedSelection&, std::uint64_t configuration, Snapshot&, std::int64_t);
         enum class PreparedLevel { none, loudness, peak };
         struct PreparedReturn
         {

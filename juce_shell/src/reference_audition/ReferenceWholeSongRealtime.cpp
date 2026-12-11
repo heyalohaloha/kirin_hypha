@@ -110,9 +110,13 @@ namespace hypha::reference_audition
             const auto target = inRange && side == 1 ? 1.0f : 0.0f;
             if (target > rtSourceBlend) rtSourceBlend = juce::jmin (target, rtSourceBlend + step);
             else if (target < rtSourceBlend) rtSourceBlend = juce::jmax (target, rtSourceBlend - step);
-            const auto sourceFrame = sourceFirst + frame - first;
-            const auto rangeGain = inRange ? juce::jlimit (0.0f, 1.0f,
-                static_cast<float> (juce::jmin (sourceFrame + 1, length - sourceFrame)) / fadeFrames) : 0.0f;
+            float rangeGain = 0.0f;
+            if (inRange)
+            {
+                const auto sourceFrame = sourceFirst + (frame - first);
+                rangeGain = juce::jlimit (0.0f, 1.0f,
+                    static_cast<float> (juce::jmin (sourceFrame + 1, length - sourceFrame)) / fadeFrames);
+            }
             const auto blend = rtSourceBlend * rangeGain;
             const bool transitioning = inRange && rtSourceGainFrames > 0;
             const auto sourceGain = transitioning
