@@ -27,15 +27,16 @@ impl SpectrumAssembler {
     pub(super) fn new(analyzer: SpectrumAnalyzer, channels: usize) -> Self {
         let cadence_samples = i64::from(analyzer.sample_rate() / SPECTRUM_PRESENTATION_HZ);
         let window_size = analyzer.aperture_samples();
+        let right_window_size = if channels == 2 { window_size } else { 0 };
         Self {
             analyzer,
             channels,
             cadence_samples,
             window_size,
             left: vec![0.0; window_size],
-            right: vec![0.0; window_size],
+            right: vec![0.0; right_window_size],
             ordered_left: vec![0.0; window_size],
-            ordered_right: vec![0.0; window_size],
+            ordered_right: vec![0.0; right_window_size],
             write_index: 0,
             filled: 0,
             next_position: None,
@@ -107,7 +108,9 @@ impl SpectrumAssembler {
         }
         let end = end?;
         self.left[self.write_index] = left;
-        self.right[self.write_index] = right.unwrap_or(0.0);
+        if let Some(right) = right.filter(|_| self.channels == 2) {
+            self.right[self.write_index] = right;
+        }
         self.write_index = (self.write_index + 1) % self.window_size;
         self.filled = self.filled.saturating_add(1).min(self.window_size);
         self.next_position = Some(end);
