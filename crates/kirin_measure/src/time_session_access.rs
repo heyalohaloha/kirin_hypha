@@ -2,25 +2,25 @@
 use super::*;
 impl MeterSession {
     /// Same run and a complete short-term aperture, never the ongoing Session maximum.
+    /// Takes only the two fields it needs so the measurement closure that calls it
+    /// keeps disjoint field borrows (it runs while `self.engine` is borrowed).
     pub(super) fn observe_run_max_s(
-        &mut self,
+        run_max_lufs_s: &mut Option<(u64, f64)>,
+        sample_rate: u32,
         clock: crate::meter_clock::MeterObservationClock,
         lufs_s: Option<f64>,
     ) {
         let run = clock.run_id;
-        if !clock.usable_for_history
-            || run == 0
-            || self.run_max_lufs_s.is_some_and(|(id, _)| id != run)
+        if !clock.usable_for_history || run == 0 || run_max_lufs_s.is_some_and(|(id, _)| id != run)
         {
-            self.run_max_lufs_s = None;
+            *run_max_lufs_s = None;
         }
         if clock.usable_for_history
             && run != 0
-            && clock.continuous_frames >= 3 * u64::from(self.sample_rate)
+            && clock.continuous_frames >= 3 * u64::from(sample_rate)
         {
             if let Some(s) = lufs_s.filter(|s| s.is_finite()) {
-                self.run_max_lufs_s =
-                    Some((run, self.run_max_lufs_s.map_or(s, |(_, old)| old.max(s))));
+                *run_max_lufs_s = Some((run, run_max_lufs_s.map_or(s, |(_, old)| old.max(s))));
             }
         }
     }
