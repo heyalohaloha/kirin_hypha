@@ -58,6 +58,8 @@ bool samePsb (const std::array<double, 20>& left,
 
 void SpectrumComponent::setPsbSnapshot (const KirinPsbView& frame)
 {
+    // A delayed worker response must not remove PsbMotion's stop fence.
+    if (! signalActive && frame.has_data != 0u) return;
     const auto values = copyPsb (frame.shares);
     const auto nextAbsolute = frame.is_delta == 0 ? values : std::array<double, 20> {};
     const auto nextDelta = frame.is_delta != 0 ? values : std::array<double, 20> {};
