@@ -135,6 +135,10 @@ pub unsafe extern "C" fn kirin_hypha_poll_psb(
 }
 
 pub(super) fn to_c_perceptual(snapshot: SpectrumViewSnapshot) -> KirinPerceptualView {
+    to_c_perceptual_view(&snapshot)
+}
+
+fn to_c_perceptual_view(snapshot: &SpectrumViewSnapshot) -> KirinPerceptualView {
     let difference = (snapshot.analysis_mode == AnalysisViewMode::Perceptual)
         .then_some(snapshot.perceptual_difference)
         .flatten();
@@ -183,7 +187,9 @@ pub(super) fn empty_c_perceptual() -> KirinPerceptualView {
 }
 
 pub(super) fn to_c_perceptual_batch(snapshot: SpectrumViewSnapshot) -> KirinPerceptualBatch {
-    let latest = to_c_perceptual(snapshot.clone());
+    // The latest point is in this same snapshot; cloning it would also
+    // duplicate frequency history and owner names unrelated to SHARP.
+    let latest = to_c_perceptual_view(&snapshot);
     let mut frames = [empty_c_perceptual(); PERCEPTUAL_DIFFERENCE_TIMELINE_CAPACITY];
     let mut count = 0usize;
     if snapshot.status == SpectrumViewStatus::Active
