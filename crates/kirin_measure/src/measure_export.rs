@@ -379,7 +379,7 @@ pub(crate) fn valid_capture_plan(
     source_matches
         && (8_000..=384_000).contains(&sample_rate_hz)
         && buffer_frames != 0
-        && !plan.id.is_empty()
+        && !plan.id.trim().is_empty()
         && plan.duration_samples != 0
         && plan.repeats != 0
         && plan.valid_step_schedule()
