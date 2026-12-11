@@ -82,8 +82,17 @@ static StatusLine composeStatusLine (const State& state, bool returnInFooter)
         // 選択が残っていても、音が止まった理由を再生中の案内で上書きしない。
         if (state.playbackWait != PlaybackWait::unknown)
             return { StatusKind::waiting, playbackWaitText (state.playbackWait) };
-        // 選んだ役の音がまだ届かず A が鳴っている（ページの不足・再生位置の読み込み）：聴けるの札を出さず、読み込みを言う。
+        // Output proof, not the wording of the status, separates loading from audition.
         if (state.status.startsWith ("LOADING ")) return { StatusKind::waiting, state.status };
+        if (state.separateComparisons && ! state.audibleHeard)
+        {
+            const auto slot = state.audibleComparisonSlot != 0 ? state.audibleComparisonSlot : state.comparisonSlot;
+            auto waiting = "LOADING " + juce::String (roleLetter (slot)) + " AT PLAYHEAD / KEEP PLAYING";
+            if (state.status == "LOW DISK SPACE / REFERENCE AVAILABLE"
+                || state.status == "TEMPORARY STORAGE UNAVAILABLE / REFERENCE AVAILABLE")
+                waiting += "  /  " + state.status;
+            return { StatusKind::waiting, waiting };
+        }
         // 聴いているあいだは、何を鳴らしているか（B・C は Kirin OS の決めた区間とループ。A の位置は追わない）と、音量を
         // どう合わせているか（追従か固定か）を言う。区間が役の名前を言うので、音量の札は「LEVEL ...」だけ。PRE の Δ は止まっている。
         const auto role = state.separateComparisons ? juce::String (roleLetter (state.audibleComparisonSlot)) : juce::String ("B");
