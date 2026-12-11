@@ -97,7 +97,7 @@ public:
     void stageWatchTimePair (uint64_t window, bool eligible, const KirinObservatoryFrame* level) noexcept;
     void stageWatchRunSummary (uint64_t window, const KirinWatchRunSummaryV1*) noexcept; void stageWatchSharp (uint64_t, const KirinPerceptualView*, const KirinAbsoluteView*, const KirinWatchSharpNeedleV1*, bool) noexcept;
     void stageWatchMeterDetail (uint64_t, const KirinMeterSession*, int, bool, bool) noexcept; bool pollObservatoryFrame (KirinObservatoryFrame& out) const;
-    bool pollW5LevelDelta (const KirinObservatoryFrame&, KirinW5LevelDelta&, int64_t* endpoint = nullptr, uint32_t* pdc = nullptr);
+    void stageWatchPreNeedle (uint64_t, const hypha::metric_needle::Frame*) noexcept; bool pollW5LevelDelta (const KirinObservatoryFrame&, KirinW5LevelDelta&, int64_t* endpoint = nullptr, uint32_t* pdc = nullptr);
     bool pollLevelSnapshot (KirinLevelSnapshot& out,
                             std::vector<KirinMeterHistoryEntry>& history,
                             std::array<KirinChainPoint, KIRIN_CHAIN_CAPACITY>& chain,

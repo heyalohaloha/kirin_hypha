@@ -139,7 +139,12 @@ void KirinHyphaEditor::timerCallback()
     // The Hybrid VU needle follows the audio thread's moving-coil state at frame rate
     // (HyphaVuLiveTap.h); the 100 ms meter publication stays the footer's and Capture's source.
     processorRef.vuLive().setEnabled (observatoryView.hybridVuVisible());
-    if (! isPost) hypha::lu_editor::refreshPre (observatoryView, processorRef); // PRE reads the 0 its POST shares
+    if (! isPost)
+    {
+        const auto needle = hypha::lu_editor::refreshPre (observatoryView, processorRef);
+        const bool open = observatoryView.hybridVuVisible() && observatoryView.metricFaceActive() && ! informationBlockedByBlind();
+        processorRef.stageWatchPreNeedle (watchWindowId, open ? &needle : nullptr);
+    }
     syncLanguage();
     observatoryView.setMeterMaterial (hypha::MeterMaterialPreference::shared().material());
     refreshAppearance();

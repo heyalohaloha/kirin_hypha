@@ -39,7 +39,7 @@ inline metric_needle::Frame refreshPost (observatory::View& view, KirinHyphaProc
     return needle;
 }
 
-inline void refreshPre (observatory::View& view, KirinHyphaProcessorBase& processor)
+inline metric_needle::Frame refreshPre (observatory::View& view, KirinHyphaProcessorBase& processor)
 {
     syncChoice (view, processor);
     const auto face = processor.metricFacePreference();
@@ -52,6 +52,8 @@ inline void refreshPre (observatory::View& view, KirinHyphaProcessorBase& proces
     view.lu().setFacts (shared);
     processor.setReferenceMetricObservationEnabled (readable && view.isShowing()
         && (face == metric_needle::Face::psr || face == metric_needle::Face::crest));
-    view.setMetricFrame (metric_editor::preFacts (processor, face, readable));
+    auto needle = metric_editor::preFacts (processor, face, readable);
+    view.setMetricFrame (needle);
+    return needle;
 }
 }

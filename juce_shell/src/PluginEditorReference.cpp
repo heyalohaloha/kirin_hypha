@@ -233,6 +233,9 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
         && needle.context.playing && processorRef.licenseIsOs() && runtime.libraryReceived
         && ! informationBlockedByBlind();
     processorRef.stageWatchSharp (watchWindowId, nullptr, nullptr, showSharp ? &sharp : nullptr, true);
+    const bool preNeedle = observatoryView.hybridVuVisible() && observatoryView.metricFaceActive()
+        && processorRef.licenseIsOs() && runtime.libraryReceived && ! informationBlockedByBlind();
+    processorRef.stageWatchPreNeedle (watchWindowId, preNeedle ? &needle : nullptr);
     const auto& checkSelection = runtime.checkSelection ? *runtime.checkSelection : runtime;
     const auto& versionSelection = runtime.versionSelection ? *runtime.versionSelection : runtime;
     const auto& referenceSelection = runtime.referenceSelection ? *runtime.referenceSelection : runtime;

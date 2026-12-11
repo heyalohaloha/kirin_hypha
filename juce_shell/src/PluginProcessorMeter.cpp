@@ -63,6 +63,28 @@ void KirinHyphaProcessorBase::stageWatchRunSummary (uint64_t window, const Kirin
     kirin_hypha_watch_run_summary (hyphaHandle, active ? run : nullptr, active ? sizeof (*run) : 0);
 }
 
+void KirinHyphaProcessorBase::stageWatchPreNeedle (uint64_t window, const hypha::metric_needle::Frame* frame) noexcept
+{
+    if (! window || watchWindows.selectedId() != window) return;
+    const juce::ScopedTryLock lock (handleLock);
+    if (! lock.isLocked() || hyphaHandle == nullptr) return;
+    using namespace hypha::metric_needle;
+    const bool post = role == Role::Post;
+    const bool eligible = frame && metric (frame->face) && ! formatChangeHeld.load (std::memory_order_acquire)
+        && !isNonRealtime() && !isHostRecording();
+    if (! eligible)
+    {
+        kirin_hypha_watch_pre_needle (hyphaHandle, 0, 0, 0, post, false, missing, false);
+        return;
+    }
+    const uint8_t status = frame->status == Status::ready ? 2u : frame->status == Status::measuring ? 1u
+        : frame->reason == "no_valid_value" || frame->reason == "cue_too_short" || frame->reason == "audio_too_short" ? 3u : 0u;
+    const bool live = frame->context.playing && !frame->liveMetricBusy && heartbeatLive()
+        && hostTransportReport() == HostTransportReport::playing && !analysisPairingLoopBlocked();
+    kirin_hypha_watch_pre_needle (hyphaHandle, static_cast<uint8_t> (frame->face), status,
+        frame->context.referenceRevision, post, live, frame->pre, frame->liveWindowPending);
+}
+
 void KirinHyphaProcessorBase::stageWatchMeterDetail (uint64_t window, const KirinMeterSession* meter,
     int vuZero, bool maximum, bool coveragePending) noexcept
 {
