@@ -85,7 +85,12 @@ bool PerceptualComponent::acceptAfterStop (const KirinPerceptualView& next, bool
     if (! waitingForFresh) return true;
     if (! valid)
     {
-        if (snapshot.status != next.status) { snapshot.status = next.status; repaint(); }
+        if (! haveSnapshot || snapshot.status != next.status)
+        {
+            snapshot.status = next.status;
+            haveSnapshot = true; // status exists even though there is no new measured frame
+            repaint();
+        }
         return false;
     }
     if (! signalActive) return false;

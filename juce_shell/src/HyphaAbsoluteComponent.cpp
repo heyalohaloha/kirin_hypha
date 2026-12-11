@@ -109,7 +109,12 @@ void AbsoluteComponent::setBatchAt (const KirinAbsoluteBatch& next, double nowMs
     {
         if (next.count == 0u)
         {
-            if (batch.latest.status != next.latest.status) { batch.latest.status = next.latest.status; repaint(); }
+            if (! haveBatch || batch.latest.status != next.latest.status)
+            {
+                batch.latest.status = next.latest.status;
+                haveBatch = true; // status exists even though there is no new measured frame
+                repaint();
+            }
             return;
         }
         if (! signalActive || (validFrame (stopFence) && sameScope (stopFence, next.latest)
