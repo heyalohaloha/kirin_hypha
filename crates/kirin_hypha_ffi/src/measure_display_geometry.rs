@@ -1,7 +1,7 @@
 //! Non-RT geometry from an already selected, state-aware frequency row.
 use super::MeasureDisplaySeries;
 use kirin_measure::measure_presentation::{
-    evidence_segments, ordinary_segments, EvidenceSegment, Mark,
+    evidence_segments, ordinary_segments, EvidenceSegment, Mark, VisualPoint,
 };
 
 /// Geometry for the logarithmic frequency view. Bounds clip the display only;
@@ -30,12 +30,20 @@ pub enum MeasureEvidencePoint {
 
 impl MeasurePlotGeometry {
     pub(super) fn from_series(series: &MeasureDisplaySeries) -> Self {
-        let bound_hz = 10.0..=f64::from(series.sample_rate_hz) * 0.5;
-        let grid: Vec<_> = series
-            .points
-            .iter()
-            .filter(|p| bound_hz.contains(&p.frequency_hz))
-            .map(|p| (p.frequency_hz, p.visual))
+        Self::from_grid(
+            series.sample_rate_hz,
+            series.points.iter().map(|p| (p.frequency_hz, p.visual)),
+        )
+    }
+
+    pub(super) fn from_grid(
+        sample_rate_hz: u32,
+        points: impl IntoIterator<Item = (f64, VisualPoint)>,
+    ) -> Self {
+        let bound_hz = 10.0..=f64::from(sample_rate_hz) * 0.5;
+        let grid: Vec<_> = points
+            .into_iter()
+            .filter(|(hz, _)| bound_hz.contains(hz))
             .collect();
         Self {
             ordinary: ordinary_segments(&grid).collect(),
@@ -87,13 +95,11 @@ impl MeasurePlotAxis {
         }
     }
 
-    pub(super) fn matches(self, series: &MeasureDisplaySeries) -> bool {
-        series.unit == self.unit()
+    pub(super) fn matches(self, id: &str, unit: &str) -> bool {
+        unit == self.unit()
             && match self {
-                Self::PhaseRadians => series.id == "phase",
-                Self::GroupDelaySeconds | Self::GroupDelayMilliseconds => {
-                    series.id == "group_delay"
-                }
+                Self::PhaseRadians => id == "phase",
+                Self::GroupDelaySeconds | Self::GroupDelayMilliseconds => id == "group_delay",
                 _ => true,
             }
     }

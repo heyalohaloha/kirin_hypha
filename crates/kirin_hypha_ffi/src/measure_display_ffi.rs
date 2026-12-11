@@ -39,7 +39,7 @@ pub fn measure_sound_view(
 
 #[path = "measure_display_ab.rs"]
 mod ab;
-pub use ab::AbSelectionError;
+pub use ab::{AbOverlayRowError, AbSelectionError};
 
 #[path = "measure_display_geometry.rs"]
 mod geometry;
@@ -349,7 +349,7 @@ impl MeasureDisplayFrame {
         let Some(series) = self.series.iter().flatten().find(|series| series.id == id) else {
             return MeasurePlotRow::Missing;
         };
-        if !axis.matches(series) {
+        if !axis.matches(&series.id, &series.unit) {
             return MeasurePlotRow::AxisMismatch;
         }
         MeasurePlotRow::Admitted(series)

@@ -1,8 +1,12 @@
 //! Explicit selection of an accepted local SIGNAL result, not auto-capture.
 use super::{
-    KirinMeasureDisplayOwner, MeasureDisplayFrame, MeasurePlotAxis, MeasureTicket, RunState,
+    ExportError, KirinMeasureDisplayOwner, MeasureDisplayFrame, MeasurePlotAxis,
+    MeasurePlotGeometry, MeasureTicket, RunState,
 };
-use kirin_measure::measure_ab_slots::{MeasureAbSlots, Slot, SlotError, SlotResult};
+use kirin_measure::{
+    measure_ab_slots::{MeasureAbSlots, Slot, SlotError, SlotResult},
+    measure_export::Metric,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum AbSelectionError {
@@ -11,6 +15,28 @@ pub enum AbSelectionError {
     NoPlottableCurve,
     AlreadyPinnedToOtherSlot,
     Ineligible(SlotError),
+}
+
+#[derive(Debug)]
+pub enum AbOverlayRowError {
+    Selection(SlotError),
+    MissingRow(Slot),
+    DifferentOrdinate,
+    InvalidDocument(ExportError),
+    EmptyGeometry(Slot),
+}
+
+fn named_row<'a>(
+    slot: Slot,
+    result: &'a SlotResult,
+    id: &str,
+) -> Result<&'a Metric, AbOverlayRowError> {
+    result
+        .document()
+        .results
+        .iter()
+        .find(|row| row.id == id)
+        .ok_or(AbOverlayRowError::MissingRow(slot))
 }
 
 #[derive(Default)]
@@ -91,5 +117,34 @@ impl KirinMeasureDisplayOwner {
 
     pub fn ab_overlay(&self) -> Result<(&SlotResult, &SlotResult), SlotError> {
         self.ab_slots.slots.overlay()
+    }
+
+    /// Resolve two pinned rows only when their measurement basis and ordinate
+    /// agree. They may have different adaptive frequency grids; use each
+    /// original grid, never calculate an A-minus-B line or fill a gap.
+    pub fn ab_overlay_row(
+        &self,
+        id: &str,
+        axis: MeasurePlotAxis,
+    ) -> Result<[MeasurePlotGeometry; 2], AbOverlayRowError> {
+        let (a, b) = self.ab_overlay().map_err(AbOverlayRowError::Selection)?;
+        let a_row = named_row(Slot::A, a, id)?;
+        let b_row = named_row(Slot::B, b, id)?;
+        if a_row.unit != b_row.unit || a_row.basis != b_row.basis || !axis.matches(id, &a_row.unit)
+        {
+            return Err(AbOverlayRowError::DifferentOrdinate);
+        }
+        let geometry = |slot, result: &SlotResult, row: &Metric| {
+            let rate = result.document().sample_rate_hz;
+            let prepared = row
+                .prepare_curve(rate)
+                .map_err(AbOverlayRowError::InvalidDocument)?;
+            let geometry = MeasurePlotGeometry::from_grid(rate, prepared.points().iter().copied());
+            if geometry.points.is_empty() && geometry.evidence_points.is_empty() {
+                return Err(AbOverlayRowError::EmptyGeometry(slot));
+            }
+            Ok(geometry)
+        };
+        Ok([geometry(Slot::A, a, a_row)?, geometry(Slot::B, b, b_row)?])
     }
 }
