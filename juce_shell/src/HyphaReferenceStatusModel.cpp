@@ -137,7 +137,7 @@ static StatusLine composeStatusLine (const State& state, bool returnInFooter)
                     ? "V plays " + state.versionPlaying + "; positioning " + state.versionPositioning : "V AUDITION";
             if (state.audibleComparisonSlot == 3)
             {
-                if (state.followA)
+                if (state.followA && state.audibleSongId.isNotEmpty())
                     playback = std::abs (state.audibleFollowOffsetSeconds) < 0.005 ? juce::String ("B FOLLOWS A")
                         : "B FOLLOWS A " + followOffsetText (state.audibleFollowOffsetSeconds);
                 else playback = section.isNotEmpty() ? section : "B AUDITION";
