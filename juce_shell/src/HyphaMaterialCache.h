@@ -142,6 +142,7 @@ public:
             }
         // Native pixels: CoreGraphics draws them without first copying the whole raster.
         juce::Image image (juce::Image::ARGB, width, height, true, juce::NativeImageType {});
+        if (! image.isValid()) return {}; // A failed size must not evict a usable previous raster.
         scratches.insert (scratches.begin(), image);
         if (scratches.size() > 3u)
             scratches.pop_back();
