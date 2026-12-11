@@ -88,12 +88,12 @@ use std::time::Instant;
 #[cfg(all(test, target_os = "macos"))]
 use std::time::SystemTime;
 
-use crate::channel_layout::MAX_ABI_CHANNELS;
 use crate::SignalState;
+use crate::channel_layout::MAX_ABI_CHANNELS;
 
 pub use context::Measurement;
 pub(crate) use meter_display::unix_ms;
-use meter_display::{sanitize_track_name, WatchMeterClock};
+use meter_display::{WatchMeterClock, sanitize_track_name};
 pub use view::WatchView;
 #[cfg(test)]
 use writer::Link;
@@ -142,6 +142,7 @@ struct Metadata {
     spectrum_compare: Option<Arc<spectrum_compare::StampedCompare>>,
     last_spectrum_compare: Option<(u64, i64)>,
     meter_run_summary: Option<Arc<meter_run_summary::StampedRun>>,
+    last_meter_run_summary: Option<meter_run_summary::Receipt>,
     meter_detail_prefs: Option<Arc<meter_detail::StampedPrefs>>,
     meter_pre_needle: Option<Arc<meter_pre_needle::Stamp>>,
     time_pair_proof: Option<Arc<time_pair_proof::StampedTimePair>>,
