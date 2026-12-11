@@ -337,6 +337,20 @@ public:
     bool chartFirstB() const noexcept { return presentationContext.logicalWidth >= 450 && current.separateComparisons && current.comparisonSlot == 3 && ! guideShown && ! isBlindSession (current.blindPhase); }
     bool shortPanel() const noexcept { return getHeight()<150 && !isBlindSession(current.blindPhase); }
     bool versionSharedRail() const noexcept { return versionPage() && detailedLayout(); }
+    uint8_t watchVersionGroup() const
+    {
+        if (! versionDetailsOpen || versionTab == "whole") return 6; // WHOLE then its detail.
+        if (versionTab == "v-stereo" || versionTab == "v-correlation") return 5;
+        if (versionTab == "v-dynamics" || versionTab == "v-movement" || versionTab == "v-attack" || versionTab == "v-onset") return 4;
+        return 1; // TONE, including the same native LOW END bands.
+    }
+    reference_audition::VisualViewChoice watchVersionSelection() const
+    {
+        const auto range = comparisonView.selectedRange();
+        return comparisonView.isVisible() && current.visualTimeline && current.visualTimeline->binding.source
+            ? reference_audition::VisualViewChoice { current.visualTimeline->binding.source->sourceFileSha256,
+                range.getStart(), range.getEnd(), comparisonView.selectionFollowsPlayback(), false } : reference_audition::VisualViewChoice {};
+    }
     bool standardCheckChart() const noexcept { return checkPage() && presentationContext.density == observatory::Density::standard; }
     bool denseStatusCChart() const noexcept { return standardCheckChart() && statusRowHeight() > 24; }
     int panelHeaderHeight() const noexcept { return shortPanel() ? 20 : standardCheckChart() ? (denseStatusCChart() ? 24 : 26) : (presentationContext.referenceCheck || versionSharedRail()) && detailedLayout() ? (presentationContext.density == observatory::Density::observatory ? 26 : 28) : detailedLayout() ? 42 : 34; }

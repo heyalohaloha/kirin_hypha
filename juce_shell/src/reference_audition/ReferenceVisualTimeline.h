@@ -10,6 +10,8 @@
 namespace hypha::reference_audition
 {
 struct ReferenceWatchMeterReceipt;
+struct ReferenceWatchBalance;
+struct ReferenceWatchVersion;
 struct VisualBinding
 {
     std::shared_ptr<const RuntimeSource> source;
