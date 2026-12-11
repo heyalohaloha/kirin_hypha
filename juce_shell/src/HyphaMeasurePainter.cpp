@@ -67,6 +67,13 @@ juce::String pairedLegend (const char* slot, const std::uint8_t* label, std::uin
     return name.isEmpty() ? juce::String (slot) : juce::String (slot) + "  " + name;
 }
 
+void drawPairedLegend (juce::Graphics& g, const presentation::Context& context,
+                       const juce::String& text, juce::Rectangle<int> bounds, juce::Justification justification)
+{
+    g.setFont (labelFont (context, TextRole::legend, typography::Composition::visualization));
+    text_style::drawEllipsizedKeepingVersion (g, text, bounds, justification, text_style::LabelPolicy::fixed);
+}
+
 void paintHarmonics (juce::Graphics& g, juce::Rectangle<int> panel,
                      const presentation::Context& context, const KirinMeasureHarmonicSeries& a,
                      const KirinMeasureHarmonicSeries* b, const KirinMeasureAbView* labels = nullptr)
@@ -88,10 +95,10 @@ void paintHarmonics (juce::Graphics& g, juce::Rectangle<int> panel,
         names.removeFromLeft (21);
         auto left = names.removeFromLeft (names.getWidth() / 2);
         g.setColour (juce::Colour { 0xffe0bd7e });
-        drawLabel (g, context, TextRole::legend, pairedLegend ("A", labels->a_label, labels->a_label_len),
+        drawPairedLegend (g, context, pairedLegend ("A", labels->a_label, labels->a_label_len),
                    left.reduced (2, 0), juce::Justification::centredRight);
         g.setColour (juce::Colour { 0xff8a94a6 });
-        drawLabel (g, context, TextRole::legend, pairedLegend ("B", labels->b_label, labels->b_label_len),
+        drawPairedLegend (g, context, pairedLegend ("B", labels->b_label, labels->b_label_len),
                    names.reduced (2, 0), juce::Justification::centredRight);
     }
     const auto height = room.getHeight() / KIRIN_MEASURE_HARMONIC_ORDERS;
@@ -282,10 +289,10 @@ void paintResponse (juce::Graphics& g, juce::Rectangle<int> panel,
         return;
     }
     auto left = legend.removeFromLeft (legend.getWidth() / 2);
-    drawLabel (g, context, TextRole::legend, pairedLegend ("A", frame.a_label, frame.a_label_len),
+    drawPairedLegend (g, context, pairedLegend ("A", frame.a_label, frame.a_label_len),
                left.reduced (2, 0), juce::Justification::centredLeft);
     g.setColour (blue);
-    drawLabel (g, context, TextRole::legend, pairedLegend ("B", frame.b_label, frame.b_label_len),
+    drawPairedLegend (g, context, pairedLegend ("B", frame.b_label, frame.b_label_len),
                legend.reduced (2, 0), juce::Justification::centredLeft);
 }
 
