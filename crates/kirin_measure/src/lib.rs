@@ -43,6 +43,8 @@ pub mod measure_completed_document;
 pub mod measure_contrast;
 #[path = "measure_analysis/decay.rs"]
 pub mod measure_decay;
+#[path = "measure_analysis/dynamics.rs"]
+pub mod measure_dynamics_timing;
 pub mod measure_export;
 #[path = "measure_analysis/harmonics.rs"]
 pub mod measure_harmonics;
