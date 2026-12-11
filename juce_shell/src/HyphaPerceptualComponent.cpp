@@ -164,6 +164,10 @@ void PerceptualComponent::setBatch (const KirinPerceptualBatch& batch)
         return;
 
     const bool resumed = waitingForFresh;
+    // A rolling batch from the previous scope can straddle the stop. Only its
+    // qualified latest frame is a known fresh anchor; older frames may predate the stop.
+    const bool resumeSameScope = resumed && havePendingSnapshot
+        && validSnapshot (pendingSnapshot) && sameScope (pendingSnapshot, next);
     if (! acceptAfterStop (next, nextValid)) return;
     const bool previousValid = havePendingSnapshot && validSnapshot (pendingSnapshot);
     const bool layoutChanged = previousValid && nextValid && ! sameScope (pendingSnapshot, next);
@@ -173,7 +177,7 @@ void PerceptualComponent::setBatch (const KirinPerceptualBatch& batch)
     bool appendedAny = false;
     if (nextValid)
     {
-        for (uint32_t index = 0u; index < batch.count; ++index)
+        for (uint32_t index = resumeSameScope ? batch.count - 1u : 0u; index < batch.count; ++index)
         {
             const auto& frame = batch.frames[index];
             if (! history.empty()
