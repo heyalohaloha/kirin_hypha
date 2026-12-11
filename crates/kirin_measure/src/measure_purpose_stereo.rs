@@ -3,6 +3,10 @@
 
 use crate::measure_probe_signal::{Probe, ProbeError, ProbePlan, ProbeTable};
 
+#[path = "measure_analysis/stereo_transfer.rs"]
+mod analysis;
+pub use analysis::{StereoCapturedPass, StereoTransferBin, StereoTransferCell};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StereoStimulusBasis {
     LeftRight,
