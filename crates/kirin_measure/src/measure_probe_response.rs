@@ -2,8 +2,12 @@
 use crate::measure_probe_signal::{
     RESPONSE_FRAMES, RESPONSE_SWEEP_RATE_FRACTION, RESPONSE_SWEEP_START_HZ,
 };
+use crate::measure_result_owner::MeasureTicket;
 use rustfft::{num_complex::Complex, FftPlanner};
-use std::f64::consts::{PI, TAU};
+use std::{
+    f64::consts::{PI, TAU},
+    num::NonZeroU64,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PhaseBasis {
@@ -58,6 +62,57 @@ pub fn qualified_sweep_response(
         return Err(ResponseError::Invalid);
     }
     response_bins(source, capture, rate, basis, Some(floors))
+}
+
+/// Qualified response bound to the actual owner-issued ticket and one
+/// independently observed capture identity. No UI state can relabel its bins.
+pub struct QualifiedSweepObservation {
+    ticket: MeasureTicket,
+    capture_id: NonZeroU64,
+    rate: u32,
+    basis: PhaseBasis,
+    bins: Vec<ResponseBin>,
+}
+
+impl QualifiedSweepObservation {
+    pub fn from_capture(
+        ticket: MeasureTicket,
+        capture_id: NonZeroU64,
+        source: &[f32],
+        capture: &[f32],
+        rate: u32,
+        basis: PhaseBasis,
+        floors: SweepNoiseFloor,
+    ) -> Result<Self, ResponseError> {
+        Ok(Self {
+            ticket,
+            capture_id,
+            rate,
+            basis,
+            bins: qualified_sweep_response(source, capture, rate, basis, floors)?,
+        })
+    }
+
+    pub fn bins(&self) -> &[ResponseBin] {
+        &self.bins
+    }
+}
+
+pub fn summarize_qualified_sweep_repeats(
+    ticket: MeasureTicket,
+    runs: [&QualifiedSweepObservation; 3],
+) -> Result<Vec<RepeatedGain>, ResponseError> {
+    let [a, b, c] = runs;
+    if runs
+        .iter()
+        .any(|run| run.ticket != ticket || run.rate != a.rate || run.basis != a.basis)
+        || a.capture_id == b.capture_id
+        || a.capture_id == c.capture_id
+        || b.capture_id == c.capture_id
+    {
+        return Err(ResponseError::Invalid);
+    }
+    summarize_gain_repeats(runs.map(QualifiedSweepObservation::bins))
 }
 
 fn response_bins(

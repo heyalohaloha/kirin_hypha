@@ -229,6 +229,13 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
     const auto& configuration = prepared.configuration;
     const auto& selection = prepared.selection;
     auto& next = prepared.next;
+    const auto publishCurrent = [&] (Snapshot status)
+    {
+        const juce::ScopedLock lock (stateLock);
+        if (requestedConfiguration.generation == configuration.generation
+            && requestedSelection.generation == selection.generation)
+            publish (std::move (status));
+    };
     const auto* candidate = &prepared.candidate;
     const auto* cue = &prepared.cue;
     const auto selectedSource = prepared.source;
@@ -245,7 +252,7 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
     {
         next.state = RuntimeState::waiting;
         next.rejectionCode = "reference_selection_unavailable";
-        publish (std::move (next));
+        publishCurrent (std::move (next));
         return;
     }
     if (prepared.staged && audible == nullptr)
@@ -256,7 +263,7 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
     if (audible == nullptr && currentPages().sourceInvalidated() && prepared.staged)
     {
         failClosedToA(); next.state = RuntimeState::rejected;
-        next.rejectionCode = "reference_source_changed"; publish (std::move (next)); return;
+        next.rejectionCode = "reference_source_changed"; publishCurrent (std::move (next)); return;
     }
     if (audible == nullptr && (sourceKey != activeSourceKey || ! currentPages().sourceOpen()
                              || (reattachingVersion && !versionReplacementOpened)))
@@ -289,7 +296,7 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
             }
             next.state = openFailure == "reference_source_revalidating" ? RuntimeState::waiting : RuntimeState::rejected;
             next.rejectionCode = openFailure.isNotEmpty() ? openFailure : "reference_source_changed";
-            publish (std::move (next));
+            publishCurrent (std::move (next));
             return;
         }
         activeSourceKey = sourceKey;
@@ -341,12 +348,6 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
         ? *selectedSource->measurementSummary->maximumTruePeakDbtp : unavailable();
     KIRIN_REFERENCE_STAGE_FOR_TEST (this, "blind_preparation");
     serviceBlindPreparation (configuration, *candidate, *cue, selectedSource, next, &prepared.versionPosition);
-    KIRIN_REFERENCE_STAGE_FOR_TEST (this, "adoption_write");
-    if (!configuration.identity.library && prepared.adoptionKey != activePresetAdoptionKey
-        && presetAdoptionTransport.write (configuration.identity, prepared.event.manifestRevision,
-            prepared.sourceTemplateArtifact, prepared.event.presetArtifact, prepared.preparedAtMs))
-        activePresetAdoptionKey = prepared.adoptionKey;
-    if (versionComparison && candidate->sourceKind == "work_version") rememberVersionMount (*selectedSource);
     {
         const juce::ScopedLock lock (stateLock);
         if (requestedConfiguration.generation != configuration.generation
@@ -372,6 +373,16 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
             songBankRetiringSinceMs = juce::jmax<std::int64_t> (1, juce::Time::currentTimeMillis());
         }
     }
+    // This worker-owned mount cache must describe the published Version,
+    // not an abandoned selection rejected by the check above.
+    if (versionComparison && candidate->sourceKind == "work_version") rememberVersionMount (*selectedSource);
+    // Record only a selection that passed the generation check and was
+    // published. Writing outside stateLock keeps file I/O off that lock.
+    KIRIN_REFERENCE_STAGE_FOR_TEST (this, "adoption_write");
+    if (!configuration.identity.library && prepared.adoptionKey != activePresetAdoptionKey
+        && presetAdoptionTransport.write (configuration.identity, prepared.event.manifestRevision,
+            prepared.sourceTemplateArtifact, prepared.event.presetArtifact, prepared.preparedAtMs))
+        activePresetAdoptionKey = prepared.adoptionKey;
     // The new publication can already be selected while the old reader retires.
     if (prepared.staged && audible == nullptr) nextPages().close();
     if (selectionReady && announcedSelectionGeneration != selection.generation)

@@ -51,12 +51,22 @@ pub struct TestSignalSnapshot {
 impl TestSignalSnapshot {
     /// A suspended callback must not leave TEST SIGNAL and its level visible.
     /// The caller supplies a timestamp on the same clock; reversal fails closed.
-    pub fn at(self, now_ns: u64) -> Option<ActiveTestSignal> {
+    fn at(self, now_ns: u64) -> Option<ActiveTestSignal> {
         let age = now_ns.checked_sub(self.observed_ns)?;
         (age <= self.valid_for_ns).then_some(self.active)
     }
-    /// Refresh the existing display only from current callback evidence.
-    pub fn readout_at(self, now_ns: u64) -> Option<TestSignalReadout> {
+    /// The independent PRE display owner supplies its exact current stage.
+    /// A recently copied snapshot can outlive Stop or a route/trial change;
+    /// clock freshness alone is not permission to display or stop that sound.
+    pub fn readout_for(self, current: StageState, now_ns: u64) -> Option<TestSignalReadout> {
+        if current != StageState::Checking(self.active.trial) {
+            return None;
+        }
+        self.at(now_ns).map(ActiveTestSignal::readout)
+    }
+
+    #[cfg(test)]
+    fn readout_at(self, now_ns: u64) -> Option<TestSignalReadout> {
         self.at(now_ns).map(ActiveTestSignal::readout)
     }
 }

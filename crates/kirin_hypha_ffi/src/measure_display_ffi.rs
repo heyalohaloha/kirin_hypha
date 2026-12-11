@@ -9,9 +9,7 @@ use kirin_measure::measure_completed_document::{
     completed_local_document, CompletedDocumentError, CompletedLocalMeasurement,
 };
 use kirin_measure::measure_export::{Basis, ExportError, MeasureDocument, Source};
-use kirin_measure::measure_presentation::{
-    evidence_segments, ordinary_segments, CurveCoverage, EvidenceSegment, VisualPoint,
-};
+use kirin_measure::measure_presentation::{CurveCoverage, VisualPoint};
 use kirin_measure::measure_result_owner::adapter::{
     MeasureResultAdapter, PrepareExportError, RunFailure, RunState, SelectedExportError, Update,
     WorkerEvent,
@@ -41,7 +39,11 @@ pub fn measure_sound_view(
 
 #[path = "measure_display_ab.rs"]
 mod ab;
-pub use ab::AbSelectionError;
+pub use ab::{AbOverlayRowError, AbSelectionError};
+
+#[path = "measure_display_geometry.rs"]
+mod geometry;
+pub use geometry::{MeasureEvidencePoint, MeasurePlotAxis, MeasurePlotGeometry};
 
 type TerminalResult = Result<Box<MeasureDocument>, RunFailure>;
 
@@ -192,15 +194,7 @@ impl KirinMeasureDisplayOwner {
         let MeasurePlotRow::Admitted(series) = self.current_plot_row(frame, id, axis) else {
             return None;
         };
-        let grid: Vec<_> = series
-            .points
-            .iter()
-            .map(|point| (point.frequency_hz, point.visual))
-            .collect();
-        Some(MeasurePlotGeometry {
-            ordinary: ordinary_segments(&grid).collect(),
-            evidence: evidence_segments(&grid).collect(),
-        })
+        Some(MeasurePlotGeometry::from_series(series))
     }
 
     /// Only the editor's currently presented trial can initiate a save.
@@ -327,12 +321,6 @@ pub unsafe extern "C" fn kirin_hypha_measure_display_owner_state(
     }
 }
 
-/// Renderer-ready evidence from the complete, unfiltered planned grid.
-pub struct MeasurePlotGeometry {
-    pub ordinary: Vec<[(f64, f64); 2]>,
-    pub evidence: Vec<EvidenceSegment>,
-}
-
 /// One read-only projection of an accepted trial. Series contain their own
 /// basis, units and per-point state; a missing entry is not a numeric zero.
 #[derive(Debug)]
@@ -340,25 +328,6 @@ pub struct MeasureDisplayFrame {
     ticket: MeasureTicket,
     state: RunState,
     series: Vec<Option<MeasureDisplaySeries>>,
-}
-
-/// Prepared axes only. Frequency stays in Hz and does not identify the
-/// ordinate. Phase and group delay need their own approved views.
-#[derive(Clone, Copy, Debug)]
-pub enum MeasurePlotAxis {
-    AbsoluteLevel,
-    ResponseDifference,
-    HarmonicRelativeLevel,
-}
-
-impl MeasurePlotAxis {
-    const fn unit(self) -> &'static str {
-        match self {
-            Self::AbsoluteLevel => "dBFS",
-            Self::ResponseDifference => "dB",
-            Self::HarmonicRelativeLevel => "dBc",
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -380,7 +349,7 @@ impl MeasureDisplayFrame {
         let Some(series) = self.series.iter().flatten().find(|series| series.id == id) else {
             return MeasurePlotRow::Missing;
         };
-        if series.unit != axis.unit() {
+        if !axis.matches(&series.id, &series.unit) {
             return MeasurePlotRow::AxisMismatch;
         }
         MeasurePlotRow::Admitted(series)
