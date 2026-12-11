@@ -1,7 +1,9 @@
 //! Internal AUTO recipe ledger. Each recipe keeps its own v1 plan and accepted result.
 //! This is not a merged MeasureDocument format, signal producer, or host permission.
 use super::{AutoItem, AUTO_ORDER};
-use crate::measure_export::{valid_capture_plan, valid_pair_identity, MeasureDocument, SignalKind};
+use crate::measure_export::{
+    valid_capture_plan, valid_pair_identity, MeasureDocument, PlotEvidence, SignalKind,
+};
 use crate::measure_presentation::MeasureState;
 use crate::measure_probe_signal::RESPONSE_FRAMES;
 use crate::measure_result_owner::{
@@ -355,19 +357,10 @@ impl AutoRecipeLedger {
                     r.document.results.iter().any(|row| {
                         row.id.as_str() == spec.id
                             && row.unit.as_str() == spec.unit.v1_spelling()
-                            && (matches!(
-                                row.state,
-                                MeasureState::Measured
-                                    | MeasureState::Varying
-                                    | MeasureState::History
-                            ) || row.curve.iter().any(|point| {
-                                matches!(
-                                    point.state,
-                                    MeasureState::Measured
-                                        | MeasureState::Varying
-                                        | MeasureState::History
-                                )
-                            }))
+                            && (has_display_evidence(row.state, row.value, row.evidence)
+                                || row.curve.iter().any(|point| {
+                                    has_display_evidence(point.state, point.value, point.evidence)
+                                }))
                     })
                 })
         };
@@ -400,6 +393,21 @@ impl AutoRecipeLedger {
         } else {
             AutoRecipeState::NotPrepared
         }
+    }
+}
+
+// Use the same distinction as the accepted document's presentation: a
+// VARYING or HISTORY state without its witness is not a plotted observation.
+fn has_display_evidence(
+    state: MeasureState,
+    value: Option<f64>,
+    evidence: Option<PlotEvidence>,
+) -> bool {
+    match state {
+        MeasureState::Measured => value.is_some(),
+        MeasureState::Varying => matches!(evidence, Some(PlotEvidence::Varying { .. })),
+        MeasureState::History => matches!(evidence, Some(PlotEvidence::History { .. })),
+        _ => false,
     }
 }
 

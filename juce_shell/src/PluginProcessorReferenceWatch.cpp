@@ -1,10 +1,11 @@
 #include "PluginProcessor.h"
+#include <algorithm>
+#include <cmath>
+#include <utility>
+#if ! KIRIN_HYPHA_PRE_DISPLAY
 #include "reference_audition/ReferenceWatchMeters.h"
 #include "reference_audition/ReferenceWatchBalance.h"
 #include "reference_audition/ReferenceWatchVersion.h"
-#include <algorithm>
-#include <utility>
-#if ! KIRIN_HYPHA_PRE_DISPLAY
 #include "HyphaReferenceComponent.h"
 #include "HyphaReferenceStages.h"
 #endif
@@ -18,6 +19,7 @@ void KirinHyphaProcessorBase::clearReferenceWatchMetersLocked() noexcept
     prior.published = false;
 }
 
+#if ! KIRIN_HYPHA_PRE_DISPLAY
 // Runs under the same message-thread, handle, and 2MIX gates as reference_lu.
 void KirinHyphaProcessorBase::stageReferenceWatchMetersLocked (
     const hypha::reference_audition::Snapshot* runtime, std::uint64_t revision)
@@ -59,7 +61,6 @@ void KirinHyphaProcessorBase::stageReferenceWatchMetersLocked (
 
 namespace
 {
-#if ! KIRIN_HYPHA_PRE_DISPLAY
 using hypha::reference_audition::Snapshot;
 using WatchVersion = hypha::reference_audition::ReferenceWatchVersion;
 constexpr auto maxWatchRevision = UINT64_C (9007199254740991);
@@ -96,8 +97,8 @@ juce::String seriesKey (const Snapshot& state)
     }
     return key;
 }
-#endif
 }
+#endif
 
 void KirinHyphaProcessorBase::clearReferenceWatchSeriesLocked() noexcept
 {
@@ -145,6 +146,7 @@ void KirinHyphaProcessorBase::stageReferenceSeriesWatch (const hypha::reference_
     const bool same = stage.editor == editor && stage.key == key && stage.selectionKey == selectionKey
         && stage.requestedGroup == versionGroup;
     const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (!std::isfinite (now) || now < 0) { invalidate(); return; }
     const auto age = now - stage.capturedAt;
     if (same && age >= 0.0 && age < 400.0) return;
     uint64_t engine = 0;
@@ -195,8 +197,8 @@ void KirinHyphaProcessorBase::stageReferenceSeriesWatch (const hypha::reference_
 void KirinHyphaProcessorBase::stageReferenceWatchOutputsLocked (const juce::String& roleName,
     const hypha::reference_audition::Snapshot* runtime, std::uint64_t revision)
 {
-    stageReferenceWatchMetersLocked (roleName == "C" ? runtime : nullptr, revision);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
+    stageReferenceWatchMetersLocked (roleName == "C" ? runtime : nullptr, revision);
     const auto& stage = referenceWatchSeriesStage;
     auto& prior = referenceWatchSeriesSent;
     const auto now = juce::Time::getMillisecondCounterHiRes();
@@ -208,10 +210,14 @@ void KirinHyphaProcessorBase::stageReferenceWatchOutputsLocked (const juce::Stri
     { clearReferenceWatchSeriesLocked(); return; }
     if (prior.handle != hyphaHandle || prior.engine != engine || prior.revision != revision || prior.key != stage.key)
         clearReferenceWatchSeriesLocked();
-    // Submit the same immutable number between new editor receptions; Rust
-    // enforces both end-to-end assembly deadline and identical duplicate bytes.
+    // Rust owns the immutable packet after admission and rotates its parts
+    // independently. Do not rebuild it or renew its age on a service repaint.
+    if (prior.snapshot == stage.snapshot
+        && (!stage.balance || prior.balance) && (!stage.version || prior.version)) return;
     const bool balance = stage.balance && stage.balance->submit (hyphaHandle, revision, stage.snapshot);
     const bool version = stage.version && stage.version->submit (hyphaHandle, revision, stage.snapshot);
-    prior = { hyphaHandle, engine, revision, stage.key, balance, version };
+    prior = { hyphaHandle, engine, revision, stage.snapshot, stage.key, balance, version };
+   #else
+    juce::ignoreUnused (roleName, runtime, revision);
    #endif
 }

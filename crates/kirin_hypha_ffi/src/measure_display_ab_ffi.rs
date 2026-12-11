@@ -56,7 +56,7 @@ pub struct KirinMeasureAbView {
 }
 
 impl KirinMeasureDisplayOwner {
-    fn accepted_response_frame(&self) -> Option<MeasureDisplayFrame> {
+    fn accepted_response(&self) -> Option<(MeasureDisplayFrame, MeasurePlotGeometry)> {
         self.adapter.current_result().filter(|r| {
             let document = r.document();
             document.source == kirin_measure::measure_export::Source::Signal
@@ -68,9 +68,10 @@ impl KirinMeasureDisplayOwner {
         let frame = self
             .copy_selected_frame(ticket, &[KEY], MAX_RAW_GRID)
             .ok()??;
-        self.current_plot_geometry(&frame, Some(KEY), AXIS)
+        let geometry = self
+            .current_plot_geometry(&frame, Some(KEY), AXIS)
             .filter(|g| !g.points.is_empty() && g.evidence_points.is_empty())?;
-        Some(frame)
+        Some((frame, geometry))
     }
 
     fn accepted_harmonic_frame(&self) -> Option<MeasureDisplayFrame> {
@@ -97,7 +98,7 @@ impl KirinMeasureDisplayOwner {
             }
         }
         self.ab_slots.presented_response = None;
-        if self.accepted_response_frame().is_none() && self.accepted_harmonic_frame().is_none() {
+        if self.accepted_response().is_none() && self.accepted_harmonic_frame().is_none() {
             // An accepted document is immutable for this ticket. Do not
             // rebuild a large rejected or absent RESPONSE every editor tick.
             self.ab_slots.presented_response = Some((ticket, 0));
@@ -121,7 +122,7 @@ impl KirinMeasureDisplayOwner {
         if current_token != token || self.display_state() != RunState::Ready(ticket) {
             return false;
         }
-        let pinned = if let Some(frame) = self.accepted_response_frame() {
+        let pinned = if let Some((frame, _)) = self.accepted_response() {
             self.pin_accepted_measure(slot, &frame, KEY, AXIS)
         } else if let Some(frame) = self.accepted_harmonic_frame() {
             self.pin_accepted_measure(slot, &frame, HARMONICS, HARMONIC_AXIS)
@@ -162,9 +163,8 @@ impl KirinMeasureDisplayOwner {
         out.a_count = 0;
         out.b_count = 0;
         out.current_count = self
-            .accepted_response_frame()
-            .and_then(|frame| self.current_plot_geometry(&frame, Some(KEY), AXIS))
-            .and_then(|curve| write_curve(&curve, &mut out.current))
+            .accepted_response()
+            .and_then(|(_, curve)| write_curve(&curve, &mut out.current))
             .unwrap_or(0) as u32;
         let [a, b] = match self.ab_overlay_row(KEY, AXIS, MAX_RAW_GRID * 2) {
             Ok(curves) => curves,

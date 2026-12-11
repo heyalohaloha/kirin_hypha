@@ -39,7 +39,7 @@
     struct ReferenceWatchSeriesSent
     {
         KirinHypha* handle = nullptr;
-        uint64_t engine = 0, revision = 0;
+        uint64_t engine = 0, revision = 0, snapshot = 0;
         juce::String key;
         bool balance = false, version = false;
     };
