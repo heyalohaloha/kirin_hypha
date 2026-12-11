@@ -283,8 +283,15 @@ namespace hypha::reference_audition
         const auto state = lifecycle.load (std::memory_order_acquire);
         if ((state != active && state != revealed) || (stimulus != 1 && stimulus != 2))
             return false;
-        requestedStimulus.store (stimulus, std::memory_order_relaxed);
-        requestSequence.fetch_add (1, std::memory_order_release);
+        auto previous = stimulusRequest.load (std::memory_order_relaxed);
+        do
+        {
+            if (previous < 4 || (previous >> 2) == (~std::uint64_t { 0 } >> 2))
+                return false;
+        }
+        while (! stimulusRequest.compare_exchange_weak (previous,
+            (((previous >> 2) + 1) << 2) | static_cast<std::uint64_t> (stimulus),
+            std::memory_order_release, std::memory_order_relaxed));
         return true;
     }
 
