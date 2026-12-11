@@ -170,6 +170,18 @@ inline float cachePixelScale (juce::Graphics& g)
     return std::isfinite (dpi) ? std::clamp (dpi, 1.0f, 4.0f) : 1.0f;
 }
 
+// Keep ARGB row/bitmap byte counts representable before converting canvas dimensions.
+inline std::optional<juce::Point<int>> rasterSize (juce::Rectangle<float> plot, float dpi) noexcept
+{
+    const auto width = std::ceil (plot.getWidth() * dpi);
+    const auto height = std::ceil (plot.getHeight() * dpi);
+    constexpr auto maxPixels = double (std::numeric_limits<int>::max()) / 4.0;
+    if (! std::isfinite (width) || ! std::isfinite (height)
+        || width < 1 || height < 1 || double (width) * double (height) > maxPixels)
+        return std::nullopt;
+    return juce::Point<int> { static_cast<int> (width), static_cast<int> (height) };
+}
+
 // Only the measured background is cached. Live curves, probes and labels are painted every
 // frame. The instance owns the image, so one editor cannot invalidate another editor's field.
 class Backdrop
@@ -224,8 +236,9 @@ private:
     { return ! image.isValid() || plot != lastPlot || std::abs (dpi - lastDpi) > 0 || revision != lastRevision || settings != lastSettings; }
     void prepare (juce::Rectangle<float> plot, float dpi)
     {
-        const auto width = static_cast<int> (std::ceil (plot.getWidth() * dpi));
-        const auto height = static_cast<int> (std::ceil (plot.getHeight() * dpi));
+        const auto size = rasterSize (plot, dpi);
+        if (! size) { image = {}; return; }
+        const auto width = size->x, height = size->y;
         if (! image.isValid() || image.getWidth() != width || image.getHeight() != height)
             image = juce::Image (juce::Image::ARGB, width, height, true);
         else
