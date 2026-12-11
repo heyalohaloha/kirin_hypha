@@ -6,9 +6,7 @@
 #include "ReferenceRuntimePresetOptions.h"
 #include "ReferenceTestCommitObserver.h"
 #include "ReferenceChangeNotesReader.h"
-
 #include <cmath>
-
 namespace hypha::reference_audition
 {
 #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
@@ -92,7 +90,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             return static_cast<std::int64_t> (std::llround (
                 static_cast<long double> (sourceSample) * outputRate / sourceRate));
         }
-
     }
     void RuntimeV2Controller::refreshWorkspace (const Configuration& configuration,
                                                 std::int64_t nowMs)
@@ -208,6 +205,13 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             appendPresetOptions (next, *workspace, configuration.channels);
             publish (std::move (next));
         };
+        const auto publishUnavailable = [&] (Snapshot next) {
+            const juce::ScopedLock lock (stateLock);
+            if (requestedConfiguration.generation != configuration.generation
+                || requestedSelection.generation != selection.generation) return;
+            failClosedToA();
+            publish (std::move (next));
+        };
         const RuntimePreset* preset = findPreset (*workspace, selection.presetId);
         if (workspace->library && selection.presetId.isNotEmpty() && preset == nullptr)
         { missingSelection (workspace->independentVersions && workspace->versionListingUnambiguous
@@ -220,14 +224,13 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             preset = &workspace->presets.front();
         if (preset == nullptr || preset->checks.empty())
         {
-            failClosedToA();
             Snapshot next;
             next.state = RuntimeState::waiting;
             next.rejectionCode = "reference_checks_empty";
             if (preset != nullptr) { next.presetId = preset->sourcePresetArtifact.presetId; next.presetName = preset->name; }
             next.manifestRevision = workspace->manifest.revision;
             appendPresetOptions (next, *workspace, configuration.channels);
-            publish (std::move (next));
+            publishUnavailable (std::move (next));
             return;
         }
         const RuntimeCheck* check = findCheck (*preset, selection.checkId);
@@ -236,7 +239,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         if (check == nullptr) check = &preset->checks.front();
         if (check->candidates.empty())
         {
-            failClosedToA();
             Snapshot next;
             next.state = RuntimeState::waiting;
             next.rejectionCode = "reference_candidates_empty";
@@ -250,7 +252,7 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             appendPresetOptions (next, *workspace, configuration.channels);
             for (const auto& item : preset->checks)
                 next.checks.push_back ({ item.checkId, item.label, {}, false });
-            publish (std::move (next));
+            publishUnavailable (std::move (next));
             return;
         }
         const RuntimeCandidate* candidate = findCandidate (*check, selection.candidateId);
@@ -265,7 +267,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         }
         if (candidate == nullptr || ! candidate->prepared || candidate->cues.empty())
         {
-            failClosedToA();
             Snapshot next;
             next.state = RuntimeState::waiting;
             next.rejectionCode = candidate != nullptr && ! candidate->prepared
@@ -285,7 +286,7 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             for (const auto& item : check->candidates)
                 next.candidates.push_back ({ item.candidateId, item.displayName,
                     preset->sourcePresetArtifact.revisionId, ! item.prepared });
-            publish (std::move (next));
+            publishUnavailable (std::move (next));
             return;
         }
         // B の曲（songEntry）は Kirin OS が決めた既定の Cue だけで鳴らす（B に Cue を選ぶ画面は無い）。
@@ -295,7 +296,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         { missingSelection(); return; }
         if (cue == nullptr) cue = findCue (*candidate, candidate->defaultCueId);
         if (cue == nullptr) cue = &candidate->cues.front();
-
         Snapshot next;
         if (versionComparison && preset->versionEntry && preset->changeNotesReceipt)
         {
