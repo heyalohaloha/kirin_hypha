@@ -26,7 +26,7 @@ inline double balanceReferenceLevel (const State& state)
 }
 inline bool isAudibleBalanceSong (const State& state, const juce::String& songId)
 {
-    return state.bSelected && state.audibleComparisonSlot == 3
+    return state.bSelected && state.audibleHeard && state.audibleComparisonSlot == 3
         && songId.isNotEmpty() && songId == state.audibleSongId;
 }
 inline double balanceSongGainDb (const State& state, const SongFact& fact, const juce::String& songId, bool selected)
