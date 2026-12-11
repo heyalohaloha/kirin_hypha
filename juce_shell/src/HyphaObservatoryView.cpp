@@ -155,12 +155,7 @@ void View::setDomain (Domain value)
         && value != Domain::level && value != Domain::time)
         value = Domain::level;
     if (selectedDomain == value) return;
-    if (selectedDomain == Domain::measure)
-    {
-        clearMeasureTransientPresentation();
-        setMeasureFilePresentation (0);
-        measureStatusCaption = "STATE UNKNOWN";
-    }
+    if (selectedDomain == Domain::measure) leaveMeasurePresentation();
     retireTimePresentation (true);
     invalidateSessionPresentation();
     selectedDomain = value;

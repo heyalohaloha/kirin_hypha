@@ -153,6 +153,13 @@ public:
         if (measureSoundSelected()) repaint();
     }
 private:
+    void leaveMeasurePresentation()
+    {
+        clearMeasureTransientPresentation();
+        setMeasureFilePresentation (0);
+        measureStatusCaption = "STATE UNKNOWN";
+    }
+
     void clearMeasureTransientPresentation()
     {
         measureSoundSnapshot = {};
