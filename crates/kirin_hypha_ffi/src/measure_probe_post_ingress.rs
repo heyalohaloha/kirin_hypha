@@ -134,6 +134,14 @@ impl PostIngress {
     }
 }
 
+impl Drop for PostIngress {
+    fn drop(&mut self) {
+        // Only a sealed capture survives losing its producer. Shutdown can
+        // otherwise remove a callback without another chance to cancel it.
+        self.cancel();
+    }
+}
+
 impl PostCaptureReader {
     /// Called only by the one non-RT run worker. Observe the seal before the
     /// final drain so a just-published final block cannot look truncated.
