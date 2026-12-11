@@ -17,6 +17,7 @@ void drawEnvelope (juce::Graphics& g, const KirinAttackWaveformBatch& batch,
     const auto& depth = attack_depth::look();
     const auto shape = attack_envelope::geometry (batch, area.toFloat(), first, latest, rate,
                                                   .05f / juce::jmax (1.0f, dpi));
+    if (shape.edge.isEmpty() && shape.body.isEmpty()) return;
     const bool reference = style == WaveformStyle::trace;
     const auto colour = reference ? juce::Colour (attack_ui::preTraceColour) : juce::Colour (attack_ui::waveformColour);
     const auto plot = area.toFloat();
