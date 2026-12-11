@@ -85,16 +85,20 @@ inline metric_needle::Frame facts (KirinHyphaProcessorBase& processor,
     {
         if (face == metric_needle::Face::sharp)
         {
-            if (processor.pairStatus() != KIRIN_PAIR_STATUS_PAIRED)
+            // Use the refresh's observed pair once. An unknown read is not an
+            // unpaired input and must not select a different measurement source.
+            if (observedPairState >= 0 && observedPairState != KIRIN_PAIR_STATUS_PAIRED)
             {
                 KirinAbsoluteBatch batch {};
-                if (processor.pollAbsoluteBatch (batch) && batch.latest.has_data
+                if (processor.pollAbsoluteBatch (batch) && batch.latest.status == KIRIN_SPECTRUM_ACTIVE
+                    && batch.latest.has_data
                     && batch.latest.sample_rate == series.rate && batch.latest.channels == series.channels
                     && batch.latest.aperture_samples == series.rate / 10)
                     result.own = batch.latest.sharpness;
             }
             KirinPerceptualView view {};
-            if (processor.pairStatus() == KIRIN_PAIR_STATUS_PAIRED && processor.pollPerceptual (view) && view.has_data && view.channel_mode == KIRIN_SPECTRUM_CHANNEL_LR
+            if (observedPairState == KIRIN_PAIR_STATUS_PAIRED && processor.pollPerceptual (view)
+                && view.status == KIRIN_SPECTRUM_ACTIVE && view.has_data && view.channel_mode == KIRIN_SPECTRUM_CHANNEL_LR
                 && view.sample_rate == series.rate && view.channels == series.channels
                 && view.aperture_samples == series.rate / 10)
             { result.own = view.post_sharpness; result.pre = view.pre_sharpness; }
