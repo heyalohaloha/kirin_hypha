@@ -3,24 +3,21 @@ use super::*;
 impl MeterSession {
     /// Same run and a complete short-term aperture, never the ongoing Session maximum.
     pub(super) fn observe_run_max_s(
-        &mut self,
+        maximum: &mut Option<(u64, f64)>,
+        sample_rate: u32,
         clock: crate::meter_clock::MeterObservationClock,
         lufs_s: Option<f64>,
     ) {
         let run = clock.run_id;
-        if !clock.usable_for_history
-            || run == 0
-            || self.run_max_lufs_s.is_some_and(|(id, _)| id != run)
-        {
-            self.run_max_lufs_s = None;
+        if !clock.usable_for_history || run == 0 || maximum.is_some_and(|(id, _)| id != run) {
+            *maximum = None;
         }
         if clock.usable_for_history
             && run != 0
-            && clock.continuous_frames >= 3 * u64::from(self.sample_rate)
+            && clock.continuous_frames >= 3 * u64::from(sample_rate)
         {
             if let Some(s) = lufs_s.filter(|s| s.is_finite()) {
-                self.run_max_lufs_s =
-                    Some((run, self.run_max_lufs_s.map_or(s, |(_, old)| old.max(s))));
+                *maximum = Some((run, maximum.map_or(s, |(_, old)| old.max(s))));
             }
         }
     }

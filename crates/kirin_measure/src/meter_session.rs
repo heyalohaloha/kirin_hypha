@@ -263,7 +263,12 @@ impl MeterSession {
                 // account for it, but never publish it as a complete 100 ms history fact.
                 clock.usable_for_history &= observed_samples.len() / self.n_channels
                     == (self.sample_rate as usize + 5) / 10;
-                self.observe_run_max_s(clock, current.lufs_s);
+                Self::observe_run_max_s(
+                    &mut self.run_max_lufs_s,
+                    self.sample_rate,
+                    clock,
+                    current.lufs_s,
+                );
                 if clock.usable_for_history {
                     let correlation = stereo_snapshot.and_then(|snapshot| snapshot.correlation);
                     self.history.push(

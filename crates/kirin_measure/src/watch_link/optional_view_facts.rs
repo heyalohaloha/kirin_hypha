@@ -1,5 +1,6 @@
 //! Additive and independently bounded facts, downstream of the normal Watch envelope.
 use super::*;
+use std::time::Instant;
 pub(super) fn append(wire: &mut String, row: &Metadata, frame: &Frame<'_>, now: Instant) {
     if frame.blind || frame.opened.is_none() {
         return;

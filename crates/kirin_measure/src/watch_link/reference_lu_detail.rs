@@ -102,7 +102,7 @@ impl WatchMetadata {
             })
             .and_then(|p| {
                 let zero = number(p.zero_lufs);
-                let value = |i| {
+                let value = |i: usize| {
                     let absolute = p.levels[i];
                     Level {
                         absolute_lufs: absolute.and_then(number),
