@@ -74,17 +74,14 @@ inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s
                 const auto hasSpectrum = [&] (double top)
                 {
                     const auto inBand = [top] (double hz) { return std::isfinite (hz) && hz >= 20.0 && hz <= top; };
-                    // C's visible FREQ uses the Cue curve first, not an unrelated whole-source array.
-                    if (const auto& cue = role->cueSpectrum; cue != nullptr)
-                    {
-                        const auto size = cue->centersHz.size();
-                        return size > 0 && cue->medianDb.size() == size && cue->p10Db.size() == size
-                            && cue->p90Db.size() == size && std::any_of (cue->centersHz.begin(), cue->centersHz.end(), inBand);
-                    }
-                    if (!detail || !detail->spectrum) return false;
-                    const auto& track = *detail->spectrum;
-                    return track.bandCentersHz.size() == track.medianMillidbfs.size()
-                        && std::any_of (track.bandCentersHz.begin(), track.bandCentersHz.end(), inBand);
+                    // C42 readiness describes the selected scope, not a substitute
+                    // curve that the local panel can explicitly label while waiting.
+                    const auto& selected = cueSelected ? role->cueSpectrum : role->songSpectrum;
+                    if (!selected) return false;
+                    const auto size = selected->centersHz.size();
+                    return size > 0 && selected->medianDb.size() == size && selected->p10Db.size() == size
+                        && selected->p90Db.size() == size
+                        && std::any_of (selected->centersHz.begin(), selected->centersHz.end(), inBand);
                 };
                 const bool ready = (id == 2 || id == 3) ? hasSpectrum (id == 3 ? 300.0 : 20000.0)
                     : detail != nullptr && (id == 1 ? detail->waveform.has_value()
