@@ -106,11 +106,11 @@ impl WatchMetadata {
         let prior = row.time_sharp.as_deref();
         if let Some(p) = input.filter(|_| allowed) {
             let identity = Some((p.absolute, p.mode, p.rate, p.epoch, p.endpoint));
-            if prior.is_some_and(|old| old.identity == identity) {
+            let wire = p.wire();
+            if wire.is_some() && prior.is_some_and(|old| old.identity == identity) {
                 return;
             }
-            if let Some(json) = p
-                .wire()
+            if let Some(json) = wire
                 .and_then(|v| serde_json::to_string(&v).ok())
                 .filter(|v| v.len() <= 2048)
             {

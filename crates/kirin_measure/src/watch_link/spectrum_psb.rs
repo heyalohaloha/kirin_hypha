@@ -84,15 +84,19 @@ impl WatchMetadata {
             && current.view.is_some_and(WatchView::is_frequency_delta)
             && !self.blind_barrier.load(super::Ordering::Acquire);
         let prior = current.spectrum_psb.as_deref();
-        if let Some(input) = input.filter(|_| eligible) {
+        if let Some((input, wire)) = input
+            .filter(|_| eligible)
+            .and_then(|input| input.checked().map(|wire| (input, wire)))
+        {
+            // An equal endpoint never refreshes the clock, but invalid evidence
+            // for it must withdraw the old reading instead of preserving it.
             if prior.is_some_and(|p| {
                 p.epoch == input.state_epoch && p.rate == input.rate && input.end <= p.end
             }) {
                 return;
             }
-            if let Some(json) = input
-                .checked()
-                .and_then(|wire| serde_json::to_string(&wire).ok())
+            if let Some(json) = serde_json::to_string(&wire)
+                .ok()
                 .filter(|wire| wire.len() <= 1536)
             {
                 Arc::make_mut(&mut current).spectrum_psb = Some(Arc::new(StampedPsb {
