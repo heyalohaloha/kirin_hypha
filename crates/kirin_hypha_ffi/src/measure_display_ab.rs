@@ -1,4 +1,6 @@
 //! Explicit selection of an accepted local SIGNAL result, not auto-capture.
+#[path = "measure_display_ab_ffi.rs"]
+mod ffi;
 use super::{
     ExportError, KirinMeasureDisplayOwner, MeasureDisplayFrame, MeasurePlotAxis,
     MeasurePlotGeometry, MeasureTicket, RunState,
@@ -46,6 +48,7 @@ pub(super) struct AbViewState {
     // Tickets identify non-RT completions, independently of time or chain labels.
     a: Option<MeasureTicket>,
     b: Option<MeasureTicket>,
+    presented_response: Option<(MeasureTicket, u64)>,
 }
 
 impl AbViewState {
