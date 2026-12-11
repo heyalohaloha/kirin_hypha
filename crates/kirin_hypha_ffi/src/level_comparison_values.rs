@@ -152,13 +152,14 @@ fn acquire_comparison<T>(
     let Some(point) = view.point.as_ref() else {
         return Ok(None);
     };
-    if point.wire.observed > snapshot.observed_frames {
-        // The pair was published after this snapshot was read: not a missing pair.
-        return if post_meter_only {
-            Err(LevelBusy)
-        } else {
-            Ok(None)
-        };
+    if point.wire.observed > snapshot.observed_frames
+        || tail
+            .last()
+            .is_some_and(|latest| latest.wire.observed > snapshot.observed_frames)
+    {
+        // The pair or local proof advanced after this snapshot was read:
+        // contention, not a missing pair or permission to use a later point.
+        return Err(LevelBusy);
     }
     Ok(finish(&view, local_span, &tail))
 }
