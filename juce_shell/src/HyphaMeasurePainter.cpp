@@ -265,10 +265,15 @@ void paintResponse (juce::Graphics& g, juce::Rectangle<int> panel,
                 if (i > 0 && p[i].join_previous == 1)
                     g.drawLine (juce::Line<float> { point (p[i-1]), here }, weight);
                 else
-                    g.fillEllipse (here.x - 1.5f, here.y - 1.5f, 3.0f, 3.0f);
+                {
+                    const auto radius = juce::jmax (1.5f, weight * 0.7f);
+                    g.fillEllipse (here.x - radius, here.y - radius, 2.0f * radius, 2.0f * radius);
+                }
             }
         };
-        curve (b, bCount, blue, 1.25f); curve (a, aCount, gold, 2.0f);
+        // Keep both colours visible when two real responses coincide, without offsetting either measurement.
+        if (compare) curve (b, bCount, blue, 3.4f);
+        curve (a, aCount, gold, compare ? 1.6f : 2.0f);
     }
     g.setColour (gold);
     if (! compare)
