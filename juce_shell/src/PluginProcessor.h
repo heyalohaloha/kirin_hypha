@@ -94,8 +94,10 @@ public:
     bool pollMeasureResult (KirinMeasureResult& out) const; bool pollWatchDisplay (KirinWatchDisplay& out) const;
     bool pollRecordDisplay (KirinRecordDisplay& out) const; bool pollMeterSession (KirinMeterSession& out) const;
     bool pollRecordWavBindingWaiting (bool& waiting) const;
-    bool pollObservatoryFrame (KirinObservatoryFrame& out) const;
-    bool pollW5LevelDelta (const KirinObservatoryFrame&, KirinW5LevelDelta&);
+    void stageWatchTimePair (uint64_t window, bool eligible, const KirinObservatoryFrame* level) noexcept;
+    void stageWatchRunSummary (uint64_t window, const KirinWatchRunSummaryV1*) noexcept; void stageWatchSharp (uint64_t, const KirinPerceptualView*, const KirinAbsoluteView*, const KirinWatchSharpNeedleV1*, bool) noexcept;
+    void stageWatchMeterDetail (uint64_t, const KirinMeterSession*, int, bool, bool) noexcept; bool pollObservatoryFrame (KirinObservatoryFrame& out) const;
+    void stageWatchPreNeedle (uint64_t, const hypha::metric_needle::Frame*) noexcept; bool pollW5LevelDelta (const KirinObservatoryFrame&, KirinW5LevelDelta&, int64_t* endpoint = nullptr, uint32_t* pdc = nullptr);
     bool pollLevelSnapshot (KirinLevelSnapshot& out,
                             std::vector<KirinMeterHistoryEntry>& history,
                             std::array<KirinChainPoint, KIRIN_CHAIN_CAPACITY>& chain,
@@ -230,13 +232,14 @@ public:
     { return preferredSpectrumDisplaySelection.load (std::memory_order_acquire); }
     uint8_t spectrumSingleChannelMode() const noexcept
     { return preferredSpectrumChannelMode.load (std::memory_order_acquire); }
+    void stageSpectrumWatchMarks (uint64_t window, const KirinWatchSpectrumMarksV1*, const KirinWatchSpectrumLowPeaksV1*) noexcept;
     bool pollSpectrum (KirinSpectrumView& out) const;   // signed POST-PRE display snapshot
     bool pollSpectrumBatch (KirinSpectrumBatch& out, uint64_t* postContinuity = nullptr, uint64_t* deltaContinuity = nullptr) const;
     bool pollMidSideSpectrum (KirinMidSideSpectrumView& out, uint64_t* continuity = nullptr) const;
     bool pollPerceptual (KirinPerceptualView& out) const;
     bool pollPerceptualBatch (KirinPerceptualBatch& out) const;
     bool pollAbsoluteBatch (KirinAbsoluteBatch& out) const;
-    bool pollPsb (KirinPsbView& out) const;
+    bool pollPsb (KirinPsbView& out, uint64_t watchWindow = 0) const;
     bool pollAnalysisSlotLabel (juce::String& out) const;
     bool spectrumStats (KirinSpectrumStats& out) const; // read-only validation counters
     bool pollAttackBatch (KirinAttackBatch& out) const;
@@ -318,7 +321,6 @@ public:
     {
         return hostProcessHeartbeat.load (std::memory_order_acquire);
     }
-
     juce::String preName() const   { return persistName; }       // PRE self name (= identity.name)
     juce::String hostTrackName() const { return hostTrackDisplayName; }
     void setWatchWindow (std::uint64_t&, bool, hypha::watch::ViewCodes, hypha::watch::Cause, bool);

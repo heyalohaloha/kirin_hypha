@@ -2,6 +2,7 @@
 #include "HyphaObservatoryResizeContract.h"
 #include "HyphaMetricReferenceZero.h"
 #include "HyphaReferenceLuProjection.h"
+#include "HyphaWatchReferenceLuDetail.h"
 #if ! KIRIN_HYPHA_PRE_DISPLAY
  #include "HyphaReferenceCompareFacts.h"
  #include "HyphaReferenceComponent.h"
@@ -423,6 +424,13 @@ void KirinHyphaProcessorBase::serviceReferenceLu (const hypha::lu_needle::Facts*
         static_cast<std::uint8_t> (projected.zero), projected.deltaLu, projected.zeroLufs,
         projected.revision, count == 0 ? nullptr : bytes, count);
     referenceLuStamp = { generation, revision, hyphaHandle, key };
+    if (runtime != nullptr && hypha::lu_needle::packedLuFace (luChoicePreference()))
+    {
+        const auto detail = hypha::watch_reference_lu_detail::capture (*runtime, *facts, revision,
+            hypha::lu_needle::packedWindow (luChoicePreference()));
+        kirin_hypha_watch_reference_lu_detail (hyphaHandle, &detail, sizeof (detail));
+    }
+    else kirin_hypha_watch_reference_lu_detail (hyphaHandle, nullptr, 0);
     stageReferenceWatchOutputsLocked (facts->role, runtime, revision);
     const auto& comparison = referenceCompareStage;
     const auto ageMs = juce::Time::getMillisecondCounterHiRes() - comparison.stagedAtMs;

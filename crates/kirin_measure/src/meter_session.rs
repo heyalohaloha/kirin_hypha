@@ -52,6 +52,8 @@ pub struct MeterSessionSnapshot {
     pub active_frames: u64,
     /// Session-relative endpoint of `current` (100 ms engine cadence).
     pub observed_frames: u64,
+    pub run_max_lufs_s: Option<(u64, f64)>,
+    pub continuous_observed_frames: u64,
     /// Latest complete 100 ms observation. Session summary includes later processed 10 ms audio.
     pub current: MeasureResult,
     /// S/Crest and the engine's 10 ms M maximum are published at 100 ms; TP covers processed audio.
@@ -72,16 +74,6 @@ pub struct MeterSessionSnapshot {
     pub measurement_epoch: u64,
 }
 
-impl MeterSessionSnapshot {
-    pub fn active_seconds(&self) -> f64 {
-        if self.sample_rate == 0 {
-            0.0
-        } else {
-            self.active_frames as f64 / self.sample_rate as f64
-        }
-    }
-}
-
 #[path = "meter_session_publication.rs"]
 mod publication;
 pub use publication::{MeterSessionPublication, METER_STALL_AFTER};
@@ -98,6 +90,7 @@ pub struct MeterSession {
     current: MeasureResult,
     maximum: MeasureResult,
     max_lufs_m: Option<f64>,
+    run_max_lufs_s: Option<(u64, f64)>,
     /// Highest sample peak since the reset (dBFS), the peak PSR reads, from every observation.
     max_psr_peak: Option<f64>,
     summary: SessionSummary,
@@ -151,6 +144,7 @@ impl MeterSession {
             current: MeasureResult::default(),
             maximum: MeasureResult::default(),
             max_lufs_m: None,
+            run_max_lufs_s: None,
             max_psr_peak: None,
             summary: SessionSummary::default(),
             observed_frames: 0,
@@ -269,6 +263,7 @@ impl MeterSession {
                 // account for it, but never publish it as a complete 100 ms history fact.
                 clock.usable_for_history &= observed_samples.len() / self.n_channels
                     == (self.sample_rate as usize + 5) / 10;
+                self.observe_run_max_s(clock, current.lufs_s);
                 if clock.usable_for_history {
                     let correlation = stereo_snapshot.and_then(|snapshot| snapshot.correlation);
                     self.history.push(
@@ -429,6 +424,7 @@ impl MeterSession {
         self.current = MeasureResult::default();
         self.maximum = MeasureResult::default();
         self.max_lufs_m = None;
+        self.run_max_lufs_s = None;
         self.max_psr_peak = None;
         self.summary = SessionSummary::default();
         self.observed_frames = 0;
@@ -459,6 +455,8 @@ impl MeterSession {
             sample_rate: self.sample_rate,
             active_frames: self.active_frames,
             observed_frames: self.observed_frames,
+            run_max_lufs_s: self.run_max_lufs_s,
+            continuous_observed_frames: self.current_contiguous_observed_frames(),
             current: self.current.clone(),
             maximum: self.maximum.clone(),
             max_lufs_m: self.max_lufs_m,

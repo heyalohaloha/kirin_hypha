@@ -4,8 +4,16 @@ mod context;
 mod display;
 pub use display::LocalWatchDisplay;
 mod focus;
+mod meter_detail;
 mod meter_display;
+pub use meter_detail::MeterDetailPrefs;
+mod meter_pre_needle;
+mod meter_pre_space;
+pub use meter_pre_needle::PreNeedleInput;
+mod meter_run_summary;
+pub use meter_run_summary::RunSummaryInput;
 mod mix_display;
+mod optional_view_facts;
 mod owned_file;
 mod permission;
 mod playback_passes;
@@ -29,7 +37,9 @@ pub use reference_version::{ReferenceVersionPart, VersionInput, VersionPairInput
 mod reference_compare;
 pub use reference_compare::ReferenceCompare;
 mod reference_lu;
+mod reference_lu_detail;
 pub use reference_lu::{ReferenceLu, ReferenceLuWindow, ReferenceLuZero};
+pub use reference_lu_detail::ReferenceLuDetailInput;
 mod reference_meters;
 pub use reference_meters::{ReferenceMeterInput, ReferenceMeters};
 #[cfg(test)]
@@ -45,6 +55,16 @@ mod reverse;
 mod reverse_publication;
 pub use reverse::{CurrentAck, WatchRequest};
 mod spectrum_compare;
+mod time_pair_proof;
+mod time_sharp;
+pub use time_pair_proof::{TimePairInput, TimeW5Input};
+pub use time_sharp::{SharpInput, SharpNeedle};
+mod spectrum_low_peaks;
+mod spectrum_marks;
+mod spectrum_psb;
+pub use spectrum_low_peaks::LowPeaksInput;
+pub use spectrum_marks::SpectrumMarksInput;
+pub use spectrum_psb::PsbInput;
 mod view;
 mod writer;
 
@@ -99,11 +119,21 @@ struct Metadata {
     name: Option<String>,
     measurement: Option<Measurement>,
     reference_lu: Option<ReferenceLu>,
+    reference_lu_detail: Option<Arc<reference_lu_detail::Stamp>>,
     reference_compare: Option<ReferenceCompare>,
     reference_meters: Option<Arc<reference_wire_parts::StampedMeters>>,
     reference_series: reference_series::SeriesState,
     playback_passes: Option<Arc<PlaybackPasses>>,
     spectrum_compare: Option<Arc<spectrum_compare::StampedCompare>>,
+    meter_run_summary: Option<Arc<meter_run_summary::StampedRun>>,
+    meter_detail_prefs: Option<Arc<meter_detail::StampedPrefs>>,
+    meter_pre_needle: Option<Arc<meter_pre_needle::Stamp>>,
+    time_pair_proof: Option<Arc<time_pair_proof::StampedTimePair>>,
+    time_sharp: Option<Arc<time_sharp::Stamp>>,
+    sharp_needle: Option<Arc<time_sharp::Stamp>>,
+    spectrum_marks: Option<Arc<spectrum_marks::StampedMarks>>,
+    spectrum_psb: Option<Arc<spectrum_psb::StampedPsb>>,
+    spectrum_low_peaks: Option<Arc<spectrum_low_peaks::StampedLowPeaks>>,
     opened: Option<u64>,
     touched: Option<u64>,
     view: Option<WatchView>,
@@ -164,6 +194,7 @@ impl WatchMetadata {
                     // Retire in the published row, not just the display cache.
                     // A tick between setters must never re-admit the old C data.
                     row.reference_compare = None;
+                    row.reference_lu_detail = None;
                     row.reference_meters = None;
                     row.reference_series = reference_series::SeriesState::default();
                 }
@@ -269,6 +300,15 @@ impl WatchMetadata {
                     .is_ok_and(|state| state.owns_request_origin(row));
             if blind || row.opened != opened || row.view != view {
                 row.spectrum_compare = None;
+                row.time_pair_proof = None;
+                row.time_sharp = None;
+                row.sharp_needle = None;
+                row.meter_run_summary = None;
+                row.meter_detail_prefs = None;
+                row.meter_pre_needle = None;
+                row.spectrum_marks = None;
+                row.spectrum_psb = None;
+                row.spectrum_low_peaks = None;
             }
             row.opened = opened;
             row.touched = opened.and(touched);

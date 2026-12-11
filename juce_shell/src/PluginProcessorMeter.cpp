@@ -35,13 +35,78 @@ bool KirinHyphaProcessorBase::pollMeterSession (KirinMeterSession& out) const
     return hyphaHandle != nullptr && kirin_hypha_poll_meter_session (hyphaHandle, &out);
 }
 
+void KirinHyphaProcessorBase::stageWatchTimePair (uint64_t window, bool eligible, const KirinObservatoryFrame* level) noexcept
+{
+    if (role != Role::Post || ! window || watchWindows.selectedId() != window) return;
+    const bool active = eligible && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+        && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+    const auto cycle = analysisPairingLoopBlock();
+    const uint8_t blocked = cycle == hypha::live_compare::LoopPairingBlock::aaxLoop ? 1u
+        : cycle == hypha::live_compare::LoopPairingBlock::auCycle ? 2u : 0u;
+    const juce::ScopedTryLock lock (handleLock);
+    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
+    KirinW5LevelDelta w5 {};
+    int64_t endpoint = 0;
+    uint32_t delay = 0;
+    const bool haveW5 = active && blocked == 0 && level != nullptr && pollW5LevelDelta (*level, w5, &endpoint, &delay);
+    if (haveW5 && ! w5OrdinaryWatch()) delay = 0;
+    kirin_hypha_watch_time_pair_proof (hyphaHandle, active, blocked, haveW5 ? &w5 : nullptr, endpoint, delay);
+}
+
+void KirinHyphaProcessorBase::stageWatchRunSummary (uint64_t window, const KirinWatchRunSummaryV1* run) noexcept
+{
+    if (role != Role::Post || ! window || watchWindows.selectedId() != window) return;
+    const juce::ScopedTryLock lock (handleLock);
+    if (! lock.isLocked() || hyphaHandle == nullptr) return;
+    const bool active = run && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+        && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+    kirin_hypha_watch_run_summary (hyphaHandle, active ? run : nullptr, active ? sizeof (*run) : 0);
+}
+
+void KirinHyphaProcessorBase::stageWatchPreNeedle (uint64_t window, const hypha::metric_needle::Frame* frame) noexcept
+{
+    if (! window || watchWindows.selectedId() != window) return;
+    const juce::ScopedTryLock lock (handleLock);
+    if (! lock.isLocked() || hyphaHandle == nullptr) return;
+    using namespace hypha::metric_needle;
+    const bool post = role == Role::Post;
+    const bool eligible = frame && metric (frame->face) && ! formatChangeHeld.load (std::memory_order_acquire)
+        && !isNonRealtime() && !isHostRecording();
+    if (! eligible)
+    {
+        kirin_hypha_watch_pre_needle (hyphaHandle, 0, 0, 0, post, false, missing, false);
+        return;
+    }
+    const uint8_t status = frame->status == Status::ready ? 2u : frame->status == Status::measuring ? 1u
+        : frame->reason == "no_valid_value" || frame->reason == "cue_too_short" || frame->reason == "audio_too_short" ? 3u : 0u;
+    const bool live = frame->context.playing && !frame->liveMetricBusy && heartbeatLive()
+        && hostTransportReport() == HostTransportReport::playing && !analysisPairingLoopBlocked();
+    kirin_hypha_watch_pre_needle (hyphaHandle, static_cast<uint8_t> (frame->face), status,
+        frame->context.referenceRevision, post, live, frame->pre, frame->liveWindowPending);
+}
+
+void KirinHyphaProcessorBase::stageWatchMeterDetail (uint64_t window, const KirinMeterSession* meter,
+    int vuZero, bool maximum, bool coveragePending) noexcept
+{
+    if (role != Role::Post || ! window || watchWindows.selectedId() != window) return;
+    const juce::ScopedTryLock lock (handleLock);
+    if (! lock.isLocked() || hyphaHandle == nullptr) return;
+    const bool active = meter && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+        && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+    kirin_hypha_watch_meter_detail (hyphaHandle, active ? meter->measurement_epoch : 0,
+        active ? meter->generation : 0, active ? meter->observed_frames : 0,
+        hypha::meter_context::watchContextCode (meterContextPreference()),
+        hypha::meter_context::stateValue (scaleModePreference()), static_cast<int8_t> (vuZero),
+        maximum, coveragePending);
+}
+
 bool KirinHyphaProcessorBase::pollObservatoryFrame (KirinObservatoryFrame& out) const
 {
     const juce::ScopedLock sl (handleLock);
     return hyphaHandle != nullptr && kirin_hypha_poll_observatory_frame (hyphaHandle, &out);
 }
 
-bool KirinHyphaProcessorBase::pollW5LevelDelta (const KirinObservatoryFrame& frame, KirinW5LevelDelta& out)
+bool KirinHyphaProcessorBase::pollW5LevelDelta (const KirinObservatoryFrame& frame, KirinW5LevelDelta& out, int64_t* endpoint, uint32_t* pdc)
 {
     using namespace hypha::live_compare;
     const juce::ScopedLock lock (handleLock);
@@ -56,13 +121,17 @@ bool KirinHyphaProcessorBase::pollW5LevelDelta (const KirinObservatoryFrame& fra
         if (selected.ticket != ticket || selected.format != format) return;
         KirinW5LevelDelta next {};
         const auto& m = frame.meter;
-        if (!kirin_hypha_poll_w5_level_delta (hyphaHandle, &selected.binding, ticket,
-                m.measurement_epoch, m.generation, m.observed_frames, &next)) return;
+        int64_t matchedEndpoint = 0;
+        const bool fetched = endpoint == nullptr
+            ? kirin_hypha_poll_w5_level_delta (hyphaHandle, &selected.binding, ticket, m.measurement_epoch, m.generation, m.observed_frames, &next)
+            : kirin_hypha_poll_w5_level_delta_watch (hyphaHandle, &selected.binding, ticket, m.measurement_epoch, m.generation, m.observed_frames, &next, &matchedEndpoint);
+        if (! fetched) return;
         TimingSnapshot pre;
         pre.ownerA = selected.binding.pre_owner[0];
         pre.ownerB = selected.binding.pre_owner[1];
         pre.generation = next.pre_generation;
         liveCompare.preparation.withCurrentW5Peer (ticket, pre, [&] (const RingHeader& peer) {
+            uint32_t matchedDelay = 0;
             if (next.post_pdc_generation)
             {
                 TimingSnapshot current;
@@ -80,11 +149,14 @@ bool KirinHyphaProcessorBase::pollW5LevelDelta (const KirinObservatoryFrame& fra
                     || now - current.block.wallNanos > ReaperPdcMailbox::lifetimeNanos
                     || peer.w5CurrentControl.load (std::memory_order_acquire) != current.block.w5Pdc.control
                     || peer.ownerClosed.load (std::memory_order_acquire) != 0) return;
+                matchedDelay = current.block.w5Pdc.delay;
             }
             if (liveCompare.authority.ticket() == ticket && w5OrdinaryWatch()
                 && liveCompare.formatGeneration.load (std::memory_order_acquire) == format)
             {
                 out = next;
+                if (endpoint != nullptr) *endpoint = matchedEndpoint;
+                if (pdc != nullptr) *pdc = matchedDelay;
                 valid = true;
             }
         });

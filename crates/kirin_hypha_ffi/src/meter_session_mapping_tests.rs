@@ -19,6 +19,8 @@ fn snapshot_layout_and_mapping_are_stable() {
         measurement_epoch: 7,
         sample_rate: 48_000,
         active_frames: 96_123,
+        run_max_lufs_s: None,
+        continuous_observed_frames: 0,
         observed_frames: 96_000,
         current,
         max_lufs_m: Some(-10.6),
@@ -42,6 +44,7 @@ fn snapshot_layout_and_mapping_are_stable() {
             true_peak_dbtp: std::array::from_fn(|slot| {
                 [Some(-0.8), Some(-1.8)].get(slot).copied().flatten()
             }),
+            true_peak_full_400ms: false,
             instant_true_peak_dbtp: std::array::from_fn(|slot| {
                 [Some(-0.9), Some(-1.9)].get(slot).copied().flatten()
             }),

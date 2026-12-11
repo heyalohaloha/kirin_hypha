@@ -43,3 +43,26 @@ bool kirin_hypha_poll_spectrum_batch_continuous(KirinHypha* handle, KirinSpectru
 bool kirin_hypha_poll_spectrum_batch_watch(KirinHypha* handle, KirinSpectrumBatch* out,
                                           uint64_t* post_continuity, uint64_t* delta_continuity,
                                           bool watch_current);
+
+#define KIRIN_WATCH_FOCUS_TRAIL_CAPACITY 48
+typedef struct {
+  uint32_t sample_rate, trail_count;
+  float min_hz, max_hz, focus_hz;
+  uint8_t shape, have_mark, reserved[2];
+  int64_t mark_end;
+  int64_t trail_end[KIRIN_WATCH_FOCUS_TRAIL_CAPACITY];
+  float trail_db[KIRIN_WATCH_FOCUS_TRAIL_CAPACITY];
+  float mark_db[KIRIN_SPECTRUM_BAND_COUNT];
+  uint8_t mark_valid[KIRIN_SPECTRUM_BAND_COUNT];
+} KirinWatchSpectrumMarksV1;
+
+/* UI only. Null withdraws this editor's measurement snapshot. */
+void kirin_hypha_watch_spectrum_marks(KirinHypha*, const KirinWatchSpectrumMarksV1*, size_t);
+
+typedef struct {
+  int64_t end_sample;
+  uint64_t continuity;
+  uint32_t sample_rate, count;
+  float hz[3], db[3];
+} KirinWatchSpectrumLowPeaksV1;
+void kirin_hypha_watch_spectrum_low_peaks(KirinHypha*, const KirinWatchSpectrumLowPeaksV1*, size_t);

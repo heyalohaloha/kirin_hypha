@@ -59,6 +59,8 @@ pub struct TimeComparisonView {
     pub post_run: u64,
     pub cutoff: u64,
     pub point: Option<TimeRawPoint>,
+    /// Original PRE at this proved join, not reconstructed from rounded values.
+    pub paired_pre: Option<TimeWirePoint>,
     pub reason: TimeComparisonReason,
     /// Internal REFERENCE UI fact; does not change the existing TIME reason or wire shape.
     pub reference_window_pending: bool,
@@ -73,6 +75,7 @@ pub(super) struct TimeComparisonState {
     pre_run: u64,
     post_run: u64,
     point: Option<TimeRawPoint>,
+    paired_pre: Option<TimeWirePoint>,
     reason: TimeComparisonReason,
     reference_window_pending: bool,
     last_joined: u64,
@@ -96,6 +99,7 @@ impl TimeComparisonState {
     pub(super) fn fail(&mut self, reason: TimeComparisonReason) {
         self.sound.clear();
         self.point = None;
+        self.paired_pre = None;
         self.reason = reason;
         self.reference_window_pending = false;
         if matches!(
@@ -143,6 +147,7 @@ impl TimeComparisonState {
             // authorize a new correspondence. Source/span changes still retire it below.
             self.sound.clear();
             self.point = None;
+            self.paired_pre = None;
             self.reason = TimeComparisonReason::Incompatible;
             self.reference_window_pending = false;
             self.seeks.clear_pending();
@@ -322,6 +327,7 @@ impl TimeComparisonState {
             self.reference_window_pending = joined.wire.crest.is_some()
                 && !(local.wire.window_proven(3) && remote.window_proven(3));
             self.point = values.iter().any(Option::is_some).then_some(joined);
+            self.paired_pre = self.point.as_ref().map(|_| **remote);
             self.reason = if self.point.is_some() {
                 TimeComparisonReason::Active
             } else {
@@ -420,6 +426,7 @@ impl TimeComparisonState {
             post_run: self.post_run,
             cutoff: self.last_cutoff,
             point: self.point.clone(),
+            paired_pre: self.paired_pre,
             reason: self.reason,
             reference_window_pending: self.reference_window_pending,
             history: history

@@ -313,14 +313,7 @@ impl Writer {
                 max_bytes: MAX_WATCH_BYTES,
             },
         );
-        if !frame.blind
-            && frame.opened.is_some()
-            && frame
-                .view
-                .is_some_and(|(view, _)| view.is_frequency_delta())
-        {
-            spectrum_compare::append(&mut wire, &self.metadata, now, MAX_WATCH_BYTES);
-        }
+        optional_view_facts::append(&mut wire, &self.metadata, frame, now);
         let reverse = (!defer_view).then(|| ReverseProjection {
             published_view: if selected[..count].iter().any(|(name, _)| *name == "view") {
                 frame

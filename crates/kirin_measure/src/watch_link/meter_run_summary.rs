@@ -1,0 +1,160 @@
+//! One selected RUN from the existing RUN summary, not session-wide totals.
+use super::{Metadata, WatchMetadata, WatchView};
+use serde::Serialize;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+pub struct RunSummaryInput {
+    pub epoch: u64,
+    pub generation: u64,
+    pub run: u64,
+    pub first: u64,
+    pub last: u64,
+    pub observations: u64,
+    pub rate: u32,
+    pub channels: u8,
+    pub exact_timeline: bool,
+    pub range: [[f64; 3]; 4],
+    pub maximum_true_peak: f64,
+    pub clip_events: [u64; 2],
+}
+#[derive(Serialize)]
+struct RunRange {
+    min: f64,
+    max: f64,
+    mean: f64,
+}
+#[derive(Serialize)]
+struct Wire {
+    version: u8,
+    measurement_epoch: u64,
+    generation: u64,
+    run_epoch: u64,
+    first_observed_frames: u64,
+    last_observed_frames: u64,
+    observations: u64,
+    sample_rate_hz: u32,
+    channels: u8,
+    exact_timeline: bool,
+    lufs_m: Option<RunRange>,
+    lufs_s: Option<RunRange>,
+    lufs_i: Option<f64>,
+    true_peak_max_dbtp: Option<f64>,
+    psr_db: Option<RunRange>,
+    correlation: Option<RunRange>,
+    clip_events: Vec<u64>,
+}
+pub(super) struct StampedRun {
+    at: Instant,
+    key: (u64, u64, u64, u64),
+    json: String,
+}
+impl RunSummaryInput {
+    fn wire(&self) -> Option<Wire> {
+        if !(8000..=384_000).contains(&self.rate)
+            || !matches!(self.channels, 1 | 2)
+            || [
+                self.epoch,
+                self.generation,
+                self.run,
+                self.first,
+                self.last,
+                self.observations,
+            ]
+            .iter()
+            .any(|n| *n == 0 || *n > 9_007_199_254_740_991)
+            || self.last < self.first
+            || self.clip_events.iter().any(|n| *n > 9_007_199_254_740_991)
+        {
+            return None;
+        }
+        let rounded = |v: f64| {
+            let n = (v * 100.0).round() / 100.0;
+            if n == 0.0 {
+                0.0
+            } else {
+                n
+            }
+        };
+        let range = |index: usize, bounds: std::ops::RangeInclusive<f64>| {
+            let [min, max, mean] = self.range[index];
+            (min <= mean && mean <= max && [min, max, mean].iter().all(|v| bounds.contains(v)))
+                .then(|| RunRange {
+                    min: rounded(min),
+                    max: rounded(max),
+                    mean: rounded(mean),
+                })
+        };
+        Some(Wire {
+            version: 1,
+            measurement_epoch: self.epoch,
+            generation: self.generation,
+            run_epoch: self.run,
+            first_observed_frames: self.first,
+            last_observed_frames: self.last,
+            observations: self.observations,
+            sample_rate_hz: self.rate,
+            channels: self.channels,
+            exact_timeline: self.exact_timeline,
+            lufs_m: range(0, -400.0..=400.0),
+            lufs_s: range(1, -400.0..=400.0),
+            lufs_i: None,
+            true_peak_max_dbtp: (-400.0..=400.0)
+                .contains(&self.maximum_true_peak)
+                .then(|| rounded(self.maximum_true_peak)),
+            psr_db: range(2, -400.0..=400.0),
+            correlation: range(3, -1.0..=1.0),
+            clip_events: self.clip_events[..usize::from(self.channels)].to_vec(),
+        })
+    }
+}
+impl WatchMetadata {
+    pub fn observe_run_summary(&self, input: Option<RunSummaryInput>) {
+        let Ok(mut row) = self.inner.lock() else {
+            return;
+        };
+        let allowed = row.opened.is_some()
+            && !row.blind
+            && !self.blind_barrier.load(super::Ordering::Acquire)
+            && row.view.is_some_and(WatchView::is_run_summary);
+        let prior = row.meter_run_summary.as_deref();
+        if let Some(input) = input.filter(|_| allowed) {
+            let key = (input.epoch, input.generation, input.run, input.last);
+            if prior.is_some_and(|p| p.key == key) {
+                return;
+            }
+            if let Some(json) = input
+                .wire()
+                .and_then(|wire| serde_json::to_string(&wire).ok())
+                .filter(|v| v.len() <= 1536)
+            {
+                Arc::make_mut(&mut row).meter_run_summary = Some(Arc::new(StampedRun {
+                    at: Instant::now(),
+                    key,
+                    json,
+                }));
+                return;
+            }
+        }
+        if prior.is_some() {
+            Arc::make_mut(&mut row).meter_run_summary = None;
+        }
+    }
+}
+pub(super) fn append(wire: &mut String, row: &Metadata, now: Instant, max: usize) {
+    let Some(p) = row.meter_run_summary.as_ref() else {
+        return;
+    };
+    let Some(age) = now.checked_duration_since(p.at) else {
+        return;
+    };
+    const KEY: &str = ",\"meter_run_summary\":";
+    if age < Duration::from_millis(1500) && wire.len() + KEY.len() + p.json.len() <= max {
+        wire.pop();
+        wire.push_str(KEY);
+        wire.push_str(&p.json);
+        wire.push('}');
+    }
+}

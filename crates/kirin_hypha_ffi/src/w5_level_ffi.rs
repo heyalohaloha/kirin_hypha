@@ -31,6 +31,58 @@ pub unsafe extern "C" fn kirin_hypha_poll_w5_level_delta(
     observed_frames: u64,
     out: *mut KirinW5LevelDelta,
 ) -> bool {
+    unsafe {
+        poll_w5(
+            handle,
+            binding,
+            post_ticket,
+            measurement_epoch,
+            meter_generation,
+            observed_frames,
+            out,
+            std::ptr::null_mut(),
+        )
+    }
+}
+
+/// # Safety
+/// Like the ordinary W5 poll; a non-null endpoint must be one writable i64.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_poll_w5_level_delta_watch(
+    handle: *const KirinHyphaEngine,
+    binding: *const W5Binding,
+    post_ticket: u64,
+    measurement_epoch: u64,
+    meter_generation: u64,
+    observed_frames: u64,
+    out: *mut KirinW5LevelDelta,
+    endpoint: *mut i64,
+) -> bool {
+    unsafe {
+        poll_w5(
+            handle,
+            binding,
+            post_ticket,
+            measurement_epoch,
+            meter_generation,
+            observed_frames,
+            out,
+            endpoint,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn poll_w5(
+    handle: *const KirinHyphaEngine,
+    binding: *const W5Binding,
+    post_ticket: u64,
+    measurement_epoch: u64,
+    meter_generation: u64,
+    observed_frames: u64,
+    out: *mut KirinW5LevelDelta,
+    endpoint: *mut i64,
+) -> bool {
     catch_unwind(AssertUnwindSafe(|| {
         let (Some(engine), Some(binding), Some(out)) = (
             unsafe { handle.as_ref() },
@@ -112,9 +164,33 @@ pub unsafe extern "C" fn kirin_hypha_poll_w5_level_delta(
             return false;
         }
         *out = packet;
+        if let Some(endpoint) = unsafe { endpoint.as_mut() } {
+            *endpoint = delta.project_endpoint;
+        }
         true
     }))
     .unwrap_or(false)
+}
+
+pub(super) fn watch_timing(
+    frame: &KirinW5LevelDelta,
+    endpoint: i64,
+    delay: u32,
+) -> Option<kirin_measure::watch_link::TimeW5Input> {
+    if frame.remaining_ms == 0
+        || frame.remaining_ms > 1000
+        || frame.mask == 0
+        || frame.pre_pdc_generation == 0
+        || frame.post_pdc_generation == 0
+    {
+        return None;
+    }
+    Some(kirin_measure::watch_link::TimeW5Input {
+        until: Instant::now() + std::time::Duration::from_millis(u64::from(frame.remaining_ms)),
+        endpoint,
+        delay,
+        values: std::array::from_fn(|i| ((frame.mask & (1 << i)) != 0).then_some(frame.values[i])),
+    })
 }
 
 #[cfg(test)]

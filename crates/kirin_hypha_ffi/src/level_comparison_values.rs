@@ -47,6 +47,47 @@ pub(crate) fn paired_boundary_values(
     )
 }
 
+/// Retains the two actual values from the proven pair, not a reconstructed PRE.
+pub(super) fn watch_time_pair(
+    engine: &KirinHyphaEngine,
+    snapshot: &MeterSessionSnapshot,
+) -> Option<kirin_measure::watch_link::TimePairInput> {
+    acquire_comparison(
+        engine,
+        snapshot,
+        PAIRED_BOUNDARY_TAIL,
+        true,
+        |view, span, tail| {
+            let now = Instant::now();
+            let difference = values_for_current(view, span, tail.last(), now)?.0;
+            let point = view.point.as_ref()?;
+            let (clock, endpoint) = point.wire.exact_key()?;
+            let pre = view.paired_pre?;
+            let post = tail.iter().rev().find(|local| {
+                local.wire.observed == point.wire.observed
+                    && local.wire.span == span
+                    && local.wire.run == point.wire.run
+                    && local.wire.exact_key() == Some((clock, endpoint))
+            })?;
+            if pre.exact_key() != Some((clock, endpoint)) {
+                return None;
+            }
+            Some(kirin_measure::watch_link::TimePairInput {
+                until: now + point.comparison_remaining(now),
+                endpoint,
+                clock,
+                rate: span.sample_rate,
+                channels: span.channels,
+                pre: std::array::from_fn(|i| pre.values[i]),
+                post: std::array::from_fn(|i| post.wire.values[i]),
+                delta: std::array::from_fn(|i| difference[i]),
+            })
+        },
+    )
+    .ok()
+    .flatten()
+}
+
 fn acquire_comparison<T>(
     engine: &KirinHyphaEngine,
     snapshot: &MeterSessionSnapshot,

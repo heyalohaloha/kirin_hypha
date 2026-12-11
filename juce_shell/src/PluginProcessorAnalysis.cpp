@@ -244,11 +244,18 @@ bool KirinHyphaProcessorBase::attackStats (KirinAttackStats& out) const
         && kirin_hypha_attack_stats (hyphaHandle, &out);
 }
 
-bool KirinHyphaProcessorBase::pollPsb (KirinPsbView& out) const
+bool KirinHyphaProcessorBase::pollPsb (KirinPsbView& out, uint64_t watchWindow) const
 {
     const juce::ScopedLock sl (handleLock);
-    return role == Role::Post && hyphaHandle != nullptr
-        && kirin_hypha_poll_psb (hyphaHandle, &out);
+    if (role != Role::Post || hyphaHandle == nullptr) return false;
+    const bool got = kirin_hypha_poll_psb (hyphaHandle, &out);
+    if (watchWindow != 0 && watchWindows.selectedId() == watchWindow)
+    {
+        const bool current = got && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+            && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+        kirin_hypha_watch_spectrum_psb (hyphaHandle, current ? &out : nullptr, current ? sizeof (out) : 0);
+    }
+    return got;
 }
 
 bool KirinHyphaProcessorBase::setSpectrumChannelMode (uint8_t channelMode)
@@ -288,6 +295,19 @@ bool KirinHyphaProcessorBase::setSpectrumDisplaySelection (
     return true;
 }
 
+void KirinHyphaProcessorBase::stageSpectrumWatchMarks (uint64_t window, const KirinWatchSpectrumMarksV1* payload, const KirinWatchSpectrumLowPeaksV1* peaks) noexcept
+{
+    if (role != Role::Post || window == 0 || watchWindows.selectedId() != window) return;
+    const juce::ScopedTryLock lock (handleLock);
+    if (lock.isLocked() && hyphaHandle != nullptr)
+    {
+        kirin_hypha_watch_spectrum_marks (hyphaHandle, payload, payload != nullptr ? sizeof (*payload) : 0);
+        const bool peakLive = peaks != nullptr && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+            && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+        kirin_hypha_watch_spectrum_low_peaks (hyphaHandle, peakLive ? peaks : nullptr, peakLive ? sizeof (*peaks) : 0);
+    }
+}
+
 bool KirinHyphaProcessorBase::pollSpectrum (KirinSpectrumView& out) const
 {
     if (role != Role::Post)
@@ -315,9 +335,23 @@ bool KirinHyphaProcessorBase::pollMidSideSpectrum (KirinMidSideSpectrumView& out
         return false;
     const juce::ScopedLock sl (handleLock);
     uint64_t ignored = 0;
+    if (hyphaHandle != nullptr) kirin_hypha_watch_spectrum_psb (hyphaHandle, nullptr, 0);
     return hyphaHandle != nullptr
         && kirin_hypha_poll_mid_side_spectrum_continuous (hyphaHandle, &out,
                                                        continuity != nullptr ? continuity : &ignored);
+}
+
+void KirinHyphaProcessorBase::stageWatchSharp (uint64_t window, const KirinPerceptualView* pair,
+    const KirinAbsoluteView* absolute, const KirinWatchSharpNeedleV1* needle, bool needleMode) noexcept
+{
+    if (role != Role::Post || ! window || watchWindows.selectedId() != window) return;
+    const juce::ScopedTryLock lock (handleLock);
+    if (! lock.isLocked() || hyphaHandle == nullptr) return;
+    const bool active = heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+        && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+    const bool pairOk = active && ! analysisPairingLoopBlocked();
+    kirin_hypha_watch_time_sharp (hyphaHandle, pairOk ? pair : nullptr,
+        active ? absolute : nullptr, active ? needle : nullptr, needleMode);
 }
 
 bool KirinHyphaProcessorBase::pollPerceptual (KirinPerceptualView& out) const

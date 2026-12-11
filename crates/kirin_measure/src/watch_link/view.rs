@@ -73,6 +73,28 @@ pub(super) fn facet<'a>(frame: &Frame<'a>) -> Option<Facet<'a>> {
 }
 
 impl WatchView {
+    pub(super) fn has_meter_detail(self) -> bool {
+        (self.domain == "level" && matches!(self.page, "summary" | "vu"))
+            || (self.domain == "time" && self.page != "sharp")
+    }
+
+    pub(super) fn is_sharp_time(self) -> bool {
+        self.domain == "time" && self.page == "sharp"
+    }
+    pub(super) fn is_sharp_needle(self) -> bool {
+        self.domain == "level" && self.page == "vu"
+    }
+
+    pub(super) fn is_run_summary(self) -> bool {
+        self.domain == "time" && self.page == "run" && self.target == "absolute"
+    }
+
+    pub(super) fn is_time_or_level_pair(self) -> bool {
+        self.target == "delta"
+            && ((self.domain == "time" && matches!(self.page, "history" | "live"))
+                || (self.domain == "level" && self.page == "summary"))
+    }
+
     pub(super) fn is_frequency_delta(self) -> bool {
         self.is_frequency_spectrum() && self.target == "delta"
     }

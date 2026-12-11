@@ -138,6 +138,8 @@ public:
     bool hasFocusLock() const noexcept { return focusFrequencyHz > 0.0f; }
     float focusLockFrequencyHz() const noexcept { return focusFrequencyHz; }
     bool hasMark() const noexcept { return haveMark; }
+    bool captureWatchLowPeaks (KirinWatchSpectrumLowPeaksV1&) const noexcept;
+    bool captureWatchMarks (KirinWatchSpectrumMarksV1&) const noexcept;
     uint8_t channelModeForTest() const noexcept { return channelMode; }
     size_t focusTrailSizeForTest() const noexcept
     {
@@ -244,6 +246,7 @@ private:
     bool curveDirty = false;
     bool numericDirty = false;
     bool haveMark = false;
+    int64_t markedEnd = 0;
     float hoverNormalisedX = -1.0f;
     float focusFrequencyHz = -1.0f;
     uint8_t channelMode = KIRIN_SPECTRUM_CHANNEL_LR;

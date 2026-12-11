@@ -60,18 +60,20 @@ inline Bins spatial (const Bins& source, float minimumHz, float maximumHz, int c
 class PeakReadout
 {
 public:
-    void clear() noexcept { peaks = {}; updated = 0; initialized = false; }
-    bool update (const Bins& values, float minimumHz, float maximumHz, double now)
+    void clear() noexcept { peaks = {}; updated = 0; endSample = 0; initialized = false; }
+    bool update (const Bins& values, float minimumHz, float maximumHz, double now, int64_t measuredEnd = 0)
     {
         if (initialized && now - updated < 1000.0) return false;
         Bins hz;
         for (size_t i = 0; i < hz.size(); ++i)
             hz[i] = minimumHz * std::pow (maximumHz / minimumHz, (static_cast<float> (i) + 0.5f) / 256);
         peaks = spectrum_peaks::find (hz.data(), values.data(), values.size());
-        updated = now; initialized = true; return true;
+        updated = now; endSample = measuredEnd; initialized = true; return true;
     }
     spectrum_peaks::Peaks peaks;
     double updated = 0;
+    int64_t endSample = 0;
+    bool ready() const noexcept { return initialized; }
 private:
     bool initialized = false;
 };
