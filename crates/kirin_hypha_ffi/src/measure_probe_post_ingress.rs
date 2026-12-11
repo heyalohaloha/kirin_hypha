@@ -210,7 +210,7 @@ impl PostIngress {
             return false;
         }
         let frames = pcm.len() / self.channels;
-        let Some(end) = first_frame.checked_add(frames as u64) else {
+        let Some(remaining) = self.frame_limit.checked_sub(first_frame).filter(|n| *n > 0) else {
             self.cancel();
             return false;
         };
@@ -225,12 +225,19 @@ impl PostIngress {
                 channels,
             )
             || first_frame != self.next
-            || end > self.frame_limit
+            || frames == 0
             || pcm.iter().any(|sample| !sample.is_finite())
         {
             self.cancel();
             return false;
         }
+        // The clear receipt covers the original, complete POST callback. Only
+        // retain its prefix through the plan's exact end when that end falls
+        // inside a host block. Never require the host to shorten a callback,
+        // and never allow the unused suffix to become a second capture.
+        let captured = remaining.min(frames as u64) as usize;
+        let end = first_frame + captured as u64;
+        let pcm = &pcm[..captured * self.channels];
         // Spend this exact callback once for the whole trial, before the ring write.
         // An old producer can still be returning from a callback when its reader
         // expires and the next repeat starts. Copying its last timestamp into the
