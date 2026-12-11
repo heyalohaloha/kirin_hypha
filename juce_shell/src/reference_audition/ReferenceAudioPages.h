@@ -73,6 +73,8 @@ namespace hypha::reference_audition
         enum class Retirement { busy, released, stale };
         Retirement tryRetireVersion (std::uint64_t generation);
         void suspendNormalRead (std::uint64_t generation) noexcept { suspendedNormal.store (generation); }
+        void resumeNormalReadIfOwned (std::uint64_t generation) noexcept
+        { suspendedNormal.compare_exchange_strong (generation, 0, std::memory_order_acq_rel); }
         bool normalReadSuspended (std::uint64_t generation) const noexcept
         { return generation != 0 && suspendedNormal.load() == generation; }
 
