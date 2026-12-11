@@ -343,10 +343,13 @@ bool renderLevelLandscape (juce::Image& image, float dpi, juce::Rectangle<float>
         return false;
     // The history keeps one sample rate: a change clears it.
     const auto rate = (double) std::max (1u, history.at (history.size() - 1u).sampleRate);
+    std::array<float, KIRIN_SPECTRUM_BAND_COUNT> tilt {};
+    for (size_t band = 0; band < tilt.size(); ++band)
+        tilt[band] = spectrum_display::tiltAt (band, minimumHz, maximumHz, settings.tiltDb());
     const Source source {
         history.size(),
         [&history, rate] (size_t index) { return (double) history.at (index).endpoint / rate; },
-        [&history, settings, minimumHz, maximumHz] (size_t index, float from, float to) {
+        [&history, &tilt, range = settings.rangeDb()] (size_t index, float from, float to) {
             // Every band whose centre lies in the column counts; a column narrower than one band
             // takes the band under its middle.
             const auto& bands = history.at (index).postDbfs;
@@ -357,11 +360,11 @@ bool renderLevelLandscape (juce::Image& image, float dpi, juce::Rectangle<float>
                 first = last = (int) std::lround (0.5f * (from + to) * (float) count - 0.5f);
             first = juce::jlimit (0, count - 1, first);
             last = juce::jlimit (0, count - 1, last);
-            auto peak = bands[(size_t) first];
+            const auto height = [&] (size_t band) { return bands[band] + tilt[band]; };
+            auto peak = height (static_cast<size_t> (first));
             for (int band = first + 1; band <= last; ++band)
-                peak = std::max (peak, bands[(size_t) band]);
-            return peak + spectrum_display::tiltAt (static_cast<size_t> ((first + last) / 2), minimumHz, maximumHz, settings.tiltDb())
-                        + settings.rangeDb(); } };
+                peak = std::max (peak, height (static_cast<size_t> (band)));
+            return peak + range; } };
     auto scale = levelScale (plot);
     scale.pixelsPerUnit = plot.getHeight() / settings.rangeDb(); scale.maximum = settings.rangeDb();
     draw (image, dpi, plot, sliceRidges (source, absolute_spectrum::historySeconds), scale,
