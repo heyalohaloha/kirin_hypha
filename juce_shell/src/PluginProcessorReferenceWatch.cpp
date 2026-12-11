@@ -8,6 +8,7 @@
 #include "reference_audition/ReferenceWatchVersion.h"
 #include "HyphaReferenceComponent.h"
 #include "HyphaReferenceStages.h"
+#include "HyphaWatchReferenceState.h"
 #endif
 
 void KirinHyphaProcessorBase::clearReferenceWatchMetersLocked() noexcept
@@ -203,6 +204,11 @@ void KirinHyphaProcessorBase::stageReferenceWatchOutputsLocked (const juce::Stri
 {
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     stageReferenceWatchMetersLocked (roleName == "C" ? runtime : nullptr, revision);
+    if (hyphaHandle != nullptr && runtime != nullptr && referenceLuAllowed())
+    {
+        const auto state = hypha::watch_reference_state::capture (*runtime, roleName, revision);
+        kirin_hypha_watch_reference_state (hyphaHandle, state.role ? &state : nullptr, state.role ? sizeof (state) : 0);
+    }
     const auto& stage = referenceWatchSeriesStage;
     auto& prior = referenceWatchSeriesSent;
     const auto now = juce::Time::getMillisecondCounterHiRes();
