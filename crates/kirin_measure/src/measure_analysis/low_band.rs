@@ -73,17 +73,21 @@ pub struct LowBandStereo {
 }
 
 /// Two equal-length, concurrent, band-limited channels; no missing-channel fallback.
-/// Fully silent windows return a valid observation with no numeric measurements.
+/// A silent channel cannot establish a two-channel observation. Preserve it
+/// as missing rather than treating silence as a measured mono loss.
 pub fn stereo_in_band(left: &[f32], right: &[f32]) -> Option<LowBandStereo> {
     if left.len() < 2 || left.len() != right.len() {
         return None;
     }
     let (mut lm, mut rm, mut ll, mut rr, mut lr, mut mid, mut side) =
         (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    let (mut left_signal, mut right_signal) = (false, false);
     for (i, (&l, &r)) in left.iter().zip(right).enumerate() {
         if !l.is_finite() || !r.is_finite() {
             return None;
         }
+        left_signal |= l != 0.0;
+        right_signal |= r != 0.0;
         let (l, r) = (f64::from(l), f64::from(r));
         let n = (i + 1) as f64;
         let ld = l - lm;
@@ -95,6 +99,13 @@ pub fn stereo_in_band(left: &[f32], right: &[f32]) -> Option<LowBandStereo> {
         lr += ld * (r - rm);
         mid += ((l + r) * 0.5).powi(2);
         side += ((l - r) * 0.5).powi(2);
+    }
+    if !left_signal || !right_signal {
+        return Some(LowBandStereo {
+            centered_correlation: None,
+            side_power_fraction: None,
+            mono_fold: MonoFold::Missing,
+        });
     }
     let power = mid + side;
     Some(LowBandStereo {
