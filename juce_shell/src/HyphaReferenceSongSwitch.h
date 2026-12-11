@@ -130,7 +130,8 @@ private:
             }
             g.setColour (context.referenceCheck ? COL_NORMAL : textColour (lit));
             g.setFont (labelFont (context, typography::TextRole::unit, typography::Composition::information));  // = font()
-            text_style::drawText (g, getName(), getLocalBounds(), juce::Justification::centred);
+            // Keep the full name for accessibility and hover; paint the fitted caption.
+            text_style::drawText (g, getButtonText(), getLocalBounds(), juce::Justification::centred);
         }
     };
     Segment cue { "CUE" }, song { "SONG" };
