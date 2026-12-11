@@ -18,6 +18,7 @@ bool ReferenceComparisonController::armResume()
 {
     if (! resumeWanted() || trialActive()) return false;
     const int slot = normalOutputSlot.load (std::memory_order_acquire);
+    if (slot < 1 || slot > 3) return false;
     auto& target = slotController (slot);
     PendingIntent next;
     if (switchSlot.load (std::memory_order_acquire) == slot)
@@ -25,12 +26,24 @@ bool ReferenceComparisonController::armResume()
         const auto state = target.snapshot();
         std::uint64_t wanted = 0;
         { const juce::ScopedLock lock (selectionLock); wanted = switchGeneration; }
+        if (!wanted || target.requestedGeneration() != wanted || state.selectionGeneration > wanted)
+        {
+            // A newer publication changes the owner's target, even when it
+            // happens to retain the same file. Never start it for an old press.
+            auto selected = slot;
+            switchSlot.compare_exchange_strong (selected, 0, std::memory_order_acq_rel);
+            selected = slot;
+            normalOutputSlot.compare_exchange_strong (selected, 0, std::memory_order_acq_rel);
+            target.forgetHeldSelection();
+            return false;
+        }
         if (state.selectionGeneration < wanted) return true;  // まだ新しい選択が公開されていない。timer は回し続ける
         if (state.state == RuntimeState::rejected
             || state.rejectionCode == "reference_selection_unavailable" || state.rejectionCode == "reference_version_unselected")
         { dropResume(); return false; }                        // 待っても鳴らない（選んだものが消えた）
         if (state.playbackIdentity.isEmpty()) return true;     // 準備中
         next.identity = state.playbackIdentity;
+        next.pressSelection = wanted;
         next.switching = true;
     }
     else
@@ -131,7 +144,8 @@ void ReferenceComparisonController::settleSwitchBack()
     if (slot < 1 || slot > 3 || ! slotController (slot).outputSelected()) return;
     std::uint64_t wanted = 0;
     { const juce::ScopedLock lock (selectionLock); wanted = switchGeneration; }
-    if (slotController (slot).snapshot().selectionGeneration >= wanted)
+    if (wanted != 0 && slotController (slot).requestedGeneration() == wanted
+        && slotController (slot).snapshot().selectionGeneration == wanted)
         switchSlot.compare_exchange_strong (slot, 0, std::memory_order_acq_rel);
 }
 

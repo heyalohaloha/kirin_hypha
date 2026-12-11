@@ -314,9 +314,8 @@ impl AutoRecipeLedger {
         let covers = |dispatch: AutoDispatch| self.recipes[dispatch.index].covers(item);
         let has_facts = |r: &AutoAcceptedReceipt| {
             let candidates = item.metadata().candidate_metrics;
-            if candidates.is_empty() {
-                return r.dispatch.item == item; // Accepted document only; no aggregate value.
-            }
+            // A receipt proves only that this recipe delivered a document.
+            // An unregistered family still has no qualified value to display.
             covers(r.dispatch)
                 && candidates.iter().any(|spec| {
                     r.document.results.iter().any(|row| {

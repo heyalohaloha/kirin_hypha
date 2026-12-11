@@ -145,6 +145,8 @@ namespace hypha::reference_audition
     {
         const juce::ScopedLock lock (stateLock);
         auto result = currentSnapshot;
+        result.selectionRetargeting = requestedSelection.generation != result.selectionGeneration
+            || pendingPresetSelectionRequest.has_value() || pendingCandidatePreparationRequest.has_value();
         result.nativeMetrics = metricRuntime->snapshot();
         const auto unit = result.nativeMetrics ? result.nativeMetrics->series : nullptr;
         if ((metricOwnershipManaged && (!metricOwnershipLease || !metricOwnershipEpoch.current()))

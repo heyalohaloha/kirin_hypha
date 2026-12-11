@@ -178,21 +178,24 @@ void paintResponse (juce::Graphics& g, juce::Rectangle<int> panel,
         };
         curve (b, bCount, blue, 1.25f); curve (a, aCount, gold, 2.0f);
     }
-    g.setColour (gold);
-    drawLabel (g, context, TextRole::legend, compare ? "A" : "RESPONSE",
-               legend.removeFromLeft (85), juce::Justification::centredLeft);
-    if (compare)
+    const auto pairedLegend = [] (const char* slot, const std::uint8_t* label, std::uint32_t length)
     {
-        g.setColour (blue);
-        drawLabel (g, context, TextRole::legend, "B", legend, juce::Justification::centredLeft);
+        if (length == 0 || length > KIRIN_MEASURE_AB_LABEL_BYTES) return juce::String (slot);
+        const auto name = juce::String::fromUTF8 (reinterpret_cast<const char*> (label), int (length)).trim();
+        return name.isEmpty() ? juce::String (slot) : juce::String (slot) + "  " + name;
+    };
+    g.setColour (gold);
+    if (! compare)
+    {
+        drawLabel (g, context, TextRole::legend, "RESPONSE", legend, juce::Justification::centredLeft);
+        return;
     }
-    g.setColour (juce::Colour { 0xffd6d0c6 });
-    drawLabel (g, context, TextRole::axis, "dB", yAxis, juce::Justification::centredLeft);
-    drawLabel (g, context, TextRole::axis, juce::String (minHz, 0) + " Hz", xAxis.removeFromLeft (83),
-               juce::Justification::centredLeft);
-    if (maxHz != minHz)
-        drawLabel (g, context, TextRole::axis, juce::String (maxHz, 0) + " Hz", xAxis.removeFromRight (83),
-                   juce::Justification::centredRight);
+    auto left = legend.removeFromLeft (legend.getWidth() / 2);
+    drawLabel (g, context, TextRole::legend, pairedLegend ("A", frame.a_label, frame.a_label_len),
+               left.reduced (2, 0), juce::Justification::centredLeft);
+    g.setColour (blue);
+    drawLabel (g, context, TextRole::legend, pairedLegend ("B", frame.b_label, frame.b_label_len),
+               legend.reduced (2, 0), juce::Justification::centredLeft);
 }
 
 void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,

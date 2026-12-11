@@ -52,7 +52,17 @@ impl Cache {
         if self.reference_lu.as_ref() == value {
             return Some(());
         }
+        let same_reference = self
+            .reference_lu
+            .as_ref()
+            .zip(value)
+            .is_some_and(|(old, next)| old.same_source(next));
         self.reference_lu = value.cloned();
+        if !same_reference {
+            // This setter is also called independently of the compare setter.
+            // The next Watch build may occur between the two calls.
+            self.reference_compare = None;
+        }
         if let Some(cached) = self.cached.as_mut() {
             // Redact an old song/window/availability immediately, before the next 5 Hz build.
             if cached
@@ -64,6 +74,7 @@ impl Cache {
                 self.revision = self.revision.checked_add(1)?;
                 cached.revision = self.revision;
                 cached.sample.reference_lu = None;
+                cached.sample.reference_compare = None;
                 cached.encoded.get_mut().take();
             }
         }
@@ -186,7 +197,16 @@ impl Cache {
             };
             if measurement == Measurement::TwoMix {
                 sample.reference_lu = self.reference_lu.clone();
-                sample.reference_compare = self.reference_compare.clone();
+                sample.reference_compare = self
+                    .reference_compare
+                    .as_ref()
+                    .filter(|compare| {
+                        sample
+                            .reference_lu
+                            .as_ref()
+                            .is_some_and(|lu| lu.revision() == compare.reference_revision)
+                    })
+                    .cloned();
             }
             let spectrum_proof = spectrum_read.and_then(|(proof, _, frames)| {
                 sample.spectrum = Spectrum::from_frames(&frames?);

@@ -24,6 +24,8 @@ bool transfer (int fd, void* bytes, size_t size, bool send, Active active)
         p += n;
         size -= static_cast<size_t> (n);
     }
-    return size == 0;
+    // A blocking syscall can return success shortly after the owner retired
+    // the read. Finishing the byte count alone is not a current receipt.
+    return size == 0 && active();
 }
 }

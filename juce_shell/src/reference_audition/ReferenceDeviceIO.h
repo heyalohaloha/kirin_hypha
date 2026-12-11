@@ -57,7 +57,12 @@ public:
         if (size <= 0) return 0;
         device_io::Request request {device_io::Op::read, std::min (size, device_io::chunk), offset};
         const int n = command (request);
-        return n >= 0 && n <= request.size && move (data, static_cast<size_t> (n), false) ? n : -1;
+        if (n > request.size)
+        {
+            broken = true; // Unknown payload length cannot leave the stream aligned.
+            return -1;
+        }
+        return n >= 0 && move (data, static_cast<size_t> (n), false) ? n : -1;
     }
 
 private:

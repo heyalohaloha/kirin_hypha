@@ -48,12 +48,14 @@ uint8_t kirin_hypha_poll_measure_sound(const KirinHypha *handle,
 #define KIRIN_MEASURE_AB_SLOT_A 1u
 #define KIRIN_MEASURE_AB_SLOT_B 2u
 #define KIRIN_MEASURE_AB_POINTS 512u
+#define KIRIN_MEASURE_AB_LABEL_BYTES 512u
 typedef struct KirinMeasureAbPoint {
     double hz, db;
     uint32_t join_previous;
 } KirinMeasureAbPoint;
 typedef struct KirinMeasureAbView {
-    uint32_t a_count, b_count, current_count;
+    uint32_t a_count, b_count, current_count, a_label_len, b_label_len;
+    uint8_t a_label[KIRIN_MEASURE_AB_LABEL_BYTES], b_label[KIRIN_MEASURE_AB_LABEL_BYTES];
     KirinMeasureAbPoint current[KIRIN_MEASURE_AB_POINTS];
     KirinMeasureAbPoint a[KIRIN_MEASURE_AB_POINTS], b[KIRIN_MEASURE_AB_POINTS];
 } KirinMeasureAbView;

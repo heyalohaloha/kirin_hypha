@@ -114,7 +114,9 @@ void KirinHyphaEditor::timerCallback()
     }
     else
         observatoryView.setMeasureSound ({}, {});
-    observatoryView.setMeasureFilePresentation (isPost && observatoryView.measureFilePresented()
+    const auto measureFileVisible = isPost && observatoryView.measureFilePresented();
+    if (! measureFileVisible && measureFileRequest != 0) cancelMeasureResultFile();
+    observatoryView.setMeasureFilePresentation (measureFileVisible
         ? processorRef.measureFilePresentation() : 0);
     if (isPost && observatoryView.measureResponsePresented())
     {

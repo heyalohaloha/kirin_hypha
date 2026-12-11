@@ -19,7 +19,6 @@
 //! - `push_samples`: **Audio Thread 単独**。rtrb Producer への lock-free push + heartbeat++。
 //!   アロケーション/lock/syscall なし（RT-safe）。Record 中も読むだけ（R-12）。
 //! - `poll_result` / `poll_session` : **UI Thread**。`try_lock`（非ブロッキング）。
-//!
 //! ## heartbeat（必須配線）
 //! Measure Threadはheartbeatが約3秒止まるとInactiveへ移して結果をclearする。本FFIでは
 //! **`push_samples` が heartbeat を進める**。
@@ -111,6 +110,7 @@ use record_display_ffi::to_c_record_display;
 mod audio_push_transaction;
 mod live_match_span_ffi;
 mod reference_audition_ffi;
+mod reference_board_ffi;
 mod reference_gain_ffi;
 mod signal_state_ffi;
 mod spectrum_mid_side_ffi;

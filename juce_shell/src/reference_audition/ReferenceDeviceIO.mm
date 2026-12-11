@@ -39,7 +39,8 @@ DeviceIO::DeviceIO (const juce::String& path, Clock::time_point until, const std
         if (::fcntl (socket, F_SETFD, FD_CLOEXEC) == 0 && ::fcntl (pair[1], F_SETFD, FD_CLOEXEC) == 0
             && ::setsockopt (socket, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one) == 0
             && ::setsockopt (socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) == 0
-            && ::setsockopt (socket, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout) == 0)
+            && ::setsockopt (socket, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout) == 0
+            && !cancelled() && Clock::now() < deadline)
         {
             NSTask* task = [[NSTask alloc] init];
             task.environment = @{};
@@ -49,6 +50,11 @@ DeviceIO::DeviceIO (const juce::String& path, Clock::time_point until, const std
             if ([task launchAndReturnError:nullptr]) process = (__bridge_retained void*) task;
         }
         [peer closeFile];
+        if (process == nullptr)
+        {
+            ::close (socket);
+            socket = -1;
+        }
     }
 }
 

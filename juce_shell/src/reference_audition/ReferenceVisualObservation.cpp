@@ -9,8 +9,10 @@
 #include <cmath>
 namespace hypha::reference_audition
 {
-VisualObservation::VisualObservation (Binding callback, std::shared_ptr<ReferenceAnalysis> owner)
-    : juce::Thread ("Reference view"), analysis(std::move(owner)), binding (std::move (callback)), targetPeaks (std::make_unique<TargetPeakWindow>())
+VisualObservation::VisualObservation (Binding callback, std::shared_ptr<ReferenceAnalysis> owner,
+                                      BoardDemand demand, BoardProof proof)
+    : juce::Thread ("Reference view"), analysis(std::move(owner)), binding (std::move (callback)),
+      boardDemand (std::move (demand)), boardProof (std::move (proof)), targetPeaks (std::make_unique<TargetPeakWindow>())
 { formats.registerBasicFormats(); startThread (juce::Thread::Priority::low); }
 VisualObservation::~VisualObservation()
 {
@@ -148,16 +150,17 @@ void VisualObservation::consumeKirin (const Block& block, int rate)
     kirinExpected = block.position + block.frames;
     dirty = true;
 }
-void VisualObservation::consumePair (const Block& block)
+void VisualObservation::consumePair (const Block& block, ReferenceBoardObservation& board,
+                                     const ReferenceAnalysis::Lease& lease)
 {
     const auto& map = timeline.binding;
     std::int64_t position = 0;
-    if (!map.mapPosition (block.position, position)) { clearMeters(); return; }
+    if (!map.mapPosition (block.position, position)) { board.retire(); clearMeters(); return; }
     const auto end = VisualTimeline::outputSample (map.source->audio.totalSampleFrames,
         map.source->audio.sampleRateHz, map.hostRate);
-    if (position < 0 || position >= end || block.channels != map.channels) { clearMeters(); return; }
+    if (position < 0 || position >= end || block.channels != map.channels) { board.retire(); clearMeters(); return; }
     if (position != expected || block.discontinuity != previousDiscontinuity || !aMeter)
-        if (!resetMeters()) return;
+        if (!resetMeters()) { board.retire(); return; }
     // 同じ区間の A と V を同じフレームで測る（途切れたら両方とも新しい窓から）。
     if ((pairAMeter.configuredFor (int (map.hostRate), block.channels) || pairAMeter.configure (int (map.hostRate), block.channels, 300))
         && (pairVMeter.configuredFor (int (map.hostRate), block.channels) || pairVMeter.configure (int (map.hostRate), block.channels, 300)))
@@ -165,7 +168,7 @@ void VisualObservation::consumePair (const Block& block)
         const auto pairFrames = int (juce::jmin<std::int64_t> (block.frames, end - position));
         const auto samples = size_t (pairFrames * block.channels);
         if (! finiteSamples (block.pcm.data(), samples) || ! finiteSamples (bPcm.data(), samples))
-        { pairAMeter.reset(); pairVMeter.reset(); pairATicks.reset(); pairVTicks.reset(); pairKirinExpected = -1; }  // 壊れた値は測らず、窓を新しくする
+        { board.retire(); pairAMeter.reset(); pairVMeter.reset(); pairATicks.reset(); pairVTicks.reset(); pairKirinExpected = -1; }  // 壊れた値は測らず、窓を新しくする
         else
         {
             if (position != pairKirinExpected) { pairAMeter.reset(); pairVMeter.reset(); pairATicks.reset(); pairVTicks.reset(); }
@@ -177,8 +180,18 @@ void VisualObservation::consumePair (const Block& block)
             const auto a = pairATicks.bins(), v = pairVTicks.bins();
             if ((a == nullptr) != (v == nullptr) || (a && a->size() != v->size())) { pairATicks.reset(); pairVTicks.reset(); }
             pairKirinExpected = position + pairFrames;
+            if (board.wanted())
+            {
+                const auto proof = boardProof ? boardProof (map, block.position, position, pairFrames) : std::nullopt;
+                if (proof && proof->hostStart == block.position && proof->sourceStart == position
+                    && analysis->current (lease) && block.generation == generation.load (std::memory_order_acquire)
+                    && boardDemand && board.sameDemand (boardDemand()))
+                    board.push (bPcm.data(), pairFrames, *proof, block.discontinuity);
+                else board.retire(); // UI estimates and target gain do not prove the completed block.
+            }
         }
     }
+    else board.retire();
     previousDiscontinuity = block.discontinuity;
     int offset = 0;
     const auto limit = int (juce::jmin<std::int64_t> (block.frames, end - position));
@@ -212,6 +225,8 @@ void VisualObservation::consumePair (const Block& block)
 void VisualObservation::run()
 {
     const juce::ScopedNoDenormals noDenormals;  // 無音の端で FFT・フィルタが非正規化数で遅くならない
+    std::weak_ptr<const ReferenceAnalysis::Grant> boardLease;
+    ReferenceBoardObservation board; // worker owns and drops even when the thread exits while visible
     double nextPublish = 0;
     juce::String readerKey;
     double reopenAfter = 0;
@@ -234,6 +249,7 @@ void VisualObservation::run()
         { formatChangesDone = formats; aSongMeter.clear(); dirty = true; }
         if (!visible)
         {
+            board.retire();
             if (timeline.observing || timeline.pairedObserving)
             { timeline.observing = timeline.pairedObserving = false; dirty = true; clearMeters(); kirinMeter.reset(); targetPeaks->reset(); printMeter.reset(); aSongMeter.interrupt(); }
             if (dirty) publish();
@@ -260,7 +276,7 @@ void VisualObservation::run()
         bool wanted = false, pairWanted = false;
         {
             const juce::ScopedLock lock (controlLock);
-            if(requestedGeneration!=generation.load(std::memory_order_acquire)) continue;
+            if(requestedGeneration!=generation.load(std::memory_order_acquire)) { board.retire(); continue; }
             wanted = presented && !paused && rate >= 40000 && rate <= 768000
                 && channels >= 1 && channels <= 2;
             pairWanted = wanted && !next.hidden && next.aligned && next.source && next.overview
@@ -301,6 +317,12 @@ void VisualObservation::run()
             { clearMeters(); kirinMeter.reset(); targetPeaks->reset(); printMeter.reset(); aSongMeter.interrupt(); ++timeline.pass; dirty = true; workerGeneration = generation.load (std::memory_order_acquire); }
         }
         if(!job) { const juce::ScopedLock lock(controlLock); job=admission; }
+        const auto readyForBoard = timeline.pairedObserving && analysis->current (job) && boardDemand && boardProof;
+        auto demand = readyForBoard ? boardDemand() : ReferenceBoardObservation::Demand {};
+        if (demand.role != timeline.binding.boardRole) demand = {};
+        if (bindingChanged || boardLease.owner_before (job) || job.owner_before (boardLease)) board.retire();
+        if (readyForBoard) boardLease = job; else boardLease.reset();
+        board.configure (demand, readyForBoard ? job->revision : 0, workerGeneration, rate, channels);
         const auto read = readIndex.load (std::memory_order_relaxed);
         if (read != writeIndex.load (std::memory_order_acquire))
         {
@@ -349,8 +371,9 @@ void VisualObservation::run()
                     }
                 }
             }
-            if (decoded && analysis->current(job) && block.generation == generation.load (std::memory_order_acquire)) consumePair (block);
-            else if (timeline.pairedObserving) clearMeters();
+            if (decoded && analysis->current(job) && block.generation == generation.load (std::memory_order_acquire))
+                consumePair (block, board, job);
+            else { board.retire(); if (timeline.pairedObserving) clearMeters(); }
             readIndex.store ((read + 1) % queueSize, std::memory_order_release);
             if ((read + 1) % queueSize == aWindowBoundary) aWindowCatchingUp = false;
             KIRIN_REFERENCE_COMMIT_FOR_TEST();

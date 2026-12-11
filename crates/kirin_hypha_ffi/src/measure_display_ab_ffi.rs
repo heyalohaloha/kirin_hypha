@@ -1,10 +1,18 @@
 //! Read-only RESPONSE projection and a one-shot pin for the displayed ticket.
 use super::{AbOverlayRowError, MeasurePlotAxis, MeasurePlotGeometry, Slot, SlotError};
+#[path = "measure_display_ab_compact.rs"]
+mod compact;
 use crate::measure_display_ffi::{KirinMeasureDisplayOwner, MeasureDisplayFrame};
+use compact::write_curve;
+use kirin_measure::measure_probe_signal::RESPONSE_FRAMES;
 use kirin_measure::measure_result_owner::adapter::RunState;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const MAX_POINTS: usize = 512;
+// The canonical sweep has 65,537 independent bins including DC and Nyquist.
+// The ABI budget limits a drawing, not the accepted measurement document.
+const MAX_RAW_GRID: usize = RESPONSE_FRAMES as usize / 2 + 1;
+const LABEL_BYTES: usize = 512; // 128 Unicode scalars, up to four bytes each
 const KEY: &str = "response";
 const AXIS: MeasurePlotAxis = MeasurePlotAxis::ResponseDifference;
 const NONE: u8 = 0;
@@ -29,6 +37,10 @@ pub struct KirinMeasureAbView {
     a_count: u32,
     b_count: u32,
     current_count: u32,
+    a_label_len: u32,
+    b_label_len: u32,
+    a_label: [u8; LABEL_BYTES],
+    b_label: [u8; LABEL_BYTES],
     current: [KirinMeasureAbPoint; MAX_POINTS],
     a: [KirinMeasureAbPoint; MAX_POINTS],
     b: [KirinMeasureAbPoint; MAX_POINTS],
@@ -45,7 +57,7 @@ impl KirinMeasureDisplayOwner {
             return None;
         };
         let frame = self
-            .copy_selected_frame(ticket, &[KEY], MAX_POINTS)
+            .copy_selected_frame(ticket, &[KEY], MAX_RAW_GRID)
             .ok()??;
         self.current_plot_geometry(&frame, Some(KEY), AXIS)
             .filter(|g| !g.points.is_empty() && g.evidence_points.is_empty())?;
@@ -64,6 +76,9 @@ impl KirinMeasureDisplayOwner {
         }
         self.ab_slots.presented_response = None;
         if self.accepted_response_frame().is_none() {
+            // An accepted document is immutable for this ticket. Do not
+            // rebuild a large rejected or absent RESPONSE every editor tick.
+            self.ab_slots.presented_response = Some((ticket, 0));
             return 0;
         }
         static LAST_TOKEN: AtomicU64 = AtomicU64::new(0);
@@ -78,6 +93,9 @@ impl KirinMeasureDisplayOwner {
     }
 
     fn set_presented_response(&mut self, slot: Slot, token: u64) -> bool {
+        if token == 0 {
+            return false;
+        }
         let Some((ticket, current_token)) = self.ab_slots.presented_response else {
             return false;
         };
@@ -101,8 +119,11 @@ impl KirinMeasureDisplayOwner {
         out.current_count = self
             .accepted_response_frame()
             .and_then(|frame| self.current_plot_geometry(&frame, Some(KEY), AXIS))
-            .map_or(0, |curve| write_curve(&curve, &mut out.current) as u32);
-        let [a, b] = match self.ab_overlay_row(KEY, AXIS, MAX_POINTS * 2) {
+            .and_then(|curve| write_curve(&curve, &mut out.current))
+            .unwrap_or(0) as u32;
+        out.a_label_len = 0;
+        out.b_label_len = 0;
+        let [a, b] = match self.ab_overlay_row(KEY, AXIS, MAX_RAW_GRID * 2) {
             Ok(curves) => curves,
             Err(AbOverlayRowError::Selection(SlotError::MissingA)) => return MISSING_A,
             Err(AbOverlayRowError::Selection(SlotError::MissingB)) => return MISSING_B,
@@ -110,7 +131,7 @@ impl KirinMeasureDisplayOwner {
             Err(AbOverlayRowError::TooManyPoints) => return TOO_MANY,
             Err(_) => return NO_CURVE,
         };
-        if a.points.len() > MAX_POINTS || b.points.len() > MAX_POINTS {
+        if a.points.len() > MAX_RAW_GRID || b.points.len() > MAX_RAW_GRID {
             return TOO_MANY;
         }
         // This compact first projection supports only measured ordinary RESPONSE data.
@@ -122,30 +143,38 @@ impl KirinMeasureDisplayOwner {
         {
             return NO_CURVE;
         }
-        out.a_count = write_curve(&a, &mut out.a) as u32;
-        out.b_count = write_curve(&b, &mut out.b) as u32;
+        // Only label the exact two accepted curves drawn by this same view.
+        let Ok((a_slot, b_slot)) = self.ab_overlay() else {
+            return NO_CURVE;
+        };
+        let (Some(a_count), Some(b_count)) =
+            (write_curve(&a, &mut out.a), write_curve(&b, &mut out.b))
+        else {
+            return TOO_MANY;
+        };
+        out.a_label_len = write_label(a_slot.chain(), &mut out.a_label);
+        out.b_label_len = write_label(b_slot.chain(), &mut out.b_label);
+        out.a_count = a_count as u32;
+        out.b_count = b_count as u32;
         READY
     }
 }
 
-fn write_curve(curve: &MeasurePlotGeometry, out: &mut [KirinMeasureAbPoint; MAX_POINTS]) -> usize {
-    let mut segments = curve.ordinary.iter().peekable();
-    let mut previous = None;
-    for (target, &(hz, db)) in out.iter_mut().zip(&curve.points) {
-        while segments.peek().is_some_and(|s| s[1].0 < hz) {
-            segments.next();
-        }
-        let current = (hz, db);
-        let join_previous =
-            previous.is_some_and(|prior| segments.peek().is_some_and(|s| **s == [prior, current]));
-        *target = KirinMeasureAbPoint {
-            hz,
-            db,
-            join_previous: u32::from(join_previous),
+fn write_label(text: &str, out: &mut [u8; LABEL_BYTES]) -> u32 {
+    out.fill(0);
+    let mut size = 0;
+    for ch in text.chars() {
+        let ch = if ch.is_control() { ' ' } else { ch };
+        let mut buffer = [0; 4];
+        let bytes = ch.encode_utf8(&mut buffer).as_bytes();
+        let end = size + bytes.len();
+        let Some(dst) = out.get_mut(size..end) else {
+            break;
         };
-        previous = Some(current);
+        dst.copy_from_slice(bytes);
+        size = end;
     }
-    curve.points.len()
+    size as u32
 }
 
 /// # Safety
@@ -196,5 +225,7 @@ pub unsafe extern "C" fn kirin_hypha_measure_ab_response_view(
     out.a_count = 0;
     out.b_count = 0;
     out.current_count = 0;
+    out.a_label_len = 0;
+    out.b_label_len = 0;
     unsafe { owner.as_ref() }.map_or(NONE, |p| p.response_overlay(out))
 }

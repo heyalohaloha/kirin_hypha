@@ -72,7 +72,7 @@ std::uint8_t KirinHyphaProcessorBase::readMeasureAbResponse (KirinMeasureAbView&
         manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
         return kirin_hypha_measure_ab_response_view (measureDisplayOwner, sizeof (out), &out);
 #endif
-    out.a_count = out.b_count = out.current_count = 0;
+    out.a_count = out.b_count = out.current_count = out.a_label_len = out.b_label_len = 0;
     return KIRIN_MEASURE_AB_UNAVAILABLE;
 }
 

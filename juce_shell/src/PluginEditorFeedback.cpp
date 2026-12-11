@@ -88,7 +88,9 @@ void KirinHyphaEditor::chooseMeasureResultFile (std::uint64_t presentation)
         if (safe == nullptr || safe->measureFileRequest != request) return;
         const auto selected = chooser.getResult();
         safe->measureFileRequest = 0;
-        if (selected == juce::File {} || ! safe->observatoryView.measureFilePresented())
+        // A native dialog may call back before the editor's hidden-state timer.
+        const auto showing = safe->isVisible() && (safe->getPeer() == nullptr || safe->isShowing());
+        if (selected == juce::File {} || ! showing || ! safe->observatoryView.measureFilePresented())
         {
             safe->processorRef.cancelMeasureFile (request);
             return;

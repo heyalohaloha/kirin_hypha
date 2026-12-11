@@ -115,7 +115,8 @@ LowerAApproval ReferenceComparisonController::approveLowerAAndPlay (const LowerA
     if (outputDecision (output_owner::Activity::lowerA).refused()) return LowerAApproval::postInUse;
     // 申し出は、その役の今の音・選択・MATCH の失敗に対するものだけを受ける（別の役・古い申し出・押し直した後は断る）。
     const auto offered = slotController (slot).snapshot();
-    if (offered.matchFailure != MatchFailure::ceilingExceeded || offered.playbackIdentity != offer.playbackIdentity
+    if (offered.selectionRetargeting || offered.matchFailure != MatchFailure::ceilingExceeded
+        || offered.playbackIdentity != offer.playbackIdentity
         || offered.selectionGeneration != offer.selectionGeneration || offered.matchFailureSerial != offer.failureSerial)
         return LowerAApproval::stale;
     const auto unavailable = std::numeric_limits<double>::quiet_NaN();

@@ -4,7 +4,7 @@
 use std::{
     num::NonZeroU64,
     sync::{
-        atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicU8, Ordering},
         Arc,
     },
     time::Instant,
@@ -12,7 +12,9 @@ use std::{
 
 use super::ProbeRunBinding;
 use kirin_measure::{
-    measure_probe_post_mute::PostCaptureClear, measure_probe_signal::max_capture_frames,
+    measure_probe_post_mute::{PostCaptureClear, PostCaptureClock},
+    measure_probe_signal::max_capture_frames,
+    CaptureClockSource,
 };
 
 const OPEN: u8 = 0;
@@ -27,6 +29,10 @@ pub(super) struct PostRepeatLease {
     owner_live: Arc<AtomicBool>,
     deadline: Instant,
     callback_watermark_ns: Arc<AtomicU64>,
+    clock_start: AtomicI64,
+    clock_end: AtomicI64,
+    clock_epoch: AtomicU64,
+    clock_source: AtomicU8,
 }
 
 pub(super) enum RepeatProgress {
@@ -70,6 +76,7 @@ pub struct PostIngress {
     channels: usize,
     frame_limit: u64,
     next: u64,
+    next_clock: Option<PostCaptureClock>,
     rate: u32,
 }
 
@@ -85,12 +92,21 @@ pub struct PostCaptureReader {
     delivered: bool,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PostCaptureHostSpan {
+    pub source: CaptureClockSource,
+    pub epoch: u64,
+    pub start: i64,
+    pub end: i64,
+}
+
 pub struct FinishedPostCapture {
     binding: ProbeRunBinding,
     owner_live: Arc<AtomicBool>,
     capture_id: NonZeroU64,
     channels: usize,
     rate: u32,
+    host_span: PostCaptureHostSpan,
     samples: Vec<f32>,
 }
 
@@ -110,6 +126,14 @@ impl FinishedPostCapture {
 
     pub fn sample_rate_hz(&self) -> u32 {
         self.rate
+    }
+
+    /// The sealed interval describes the original host callback grid; no
+    /// playback or PRE arrival evidence is implied by this POST observation.
+    pub fn host_span(&self) -> Option<PostCaptureHostSpan> {
+        self.owner_live
+            .load(Ordering::Acquire)
+            .then_some(self.host_span)
     }
 
     /// Reading PCM is conditional on the same owner still being active.
@@ -160,6 +184,10 @@ pub(super) fn prepare(
         owner_live,
         deadline,
         callback_watermark_ns,
+        clock_start: AtomicI64::new(0),
+        clock_end: AtomicI64::new(0),
+        clock_epoch: AtomicU64::new(0),
+        clock_source: AtomicU8::new(CaptureClockSource::Unknown as u8),
     });
     Some((
         PostIngress {
@@ -169,6 +197,7 @@ pub(super) fn prepare(
             channels,
             frame_limit: expected_frames,
             next: 0,
+            next_clock: None,
             rate,
         },
         PostCaptureReader {
@@ -188,15 +217,16 @@ pub(super) fn prepare(
 
 impl PostIngress {
     /// Single POST audio producer only, with PCM already admitted by the
-    /// independent route/mute gate. `first_frame` is relative to this capture;
-    /// it is never inferred from how much data the worker managed to read.
+    /// independent route/mute gate. The callback's clear receipt is consumed:
+    /// a subsequent reservation for the same route must not replay it.
+    /// `first_frame` is relative to this capture, never inferred from read progress.
     pub fn push(
         &mut self,
         binding: ProbeRunBinding,
         first_frame: u64,
         channels: usize,
         callback_ns: u64,
-        cleared_output: &PostCaptureClear,
+        cleared_output: PostCaptureClear,
         pcm: &[f32],
     ) -> bool {
         if !self.state.owner_live.load(Ordering::Acquire) {
@@ -210,27 +240,45 @@ impl PostIngress {
             return false;
         }
         let frames = pcm.len() / self.channels;
-        let Some(end) = first_frame.checked_add(frames as u64) else {
+        let Some(remaining) = self.frame_limit.checked_sub(first_frame).filter(|n| *n > 0) else {
             self.cancel();
             return false;
         };
         if channels != self.channels
             || !pcm.len().is_multiple_of(self.channels)
             || frames > MAX_CALLBACK_FRAMES
-            || !cleared_output.confirms(
-                self.binding.trial.route,
-                self.rate,
-                callback_ns,
-                frames as u32,
-                channels,
-            )
             || first_frame != self.next
-            || end > self.frame_limit
+            || frames == 0
             || pcm.iter().any(|sample| !sample.is_finite())
         {
             self.cancel();
             return false;
         }
+        let Some(clock) = cleared_output.confirmed_clock(
+            self.binding.trial.route,
+            self.rate,
+            callback_ns,
+            frames as u32,
+            channels,
+        ) else {
+            self.cancel();
+            return false;
+        };
+        if self.next_clock.is_some_and(|expected| expected != clock) {
+            self.cancel();
+            return false; // callback gap, seek, epoch/source change or reused start belongs to another take
+        }
+        let Some(next_position) = clock.position.checked_add(frames as i64) else {
+            self.cancel();
+            return false;
+        };
+        // The clear receipt covers the original, complete POST callback. Only
+        // retain its prefix through the plan's exact end when that end falls
+        // inside a host block. Never require the host to shorten a callback,
+        // and never allow the unused suffix to become a second capture.
+        let captured = remaining.min(frames as u64) as usize;
+        let end = first_frame + captured as u64;
+        let pcm = &pcm[..captured * self.channels];
         // Spend this exact callback once for the whole trial, before the ring write.
         // An old producer can still be returning from a callback when its reader
         // expires and the next repeat starts. Copying its last timestamp into the
@@ -246,8 +294,26 @@ impl PostIngress {
             self.cancel();
             return false;
         }
+        if first_frame == 0 {
+            self.state
+                .clock_start
+                .store(clock.position, Ordering::Relaxed);
+            self.state.clock_epoch.store(clock.epoch, Ordering::Relaxed);
+            self.state
+                .clock_source
+                .store(clock.source as u8, Ordering::Relaxed);
+        }
         self.next = end;
+        self.next_clock = Some(PostCaptureClock {
+            position: next_position,
+            ..clock
+        });
         if self.next == self.frame_limit {
+            // Use the captured prefix if the final callback extended beyond
+            // the plan. Its whole endpoint was checked above.
+            self.state
+                .clock_end
+                .store(clock.position + captured as i64, Ordering::Relaxed);
             return self
                 .state
                 .phase
@@ -304,7 +370,19 @@ impl PostCaptureReader {
             return PostCapturePoll::Pending;
         }
         self.state.expire();
-        if self.samples.len() != self.expected_samples
+        // SEALED was read with Acquire above; these fields and the last PCM
+        // were published together. Do not manufacture a clock from the buffer length.
+        let host_span = PostCaptureHostSpan {
+            source: CaptureClockSource::from_abi(self.state.clock_source.load(Ordering::Relaxed)),
+            epoch: self.state.clock_epoch.load(Ordering::Relaxed),
+            start: self.state.clock_start.load(Ordering::Relaxed),
+            end: self.state.clock_end.load(Ordering::Relaxed),
+        };
+        if host_span.source != CaptureClockSource::AudioRenderTimeline
+            || host_span.epoch == 0
+            || host_span.end.checked_sub(host_span.start)
+                != Some((self.expected_samples / self.channels) as i64)
+            || self.samples.len() != self.expected_samples
             || !self.state.owner_live.load(Ordering::Acquire)
             || self
                 .state
@@ -327,6 +405,7 @@ impl PostCaptureReader {
             capture_id: self.capture_id,
             channels: self.channels,
             rate: self.rate,
+            host_span,
             samples: std::mem::take(&mut self.samples),
         })
     }

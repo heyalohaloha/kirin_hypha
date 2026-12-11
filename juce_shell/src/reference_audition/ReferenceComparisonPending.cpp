@@ -349,7 +349,8 @@ void ReferenceComparisonController::servicePendingAudition (double loudness, dou
     }
     const auto binding = target.visualBinding();
     if (state.state == RuntimeState::rejected || state.state == RuntimeState::disconnected
-        || (state.playbackIdentity.isNotEmpty() && state.playbackIdentity != intent.identity))
+        || (state.playbackIdentity.isNotEmpty() && state.playbackIdentity != intent.identity)
+        || (intent.switching && state.selectionGeneration != intent.pressSelection))
     { if (intent.resume || intent.switching) dropResume();
       publish (Stage::sourceChanged, false, state.rejectionCode.isNotEmpty() ? state.rejectionCode : "reference_selection_changed"); return; }
     if (intent.view.slot == 1 && state.rejectionCode == versionLevelUnavailable)
@@ -392,8 +393,7 @@ void ReferenceComparisonController::servicePendingAudition (double loudness, dou
     if (resumePositionReason)
     { publish (Stage::checking, callbackLive, resumePositionReason); return; }
     if (revalidating) { publish (Stage::checking, callbackLive); return; }
-    // The monitor can recover before the page worker publishes that recovery. Keep the
-    // request through both observations; only a decoder's confirmed read failure ends it.
+    // Keep the wait until the page worker actually confirms a decoder failure.
     if (state.auditionPages == AuditionPageState::sourceUnavailable)
     { publish (Stage::checking, callbackLive); return; }
     if (state.auditionPages == AuditionPageState::outsideSource || state.auditionPages == AuditionPageState::readFailed)
