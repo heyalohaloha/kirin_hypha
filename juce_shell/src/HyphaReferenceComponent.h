@@ -419,7 +419,7 @@ private:
     SideButton bButton { "V" };   // V（Version）。ID は既存の契約のため "reference-b" のまま
     SideButton cButton { "C" };
     SideButton refButton { "B" }; // B（REF、B セットの曲）
-    juce::ComboBox songSetBox, songBox;
+    SelectionControl songSetBox, songBox;  // bind an open menu to the advertised keys, not mutable indexes
     SongList songList; // B の画面の左の曲の一覧
     OverlaySwitch overlaySwitch; // B の Balance の ONE／ALL（HyphaReferenceRoles.cpp・HyphaReferenceOverlay.h）
     CheckTabs checkTabs; // C の画面の Check のタブ（CHECK セットの順）
