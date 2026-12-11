@@ -27,6 +27,9 @@ public:
         {
             const auto behind = static_cast<std::int64_t> (lag * rate / 1000.0);
             if (c < behind) { viewport = 0; state = ClockState::initial; return; }
+            // Within one clock definition, a short resumed advance must not rewind the plot.
+            // Hold its prior point until the factual ceiling restores the full look-behind.
+            if (state == ClockState::hold && c - behind < viewport) return;
             anchorSample = c - behind; anchorTime = now; viewport = anchorSample;
             anchored = true; state = ClockState::moving;
         }
