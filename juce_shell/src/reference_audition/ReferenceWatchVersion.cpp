@@ -141,7 +141,9 @@ bool captureWhole (Packet& out, const VisualTimeline& timeline, const VisualView
     {
         const auto lo = std::min (static_cast<std::int64_t> (std::floor (selection.start * rate)), total);
         const auto hi = std::min (static_cast<std::int64_t> (std::ceil (selection.end * rate)), total);
-        if (lo >= 0 && hi > lo) out.fields.whole_selection = { lo, hi, out.fields.source_rate_hz, 1 };
+        // An explicit selection outside the source must not fall back to all audio.
+        if (lo < 0 || hi <= lo) return false;
+        out.fields.whole_selection = { lo, hi, out.fields.source_rate_hz, 1 };
     }
     const auto linear = [] (double db) { return std::pow (10.0, db / 20.0); };
     const auto multiplier = linear (gain);
@@ -158,7 +160,9 @@ bool captureWhole (Packet& out, const VisualTimeline& timeline, const VisualView
         if (group == Packet::wholeDetail)
         {
             const auto range = out.fields.whole_selection;
-            const bool selected = range.present == 0 || (last > range.begin && last <= range.end_exclusive);
+            // The summary was measured for a full bin. A boundary bin
+            // containing samples outside the selection is not its evidence.
+            const bool selected = range.present == 0 || (first >= range.begin && last <= range.end_exclusive);
             out.a[0].push_back (current && selected ? value (pair.a.short_lufs, -150, 60) : wireMissing);
             out.v[0].push_back (current && selected ? value (pair.b.short_lufs + gain, -150, 60) : wireMissing);
             out.a[1].push_back (current && selected ? value (pair.a.crest_db, 0, 150) : wireMissing);

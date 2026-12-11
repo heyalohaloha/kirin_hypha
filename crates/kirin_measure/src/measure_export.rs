@@ -274,7 +274,7 @@ fn valid_plot_point(point: &PlotPoint, nyquist_hz: f64) -> bool {
         && valid_evidence(point.state, point.value, point.spread, point.evidence)
 }
 
-fn render_evidence(
+pub(crate) fn render_evidence(
     state: MeasureState,
     value: Option<f64>,
     evidence: Option<PlotEvidence>,
@@ -433,12 +433,6 @@ pub fn write_local_json(mut sink: impl Write, doc: &MeasureDocument) -> Result<(
 
 pub(crate) fn encode_local_json(doc: &MeasureDocument) -> Result<Vec<u8>, ExportError> {
     encode_bounded(doc, Vec::new())
-}
-
-// The preview has the same validation and exact pretty-JSON byte limit as
-// export, but has no use for a temporary copy of the whole serialized document.
-pub(crate) fn check_local_json_size(doc: &MeasureDocument) -> Result<(), ExportError> {
-    encode_bounded(doc, io::sink()).map(|_| ())
 }
 
 fn encode_bounded<W: Write>(doc: &MeasureDocument, sink: W) -> Result<W, ExportError> {

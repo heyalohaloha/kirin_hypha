@@ -78,6 +78,12 @@ uint8_t kirin_hypha_measure_ab_response_view(const KirinMeasureDisplayOwner *own
 typedef uint8_t (*KirinMeasureLocalWriter)(void *destination, const uint8_t *bytes, size_t len);
 uint64_t kirin_hypha_measure_file_presentation(KirinMeasureDisplayOwner *owner);
 uint64_t kirin_hypha_measure_file_prepare(KirinMeasureDisplayOwner *owner, uint64_t presentation);
+/* No chooser unless PREPARED with a non-zero request. Output is zero otherwise. */
+#define KIRIN_MEASURE_FILE_PREPARED 1u
+#define KIRIN_MEASURE_FILE_TOO_LARGE 2u
+#define KIRIN_MEASURE_FILE_PREPARE_FAILED 3u
+uint8_t kirin_hypha_measure_file_prepare_checked(KirinMeasureDisplayOwner *owner,
+                                                 uint64_t presentation, uint64_t *request_out);
 uint8_t kirin_hypha_measure_file_cancel(KirinMeasureDisplayOwner *owner, uint64_t request_id);
 uint8_t kirin_hypha_measure_file_write(KirinMeasureDisplayOwner *owner, uint64_t request_id,
                                        KirinMeasureLocalWriter writer, void *destination);

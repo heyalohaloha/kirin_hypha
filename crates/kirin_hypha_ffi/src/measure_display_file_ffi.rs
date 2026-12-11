@@ -1,5 +1,8 @@
 //! U31: one confirmed *local* file write for the currently accepted POST result.
 use super::{KirinMeasureDisplayOwner, MeasureTicket, RunState, SelectedExportError};
+use kirin_measure::{
+    measure_export::ExportError, measure_result_owner::adapter::PrepareExportError,
+};
 use std::{ffi::c_void, io};
 
 type LocalWriter = unsafe extern "C" fn(*mut c_void, *const u8, usize) -> u8;
@@ -32,16 +35,41 @@ pub unsafe extern "C" fn kirin_hypha_measure_file_prepare(
     owner: *mut KirinMeasureDisplayOwner,
     presentation: u64,
 ) -> u64 {
+    let mut request = 0;
+    unsafe { kirin_hypha_measure_file_prepare_checked(owner, presentation, &mut request) };
+    request
+}
+
+/// # Safety
+/// Same as file_prepare. The output must be uniquely writable for one u64.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_measure_file_prepare_checked(
+    owner: *mut KirinMeasureDisplayOwner,
+    presentation: u64,
+    request_out: *mut u64,
+) -> u8 {
+    let Some(request_out) = (unsafe { request_out.as_mut() }) else {
+        return 3;
+    };
+    *request_out = 0;
     let Some(owner) = (unsafe { owner.as_mut() }) else {
         return 0;
     };
-    displayed_ticket(owner)
-        .and_then(|ticket| {
-            owner
-                .files
-                .prepare_bridge(&mut owner.adapter, ticket, presentation)
-        })
-        .unwrap_or(0)
+    let Some(ticket) = displayed_ticket(owner) else {
+        return 0;
+    };
+    match owner
+        .files
+        .prepare_bridge(&mut owner.adapter, ticket, presentation)
+    {
+        Ok(id) => {
+            *request_out = id;
+            1
+        }
+        Err(PrepareExportError::NoCurrentResult) => 0,
+        Err(PrepareExportError::Encode(ExportError::TooLarge)) => 2,
+        Err(_) => 3,
+    }
 }
 
 /// # Safety

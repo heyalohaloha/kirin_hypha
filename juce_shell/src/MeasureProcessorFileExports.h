@@ -1,5 +1,5 @@
 // Included inside the public portion of the processor class. Non-RT POST only.
     std::uint64_t measureFilePresentation() noexcept;
-    std::uint64_t prepareMeasureFile (std::uint64_t presentation);
+    std::uint8_t prepareMeasureFile (std::uint64_t presentation, std::uint64_t& request);
     void cancelMeasureFile (std::uint64_t request) noexcept;
     std::uint8_t writeMeasureFile (std::uint64_t request, const juce::File& destination);

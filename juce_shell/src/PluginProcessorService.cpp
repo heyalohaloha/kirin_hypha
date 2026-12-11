@@ -86,12 +86,14 @@ std::uint64_t KirinHyphaProcessorBase::measureFilePresentation() noexcept
     return 0;
 }
 
-std::uint64_t KirinHyphaProcessorBase::prepareMeasureFile (std::uint64_t presentation)
+std::uint8_t KirinHyphaProcessorBase::prepareMeasureFile (std::uint64_t presentation,
+                                                        std::uint64_t& request)
 {
+    request = 0;
 #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
         manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
-        return kirin_hypha_measure_file_prepare (measureDisplayOwner, presentation);
+        return kirin_hypha_measure_file_prepare_checked (measureDisplayOwner, presentation, &request);
 #else
     juce::ignoreUnused (presentation);
 #endif

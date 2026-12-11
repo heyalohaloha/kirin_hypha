@@ -2,9 +2,10 @@
 //! This is not a merged MeasureDocument format, signal producer, or host permission.
 use super::{AutoItem, AUTO_ORDER};
 use crate::measure_export::{
-    valid_capture_plan, valid_pair_identity, MeasureDocument, PlotEvidence, SignalKind,
+    render_evidence, valid_capture_plan, valid_pair_identity, MeasureDocument, PlotEvidence,
+    SignalKind,
 };
-use crate::measure_presentation::MeasureState;
+use crate::measure_presentation::{Mark, MeasureState};
 use crate::measure_probe_signal::RESPONSE_FRAMES;
 use crate::measure_result_owner::{
     adapter::{MeasureResultAdapter, RunFailure, RunProgress, RunState},
@@ -348,22 +349,19 @@ impl AutoRecipeLedger {
             return AutoRecipeState::Uncalibrated;
         }
         let covers = |dispatch: AutoDispatch| self.recipes[dispatch.index].covers(item);
-        let has_facts = |r: &AutoAcceptedReceipt| {
-            let candidates = item.metadata().candidate_metrics;
-            // A receipt proves only that this recipe delivered a document.
-            // An unregistered family still has no qualified value to display.
+        let candidates = item.metadata().candidate_metrics;
+        let has_metric = |r: &AutoAcceptedReceipt, spec: &super::AutoMetricMetadata| {
             covers(r.dispatch)
-                && candidates.iter().any(|spec| {
-                    r.document.results.iter().any(|row| {
-                        row.id.as_str() == spec.id
-                            && row.unit.as_str() == spec.unit.v1_spelling()
-                            && (has_display_evidence(row.state, row.value, row.evidence)
-                                || row.curve.iter().any(|point| {
-                                    has_display_evidence(point.state, point.value, point.evidence)
-                                }))
-                    })
+                && r.document.results.iter().any(|row| {
+                    row.id.as_str() == spec.id
+                        && row.unit.as_str() == spec.unit.v1_spelling()
+                        && (has_display_evidence(row.state, row.value, row.evidence)
+                            || row.curve.iter().any(|point| {
+                                has_display_evidence(point.state, point.value, point.evidence)
+                            }))
                 })
         };
+        let has_facts = |r: &AutoAcceptedReceipt| candidates.iter().any(|spec| has_metric(r, spec));
         if self.active.as_ref().is_some_and(|a| covers(a.dispatch)) {
             return AutoRecipeState::Running;
         }
@@ -379,7 +377,16 @@ impl AutoRecipeLedger {
                 .any(|r| covers(r.dispatch) && !has_facts(r));
         let unretained = self.unretained.iter().copied().any(covers);
         if accepted {
-            if pending || unavailable || unretained {
+            // A phase result alone is evidence for part of the family, not
+            // a completed phase-and-delay result. Other recipes can supply
+            // the remaining registered facts for the same ledger/run.
+            let missing_fact = candidates.iter().any(|spec| {
+                !self
+                    .receipts
+                    .iter()
+                    .any(|receipt| has_metric(receipt, spec))
+            });
+            if pending || unavailable || unretained || missing_fact {
                 AutoRecipeState::Partial
             } else {
                 AutoRecipeState::Accepted
@@ -403,12 +410,10 @@ fn has_display_evidence(
     value: Option<f64>,
     evidence: Option<PlotEvidence>,
 ) -> bool {
-    match state {
-        MeasureState::Measured => value.is_some(),
-        MeasureState::Varying => matches!(evidence, Some(PlotEvidence::Varying { .. })),
-        MeasureState::History => matches!(evidence, Some(PlotEvidence::History { .. })),
-        _ => false,
-    }
+    matches!(
+        render_evidence(state, value, evidence).mark(),
+        Mark::Line(_) | Mark::Band { .. } | Mark::History { .. }
+    )
 }
 
 fn same_environment(a: &MeasureRunContext, b: &MeasureRunContext) -> bool {
