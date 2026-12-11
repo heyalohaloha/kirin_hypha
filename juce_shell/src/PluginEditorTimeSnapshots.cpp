@@ -19,7 +19,12 @@ void KirinHyphaEditor::refreshTimeSnapshot()
         const auto& summary = observatoryView.watchRunSummary();
         const auto& meter = observatoryView.frameForPoll().meter;
         KirinWatchRunSummaryV1 wire {};
+        // History and the meter frame arrive independently. Never borrow
+        // a newly prepared rate/layout for a previously observed RUN.
         if (watchWindowId && ! informationBlockedByBlind() && summary.available()
+            && summary.runs.back().measurementEpoch == meter.measurement_epoch
+            && summary.runs.back().generation == meter.generation
+            && summary.runs.back().lastObservedFrames <= meter.observed_frames
             && observatoryView.target() == hypha::observatory::ObservationTarget::absolute)
         {
             const auto& run = summary.runs.back();
