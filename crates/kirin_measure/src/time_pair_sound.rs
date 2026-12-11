@@ -56,12 +56,18 @@ impl SoundPairHistory {
         });
     }
 
-    pub(super) fn recent(&self, cutoff: u64, rate: u32) -> Vec<SoundPairPoint> {
+    pub(super) fn recent(
+        &self,
+        cutoff: u64,
+        matched_cutoff: u64,
+        rate: u32,
+    ) -> Vec<SoundPairPoint> {
         let lower = cutoff.saturating_sub(6 * u64::from(rate));
+        let upper = cutoff.min(matched_cutoff);
         self.0
             .iter()
             .copied()
-            .filter(|p| p.observed > lower && p.observed <= cutoff)
+            .filter(|p| p.observed > lower && p.observed <= upper)
             .collect()
     }
 }

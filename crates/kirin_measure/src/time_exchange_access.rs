@@ -18,10 +18,13 @@ impl MeterDeltaHistoryExchange {
     }
 
     /// The PRE meter progress (observed frames) of the latest PRE publication this POST read.
-    /// None while the comparison is busy or no PRE is bound; never blocks the UI thread.
+    /// None while busy, unbound, or awaiting the newly selected pair; never blocks the UI.
     pub fn comparison_pre_observed(&self) -> Option<u64> {
         let delta = self.delta.try_lock().ok()?;
-        delta.pair_key()?.post_binding.as_ref()?;
+        let binding = delta.pair_key()?.post_binding.as_ref()?;
+        if binding.generation != self.time_authority_revision() {
+            return None;
+        }
         delta.time.pre_observed()
     }
 

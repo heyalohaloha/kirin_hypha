@@ -1,6 +1,9 @@
 //! U06 offline response and static gain candidates. No live/FFI binding or file output.
+use crate::measure_probe_signal::{
+    RESPONSE_FRAMES, RESPONSE_SWEEP_RATE_FRACTION, RESPONSE_SWEEP_START_HZ,
+};
 use rustfft::{num_complex::Complex, FftPlanner};
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PhaseBasis {
@@ -27,6 +30,42 @@ pub fn deconvolve_response(
     capture: &[f32],
     rate: u32,
     basis: PhaseBasis,
+) -> Result<Vec<ResponseBin>, ResponseError> {
+    response_bins(source, capture, rate, basis, None)
+}
+
+/// Independent noise references on the same normalized FFT amplitude basis
+/// (FFT norm / frame count), not inferred from the signal being measured.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SweepNoiseFloor {
+    pub source: f64,
+    pub capture: f64,
+}
+
+/// The caller must establish the exact sweep body and corresponding capture
+/// interval on one clock. An included sync pilot is not accepted. Group delay
+/// is left to the qualified impulse method, not a wrapped phase derivative.
+pub fn qualified_sweep_response(
+    source: &[f32],
+    capture: &[f32],
+    rate: u32,
+    basis: PhaseBasis,
+    floors: SweepNoiseFloor,
+) -> Result<Vec<ResponseBin>, ResponseError> {
+    let usable = |floor: f64| floor > 0.0 && (10.0 * floor).is_finite();
+    if source.len() != RESPONSE_FRAMES as usize || !usable(floors.source) || !usable(floors.capture)
+    {
+        return Err(ResponseError::Invalid);
+    }
+    response_bins(source, capture, rate, basis, Some(floors))
+}
+
+fn response_bins(
+    source: &[f32],
+    capture: &[f32],
+    rate: u32,
+    basis: PhaseBasis,
+    floors: Option<SweepNoiseFloor>,
 ) -> Result<Vec<ResponseBin>, ResponseError> {
     if source.len() != capture.len()
         || !(32..=1 << 18).contains(&source.len())
@@ -73,7 +112,13 @@ pub fn deconvolve_response(
             group_delay_seconds: None,
         };
         // A bin with no provable reference content must not be interpolated.
-        if x[i].norm() <= peak * 1.0e-7 || y[i].norm() <= f64::EPSILON {
+        let outside_evidence = floors.is_some_and(|floor| {
+            !(RESPONSE_SWEEP_START_HZ..=f64::from(rate) * RESPONSE_SWEEP_RATE_FRACTION)
+                .contains(&hz)
+                || x[i].norm() / n as f64 <= 10.0 * floor.source
+                || y[i].norm() / n as f64 <= 10.0 * floor.capture
+        });
+        if outside_evidence || x[i].norm() <= peak * 1.0e-7 || y[i].norm() <= f64::EPSILON {
             previous = None;
         } else {
             let h = y[i] / x[i] * Complex::from_polar(1.0, TAU * i as f64 * offset / n as f64);
@@ -87,13 +132,25 @@ pub fn deconvolve_response(
         }
         out.push(bin);
     }
+    if floors.is_some() {
+        return Ok(out);
+    }
     for i in 1..out.len() - 1 {
-        if let (Some(left), Some(_), Some(right)) = (
+        if let (Some(left), Some(center), Some(right)) = (
             out[i - 1].phase_radians,
             out[i].phase_radians,
             out[i + 1].phase_radians,
         ) {
-            out[i].group_delay_seconds = Some((left - right) / (2.0 * TAU * bin_hz));
+            // At a half-turn the neighboring phases admit either unwrap
+            // direction. A centered difference must not turn that tie into
+            // an apparently measured delay (including a false zero).
+            let ambiguous_edge = |a: f64, b: f64| {
+                let tolerance = 32.0 * f64::EPSILON * a.abs().max(b.abs()).max(PI);
+                ((b - a).abs() - PI).abs() <= tolerance
+            };
+            if !ambiguous_edge(left, center) && !ambiguous_edge(center, right) {
+                out[i].group_delay_seconds = Some((left - right) / (2.0 * TAU * bin_hz));
+            }
         }
     }
     Ok(out)

@@ -57,7 +57,8 @@ namespace hypha::reference_audition
         const auto sourceFirst = position < 0 ? 0 : position;
         const int available = sourceFirst < length
             ? static_cast<int> (juce::jmin<std::int64_t> (count - first, length - sourceFirst)) : 0;
-        const int stimulus = requestedStimulus.load (std::memory_order_acquire);
+        const auto request = stimulusRequest.load (std::memory_order_acquire);
+        const int stimulus = static_cast<int> (request & 3);
         const int side = sideForStimulus (stimulus);
         const auto aGain = static_cast<float> (std::pow (10.0, aGainDb / 20.0));
         const auto bGain = static_cast<float> (std::pow (10.0, bGainDb / 20.0));
@@ -139,7 +140,7 @@ namespace hypha::reference_audition
             if (firstSequence == 0) firstCallbackSequence.compare_exchange_strong (firstSequence, sequence, std::memory_order_relaxed);
             lastCallbackSequence.store (sequence, std::memory_order_release);
             (stimulus == 1 ? stimulusOneFrames : stimulusTwoFrames).fetch_add (confirmedFrames, std::memory_order_relaxed);
-            const auto requested = requestSequence.load (std::memory_order_acquire);
+            const auto requested = request >> 2;
             if (confirmedSequence.exchange (requested, std::memory_order_acq_rel) != requested)
                 (stimulus == 1 ? stimulusOneSwitches : stimulusTwoSwitches).fetch_add (1, std::memory_order_relaxed);
             activeStimulus.store (stimulus, std::memory_order_release);

@@ -172,7 +172,9 @@ void Component::setState (State next)
     next.checkChartIndex = next.viewBindings == current.viewBindings && next.checkId == current.checkId
         ? current.checkChartIndex : 0;
     if (compactChartMenuActive && (next.comparisonSlot != current.comparisonSlot
-        || next.checkId != current.checkId || next.cueId != current.cueId
+        || next.presetId != current.presetId || next.checkId != current.checkId
+        || next.candidateId != current.candidateId || next.cueId != current.cueId
+        || next.aWindowTarget.epoch != current.aWindowTarget.epoch
         || next.viewBindings != current.viewBindings || next.followA != current.followA
         || isBlindSession (next.blindPhase)))
     {

@@ -63,7 +63,8 @@ namespace hypha::reference_audition
             callbacksInFlight.fetch_sub (1, std::memory_order_release);
             return false;
         }
-        const auto stimulus = requestedStimulus.load (std::memory_order_acquire);
+        const auto request = stimulusRequest.load (std::memory_order_acquire);
+        const auto stimulus = static_cast<int> (request & 3);
         const auto side = sideForStimulus (stimulus);
         const auto& source = side == 1 ? frozenB : frozenA;
         const auto gain = linearGain (side == 1 ? bGainDb : aGainDb);
@@ -98,7 +99,7 @@ namespace hypha::reference_audition
         const auto frames = static_cast<std::uint64_t> (buffer.getNumSamples());
         (stimulus == 1 ? stimulusOneFrames : stimulusTwoFrames)
             .fetch_add (frames, std::memory_order_relaxed);
-        const auto requested = requestSequence.load (std::memory_order_acquire);
+        const auto requested = request >> 2;
         if (confirmedSequence.exchange (requested, std::memory_order_acq_rel) != requested)
             (stimulus == 1 ? stimulusOneSwitches : stimulusTwoSwitches)
                 .fetch_add (1, std::memory_order_relaxed);

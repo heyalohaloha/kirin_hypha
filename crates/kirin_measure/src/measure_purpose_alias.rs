@@ -3,12 +3,17 @@
 
 use crate::measure_probe_signal::{max_body_frames, Probe, ProbeError, ProbePlan, ProbeTable};
 
+#[path = "measure_analysis/aliasing.rs"]
+mod analysis;
+pub use analysis::{AliasCapture, AliasObservedPaths, AliasProductReadback};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FoldStimulusError {
     InvalidRateOrWindow,
     InvalidLevel,
     CarrierOutsideGeneratorBand,
     NoFoldInRequestedOrders,
+    NoDistinguishableFold,
     InvalidWaveform(ProbeError),
 }
 
@@ -52,6 +57,12 @@ impl FoldStimulusPlan {
             return Err(FoldStimulusError::NoFoldInRequestedOrders);
         }
 
+        let usable = (2..=max_order)
+            .any(|order| distinguishable_fold_bin(carrier_bin, frames, max_order, order).is_some());
+        if !usable {
+            return Err(FoldStimulusError::NoDistinguishableFold);
+        }
+
         Ok(Self {
             plan: ProbePlan {
                 rate_hz,
@@ -83,4 +94,26 @@ impl FoldStimulusPlan {
             .build_offline()
             .map_err(FoldStimulusError::InvalidWaveform)
     }
+}
+
+// Own the same integer-bin selection at preparation and at readback.
+fn distinguishable_fold_bin(
+    carrier_bin: u32,
+    frames: u32,
+    max_order: u32,
+    order: u32,
+) -> Option<u32> {
+    let window = u64::from(frames);
+    let carrier = u64::from(carrier_bin);
+    let folded_bin = |order: u32| {
+        let raw = (carrier * u64::from(order)) % window;
+        raw.min(window - raw)
+    };
+    let bin = folded_bin(order);
+    (2 * carrier * u64::from(order) > window
+        && bin != 0
+        && 2 * bin < window
+        && bin != carrier
+        && (2..=max_order).all(|other| other == order || folded_bin(other) != bin))
+    .then_some(bin as u32)
 }

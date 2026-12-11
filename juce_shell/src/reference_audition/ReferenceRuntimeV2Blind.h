@@ -217,10 +217,10 @@ namespace hypha::reference_audition
         std::atomic<bool> normalReturnRequired { false };
         std::atomic<float> heldALinearGain { 1.0f };
         std::atomic<bool> stimulusOneIsB { false };
-        std::atomic<int> requestedStimulus { 0 };
+        // One atomic pairs the sequence (high bits) with the stimulus (low 2 bits).
+        std::atomic<std::uint64_t> stimulusRequest { 0 };
         std::atomic<int> activeStimulus { 0 };
         std::atomic<int> answeredStimulus { 0 };
-        std::atomic<std::uint64_t> requestSequence { 0 };
         std::atomic<std::uint64_t> confirmedSequence { 0 };
         std::atomic<std::uint64_t> callbackSequence { 0 };
         std::atomic<std::uint64_t> firstCallbackSequence { 0 };

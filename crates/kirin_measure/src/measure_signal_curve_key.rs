@@ -31,9 +31,7 @@ impl<'a> SignalCurveKey<'a> {
         surface: SignalCurveSurface,
         observed_run_ordinal: NonZeroU32,
     ) -> Option<Self> {
-        if plan.id.trim().is_empty()
-            || !valid_capture_plan(Source::Signal, plan, sample_rate_hz, buffer_frames)
-        {
+        if !valid_capture_plan(Source::Signal, plan, sample_rate_hz, buffer_frames) {
             return None;
         }
         Some(Self {

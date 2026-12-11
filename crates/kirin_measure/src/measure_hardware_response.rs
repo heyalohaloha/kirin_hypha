@@ -117,6 +117,12 @@ pub fn subtract_interface_response(
         })
         .collect();
 
+    // Two individually valid spectra can still have disjoint support. A
+    // calibration ID alone must never turn an all-missing sweep into a pass.
+    if !bins.iter().any(|bin| bin.gain_db.is_some()) {
+        return Err(HardwareResponseError::Uncalibrated);
+    }
+
     // A computed raw group-delay number is not enough if correcting against
     // the common reference removes either neighbor needed by its derivative.
     // Keep the original phase samples, but do not draw delay through edges

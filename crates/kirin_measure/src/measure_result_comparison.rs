@@ -60,6 +60,9 @@ impl ResultComparison<'_> {
         ) else {
             return Ok(None);
         };
+        if !same_conditions(self.previous, self.current) || !same_series_shape(previous, current) {
+            return Ok(None);
+        }
         Ok(Some(ComparedMetric {
             previous: previous.prepare_curve(self.previous.sample_rate_hz)?,
             current: current.prepare_curve(self.current.sample_rate_hz)?,
@@ -122,6 +125,12 @@ fn same_grid(p: &[PlotPoint], c: &[PlotPoint]) -> bool {
             .all(|(p, c)| p.frequency_hz == c.frequency_hz)
 }
 
+fn same_series_shape(previous: &Metric, current: &Metric) -> bool {
+    previous.unit == current.unit
+        && previous.basis == current.basis
+        && same_grid(&previous.curve, &current.curve)
+}
+
 pub(super) fn compare(previous: &MeasureDocument, current: &MeasureDocument) -> Vec<ChangedMetric> {
     let mut changes = Vec::new();
     if !same_conditions(previous, current) {
@@ -131,11 +140,7 @@ pub(super) fn compare(previous: &MeasureDocument, current: &MeasureDocument) -> 
         let Some(c) = unique(&current.results, &p.id) else {
             continue;
         };
-        if unique(&previous.results, &p.id).is_none()
-            || p.unit != "dB"
-            || c.unit != p.unit
-            || p.basis != c.basis
-            || !same_grid(&p.curve, &c.curve)
+        if unique(&previous.results, &p.id).is_none() || p.unit != "dB" || !same_series_shape(p, c)
         {
             continue;
         }

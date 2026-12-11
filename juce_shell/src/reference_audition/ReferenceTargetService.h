@@ -51,9 +51,10 @@ public:
         if (! workerActive) settled.signal();
         notify();
     }
-    bool importFiles (const juce::StringArray& files)
+    bool importFiles (const juce::StringArray& files, std::uint64_t restoreEpoch = 0)
     {
         const juce::ScopedLock guard (mutex);
+        if (restoreEpoch != 0 && restoreEpoch != state.restoreEpoch) return false;
         if (state.measuring) { setIssue ("MEASURING"); return false; }
         if (files.isEmpty()) return false;
         if (! isThreadRunning() && ! startThread (juce::Thread::Priority::low)) { setIssue ("MEASUREMENT UNAVAILABLE"); return false; }
@@ -63,12 +64,13 @@ public:
         pending = Job { ++generation, files, slots };
         notify(); return true;
     }
-    void cancel()
+    bool cancel (std::uint64_t restoreEpoch = 0)
     {
         const juce::ScopedLock guard (mutex);
+        if (restoreEpoch != 0 && restoreEpoch != state.restoreEpoch) return false;
         ++generation; pending.reset(); state.measuring = false; state.progress = 0; state.issue.clear();
         if (! workerActive) settled.signal();
-        notify();
+        notify(); return true;
     }
     bool add (MeasuredTarget target, std::uint64_t restoreEpoch = 0)
     {
@@ -86,9 +88,10 @@ public:
         if (id.isNotEmpty() && ! state.collection.find (id)) return false;
         state.collection.selected = id; state.issue.clear(); publishSelection(); ++state.revision; return true;
     }
-    bool remove (const juce::String& id)
+    bool remove (const juce::String& id, std::uint64_t restoreEpoch = 0)
     {
         const juce::ScopedLock guard (mutex);
+        if (restoreEpoch != 0 && restoreEpoch != state.restoreEpoch) return false;
         if (! state.collection.find (id)) return false;
         auto& values = state.collection.items;
         values.erase (std::remove_if (values.begin(), values.end(), [&] (const auto& item) { return item.id == id; }), values.end());

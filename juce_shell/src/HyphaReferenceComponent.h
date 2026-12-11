@@ -289,7 +289,7 @@ public:
     bool isInterestedInFileDrag (const juce::StringArray&) override
     { return current.targetsEnabled && current.comparisonSlot == 3 && ! isBlindSession (current.blindPhase); }
     void filesDropped (const juce::StringArray& files, int, int) override
-    { dragActive = false; repaint(); if (isInterestedInFileDrag (files) && onTargetRequest) onTargetRequest ({ reference_audition::TargetRequest::Action::importFiles, files, {} }); }
+    { dragActive = false; repaint(); if (isInterestedInFileDrag (files) && onTargetRequest) onTargetRequest ({ reference_audition::TargetRequest::Action::importFiles, files, {}, current.targets.restoreEpoch }); }
     void fileDragEnter (const juce::StringArray&, int, int) override { dragActive = true; repaint(); }
     void fileDragExit (const juce::StringArray&) override { dragActive = false; repaint(); }
     // What a button and its key ask for (HyphaReferenceNavigation.cpp). Each answers with why it did

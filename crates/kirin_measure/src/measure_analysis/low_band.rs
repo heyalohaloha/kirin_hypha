@@ -14,7 +14,9 @@ pub struct LowBandPreRinging {
 /// Non-RT only. Accepts an already validated band-limited response on the
 /// same time base as the independent main-arrival index. The caller must
 /// exclude ambiguous arrivals, low-coherence bins and truncated response
-/// windows. Never infer alignment, the floor, or a latency correction here.
+/// windows. The nominated arrival sample must exceed the supplied floor; a
+/// later echo cannot substitute for the main arrival. Never infer alignment,
+/// the floor, or a latency correction here.
 pub fn pre_ringing(
     impulse: &[f32],
     main_arrival: usize,
@@ -28,12 +30,13 @@ pub fn pre_ringing(
         || !(8_000..=384_000).contains(&sample_rate_hz)
         || !detection_floor.is_finite()
         || detection_floor <= 0.0
+        || impulse[main_arrival].abs() <= detection_floor
     {
         return None;
     }
 
     let (mut leading_energy, mut total_energy) = (0.0_f64, 0.0_f64);
-    let (mut first_excursion, mut main_above_floor) = (None, false);
+    let mut first_excursion = None;
     for (frame, &value) in impulse.iter().enumerate() {
         if !value.is_finite() {
             return None;
@@ -45,12 +48,7 @@ pub fn pre_ringing(
             if first_excursion.is_none() && value.abs() > detection_floor {
                 first_excursion = Some(frame);
             }
-        } else if frame >= main_arrival && value.abs() > detection_floor {
-            main_above_floor = true;
         }
-    }
-    if !main_above_floor {
-        return None;
     }
 
     Some(LowBandPreRinging {
@@ -75,17 +73,21 @@ pub struct LowBandStereo {
 }
 
 /// Two equal-length, concurrent, band-limited channels; no missing-channel fallback.
-/// Fully silent windows return a valid observation with no numeric measurements.
+/// A silent channel cannot establish a two-channel observation. Preserve it
+/// as missing rather than treating silence as a measured mono loss.
 pub fn stereo_in_band(left: &[f32], right: &[f32]) -> Option<LowBandStereo> {
     if left.len() < 2 || left.len() != right.len() {
         return None;
     }
     let (mut lm, mut rm, mut ll, mut rr, mut lr, mut mid, mut side) =
         (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    let (mut left_signal, mut right_signal) = (false, false);
     for (i, (&l, &r)) in left.iter().zip(right).enumerate() {
         if !l.is_finite() || !r.is_finite() {
             return None;
         }
+        left_signal |= l != 0.0;
+        right_signal |= r != 0.0;
         let (l, r) = (f64::from(l), f64::from(r));
         let n = (i + 1) as f64;
         let ld = l - lm;
@@ -97,6 +99,13 @@ pub fn stereo_in_band(left: &[f32], right: &[f32]) -> Option<LowBandStereo> {
         lr += ld * (r - rm);
         mid += ((l + r) * 0.5).powi(2);
         side += ((l - r) * 0.5).powi(2);
+    }
+    if !left_signal || !right_signal {
+        return Some(LowBandStereo {
+            centered_correlation: None,
+            side_power_fraction: None,
+            mono_fold: MonoFold::Missing,
+        });
     }
     let power = mid + side;
     Some(LowBandStereo {
@@ -257,19 +266,15 @@ pub fn coherent_low_harmonics(
     if !(40.0..=160.0).contains(&fundamental_hz) {
         return None;
     }
-    let amplitude = |bin: usize| {
-        let (re, im) = window
-            .iter()
-            .enumerate()
-            .fold((0.0, 0.0), |(re, im), (i, &value)| {
-                let cycles = (i as u64 * bin as u64) % n as u64;
-                let phase = std::f64::consts::TAU * cycles as f64 / n as f64;
-                let (sin, cos) = phase.sin_cos();
-                let value = f64::from(value);
-                (re + value * cos, im - value * sin)
-            });
-        2.0 * re.hypot(im) / n as f64
-    };
+    // Integer-cycle observations already land on exact bins. Use one
+    // rectangular transform for every harmonic, without taper or zero padding.
+    use rustfft::{num_complex::Complex64, FftPlanner};
+    let mut spectrum: Vec<_> = window
+        .iter()
+        .map(|&sample| Complex64::new(f64::from(sample), 0.0))
+        .collect();
+    FftPlanner::new().plan_fft_forward(n).process(&mut spectrum);
+    let amplitude = |bin: usize| 2.0 * spectrum[bin].norm() / n as f64;
     let fundamental = amplitude(fundamental_bin);
     if fundamental < detection_floor {
         return None;

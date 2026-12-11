@@ -218,7 +218,7 @@ fn valid_metric(metric: &Metric, sample_rate_hz: u32) -> bool {
         && valid_value(metric.state, metric.value)
         && valid_basis
         && spread(metric.spread)
-        && crate::measure_presentation::repeats::valid_metric_spreads(metric)
+        && crate::measure_presentation::repeats::valid_metric_spreads(metric, sample_rate_hz)
         && valid_evidence(metric.state, metric.value, metric.spread, metric.evidence)
         && metric
             .curve
@@ -379,7 +379,7 @@ pub(crate) fn valid_capture_plan(
     source_matches
         && (8_000..=384_000).contains(&sample_rate_hz)
         && buffer_frames != 0
-        && !plan.id.is_empty()
+        && !plan.id.trim().is_empty()
         && plan.duration_samples != 0
         && plan.repeats != 0
         && plan.valid_step_schedule()
@@ -399,8 +399,11 @@ pub(crate) fn validate(doc: &MeasureDocument) -> Result<(), ExportError> {
             && valid_metric(metric, doc.sample_rate_hz)
             && hardware::valid_hardware_units(metric, &doc.plan)
     });
+    // Both standalone JSON and the owning adapter require an identifiable
+    // result row. An explicit missing observation is valid; no rows is not.
     if doc.schema_version != SCHEMA_VERSION
         || !valid_capture_plan(doc.source, &doc.plan, doc.sample_rate_hz, doc.buffer_frames)
+        || doc.results.is_empty()
         || !valid_metrics
         || doc.measured_at_unix_ms == 0
         || doc.hypha_version.is_empty()

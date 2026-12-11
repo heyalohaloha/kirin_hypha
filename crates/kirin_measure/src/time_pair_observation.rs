@@ -378,7 +378,12 @@ impl TimeComparisonState {
         {
             return None;
         }
-        Some(self.sound.recent(cutoff, expected.post_span.sample_rate))
+        // Preserve the upper endpoint selected by the first lock, even if
+        // more joined points from the same run arrived before this read.
+        Some(
+            self.sound
+                .recent(cutoff, expected.cutoff, expected.post_span.sample_rate),
+        )
     }
 
     pub(super) fn view(

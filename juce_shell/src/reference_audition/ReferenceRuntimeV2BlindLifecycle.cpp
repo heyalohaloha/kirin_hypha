@@ -106,8 +106,7 @@ namespace hypha::reference_audition
         returnLifecycle.store (requiredAAttenuationDb > 0.0
                                    ? approvalRequired : prepared,
                                std::memory_order_relaxed);
-        requestedStimulus.store (1, std::memory_order_relaxed);
-        requestSequence.store (1, std::memory_order_release);
+        stimulusRequest.store ((std::uint64_t { 1 } << 2) | 1, std::memory_order_release);
         int preparingState = preparing;
         if (lifecycle.compare_exchange_strong (preparingState, armed,
                                                std::memory_order_acq_rel))

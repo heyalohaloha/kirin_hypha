@@ -105,10 +105,9 @@ namespace hypha::reference_audition
     {
         rtSourceBlend = 0.0f;
         rtSourceGainFrames = 0;
-        requestedStimulus.store (0, std::memory_order_relaxed);
+        stimulusRequest.store (0, std::memory_order_relaxed);
         activeStimulus.store (0, std::memory_order_relaxed);
         answeredStimulus.store (0, std::memory_order_relaxed);
-        requestSequence.store (0, std::memory_order_relaxed);
         confirmedSequence.store (0, std::memory_order_relaxed);
         callbackSequence.store (0, std::memory_order_relaxed);
         firstCallbackSequence.store (0, std::memory_order_relaxed);
@@ -153,7 +152,7 @@ namespace hypha::reference_audition
         result.requiredAAttenuationDb = requiredAAttenuationDb;
         result.calibrationGeneration = calibrationSerial;
         result.activeStimulus = activeStimulus.load (std::memory_order_acquire);
-        const auto requested = requestedStimulus.load (std::memory_order_acquire);
+        const auto requested = static_cast<int> (stimulusRequest.load (std::memory_order_acquire) & 3);
         result.pendingStimulus = state == armed || result.activeStimulus == requested
             ? 0 : requested;
         result.answeredStimulus = answeredStimulus.load (std::memory_order_acquire);
