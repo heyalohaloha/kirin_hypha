@@ -167,6 +167,10 @@ void KirinHyphaProcessorBase::stageReferenceSeriesWatch (const hypha::reference_
         const bool fresh = timeline && timeline == state->visualTimeline && state->aKirin == timeline->aKirin
             && timeline->watchAEnd.fresh (now);
         next.balance = hypha::reference_audition::ReferenceWatchBalance::capture (*state, fresh);
+        // When the packet contains live A, its lifetime belongs to that
+        // observation, not to a repaint of the saved B curves.
+        if (fresh && next.balance && ! next.balance->a.centers.empty())
+            next.observedAt = timeline->watchAEnd.observedAtMs;
     }
     else if (state->comparisonSlot == 1 && selection != nullptr)
     {
