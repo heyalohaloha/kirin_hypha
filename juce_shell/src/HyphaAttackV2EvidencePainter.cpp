@@ -75,7 +75,10 @@ void paintEvidence (juce::Graphics& g, const Presentation& p, juce::Rectangle<in
                 "Envelope rise time: 10 to 90 percent.",
                 "Decay time: peak to -20 dB.",
                 "Peak of the band RMS envelope." };
-        line (meanings[i]);
+        if (! capture && p.header.band != 0 && i == 0 && p.header.target != KIRIN_TARGET_DELTA)
+            line ("DELAY is available only for a PRE and POST comparison.");
+        else
+            line (meanings[i]);
         if (capture)
             line ("Exact / bound / unknown / pending / N/A: "
                 + juce::String (lane.counts[0]) + "/" + juce::String (lane.counts[1]) + "/"

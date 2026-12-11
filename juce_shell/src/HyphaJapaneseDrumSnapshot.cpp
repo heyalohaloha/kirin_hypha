@@ -50,6 +50,7 @@ Section drumSnapshotSection() noexcept
         { "First 30 ms RMS level.", u8"最初の30 msのRMSレベル。" },
         { "Peak minus RMS in the first 30 ms.", u8"最初の30 msのPeak − RMS。" },
         { "Perceptual sharpness over the first 100 ms.", u8"最初の100 msのSharpness。" },
+        { "DELAY is available only for a PRE and POST comparison.", u8"DELAYはPREとPOSTを比較するときだけ測れます。" },
         { "POST arrival minus PRE arrival in this band.", u8"この帯域でPOSTが届いた時刻 − PREが届いた時刻。" },
         { "Envelope rise time: 10 to 90 percent.", u8"立ち上がりの時間：10%から90%。" },
         { "Decay time: peak to -20 dB.", u8"減衰の時間：Peakから−20 dBまで。" },
