@@ -130,7 +130,7 @@ juce::String caption (const State& state, const presentation::Context& context)
     if (p.single || state.needsSingle())
     {
         const auto event = state.selection.selected;
-        const bool past = event && (event->event_sample < p.viewport - static_cast<std::int64_t> (event->source.sample_rate) * 6);
+        const bool past = event && (event->event_sample < historyStart (p.viewport, event->source.sample_rate));
         const bool ahead = event && event->event_sample > p.viewport;
         if (!event) return band + " " + target + " " + words ("Waiting", u8"待機");
         const auto stamp = juce::String (static_cast<double> (event->event_sample) / event->source.sample_rate, 2);
@@ -153,8 +153,9 @@ std::vector<LocatedEvent> visibleEvents (const State& state, const Geometry& sha
     const auto rate = historyRate (state);
     const auto end = historyEnd (state);
     result.reserve (navigationHistory (state) ? state.events.size() : 9);
+    const auto oldest = historyStart (end, rate);
     const auto add = [&] (const KirinSnapshotEventKey& key) {
-        if (key.event_sample > end || end - key.event_sample > static_cast<std::int64_t> (rate) * 6) return;
+        if (key.event_sample > end || key.event_sample < oldest) return;
         result.push_back ({key, eventX (key.event_sample, end, rate, shape.history)});
     };
     if (navigationHistory (state)) for (const auto& key : state.events) add (key);

@@ -3,6 +3,7 @@
 #include "HyphaPresentationContext.h"
 #include <juce_graphics/juce_graphics.h>
 #include <array>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -11,6 +12,12 @@ namespace hypha::attack_v2
 {
 enum class Scope { wholePoint, wholeInterval, confirmedSubset, noScalar, single };
 enum class ClockState { initial, moving, hold };
+inline std::int64_t historyStart (std::int64_t cutoff, std::uint32_t rate) noexcept
+{
+    const auto span = std::int64_t (rate) * 6;
+    const auto minimum = std::numeric_limits<std::int64_t>::min();
+    return cutoff < minimum + span ? minimum : cutoff - span;
+}
 struct RepresentativeLoupe
 {
     KirinSnapshotEventKey key {};

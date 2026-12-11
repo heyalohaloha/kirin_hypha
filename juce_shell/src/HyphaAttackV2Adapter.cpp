@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <limits>
 #include <numeric>
 
 namespace hypha::attack_v2
@@ -90,13 +89,10 @@ bool validSummary (const KirinAttackBandSummaryV2& s) noexcept
     if ((s.has_representative_pre && ! detail (s.representative_pre))
         || (s.has_representative_post && ! detail (s.representative_post))) return false;
     const auto count = s.cohort_count;
-    const auto historySamples = std::int64_t (s.header.source.sample_rate) * 6;
-    const auto minimum = std::numeric_limits<std::int64_t>::min();
-    const auto historyStart = s.header.cutoff_sample < minimum + historySamples
-        ? minimum : s.header.cutoff_sample - historySamples;
+    const auto oldest = historyStart (s.header.cutoff_sample, s.header.source.sample_rate);
     for (std::size_t i = 0; i < count; ++i)
     {
-        if (s.events[i].event_sample < historyStart || s.events[i].event_sample > s.header.cutoff_sample || s.pair_kind[i] > 4
+        if (s.events[i].event_sample < oldest || s.events[i].event_sample > s.header.cutoff_sample || s.pair_kind[i] > 4
             || (i > 0 && s.events[i].event_sample < s.events[i - 1].event_sample)) return false;
         for (const auto& e : s.evidence[i]) if (! validEvidence (e)) return false;
     }
@@ -108,7 +104,7 @@ bool validSummary (const KirinAttackBandSummaryV2& s) noexcept
             || l.whole_median_available > 1 || l.whole_numeric_informative > 1 || l.whole_within_resolution > 1
             || ! std::isfinite (l.resolution) || l.resolution < 0
             || (l.exact_count > 0 && (! std::isfinite (l.exact_median)
-                || l.exact_latest_event_sample < historyStart
+                || l.exact_latest_event_sample < oldest
                 || l.exact_latest_event_sample > s.header.cutoff_sample))) return false;
         if (l.whole_median_available && ! validInterval (l.whole_interval)) return false;
         if (l.render_kind == KIRIN_RENDER_WHOLE_POINT && (l.whole_interval.lower.kind != KIRIN_ENDPOINT_FINITE
