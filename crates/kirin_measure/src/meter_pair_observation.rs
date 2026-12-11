@@ -43,7 +43,8 @@ impl DeltaHistoryState {
         prepared: &mut Option<(u64, Box<MeterHistory>)>,
     ) {
         if !pre.is_some_and(TimePublication::valid) {
-            self.time.fail(TimeComparisonReason::Incompatible);
+            self.time
+                .fail_without_pre(TimeComparisonReason::Incompatible);
             return;
         }
         if self.time_history.is_none()
@@ -56,7 +57,7 @@ impl DeltaHistoryState {
         let Some(history) = self.time_history.as_mut() else {
             // A concurrent RESET/pair change retired the prepared allocation. Next IO tick
             // prepares the new generation without reviving the old one or blocking a UI reader.
-            self.time.fail(TimeComparisonReason::Waiting);
+            self.time.fail_without_pre(TimeComparisonReason::Waiting);
             return;
         };
         self.time.ingest(pre, post, history);

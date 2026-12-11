@@ -113,6 +113,11 @@ impl TimeComparisonState {
         }
     }
 
+    pub(super) fn fail_without_pre(&mut self, reason: TimeComparisonReason) {
+        self.pre_observed = None;
+        self.fail(reason);
+    }
+
     pub(super) fn ingest(
         &mut self,
         publication: Option<&TimePublication>,
@@ -120,15 +125,15 @@ impl TimeComparisonState {
         history: &mut MeterHistory,
     ) {
         let Some(pre) = publication.filter(|p| p.valid()) else {
-            self.fail(TimeComparisonReason::Incompatible);
+            self.fail_without_pre(TimeComparisonReason::Incompatible);
             return;
         };
         let Some(latest) = post.last() else {
-            self.fail(TimeComparisonReason::Waiting);
+            self.fail_without_pre(TimeComparisonReason::Waiting);
             return;
         };
         let Some(pre_latest) = pre.points.last() else {
-            self.fail(TimeComparisonReason::Waiting);
+            self.fail_without_pre(TimeComparisonReason::Waiting);
             return;
         };
         self.pre_observed = Some(pre_latest.observed);
