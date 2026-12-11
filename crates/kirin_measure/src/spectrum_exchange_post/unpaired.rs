@@ -6,6 +6,7 @@ impl SpectrumCoordinator {
         if !self.enable_unpaired_visible_runtime(generation, AnalysisViewMode::Spectrum) {
             return false;
         }
+        let clock_token = self.runtime.analysis_clock_token();
         let Some(history) = self.runtime.try_history() else {
             return true;
         };
@@ -16,11 +17,11 @@ impl SpectrumCoordinator {
                 return false;
             }
             if history.newest().is_some() {
-                self.store_spectrum_view(SpectrumViewStatus::NoPair, None, Some(&history));
+                self.store_unpaired_spectrum_view(&history, clock_token)
             } else {
                 self.store_spectrum_view(SpectrumViewStatus::WarmingUp, None, None);
+                true
             }
-            true
         })
         .unwrap_or(false)
     }

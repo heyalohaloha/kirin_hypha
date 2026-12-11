@@ -101,6 +101,16 @@ impl SpectrumCoordinator {
             view.perceptual_timeline = Default::default();
             view.absolute_timeline = Default::default();
         }
+        // The locally displayed POST trace needs its own live stream even with no PRE.
+        if view.analysis_mode == AnalysisViewMode::Spectrum
+            && view.status == SpectrumViewStatus::NoPair
+            && view.post_spectrum.is_some()
+            && stateful_token != self.runtime.analysis_clock_token()
+        {
+            view.status = SpectrumViewStatus::WarmingUp;
+            view.post_spectrum = None;
+            view.post_spectrum_history = Default::default();
+        }
         if view.analysis_mode == crate::AnalysisViewMode::Spectrum
             && view.difference.is_some()
             && (self.runtime.spectrum_clock_kind().is_none()
@@ -212,7 +222,22 @@ impl SpectrumCoordinator {
         difference: Option<SpectrumDifference>,
         post_history: Option<&SpectrumHistory>,
     ) {
-        self.store_view_with_post_spectrum(status, difference, None, false, post_history);
+        self.store_view_with_post_spectrum(status, difference, None, false, post_history, None);
+    }
+
+    pub(super) fn store_unpaired_spectrum_view(
+        &self,
+        history: &SpectrumHistory,
+        observed_token: (u64, u64),
+    ) -> bool {
+        self.store_view_with_post_spectrum(
+            SpectrumViewStatus::NoPair,
+            None,
+            None,
+            false,
+            Some(history),
+            Some(observed_token),
+        )
     }
 
     fn store_view_with_spectrum_boundary(
@@ -228,6 +253,7 @@ impl SpectrumCoordinator {
             perceptual_difference,
             reset_spectrum_timeline,
             None,
+            None,
         );
     }
 
@@ -238,11 +264,15 @@ impl SpectrumCoordinator {
         perceptual_difference: Option<PerceptualDifference>,
         reset_spectrum_timeline: bool,
         post_history: Option<&SpectrumHistory>,
-    ) {
+        unpaired_token: Option<(u64, u64)>,
+    ) -> bool {
         let mut view = match self.view.lock() {
             Ok(view) => view,
             Err(poisoned) => poisoned.into_inner(),
         };
+        if unpaired_token.is_some_and(|token| self.runtime.analysis_clock_token() != token) {
+            return false;
+        }
         let continuing_spectrum = !reset_spectrum_timeline
             && status == SpectrumViewStatus::Active
             && view.status == SpectrumViewStatus::Active
@@ -299,6 +329,10 @@ impl SpectrumCoordinator {
             analysis_owner_names: Default::default(),
             analysis_occupied_slots: 0,
         };
+        if let Some(token) = unpaired_token {
+            self.stamp_stateful_clock_under_view_lock(token);
+        }
+        true
     }
 
     pub(super) fn store_perceptual_view(
