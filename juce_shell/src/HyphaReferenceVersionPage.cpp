@@ -12,6 +12,7 @@
 #include "HyphaTheme.h"
 #include "HyphaTextStyle.h"
 #include "HyphaLanguage.h"
+#include "reference_audition/ReferenceBlauertBands.h"
 
 #include <algorithm>
 #include <cmath>
@@ -97,7 +98,13 @@ bool sameSectionReady (const reference_audition::VisualTimeline* timeline) noexc
     if (timeline == nullptr || ! timeline->aPairKirin || ! timeline->vPairKirin) return false;
     const auto& a = *timeline->aPairKirin;
     const auto& v = *timeline->vPairKirin;
-    return a.frames >= minimumPairFrames && v.frames == a.frames && a.centersHz.size() == v.centersHz.size() && ! a.centersHz.empty();
+    const auto finiteMedians = [] (const reference_audition::KirinSpectrumWindow& window) {
+        return window.centersHz.size() == window.medianDb.size()
+            && std::all_of (window.medianDb.begin(), window.medianDb.end(), [] (float value) { return std::isfinite (value); });
+    };
+    return a.frames >= minimumPairFrames && v.frames == a.frames
+        && reference_audition::blauertBandsAligned (a.centersHz, v.centersHz)
+        && finiteMedians (a) && finiteMedians (v);
 }
 
 juce::String listeningGuide (char role)
