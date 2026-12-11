@@ -310,6 +310,8 @@ impl LocalWatchDisplay {
                 // Blind can arrive after this tick took its metadata snapshot.
                 // Do not commit a stale extended projection at that boundary.
                 if (!blind && self.metadata.blind_barrier.load(Ordering::Acquire))
+                    || (tick.metadata_current
+                        && writer.projection_version != self.metadata.local_view_edits.stable())
                     || format_scope != self.metadata.format_scope.load(Ordering::Acquire)
                 {
                     next = None;

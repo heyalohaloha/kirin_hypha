@@ -18,7 +18,7 @@ impl LocalEdits {
         LocalEdit(self)
     }
 
-    fn stable(&self) -> Option<u64> {
+    pub(super) fn stable(&self) -> Option<u64> {
         if self.active.load(Ordering::SeqCst) != 0 {
             return None;
         }

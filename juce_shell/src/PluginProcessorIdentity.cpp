@@ -104,6 +104,7 @@ void KirinHyphaProcessorBase::setWatchWindow (
     std::uint64_t& id, bool showing, hypha::watch::ViewCodes codes, hypha::watch::Cause cause, bool blind)
 {
     bool changed = false;
+    const auto priorWindow = watchWindows.selectedId();
     if (!showing)
     {
         if (id == 0)
@@ -128,6 +129,8 @@ void KirinHyphaProcessorBase::setWatchWindow (
     if (changed)
     {
         const juce::ScopedLock sl (handleLock);
+        if (hyphaHandle != nullptr && priorWindow != watchWindows.selectedId())
+            kirin_hypha_watch_retire_format_observations (hyphaHandle);
         publishWatchWindowUnderHandleLock();
     }
 }
@@ -135,9 +138,12 @@ void KirinHyphaProcessorBase::setWatchWindow (
 void KirinHyphaProcessorBase::touchWatchWindow (std::uint64_t id)
 {
     const auto now = juce::Time::currentTimeMillis();
+    const auto priorWindow = watchWindows.selectedId();
     if (now > 0 && watchWindows.touch (id, static_cast<std::uint64_t> (now)))
     {
         const juce::ScopedLock sl (handleLock);
+        if (hyphaHandle != nullptr && priorWindow != watchWindows.selectedId())
+            kirin_hypha_watch_retire_format_observations (hyphaHandle);
         publishWatchWindowUnderHandleLock();
     }
 }
