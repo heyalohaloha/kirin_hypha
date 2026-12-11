@@ -41,6 +41,9 @@
 #include "HyphaVersionBlindScreen.h"
  #include "HyphaReferencePreparationWatch.h"
  #include "HyphaReferenceAccessPanel.h"
+ #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+  #include "HyphaReferenceAppEntry.h"
+ #endif
  #include "HyphaLocalBlindComponent.h"
  #include "HyphaLiveBlindComponent.h"
  #include "HyphaMatchChoicePopup.h"
@@ -369,6 +372,10 @@ private:
     hypha::AttackComponent attackView;         // POST ATTACK product view
     hypha::reference_ui::Component referenceView; // POST-only Kirin OS prepared A/B
     hypha::reference_ui::AccessPanel referenceAccessView;
+    void layoutReferenceBody (juce::Rectangle<int>);
+   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    hypha::reference_ui::AppEntry referenceAppEntry;
+   #endif
     hypha::local_blind_ui::Component localBlindView;
     hypha::live_blind_ui::Component liveBlindView;
     hypha::blind_ui::ScreenComponent versionBlindView { "version-blind" };  // REF の VERSION BLIND（LIVE BLIND と同じ画面）

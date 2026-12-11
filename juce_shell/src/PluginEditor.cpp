@@ -434,9 +434,9 @@ void KirinHyphaEditor::layoutBodyAndFeedback()
     {
         const auto body = observatoryView.analysisBodyBounds();
         timePageNavigation.setBounds (observatoryView.timeNavigationBounds());
-        for (auto* pane : std::array<juce::Component*, 6> { &spectrumView, &perceptualView,
-                                                         &absoluteView, &attackView, &referenceView, &referenceAccessView })
+        for (auto* pane : std::array<juce::Component*, 4> { &spectrumView, &perceptualView, &absoluteView, &attackView })
             if (pane->getBounds() != body) pane->setBounds (body);
+        layoutReferenceBody (body);
     }
    #endif
     bool shown = (observatoryView.statusStripFolded() || (automaticPairNotice && nowSecs() < toastUntil)) && feedbackStrip.text().isNotEmpty();
