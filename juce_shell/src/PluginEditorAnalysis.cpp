@@ -319,8 +319,11 @@ bool KirinHyphaEditor::refreshAnalysisViews (
             KirinAbsoluteBatch batch {};
             const auto received = processorRef.pollAbsoluteBatch (batch);
             if (received) absoluteView.setBatch (batch);
-            processorRef.stageWatchSharp (watchWindowId, nullptr,
-                received && liveInput && ! informationBlockedByBlind() ? absoluteView.displayedSharp() : nullptr, nullptr, false);
+            const auto* shown = absoluteView.isShowing() && liveInput && ! informationBlockedByBlind()
+                ? absoluteView.displayedSharp() : nullptr;
+            // A busy try-read is neither a fresh measurement nor loss of the displayed one.
+            if (received || shown == nullptr)
+                processorRef.stageWatchSharp (watchWindowId, nullptr, shown, nullptr, false);
         }
         else
         {
@@ -331,8 +334,10 @@ bool KirinHyphaEditor::refreshAnalysisViews (
             KirinPerceptualBatch batch {};
             const auto received = processorRef.pollPerceptualBatch (batch);
             if (received) perceptualView.setBatch (batch);
-            processorRef.stageWatchSharp (watchWindowId,
-                received && liveInput && ! informationBlockedByBlind() ? perceptualView.displayedSharp() : nullptr, nullptr, nullptr, false);
+            const auto* shown = perceptualView.isShowing() && liveInput && ! informationBlockedByBlind()
+                ? perceptualView.displayedSharp() : nullptr;
+            if (received || shown == nullptr)
+                processorRef.stageWatchSharp (watchWindowId, shown, nullptr, nullptr, false);
         }
     }
     else if (analysisPage == AnalysisPage::absolute)
