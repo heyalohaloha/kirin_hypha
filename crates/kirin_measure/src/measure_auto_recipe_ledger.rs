@@ -378,7 +378,7 @@ impl AutoRecipeLedger {
             return AutoRecipeState::Partial;
         }
         let pending = self.recipes[self.next..].iter().any(|r| r.covers(item));
-        let accepted = self.receipts.iter().any(|r| has_facts(r));
+        let accepted = self.receipts.iter().any(&has_facts);
         let unavailable = self.unavailable[item as usize]
             || self
                 .receipts
