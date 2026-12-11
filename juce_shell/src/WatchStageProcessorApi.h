@@ -7,7 +7,7 @@ void stageWatchSharp (uint64_t, const KirinPerceptualView*, const KirinAbsoluteV
 void stageWatchMeterDetail (uint64_t, const KirinMeterSession*, int, bool, bool) noexcept;
 void stageWatchChainAb (uint64_t, const KirinWatchChainAbV1*) noexcept;
 void stageWatchPreNeedle (uint64_t, const hypha::metric_needle::Frame*) noexcept;
-void stageSpectrumWatchMarks (uint64_t window, const KirinWatchSpectrumMarksV1*, const KirinWatchSpectrumLowPeaksV1*) noexcept;
+void stageSpectrumWatchMarks (uint64_t window, const KirinWatchSpectrumMarksV1*, const KirinWatchSpectrumLowPeaksV1*, uint64_t authority, uint64_t format) noexcept;
 bool canShareLiveAnalysisWatch() const noexcept;
 bool pollObservatoryFrame (KirinObservatoryFrame& out) const;
 bool pollW5LevelDelta (const KirinObservatoryFrame&, KirinW5LevelDelta&, int64_t* endpoint = nullptr, uint32_t* pdc = nullptr);

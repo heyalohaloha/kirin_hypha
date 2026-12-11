@@ -170,7 +170,7 @@ private:
     std::unique_ptr<KirinAttackBandSummaryV2> drumSummary;
     std::vector<KirinSnapshotEventKey> drumNavigationKeys;
     void configureSpectrumCallbacks();
-    std::uint64_t spectrumAuthorityTicket = 0;
+    std::uint64_t spectrumAuthorityTicket = 0, spectrumFormatGeneration = 0;
     std::uint64_t sharpAuthorityTicket = 0, sharpFormatGeneration = 0;
     void updateTimePageNavigation();
     void cycleSpectrumSize();
