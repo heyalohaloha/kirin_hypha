@@ -62,6 +62,16 @@ uint8_t kirin_hypha_measure_ab_pin_response(KirinMeasureDisplayOwner *owner,
                                            uint64_t token, uint8_t slot);
 uint8_t kirin_hypha_measure_ab_response_view(const KirinMeasureDisplayOwner *owner,
                                             size_t out_size, KirinMeasureAbView *out);
+/* U31: explicit local export only. Prepared bytes die with the accepted result. */
+#define KIRIN_MEASURE_FILE_STALE 0u
+#define KIRIN_MEASURE_FILE_WRITTEN 1u
+#define KIRIN_MEASURE_FILE_IO_FAILED 2u
+typedef uint8_t (*KirinMeasureLocalWriter)(void *destination, const uint8_t *bytes, size_t len);
+uint64_t kirin_hypha_measure_file_presentation(KirinMeasureDisplayOwner *owner);
+uint64_t kirin_hypha_measure_file_prepare(KirinMeasureDisplayOwner *owner, uint64_t presentation);
+uint8_t kirin_hypha_measure_file_cancel(KirinMeasureDisplayOwner *owner, uint64_t request_id);
+uint8_t kirin_hypha_measure_file_write(KirinMeasureDisplayOwner *owner, uint64_t request_id,
+                                       KirinMeasureLocalWriter writer, void *destination);
 #ifdef __cplusplus
 }
 #endif
