@@ -1,6 +1,7 @@
 #pragma once
 
 #include "HyphaCaptureHistoryPainter.h"
+#include "HyphaSessionPresentation.h"
 #include "kirin_hypha_navigation_snapshot_ffi.h"
 #include <cmath>
 #include <functional>
@@ -160,10 +161,8 @@ private:
     {
         haveSessionCoverage = packetFrameAvailable && coverage != nullptr
             && coverage->version == 2 && coverage->struct_size == sizeof (*coverage)
-            && coverage->session.generation == generation
-            && coverage->session.measurement_epoch == epoch
-            && coverage->session.sample_rate == packetFrame.meter.sample_rate
-            && coverage->session.channels == packetFrame.meter.channels
+            && session_presentation::sameIdentity (packetFrame.meter, coverage->session)
+            && coverage->session.active_frames == packetFrame.meter.active_frames
             && coverage->session.observed_frames == packetFrame.meter.observed_frames;
         sessionCoverage = haveSessionCoverage ? *coverage : KirinMeterSessionV2 {};
     }
