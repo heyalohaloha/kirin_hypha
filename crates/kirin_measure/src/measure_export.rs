@@ -455,13 +455,11 @@ fn encode_bounded<W: Write>(doc: &MeasureDocument, sink: W) -> Result<W, ExportE
     }
     Ok(bounded.sink)
 }
-
 struct BoundedDocument<W> {
     sink: W,
     written: usize,
     exceeded: bool,
 }
-
 impl<W: Write> Write for BoundedDocument<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if bytes.len() > MAX_LOCAL_JSON_BYTES - self.written {
@@ -475,12 +473,10 @@ impl<W: Write> Write for BoundedDocument<W> {
         self.written += n;
         Ok(n)
     }
-
     fn flush(&mut self) -> io::Result<()> {
         self.sink.flush()
     }
 }
-
 /// Read a single local document through the same version, mode, numerical
 /// and per-point state checks as the writer. No file discovery or network.
 pub fn read_local_json(source: impl Read) -> Result<MeasureDocument, ExportError> {
