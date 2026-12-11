@@ -5,13 +5,7 @@ namespace hypha::observatory
 {
 namespace
 {
-bool covers (const KirinMeterSessionV2& coverage, const KirinMeterSession& meter) noexcept
-{
-    const auto& session = coverage.session;
-    return session.generation == meter.generation
-        && session.measurement_epoch == meter.measurement_epoch
-        && session.active_frames >= meter.active_frames;
-}
+using session_presentation::covers;
 
 auto displayedSummary (const KirinMeterSession& meter) noexcept
 {
