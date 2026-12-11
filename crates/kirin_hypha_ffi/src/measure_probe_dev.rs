@@ -1,12 +1,12 @@
 //! Development-only, non-RT probe reservation inside the FFI crate.
-//! No C ABI, host admission, source generation, audio callbacks, or document output.
+//! No C ABI, host admission, audio callbacks, or document output.
 use std::num::{NonZeroU32, NonZeroU64};
 
 use kirin_measure::{
-    measure_export::{Plan, Source},
+    measure_export::Source,
     measure_probe_gate::{ProbeGate, Route},
     measure_probe_post_mute::PostMute,
-    measure_probe_signal::{ProbeError, ProbeTable},
+    measure_probe_signal::ProbeTable,
     measure_probe_stages::{ProbeStages, StageState, Trial},
     measure_result_owner::{
         adapter::{RunFailure, RunState},
@@ -42,7 +42,7 @@ pub struct DevMeasureProbeReservation {
     stages: ProbeStages,
     expected_capture_frames: u64,
     sample_rate_hz: u32,
-    signal_plan: Plan,
+    reference: ProbeTable,
     _pre_gate: ProbeGate,
     _post_mute: PostMute,
     completion: Option<MeasureCompletion>,
@@ -67,7 +67,23 @@ impl DevMeasureProbeReservation {
         };
         let expected_capture_frames = context.plan.recorded_capture_frames()?;
         let sample_rate_hz = context.sample_rate_hz;
-        let signal_plan = context.plan.clone();
+        // Do not move the owner to Pending for a signal which cannot be built
+        // from its recorded plan, or raise the permitted stage level beyond it.
+        let maximum_requested = context
+            .plan
+            .levels_dbfs
+            .iter()
+            .copied()
+            .chain(context.plan.sync_prefix.map(|prefix| prefix.peak_dbfs))
+            .reduce(f64::max)?;
+        let requested_cdbfs = maximum_requested * 100.0;
+        if !requested_cdbfs.is_finite() || (requested_cdbfs - f64::from(limit_cdbfs)).abs() > 1e-8 {
+            return None;
+        }
+        let reference = context
+            .plan
+            .build_recorded_probe_reference(sample_rate_hz)
+            .ok()?;
         let completion = owner.begin_local_result(context, planned_points)?;
         // The mutable owner is exclusive throughout this reservation; this is
         // the generation just issued by begin_local_result, not a UI selection.
@@ -80,7 +96,7 @@ impl DevMeasureProbeReservation {
             stages,
             expected_capture_frames,
             sample_rate_hz,
-            signal_plan,
+            reference,
             _pre_gate: ProbeGate::default(),
             _post_mute: PostMute::default(),
             completion: Some(completion),
@@ -98,9 +114,8 @@ impl DevMeasureProbeReservation {
     /// Reference for the non-RT worker, always from the source plan already
     /// reserved for this exact result. This is not proof that PRE emitted it.
     /// Never use this generated table as a substitute for capture evidence.
-    pub fn planned_reference(&self) -> Result<ProbeTable, ProbeError> {
-        self.signal_plan
-            .build_recorded_probe_reference(self.sample_rate_hz)
+    pub fn planned_reference(&self) -> &ProbeTable {
+        &self.reference
     }
 
     /// Non-RT preparation for one independent, future POST repeat.
