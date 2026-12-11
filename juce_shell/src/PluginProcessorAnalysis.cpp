@@ -341,6 +341,19 @@ bool KirinHyphaProcessorBase::pollMidSideSpectrum (KirinMidSideSpectrumView& out
                                                        continuity != nullptr ? continuity : &ignored);
 }
 
+void KirinHyphaProcessorBase::stageWatchSharp (uint64_t window, const KirinPerceptualView* pair,
+    const KirinAbsoluteView* absolute, const KirinWatchSharpNeedleV1* needle, bool needleMode) noexcept
+{
+    if (role != Role::Post || ! window || watchWindows.selectedId() != window) return;
+    const juce::ScopedTryLock lock (handleLock);
+    if (! lock.isLocked() || hyphaHandle == nullptr) return;
+    const bool active = heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+        && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+    const bool pairOk = active && ! analysisPairingLoopBlocked();
+    kirin_hypha_watch_time_sharp (hyphaHandle, pairOk ? pair : nullptr,
+        active ? absolute : nullptr, active ? needle : nullptr, needleMode);
+}
+
 bool KirinHyphaProcessorBase::pollPerceptual (KirinPerceptualView& out) const
 {
     if (role != Role::Post)

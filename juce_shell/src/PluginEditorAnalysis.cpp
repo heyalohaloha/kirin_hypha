@@ -317,7 +317,10 @@ bool KirinHyphaEditor::refreshAnalysisViews (
             absoluteView.setSignalActive (liveInput);
             absoluteView.setAnalysisOwnerNames (ownerNames);
             KirinAbsoluteBatch batch {};
-            if (processorRef.pollAbsoluteBatch (batch)) absoluteView.setBatch (batch);
+            const auto received = processorRef.pollAbsoluteBatch (batch);
+            if (received) absoluteView.setBatch (batch);
+            processorRef.stageWatchSharp (watchWindowId, nullptr,
+                received && liveInput && ! informationBlockedByBlind() ? &batch.latest : nullptr, nullptr, false);
         }
         else
         {
@@ -326,7 +329,10 @@ bool KirinHyphaEditor::refreshAnalysisViews (
             perceptualView.setPairingLoopBlock (processorRef.analysisPairingLoopBlock());
             perceptualView.presentationTick();
             KirinPerceptualBatch batch {};
-            if (processorRef.pollPerceptualBatch (batch)) perceptualView.setBatch (batch);
+            const auto received = processorRef.pollPerceptualBatch (batch);
+            if (received) perceptualView.setBatch (batch);
+            processorRef.stageWatchSharp (watchWindowId,
+                received && liveInput && ! informationBlockedByBlind() ? &batch.latest : nullptr, nullptr, nullptr, false);
         }
     }
     else if (analysisPage == AnalysisPage::absolute)

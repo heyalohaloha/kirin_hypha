@@ -95,7 +95,7 @@ public:
     bool pollRecordDisplay (KirinRecordDisplay& out) const; bool pollMeterSession (KirinMeterSession& out) const;
     bool pollRecordWavBindingWaiting (bool& waiting) const;
     void stageWatchTimePair (uint64_t window, bool eligible, const KirinObservatoryFrame* level) noexcept;
-    void stageWatchRunSummary (uint64_t window, const KirinWatchRunSummaryV1*) noexcept;
+    void stageWatchRunSummary (uint64_t window, const KirinWatchRunSummaryV1*) noexcept; void stageWatchSharp (uint64_t, const KirinPerceptualView*, const KirinAbsoluteView*, const KirinWatchSharpNeedleV1*, bool) noexcept;
     bool pollObservatoryFrame (KirinObservatoryFrame& out) const;
     bool pollW5LevelDelta (const KirinObservatoryFrame&, KirinW5LevelDelta&, int64_t* endpoint = nullptr, uint32_t* pdc = nullptr);
     bool pollLevelSnapshot (KirinLevelSnapshot& out,

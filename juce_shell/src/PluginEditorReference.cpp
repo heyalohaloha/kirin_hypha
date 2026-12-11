@@ -226,7 +226,13 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
                                                   bool frameAvailable, int observedPairState)
 {
     auto runtime = processorRef.referenceAuditionSnapshot();
-    hypha::lu_editor::refreshPost (observatoryView, processorRef, runtime, observedPairState); // the VU's LU face reads its 0 here
+    const auto needle = hypha::lu_editor::refreshPost (observatoryView, processorRef, runtime, observedPairState);
+    const KirinWatchSharpNeedleV1 sharp { needle.context.referenceRevision, needle.median, hypha::metric_needle::reading (needle).own };
+    const auto showSharp = observatoryView.hybridVuVisible() && observatoryView.metricFaceActive()
+        && needle.face == hypha::metric_needle::Face::sharp && needle.status == hypha::metric_needle::Status::ready
+        && needle.context.playing && processorRef.licenseIsOs() && runtime.libraryReceived
+        && ! informationBlockedByBlind();
+    processorRef.stageWatchSharp (watchWindowId, nullptr, nullptr, showSharp ? &sharp : nullptr, true);
     const auto& checkSelection = runtime.checkSelection ? *runtime.checkSelection : runtime;
     const auto& versionSelection = runtime.versionSelection ? *runtime.versionSelection : runtime;
     const auto& referenceSelection = runtime.referenceSelection ? *runtime.referenceSelection : runtime;

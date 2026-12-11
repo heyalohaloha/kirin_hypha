@@ -24,7 +24,7 @@ inline void configure (observatory::View& view, KirinHyphaProcessorBase& process
     { processor.setLuChoicePreference (lu_needle::packChoice (luFace, window)); };
 }
 
-inline void refreshPost (observatory::View& view, KirinHyphaProcessorBase& processor,
+inline metric_needle::Frame refreshPost (observatory::View& view, KirinHyphaProcessorBase& processor,
                          const reference_audition::Snapshot& runtime, int observedPairState)
 {
     syncChoice (view, processor);
@@ -34,7 +34,9 @@ inline void refreshPost (observatory::View& view, KirinHyphaProcessorBase& proce
     view.lu().setFacts (facts);
     const auto face = processor.metricFacePreference();
     processor.setReferenceMetricObservationEnabled (readable && metric_needle::metric (face));
-    view.setMetricFrame (metric_editor::facts (processor, runtime, face, observedPairState));
+    auto needle = metric_editor::facts (processor, runtime, face, observedPairState);
+    view.setMetricFrame (needle);
+    return needle;
 }
 
 inline void refreshPre (observatory::View& view, KirinHyphaProcessorBase& processor)
