@@ -8,7 +8,7 @@
 #include "reference_audition/ReferenceWatchVersion.h"
 #include "HyphaReferenceComponent.h"
 #include "HyphaReferenceStages.h"
-#include "HyphaWatchReferenceState.h"
+#include "HyphaWatchReferenceMatch.h"
 #endif
 
 void KirinHyphaProcessorBase::clearReferenceWatchMetersLocked() noexcept
@@ -208,6 +208,8 @@ void KirinHyphaProcessorBase::stageReferenceWatchOutputsLocked (const juce::Stri
     {
         const auto state = hypha::watch_reference_state::capture (*runtime, roleName, revision);
         kirin_hypha_watch_reference_state (hyphaHandle, state.role ? &state : nullptr, state.role ? sizeof (state) : 0);
+        const auto match = hypha::watch_reference_match::capture (*runtime, revision);
+        kirin_hypha_watch_reference_match (hyphaHandle, match.role ? &match : nullptr, match.role ? sizeof (match) : 0);
     }
     const auto& stage = referenceWatchSeriesStage;
     auto& prior = referenceWatchSeriesSent;
