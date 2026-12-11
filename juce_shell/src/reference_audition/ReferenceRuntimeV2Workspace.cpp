@@ -84,7 +84,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             appendPlaybackIdentity (key, juce::String (channels));
             return key == audible.playbackIdentity ? 0 : 1;
         }
-
         std::int64_t outputSample (std::int64_t sourceSample, std::int64_t sourceRate,
                                    std::int64_t outputRate)
         {
@@ -95,7 +94,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         }
 
     }
-
     void RuntimeV2Controller::refreshWorkspace (const Configuration& configuration,
                                                 std::int64_t nowMs)
     {
@@ -123,11 +121,13 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         if (loaded.workspace == nullptr || loaded.rejectionCode == "reference_library_rejected"
             || loaded.rejectionCode == "reference_manifest_rejected")
         {
+            const juce::ScopedLock lock (stateLock);
+            if (requestedConfiguration.generation != configuration.generation
+                || requestedSelection.generation != selection.generation) return;
             failClosedToA();
             Snapshot next;
             if (loaded.workspace != nullptr)
             {
-                const juce::ScopedLock lock (stateLock);
                 // Only catalog presentation survives rejection; measured readiness and playback authority end.
                 const auto& previous = currentSnapshot;
                 next.presets = previous.presets; next.checks = previous.checks;
@@ -195,6 +195,9 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             libraryReceivedWriter.observe (configuration.identity, *workspace, nowMs);
         appliedSelectionGeneration.store (selection.generation, std::memory_order_release);
         const auto missingSelection = [&] (bool libraryVersionOmitted = false) {
+            const juce::ScopedLock lock (stateLock);
+            if (requestedConfiguration.generation != configuration.generation
+                || requestedSelection.generation != selection.generation) return;
             failClosedToA (libraryVersionOmitted);
             Snapshot next;
             next.state = RuntimeState::waiting;
