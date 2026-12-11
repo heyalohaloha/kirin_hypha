@@ -45,11 +45,18 @@ pub(super) enum RepeatProgress {
 impl PostRepeatLease {
     // Non-RT only: a sealed producer is not yet a worker-received capture.
     fn invalidate_unreceived(&self) {
-        let _ = self
-            .phase
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |phase| {
-                matches!(phase, OPEN | SEALED).then_some(INVALID)
-            });
+        let mut phase = self.phase.load(Ordering::Acquire);
+        while matches!(phase, OPEN | SEALED) {
+            match self.phase.compare_exchange_weak(
+                phase,
+                INVALID,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return,
+                Err(observed) => phase = observed,
+            }
+        }
     }
 
     fn expire(&self) {
