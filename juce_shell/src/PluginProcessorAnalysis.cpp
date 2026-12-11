@@ -266,7 +266,7 @@ void KirinHyphaProcessorBase::stageWatchPsb (uint64_t window, const KirinPsbView
     if (! sl.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window
         || format == 0 || format != watchViewEngineGeneration() || authority != restoreOrPairTicket()) return;
     const bool eligible = canShareLiveAnalysisWatch()
-        && analysisPairingLoopBlock() != live_compare::LoopPairingBlock::auCycle;
+        && analysisPairingLoopBlock() != hypha::live_compare::LoopPairingBlock::auCycle;
     if (! eligible || ! busyWhileShown)
         kirin_hypha_watch_spectrum_psb (hyphaHandle, eligible ? shown : nullptr,
                                       eligible && shown != nullptr ? sizeof (*shown) : 0);
