@@ -51,6 +51,7 @@ struct Wire {
 pub(super) struct Stamp {
     at: Instant,
     revision: u64,
+    role: u8,
     json: String,
     expired: Option<(u64, Instant)>,
 }
@@ -143,6 +144,7 @@ impl WatchMetadata {
                 None
             };
             let revision = p.revision;
+            let role = p.role;
             row.reference_lu
                 .as_ref()
                 .filter(|r| r.revision() == revision)?;
@@ -152,6 +154,7 @@ impl WatchMetadata {
             Some(Arc::new(Stamp {
                 at: now,
                 revision,
+                role,
                 json,
                 expired,
             }))
@@ -161,8 +164,18 @@ impl WatchMetadata {
         }
     }
 }
-pub(super) fn append(wire: &mut String, row: &Metadata, now: Instant, max: usize) {
-    let Some(p) = row.reference_match.as_ref() else {
+pub(super) fn append(
+    wire: &mut String,
+    row: &Metadata,
+    now: Instant,
+    max: usize,
+    local_b_only: bool,
+) {
+    let Some(p) = row
+        .reference_match
+        .as_ref()
+        .filter(|p| !local_b_only || p.role == 1)
+    else {
         return;
     };
     const KEY: &str = ",\"reference_match\":";

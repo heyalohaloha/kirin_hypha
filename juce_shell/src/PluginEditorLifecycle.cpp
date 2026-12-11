@@ -212,6 +212,21 @@ void KirinHyphaEditor::timerCallback()
    #endif
 }
 
+void KirinHyphaEditor::applyObservedEditorSize (std::uint32_t stamp, hypha::observatory::EditorSize size)
+{
+    if (editorSizeStoredStamp != stamp)
+    {
+        editorSizeStateDirty = false;
+       #if ! KIRIN_HYPHA_PRE_DISPLAY
+        // Return to the host's newly restored size, not the pre-REF one.
+        if (referenceHoldsEditorSize()) referenceReturnSize = { size.width, size.height };
+       #endif
+    }
+    editorSizeStoredStamp = stamp;
+    editorSizeWritten = size;
+    setSize (size.width, size.height);
+}
+
 void KirinHyphaEditor::commitEditorSizeStateIfSettled (bool force)
 {
     constexpr double settleSeconds = 0.2;
