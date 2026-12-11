@@ -13,6 +13,7 @@ pub use meter_pre_needle::PreNeedleInput;
 mod meter_run_summary;
 pub use meter_run_summary::RunSummaryInput;
 mod mix_display;
+mod optional_view_facts;
 mod owned_file;
 mod permission;
 mod playback_passes;
@@ -36,7 +37,9 @@ pub use reference_version::{ReferenceVersionPart, VersionInput, VersionPairInput
 mod reference_compare;
 pub use reference_compare::ReferenceCompare;
 mod reference_lu;
+mod reference_lu_detail;
 pub use reference_lu::{ReferenceLu, ReferenceLuWindow, ReferenceLuZero};
+pub use reference_lu_detail::ReferenceLuDetailInput;
 mod reference_meters;
 pub use reference_meters::{ReferenceMeterInput, ReferenceMeters};
 #[cfg(test)]
@@ -116,6 +119,7 @@ struct Metadata {
     name: Option<String>,
     measurement: Option<Measurement>,
     reference_lu: Option<ReferenceLu>,
+    reference_lu_detail: Option<Arc<reference_lu_detail::Stamp>>,
     reference_compare: Option<ReferenceCompare>,
     reference_meters: Option<Arc<reference_wire_parts::StampedMeters>>,
     reference_series: reference_series::SeriesState,
@@ -190,6 +194,7 @@ impl WatchMetadata {
                     // Retire in the published row, not just the display cache.
                     // A tick between setters must never re-admit the old C data.
                     row.reference_compare = None;
+                    row.reference_lu_detail = None;
                     row.reference_meters = None;
                     row.reference_series = reference_series::SeriesState::default();
                 }
