@@ -136,17 +136,18 @@ impl TimeComparisonState {
             self.fail_without_pre(TimeComparisonReason::Waiting);
             return;
         };
-        self.pre_progress = Some((pre_latest.span, pre_latest.run, pre_latest.observed));
+        let pre_progress = Some((pre_latest.span, pre_latest.run, pre_latest.observed));
         if post.iter().any(|p| !p.wire.valid(latest.wire.span))
             || !latest.wire.span.valid()
             || latest.wire.span.sample_rate != pre.span.sample_rate
             || latest.wire.span.channels != pre.span.channels
         {
-            self.fail(TimeComparisonReason::Incompatible);
+            self.fail_without_pre(TimeComparisonReason::Incompatible);
             history.reset();
             return;
         }
         if !pre.clock_compatible(post) {
+            self.pre_progress = pre_progress;
             // Different latest transport starts can be publication lag across a wrap. Retain
             // the accumulated pass displacement: equal start numbers on later passes do not
             // authorize a new correspondence. Source/span changes still retire it below.
@@ -192,6 +193,9 @@ impl TimeComparisonState {
             self.pre_span = Some(pre.span);
             self.post_span = Some(latest.wire.span);
         }
+        // Set this after the scope reset; the first real progress of the new
+        // PRE must not disappear along with the old comparison state.
+        self.pre_progress = pre_progress;
         self.pre_admission_floor = if (pre_changed && post_changed) || common_seek {
             0
         } else {
