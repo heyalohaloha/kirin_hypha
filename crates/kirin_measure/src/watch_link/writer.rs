@@ -332,9 +332,11 @@ impl Writer {
                 frame,
                 now,
                 revision.filter(|_| mix_insert_at.is_some()),
-                !self.suppress_signal_view_facts,
-                !self.suppress_meter_view_facts,
-                !self.suppress_pair_view_facts,
+                optional_view_facts::Scope {
+                    live_signal: !self.suppress_signal_view_facts,
+                    live_meter: !self.suppress_meter_view_facts,
+                    ordinary_pair: !self.suppress_pair_view_facts,
+                },
             );
         }
         let reverse = (!defer_view).then(|| ReverseProjection {

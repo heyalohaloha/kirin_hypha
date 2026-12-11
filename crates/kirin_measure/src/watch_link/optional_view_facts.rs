@@ -1,16 +1,26 @@
 //! Additive and independently bounded facts, downstream of the normal Watch envelope.
 use super::*;
 use std::time::Instant;
+
+pub(super) struct Scope {
+    pub(super) live_signal: bool,
+    pub(super) live_meter: bool,
+    pub(super) ordinary_pair: bool,
+}
+
 pub(super) fn append(
     wire: &mut String,
     row: &Metadata,
     frame: &Frame<'_>,
     now: Instant,
     selected_mix_revision: Option<u64>,
-    live_signal: bool,
-    live_meter: bool,
-    ordinary_pair: bool,
+    scope: Scope,
 ) {
+    let Scope {
+        live_signal,
+        live_meter,
+        ordinary_pair,
+    } = scope;
     if frame.blind || frame.opened.is_none() {
         return;
     }
