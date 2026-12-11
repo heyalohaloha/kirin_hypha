@@ -104,8 +104,12 @@ void paintEvidence (juce::Graphics& g, const Presentation& p, juce::Rectangle<in
             const auto reason = reasonText (lane.reason, true);
             const auto finish = finishText (raw.finish);
             line (reason.isEmpty() || reason == finish ? finish : reason + words (" / ", u8" ／ ") + finish);
-            line (words ("Requested ", u8"調べた区間：") + juce::String (raw.requested_start) + juce::String::fromUTF8 (u8"…") + juce::String (raw.requested_end));
-            line (words ("Measured ", u8"測れた区間：") + juce::String (raw.actual_start) + juce::String::fromUTF8 (u8"…") + juce::String (raw.actual_end));
+            const auto bounds = [capture] (std::int64_t start, std::int64_t end) {
+                if (! capture && end <= start) return juce::String::fromUTF8 (u8"—");
+                return juce::String (start) + juce::String::fromUTF8 (u8"…") + juce::String (end);
+            };
+            line (words ("Requested ", u8"測定を指定した区間：") + bounds (raw.requested_start, raw.requested_end));
+            line (words ("Measured ", u8"測れた区間：") + bounds (raw.actual_start, raw.actual_end));
         }
         if (p.header.band != 0 && lane.resolution > 0)
             line (words ("Resolution ", u8"測れる細かさ：") + factNumber (lane.resolution) + " "
