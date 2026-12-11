@@ -75,6 +75,24 @@ macro_rules! auto_metric {
     };
 }
 
+/// SOUND-only vocabulary; this does not add AUTO stages or persisted legacy fields.
+pub const SOUND_CONTRAST_METRICS: [AutoMetricMetadata; 2] = [
+    auto_metric!(
+        "spectral_contrast",
+        Decibels,
+        "コントラスト",
+        "Contrast",
+        false
+    ),
+    auto_metric!(
+        "loudness_share",
+        Percent,
+        "ラウドネスへの寄与",
+        "Contribution to loudness",
+        false
+    ),
+];
+
 impl AutoItem {
     /// Map every inventory variant without relying on its numeric discriminant.
     /// An empty candidate list requires a qualified analyzer/basis, not a
