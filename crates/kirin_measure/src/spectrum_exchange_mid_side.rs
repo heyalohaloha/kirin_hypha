@@ -138,6 +138,22 @@ impl SpectrumCoordinator {
         };
     }
 
+    fn expire_mid_side_on_busy(&self, now: Instant) {
+        let expired = self
+            .mid_side_presentation
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .advanced_at
+            .is_some_and(|at| now.saturating_duration_since(at) >= PRESENTATION_HOLD);
+        if expired {
+            let mut view = self.mid_side_view.lock().unwrap_or_else(|p| p.into_inner());
+            if view.status == SpectrumViewStatus::Active {
+                view.status = SpectrumViewStatus::WarmingUp;
+                view.frame = None;
+            }
+        }
+    }
+
     pub(super) fn store_mid_side_in_use(
         &self,
         analysis_owner_names: [String; crate::ANALYSIS_SLOT_COUNT],
@@ -173,14 +189,19 @@ impl SpectrumCoordinator {
         if !enabled {
             return false;
         }
-        let Some(frame) = self.runtime.try_mid_side_frame() else {
-            return true;
-        };
+        let frame = self.runtime.try_mid_side_frame();
         self.with_visible_post_session(generation, |_| {
             if !self.runtime.mid_side_enabled() {
                 return false;
             }
-            self.store_mid_side_runtime_frame(frame, self.clock_now());
+            let now = self.clock_now();
+            if let Some(frame) = frame {
+                self.store_mid_side_runtime_frame(frame, now);
+            } else {
+                // Contention is not missing audio, but it is not a lease
+                // renewal either. Keep only the still-fresh cached fact.
+                self.expire_mid_side_on_busy(now);
+            }
             true
         })
         .unwrap_or(false)
