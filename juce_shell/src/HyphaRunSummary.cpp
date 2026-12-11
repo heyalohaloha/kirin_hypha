@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 
 namespace hypha::run_summary
@@ -51,26 +52,28 @@ struct Accumulator
     WeightedRange correlation;
     WeightedRange psr;
 
-    explicit Accumulator (const KirinMeterHistoryEntry& entry)
+    explicit Accumulator (const KirinMeterHistoryEntry& entry, const std::uint16_t* validCounts = nullptr)
     {
         summary.measurementEpoch = entry.measurement_epoch;
         summary.generation = entry.generation;
         summary.runId = entry.run_id;
         summary.firstObservedFrames = entry.first_observed_frames;
-        add (entry);
+        add (entry, validCounts);
     }
 
-    void add (const KirinMeterHistoryEntry& entry)
+    void add (const KirinMeterHistoryEntry& entry, const std::uint16_t* validCounts)
     {
         summary.lastObservedFrames = entry.last_observed_frames;
         const auto observations = static_cast<std::uint64_t> (entry.observation_count);
         summary.observationCount += observations;
         for (std::size_t channel = 0; channel < summary.clipEvents.size(); ++channel)
             summary.clipEvents[channel] += entry.clip_event_count[channel];
-        momentary.add (entry.lufs_m, observations);
-        shortTerm.add (entry.lufs_s, observations);
-        correlation.add (entry.correlation, observations);
-        psr.add (entry.psr, observations);
+        const auto weight = [&] (std::size_t field)
+        { return validCounts == nullptr ? observations : static_cast<std::uint64_t> (validCounts[field]); };
+        momentary.add (entry.lufs_m, weight (0));
+        shortTerm.add (entry.lufs_s, weight (1));
+        correlation.add (entry.correlation, weight (3));
+        psr.add (entry.psr, weight (4));
         if (std::isfinite (entry.true_peak.max))
         {
             summary.maximumTruePeak = summary.truePeakAvailable
@@ -270,7 +273,8 @@ double durationSeconds (const Summary& run, double sampleRate) noexcept
             + sampleRate / 10.0) / sampleRate;
 }
 
-Result summarize (const std::vector<KirinMeterHistoryEntry>& history)
+static Result summarizeWithCounts (const std::vector<KirinMeterHistoryEntry>& history,
+                                   const std::vector<KirinTimeHistoryEntryV2>* typed)
 {
     Result result;
     if (history.empty()) return result;
@@ -292,7 +296,9 @@ Result summarize (const std::vector<KirinMeterHistoryEntry>& history)
         allExact = allExact && firstKnown;
     }
 
-    Accumulator current (history.front());
+    const auto counts = [typed] (std::size_t i) -> const std::uint16_t*
+    { return typed == nullptr ? nullptr : std::data ((*typed)[i].valid_count); };
+    Accumulator current (history.front(), counts (0));
     auto previousEnd = history.front().last_timeline_endpoint_samples;
     for (std::size_t index = 1; index < history.size(); ++index)
     {
@@ -300,7 +306,7 @@ Result summarize (const std::vector<KirinMeterHistoryEntry>& history)
         if (! sameRun (entry, current))
         {
             result.runs.push_back (current.finish());
-            current = Accumulator (entry);
+            current = Accumulator (entry, counts (index));
         }
         else
         {
@@ -308,7 +314,7 @@ Result summarize (const std::vector<KirinMeterHistoryEntry>& history)
                 && previousEnd != unavailable
                 && entry.first_timeline_endpoint_samples < previousEnd)
                 return {};
-            current.add (entry);
+            current.add (entry, counts (index));
         }
         previousEnd = entry.last_timeline_endpoint_samples;
     }
@@ -318,6 +324,42 @@ Result summarize (const std::vector<KirinMeterHistoryEntry>& history)
                            result.runs.end() - static_cast<std::ptrdiff_t> (maximumCachedRuns));
     result.exactTimeline = allExact && ! result.runs.empty();
     return result;
+}
+
+Result summarize (const std::vector<KirinMeterHistoryEntry>& history)
+{
+    return summarizeWithCounts (history, nullptr);
+}
+
+Result summarizeTyped (const std::vector<KirinTimeHistoryEntryV2>& history)
+{
+    std::vector<KirinMeterHistoryEntry> normalized;
+    normalized.reserve (history.size());
+    for (const auto& entry : history)
+    {
+        if (std::any_of (std::begin (entry.valid_count), std::end (entry.valid_count),
+                        [&] (auto n) { return n > entry.total_count; }))
+            return {};
+        KirinMeterHistoryEntry row {};
+        row.measurement_epoch = entry.epoch; row.generation = entry.generation; row.run_id = entry.run;
+        row.first_observed_frames = entry.first_observed; row.last_observed_frames = entry.last_observed;
+        row.first_timeline_endpoint_samples = entry.first_endpoint; row.last_timeline_endpoint_samples = entry.last_endpoint;
+        row.observation_count = entry.total_count; row.resolution = entry.resolution;
+        std::copy (std::begin (entry.clip_events), std::end (entry.clip_events), std::begin (row.clip_event_count));
+        const auto range = [&] (std::size_t i) -> KirinMeterHistoryRange
+        {
+            if (entry.valid_count[i] == 0)
+            {
+                const auto missing = std::numeric_limits<double>::quiet_NaN();
+                return { missing, missing, missing };
+            }
+            return { entry.ranges[i].min, entry.ranges[i].max, entry.ranges[i].mean };
+        };
+        row.lufs_m = range (0); row.lufs_s = range (1); row.true_peak = range (2);
+        row.correlation = range (3); row.psr = range (4);
+        normalized.push_back (row);
+    }
+    return summarizeWithCounts (normalized, &history);
 }
 
 int visibleRowCount (int width) noexcept

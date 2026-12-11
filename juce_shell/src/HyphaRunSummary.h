@@ -9,6 +9,7 @@
 
 #include "HyphaPresentationContext.h"
 #include "kirin_hypha_ffi.h"
+#include "kirin_hypha_navigation_snapshot_ffi.h"
 
 namespace hypha::run_summary
 {
@@ -53,6 +54,7 @@ struct Result
 // Consumes one already-selected TIME resolution. Unknown-clock observations remain one natural
 // run, while exactTimeline is asserted only when every observation has a valid DAW sample span.
 Result summarize (const std::vector<KirinMeterHistoryEntry>& history);
+Result summarizeTyped (const std::vector<KirinTimeHistoryEntryV2>& history);
 
 int visibleRowCount (int width) noexcept;
 double durationSeconds (const Summary&, double sampleRate) noexcept;

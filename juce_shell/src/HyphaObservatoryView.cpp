@@ -176,7 +176,7 @@ void View::setTimeRange (TimeRange value)
     invalidateSessionPresentation();
     timeRange = value;
     history.clear();
-    runSummary = {};
+    clearRunSummary();
     levelHistoryPointer.reset();
     hoveredLevelHistoryIndex.reset();
     updateControls();
@@ -192,7 +192,7 @@ void View::setTarget (ObservationTarget value)
     selectedTarget = value;
     levelInspection.clear();
     history.clear();
-    runSummary = {};
+    clearRunSummary();
     levelHistoryPointer.reset();
     hoveredLevelHistoryIndex.reset();
     updateControls();
@@ -287,7 +287,7 @@ void View::setHistory (std::vector<KirinMeterHistoryEntry> entries)
         && std::equal (history.begin(), history.end(), entries.begin(),
                        [] (const auto& a, const auto& b) { return observation_equality::same (a, b); }))
         return;
-    history = std::move (entries);
+    history = std::move (entries); runHistoryRevision.reset();
     runSummary = target() == ObservationTarget::absolute
         ? run_summary::summarize (history) : run_summary::Result {};
     refreshLevelHistoryHover();
@@ -337,7 +337,7 @@ void View::cycleTimeRange()
         onTimeRangeChange (timeRange);
     updateControls();
     history.clear();
-    runSummary = {};
+    clearRunSummary();
     repaint (bodyArea);
 }
 

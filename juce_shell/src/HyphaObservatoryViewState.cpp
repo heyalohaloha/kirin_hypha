@@ -51,7 +51,7 @@ void View::setAnalysisPage (analysis_navigation::Page page)
     retireTimePresentation (true);
     invalidateSessionPresentation();
     analysisPage = page;
-    history.clear(); runSummary = {};
+    history.clear(); clearRunSummary();
     updateControls(); resized(); repaint();
 }
 
@@ -204,7 +204,16 @@ void View::setRunSummaryMode (bool active)
     if (showRunSummary == active)
         return;
     showRunSummary = active;
+    clearRunSummary();
     repaint (bodyArea);
+}
+
+void View::adoptRunHistory (std::uint64_t revision, const std::vector<KirinTimeHistoryEntryV2>& rows)
+{
+    if (runHistoryRevision == revision) return;
+    runSummary = target() == ObservationTarget::absolute ? run_summary::summarizeTyped (rows) : run_summary::Result {};
+    runHistoryRevision = revision;
+    if (showRunSummary) repaint (bodyArea);
 }
 
 juce::Rectangle<int> View::analysisBodyBounds() const noexcept
