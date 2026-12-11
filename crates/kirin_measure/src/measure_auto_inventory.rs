@@ -1,7 +1,10 @@
 //! Non-RT AUTO inventory. A plan is not capture authority and carries no fake results.
 use std::num::NonZeroU32;
 
-use crate::measure_result_owner::MeasureTicket;
+use crate::{
+    measure_auto_grid::{AutoGainGrid, RefinementPoint},
+    measure_result_owner::MeasureTicket,
+};
 
 #[repr(usize)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -225,6 +228,7 @@ pub struct AutoInventory {
     ticket: MeasureTicket,
     rows: [AutoItemState; AUTO_ORDER.len()],
     closed: bool,
+    static_refinement_reserved: bool,
 }
 
 impl AutoInventory {
@@ -247,6 +251,7 @@ impl AutoInventory {
             ticket,
             rows,
             closed: false,
+            static_refinement_reserved: false,
         }
     }
 
@@ -276,6 +281,34 @@ impl AutoInventory {
             AutoItemState::Planned { evaluated, planned }
         };
         true
+    }
+
+    /// Reserve the deduplicated refinement points once the same run's coarse
+    /// static-transfer pass is accounted for. Points remain planned (not
+    /// measured); this does not emit audio or issue a new measurement ticket.
+    pub fn reserve_static_refinement(
+        &mut self,
+        ticket: MeasureTicket,
+        coarse: &AutoGainGrid,
+    ) -> Option<Vec<RefinementPoint>> {
+        if self.closed || self.static_refinement_reserved || ticket != self.ticket {
+            return None;
+        }
+        let row = &mut self.rows[AutoItem::StaticTransfer as usize];
+        let AutoItemState::Observed { points: completed } = *row else {
+            return None;
+        };
+        let points = coarse.refinement_points(ticket)?;
+        let more = u32::try_from(points.len()).ok()?;
+        if more != 0 {
+            let planned = NonZeroU32::new(completed.get().checked_add(more)?)?;
+            *row = AutoItemState::Planned {
+                evaluated: completed.get(),
+                planned,
+            };
+        }
+        self.static_refinement_reserved = true;
+        Some(points)
     }
 
     /// Closing freezes what was observed. It is not a guarantee of valid
