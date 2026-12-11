@@ -159,11 +159,12 @@ public:
             if (! out[ch]) { audioReader.reset(); return noOutput(); }
         if (! audioReader.assemble (*receiver, frames, channels, nowNs)) return noOutput();
         beforeOutput(); // release the pre-audition observer before touching the buffer
+        // Stop retires active first; the later selection/state changes are separate.
         if (! selected.load (std::memory_order_acquire)
             || state.load (std::memory_order_acquire) != State::audioValid
             || selectionRevision.load (std::memory_order_acquire) != revision
             || gain.load (std::memory_order_acquire) != attenuation
-            || ! audioReader.current (*receiver, nowNs))
+            || ! audioReader.current (*receiver, nowNs) || ! armed())
         { audioReader.reset(); return noOutput(); }
         for (int i = 0; i < frames; ++i)
             for (int ch = 0; ch < channels; ++ch)
