@@ -53,6 +53,9 @@ typedef struct {
 bool kirin_hypha_poll_w5_level_delta(const KirinHypha*, const KirinW5Binding*,
     uint64_t post_ticket, uint64_t measurement_epoch, uint64_t meter_generation,
     uint64_t observed_frames, KirinW5LevelDelta*);
+bool kirin_hypha_poll_w5_level_delta_watch(const KirinHypha*, const KirinW5Binding*,
+    uint64_t post_ticket, uint64_t measurement_epoch, uint64_t meter_generation,
+    uint64_t observed_frames, KirinW5LevelDelta*, int64_t* endpoint);
 #ifdef __cplusplus
 }
 #endif

@@ -338,6 +338,7 @@ pub(super) fn joined(now: Instant) -> (TimeRawPoint, Authority, TimeComparisonVi
         post_run: 8,
         cutoff: 48000,
         point: Some(point.clone()),
+        paired_pre: None,
         reason: TimeComparisonReason::Active,
         reference_window_pending: false,
         history: Vec::new(),

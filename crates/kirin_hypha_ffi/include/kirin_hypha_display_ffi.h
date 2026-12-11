@@ -1,5 +1,6 @@
 #pragma once
 #include "kirin_hypha_ffi.h"
+#include "kirin_hypha_w5.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,6 +20,10 @@ bool kirin_hypha_poll_meter_display(KirinHypha* handle, KirinWatchDisplay* out);
 
 /* UI only. Retains the normalized shares, never dB; null withdraws. */
 void kirin_hypha_watch_spectrum_psb(KirinHypha*, const KirinPsbView*, size_t);
+
+/* Optional current exact TIME pair or independent current W5 LEVEL proof. */
+void kirin_hypha_watch_time_pair_proof(KirinHypha*, bool live, uint8_t native_block,
+    const KirinW5LevelDelta*, int64_t w5_endpoint, uint32_t pdc_samples);
 
 #ifdef __cplusplus
 }

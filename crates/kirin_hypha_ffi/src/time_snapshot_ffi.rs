@@ -466,3 +466,6 @@ mod current_tests;
 #[cfg(test)]
 #[path = "time_snapshot_ffi_tests.rs"]
 mod tests;
+
+#[path = "watch_time_pair_ffi.rs"]
+mod watch_time_pair;
