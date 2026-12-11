@@ -7,7 +7,9 @@ mod focus;
 mod meter_detail;
 mod meter_display;
 pub use meter_detail::MeterDetailPrefs;
+mod meter_pre_needle;
 mod meter_pre_space;
+pub use meter_pre_needle::PreNeedleInput;
 mod meter_run_summary;
 pub use meter_run_summary::RunSummaryInput;
 mod mix_display;
@@ -121,6 +123,7 @@ struct Metadata {
     spectrum_compare: Option<Arc<spectrum_compare::StampedCompare>>,
     meter_run_summary: Option<Arc<meter_run_summary::StampedRun>>,
     meter_detail_prefs: Option<Arc<meter_detail::StampedPrefs>>,
+    meter_pre_needle: Option<Arc<meter_pre_needle::Stamp>>,
     time_pair_proof: Option<Arc<time_pair_proof::StampedTimePair>>,
     time_sharp: Option<Arc<time_sharp::Stamp>>,
     sharp_needle: Option<Arc<time_sharp::Stamp>>,
@@ -297,6 +300,7 @@ impl WatchMetadata {
                 row.sharp_needle = None;
                 row.meter_run_summary = None;
                 row.meter_detail_prefs = None;
+                row.meter_pre_needle = None;
                 row.spectrum_marks = None;
                 row.spectrum_psb = None;
                 row.spectrum_low_peaks = None;

@@ -348,6 +348,9 @@ impl Writer {
         if !frame.blind && frame.opened.is_some() {
             if let Some((view, _)) = frame.view {
                 time_sharp::append(&mut wire, &self.metadata, now, MAX_WATCH_BYTES, view);
+                if view.is_sharp_needle() {
+                    meter_pre_needle::append(&mut wire, &self.metadata, now, MAX_WATCH_BYTES);
+                }
             }
         }
         let reverse = (!defer_view).then(|| ReverseProjection {
