@@ -439,6 +439,7 @@ namespace hypha::reference_audition
         if (generation != consumedGeneration)
         {
             KIRIN_REFERENCE_CAPTURE_RESET_FOR_TEST (this, "continuity_changed", nowMs);
+            if (!local) removeReceiptFile();
             resetAccumulator();
             discardQueued();
             consumedGeneration = generation;
@@ -447,6 +448,7 @@ namespace hypha::reference_audition
             maximumCaptureFrames, activeSampleRateHz * captureSeconds);
         captureEnabled.store (true, std::memory_order_release);
         observationArmed.store (local && gridEnabled, std::memory_order_release);
+        const bool hadFileReceipt = !local && receipt.has_value();
         for (;;)
         {
             const auto currentRead = readSlot.load (std::memory_order_relaxed);
@@ -460,12 +462,26 @@ namespace hypha::reference_audition
                             std::memory_order_release);
             KIRIN_REFERENCE_COMMIT_FOR_TEST();
         }
+        // A discontinuity can arrive while a completed block is being hashed.
+        // Do not refresh the old file's lease or keep it after its PCM is retired.
+        if (continuityGeneration.load (std::memory_order_acquire) != consumedGeneration)
+        {
+            if (!local) removeReceiptFile();
+            resetAccumulator();
+            return;
+        }
+        if (hadFileReceipt && !receipt) removeReceiptFile();
         if (receipt && nowMs > receipt->capturedAtMs + maximumReceiptAgeMs)
         {
             KIRIN_REFERENCE_CAPTURE_RESET_FOR_TEST (this, "capture_expired", nowMs);
             removeReceiptFile();
             resetAccumulator();
         }
-        if (!local) publishReceipt (*binding, nowMs);
+        if (!local)
+        {
+            publishReceipt (*binding, nowMs);
+            if (continuityGeneration.load (std::memory_order_acquire) != consumedGeneration)
+                removeReceiptFile();
+        }
     }
 }
