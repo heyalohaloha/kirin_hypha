@@ -73,34 +73,35 @@ pub struct LowBandStereo {
 }
 
 /// Two equal-length, concurrent, band-limited channels; no missing-channel fallback.
-/// A silent channel cannot establish a two-channel observation. Preserve it
-/// as missing rather than treating silence as a measured mono loss.
+/// A silent or DC-only channel cannot establish a two-channel observation.
+/// Center each channel before the fold, matching the stated band excluding
+/// DC. Opposite offsets alone are not observed mono cancellation.
 pub fn stereo_in_band(left: &[f32], right: &[f32]) -> Option<LowBandStereo> {
     if left.len() < 2 || left.len() != right.len() {
         return None;
     }
-    let (mut lm, mut rm, mut ll, mut rr, mut lr, mut mid, mut side) =
-        (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-    let (mut left_signal, mut right_signal) = (false, false);
+    let (mut lm, mut rm, mut ll, mut rr, mut lr) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    let (mut mm, mut sm, mut mid, mut side) = (0.0, 0.0, 0.0, 0.0);
     for (i, (&l, &r)) in left.iter().zip(right).enumerate() {
         if !l.is_finite() || !r.is_finite() {
             return None;
         }
-        left_signal |= l != 0.0;
-        right_signal |= r != 0.0;
         let (l, r) = (f64::from(l), f64::from(r));
         let n = (i + 1) as f64;
-        let ld = l - lm;
-        let rd = r - rm;
+        let (ld, rd) = (l - lm, r - rm);
         lm += ld / n;
         rm += rd / n;
         ll += ld * (l - lm);
         rr += rd * (r - rm);
         lr += ld * (r - rm);
-        mid += ((l + r) * 0.5).powi(2);
-        side += ((l - r) * 0.5).powi(2);
+        let (m, s) = ((l + r) * 0.5, (l - r) * 0.5);
+        let (md, sd) = (m - mm, s - sm);
+        mm += md / n;
+        sm += sd / n;
+        mid += md * (m - mm);
+        side += sd * (s - sm);
     }
-    if !left_signal || !right_signal {
+    if ll <= 0.0 || rr <= 0.0 {
         return Some(LowBandStereo {
             centered_correlation: None,
             side_power_fraction: None,
@@ -109,8 +110,7 @@ pub fn stereo_in_band(left: &[f32], right: &[f32]) -> Option<LowBandStereo> {
     }
     let power = mid + side;
     Some(LowBandStereo {
-        centered_correlation: (ll > 0.0 && rr > 0.0)
-            .then(|| (lr / (ll * rr).sqrt()).clamp(-1.0, 1.0)),
+        centered_correlation: Some((lr / (ll * rr).sqrt()).clamp(-1.0, 1.0)),
         side_power_fraction: (power > 0.0).then(|| side / power),
         mono_fold: if power == 0.0 {
             MonoFold::Missing

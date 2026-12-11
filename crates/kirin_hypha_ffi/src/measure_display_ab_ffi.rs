@@ -75,6 +75,17 @@ impl KirinMeasureDisplayOwner {
         Some((frame, geometry))
     }
 
+    fn drawable_response_frame(&self) -> Option<MeasureDisplayFrame> {
+        let (frame, geometry) = self.accepted_response()?;
+        // The raw grid can be valid yet impossible to represent in the
+        // bounded display without bridging gaps. Such a curve is not shown,
+        // so a token may instead represent the genuinely shown harmonics.
+        let mut projected = [KirinMeasureAbPoint::default(); MAX_POINTS];
+        write_curve(&geometry, &mut projected)
+            .filter(|&count| count != 0)
+            .map(|_| frame)
+    }
+
     fn accepted_harmonic_frame(&self) -> Option<MeasureDisplayFrame> {
         measured_harmonics(self.adapter.current_result()?.document())?;
         let RunState::Ready(ticket) = self.display_state() else {
@@ -99,7 +110,7 @@ impl KirinMeasureDisplayOwner {
             }
         }
         self.ab_slots.presented_response = None;
-        if self.accepted_response().is_none() && self.accepted_harmonic_frame().is_none() {
+        if self.drawable_response_frame().is_none() && self.accepted_harmonic_frame().is_none() {
             // An accepted document is immutable for this ticket. Do not
             // rebuild a large rejected or absent RESPONSE every editor tick.
             self.ab_slots.presented_response = Some((ticket, 0));
@@ -123,7 +134,7 @@ impl KirinMeasureDisplayOwner {
         if current_token != token || self.display_state() != RunState::Ready(ticket) {
             return false;
         }
-        let pinned = if let Some((frame, _)) = self.accepted_response() {
+        let pinned = if let Some(frame) = self.drawable_response_frame() {
             self.pin_accepted_measure(slot, &frame, KEY, AXIS)
         } else if let Some(frame) = self.accepted_harmonic_frame() {
             self.pin_accepted_measure(slot, &frame, HARMONICS, HARMONIC_AXIS)

@@ -85,7 +85,11 @@ impl WrittenProbeSpan {
         (self.start, self.end)
     }
     pub fn matches_program(&self, program: &ProbeTable) -> bool {
-        self.program_digest == program.program_digest()
+        self.matches_program_digest(program.program_digest())
+    }
+
+    pub fn matches_program_digest(&self, digest: [u8; 32]) -> bool {
+        self.program_digest == digest
     }
 }
 
