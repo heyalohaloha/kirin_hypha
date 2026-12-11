@@ -210,6 +210,7 @@ void VisualObservation::run()
     const juce::ScopedNoDenormals noDenormals;  // 無音の端で FFT・フィルタが非正規化数で遅くならない
     double nextPublish = 0;
     juce::String readerKey;
+    double reopenAfter = 0;
     std::uint64_t workerGeneration = 0;
     double nextRevisionCheck = 0.0; bool sourceUnchanged = false; juce::String checkedKey;
     while (!threadShouldExit())
@@ -307,8 +308,13 @@ void VisualObservation::run()
                 {
                     RuntimeV2SourceRepository verifier (juce::File {});
                     const bool sourceAvailable = verifier.verifySourceRevision (*next.source).isEmpty();
-                    if (sourceAvailable && (readerKey != next.key || !reader))
-                    { reader = revision_detail::snapshotReader (formats, *next.source); readerKey = next.key; }
+                    if (readerKey != next.key)
+                    { reader.reset(); readerKey = next.key; reopenAfter = 0; }
+                    if (sourceAvailable && !reader && checkedAt >= reopenAfter)
+                    {
+                        reader = revision_detail::snapshotReader (formats, *next.source);
+                        if (!reader) reopenAfter = juce::Time::getMillisecondCounterHiRes() + 150.0;
+                    }
                     std::int64_t position = 0;
                     const auto end = VisualTimeline::outputSample (next.source->audio.totalSampleFrames,
                         next.source->audio.sampleRateHz, next.hostRate);
@@ -330,6 +336,10 @@ void VisualObservation::run()
                                 bPcm[size_t ((offset+i)*next.channels+c)] = bAudio.getSample (c,i);
                         }
                         decoded = decoded && verifier.verifySourceRevision (*next.source).isEmpty();
+                        // The same selection may have a recoverable reader failure.
+                        // Never retry it on every audio block or reuse that failed decoder.
+                        if (!decoded && analysis->current(job) && epoch == generation.load (std::memory_order_acquire))
+                        { reader.reset(); reopenAfter = juce::Time::getMillisecondCounterHiRes() + 150.0; }
                     }
                 }
             }
