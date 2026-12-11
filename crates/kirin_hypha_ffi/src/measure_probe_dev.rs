@@ -7,21 +7,26 @@ use kirin_measure::{
     measure_probe_gate::{ProbeGate, Route},
     measure_probe_post_mute::PostMute,
     measure_probe_stages::{ProbeStages, StageState, Trial},
-    measure_result_owner::{adapter::RunFailure, MeasureRunContext},
+    measure_result_owner::{
+        adapter::{RunFailure, RunState},
+        MeasureRunContext, MeasureTicket,
+    },
 };
 
 use crate::measure_display_ffi::{KirinMeasureDisplayOwner, MeasureCompletion};
 
 /// Hand across the future SPSC boundary as a value, never as an owner pointer.
-/// Full Trial identity rejects old evidence from any level/route/preparation.
+/// Match the exact trial and result owner generation. Independently reserved
+/// runs may otherwise have identical stages, route values, and level.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProbeRunBinding {
     trial: Trial,
+    ticket: MeasureTicket,
 }
 
 impl ProbeRunBinding {
-    pub fn accepts(self, trial: Trial) -> bool {
-        self.trial == trial
+    pub fn accepts(self, ticket: MeasureTicket, trial: Trial) -> bool {
+        self.ticket == ticket && self.trial == trial
     }
 }
 
@@ -54,8 +59,14 @@ impl DevMeasureProbeReservation {
             return None;
         };
         let completion = owner.begin_local_result(context, planned_points)?;
+        // The mutable owner is exclusive throughout this reservation; this is
+        // the generation just issued by begin_local_result, not a UI selection.
+        let RunState::Pending(ticket) = owner.display_state() else {
+            let _ = completion.fail(RunFailure::SourceUnavailable);
+            return None;
+        };
         Some(Self {
-            binding: ProbeRunBinding { trial },
+            binding: ProbeRunBinding { trial, ticket },
             stages,
             _pre_gate: ProbeGate::default(),
             _post_mute: PostMute::default(),
