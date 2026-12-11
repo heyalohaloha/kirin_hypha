@@ -399,8 +399,11 @@ pub(crate) fn validate(doc: &MeasureDocument) -> Result<(), ExportError> {
             && valid_metric(metric, doc.sample_rate_hz)
             && hardware::valid_hardware_units(metric, &doc.plan)
     });
+    // Both standalone JSON and the owning adapter require an identifiable
+    // result row. An explicit missing observation is valid; no rows is not.
     if doc.schema_version != SCHEMA_VERSION
         || !valid_capture_plan(doc.source, &doc.plan, doc.sample_rate_hz, doc.buffer_frames)
+        || doc.results.is_empty()
         || !valid_metrics
         || doc.measured_at_unix_ms == 0
         || doc.hypha_version.is_empty()
