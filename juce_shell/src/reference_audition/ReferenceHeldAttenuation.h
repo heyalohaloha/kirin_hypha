@@ -56,7 +56,10 @@ public:
     {
         const auto wanted = std::isfinite (attenuationDb) && attenuationDb < 0.0
             ? static_cast<float> (std::pow (10.0, std::max (-60.0, attenuationDb) / 20.0)) : 1.0f;
-        updateControl ([wanted] (std::uint64_t old) { return pack (wanted, returningIn (old)); });
+        updateControl ([wanted] (std::uint64_t old) {
+            const auto next = pack (wanted, false);
+            return next == (old & ~returnBit) ? old : next;
+        });
     }
     // 利用者が見る下げ幅（RETURN を押したら 0）。
     double targetDb() const noexcept
