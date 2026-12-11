@@ -56,10 +56,11 @@ test('shipping Watch snapshots reach the display model and respect publication r
 #include "watch_snapshot_runtime.h"
 #include "PluginEditorObservatoryW5.h"
 #include "HyphaLiveDeltaFramePoll.h"
+#include "HyphaSessionPresentation.h"
 ${method(view, 'bool View::setWatchDisplay')}
 ${method(session, 'void View::invalidateSessionPresentation()')}
 ${method(session, 'bool View::retainSessionPoll')}
-${method(session, 'bool covers (')}
+using hypha::session_presentation::covers;
 ${method(session, 'auto displayedSummary (')}
 ${method(session, 'void View::setSessionCoverage')}
 ${method(meter, 'void KirinHyphaEditor::refreshWatchSnapshot()')}
