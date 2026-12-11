@@ -134,11 +134,11 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
                            juce::Colour colour, bool dashed)
     {
         const juce::Graphics::ScopedSaveState scopedState (g);
-        if (! g.reduceClipRegion (box)) return;
+        if (! g.reduceClipRegion (box)) return false;
         g.setColour (colour);
         juce::Point<float> previous;
         double previousTime = 0.0;
-        bool present = false;
+        bool present = false, drawn = false;
         for (uint32_t i = 0; i < view.count; ++i)
         {
             const auto& item = view.points[i];
@@ -157,10 +157,11 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
                 strokeSoundLine (g, juce::Line<float> { previous, point }, dashed);
             else
                 g.fillEllipse (point.x - 1.4f, point.y - 1.4f, 2.8f, 2.8f);
-            present = true;
+            present = drawn = true;
             previous = point;
             previousTime = t;
         }
+        return drawn;
     };
     const auto preColour = COL_SPECTRUM_PRE;
     const auto postColour = COL_SPECTRUM_POST;
@@ -190,9 +191,16 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
     g.drawRect (main.toFloat());
     g.drawRect (delta.toFloat());
     g.drawHorizontalLine (delta.getCentreY(), float (delta.getX()), float (delta.getRight()));
-    line (main, [] (const auto& p) { return p.pre_lufs_m; }, -72.0, 12.0, preColour, true);
-    line (main, [] (const auto& p) { return p.post_lufs_m; }, -72.0, 12.0, postColour, false);
-    line (delta, [] (const auto& p) { return p.delta_lu; }, -24.0, 24.0, deltaColour, false);
+    const auto pre = line (main, [] (const auto& p) { return p.pre_lufs_m; }, -72.0, 12.0, preColour, true);
+    const auto post = line (main, [] (const auto& p) { return p.post_lufs_m; }, -72.0, 12.0, postColour, false);
+    const auto difference = line (delta, [] (const auto& p) { return p.delta_lu; }, -24.0, 24.0, deltaColour, false);
+    g.setColour (juce::Colour { 0xffd6d0c6 });
+    if (! pre && ! post)
+        drawLabel (g, context, TextRole::status, "No values in the displayed range", main,
+                   juce::Justification::centred);
+    if (! difference)
+        drawLabel (g, context, TextRole::status, "No values in the displayed range", delta,
+                   juce::Justification::centred);
 }
 
 }

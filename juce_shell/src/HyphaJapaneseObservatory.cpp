@@ -76,6 +76,7 @@ const Entry entries[] = {
     { u8"POST − PRE · LU", u8"POST − PRE · LU" },
     { "SOUND data unavailable", u8"SOUNDのデータを取得できません" },
     { "Enlarge the window to see the SOUND plot", u8"SOUNDのグラフを見るには、画面を広げてください" },
+    { "No values in the displayed range", u8"表示範囲内に値がありません" },
     { "STOP PENDING", u8"停止処理中" },
     { "CANCELLED", u8"中止しました" },
     { "RESULT UNAVAILABLE", u8"測定結果を取得できません" },
