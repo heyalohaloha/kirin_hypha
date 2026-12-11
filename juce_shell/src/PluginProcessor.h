@@ -308,15 +308,11 @@ public:
     void shareMetricZero (const juce::String& scope, const hypha::metric_needle::SharedReferenceZero&);
     hypha::metric_needle::SharedReferenceZero sharedMetricZero (hypha::metric_needle::Face, bool readable);
     void shareLuZero (const hypha::lu_needle::Facts&); hypha::lu_needle::Facts sharedLuZero(); // POST to its PRE; message thread
-    void stageReferenceCompareWatch (const hypha::reference_ui::State*, const hypha::reference_audition::Snapshot*, const void* editor);
     #include "HyphaReferenceWatchMembers.inc"
     bool isPlaying() const { return lastPlaying.load (std::memory_order_acquire); } // transport (POST pair lock)
     enum class HostTransportReport : uint8_t { absent, stopped, playing };
     HostTransportReport hostTransportReport() const noexcept { return lastHostTransport.load (std::memory_order_acquire); }
-    bool isHostRecording() const noexcept
-    {
-        return lastHostRecording.load (std::memory_order_acquire);
-    }
+    bool isHostRecording() const noexcept { return lastHostRecording.load (std::memory_order_acquire); }
     std::uint64_t hostProcessHeartbeatValue() const noexcept
     {
         return hostProcessHeartbeat.load (std::memory_order_acquire);

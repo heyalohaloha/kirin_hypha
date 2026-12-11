@@ -42,7 +42,6 @@ impl KirinHyphaEngine {
 
 /// Current Watch values and current-playback-pass maxima from one Rust
 /// snapshot. UI thread only.
-///
 /// # Safety
 /// `handle` must be null or a live pointer returned by [`kirin_hypha_create`].
 /// `out` must be null or point to writable storage for one [`KirinWatchDisplay`].
@@ -72,7 +71,6 @@ pub unsafe extern "C" fn kirin_hypha_poll_watch_display(
 
 /// Message-thread only. Copies up to the stated number of UTF-8 bytes from the caller.
 /// Missing, non-UTF-8 or out-of-range input clears any existing name. No data is returned or logged.
-///
 /// # Safety
 /// The engine pointer must be null or live and serialized against destruction. If the byte
 /// pointer is non-null with length 1..=4096 it must point to that many readable bytes.
@@ -97,7 +95,6 @@ pub unsafe extern "C" fn kirin_hypha_watch_set_track(
 
 /// Non-audio thread only. Publishes the local instance's measurement preference.
 /// 0 or unknown clears the optional facet; 1 is track; 2 is 2mix.
-///
 /// # Safety
 /// The engine pointer must be null or live and serialized against destruction.
 #[no_mangle]
@@ -115,7 +112,6 @@ pub unsafe extern "C" fn kirin_hypha_watch_set_measurement(
 }
 
 /// Non-audio producer only. A zero revision or unsupported code retires the optional field.
-///
 /// # Safety
 /// The engine must be null or live and serialized against destruction. If non-null
 /// and len is 1..=320, label must cover that many readable bytes for this call.
@@ -158,34 +154,6 @@ pub unsafe extern "C" fn kirin_hypha_watch_set_reference_lu(
             ReferenceLu::new(window, zero, delta_lu, zero_lufs, revision, name)
         })();
         engine.watch_share.set_reference_lu(sample);
-    }));
-}
-
-/// Non-audio, local C-view facts only.
-///
-/// # Safety
-/// The handle is serialized against retirement; non-null values with len 37
-/// point to 37 aligned, readable doubles.
-#[no_mangle]
-pub unsafe extern "C" fn kirin_hypha_watch_set_reference_compare(
-    handle: *mut KirinHyphaEngine,
-    revision: u64,
-    scope: u8,
-    level: u8,
-    values: *const f64,
-    len: usize,
-) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        let Some(engine) = (unsafe { handle.as_ref() }) else {
-            return;
-        };
-        let value = if revision != 0 && !values.is_null() && len == 37 {
-            let input = unsafe { &*values.cast::<[f64; 37]>() };
-            kirin_measure::watch_link::ReferenceCompare::new(revision, scope, level, input)
-        } else {
-            None
-        };
-        engine.watch_share.set_reference_compare(value);
     }));
 }
 

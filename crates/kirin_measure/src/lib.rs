@@ -273,7 +273,6 @@ pub fn set_daw_session_id(uuid: String) {
         *g = uuid;
     }
 }
-
 // ── B-110: 共有 identity セルの本番リセット（番人裁定 a / grace なし）─────────
 //
 // 問題: 1 つの DAW プロセスが複数プロジェクトを順次開くと、上記 `OnceLock` セルが
@@ -490,10 +489,8 @@ pub fn store_signal_state(atom: &SignalStateWord, state: SignalState) {
 }
 
 // ── 計測結果型 ───────────────────────────────────────────────────────────────
-
 mod psb_summary;
 pub use psb_summary::PsbSummary;
-
 mod measure_result;
 pub use measure_result::MeasureResult;
 #[cfg(test)]

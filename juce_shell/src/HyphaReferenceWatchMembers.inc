@@ -1,3 +1,4 @@
+    void stageReferenceCompareWatch (const hypha::reference_ui::State*, const hypha::reference_audition::Snapshot*, const void* editor);
     struct ReferenceLuStamp { std::uint64_t engine = 0, revision = 0; KirinHypha* handle = nullptr; juce::String key; };
     ReferenceLuStamp referenceLuStamp; // guarded by handleLock
     std::uint64_t referenceLuRevision = 0; bool referenceLuRetirePending = false; // message thread
