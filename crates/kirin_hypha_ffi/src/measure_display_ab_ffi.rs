@@ -5,11 +5,12 @@ mod compact;
 #[path = "measure_display_harmonics.rs"]
 mod harmonics;
 use crate::measure_display_ffi::{KirinMeasureDisplayOwner, MeasureDisplayFrame};
+use crate::measure_export_ffi::next_measure_token;
 use compact::write_curve;
 use harmonics::{measured_harmonics, KirinMeasureHarmonicSeries};
 use kirin_measure::measure_probe_signal::RESPONSE_FRAMES;
 use kirin_measure::measure_result_owner::adapter::RunState;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 
 const MAX_POINTS: usize = 512;
 // The canonical sweep has 65,537 independent bins including DC and Nyquist.
@@ -103,12 +104,9 @@ impl KirinMeasureDisplayOwner {
             return 0;
         }
         static LAST_TOKEN: AtomicU64 = AtomicU64::new(0);
-        let Ok(previous) = LAST_TOKEN.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |token| {
-            token.checked_add(1)
-        }) else {
+        let Some(token) = next_measure_token(&LAST_TOKEN) else {
             return 0;
         };
-        let token = previous + 1;
         self.ab_slots.presented_response = Some((ticket, token));
         token
     }
