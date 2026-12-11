@@ -93,12 +93,12 @@ inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s
             else if (role->state == RuntimeState::ready || role->state == RuntimeState::verifying)
             {
                 const auto id = out.view_names[i];
+                const auto& selected = cueSelected ? role->cueSpectrum : role->songSpectrum;
                 const auto hasSpectrum = [&] (double top)
                 {
                     const auto inBand = [top] (double hz) { return std::isfinite (hz) && hz >= 20.0 && hz <= top; };
                     // C42 readiness describes the selected scope, not a substitute
                     // curve that the local panel can explicitly label while waiting.
-                    const auto& selected = cueSelected ? role->cueSpectrum : role->songSpectrum;
                     if (!selected) return false;
                     const auto size = selected->centersHz.size();
                     return size > 0 && selected->medianDb.size() == size && selected->p10Db.size() == size
@@ -106,6 +106,7 @@ inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s
                         && std::any_of (selected->centersHz.begin(), selected->centersHz.end(), inBand);
                 };
                 const bool ready = (id == 2 || id == 3) ? hasSpectrum (id == 3 ? 300.0 : 20000.0)
+                    : id == 4 ? selected && std::any_of (selected->balanceDb.begin(), selected->balanceDb.end(), hasCheckBalanceLevel)
                     : detail != nullptr && (id == 1 ? detail->waveform.has_value()
                     : id == 5 ? detail->loudness.has_value() : id == 6 ? detail->dynamics.has_value()
                     : id == 7 ? detail->transient.has_value() : id == 8 && detail->stereo.has_value());

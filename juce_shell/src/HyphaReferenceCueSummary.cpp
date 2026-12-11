@@ -272,8 +272,10 @@ void paintBandSummary (juce::Graphics& g, juce::Rectangle<int> area, const State
         for (size_t band = 0; band < 4; ++band)
         {
             const auto cell = area.removeFromLeft (area.getWidth() / static_cast<int> (4 - band));
-            const auto delta = ready && state.aKirin->balanceDb[band] > -200.0 ? state.aKirin->balanceDb[band] - state.cueKirin->balanceDb[band] - gain
-                                     : std::numeric_limits<double>::quiet_NaN();
+            const auto a = ready ? state.aKirin->balanceDb[band] : std::numeric_limits<double>::quiet_NaN();
+            const auto c = ready ? state.cueKirin->balanceDb[band] : std::numeric_limits<double>::quiet_NaN();
+            const auto delta = reference_audition::hasCheckBalanceLevel (a) && reference_audition::hasCheckBalanceLevel (c)
+                ? a - c - gain : std::numeric_limits<double>::quiet_NaN();
             const auto value = std::abs (delta) < 0.05 ? 0.0 : delta;
             const auto number = std::isfinite (value) ? (value > 0.0 ? "+" : "") + display_number::withMinus (juce::String (value, 1))
                 : juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94"));
@@ -291,9 +293,10 @@ void paintBandSummary (juce::Graphics& g, juce::Rectangle<int> area, const State
         area.removeFromLeft (bandGap);
         surface_material::paintPanel (g, cell.toFloat(), 0.6f);
         auto inner = cell.reduced (bandPadding, 0);
-        const auto c = ready ? state.cueKirin->balanceDb[band] + gain : std::numeric_limits<double>::quiet_NaN();
+        const auto c = ready ? state.cueKirin->balanceDb[band] : std::numeric_limits<double>::quiet_NaN();
         const auto a = ready ? state.aKirin->balanceDb[band] : std::numeric_limits<double>::quiet_NaN();
-        const auto comparison = std::isfinite (c) && a > -200.0 ? compareBand ({ a, c }) : AComparison {};
+        const auto comparison = reference_audition::hasCheckBalanceLevel (a) && reference_audition::hasCheckBalanceLevel (c)
+            ? compareBand ({ a, c + gain }) : AComparison {};
         const auto phraseWidth = comparison.shown() ? std::ceil (aComparisonWidth (comparison, context)) : 16.0f;
         auto phrase = inner.removeFromRight (std::min (inner.getWidth(), juce::roundToInt (phraseWidth)));
         g.setColour (context.referenceCheck ? COL_NORMAL : COL_TEXT_TERTIARY);
