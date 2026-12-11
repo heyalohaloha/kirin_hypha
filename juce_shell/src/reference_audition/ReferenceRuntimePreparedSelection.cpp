@@ -223,6 +223,10 @@ bool RuntimeV2Controller::servicePreparedWorkspace (const Configuration& configu
     staging.service();
     if (staging.sourceInvalidated())
     {
+        const juce::ScopedLock lock (stateLock);
+        if (requestedConfiguration.generation != prepared.configuration.generation
+            || requestedSelection.generation != prepared.selection.generation)
+        { clearPreparedWorkspace(); return false; }
         auto rejected = prepared.next;
         rejected.state = RuntimeState::rejected; rejected.rejectionCode = "reference_source_changed";
         clearPreparedWorkspace(); failClosedToA(); publish (std::move (rejected)); return true;
