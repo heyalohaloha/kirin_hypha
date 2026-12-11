@@ -13,6 +13,7 @@ void KirinHyphaEditor::refreshTimeSnapshot()
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (analysisPage == AnalysisPage::run)
     {
+        const auto meter = observatoryView.frameForPoll().meter;
         if (rate > 0.0 && observatoryView.target() == hypha::observatory::ObservationTarget::absolute)
         {
             const KirinTimeSnapshotRequestV2 request { 2, sizeof (request), sizeof (KirinTimeSnapshotV2),
@@ -21,14 +22,17 @@ void KirinHyphaEditor::refreshTimeSnapshot()
             KirinTimeSnapshotV2 packet {};
             std::vector<KirinTimeHistoryEntryV2> rows, unusedPsr;
             if (hypha::snapshots::Source (processorRef).time (request, packet, rows, unusedPsr,
-                static_cast<unsigned> (range.maxOutputEntries), false) == KIRIN_SNAPSHOT_SUCCESS)
+                static_cast<unsigned> (range.maxOutputEntries), false) == KIRIN_SNAPSHOT_SUCCESS
+                && packet.post_span.epoch == meter.measurement_epoch
+                && packet.post_span.generation == meter.generation
+                && packet.post_span.sample_rate == meter.sample_rate
+                && packet.post_span.channels == meter.channels)
             {
                 observatoryView.adoptRunHistory (packet.revision, rows);
                 updateTimePageNavigation();
             }
         }
         const auto& summary = observatoryView.watchRunSummary();
-        const auto& meter = observatoryView.frameForPoll().meter;
         KirinWatchRunSummaryV1 wire {};
         // History and the meter frame arrive independently. Never borrow
         // a newly prepared rate/layout for a previously observed RUN.
