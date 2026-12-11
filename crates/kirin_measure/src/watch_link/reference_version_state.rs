@@ -73,11 +73,9 @@ pub(super) struct Stamp {
     revision: u64,
     json: String,
 }
-fn key(n: u64) -> Option<String> {
-    (n != 0).then(|| format!("{n:016x}"))
-}
 impl ReferenceVersionStateInput {
-    fn wire(self) -> Wire {
+    fn wire(self, opened: u64) -> Wire {
+        let key = |id| super::reference_opaque::key(opened, id);
         let range = ((8000..=384_000).contains(&self.rate)
             && self.start >= 0
             && self.end > self.start
@@ -179,7 +177,7 @@ impl WatchMetadata {
             })
             .and_then(|p| {
                 let revision = p.revision;
-                let json = serde_json::to_string(&p.wire())
+                let json = serde_json::to_string(&p.wire(row.opened?))
                     .ok()
                     .filter(|v| v.len() <= 2048)?;
                 Some(Arc::new(Stamp {
