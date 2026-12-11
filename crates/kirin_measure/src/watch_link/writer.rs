@@ -313,7 +313,13 @@ impl Writer {
                 max_bytes: MAX_WATCH_BYTES,
             },
         );
-        optional_view_facts::append(&mut wire, &self.metadata, frame, now);
+        optional_view_facts::append(
+            &mut wire,
+            &self.metadata,
+            frame,
+            now,
+            revision.filter(|_| mix_insert_at.is_some()),
+        );
         let reverse = (!defer_view).then(|| ReverseProjection {
             published_view: if selected[..count].iter().any(|(name, _)| *name == "view") {
                 frame

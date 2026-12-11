@@ -82,6 +82,7 @@ struct Wire {
 }
 pub(super) struct Stamp {
     revision: u64,
+    role: u8,
     at: Instant,
     json: String,
 }
@@ -200,6 +201,7 @@ impl WatchMetadata {
         let allowed = !row.blind && !self.blind_barrier.load(super::Ordering::Acquire);
         let next = input.filter(|_| allowed).and_then(|p| {
             let revision = p.revision;
+            let role = p.role;
             let selected = row
                 .reference_lu
                 .as_ref()
@@ -210,6 +212,7 @@ impl WatchMetadata {
                 .filter(|v| v.len() <= 2048)?;
             Some(Arc::new(Stamp {
                 revision,
+                role,
                 at: Instant::now(),
                 json,
             }))
@@ -219,8 +222,18 @@ impl WatchMetadata {
         }
     }
 }
-pub(super) fn append(wire: &mut String, row: &Metadata, now: Instant, max: usize) {
-    let Some(p) = row.reference_state.as_ref() else {
+pub(super) fn append(
+    wire: &mut String,
+    row: &Metadata,
+    now: Instant,
+    max: usize,
+    local_b_only: bool,
+) {
+    let Some(p) = row
+        .reference_state
+        .as_ref()
+        .filter(|p| !local_b_only || p.role == 1)
+    else {
         return;
     };
     const KEY: &str = ",\"reference_state\":";
