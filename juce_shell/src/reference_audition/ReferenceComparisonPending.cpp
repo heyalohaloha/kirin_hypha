@@ -133,13 +133,13 @@ bool ReferenceComparisonController::requestAuditionOnce (int slot, double loudne
         if (bank.bank && replacementForPress (*bank.bank, bank.open, binding.source.get()))
             return queueAudition (slot, safety, loudness, peak, &bank, state.versionSelection->selectionGeneration);
     }
-    if (binding.source)
-    {
+    if (binding.source) {
         RuntimeV2SourceRepository verifier (juce::File {});
         // 確かめ直しの間の押しも、押した時の A を持って待つ（FOLLOW A の曲の外で押した時、鳴り始める時の A で合わせない）。
         const auto pressed = slot == 1 ? state.versionSelection : slot == 2 ? state.checkSelection : state.referenceSelection;
         if (verifier.verifySourceRevision (*binding.source).isNotEmpty())
-            return pressed && queueAudition (slot, safety, loudness, peak, nullptr, 0, pressed->playbackIdentity);
+            return pressed && pressed->playbackIdentity.isNotEmpty()
+                && queueAudition (slot, safety, loudness, peak, nullptr, 0, pressed->playbackIdentity);
     }
     // C は A の音量が何も無いときだけ待たせる（A のまま。待ちの上限を超えたら理由を出す）。A の直近が Cue の長さに
     // 足りないあいだは、今ある A で合わせて鳴らし、たまったら合わせ直す（KirinHyphaEditor::serviceReferenceRematch）。
