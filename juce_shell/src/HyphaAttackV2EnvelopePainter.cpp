@@ -80,7 +80,10 @@ void paintEnvelopes (juce::Graphics& g, const Presentation& p, const Geometry& g
             title = words ("Mean(dB)", u8"平均(dB)") + " " + juce::String (min) + juce::String::fromUTF8 (u8"–") + juce::String (max)
                 + "/" + juce::String (p.summary->cohort_count);
         }
-        else title = words ("Single hit", u8"一打");
+        else if (p.single || c.output == presentation::OutputTarget::capture)
+            title = words ("Single hit", u8"一打");
+        else
+            title = words ("Cohort waiting", u8"打音を待っています");
         text_style::drawText (g, title, caption, juce::Justification::centredRight, false);
         auto postPlot = inner.toFloat(), prePlot = postPlot;
         const bool hasPre = p.header.target == KIRIN_TARGET_DELTA;
