@@ -137,6 +137,7 @@ public:
     std::uint64_t measureAbResponseToken() noexcept;
     bool pinMeasureAbResponse (std::uint64_t token, std::uint8_t slot) noexcept;
     std::uint8_t readMeasureAbResponse (KirinMeasureAbView&) const noexcept;
+    #include "MeasureProcessorFileExports.h"
     std::uint8_t pollMeasureSound (KirinMeasureSoundView&) const noexcept;
     int  licenseCode() const { return cachedLicenseCode.load (std::memory_order_acquire); } // 0=Os 1=Sense 2=Unknown
     void refreshLicenseForUserAction();                 // editor open / Keep / pair menu only; no periodic disk polling

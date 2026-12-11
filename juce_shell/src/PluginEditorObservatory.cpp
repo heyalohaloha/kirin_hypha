@@ -47,6 +47,7 @@ void KirinHyphaEditor::configureMeterContext()
         observatoryView.setScaleMode (scale);
         processorRef.setScaleModePreference (scale);
     };
+    observatoryView.onMeasureSaveFile = [this] (auto token) { chooseMeasureResultFile (token); };
     observatoryView.onMeasureAbPin = [this] (std::uint64_t token, std::uint8_t slot)
     {
         if (! processorRef.pinMeasureAbResponse (token, slot))

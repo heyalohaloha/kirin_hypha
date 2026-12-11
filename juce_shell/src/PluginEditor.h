@@ -355,6 +355,11 @@ private:
     hypha::EditableName       nameField;                  // PRE name / POST exact-pair selector
     hypha::FeedbackStrip      feedbackStrip;              // compact sizes: toast > persistent error > Keeping
     std::unique_ptr<juce::FileChooser> captureChooser;
+    std::unique_ptr<juce::FileChooser> measureFileChooser;
+    std::uint64_t measureFileRequest {};
+    void chooseMeasureResultFile (std::uint64_t presentation);
+    void cancelMeasureResultFile();
+
     std::unique_ptr<juce::AlertWindow> noteDialog, meterResetDialog;
     hypha::capture::PrivacyOptions capturePrivacy;         // editor-lifetime, private by default
     hypha::PairDropdownButton pairDropdown;                // POST: vector arrow / candidate / All Keep / All Stop

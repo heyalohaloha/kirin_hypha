@@ -171,6 +171,7 @@ void View::resized()
     measure_face::layoutControls (bodyArea, measureAvailable && selectedDomain == Domain::measure && ! recordDisplayShowing(),
                                   measureAuto, measureSound, measureSignal);
     layoutMeasureAb (bodyArea, measureAvailable && ! recordDisplayShowing());
+    layoutMeasureFile (bodyArea, measureAvailable);
     if (singleDomainControl)
         domainCycleButton.setBounds (navigation);
     else

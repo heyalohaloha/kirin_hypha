@@ -9,6 +9,7 @@ KirinHyphaEditor::~KirinHyphaEditor()
     processorRef.setReferenceMetricObservationEnabled (false);
     processorRef.setPreSharpObservationEnabled (false);
     stopTimer();
+    cancelMeasureResultFile();
     publishWatchWindow (false);
     processorRef.stageReferenceCompareWatch (nullptr, nullptr, this);
     removeMouseListener (&unavailableClicks);
@@ -80,6 +81,8 @@ void KirinHyphaEditor::timerCallback()
        #endif
         observatoryView.setMeasureSound ({}, {});
         observatoryView.clearMeasureAbPresentation();
+        observatoryView.setMeasureFilePresentation (0);
+        if (measureFileRequest != 0) cancelMeasureResultFile();
         return;
     }
     if (isPost && observatoryView.domain() == hypha::observatory::Domain::measure)
@@ -111,6 +114,8 @@ void KirinHyphaEditor::timerCallback()
     }
     else
         observatoryView.setMeasureSound ({}, {});
+    observatoryView.setMeasureFilePresentation (isPost && observatoryView.measureFilePresented()
+        ? processorRef.measureFilePresentation() : 0);
     if (isPost && observatoryView.measureResponsePresented())
     {
         const auto token = processorRef.measureAbResponseToken();

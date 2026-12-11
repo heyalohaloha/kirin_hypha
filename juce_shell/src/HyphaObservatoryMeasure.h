@@ -57,6 +57,30 @@ public:
     }
     std::function<void (std::uint64_t, std::uint8_t)> onMeasureAbPin;
 
+    bool measureFilePresented() const noexcept
+    {
+        return selectedDomain == Domain::measure && role == Role::post && ! recordDisplayShowing();
+    }
+    void setMeasureFilePresentation (std::uint64_t presented)
+    {
+        if (measureFileToken == presented) return;
+        measureFileToken = presented;
+        if (! measureFileControlReady)
+        {
+            measureFileControlReady = true;
+            styleButton (measureFileButton);
+            addChildComponent (measureFileButton);
+            measureFileButton.setComponentID ("measure-save-result");
+            measureFileButton.onClick = [this]
+            {
+                if (measureFilePresented() && measureFileToken != 0 && onMeasureSaveFile)
+                    onMeasureSaveFile (measureFileToken);
+            };
+        }
+        resized();
+    }
+    std::function<void (std::uint64_t)> onMeasureSaveFile;
+
     void setMeasureSound (const KirinMeasureSoundView& sound, juce::String missing)
     {
         if (sound.count == 0 && measureSoundSnapshot.count == 0 && missing == measureSoundMissing)
@@ -83,6 +107,17 @@ private:
         if (measureResponsePresented() && ! measureAbSelected()
             && measureAbToken != 0 && measureAbData.current_count != 0 && onMeasureAbPin)
             onMeasureAbPin (measureAbToken, slot);
+    }
+    Button measureFileButton { "Save result", true };
+    std::uint64_t measureFileToken {};
+    bool measureFileControlReady {};
+    void layoutMeasureFile (juce::Rectangle<int> body, bool available)
+    {
+        if (! measureFileControlReady) return;
+        auto row = body.reduced (8).removeFromTop (26);
+        const bool fits = row.getWidth() >= 442;
+        measureFileButton.setBounds (row.removeFromLeft (105).reduced (1, 0));
+        measureFileButton.setVisible (available && fits && measureFilePresented() && measureFileToken != 0);
     }
     void layoutMeasureAb (juce::Rectangle<int> body, bool available)
     {
