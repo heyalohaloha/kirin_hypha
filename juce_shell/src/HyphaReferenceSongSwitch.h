@@ -62,13 +62,10 @@ public:
     std::function<void (bool)> onChoose;  // true：SONG
     static juce::String cueText (double startSeconds, double endSeconds, bool followA)
     {
-        if (followA || ! std::isfinite (startSeconds) || ! std::isfinite (endSeconds) || endSeconds <= startSeconds) return "CUE";
-        const auto clock = [] (double seconds)
-        {
-            const auto whole = juce::roundToInt (seconds);
-            return juce::String (whole / 60) + ":" + juce::String (whole % 60).paddedLeft ('0', 2);
-        };
-        return "CUE " + clock (startSeconds) + "-" + clock (endSeconds);
+        if (followA || ! std::isfinite (startSeconds) || ! std::isfinite (endSeconds)
+            || startSeconds < 0.0 || endSeconds <= startSeconds
+            || endSeconds > static_cast<double> (std::numeric_limits<int>::max())) return "CUE";
+        return "CUE " + referenceCueClock (startSeconds) + "-" + referenceCueClock (endSeconds);
     }
     // 両方の言葉が切れずに入る幅（それぞれ言葉の幅に余白）。
     static int widthFor (const juce::String& cueWords, presentation::Context context)
