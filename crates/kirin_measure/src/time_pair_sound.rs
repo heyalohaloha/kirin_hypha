@@ -27,6 +27,11 @@ impl SoundPairHistory {
         post: TimeWirePoint,
         admitted_delta: Option<f64>,
     ) {
+        // An old receipt in the same admitted lineage is neither a new
+        // trend point nor a withdrawal of its already newer observation.
+        if self.0.back().is_some_and(|last| post.observed <= last.observed) {
+            return;
+        }
         let (Some(a), Some(b), Some(delta)) = (pre.values[0], post.values[0], admitted_delta)
         else {
             // Do not bridge an unmeasured aperture.
