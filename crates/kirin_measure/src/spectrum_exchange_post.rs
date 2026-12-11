@@ -162,7 +162,7 @@ impl SpectrumCoordinator {
             };
             let enabled = self.runtime.set_enabled(true);
             if !enabled {
-                self.store_absolute_view(SpectrumViewStatus::Unavailable, Default::default());
+                self.store_absolute_view(SpectrumViewStatus::Unavailable, Default::default(), None);
             }
             (enabled, retired)
         }) else {
@@ -187,9 +187,7 @@ impl SpectrumCoordinator {
             } else {
                 SpectrumViewStatus::WarmingUp
             };
-            self.store_absolute_view(status, history);
-            self.stamp_stateful_clock(token);
-            true
+            self.store_absolute_view(status, history, Some(token))
         })
         .unwrap_or(false)
     }

@@ -132,6 +132,10 @@ impl SpectrumCoordinator {
     pub(super) fn stamp_stateful_clock(&self, token: (u64, u64)) {
         // Same publication lock as the cloned view; no reader borrows a concurrent new stamp.
         let _view = self.view.lock().unwrap_or_else(|p| p.into_inner());
+        self.stamp_stateful_clock_under_view_lock(token);
+    }
+
+    fn stamp_stateful_clock_under_view_lock(&self, token: (u64, u64)) {
         self.post_stateful_clock_revision
             .store(token.0, Ordering::Release);
         self.post_stateful_stream_generation
@@ -343,11 +347,15 @@ impl SpectrumCoordinator {
         &self,
         status: SpectrumViewStatus,
         timeline: crate::AbsoluteTimeline,
-    ) {
+        observed_token: Option<(u64, u64)>,
+    ) -> bool {
         let mut view = match self.view.lock() {
             Ok(view) => view,
             Err(poisoned) => poisoned.into_inner(),
         };
+        if observed_token.is_some_and(|token| self.runtime.analysis_clock_token() != token) {
+            return false;
+        }
         *view = SpectrumViewSnapshot {
             status,
             analysis_mode: self.runtime.analysis_mode(),
@@ -363,6 +371,11 @@ impl SpectrumCoordinator {
             analysis_owner_names: Default::default(),
             analysis_occupied_slots: 0,
         };
+        // The authority must travel with the frame through the same lock.
+        if let Some(token) = observed_token {
+            self.stamp_stateful_clock_under_view_lock(token);
+        }
+        true
     }
 
     pub(super) fn store_analysis_in_use(
