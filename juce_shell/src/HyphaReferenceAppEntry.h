@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HyphaLanguage.h"
 #include "HyphaTextButton.h"
 #include "HyphaTheme.h"
 #include "app_compare/PostHelperRefControl.h"
@@ -28,40 +29,34 @@ public:
         addAndMakeVisible (status);
     }
 
-    HyphaTextButton choose { "", true, text_style::LabelPolicy::fixed };
-    HyphaTextButton start { "", true, text_style::LabelPolicy::fixed };
-    HyphaTextButton stop { "", true, text_style::LabelPolicy::fixed };
+    HyphaTextButton choose { "Choose app" };
+    HyphaTextButton start { "Start" };
+    HyphaTextButton stop { "Stop" };
 
-    void display (app_compare::PostAppSnapshot snapshot, bool japanese)
+    // The text is English here; the buttons and the status line show it through the Japanese catalog.
+    void display (app_compare::PostAppSnapshot snapshot)
     {
-        const auto text = [japanese] (const char* ja, const char* en)
-        {
-            return juce::String::fromUTF8 (japanese ? ja : en);
-        };
         const auto phase = snapshot.phase;
         const bool idle = phase == Phase::idle || phase == Phase::unavailable;
         const bool ready = snapshot.generation != 0 && phase == Phase::ready;
         const bool active = snapshot.generation != 0 && (phase == Phase::matching || phase == Phase::listening);
         const bool pending = phase == Phase::opening || phase == Phase::choosing;
-        choose.setButtonText (text (u8"APPを選ぶ", "Choose app"));
-        start.setButtonText (text (u8"開始", "Start"));
-        stop.setButtonText (text (u8"停止", "Stop"));
         choose.setEnabled (idle || ready);
         start.setEnabled (ready);
         stop.setEnabled (pending || ready || active);
         const auto message = [&]
         {
-            if (pending) return text (u8"アプリを選択してください。", "Select an app.");
-            if (ready) return text (u8"比較できます。", "Ready to compare.");
-            if (active && phase == Phase::matching) return text (u8"比較を準備しています。", "Preparing comparison.");
-            if (active && phase == Phase::listening) return text (u8"比較音を再生しています。", "Playing comparison audio.");
+            if (pending) return hypha::i18n::tr ("Select an app.");
+            if (ready) return hypha::i18n::tr ("Ready to compare.");
+            if (active && phase == Phase::matching) return hypha::i18n::tr ("Preparing comparison.");
+            if (active && phase == Phase::listening) return hypha::i18n::tr ("Playing comparison audio.");
             if (phase == Phase::recovering)
-                return snapshot.aOutputConfirmed ? text (u8"Aに戻りました。", "Returned to A.")
-                                                 : text (u8"比較を終了しています。", "Ending comparison.");
+                return snapshot.aOutputConfirmed ? hypha::i18n::tr ("Returned to A.")
+                                                 : hypha::i18n::tr ("Ending comparison.");
             if (snapshot.reason == Reason::permission)
-                return text (u8"収録が許可されていません。", "Capture permission was denied.");
-            if (phase != Phase::idle) return text (u8"比較できません。", "Cannot compare.");
-            return text (u8"比較するアプリを選択。", "Choose an app to compare.");
+                return hypha::i18n::tr ("Capture permission was denied.");
+            if (phase != Phase::idle) return hypha::i18n::tr ("Cannot compare.");
+            return hypha::i18n::tr ("Choose an app to compare.");
         };
         status.setText (message(), juce::dontSendNotification);
     }

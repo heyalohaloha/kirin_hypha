@@ -222,7 +222,7 @@ void KirinHyphaEditor::layoutReferenceBody (juce::Rectangle<int> body)
     if (shown)
     {
         referenceAppEntry.setBounds (body.removeFromBottom (28));
-        referenceAppEntry.display (snapshot, hypha::i18n::current() == hypha::i18n::Language::japanese);
+        referenceAppEntry.display (snapshot);
     }
     referenceAppEntry.setVisible (shown);
     if (shown && ! wasShown) referenceAppEntry.toFront (false);

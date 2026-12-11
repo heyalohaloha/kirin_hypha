@@ -11,6 +11,19 @@ namespace
 const Entry entries[] = {
     // Why a REF control is greyed (2026-11-11).
     { "Press LOWER A & START to begin", u8"「Aを下げて開始」を押すと始まります" },
+    // The one-line APP entry under REF (HyphaReferenceAppEntry.h): its buttons and its status.
+    { "Choose app", u8"APPを選ぶ" },
+    { "Start", u8"開始" },
+    { "Stop", u8"停止" },
+    { "Select an app.", u8"アプリを選択してください。" },
+    { "Ready to compare.", u8"比較できます。" },
+    { "Preparing comparison.", u8"比較を準備しています。" },
+    { "Playing comparison audio.", u8"比較音を再生しています。" },
+    { "Returned to A.", u8"Aに戻りました。" },
+    { "Ending comparison.", u8"比較を終了しています。" },
+    { "Capture permission was denied.", u8"収録が許可されていません。" },
+    { "Cannot compare.", u8"比較できません。" },
+    { "Choose an app to compare.", u8"比較するアプリを選んでください。" },
     { "Nothing to choose yet", u8"選べる物はまだありません" },
     { "Only one to choose", u8"選べるのは1つだけです" },
     { "Play A for 3 s to make a target", u8"Aを3秒再生すると目標を作れます" },
