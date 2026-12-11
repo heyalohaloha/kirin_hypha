@@ -27,7 +27,7 @@ pub(super) fn append(
                 })
         {
             reference_state::append(wire, row, now, MAX_WATCH_BYTES, true);
-            reference_match::append(wire, row, now, MAX_WATCH_BYTES, true);
+            reference_match::append(wire, row, now, MAX_WATCH_BYTES, true, live_signal);
         }
         return;
     };
@@ -40,7 +40,7 @@ pub(super) fn append(
         spectrum_low_peaks::append(wire, row, now, MAX_WATCH_BYTES);
     }
     if view.has_meter_detail() {
-        chain_ab::append(wire, row, now, MAX_WATCH_BYTES);
+        chain_ab::append(wire, row, now, MAX_WATCH_BYTES, live_signal);
     }
     if live_signal && view.is_time_or_level_pair() {
         time_pair_proof::append(wire, row, now, MAX_WATCH_BYTES);
@@ -53,8 +53,8 @@ pub(super) fn append(
     }
     if view.is_reference() && frame.measurement == Some(Measurement::TwoMix) {
         reference_state::append(wire, row, now, MAX_WATCH_BYTES, false);
-        reference_match::append(wire, row, now, MAX_WATCH_BYTES, false);
-        reference_version_state::append(wire, row, now, MAX_WATCH_BYTES);
+        reference_match::append(wire, row, now, MAX_WATCH_BYTES, false, live_signal);
+        reference_version_state::append(wire, row, now, MAX_WATCH_BYTES, live_signal);
     }
     if view.is_sharp_needle() {
         meter_pre_needle::append(wire, row, now, MAX_WATCH_BYTES, live_signal);

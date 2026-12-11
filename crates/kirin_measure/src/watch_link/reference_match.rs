@@ -53,6 +53,7 @@ pub(super) struct Stamp {
     revision: u64,
     role: u8,
     json: String,
+    without_live: String,
     expired: Option<(u64, Instant)>,
 }
 impl ReferenceMatchInput {
@@ -148,7 +149,16 @@ impl WatchMetadata {
             row.reference_lu
                 .as_ref()
                 .filter(|r| r.revision() == revision)?;
-            let json = serde_json::to_string(&p.wire()?)
+            let mut data = p.wire()?;
+            let json = serde_json::to_string(&data)
+                .ok()
+                .filter(|v| v.len() <= 1536)?;
+            data.status.applied_gain_db = None;
+            data.status.range_shortfall_db = None;
+            if data.status.state != "ceiling_limit" {
+                data.status.peak_shortfall_db = None;
+            }
+            let without_live = serde_json::to_string(&data)
                 .ok()
                 .filter(|v| v.len() <= 1536)?;
             Some(Arc::new(Stamp {
@@ -156,6 +166,7 @@ impl WatchMetadata {
                 revision,
                 role,
                 json,
+                without_live,
                 expired,
             }))
         });
@@ -170,6 +181,7 @@ pub(super) fn append(
     now: Instant,
     max: usize,
     local_b_only: bool,
+    live_signal: bool,
 ) {
     let Some(p) = row
         .reference_match
@@ -179,6 +191,11 @@ pub(super) fn append(
         return;
     };
     const KEY: &str = ",\"reference_match\":";
+    let json = if live_signal {
+        &p.json
+    } else {
+        &p.without_live
+    };
     if row
         .reference_lu
         .as_ref()
@@ -186,11 +203,11 @@ pub(super) fn append(
         && now
             .checked_duration_since(p.at)
             .is_some_and(|age| age < Duration::from_millis(750))
-        && wire.len() + KEY.len() + p.json.len() <= max
+        && wire.len() + KEY.len() + json.len() <= max
     {
         wire.pop();
         wire.push_str(KEY);
-        wire.push_str(&p.json);
+        wire.push_str(json);
         wire.push('}');
     }
 }
