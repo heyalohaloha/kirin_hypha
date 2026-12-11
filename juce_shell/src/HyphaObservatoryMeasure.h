@@ -152,9 +152,9 @@ public:
         {
             const auto& next = sound.points[index];
             const auto& shown = measureSoundSnapshot.points[index];
-            same = next.seconds_before_cutoff == shown.seconds_before_cutoff
-                && next.pre_lufs_m == shown.pre_lufs_m && next.post_lufs_m == shown.post_lufs_m
-                && next.delta_lu == shown.delta_lu;
+            same = observation_equality::fields (
+                std::tie (next.seconds_before_cutoff, next.pre_lufs_m, next.post_lufs_m, next.delta_lu),
+                std::tie (shown.seconds_before_cutoff, shown.pre_lufs_m, shown.post_lufs_m, shown.delta_lu));
         }
         if (same) return;
         measureSoundSnapshot = sound;

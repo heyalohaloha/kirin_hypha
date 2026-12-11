@@ -94,7 +94,8 @@ bool State::navigate (const KirinSnapshotHeader& h, const std::vector<KirinSnaps
                        const KirinAttackWaveformBatch& wave, const KirinAttackWaveformBatch& pre,
                        double now, bool realtime)
 {
-    if (! validHeader (h) || h.kind != 4 || h.band != 0 || h.struct_size != sizeof (KirinAttackNavigationV2)
+    if (! validHeader (h) || h.kind != 4 || h.band != 0 || h.target > KIRIN_TARGET_DELTA
+        || h.struct_size != sizeof (KirinAttackNavigationV2)
         || next.size() > KIRIN_ATTACK_PAIR_EVENT_BATCH_CAPACITY
         || ! std::isfinite (now) || wave.count > KIRIN_ATTACK_WAVEFORM_BATCH_CAPACITY
         || pre.count > KIRIN_ATTACK_WAVEFORM_BATCH_CAPACITY) return false;

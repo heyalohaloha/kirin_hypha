@@ -80,7 +80,10 @@ void paintHarmonics (juce::Graphics& g, juce::Rectangle<int> panel,
 {
     auto room = panel.reduced (5, 4);
     g.setColour (juce::Colour { 0xffd6d0c6 });
-    if (room.getHeight() < 118)
+    const auto rowHeight = static_cast<int> (std::ceil (labelFont (
+        context, TextRole::readout, typography::Composition::visualization).getHeight()));
+    const auto requiredRows = rowHeight * KIRIN_MEASURE_HARMONIC_ORDERS;
+    if (room.getHeight() < 30 + requiredRows)
     {
         drawLabel (g, context, TextRole::status, "Enlarge the window to see HARMONICS",
                    room, juce::Justification::centred, 2);
@@ -89,7 +92,7 @@ void paintHarmonics (juce::Graphics& g, juce::Rectangle<int> panel,
     drawLabel (g, context, TextRole::legend, b ? "HARMONICS  A / B" : "HARMONICS",
                room.removeFromTop (17), juce::Justification::centredLeft);
     drawLabel (g, context, TextRole::unit, "dBc", room.removeFromTop (13), juce::Justification::centredRight);
-    if (b != nullptr && labels != nullptr && room.getHeight() >= 106)
+    if (b != nullptr && labels != nullptr && room.getHeight() >= 18 + requiredRows)
     {
         auto names = room.removeFromTop (18);
         names.removeFromLeft (21);

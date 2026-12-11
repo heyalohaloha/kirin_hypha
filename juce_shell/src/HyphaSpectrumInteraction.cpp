@@ -236,7 +236,8 @@ bool SpectrumComponent::captureWatchLowPeaks (KirinWatchSpectrumLowPeaksV1& out)
 {
     if (! isShowing() || ! lowScope || psbObservation || midSideObservation || ! signalActive || resumeCurve
         || ! currentSnapshotValid() || ! currentPostSnapshotValid() || ! peakReadout.ready()
-        || spectrumContinuity == 0 || pairingLoopBlock == live_compare::LoopPairingBlock::auCycle
+        || spectrumContinuity == 0
+        || (! absoluteObservation && pairingLoopBlock == live_compare::LoopPairingBlock::auCycle)
         || spectrum_geometry::viewOnly (spectrum_geometry::visualScaleFor (getLocalBounds().toFloat()))
         || snapshot.min_hz != spectrum_scope::lowMinimumHz || snapshot.max_hz != spectrum_scope::lowMaximumHz)
         return false;
@@ -255,6 +256,7 @@ bool SpectrumComponent::captureWatchLowPeaks (KirinWatchSpectrumLowPeaksV1& out)
 bool SpectrumComponent::captureWatchMarks (KirinWatchSpectrumMarksV1& out) const noexcept
 {
     if (! isShowing() || absoluteObservation || psbObservation || midSideObservation
+        || pairingLoopBlock == live_compare::LoopPairingBlock::auCycle
         || ! currentSnapshotValid() || ! signalActive || resumeCurve || ! haveSnapshot || spectrumContinuity == 0
         || !(snapshot.max_hz > snapshot.min_hz)) return false;
     out.sample_rate = snapshot.sample_rate;

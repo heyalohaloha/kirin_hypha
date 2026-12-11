@@ -52,6 +52,7 @@ pub unsafe extern "C" fn kirin_hypha_watch_time_sharp(
                         aperture: p.aperture_samples,
                         endpoint: p.presentation_end_samples,
                         epoch: p.state_epoch_samples,
+                        generation: None,
                         values: [p.pre_sharpness, p.post_sharpness, p.delta_sharpness],
                     });
                 }
@@ -65,6 +66,7 @@ pub unsafe extern "C" fn kirin_hypha_watch_time_sharp(
                     aperture: p.aperture_samples,
                     endpoint: p.presentation_end_samples,
                     epoch: p.state_epoch_samples,
+                    generation: Some(p.generation),
                     values: [p.sharpness, p.lufs_m, p.true_peak],
                 })
             })

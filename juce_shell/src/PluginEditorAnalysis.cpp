@@ -317,7 +317,7 @@ bool KirinHyphaEditor::refreshAnalysisViews (
             const auto received = processorRef.pollAbsoluteBatch (batch);
             if (received) absoluteView.setBatch (batch);
             processorRef.stageWatchSharp (watchWindowId, nullptr,
-                received && liveInput && ! informationBlockedByBlind() ? &batch.latest : nullptr, nullptr, false);
+                received && liveInput && ! informationBlockedByBlind() ? absoluteView.displayedSharp() : nullptr, nullptr, false);
         }
         else
         {
@@ -329,7 +329,7 @@ bool KirinHyphaEditor::refreshAnalysisViews (
             const auto received = processorRef.pollPerceptualBatch (batch);
             if (received) perceptualView.setBatch (batch);
             processorRef.stageWatchSharp (watchWindowId,
-                received && liveInput && ! informationBlockedByBlind() ? &batch.latest : nullptr, nullptr, nullptr, false);
+                received && liveInput && ! informationBlockedByBlind() ? perceptualView.displayedSharp() : nullptr, nullptr, nullptr, false);
         }
     }
     else if (analysisPage == AnalysisPage::absolute)

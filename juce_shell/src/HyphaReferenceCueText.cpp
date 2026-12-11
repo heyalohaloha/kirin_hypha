@@ -54,7 +54,7 @@ juce::String playingSection (const State& state)
         return cuePartLegend (side, part, start, end, true) + (wraps ? " LOOP" : "");
     };
     if (state.audibleComparisonSlot == 2)  // 曲全体の値で比べていても、鳴らしているのは Cue
-        return section ("C", state.cueSubstitute == CueSubstitute::wholeSong ? CuePart::cue : state.cuePart,
+        return section ("C", state.cuePart,
                         state.cueStartSeconds, state.cueEndSeconds, state.cueLoops);
     if (state.audibleComparisonSlot != 3) return {};
     for (size_t index = 0; index < state.songFacts.size() && index < state.songs.size(); ++index)

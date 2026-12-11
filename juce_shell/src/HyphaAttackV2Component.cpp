@@ -167,9 +167,9 @@ bool AttackComponent::keyPressedV2 (const juce::KeyPress& key)
         // Ordinary keyboard LOCK navigates the current window; the visible pointer cohort stays
         // at its adopted cutoff. Cluster and an active drag retain their pointer-down keys.
         const auto& h = v2->navigationHeader();
+        const auto oldest = attack_v2::historyStart (h.cutoff_sample, h.source.sample_rate);
         for (const auto& e : v2->events)
-            if (e.event_sample <= h.cutoff_sample
-                && h.cutoff_sample - e.event_sample <= static_cast<std::int64_t> (h.source.sample_rate) * 6) window.push_back (e);
+            if (e.event_sample >= oldest && e.event_sample <= h.cutoff_sample) window.push_back (e);
         if (window.size() > 8) window.erase (window.begin(), window.end() - 8);
     }
     const auto old = v2->selection.selected; const bool wasLive = v2->selection.live;

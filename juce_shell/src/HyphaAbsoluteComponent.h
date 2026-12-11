@@ -29,6 +29,7 @@ public:
     }
     void setSignalActive (bool active);
     void setAnalysisOwnerNames (const juce::String& names);
+    const KirinAbsoluteView* displayedSharp() const noexcept;
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;

@@ -69,8 +69,7 @@ juce::StringArray checkNowLines (const State& state)
              && state.cueStartSeconds >= 0.0 && state.cueEndSeconds > state.cueStartSeconds
              && state.cueEndSeconds <= static_cast<double> (std::numeric_limits<int>::max()))
     {
-        const auto part = state.cueSubstitute == CueSubstitute::wholeSong ? reference_audition::CuePart::cue : state.cuePart;
-        const auto section = sectionName (part) + " " + referenceCueClock (state.cueStartSeconds)
+        const auto section = sectionName (state.cuePart) + " " + referenceCueClock (state.cueStartSeconds)
                            + "-" + referenceCueClock (state.cueEndSeconds);
         const auto running = state.cueLoops ? i18n::tr ("%1, looped").replace ("%1", section) : section;
         shortLine = lead.replace ("%1", running);

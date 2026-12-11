@@ -339,13 +339,19 @@ void PerceptualComponent::mouseDown (const juce::MouseEvent& event)
     }
 }
 
+const KirinPerceptualView* PerceptualComponent::displayedSharp() const noexcept
+{
+    return signalActive && ! waitingForFresh && haveSnapshot && validSnapshot (snapshot)
+        && pairingLoopBlock != live_compare::LoopPairingBlock::auCycle
+        ? &snapshot : nullptr;
+}
+
 void PerceptualComponent::paint (juce::Graphics& g)
 {
     const key_light::Scope light (*this);
     const perceptual_painter::PaintState state {
         snapshot, history, modeActionNotice, analysisOwnerNames,
-        haveSnapshot, signalActive && ! waitingForFresh && haveSnapshot && validSnapshot (snapshot)
-            && pairingLoopBlock != live_compare::LoopPairingBlock::auCycle,
+        haveSnapshot, displayedSharp() != nullptr,
         channelMode, inputChannels, signalActive, presentationContext, pairingLoopBlock, waitingForFresh
     };
     perceptual_painter::paint (g, getLocalBounds().toFloat(), state);

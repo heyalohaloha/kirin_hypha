@@ -1,5 +1,6 @@
 #pragma once
 #include "HyphaMeasurePainter.h"
+#include "HyphaObservationEquality.h"
 #include "HyphaLevelReadout.h"
 #include "HyphaSessionPresentation.h"
 #include <functional>

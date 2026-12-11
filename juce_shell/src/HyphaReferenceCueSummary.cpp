@@ -182,7 +182,9 @@ juce::String cueSpectrumLegend (const State& state, bool targetRange)
         : state.song.shown ? songALegend (state.song.aSlots) : aWindowLegend (state.aKirin->frames);
     const auto nan = std::numeric_limits<double>::quiet_NaN();
     const auto duration = state.sourceDurationSeconds;
-    const auto c = ! state.song.shown ? cuePartLegend ("C", state.cuePart, nan, nan, false)
+    const auto measuredPart = state.cueSubstitute == CueSubstitute::wholeSong
+        ? reference_audition::CuePart::whole : state.cuePart;
+    const auto c = ! state.song.shown ? cuePartLegend ("C", measuredPart, nan, nan, false)
         : std::isfinite (duration) && duration > 0.0 ? "C SONG 0:00-" + referenceCueClock (duration) : juce::String ("C SONG");
     return a + " / " + c + (targetRange ? juce::String (" / ") + targetRangeLegend : juce::String())
         + (std::isfinite (chartGainDb (state)) ? "" : " / LEVEL NOT MATCHED");
