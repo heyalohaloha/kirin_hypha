@@ -141,9 +141,8 @@ void KirinHyphaProcessorBase::stageWatchMeterDetail (uint64_t window, const Kiri
 {
     if (role != Role::Post || ! window || watchWindows.selectedId() != window) return;
     const juce::ScopedTryLock lock (handleLock);
-    if (! lock.isLocked() || hyphaHandle == nullptr) return;
-    const bool active = meter && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
-        && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
+    const bool active = meter && canShareLiveAnalysisWatch();
     kirin_hypha_watch_meter_detail (hyphaHandle, active ? meter->measurement_epoch : 0,
         active ? meter->generation : 0, active ? meter->observed_frames : 0,
         hypha::meter_context::watchContextCode (meterContextPreference()),
