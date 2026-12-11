@@ -62,6 +62,10 @@ public:
     {
         return selectedDomain == Domain::measure && role == Role::post && ! recordDisplayShowing();
     }
+    std::uint64_t measureFileOverflowToken() const noexcept
+    {
+        return measureFilePresented() && ! measureFileButton.isVisible() ? measureFileToken : 0;
+    }
     void setMeasureFilePresentation (std::uint64_t presented)
     {
         if (measureFileToken == presented) return;
