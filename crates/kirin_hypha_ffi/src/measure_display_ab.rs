@@ -118,8 +118,22 @@ impl KirinMeasureDisplayOwner {
         // A long or missing title cannot invalidate an accepted measurement.
         let label: String = [source.condition_name.as_str(), source.pair_name.as_str()]
             .into_iter()
-            .map(|name| name.trim_matches(|ch: char| ch.is_whitespace() || ch.is_control()))
-            .find(|name| !name.is_empty())
+            .map(|name| {
+                // The A/B badge is a single line; imported control characters
+                // or line separators must not truncate the visible slot label.
+                name.chars()
+                    .map(|ch| {
+                        if ch.is_whitespace() || ch.is_control() {
+                            ' '
+                        } else {
+                            ch
+                        }
+                    })
+                    .collect::<String>()
+            })
+            .find(|name| !name.trim().is_empty())
+            .as_deref()
+            .map(str::trim)
             .unwrap_or("Measurement")
             .chars()
             .take(MAX_SLOT_LABEL_CHARS)
