@@ -50,6 +50,7 @@ pub struct DevMeasureProbeReservation {
     last_capture_id: u64,
     last_callback_ns: u64,
     sample_rate_hz: u32,
+    limit_cdbfs: i16,
     reference: ProbeTable,
     _pre_gate: ProbeGate,
     _post_mute: PostMute,
@@ -110,6 +111,7 @@ impl DevMeasureProbeReservation {
             last_capture_id: 0,
             last_callback_ns: 0,
             sample_rate_hz,
+            limit_cdbfs,
             reference,
             _pre_gate: ProbeGate::default(),
             _post_mute: PostMute::default(),
@@ -130,6 +132,17 @@ impl DevMeasureProbeReservation {
     /// Never use this generated table as a substitute for capture evidence.
     pub fn planned_reference(&self) -> &ProbeTable {
         &self.reference
+    }
+
+    /// Prepare the exact currently offered safety stage before handing it to
+    /// PRE. The stage must be the same immutable reservation, and building
+    /// its reference does not start or authorize audio.
+    pub fn reference_for_stage(&self, offered: Trial) -> Option<ProbeTable> {
+        if self.stages.state() != StageState::AwaitingPress(offered) {
+            return None;
+        }
+        self.reference
+            .attenuated_offline(self.limit_cdbfs, offered.peak_cdbfs)
     }
 
     /// Non-RT preparation for one independent, future POST repeat.

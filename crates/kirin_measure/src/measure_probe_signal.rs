@@ -77,6 +77,25 @@ impl ProbeTable {
         &self.samples
     }
 
+    /// Non-RT: preserve the exact deterministic shape and synchronization
+    /// prefix while taking it down for a safety stage. Never amplify.
+    pub fn attenuated_offline(&self, from_cdbfs: i16, to_cdbfs: i16) -> Option<Self> {
+        if !(-12_000..=0).contains(&to_cdbfs) || !(to_cdbfs..=0).contains(&from_cdbfs) {
+            return None;
+        }
+        let gain = 10.0_f64.powf(f64::from(to_cdbfs - from_cdbfs) / 2000.0);
+        let cap = 10.0_f64.powf(f64::from(to_cdbfs) / 2000.0) as f32;
+        Some(Self {
+            samples: self
+                .samples
+                .iter()
+                .map(|sample| ((f64::from(*sample) * gain) as f32).clamp(-cap, cap))
+                .collect(),
+            sync_frames: self.sync_frames,
+            rate_hz: self.rate_hz,
+        })
+    }
+
     pub fn rate_hz(&self) -> u32 {
         self.rate_hz
     }
