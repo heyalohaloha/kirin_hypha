@@ -1,6 +1,5 @@
 #include "HyphaMeasurePainter.h"
 #include "HyphaTextStyle.h"
-#include "HyphaLanguage.h"
 #include <algorithm>
 #include <cmath>
 
@@ -119,7 +118,7 @@ void paintResponse (juce::Graphics& g, juce::Rectangle<int> panel,
     if (compare && status != KIRIN_MEASURE_AB_READY)
     {
         g.setColour (juce::Colour { 0xffd6d0c6 });
-        drawLabel (g, context, TextRole::status, i18n::tr (abReason (status)), room,
+        drawLabel (g, context, TextRole::status, abReason (status), room,
                    juce::Justification::centred, 2);
         return;
     }
