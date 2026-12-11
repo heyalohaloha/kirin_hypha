@@ -79,7 +79,12 @@ fn read(engine: &KirinHyphaEngine) -> Result<KirinMeasureSoundView, u8> {
         };
         frame.count += 1;
     }
-    if authority(engine).as_ref() != Some(&before) || frame.count == 0 {
+    // A retained alignment endpoint is not a current SOUND view if
+    // the observation clock stopped while the input still reports active.
+    if authority(engine).as_ref() != Some(&before)
+        || crate::observatory_progress::stalled_meter(engine, &snapshot, before.signal)
+        || frame.count == 0
+    {
         return Err(UNAVAILABLE);
     }
     Ok(frame)
