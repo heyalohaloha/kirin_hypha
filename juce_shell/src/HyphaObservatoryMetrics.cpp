@@ -228,11 +228,13 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
     const auto& summaryMeter = captureFrame ? summarySource
         : levelReadout.summary (summarySource,
             &summarySource == &sessionCoverage.session ? sessionCoverage.summary_status : -1);
-    const auto maximumBound = sessionMaximumBoundText (&summaryMeter);
     const auto& numericWatch = captureFrame ? watchDisplay : levelReadout.watch (watchDisplay, watchDisplayAvailable);
     const auto& delta = numbers.delta;
     const bool currentAvailable = currentFactsAvailable();
     const bool cumulativeAvailable = cumulativeFactsAvailable();
+    const bool summaryPending = sessionSummaryPending();
+    const auto maximumBound = cumulativeAvailable ? sessionMaximumBoundText (&summaryMeter) : juce::String();
+    const bool maximumAvailable = cumulativeAvailable && (! summaryPending || maximumBound.isNotEmpty());
     const auto density = currentPreset().density;
     const auto context = presentationContext();
     const auto family = experienceFamily();
@@ -350,7 +352,7 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
         const std::array<bool, 3> compactAvailable {
             compactFactsAvailable,
             trackStem ? compactFactsAvailable : cumulativeAvailable,
-            cumulativeAvailable
+            maximumAvailable
         };
         const std::array<const char*, 3> compactLabels {
             compactShowsMaximum ? "MAX S" : "S",
@@ -411,11 +413,11 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
     // Every cell but the fourth keeps its place in TRACK and 2MIX: I for a track, PLR for the mix.
     const std::array<double, 5> supportValues {
         numericWatch.current.psr, meter.true_peak, summaryMeter.max_true_peak,
-        trackStem ? summaryMeter.lufs_i : optionValue (summaryMeter.plr, ! sessionSummaryPending()),
+        trackStem ? summaryMeter.lufs_i : optionValue (summaryMeter.plr, ! summaryPending),
         summaryMeter.lra
     };
     const std::array<bool, 5> supportAvailable {
-        currentAvailable && watchDisplayAvailable, currentAvailable, cumulativeAvailable, cumulativeAvailable,
+        currentAvailable && watchDisplayAvailable, currentAvailable, maximumAvailable, cumulativeAvailable,
         cumulativeAvailable && observatoryFrame.lra_state == KIRIN_LRA_READY
     };
     const std::array<const char*, 5> supportUnits { "dB", "dBTP", "dBTP", trackStem ? "LUFS" : "dB", "LU" };
