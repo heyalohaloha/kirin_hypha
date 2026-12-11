@@ -140,7 +140,7 @@ void SpectrumComponent::paint (juce::Graphics& g)
             presentationContext, pairingLoopBlock == live_compare::LoopPairingBlock::auCycle
                 ? pairingLoopBlock : live_compare::LoopPairingBlock::none,
             signalActive && ! resumeCurve && currentPostSnapshotValid(), lowScope, average, displaySettings,
-            &peakReadout.peaks, &backdrop, &spectrumPaths
+            &peakReadout.peaks, &backdrop, &spectrumPaths, resumeCurve
         };
         spectrum_chrome::paint (g, getLocalBounds().toFloat(), state);
     }
