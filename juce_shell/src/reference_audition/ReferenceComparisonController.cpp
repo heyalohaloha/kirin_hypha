@@ -265,6 +265,8 @@ Snapshot ReferenceComparisonController::snapshot()
         }
         else result.visualTimeline.reset();
     }
+    if (slot == 2 && viewedMap.boardGainQualified && !viewedMap.hidden && result.visualTimeline && result.visualTimeline->binding.key == viewedMap.key)
+        result.referenceWatchMeters = visual.watchMeters (*result.visualTimeline);
     result.separateComparisons = true;
     result.comparisonSlot = slot;
     result.followA = followA();  // B と C で 1 つの選択（見ている役の値は手のずらしと曲の外だけ）

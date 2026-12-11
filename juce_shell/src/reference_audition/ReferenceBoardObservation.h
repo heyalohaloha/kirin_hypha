@@ -4,6 +4,7 @@
 
 namespace hypha::reference_audition
 {
+struct ReferenceWatchMeterReceipt;
 class ReferenceBoardObservation final
 {
 public:
@@ -30,6 +31,7 @@ public:
     bool wanted() const noexcept { return demand.page != 0; }
     // Only the worker may read. No state survives the worker, much less the page.
     bool read(KirinRefBoardSummary&) const noexcept;
+    bool readWatchMeters(ReferenceWatchMeterReceipt&) const noexcept;
 
 private:
     Demand demand {};

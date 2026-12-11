@@ -1,4 +1,5 @@
 #include "ReferenceBoardObservation.h"
+#include "ReferenceWatchMeters.h"
 #include <array>
 #include <cmath>
 #include <limits>
@@ -89,5 +90,25 @@ bool ReferenceBoardObservation::read(KirinRefBoardSummary& out) const noexcept
     const KirinRefBoardReadRequest req { sizeof(KirinRefBoardReadRequest), KIRIN_REF_BOARD_V1,
         KIRIN_REF_BOARD_READ_SUMMARY, sizeof(KirinRefBoardSummary), generation, sequence };
     return kirin_hypha_ref_board_v1_read(handle, &req, &out) == KIRIN_REF_BOARD_OK;
+}
+
+bool ReferenceBoardObservation::readWatchMeters(ReferenceWatchMeterReceipt& out) const noexcept
+{
+    if (!handle || !wanted() || demand.role != KIRIN_REF_BOARD_ROLE_C) return false;
+    const KirinRefBoardReadRequest summary { sizeof(KirinRefBoardReadRequest), KIRIN_REF_BOARD_V1,
+        KIRIN_REF_BOARD_READ_SUMMARY, sizeof(KirinRefBoardSummary), generation, 0 };
+    if (kirin_hypha_ref_board_v1_read(handle, &summary, &out.summary) != KIRIN_REF_BOARD_OK) return false;
+    const auto published = out.summary.identity[7];
+    if (!published) return false;
+    const auto readPart = [&] (uint32_t kind, uint32_t bytes, void* destination) {
+        const KirinRefBoardReadRequest exact { sizeof(KirinRefBoardReadRequest), KIRIN_REF_BOARD_V1,
+            kind, bytes, generation, published };
+        return kirin_hypha_ref_board_v1_read(handle, &exact, destination) == KIRIN_REF_BOARD_OK;
+    };
+    out.hasSpectrum = (out.summary.valid_bits & (1u << 5))
+        && readPart(KIRIN_REF_BOARD_READ_FREQ, sizeof(out.spectrum), &out.spectrum);
+    out.hasSpace = (out.summary.valid_bits & (1u << 7))
+        && readPart(KIRIN_REF_BOARD_READ_SPACE, sizeof(out.space), &out.space);
+    return true;
 }
 }
