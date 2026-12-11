@@ -8,7 +8,7 @@ const PRESENTATION_HOLD: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 pub(super) struct MidSidePresentation {
-    endpoint: Option<i64>,
+    stamp: Option<(u64, u64, i64)>,
     advanced_at: Option<Instant>,
 }
 
@@ -104,15 +104,15 @@ impl SpectrumCoordinator {
             .mid_side_presentation
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        let advanced = frame
+        // New routing or a loop can complete a different aperture at the
+        // same sample coordinate. Repeated polls of one aperture still
+        // cannot renew its presentation lease.
+        let stamp = frame
             .as_ref()
-            .map(MidSideSpectrumFrame::presentation_end_samples)
-            != presentation.endpoint;
-        if advanced {
-            presentation.endpoint = frame
-                .as_ref()
-                .map(MidSideSpectrumFrame::presentation_end_samples);
-            presentation.advanced_at = frame.as_ref().map(|_| now);
+            .map(|f| (f.generation(), f.continuity, f.presentation_end_samples()));
+        if stamp != presentation.stamp {
+            presentation.stamp = stamp;
+            presentation.advanced_at = stamp.map(|_| now);
         }
         let fresh = frame.is_some()
             && presentation.advanced_at.is_some_and(|advanced_at| {
