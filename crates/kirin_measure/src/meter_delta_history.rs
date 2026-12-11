@@ -203,12 +203,16 @@ impl MeterDeltaHistoryExchange {
             self.observe_pair_heading(None);
             let mut delta = lock_recover(&self.delta);
             delta.w5 = None;
-            delta.time.fail(TimeComparisonReason::Missing);
+            delta.time.fail_without_pre(TimeComparisonReason::Missing);
             return;
         };
         self.observe_pair_heading(heading_name::PairHeading::from_read(&target, &identity));
         if identity.instance_id != target.pre_instance_id || identity.watch_owner_id.is_empty() {
-            lock_recover(&self.delta).w5 = None;
+            let mut delta = lock_recover(&self.delta);
+            delta.w5 = None;
+            delta
+                .time
+                .fail_without_pre(TimeComparisonReason::Incompatible);
             return;
         }
         // An owner replacement invalidates history before the replacement publishes a file.
@@ -222,19 +226,21 @@ impl MeterDeltaHistoryExchange {
         if identity.signal_state != "active" {
             let mut delta = lock_recover(&self.delta);
             delta.w5 = None;
-            delta.time.fail(TimeComparisonReason::Stopped);
+            delta.time.fail_without_pre(TimeComparisonReason::Stopped);
             return;
         }
         let Ok(publication) = read_publication(&target.instance_dir) else {
             let mut delta = lock_recover(&self.delta);
             delta.w5 = None;
-            delta.time.fail(TimeComparisonReason::Missing);
+            delta.time.fail_without_pre(TimeComparisonReason::Missing);
             return;
         };
         if !publication.valid_for(&identity, self.sample_rate, &self.layout) {
             let mut delta = lock_recover(&self.delta);
             delta.w5 = None;
-            delta.time.fail(TimeComparisonReason::Incompatible);
+            delta
+                .time
+                .fail_without_pre(TimeComparisonReason::Incompatible);
             return;
         }
         let w5_peer = w5_exchange::read(&target, &identity);
@@ -320,7 +326,9 @@ impl MeterDeltaHistoryExchange {
         if publication.time.is_some() {
             delta.ingest_time(publication.time.as_ref(), &raw, &mut prepared_time_history);
         } else {
-            delta.time.fail(TimeComparisonReason::Incompatible);
+            delta
+                .time
+                .fail_without_pre(TimeComparisonReason::Incompatible);
         }
         delta.chain.finish();
     }

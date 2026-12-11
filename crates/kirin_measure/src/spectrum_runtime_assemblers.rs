@@ -68,16 +68,7 @@ impl SpectrumAssembler {
         channel_mode: SpectrumChannelMode,
     ) -> Option<SpectrumFrame> {
         let end = self.push_sample(left, right)?;
-        let right = (self.channels == 2).then_some(self.ordered_right.as_slice());
-        self.analyzer
-            .analyze_mode(
-                &self.ordered_left,
-                right,
-                channel_mode,
-                end,
-                self.generation,
-            )
-            .ok()
+        self.analyze_spectrum(end, channel_mode)
     }
 
     pub(super) fn push_mid_side_frame(
@@ -89,41 +80,36 @@ impl SpectrumAssembler {
         if self.channels != 2 {
             return None;
         }
-        let mid = self
-            .analyzer
-            .analyze_mode(
-                &self.ordered_left,
-                Some(&self.ordered_right),
-                SpectrumChannelMode::Mid,
-                end,
-                self.generation,
-            )
-            .ok()?;
-        let side = self
-            .analyzer
-            .analyze_mode(
-                &self.ordered_left,
-                Some(&self.ordered_right),
-                SpectrumChannelMode::Side,
-                end,
-                self.generation,
-            )
-            .ok()?;
+        let mid = self.analyze_spectrum(end, SpectrumChannelMode::Mid)?;
+        let side = self.analyze_spectrum(end, SpectrumChannelMode::Side)?;
         let mut frame = MidSideSpectrumFrame::from_frames(mid, side)?;
         frame.continuity = self.continuity;
         Some(frame)
     }
 
+    fn analyze_spectrum(&mut self, end: i64, mode: SpectrumChannelMode) -> Option<SpectrumFrame> {
+        let right = (self.channels == 2).then_some(self.ordered_right.as_slice());
+        self.analyzer
+            .analyze_mode(&self.ordered_left, right, mode, end, self.generation)
+            .ok()
+    }
+
     fn push_sample(&mut self, left: f32, right: Option<f32>) -> Option<i64> {
-        if !left.is_finite() || right.is_some_and(|value| !value.is_finite()) {
+        let position = self.next_position?;
+        let end = position.checked_add(1);
+        if end.is_none()
+            || !left.is_finite()
+            || (self.channels == 2 && right.is_none())
+            || right.is_some_and(|value| !value.is_finite())
+        {
             self.reset();
             return None;
         }
+        let end = end?;
         self.left[self.write_index] = left;
         self.right[self.write_index] = right.unwrap_or(0.0);
         self.write_index = (self.write_index + 1) % self.window_size;
         self.filled = self.filled.saturating_add(1).min(self.window_size);
-        let end = self.next_position?.checked_add(1)?;
         self.next_position = Some(end);
         if self.filled != self.window_size || end.rem_euclid(self.cadence_samples) != 0 {
             return None;

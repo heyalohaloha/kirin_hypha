@@ -88,12 +88,12 @@ pub(super) struct TimeComparisonState {
     passes: seek::PassAlignment,
     auxiliary: auxiliary::Alignment,
     /// The latest PRE publication's meter progress, for the UI's wait qualification only.
-    pre_observed: Option<u64>,
+    pre_progress: Option<(TimeSourceSpan, u64, u64)>,
 }
 
 impl TimeComparisonState {
-    pub(super) fn pre_observed(&self) -> Option<u64> {
-        self.pre_observed
+    pub(super) fn pre_progress(&self) -> Option<(TimeSourceSpan, u64, u64)> {
+        self.pre_progress
     }
 
     pub(super) fn fail(&mut self, reason: TimeComparisonReason) {
@@ -113,6 +113,11 @@ impl TimeComparisonState {
         }
     }
 
+    pub(super) fn fail_without_pre(&mut self, reason: TimeComparisonReason) {
+        self.pre_progress = None;
+        self.fail(reason);
+    }
+
     pub(super) fn ingest(
         &mut self,
         publication: Option<&TimePublication>,
@@ -120,28 +125,29 @@ impl TimeComparisonState {
         history: &mut MeterHistory,
     ) {
         let Some(pre) = publication.filter(|p| p.valid()) else {
-            self.fail(TimeComparisonReason::Incompatible);
+            self.fail_without_pre(TimeComparisonReason::Incompatible);
             return;
         };
         let Some(latest) = post.last() else {
-            self.fail(TimeComparisonReason::Waiting);
+            self.fail_without_pre(TimeComparisonReason::Waiting);
             return;
         };
         let Some(pre_latest) = pre.points.last() else {
-            self.fail(TimeComparisonReason::Waiting);
+            self.fail_without_pre(TimeComparisonReason::Waiting);
             return;
         };
-        self.pre_observed = Some(pre_latest.observed);
+        let pre_progress = Some((pre_latest.span, pre_latest.run, pre_latest.observed));
         if post.iter().any(|p| !p.wire.valid(latest.wire.span))
             || !latest.wire.span.valid()
             || latest.wire.span.sample_rate != pre.span.sample_rate
             || latest.wire.span.channels != pre.span.channels
         {
-            self.fail(TimeComparisonReason::Incompatible);
+            self.fail_without_pre(TimeComparisonReason::Incompatible);
             history.reset();
             return;
         }
         if !pre.clock_compatible(post) {
+            self.pre_progress = pre_progress;
             // Different latest transport starts can be publication lag across a wrap. Retain
             // the accumulated pass displacement: equal start numbers on later passes do not
             // authorize a new correspondence. Source/span changes still retire it below.
@@ -187,6 +193,9 @@ impl TimeComparisonState {
             self.pre_span = Some(pre.span);
             self.post_span = Some(latest.wire.span);
         }
+        // Set this after the scope reset; the first real progress of the new
+        // PRE must not disappear along with the old comparison state.
+        self.pre_progress = pre_progress;
         self.pre_admission_floor = if (pre_changed && post_changed) || common_seek {
             0
         } else {
@@ -242,12 +251,12 @@ impl TimeComparisonState {
             .continuous_frames
             .min(latest.wire.continuous_frames)
             > rate;
-        let last_joined = self.last_joined;
         let post_run = self.post_run;
-        for local in post
-            .iter()
-            .filter(|p| p.wire.run == post_run && p.wire.observed > last_joined)
-        {
+        for local in post.iter().filter(|p| p.wire.run == post_run) {
+            // An earlier match from this batch may already have advanced it.
+            if local.wire.observed <= self.last_joined {
+                continue;
+            }
             let Some(key) = local.wire.exact_key() else {
                 continue;
             };
@@ -368,7 +377,6 @@ impl TimeComparisonState {
         expected: &TimeComparisonView,
         cutoff: u64,
     ) -> Option<Vec<SoundPairPoint>> {
-        use crate::meter_session::time_observation::TIME_COMPARISON_TTL;
         // A cache refresh between the two UI try-locks cannot substitute a
         // new playback lineage under the earlier authority and cutoff.
         if self.reason != TimeComparisonReason::Active
@@ -377,10 +385,7 @@ impl TimeComparisonState {
             || self.pre_span != Some(expected.pre_span)
             || self.pre_run != expected.pre_run
             || self.post_run != expected.post_run
-            || self
-                .point
-                .as_ref()
-                .is_none_or(|p| p.completed.elapsed() >= TIME_COMPARISON_TTL)
+            || !sound::both_current(expected.point.as_ref(), self.point.as_ref())
         {
             return None;
         }

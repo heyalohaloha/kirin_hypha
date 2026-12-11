@@ -1,9 +1,20 @@
 //! Cache three values only when the existing TIME matcher proves the same window.
-use crate::meter_session::time_observation::TimeWirePoint;
-use std::collections::VecDeque;
+use crate::meter_session::time_observation::{TimeRawPoint, TimeWirePoint, TIME_COMPARISON_TTL};
+use std::{collections::VecDeque, time::Instant};
 
 // The meter grid is 10 Hz. The bound also protects against malformed cadence.
 const MAX_POINTS: usize = 64;
+
+/// A later live point must not renew the original boundary selected by
+/// the reader before it obtained the SOUND cache itself.
+pub(super) fn both_current(selected: Option<&TimeRawPoint>, latest: Option<&TimeRawPoint>) -> bool {
+    let now = Instant::now();
+    [selected, latest].into_iter().all(|candidate| {
+        candidate
+            .and_then(|point| now.checked_duration_since(point.completed))
+            .is_some_and(|age| age < TIME_COMPARISON_TTL)
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SoundPairPoint {
@@ -27,6 +38,15 @@ impl SoundPairHistory {
         post: TimeWirePoint,
         admitted_delta: Option<f64>,
     ) {
+        // An old receipt in the same admitted lineage is neither a new
+        // trend point nor a withdrawal of its already newer observation.
+        if self
+            .0
+            .back()
+            .is_some_and(|last| post.observed <= last.observed)
+        {
+            return;
+        }
         let (Some(a), Some(b), Some(delta)) = (pre.values[0], post.values[0], admitted_delta)
         else {
             // Do not bridge an unmeasured aperture.

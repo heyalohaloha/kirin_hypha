@@ -5,9 +5,11 @@ mod abi;
 pub use abi::*;
 #[path = "time_snapshot_revision.rs"]
 mod revision;
+#[path = "time_snapshot_rows.rs"]
+mod rows;
 use kirin_measure::meter_delta_history::{TimeComparisonReason, TimeComparisonView};
 use kirin_measure::meter_session::{TimeRawPoint, TimeSourceSpan};
-use std::hash::{Hash, Hasher};
+use revision::opaque;
 use std::time::Instant;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -51,12 +53,6 @@ pub(super) use level::{level_values, paired_boundary_values, LevelBusy, PairedBo
 mod current;
 #[path = "time_measure_sound_ffi.rs"]
 mod measure_sound;
-
-fn opaque(value: impl Hash) -> u64 {
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    value.hash(&mut hash);
-    hash.finish()
-}
 
 fn comparison_matches(
     view: &TimeComparisonView,
@@ -336,33 +332,31 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
         let delta_history = comparison
             .as_ref()
             .map_or(&[][..], |v| v.history.as_slice());
-        let main_entries = if main_target == KIRIN_TARGET_DELTA {
-            match kirin_measure::meter_history::reduce_time_history(
-                delta_history,
-                main_capacity as usize,
-                resolution,
-            ) {
-                Ok(history) => history,
-                Err(_) => return KIRIN_SNAPSHOT_UNSUPPORTED,
-            }
-        } else {
-            local_main
+        let Ok(main_entries) = rows::for_target(
+            main_target == KIRIN_TARGET_DELTA,
+            local_main,
+            delta_history,
+            main_capacity,
+            resolution,
+        ) else {
+            return KIRIN_SNAPSHOT_UNSUPPORTED;
         };
-        let psr_entries = if shared_history {
-            main_entries.clone()
-        } else if psr_target == KIRIN_TARGET_DELTA {
-            match kirin_measure::meter_history::reduce_time_history(
-                delta_history,
-                psr_capacity as usize,
-                resolution,
-            ) {
-                Ok(history) => history,
-                Err(_) => return KIRIN_SNAPSHOT_UNSUPPORTED,
-            }
+        let separate_psr = if shared_history {
+            None
         } else {
-            local_psr
+            let Ok(rows) = rows::for_target(
+                psr_target == KIRIN_TARGET_DELTA,
+                local_psr,
+                delta_history,
+                psr_capacity,
+                resolution,
+            ) else {
+                return KIRIN_SNAPSHOT_UNSUPPORTED;
+            };
+            Some(rows)
         };
-        if main_entries.iter().chain(&psr_entries).any(|p| {
+        let psr_entries = separate_psr.as_deref().unwrap_or(&main_entries);
+        if main_entries.iter().chain(psr_entries).any(|p| {
             p.measurement_epoch != span.epoch
                 || p.generation != span.generation
                 || p.last_observed_frames > cutoff
@@ -423,7 +417,7 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
                 &main_component,
                 &psr_component,
                 &main_entries,
-                &psr_entries,
+                psr_entries,
                 (
                     span,
                     cutoff,
@@ -451,12 +445,12 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
         if before != after {
             return KIRIN_SNAPSHOT_RETIRED;
         }
-        for (i, entry) in main_entries.into_iter().enumerate() {
+        for (i, entry) in main_entries.iter().copied().enumerate() {
             unsafe {
                 main.add(i).write(entry.into());
             }
         }
-        for (i, entry) in psr_entries.into_iter().enumerate() {
+        for (i, entry) in psr_entries.iter().copied().enumerate() {
             unsafe {
                 psr.add(i).write(entry.into());
             }

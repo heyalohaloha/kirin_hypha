@@ -32,12 +32,28 @@ fn range(points: &mut [f64]) -> Option<ContrastRange> {
     if points.is_empty() {
         return None;
     }
-    points.sort_unstable_by(f64::total_cmp);
-    let nearest = |pct: usize| points[(points.len() * pct).div_ceil(100) - 1];
+    // Pick the same nearest ranks without sorting the unasked middle values.
+    // Repeated ranks on short captures intentionally select the same point.
+    let rank = |pct: usize| (points.len() * pct).div_ceil(100) - 1;
+    let (p10, median, p90) = (rank(10), rank(50), rank(90));
+    let (lower, value, upper) = points.select_nth_unstable_by(median, f64::total_cmp);
+    let median_db = *value;
+    let p10_db = if p10 == median {
+        median_db
+    } else {
+        *lower.select_nth_unstable_by(p10, f64::total_cmp).1
+    };
+    let p90_db = if p90 == median {
+        median_db
+    } else {
+        *upper
+            .select_nth_unstable_by(p90 - median - 1, f64::total_cmp)
+            .1
+    };
     Some(ContrastRange {
-        p10_db: nearest(10),
-        median_db: nearest(50),
-        p90_db: nearest(90),
+        p10_db,
+        median_db,
+        p90_db,
     })
 }
 
@@ -84,8 +100,15 @@ pub fn spectral_contrast(
     {
         return None;
     }
+    // A verified identical PRE/POST observation (e.g. bypass) needs
+    // only one analysis. Never infer identity from a level or a hash alone.
+    let identical = pre == post;
     let pre_lufs = integrated(pre, sample_rate, channels as u32)?;
-    let post_lufs = integrated(post, sample_rate, channels as u32)?;
+    let post_lufs = if identical {
+        pre_lufs
+    } else {
+        integrated(post, sample_rate, channels as u32)?
+    };
     // Scale the louder side down to the quieter side. No clipping and no host write.
     let target = pre_lufs.min(post_lufs);
     let gains = [pre_lufs, post_lufs].map(|lufs| 10.0_f64.powf((target - lufs) / 20.0));
@@ -139,7 +162,11 @@ pub fn spectral_contrast(
     };
     for start in (0..=pre.len() / channels - SIZE).step_by(HOP) {
         let p = analyze_frame(pre, start, gains[0]);
-        let q = analyze_frame(post, start, gains[1]);
+        let q = if identical {
+            p
+        } else {
+            analyze_frame(post, start, gains[1])
+        };
         for k in 0..BANDS {
             if let (Some(a), Some(b)) = (p[k], q[k]) {
                 samples[k][0].push(a);
@@ -183,7 +210,11 @@ pub fn loudness_share(
         return None;
     }
     let pre_percent = weighted_shares(pre, rate, channels)?;
-    let post_percent = weighted_shares(post, rate, channels)?;
+    let post_percent = if pre == post {
+        pre_percent
+    } else {
+        weighted_shares(post, rate, channels)?
+    };
     Some(LoudnessShare {
         pre_percent,
         post_percent,
@@ -227,8 +258,18 @@ fn weighted_shares(samples: &[f32], rate: u32, channels: usize) -> Option<[Optio
     let mut spectrum = vec![Complex64::default(); SIZE];
     let mut isolated = vec![Complex64::default(); SIZE];
     let mut overlap: [Vec<f64>; BANDS] = std::array::from_fn(|_| vec![0.0; SIZE * channels]);
-    let mut meters: Vec<_> = (0..BANDS)
-        .map(|_| EbuR128::new(channels as u32, rate, Mode::M))
+    // An absent band has no observation or meter. In particular, the
+    // lowest sample rates must not depend on a silence-window report for
+    // bands above Nyquist that were never isolated in this run.
+    let mut meters: Vec<_> = present
+        .into_iter()
+        .map(|available| {
+            if available {
+                EbuR128::new(channels as u32, rate, Mode::M).map(Some)
+            } else {
+                Ok(None)
+            }
+        })
         .collect::<Result<_, _>>()
         .ok()?;
     let mut sums = [0.0; BANDS];
@@ -276,15 +317,19 @@ fn weighted_shares(samples: &[f32], rate: u32, channels: usize) -> Option<[Optio
             while offset < count {
                 let n = (aperture - filled).min(count - offset);
                 for (meter, band) in meters.iter_mut().zip(&overlap) {
-                    meter
-                        .add_frames_f64(&band[offset * channels..(offset + n) * channels])
-                        .ok()?;
+                    if let Some(meter) = meter {
+                        meter
+                            .add_frames_f64(&band[offset * channels..(offset + n) * channels])
+                            .ok()?;
+                    }
                 }
                 offset += n;
                 filled += n;
                 if filled == aperture {
                     for (meter, sum) in meters.iter().zip(&mut sums) {
-                        *sum += aperture as f64 * read_weighted_energy(meter, 100)?;
+                        if let Some(meter) = meter {
+                            *sum += aperture as f64 * read_weighted_energy(meter, 100)?;
+                        }
                     }
                     filled = 0;
                 }
@@ -301,7 +346,9 @@ fn weighted_shares(samples: &[f32], rate: u32, channels: usize) -> Option<[Optio
     if tail_ms > 0 {
         let tail_frames = tail_ms as usize * rate as usize / 1000;
         for (meter, sum) in meters.iter().zip(&mut sums) {
-            *sum += tail_frames as f64 * read_weighted_energy(meter, tail_ms)?;
+            if let Some(meter) = meter {
+                *sum += tail_frames as f64 * read_weighted_energy(meter, tail_ms)?;
+            }
         }
     }
     let total: f64 = sums.iter().sum();

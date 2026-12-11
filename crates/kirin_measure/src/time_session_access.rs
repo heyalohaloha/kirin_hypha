@@ -49,6 +49,18 @@ impl MeterSession {
         Arc::clone(&self.time.token)
     }
 
+    /// Exact live RUN identity for the optional Watch summary. Do not allocate
+    /// or recompute Session statistics to verify the producer's boundary.
+    pub fn current_time_run(&self) -> Option<(TimeSourceSpan, u64, u64)> {
+        let point = self.time.latest()?.wire;
+        (self.time_is_active()
+            && point.usable
+            && point.run != 0
+            && point.span == self.time_source_span()
+            && point.observed == self.observed_frames)
+            .then_some((point.span, point.run, point.observed))
+    }
+
     pub fn time_raw_tail(&self, capacity: usize) -> Vec<TimeRawPoint> {
         self.time.tail(capacity)
     }

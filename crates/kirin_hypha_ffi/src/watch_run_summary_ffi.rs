@@ -42,13 +42,20 @@ pub unsafe extern "C" fn kirin_hypha_watch_run_summary(
         let data = row
             .filter(|p| p.exact_timeline <= 1 && p.reserved == [0; 2])
             .and_then(|p| {
-                let snapshot = engine.poll_meter_session()?;
-                (snapshot.measurement_epoch == p.epoch
-                    && snapshot.generation == p.generation
-                    && snapshot.sample_rate == p.rate
-                    && snapshot.layout.channel_count() == usize::from(p.channels)
-                    && snapshot
-                        .observed_frames
+                let (span, run, observed) = engine
+                    .meter_session
+                    .as_ref()?
+                    .try_lock()
+                    .ok()?
+                    .current_time_run()?;
+                // A seek can advance the RUN without changing epoch, rate
+                // or generation. Do not refresh the previous run's summary.
+                (span.epoch == p.epoch
+                    && span.generation == p.generation
+                    && span.sample_rate == p.rate
+                    && span.channels == p.channels
+                    && run == p.run
+                    && observed
                         .checked_sub(p.last)
                         .is_some_and(|lag| lag <= u64::from(p.rate) * 2))
                 .then_some(RunSummaryInput {

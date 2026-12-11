@@ -1,5 +1,6 @@
 //! U05: non-realtime delay estimation from the separately verified pilot.
 //! A result is a local candidate; this module does not publish PairDelay.
+use crate::measure_presentation::repeats::subtraction_roundoff;
 use crate::measure_probe_gate::Route;
 use rustfft::{num_complex::Complex, FftPlanner};
 
@@ -82,17 +83,45 @@ pub fn estimate_pilot_delay(
     if score < MIN_CORRELATION {
         return Err(DelayError::NoProof);
     }
-    if scores
-        .iter()
-        .enumerate()
-        .any(|(lag, &other)| lag.abs_diff(chosen) > 2 && other >= score - REMOTE_MARGIN)
+    if scores.iter().enumerate().any(|(lag, &other)| {
+        let distance = lag.abs_diff(chosen);
+        // Two adjacent equal samples can bracket one fractional peak.
+        // A tie spanning more than that does not prove a unique arrival.
+        (distance > 1 && score - other <= 8.0 * f64::EPSILON)
+            || (distance > 2 && other >= score - REMOTE_MARGIN)
+    }) {
+        return Err(DelayError::Ambiguous);
+    }
+    // The FFT and rolling energy locate a candidate. Recheck the much
+    // smaller nominated aperture directly before admitting its evidence.
+    let direct_score = |lag: usize| {
+        let (dot, energy) = reference
+            .iter()
+            .zip(&capture[lag..lag + n])
+            .fold((0.0_f64, 0.0_f64), |(dot, energy), (&r, &x)| {
+                (dot + f64::from(r) * f64::from(x), energy + power(x))
+            });
+        if energy <= f64::EPSILON {
+            0.0
+        } else {
+            (dot.abs() / (reference_power * energy).sqrt()).min(1.0)
+        }
+    };
+    let observed = direct_score(chosen);
+    if observed < MIN_CORRELATION || (observed - score).abs() > REMOTE_MARGIN {
+        return Err(DelayError::NoProof);
+    }
+    let left = chosen.checked_sub(1).map(direct_score);
+    let right = (chosen < max_lag).then(|| direct_score(chosen + 1));
+    if left
+        .into_iter()
+        .chain(right)
+        .any(|peak| peak - observed > 8.0 * f64::EPSILON)
     {
         return Err(DelayError::Ambiguous);
     }
-    let fraction = if chosen > 0 && chosen < max_lag {
-        let left = scores[chosen - 1];
-        let right = scores[chosen + 1];
-        let curvature = left - 2.0 * score + right;
+    let fraction = if let (Some(left), Some(right)) = (left, right) {
+        let curvature = left - 2.0 * observed + right;
         if curvature < -1.0e-12 {
             (0.5 * (left - right) / curvature).clamp(-0.5, 0.5)
         } else {
@@ -103,7 +132,7 @@ pub fn estimate_pilot_delay(
     };
     Ok(PilotDelay {
         lag_samples: chosen as f64 + fraction,
-        normalized_peak: score,
+        normalized_peak: observed,
     })
 }
 
@@ -117,7 +146,11 @@ fn consistent_delay(runs: [PilotDelay; 3]) -> Result<f64, DelayError> {
     }
     let mut lags = runs.map(|run| run.lag_samples);
     lags.sort_by(f64::total_cmp);
-    if lags[2] - lags[0] >= 1.0 {
+    const STRICT_SPREAD_SAMPLES: f64 = 1.0;
+    let spread = lags[2] - lags[0];
+    if spread + subtraction_roundoff(lags[0], lags[2], STRICT_SPREAD_SAMPLES)
+        >= STRICT_SPREAD_SAMPLES
+    {
         return Err(DelayError::Unstable);
     }
     Ok(lags[1])
