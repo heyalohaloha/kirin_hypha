@@ -1,6 +1,6 @@
 //! U06 offline response and static gain candidates. No live/FFI binding or file output.
 use rustfft::{num_complex::Complex, FftPlanner};
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PhaseBasis {
@@ -88,12 +88,21 @@ pub fn deconvolve_response(
         out.push(bin);
     }
     for i in 1..out.len() - 1 {
-        if let (Some(left), Some(_), Some(right)) = (
+        if let (Some(left), Some(center), Some(right)) = (
             out[i - 1].phase_radians,
             out[i].phase_radians,
             out[i + 1].phase_radians,
         ) {
-            out[i].group_delay_seconds = Some((left - right) / (2.0 * TAU * bin_hz));
+            // At a half-turn the neighboring phases admit either unwrap
+            // direction. A centered difference must not turn that tie into
+            // an apparently measured delay (including a false zero).
+            let ambiguous_edge = |a: f64, b: f64| {
+                let tolerance = 32.0 * f64::EPSILON * a.abs().max(b.abs()).max(PI);
+                ((b - a).abs() - PI).abs() <= tolerance
+            };
+            if !ambiguous_edge(left, center) && !ambiguous_edge(center, right) {
+                out[i].group_delay_seconds = Some((left - right) / (2.0 * TAU * bin_hz));
+            }
         }
     }
     Ok(out)
