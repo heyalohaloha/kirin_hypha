@@ -77,6 +77,9 @@ juce::Image View::createCaptureImage (int pixelWidth, int pixelHeight,
         // A later live meter or chain must not fill gaps in a frozen chart.
         frame.frameAvailable = levelInspection.packetFrameAvailable;
         frame.observatoryFrame = frame.frameAvailable ? levelInspection.packetFrame : KirinObservatoryFrame {};
+        // Watch has no pinned receipt here; the latest PSR/CREST must not cross the HOLD boundary.
+        frame.watchDisplay = {};
+        frame.watchDisplayAvailable = false;
         frame.chainSnapshotAvailable = levelInspection.chainSnapshot.count > 0u;
         frame.chainSnapshot = levelInspection.chainSnapshot;
         frame.chainPoints = levelInspection.chainPoints;
