@@ -333,18 +333,20 @@ void KirinHyphaEditor::refreshObservatory()
     updateResizeLimits();
     const auto restoredSize = juce::jmin ((size_t) processorRef.spectrumSizePreference(),
                                          hypha::observatory::sizePresets.size() - 1u);
-    const auto stored = hypha::observatory::unpackEditorSize (processorRef.observatoryEditorSizePreference());
+    const auto sizeStamp = processorRef.observatoryEditorSizePreference();
+    const auto stored = hypha::observatory::unpackEditorSize (sizeStamp);
     const auto restoredEditorSize = hypha::observatory::validEditorSize (stored.width, stored.height)
         ? sizeConstrainer.allowedSize (stored) : stored;
     if (hypha::observatory::validEditorSize (restoredEditorSize.width, restoredEditorSize.height)
        #if ! KIRIN_HYPHA_PRE_DISPLAY
         // The old saved restoredEditorSize is not a new host restore while REF holds its temporary window.
-        && (! referenceHoldsEditorSize() || stored.width != editorSizeWritten.width || stored.height != editorSizeWritten.height)
+        && (! referenceHoldsEditorSize() || sizeStamp != editorSizeStoredStamp)
        #endif
-        && (restoredEditorSize.width != getWidth() || restoredEditorSize.height != getHeight()))
+        && (sizeStamp != editorSizeStoredStamp
+            || restoredEditorSize.width != getWidth() || restoredEditorSize.height != getHeight()))
     {
         observatorySizeIndex = restoredSize;
-        setSize (restoredEditorSize.width, restoredEditorSize.height);
+        applyObservedEditorSize (sizeStamp, restoredEditorSize);
     }
     KirinObservatoryFrame frame = observatoryView.frameForPoll();
     KirinLevelSnapshot levelSnapshot {};

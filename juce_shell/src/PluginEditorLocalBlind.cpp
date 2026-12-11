@@ -178,11 +178,14 @@ void KirinHyphaEditor::returnToHeldSize (juce::Point<int>& held)
         return;
     hypha::observatory::EditorSize size { held.x, held.y };
     held = {};
-    const auto stored = hypha::observatory::unpackEditorSize (
-        processorRef.observatoryEditorSizePreference());
-    if ((stored.width != editorSizeWritten.width || stored.height != editorSizeWritten.height)
+    const auto sizeStamp = processorRef.observatoryEditorSizePreference();
+    const auto stored = hypha::observatory::unpackEditorSize (sizeStamp);
+    if (sizeStamp != editorSizeStoredStamp
         && hypha::observatory::validEditorSize (stored.width, stored.height))
-        size = sizeConstrainer.allowedSize (stored);
+    {
+        applyObservedEditorSize (sizeStamp, sizeConstrainer.allowedSize (stored));
+        return;
+    }
     setSize (size.width, size.height);
 }
 

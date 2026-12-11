@@ -69,8 +69,8 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     addAndMakeVisible (resizeGrip);
     addMouseListener (this, true); // the help line follows the pointer over every child
     updateResizeLimits();
-    const auto storedEditorSize = hypha::observatory::unpackEditorSize (
-        processorRef.observatoryEditorSizePreference());
+    const auto storedSizeStamp = processorRef.observatoryEditorSizePreference();
+    const auto storedEditorSize = hypha::observatory::unpackEditorSize (storedSizeStamp);
     auto initialWidth = storedEditorSize.width;
     auto initialHeight = storedEditorSize.height;
     if (! hypha::observatory::validEditorSize (initialWidth, initialHeight))
@@ -84,8 +84,7 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     initialHeight = allowedInitial.height;
     // Opening a saved window on a smaller display is presentation, not a user resize.
     // Keep the stored dimensions intact and do not mark the host project dirty.
-    editorSizeWritten = { initialWidth, initialHeight };
-    setSize (initialWidth, initialHeight);
+    applyObservedEditorSize (storedSizeStamp, { initialWidth, initialHeight });
     editorSizePersistenceReady = true;
     observatoryView.onBodyLayoutChanged = [this] { layoutBodyAndFeedback(); };
     observatoryView.setHybridVuOnRecordEnabled (processorRef.hybridVuOnRecordPreference());
@@ -274,6 +273,8 @@ void KirinHyphaEditor::resized()
     {
         editorSizeWritten = { getWidth(), getHeight() };
         processorRef.setSpectrumSizePreference ((uint8_t) nearestPreset);
+        if (hypha::observatory::validEditorSize (getWidth(), getHeight()))
+            editorSizeStoredStamp = hypha::observatory::packEditorSize (editorSizeWritten);
         if (processorRef.setObservatoryEditorSizePreference (getWidth(), getHeight()))
         {
             editorSizeStateDirty = true;
