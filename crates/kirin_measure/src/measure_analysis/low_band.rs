@@ -219,3 +219,78 @@ pub fn gain_transition_bounds(
         upper_ms: (discrete_gap as f64 + 1.0) * step_ms,
     })
 }
+
+/// One low-tone harmonic. No below-floor or out-of-band value is fabricated.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CoherentHarmonic {
+    pub order: u16,
+    pub hz: f64,
+    pub level_dbc: Option<f64>,
+}
+
+/// Non-RT low-frequency harmonic analysis of one stationary, integer-cycle tone.
+/// The caller verifies timing, overload, alias isolation, and that no unrelated
+/// tone occupies a requested harmonic bin. This is not a sweep deconvolver or
+/// a classifier of nonlinear systems. Call separately for each input level and
+/// each channel, never with a stereo sum.
+pub fn coherent_low_harmonics(
+    window: &[f32],
+    sample_rate_hz: u32,
+    fundamental_cycles: u32,
+    detection_floor: f64,
+) -> Option<Vec<CoherentHarmonic>> {
+    let n = window.len();
+    if !(32..=1 << 18).contains(&n)
+        || !(8_000..=384_000).contains(&sample_rate_hz)
+        || fundamental_cycles == 0
+        || !detection_floor.is_finite()
+        || detection_floor <= 0.0
+        || window.iter().any(|value| !value.is_finite())
+    {
+        return None;
+    }
+    let fundamental_bin = usize::try_from(fundamental_cycles).ok()?;
+    if fundamental_bin > n / 2 {
+        return None;
+    }
+    let fundamental_hz = f64::from(sample_rate_hz) * fundamental_bin as f64 / n as f64;
+    if !(40.0..=160.0).contains(&fundamental_hz) {
+        return None;
+    }
+    let amplitude = |bin: usize| {
+        let (re, im) = window
+            .iter()
+            .enumerate()
+            .fold((0.0, 0.0), |(re, im), (i, &value)| {
+                let cycles = (i as u64 * bin as u64) % n as u64;
+                let phase = std::f64::consts::TAU * cycles as f64 / n as f64;
+                let (sin, cos) = phase.sin_cos();
+                let value = f64::from(value);
+                (re + value * cos, im - value * sin)
+            });
+        2.0 * re.hypot(im) / n as f64
+    };
+    let fundamental = amplitude(fundamental_bin);
+    if fundamental < detection_floor {
+        return None;
+    }
+    let mut harmonics = Vec::new();
+    for order in 2..=50u16 {
+        let bin = usize::from(order) * fundamental_bin;
+        let hz = fundamental_hz * f64::from(order);
+        if hz > 2_000.0 || 2 * bin >= n {
+            break;
+        }
+        if hz < 100.0 {
+            continue;
+        }
+        let measured = amplitude(bin);
+        harmonics.push(CoherentHarmonic {
+            order,
+            hz,
+            level_dbc: (measured >= detection_floor)
+                .then(|| 20.0 * (measured / fundamental).log10()),
+        });
+    }
+    Some(harmonics)
+}
