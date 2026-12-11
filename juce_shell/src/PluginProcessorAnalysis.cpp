@@ -302,9 +302,11 @@ bool KirinHyphaProcessorBase::pollSpectrumBatch (KirinSpectrumBatch& out, uint64
         return false;
     const juce::ScopedLock sl (handleLock);
     uint64_t ignoredPost = 0, ignoredDelta = 0;
-    return hyphaHandle != nullptr && kirin_hypha_poll_spectrum_batch_continuous (hyphaHandle, &out,
+    return hyphaHandle != nullptr && kirin_hypha_poll_spectrum_batch_watch (hyphaHandle, &out,
         postContinuity != nullptr ? postContinuity : &ignoredPost,
-        deltaContinuity != nullptr ? deltaContinuity : &ignoredDelta);
+        deltaContinuity != nullptr ? deltaContinuity : &ignoredDelta,
+        heartbeatLive() && hostTransportReport() == HostTransportReport::playing && ! isNonRealtime()
+            && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire));
 }
 
 bool KirinHyphaProcessorBase::pollMidSideSpectrum (KirinMidSideSpectrumView& out, uint64_t* continuity) const

@@ -73,6 +73,10 @@ pub(super) fn facet<'a>(frame: &Frame<'a>) -> Option<Facet<'a>> {
 }
 
 impl WatchView {
+    pub(super) fn is_frequency_delta(self) -> bool {
+        self.is_frequency_spectrum() && self.target == "delta"
+    }
+
     pub(super) fn is_frequency_spectrum(self) -> bool {
         self.domain == "frequency" && self.page == "spectrum"
     }

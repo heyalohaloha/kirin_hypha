@@ -39,3 +39,7 @@ typedef struct {
    survive GUI polling stalls, but change at real gaps. False preserves every output. */
 bool kirin_hypha_poll_spectrum_batch_continuous(KirinHypha* handle, KirinSpectrumBatch* out,
                                                uint64_t* post_continuity, uint64_t* delta_continuity);
+/* UI thread only. Live proof or an explicit optional Watch withdrawal. */
+bool kirin_hypha_poll_spectrum_batch_watch(KirinHypha* handle, KirinSpectrumBatch* out,
+                                          uint64_t* post_continuity, uint64_t* delta_continuity,
+                                          bool watch_current);

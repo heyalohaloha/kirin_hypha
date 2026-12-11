@@ -82,6 +82,40 @@ pub unsafe extern "C" fn kirin_hypha_poll_spectrum_batch_continuous(
     post_continuity: *mut u64,
     delta_continuity: *mut u64,
 ) -> bool {
+    unsafe { poll_spectrum_batch(handle, out, post_continuity, delta_continuity, None) }
+}
+
+/// Same UI poll with an explicit current Watch observation. A false flag
+/// clears only the optional Watch extension. The C view ABI is unchanged.
+///
+/// # Safety
+/// Same as kirin_hypha_poll_spectrum_batch_continuous.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_poll_spectrum_batch_watch(
+    handle: *mut super::KirinHyphaEngine,
+    out: *mut KirinSpectrumBatch,
+    post_continuity: *mut u64,
+    delta_continuity: *mut u64,
+    watch_current: bool,
+) -> bool {
+    unsafe {
+        poll_spectrum_batch(
+            handle,
+            out,
+            post_continuity,
+            delta_continuity,
+            Some(watch_current),
+        )
+    }
+}
+
+unsafe fn poll_spectrum_batch(
+    handle: *mut super::KirinHyphaEngine,
+    out: *mut KirinSpectrumBatch,
+    post_continuity: *mut u64,
+    delta_continuity: *mut u64,
+    watch_current: Option<bool>,
+) -> bool {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if handle.is_null()
             || out.is_null()
@@ -90,11 +124,26 @@ pub unsafe extern "C" fn kirin_hypha_poll_spectrum_batch_continuous(
         {
             return false;
         }
-        let Some(snapshot) = (unsafe { &*handle }).poll_spectrum_batch() else {
+        let engine = unsafe { &*handle };
+        let Some(snapshot) = engine.poll_spectrum_batch() else {
+            if watch_current.is_some() {
+                engine.watch_share.observe_spectrum_compare(None, 0);
+            }
             return false;
         };
         let span = snapshot.post_spectrum_history.continuity_span();
         let delta = snapshot.spectrum_timeline.continuity();
+        if let Some(current) = watch_current {
+            use kirin_measure::{spectrum_exchange::SpectrumViewStatus, AnalysisViewMode};
+            let observation = snapshot.difference.as_ref().filter(|_| {
+                current
+                    && snapshot.status == SpectrumViewStatus::Active
+                    && snapshot.analysis_mode == AnalysisViewMode::Spectrum
+            });
+            engine
+                .watch_share
+                .observe_spectrum_compare(observation, delta);
+        }
         let batch = super::to_c_spectrum_batch(snapshot);
         let post = post_identity_for(&batch.latest, span);
         unsafe {
