@@ -62,6 +62,10 @@ impl ReferenceLu {
         })
     }
 
+    pub(super) fn revision(&self) -> u64 {
+        self.reference_revision
+    }
+
     pub(super) fn same_source(&self, other: &Self) -> bool {
         self.window == other.window
             && self.zero == other.zero

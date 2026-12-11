@@ -12,6 +12,8 @@ mod playback_passes;
 pub use playback_passes::{
     PlaybackPassEdge, PlaybackPassEnd, PlaybackPassEvent, PlaybackPassMetrics, PlaybackPasses,
 };
+mod reference_compare;
+pub use reference_compare::ReferenceCompare;
 mod reference_lu;
 pub use reference_lu::{ReferenceLu, ReferenceLuWindow, ReferenceLuZero};
 mod request;
@@ -77,6 +79,7 @@ struct Metadata {
     name: Option<String>,
     measurement: Option<Measurement>,
     reference_lu: Option<ReferenceLu>,
+    reference_compare: Option<ReferenceCompare>,
     playback_passes: Option<Arc<PlaybackPasses>>,
     opened: Option<u64>,
     touched: Option<u64>,
@@ -128,7 +131,30 @@ impl WatchMetadata {
     pub fn set_reference_lu(&self, observation: Option<ReferenceLu>) {
         if let Ok(mut current) = self.inner.lock() {
             if current.reference_lu != observation {
-                Arc::make_mut(&mut current).reference_lu = observation;
+                let row = Arc::make_mut(&mut current);
+                if row.reference_compare.as_ref().is_some_and(|compare| {
+                    observation
+                        .as_ref()
+                        .is_none_or(|lu| lu.revision() != compare.reference_revision)
+                }) {
+                    row.reference_compare = None;
+                }
+                row.reference_lu = observation;
+            }
+        }
+    }
+
+    /// Non-audio, local producer. A different or absent RLU revision cannot admit C facts.
+    pub fn set_reference_compare(&self, observation: Option<ReferenceCompare>) {
+        if let Ok(mut current) = self.inner.lock() {
+            let observation = observation.filter(|compare| {
+                current
+                    .reference_lu
+                    .as_ref()
+                    .is_some_and(|lu| lu.revision() == compare.reference_revision)
+            });
+            if current.reference_compare != observation {
+                Arc::make_mut(&mut current).reference_compare = observation;
             }
         }
     }
