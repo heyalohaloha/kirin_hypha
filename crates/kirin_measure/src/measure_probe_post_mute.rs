@@ -1,6 +1,5 @@
 //! MEASURE U02: POST output fencing. No host-facing binding or audio capture.
-use crate::measure_probe_gate::{PostMuteProof, Route};
-use crate::CaptureClockSource;
+use crate::measure_probe_gate::{PostMuteProof, ProbeRenderClock, Route};
 
 const QUIET_TAIL_PEAK: f32 = 1.0e-5; // strictly below -100 dBFS
 const TAIL_LIMIT_SECONDS: u32 = 30;
@@ -44,22 +43,13 @@ impl PostOutputReceipt {
     }
 }
 
-/// Observed render position of this native callback. The stationary DAW
-/// playhead (required by the PRE safety gate) is a different coordinate.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PostCaptureClock {
-    pub source: CaptureClockSource,
-    pub epoch: u64,
-    pub position: i64,
-}
-
 /// One completed clear of the exact POST callback shape. No caller can
 /// attach a prior mute receipt to a different frame/channel count.
 pub struct PostCaptureClear {
     receipt: PostOutputReceipt,
     frames: u32,
     channels: usize,
-    clock: PostCaptureClock,
+    clock: ProbeRenderClock,
 }
 
 impl PostCaptureClear {
@@ -70,7 +60,7 @@ impl PostCaptureClear {
         callback_ns: u64,
         frames: u32,
         channels: usize,
-    ) -> Option<PostCaptureClock> {
+    ) -> Option<ProbeRenderClock> {
         (self.frames == frames
             && self.channels == channels
             && self
@@ -143,15 +133,13 @@ impl PostMute {
         observed_rate: Option<u32>,
         observed_route: Option<Route>,
         callback_ns: Option<u64>,
-        observed_clock: Option<PostCaptureClock>,
+        observed_clock: Option<ProbeRenderClock>,
     ) -> (PostOutputReceipt, Option<PostCaptureClear>) {
         let channels = out.len();
         let receipt = self.clear_output(out, frames, observed_rate, observed_route, callback_ns);
         let evidence = observed_clock
             .filter(|clock| {
-                clock.epoch != 0
-                    && clock.source == CaptureClockSource::AudioRenderTimeline
-                    && clock.position.checked_add(i64::from(frames)).is_some()
+                clock.end(frames).is_some()
                     && receipt.status == PostMuteStatus::Muted
                     && receipt.ready.is_some()
             })

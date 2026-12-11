@@ -81,7 +81,9 @@ pub fn spectral_contrast(
     // Scale the louder side down to the quieter side. No clipping and no host write.
     let target = pre_lufs.min(post_lufs);
     let gains = [pre_lufs, post_lufs].map(|lufs| 10.0_f64.powf((target - lufs) / 20.0));
-    let bins: Vec<_> = (0..=SIZE / 2)
+    // DC offset is not audible band contrast. Omit the DC bin, including
+    // from the number of bins available at a high sample rate.
+    let bins: Vec<_> = (1..=SIZE / 2)
         .map(|k| {
             let hz = k as f64 * f64::from(sample_rate) / SIZE as f64;
             EDGES_HZ.partition_point(|edge| *edge <= hz)
@@ -94,7 +96,7 @@ pub fn spectral_contrast(
     let fft = planner.plan_fft_forward(SIZE);
     let mut input = vec![Complex64::default(); SIZE];
     let mut scratch = vec![Complex64::default(); fft.get_inplace_scratch_len()];
-    let mut power = vec![0.0; SIZE / 2 + 1];
+    let mut power = vec![0.0; SIZE / 2];
     let mut bands: [Vec<f64>; BANDS] =
         std::array::from_fn(|k| Vec::with_capacity(bins.iter().filter(|&&b| b == k).count()));
     let mut samples: [[Vec<f64>; 3]; BANDS] =
@@ -102,14 +104,20 @@ pub fn spectral_contrast(
     let mut analyze_frame = |source: &[f32], start: usize, gain: f64| -> [Option<f64>; BANDS] {
         power.fill(0.0);
         for channel in 0..channels {
+            // Center before applying Hann; otherwise a steady offset spreads
+            // into the neighboring audible bin even after removing bin 0.
+            let mean = (0..SIZE)
+                .map(|i| f64::from(source[(start + i) * channels + channel]))
+                .sum::<f64>()
+                / SIZE as f64;
             for (i, (slot, hann)) in input.iter_mut().zip(&window).enumerate() {
                 *slot = Complex64::new(
-                    f64::from(source[(start + i) * channels + channel]) * hann * gain,
+                    (f64::from(source[(start + i) * channels + channel]) - mean) * hann * gain,
                     0.0,
                 );
             }
             fft.process_with_scratch(&mut input, &mut scratch);
-            for (acc, bin) in power.iter_mut().zip(&input) {
+            for (acc, bin) in power.iter_mut().zip(&input[1..=SIZE / 2]) {
                 *acc += bin.norm_sqr();
             }
         }

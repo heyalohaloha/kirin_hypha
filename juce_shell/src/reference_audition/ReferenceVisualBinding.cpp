@@ -32,6 +32,7 @@ VisualBinding RuntimeV2Controller::visualBinding() const
     result.cueLengthBlocks = currentSnapshot.cueLengthBlocks;
     result.aDisplayWindowBlocks = result.matchWindowBlocks;  // B・C は利用者の選択で置き換える（ReferenceComparisonController）
     const auto generation = mappingGeneration.load (std::memory_order_acquire);
+    result.boardMapping = generation;
     result.hostAnchor = bHostAnchor.load (std::memory_order_relaxed);
     result.sourceAnchor = bSourceAnchor.load (std::memory_order_relaxed);
     result.aligned = result.source && ready.load (std::memory_order_acquire) && calibration.wholeSong && calibration.eligible
@@ -71,6 +72,12 @@ VisualBinding RuntimeV2Controller::visualBinding() const
             && std::isfinite (result.gainDb);
         if (!std::isfinite (result.gainDb)) result.gainDb = 0.0;
     }
+    // This qualifies the basis, not a gain value. The worker consumes only
+    // the linear multiplier observed from the matching rendered ring block.
+    result.boardGainQualified = result.aligned && bSelected.load (std::memory_order_acquire)
+        && normalAudible.load (std::memory_order_acquire)
+        && currentSnapshot.comparisonMode == "loudness_match"
+        && !currentSnapshot.comparisonFallbackOriginal && !currentSnapshot.gainLimited;
     // gain と合わせたかは見せ方（描くときに足す）。何を測るかの鍵（key）には入れない：入れると追従で gain が動くたびに
     // 比べた窓を作り直し、V の画面の WHOLE の線と組の窓が消える。
     return result;

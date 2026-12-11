@@ -170,14 +170,26 @@ AudioPages::Retirement RuntimeV2Controller::retireVReaderSwap (std::uint64_t ser
                                 : t.staged ? t.staged->open : t.reservation.openGeneration;
     if (!committed && t.admitted && !t.staged)
         t.worker->tryCancel (t.probe.ticket, t.probe.identity);
-    if (bank == activePages.load()) return Result::stale;
-    if (t.reservation.serial && bank->openGeneration() != open) return Result::stale;
-    const auto result = t.reservation.serial ? bank->tryRetireVersion (open) : Result::released;
-    if (result != Result::released) return result;
-    if (!committed && t.oldBank->openGeneration() == t.probe.identity.previous.openGeneration)
-        t.oldBank->suspendNormalRead (0);
+    if (t.reservation.serial && bank->openGeneration() == open)
+    {
+        if (bank == activePages.load()) return Result::stale; // never close the exact active generation
+        const auto result = bank->tryRetireVersion (open);
+        if (result == Result::busy) return result;
+        // 'stale' means a distinct generation is already installed. This
+        // ticket no longer owns any reader there and must not block the next job.
+    }
+    if (!committed)
+        t.oldBank->resumeNormalReadIfOwned (t.probe.identity.previous.openGeneration);
+    {
+        const juce::ScopedLock lock (stateLock);
+        if (pendingReads == t.plan.reads)
+        {
+            pendingReads.reset();
+            if (pendingSwap == t.serial) pendingSwap = 0;
+        }
+    }
     vSwap.reset();
-    return result;
+    return Result::released;
 }
 
 bool RuntimeV2Controller::expireVReaderSwap (std::uint64_t serial, SwapClock::time_point now)

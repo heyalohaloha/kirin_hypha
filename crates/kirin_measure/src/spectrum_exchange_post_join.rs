@@ -118,6 +118,23 @@ impl SpectrumCoordinator {
         if current.started_at.is_none() {
             current.started_at = Some(now);
         }
+        let uses_stateful_clock = matches!(
+            spectrum_clock_kind.or(perceptual_clock_kind),
+            Some(
+                crate::spectrum_runtime::SpectrumClockKind::AaxEngine
+                    | crate::spectrum_runtime::SpectrumClockKind::Vst3Content
+                    | crate::spectrum_runtime::SpectrumClockKind::AudioUnitRender
+            )
+        );
+        if uses_stateful_clock && self.runtime.analysis_clock_token() != stateful_token {
+            // A local/remote read spanning a drop cannot publish or renew a
+            // receipt, even when the source is now classified as unknown.
+            current.last_presented_at = None;
+            current.last_presented_end_samples = None;
+            current.post_spectrum_receipt = None;
+            self.store_view(SpectrumViewStatus::WarmingUp, None, None);
+            return false;
+        }
         if session.analysis_mode == AnalysisViewMode::Spectrum
             && (!self.runtime.spectrum_clock_is_current(clock_revision)
                 || self.post_spectrum_clock_revision.load(Ordering::Acquire) != clock_revision)
@@ -168,15 +185,7 @@ impl SpectrumCoordinator {
             self.store_perceptual_view(SpectrumViewStatus::Unavailable, &[]);
             return true;
         }
-        if matches!(
-            self.runtime.spectrum_clock_kind(),
-            Some(
-                crate::spectrum_runtime::SpectrumClockKind::AaxEngine
-                    | crate::spectrum_runtime::SpectrumClockKind::Vst3Content
-                    | crate::spectrum_runtime::SpectrumClockKind::AudioUnitRender
-            )
-        ) && self.stateful_clock_token() != stateful_token
-        {
+        if uses_stateful_clock && self.stateful_clock_token() != stateful_token {
             current.last_presented_at = None;
             current.last_presented_end_samples = None;
             self.store_view(SpectrumViewStatus::WarmingUp, None, None);

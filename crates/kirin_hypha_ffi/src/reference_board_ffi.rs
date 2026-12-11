@@ -1,7 +1,9 @@
 //! Worker-only ABI for the detached C/V measurement chain. No A or global publication.
 use kirin_measure::channel_layout::ChannelLayout;
 use kirin_measure::reference_board_chain::{BoardPush, ReferenceBoardChain};
-use kirin_measure::reference_board_receipt::*;
+use kirin_measure::reference_board_receipt::{
+    BoardClock, BoardConfig, BoardIdentity, BoardInterval, ReferenceBoardRole, SampleRange,
+};
 use kirin_measure::spectrum::{SpectrumChannelMode, SpectrumScope};
 use kirin_measure::CaptureClockSource;
 use std::{mem::size_of, ptr, slice, thread};
@@ -9,7 +11,7 @@ use std::{mem::size_of, ptr, slice, thread};
 #[path = "reference_board_ffi_read.rs"]
 mod readout;
 #[cfg(test)]
-use readout::*;
+use readout::{kirin_hypha_ref_board_v1_read, Spectrum, Summary};
 
 const ABI: u32 = 1;
 const OK: i32 = 0;
@@ -82,7 +84,7 @@ pub struct Handle {
 // disjoint output storage. Reject null/misaligned storage; do not dereference an
 // incompatible struct after reading its available two-u32 ABI prefix.
 fn valid<T>(ptr: *const T) -> bool {
-    !ptr.is_null() && (ptr as usize) % std::mem::align_of::<T>() == 0
+    !ptr.is_null() && ptr.is_aligned()
 }
 
 unsafe fn read_versioned<T: Copy>(p: *const T) -> Result<T, i32> {
@@ -188,6 +190,9 @@ impl Handle {
     }
 }
 
+/// # Safety
+/// Non-null `config` must contain an initialized ABI header and, when valid,
+/// a full configuration. `out` must be writable and disjoint from it.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_ref_board_v1_create(
     config: *const Config,
@@ -215,6 +220,9 @@ pub unsafe extern "C" fn kirin_hypha_ref_board_v1_create(
     OK
 }
 
+/// # Safety
+/// `handle` must be live and exclusively owned by its creating worker. The
+/// supplied interval and interleaved PCM must be readable and non-aliasing.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_ref_board_v1_push(
     handle: *mut Handle,
@@ -258,6 +266,9 @@ pub unsafe extern "C" fn kirin_hypha_ref_board_v1_push(
     }
 }
 
+/// # Safety
+/// The creating worker must own the live `handle` exclusively. Non-null
+/// `config` must be initialized and readable, disjoint from the handle.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_ref_board_v1_reset(
     handle: *mut Handle,
@@ -288,6 +299,9 @@ pub unsafe extern "C" fn kirin_hypha_ref_board_v1_reset(
     OK
 }
 
+/// # Safety
+/// Non-null `handle` must be live and not used concurrently. Release it at
+/// most once, on the worker that created it.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_ref_board_v1_drop(handle: *mut Handle) {
     // The owner must drop before terminating the worker. A different worker

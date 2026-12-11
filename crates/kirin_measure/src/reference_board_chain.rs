@@ -268,7 +268,7 @@ impl ReferenceBoardChain {
             (self.exact_cells >= 3 && value.iter().any(Option::is_some))
                 .then_some(BoardFact { window, value })
         });
-        let frequency = self.spectrum.latest().and_then(|frame| {
+        let frequency = self.spectrum.latest_at(last.host.end).and_then(|frame| {
             let window = self.window(
                 BoardMetric::Freq(self.config.spectrum_scope, self.config.spectrum_mode),
                 frame.presentation_end_samples,

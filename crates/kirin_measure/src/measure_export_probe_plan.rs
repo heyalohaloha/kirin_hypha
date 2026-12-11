@@ -1,7 +1,10 @@
 //! Reconstruct only the reference table described by one exact v1 plan.
 //! This is non-RT calculation, not a route admission or a playback entry.
 use super::{Plan, SignalKind};
-use crate::measure_probe_signal::{Probe, ProbeError, ProbePlan, ProbeTable, RESPONSE_FRAMES};
+use crate::measure_probe_signal::{
+    Probe, ProbeError, ProbePlan, ProbeTable, RESPONSE_FRAMES, RESPONSE_SWEEP_RATE_FRACTION,
+    RESPONSE_SWEEP_START_HZ,
+};
 
 impl Plan {
     pub fn build_recorded_probe_reference(&self, rate_hz: u32) -> Result<ProbeTable, ProbeError> {
@@ -31,9 +34,19 @@ impl Plan {
                     steps: &steps,
                 }
             }
-            Some(SignalKind::Sweep) if body == RESPONSE_FRAMES => Probe::Sweep {
-                peak_dbfs: only_level()?,
-            },
+            Some(SignalKind::Sweep) if body == RESPONSE_FRAMES => {
+                // This v1 stimulus has a fixed emitted range. A document
+                // may request a subset of that grid, never points above or
+                // below the actual sweep. Do not stretch it to fit metadata.
+                let covered =
+                    RESPONSE_SWEEP_START_HZ..=f64::from(rate_hz) * RESPONSE_SWEEP_RATE_FRACTION;
+                if self.frequencies_hz.iter().any(|hz| !covered.contains(hz)) {
+                    return Err(ProbeError::InvalidFrequency);
+                }
+                Probe::Sweep {
+                    peak_dbfs: only_level()?,
+                }
+            }
             Some(SignalKind::Pink) if self.seed.is_some() => Probe::Pink {
                 frames: body,
                 peak_dbfs: only_level()?,

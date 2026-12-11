@@ -12,7 +12,8 @@ use std::{
 
 use super::ProbeRunBinding;
 use kirin_measure::{
-    measure_probe_post_mute::{PostCaptureClear, PostCaptureClock},
+    measure_probe_gate::{ProbeRenderClock, Route},
+    measure_probe_post_mute::{PostCaptureClear, PostMute, PostOutputReceipt},
     measure_probe_signal::max_capture_frames,
     CaptureClockSource,
 };
@@ -31,6 +32,7 @@ pub(super) struct PostRepeatLease {
     callback_watermark_ns: Arc<AtomicU64>,
     clock_start: AtomicI64,
     clock_end: AtomicI64,
+    clock_id: AtomicU64,
     clock_epoch: AtomicU64,
     clock_source: AtomicU8,
 }
@@ -76,7 +78,7 @@ pub struct PostIngress {
     channels: usize,
     frame_limit: u64,
     next: u64,
-    next_clock: Option<PostCaptureClock>,
+    next_clock: Option<ProbeRenderClock>,
     rate: u32,
 }
 
@@ -95,6 +97,7 @@ pub struct PostCaptureReader {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PostCaptureHostSpan {
     pub source: CaptureClockSource,
+    pub clock_id: u64,
     pub epoch: u64,
     pub start: i64,
     pub end: i64,
@@ -186,6 +189,7 @@ pub(super) fn prepare(
         callback_watermark_ns,
         clock_start: AtomicI64::new(0),
         clock_end: AtomicI64::new(0),
+        clock_id: AtomicU64::new(0),
         clock_epoch: AtomicU64::new(0),
         clock_source: AtomicU8::new(CaptureClockSource::Unknown as u8),
     });
@@ -215,12 +219,71 @@ pub(super) fn prepare(
     ))
 }
 
+/// Original POST input and its exact native callback identity. Construct this
+/// at the POST caller, never from the output after U02 clears it.
+pub struct PostObservedBlock<'a> {
+    pub binding: ProbeRunBinding,
+    pub first_frame: u64,
+    pub sample_rate_hz: Option<u32>,
+    pub route: Option<Route>,
+    pub callback_ns: Option<u64>,
+    pub clock: Option<ProbeRenderClock>,
+    pub frames: u32,
+    pub channels: usize,
+    pub input: &'a [f32],
+}
+
 impl PostIngress {
+    /// Detached U02→SPSC bridge: one POST callback clears its output and
+    /// offers only its original input with that consumed clear receipt.
+    /// Never starts mute, admits a host, arms PRE, or allocates.
+    pub fn observe_muted_callback(
+        &mut self,
+        mute: &mut PostMute,
+        output: &mut [&mut [f32]],
+        block: PostObservedBlock<'_>,
+    ) -> (PostOutputReceipt, bool) {
+        // Do not let stale/incomplete observation skip the active safety
+        // fence. Only the exact valid block may be recorded after the clear.
+        let (receipt, clear) = mute.clear_output_for_capture(
+            output,
+            block.frames,
+            block.sample_rate_hz,
+            block.route,
+            block.callback_ns,
+            block.clock,
+        );
+        if block.binding != self.binding || self.state.phase.load(Ordering::Acquire) != OPEN {
+            return (receipt, false);
+        }
+        let accepted = match (clear, block.callback_ns) {
+            (Some(clear), Some(now))
+                if (1..=MAX_CALLBACK_FRAMES).contains(&(block.frames as usize))
+                    && block.channels == self.channels
+                    && block.input.len() == block.frames as usize * self.channels =>
+            {
+                self.push(
+                    block.binding,
+                    block.first_frame,
+                    block.channels,
+                    now,
+                    clear,
+                    block.input,
+                )
+            }
+            _ => {
+                self.cancel();
+                false
+            }
+        };
+        (receipt, accepted)
+    }
+
     /// Single POST audio producer only, with PCM already admitted by the
     /// independent route/mute gate. The callback's clear receipt is consumed:
     /// a subsequent reservation for the same route must not replay it.
     /// `first_frame` is relative to this capture, never inferred from read progress.
-    pub fn push(
+    fn push(
         &mut self,
         binding: ProbeRunBinding,
         first_frame: u64,
@@ -298,13 +361,14 @@ impl PostIngress {
             self.state
                 .clock_start
                 .store(clock.position, Ordering::Relaxed);
+            self.state.clock_id.store(clock.clock_id, Ordering::Relaxed);
             self.state.clock_epoch.store(clock.epoch, Ordering::Relaxed);
             self.state
                 .clock_source
                 .store(clock.source as u8, Ordering::Relaxed);
         }
         self.next = end;
-        self.next_clock = Some(PostCaptureClock {
+        self.next_clock = Some(ProbeRenderClock {
             position: next_position,
             ..clock
         });
@@ -374,11 +438,13 @@ impl PostCaptureReader {
         // were published together. Do not manufacture a clock from the buffer length.
         let host_span = PostCaptureHostSpan {
             source: CaptureClockSource::from_abi(self.state.clock_source.load(Ordering::Relaxed)),
+            clock_id: self.state.clock_id.load(Ordering::Relaxed),
             epoch: self.state.clock_epoch.load(Ordering::Relaxed),
             start: self.state.clock_start.load(Ordering::Relaxed),
             end: self.state.clock_end.load(Ordering::Relaxed),
         };
         if host_span.source != CaptureClockSource::AudioRenderTimeline
+            || host_span.clock_id == 0
             || host_span.epoch == 0
             || host_span.end.checked_sub(host_span.start)
                 != Some((self.expected_samples / self.channels) as i64)

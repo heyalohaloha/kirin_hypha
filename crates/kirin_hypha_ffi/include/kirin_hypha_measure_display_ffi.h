@@ -53,11 +53,18 @@ typedef struct KirinMeasureAbPoint {
     double hz, db;
     uint32_t join_previous;
 } KirinMeasureAbPoint;
+enum { KIRIN_MEASURE_HARMONIC_ORDERS = 8 };
+typedef struct KirinMeasureHarmonicSeries {
+    uint32_t measured_mask;
+    double dbc[KIRIN_MEASURE_HARMONIC_ORDERS];
+} KirinMeasureHarmonicSeries;
+
 typedef struct KirinMeasureAbView {
     uint32_t a_count, b_count, current_count, a_label_len, b_label_len;
     uint8_t a_label[KIRIN_MEASURE_AB_LABEL_BYTES], b_label[KIRIN_MEASURE_AB_LABEL_BYTES];
     KirinMeasureAbPoint current[KIRIN_MEASURE_AB_POINTS];
     KirinMeasureAbPoint a[KIRIN_MEASURE_AB_POINTS], b[KIRIN_MEASURE_AB_POINTS];
+    KirinMeasureHarmonicSeries current_harmonics, a_harmonics, b_harmonics;
 } KirinMeasureAbView;
 uint64_t kirin_hypha_measure_ab_response_token(KirinMeasureDisplayOwner *owner);
 uint8_t kirin_hypha_measure_ab_pin_response(KirinMeasureDisplayOwner *owner,

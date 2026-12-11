@@ -37,7 +37,7 @@
             bool valid = false;
             std::optional<std::chrono::steady_clock::time_point> reattachDeadline;
             juce::String reattachPublicationHash;
-            std::optional<std::uint64_t> reattachAudibleBaseline;
+            std::optional<std::uint64_t> reattachAudibleGate;
         };
 
         struct MatchLevels { double loudness = 0.0, peak = 0.0; };

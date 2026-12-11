@@ -60,8 +60,41 @@ void paintEmptyAuto (juce::Graphics& g, juce::Rectangle<int> panel,
     }
 }
 
+void paintHarmonics (juce::Graphics& g, juce::Rectangle<int> panel,
+                     const presentation::Context& context, const KirinMeasureHarmonicSeries& a,
+                     const KirinMeasureHarmonicSeries* b)
+{
+    auto room = panel.reduced (5, 4);
+    if (room.getHeight() < 85) return;
+    g.setColour (juce::Colour { 0xffd6d0c6 });
+    drawLabel (g, context, TextRole::legend, b ? "HARMONICS  A / B" : "HARMONICS",
+               room.removeFromTop (17), juce::Justification::centredLeft);
+    drawLabel (g, context, TextRole::unit, "dBc", room.removeFromTop (13), juce::Justification::centredRight);
+    const auto height = room.getHeight() / KIRIN_MEASURE_HARMONIC_ORDERS;
+    const auto value = [] (const KirinMeasureHarmonicSeries& series, int index) {
+        if ((series.measured_mask & (1u << index)) != 0 && std::isfinite (series.dbc[index]))
+            return juce::String (series.dbc[index], 1);
+        return juce::String::fromUTF8 (u8"—");
+    };
+    for (int index = 0; index < KIRIN_MEASURE_HARMONIC_ORDERS; ++index)
+    {
+        auto row = room.removeFromTop (height);
+        g.setColour (juce::Colour { 0xffb9b3aa });
+        drawLabel (g, context, TextRole::legend, "H" + juce::String (index + 2), row.removeFromLeft (21),
+                   juce::Justification::centredLeft);
+        if (b != nullptr)
+        {
+            g.setColour (juce::Colour { 0xff8a94a6 });
+            drawLabel (g, context, TextRole::readout, value (*b, index), row.removeFromRight (row.getWidth() / 2),
+                       juce::Justification::centredRight);
+        }
+        g.setColour (COL_SPECTRUM_POST);
+        drawLabel (g, context, TextRole::readout, value (a, index), row, juce::Justification::centredRight);
+    }
+}
+
 void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel,
-                       const presentation::Context& context)
+                       const presentation::Context& context, bool showEmptyHarmonics = true)
 {
     auto room = panel.reduced (8, 4);
     g.setColour (juce::Colour { 0xffd6d0c6 });
@@ -70,17 +103,20 @@ void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel,
         drawLabel (g, context, TextRole::status, "NO RESULT", room, juce::Justification::centred);
         return;
     }
-    auto harmonics = room.removeFromRight (juce::jmin (130, room.getWidth() / 3)).reduced (4, 0);
-    drawLabel (g, context, TextRole::legend, juce::String::fromUTF8 (u8"HARMONICS · dBc"), harmonics.removeFromTop (18),
-               juce::Justification::centredLeft);
-    const auto harmonicHeight = harmonics.getHeight() / 8;
-    for (int order = 2; order <= 9; ++order)
+    if (showEmptyHarmonics)
     {
-        auto row = harmonics.removeFromTop (harmonicHeight);
-        const auto value = row.removeFromRight (14);
-        drawLabel (g, context, TextRole::legend, juce::String ("H") + juce::String (order), row,
-               juce::Justification::centredLeft);
-        drawLabel (g, context, TextRole::readout, juce::String::fromUTF8 (u8"—"), value, juce::Justification::centred);
+        auto harmonics = room.removeFromRight (juce::jmin (130, room.getWidth() / 3)).reduced (4, 0);
+        drawLabel (g, context, TextRole::legend, juce::String::fromUTF8 (u8"HARMONICS · dBc"), harmonics.removeFromTop (18),
+                   juce::Justification::centredLeft);
+        const auto harmonicHeight = harmonics.getHeight() / 8;
+        for (int order = 2; order <= 9; ++order)
+        {
+            auto row = harmonics.removeFromTop (harmonicHeight);
+            const auto value = row.removeFromRight (14);
+            drawLabel (g, context, TextRole::legend, juce::String ("H") + juce::String (order), row,
+                   juce::Justification::centredLeft);
+            drawLabel (g, context, TextRole::readout, juce::String::fromUTF8 (u8"—"), value, juce::Justification::centred);
+        }
     }
     auto headers = room.removeFromTop (18).reduced (4, 0);
     auto difference = headers.removeFromRight (42);
@@ -342,10 +378,17 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     if (mode == Mode::automatic) paintEmptyAuto (g, area, context, caption);
     else if (mode == Mode::signal)
     {
+        const auto* current = ab != nullptr ? &ab->current_harmonics : nullptr;
+        const auto* a = compare && ab != nullptr ? &ab->a_harmonics : current;
+        const auto* b = compare && ab != nullptr ? &ab->b_harmonics : nullptr;
+        const bool haveHarmonics = area.getWidth() >= 335 && area.getHeight() >= 93 && a != nullptr && a->measured_mask != 0
+            && (b == nullptr || b->measured_mask != 0);
+        if (haveHarmonics)
+            paintHarmonics (g, area.removeFromRight (b == nullptr ? 93 : 135), context, *a, b);
         if (ab != nullptr && (compare || ab->current_count != 0))
             paintResponse (g, area, context, *ab, abStatus, compare);
         else
-            paintEmptySignal (g, area, context);
+            paintEmptySignal (g, area, context, !haveHarmonics);
     }
     else paintSound (g, area, context, soundView, soundMissing);
 }

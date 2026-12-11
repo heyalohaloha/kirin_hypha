@@ -7,12 +7,16 @@
 #include "ReferenceVisualPreferences.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 namespace hypha::reference_audition
 {
-VisualObservation::VisualObservation (Binding callback, std::shared_ptr<ReferenceAnalysis> owner,
-                                      BoardDemand demand, BoardProof proof)
-    : juce::Thread ("Reference view"), analysis(std::move(owner)), binding (std::move (callback)),
-      boardDemand (std::move (demand)), boardProof (std::move (proof)), targetPeaks (std::make_unique<TargetPeakWindow>())
+namespace
+{
+std::atomic<std::uint64_t> nextBoardOwner { 1 }; // assigned once outside the audio callback
+}
+VisualObservation::VisualObservation (Binding callback, std::shared_ptr<ReferenceAnalysis> owner)
+    : juce::Thread ("Reference view"), analysis (std::move (owner)), binding (std::move (callback)),
+      boardOwner (nextBoardOwner.fetch_add (1, std::memory_order_relaxed)), targetPeaks (std::make_unique<TargetPeakWindow>())
 { formats.registerBasicFormats(); startThread (juce::Thread::Priority::low); }
 VisualObservation::~VisualObservation()
 {
@@ -35,6 +39,7 @@ void VisualObservation::configure (double sampleRate, int channels)
     const juce::ScopedLock lock (controlLock);
     if (configuredRate == rate && configuredChannels == channels) return;
     accepting.store (false, std::memory_order_release);
+    boardWanted.store (false, std::memory_order_release);
     configuredRate = rate; configuredChannels = channels;
     generation.fetch_add (1, std::memory_order_acq_rel);
     formatChanges.fetch_add (1, std::memory_order_release);  // A FROM START は形式が替わった時に空にする
@@ -47,13 +52,14 @@ void VisualObservation::setPresented (bool value)
     presented = value;
     accepting.store (false, std::memory_order_release);
     generation.fetch_add (1, std::memory_order_acq_rel);
-    if (!value) admission.reset();
+    if (!value) { boardWanted.store (false, std::memory_order_release); admission.reset(); }
     notify();
 }
 void VisualObservation::pauseAdmission()
 {
     const juce::ScopedLock lock (controlLock);
     paused = true; accepting.store (false, std::memory_order_release);
+    boardWanted.store (false, std::memory_order_release);
     generation.fetch_add (1, std::memory_order_acq_rel);
     admission.reset();
     notify();
@@ -64,15 +70,61 @@ void VisualObservation::resumeObservation()
     paused = false;
     notify();
 }
+void VisualObservation::beginBoardRecord (int clock) noexcept
+{
+    // Only production's paired render closes the current batch. An observer
+    // used without render still releases the previous ordinary A at the next callback.
+    if (boardRecordOpen()) finishBoardRecord ({}, 0, 0);
+    if (boardWanted.load (std::memory_order_acquire) && (clock == 1 || clock == 2))
+    {
+        rtBoardClock = clock;
+        rtBoardBatchDropped = false;
+        rtBoardBegin = rtBoardEnd = writeIndex.load (std::memory_order_relaxed);
+    }
+}
+void VisualObservation::finishBoardRecord (BoardRenderedGain proof, int slot, std::int64_t host) noexcept
+{
+    if (!boardRecordOpen()) return;
+    const auto role = slot == 2 ? KIRIN_REF_BOARD_ROLE_C : slot == 1 ? KIRIN_REF_BOARD_ROLE_V : 0u;
+    constexpr auto limit = std::numeric_limits<std::int64_t>::max() / 4;
+    if (!rtBoardBatchDropped && boardWanted.load (std::memory_order_acquire)
+        && role != 0 && proof.mapping != 0 && std::isfinite (proof.linear) && proof.linear > 0.0f
+        && proof.sourceStart >= 0 && proof.sourceStart <= limit && host >= -limit && host <= limit)
+        for (auto i = rtBoardBegin; i != rtBoardEnd; i = (i + 1) % queueSize)
+        {
+            auto& block = (*queue)[i];
+            if (block.position < -limit || block.position > limit) continue;
+            const auto offset = block.position - host;
+            if (offset < 0 || offset >= 8192) continue;
+            block.boardGain = proof.linear;
+            block.boardStamp = { proof.sourceStart + offset, proof.mapping, role, std::uint32_t (rtBoardClock) };
+        }
+    // Publish the already copied A and optional scalar witness together. No
+    // second PCM copy, synchronization wait, or second queue is involved.
+    rtBoardClock = 0;
+    writeIndex.store (rtBoardEnd, std::memory_order_release);
+}
 void VisualObservation::enqueue(const float* pcm,int frames,int channels,std::int64_t position,std::uint64_t epoch,std::uint64_t discontinuity) noexcept
 {
     if(!epoch || epoch!=inputGeneration() || frames<1 || frames>256 || channels<1 || channels>2) return;
-    const auto write=writeIndex.load(std::memory_order_relaxed),next=(write+1)%queueSize;
-    if(next==readIndex.load(std::memory_order_acquire)) { ++rtDiscontinuity; return; }
+    const auto write = boardRecordOpen() ? rtBoardEnd : writeIndex.load (std::memory_order_relaxed);
+    const auto next = (write+1)%queueSize;
+    if(next==readIndex.load(std::memory_order_acquire))
+    {
+        ++rtDiscontinuity;
+        if (boardRecordOpen())
+        {
+            rtBoardBatchDropped = true;
+            boardOverflow.store (true, std::memory_order_release);
+        }
+        return;
+    }
     auto& block=(*queue)[write]; block.position=position; block.frames=frames; block.channels=channels;
     block.discontinuity=discontinuity+rtDiscontinuity; block.generation=epoch;
+    block.boardGain = 0.0f; // Unstamped blocks do not ask the second meter to do work.
     std::copy_n(pcm,size_t(frames*channels),block.pcm.data());
-    writeIndex.store(next,std::memory_order_release);
+    if (boardRecordOpen()) rtBoardEnd = next;
+    else writeIndex.store(next,std::memory_order_release);
 }
 std::shared_ptr<const VisualTimeline> VisualObservation::snapshot() const
 { const juce::ScopedLock lock (snapshotLock); return published; }
@@ -182,12 +234,22 @@ void VisualObservation::consumePair (const Block& block, ReferenceBoardObservati
             pairKirinExpected = position + pairFrames;
             if (board.wanted())
             {
-                const auto proof = boardProof ? boardProof (map, block.position, position, pairFrames) : std::nullopt;
-                if (proof && proof->hostStart == block.position && proof->sourceStart == position
-                    && analysis->current (lease) && block.generation == generation.load (std::memory_order_acquire)
-                    && boardDemand && board.sameDemand (boardDemand()))
-                    board.push (bPcm.data(), pairFrames, *proof, block.discontinuity);
-                else board.retire(); // UI estimates and target gain do not prove the completed block.
+                const auto& stamp = block.boardStamp;
+                if (block.boardGain > 0.0f && map.boardGainQualified && boardOwner != 0
+                    && stamp.role == map.boardRole && stamp.mapping == map.boardMapping && stamp.sourceStart == position
+                    && analysis->current (lease) && boardWanted.load (std::memory_order_acquire)
+                    && block.generation == generation.load (std::memory_order_acquire))
+                {
+                    std::uint32_t gainBits = 0;
+                    static_assert (sizeof (gainBits) == sizeof (block.boardGain));
+                    std::memcpy (&gainBits, &block.boardGain, sizeof (gainBits));
+                    const ReferenceBoardObservation::Proof proof {
+                        boardOwner, boardOwner, block.discontinuity, block.generation, stamp.mapping,
+                        std::uint64_t (gainBits) + 1, stamp.clock, stamp.role,
+                        block.position, block.position + pairFrames, position, position + pairFrames, block.boardGain };
+                    board.push (bPcm.data(), pairFrames, proof, block.discontinuity);
+                }
+                else board.retire(); // No estimate from the UI or replacement PCM.
             }
         }
     }
@@ -249,6 +311,7 @@ void VisualObservation::run()
         { formatChangesDone = formats; aSongMeter.clear(); dirty = true; }
         if (!visible)
         {
+            boardWanted.store (false, std::memory_order_release);
             board.retire();
             if (timeline.observing || timeline.pairedObserving)
             { timeline.observing = timeline.pairedObserving = false; dirty = true; clearMeters(); kirinMeter.reset(); targetPeaks->reset(); printMeter.reset(); aSongMeter.interrupt(); }
@@ -273,7 +336,7 @@ void VisualObservation::run()
         next.aligned = next.aligned && sourceUnchanged;
         const bool bindingChanged = timeline.binding.key != next.key
             || timeline.binding.aligned != next.aligned;
-        bool wanted = false, pairWanted = false;
+        bool wanted = false, pairWanted = false, requestBoard = false;
         {
             const juce::ScopedLock lock (controlLock);
             if(requestedGeneration!=generation.load(std::memory_order_acquire)) { board.retire(); continue; }
@@ -315,14 +378,20 @@ void VisualObservation::run()
                 generation.fetch_add (1, std::memory_order_acq_rel);
             if (workerGeneration != generation.load (std::memory_order_acquire))
             { clearMeters(); kirinMeter.reset(); targetPeaks->reset(); printMeter.reset(); aSongMeter.interrupt(); ++timeline.pass; dirty = true; workerGeneration = generation.load (std::memory_order_acquire); }
+            if (! job) job = admission;
+            requestBoard = timeline.observing && !next.hidden && next.source
+                && timeline.binding.boardRole != 0 && analysis->current (job);
+            // Use the existing visibility/admission serialization. A stale
+            // worker iteration cannot restore demand after hide or pause.
+            boardWanted.store (requestBoard, std::memory_order_release);
         }
-        if(!job) { const juce::ScopedLock lock(controlLock); job=admission; }
-        const auto readyForBoard = timeline.pairedObserving && analysis->current (job) && boardDemand && boardProof;
-        auto demand = readyForBoard ? boardDemand() : ReferenceBoardObservation::Demand {};
-        if (demand.role != timeline.binding.boardRole) demand = {};
-        if (bindingChanged || boardLease.owner_before (job) || job.owner_before (boardLease)) board.retire();
-        if (readyForBoard) boardLease = job; else boardLease.reset();
-        board.configure (demand, readyForBoard ? job->revision : 0, workerGeneration, rate, channels);
+        auto demand = requestBoard ? ReferenceBoardObservation::Demand { workerGeneration, timeline.binding.boardRole, 0, 0 }
+                                   : ReferenceBoardObservation::Demand {};
+        if (demand.role != timeline.binding.boardRole || !timeline.pairedObserving) demand = {};
+        const auto overflow = requestBoard && boardOverflow.exchange (false, std::memory_order_acq_rel);
+        if (bindingChanged || boardLease.owner_before (job) || job.owner_before (boardLease) || overflow) board.retire();
+        if (requestBoard) boardLease = job; else boardLease.reset();
+        board.configure (demand, requestBoard ? job->revision : 0, workerGeneration, rate, channels);
         const auto read = readIndex.load (std::memory_order_relaxed);
         if (read != writeIndex.load (std::memory_order_acquire))
         {

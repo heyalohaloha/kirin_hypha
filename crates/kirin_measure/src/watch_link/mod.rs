@@ -132,11 +132,14 @@ impl WatchMetadata {
         if let Ok(mut current) = self.inner.lock() {
             if current.reference_lu != observation {
                 let row = Arc::make_mut(&mut current);
-                if row.reference_compare.as_ref().is_some_and(|compare| {
-                    observation
-                        .as_ref()
-                        .is_none_or(|lu| lu.revision() != compare.reference_revision)
-                }) {
+                let same_source = row
+                    .reference_lu
+                    .as_ref()
+                    .zip(observation.as_ref())
+                    .is_some_and(|(old, next)| old.same_source(next));
+                if !same_source {
+                    // Retire in the published row, not just the display cache.
+                    // A tick between setters must never re-admit the old C data.
                     row.reference_compare = None;
                 }
                 row.reference_lu = observation;

@@ -1,8 +1,14 @@
 //! Distinct bounded copies from the same generation and receipt.
-use super::*;
+use super::{
+    read_versioned, valid, Config, Handle, ReadRequest, INVALID, OK, STALE, UNREADY, WRONG_THREAD,
+};
+use kirin_measure::reference_board_receipt::{
+    BoardWindow, ReferenceBoardReceipt, ReferenceBoardRole,
+};
 use kirin_measure::spectrum::SPECTRUM_BAND_COUNT;
 use kirin_measure::stereo_meter::{BalanceState, STEREO_FIELD_BINS};
 use std::ffi::c_void;
+use std::mem::size_of;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -40,6 +46,7 @@ pub(super) struct Spectrum {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct Space {
     mono_mask: u32,
     density_valid: u32,
@@ -140,6 +147,9 @@ fn summary(r: &ReferenceBoardReceipt, c: Config) -> Summary {
     s
 }
 
+/// # Safety
+/// The creating worker must own the live handle. A non-null request is
+/// initialized, and the corresponding output must be writable and disjoint.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_ref_board_v1_read(
     handle: *const Handle,
@@ -226,7 +236,7 @@ pub unsafe extern "C" fn kirin_hypha_ref_board_v1_read(
                 density: [0; STEREO_FIELD_BINS],
                 reserved: [0; 3],
             };
-            let p = output!(Space, Space { ..v });
+            let p = output!(Space, v);
             let Some(f) = receipt!().space else {
                 return UNREADY;
             };

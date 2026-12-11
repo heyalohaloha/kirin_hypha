@@ -200,3 +200,42 @@ fn another_worker_cannot_drop_board_and_owner_drop_does_not_reset_a() {
     let _ = a.push(&a_pcm);
     assert_eq!(a.total_frames(), before + 240);
 }
+
+#[test]
+fn withholding_an_unsettled_callback_clears_then_rewarms_only_the_new_span() {
+    unsafe {
+        let mut h = ptr::null_mut();
+        let pcm = [0.1_f32; 480];
+        let mut out = Summary::default();
+        assert_eq!(kirin_hypha_ref_board_v1_create(&config(1), &mut h), OK);
+        for seq in 1..=60 {
+            assert_eq!(
+                kirin_hypha_ref_board_v1_push(h, pcm.as_ptr(), pcm.len(), &interval(seq)),
+                OK
+            );
+        }
+        assert_eq!(read(h, 1, &mut out), OK);
+        assert_ne!(out.valid_bits & 1, 0);
+
+        // Producer withholds callback 61 because the actual render was unsettled.
+        // Model the worker invalidation without feeding an estimated gain.
+        assert_eq!(kirin_hypha_ref_board_v1_reset(h, &config(2), 2), OK);
+        assert_eq!(read(h, 1, &mut out), STALE);
+        assert_eq!(read(h, 2, &mut out), UNREADY);
+        assert_eq!(out.valid_bits, 0);
+        for seq in 62..=121 {
+            let mut i = interval(seq);
+            // Reset changes generation but retains the producer's sequence floor.
+            i.generation = 2;
+            assert_eq!(
+                kirin_hypha_ref_board_v1_push(h, pcm.as_ptr(), pcm.len(), &i),
+                OK
+            );
+        }
+        assert_eq!(read(h, 2, &mut out), OK);
+        assert_ne!(out.valid_bits & 1, 0);
+        assert_eq!(out.windows[0].host_start, interval(62).host_start);
+        assert_eq!(out.windows[0].source_start, interval(62).source_start);
+        kirin_hypha_ref_board_v1_drop(h);
+    }
+}

@@ -19,8 +19,8 @@ void RuntimeV2Controller::serviceVersionReattachObservation (const Configuration
             && (loaded.state == RuntimeWorkspaceLoadState::updated || loaded.state == RuntimeWorkspaceLoadState::unchanged);
         freshVersionPublicationHash = versionPublicationFresh ? loaded.workspace->publicationHash : juce::String {};
         const auto& held = heldSelection.facts;
-        if (held.reattachAudibleBaseline && bSelected.load (std::memory_order_acquire)
-            && bAudibleConfirmations.load (std::memory_order_acquire) == *held.reattachAudibleBaseline
+        if (held.reattachAudibleGate && bSelected.load (std::memory_order_acquire)
+            && reattachAudibleToken.load (std::memory_order_acquire) != *held.reattachAudibleGate
             && (!versionPublicationFresh || held.reattachPublicationHash != freshVersionPublicationHash))
         {
             auto first = firstReattachBlock.load (std::memory_order_acquire);
@@ -165,10 +165,11 @@ std::shared_ptr<const RuntimeSource> RuntimeV2Controller::loadVerifiedSelectionS
         if (selectedSource == nullptr)
             if (const auto preloaded = songPreload.held.find (candidate.sourceArtifact.sha256); preloaded != songPreload.held.end())
                 selectedSource = preloaded->second;
-        // The retry reservation belongs to one explicit selection of one source receipt. A new
-        // selection checks its file at once (through verifySourceFile) instead of serving an
-        // earlier read failure through a new reservation; a republished manifest keeps it.
-        const auto retryKey = candidate.sourceArtifact.sha256 + ":" + juce::String (selection.generation);
+        // The retry belongs to this exact source selection AND current host
+        // preparation. A new format may keep the same selected file; it must
+        // not inherit an old reader's rejection or retry delay.
+        const auto retryKey = candidate.sourceArtifact.sha256 + ":" + juce::String (configuration)
+            + ":" + juce::String (selection.generation);
         const bool freshSelection = sourceRetryKey != retryKey;
         if (freshSelection)
         { sourceRetryKey = retryKey; sourceRetryFailure.clear(); sourceRetryAtMs = 0; sourceRetryCount = 0; }

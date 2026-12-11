@@ -199,6 +199,7 @@ void KirinHyphaEditor::visibilityChanged()
     // it. Mark the already-updated exact dimensions dirty at that boundary as well as in dtor.
     if (! isVisible())
     {
+        if (measureFileRequest != 0) cancelMeasureResultFile();
         if (meterResetDialog != nullptr)
         {
             meterResetDialog->exitModalState (0);

@@ -1,6 +1,6 @@
 //! One detached instance of the existing A spectrum assembler. No second worker.
 use super::reference_board_receipt::{BoardConfig, BoardInterval};
-use crate::spectrum::{SpectrumAnalyzer, SpectrumError, SpectrumFrame};
+use crate::spectrum::{SpectrumAnalyzer, SpectrumError, SpectrumFrame, SPECTRUM_PRESENTATION_HZ};
 use crate::spectrum_runtime_assemblers::SpectrumAssembler;
 
 pub(super) struct BoardSpectrum {
@@ -43,8 +43,13 @@ impl BoardSpectrum {
         }
     }
 
-    pub(super) fn latest(&self) -> Option<&SpectrumFrame> {
-        self.latest.as_ref()
+    pub(super) fn latest_at(&self, observed_end: i64) -> Option<&SpectrumFrame> {
+        let frame = self.latest.as_ref()?;
+        let age = observed_end.checked_sub(frame.presentation_end_samples)?;
+        let cadence = i64::from(self.config.sample_rate / SPECTRUM_PRESENTATION_HZ);
+        // A prior FFT is useful between due points only. A failed analysis at
+        // the next scheduled position must not attach old FREQ to a new receipt.
+        (cadence > 0 && (0..cadence).contains(&age)).then_some(frame)
     }
 
     pub(super) fn has_full_aperture(&self) -> bool {
