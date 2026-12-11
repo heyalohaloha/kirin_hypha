@@ -47,6 +47,7 @@ private:
     std::unique_ptr<std::array<Block, queueSize>> queue = std::make_unique<std::array<Block, queueSize>>();
     std::atomic<size_t> writeIndex { 0 }, readIndex { 0 };
     std::atomic<bool> accepting { false };
+    std::atomic<bool> boardWanted { false }; // optional X metering, independent of ordinary A/Reference drawing
     std::atomic<std::uint64_t> generation { 1 };
     std::atomic<std::uint64_t> aWindowResets { 0 }, formatChanges { 0 };
     std::uint64_t formatChangesDone = 0;  // 観測スレッドだけ
