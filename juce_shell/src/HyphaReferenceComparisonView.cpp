@@ -194,7 +194,7 @@ juce::String ComparisonView::valuesAt (double seconds, bool compact) const
                            bin.b.frames ? (showingCrest ? bin.b.crest_db : bin.b.short_lufs + data->binding.gainDb) : none };
     };
     // 2026-10-04（A と V を両方読めるように）：その点に A か V が無ければ、見ている範囲の中の直前の
-    // 両方そろう点を出す（時刻を添えるので、どの点かは分かる）。それも無ければ、ある方だけを出す。
+    // 詳細だけは時刻とともに前の両方そろう点を出す。簡易表示の時刻は再生位置なので、欠測を維持する。
     auto index = size_t (raw);
     auto [a, b] = valuesOf (index);
     if (!compact && (!std::isfinite (a) || !std::isfinite (b)))
@@ -292,8 +292,10 @@ void ComparisonView::paintDetails (juce::Graphics& g)
         const auto& pair = data->bins[i];
         const auto seconds = data->endpoint(i);
         if (!pair.pass || pair.pass != data->pass || seconds < start || seconds > end) continue;
-        const std::array<double,2> values { showingCrest ? pair.a.crest_db : pair.a.short_lufs,
-            pair.b.frames ? (showingCrest ? pair.b.crest_db : pair.b.short_lufs + data->binding.gainDb) : std::numeric_limits<double>::quiet_NaN() };
+        const auto missing = std::numeric_limits<double>::quiet_NaN();
+        const std::array<double,2> values {
+            pair.a.frames ? (showingCrest ? pair.a.crest_db : pair.a.short_lufs) : missing,
+            pair.b.frames ? (showingCrest ? pair.b.crest_db : pair.b.short_lufs + data->binding.gainDb) : missing };
         for (auto value : values) if (std::isfinite (value)) { low = std::min (low,value); high = std::max (high,value); }
     }
     if (std::isfinite (low))
