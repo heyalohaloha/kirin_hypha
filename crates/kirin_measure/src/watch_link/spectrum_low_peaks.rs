@@ -29,7 +29,6 @@ struct Wire {
 }
 pub(super) struct StampedLowPeaks {
     at: Instant,
-
     json: String,
 }
 impl WatchMetadata {
@@ -44,6 +43,7 @@ impl WatchMetadata {
             && current.view.is_some_and(WatchView::is_frequency_spectrum);
         if let Some(input) = input.filter(|p| {
             allowed
+                && p.continuity != 0
                 && (8000..=384_000).contains(&p.rate)
                 && p.end.unsigned_abs() <= 9_007_199_254_740_991
                 && p.points.len() <= 3
