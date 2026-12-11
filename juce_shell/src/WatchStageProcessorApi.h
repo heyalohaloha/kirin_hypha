@@ -3,7 +3,7 @@
 // PluginProcessor.h の行数を 500 行以下に保つため、ここへ分けた（宣言の中身は同じ）。
 void stageWatchTimePair (uint64_t window, bool eligible, const KirinObservatoryFrame* level) noexcept;
 void stageWatchRunSummary (uint64_t window, const KirinWatchRunSummaryV1*) noexcept;
-void stageWatchSharp (uint64_t, const KirinPerceptualView*, const KirinAbsoluteView*, const KirinWatchSharpNeedleV1*, bool) noexcept;
+void stageWatchSharp (uint64_t, const KirinPerceptualView*, const KirinAbsoluteView*, const KirinWatchSharpNeedleV1*, bool, uint64_t authority, uint64_t format) noexcept;
 void stageWatchMeterDetail (uint64_t, const KirinMeterSession*, int, bool, bool) noexcept;
 void stageWatchChainAb (uint64_t, const KirinWatchChainAbV1*) noexcept;
 void stageWatchPreNeedle (uint64_t, const hypha::metric_needle::Frame*) noexcept;

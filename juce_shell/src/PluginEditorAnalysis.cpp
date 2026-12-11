@@ -322,18 +322,31 @@ bool KirinHyphaEditor::refreshAnalysisViews (
     }
     else if (analysisPage == AnalysisPage::perceptual)
     {
+        const auto authority = processorRef.restoreOrPairTicket();
+        const auto format = processorRef.watchViewEngineGeneration();
+        if (sharpAuthorityTicket != authority || sharpFormatGeneration != format)
+        {
+            perceptualView.clearSnapshot();
+            absoluteView.clearSnapshot();
+            sharpAuthorityTicket = authority;
+            sharpFormatGeneration = format;
+        }
+        const auto sameSource = [&] {
+            return format != 0 && format == processorRef.watchViewEngineGeneration()
+                && authority == processorRef.restoreOrPairTicket();
+        };
         if (sharpnessUsesAbsolute)
         {
             absoluteView.setSignalActive (liveInput);
             absoluteView.setAnalysisOwnerNames (ownerNames);
             KirinAbsoluteBatch batch {};
             const auto received = processorRef.pollAbsoluteBatch (batch);
-            if (received) absoluteView.setBatch (batch);
+            if (received && sameSource()) absoluteView.setBatch (batch);
             const auto* shown = absoluteView.isShowing() && liveInput && ! informationBlockedByBlind()
                 ? absoluteView.displayedSharp() : nullptr;
             // A busy try-read is neither a fresh measurement nor loss of the displayed one.
             if (received || shown == nullptr)
-                processorRef.stageWatchSharp (watchWindowId, nullptr, shown, nullptr, false);
+                processorRef.stageWatchSharp (watchWindowId, nullptr, shown, nullptr, false, authority, format);
         }
         else
         {
@@ -343,11 +356,11 @@ bool KirinHyphaEditor::refreshAnalysisViews (
             perceptualView.presentationTick();
             KirinPerceptualBatch batch {};
             const auto received = processorRef.pollPerceptualBatch (batch);
-            if (received) perceptualView.setBatch (batch);
+            if (received && sameSource()) perceptualView.setBatch (batch);
             const auto* shown = perceptualView.isShowing() && liveInput && ! informationBlockedByBlind()
                 ? perceptualView.displayedSharp() : nullptr;
             if (received || shown == nullptr)
-                processorRef.stageWatchSharp (watchWindowId, shown, nullptr, nullptr, false);
+                processorRef.stageWatchSharp (watchWindowId, shown, nullptr, nullptr, false, authority, format);
         }
     }
     else if (analysisPage == AnalysisPage::absolute)

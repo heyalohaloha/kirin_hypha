@@ -358,11 +358,13 @@ bool KirinHyphaProcessorBase::pollMidSideSpectrum (KirinMidSideSpectrumView& out
 }
 
 void KirinHyphaProcessorBase::stageWatchSharp (uint64_t window, const KirinPerceptualView* pair,
-    const KirinAbsoluteView* absolute, const KirinWatchSharpNeedleV1* needle, bool needleMode) noexcept
+    const KirinAbsoluteView* absolute, const KirinWatchSharpNeedleV1* needle, bool needleMode,
+    uint64_t authority, uint64_t format) noexcept
 {
     if (role != Role::Post || ! window || watchWindows.selectedId() != window) return;
     const juce::ScopedTryLock lock (handleLock);
-    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
+    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window
+        || format == 0 || format != watchViewEngineGeneration() || authority != restoreOrPairTicket()) return;
     const bool active = canShareLiveAnalysisWatch();
     const bool pairOk = active && ! analysisPairingLoopBlocked();
     kirin_hypha_watch_time_sharp (hyphaHandle, pairOk ? pair : nullptr,

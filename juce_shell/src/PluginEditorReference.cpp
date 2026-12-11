@@ -228,6 +228,8 @@ void KirinHyphaEditor::showReferenceInformationMenu()
 void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& frame,
                                                   bool frameAvailable, int observedPairState)
 {
+    const auto sharpAuthority = processorRef.restoreOrPairTicket();
+    const auto sharpFormat = processorRef.watchViewEngineGeneration();
     auto runtime = processorRef.referenceAuditionSnapshot();
     const auto needle = hypha::lu_editor::refreshPost (observatoryView, processorRef, runtime, observedPairState);
     const KirinWatchSharpNeedleV1 sharp { needle.context.referenceRevision, needle.median, hypha::metric_needle::reading (needle).own };
@@ -235,7 +237,7 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
         && needle.face == hypha::metric_needle::Face::sharp && needle.status == hypha::metric_needle::Status::ready
         && needle.context.playing && processorRef.licenseIsOs() && runtime.libraryReceived
         && ! informationBlockedByBlind();
-    processorRef.stageWatchSharp (watchWindowId, nullptr, nullptr, showSharp ? &sharp : nullptr, true);
+    processorRef.stageWatchSharp (watchWindowId, nullptr, nullptr, showSharp ? &sharp : nullptr, true, sharpAuthority, sharpFormat);
     const bool preNeedle = observatoryView.hybridVuVisible() && observatoryView.metricFaceActive()
         && processorRef.licenseIsOs() && runtime.libraryReceived && ! informationBlockedByBlind();
     processorRef.stageWatchPreNeedle (watchWindowId, preNeedle ? &needle : nullptr);
