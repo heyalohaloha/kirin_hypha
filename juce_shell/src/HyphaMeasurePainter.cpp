@@ -433,7 +433,7 @@ void layoutControls (juce::Rectangle<int> body, bool visible, juce::TextButton& 
 void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signal,
             const presentation::Context& context, const juce::String& caption,
             const KirinMeasureSoundView& soundView, const juce::String& soundMissing,
-            const KirinMeasureAbView* ab, std::uint8_t abStatus, bool compare)
+            const KirinMeasureAbView* ab, std::uint8_t abStatus, bool compare, bool disclosureBlocked)
 {
     auto area = body.reduced (8);
     area.removeFromTop (32);
@@ -447,6 +447,12 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     g.setColour (juce::Colour { 0xffeee5d6 });
     drawLabel (g, context, TextRole::sectionTitle, name, area.removeFromTop (24).reduced (8, 0),
                juce::Justification::centredLeft);
+    if (disclosureBlocked)
+    {
+        drawLabel (g, context, TextRole::status, "Available after Blind Compare",
+                   area, juce::Justification::centred, 2);
+        return;
+    }
     if (mode == Mode::automatic) paintEmptyAuto (g, area, context, caption);
     else if (mode == Mode::signal)
     {

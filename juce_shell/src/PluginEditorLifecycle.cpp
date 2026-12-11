@@ -88,8 +88,7 @@ void KirinHyphaEditor::timerCallback()
     }
     const bool measureShown = isPost && observatoryView.domain() == hypha::observatory::Domain::measure;
     const bool measureMayDisclose = measureShown && ! informationBlockedByBlind();
-    if (measureShown && ! measureMayDisclose)
-        observatoryView.setMeasureStatusCaption ("Available after Blind Compare");
+    observatoryView.setMeasureDisclosureBlocked (measureShown && ! measureMayDisclose);
     if (measureMayDisclose)
     {
         const char* status = "STATE UNKNOWN";

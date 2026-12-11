@@ -6,6 +6,12 @@ public:
         measureStatusCaption = std::move (caption);
         repaint();
     }
+    void setMeasureDisclosureBlocked (bool blocked)
+    {
+        if (measureDisclosureBlocked == blocked) return;
+        measureDisclosureBlocked = blocked;
+        repaint();
+    }
     bool measureSoundSelected() const noexcept
     {
         return selectedDomain == Domain::measure && measureSound.getToggleState();
@@ -105,7 +111,7 @@ private:
     KirinMeasureAbView measureAbData {};
     std::uint64_t measureAbToken {};
     std::uint8_t measureAbStatus { KIRIN_MEASURE_AB_UNAVAILABLE };
-    bool measureAbControlsReady {}, measureAbPresented {};
+    bool measureAbControlsReady {}, measureAbPresented {}, measureDisclosureBlocked {};
     bool measureAbSelected() const noexcept { return measureAbViewButton.getToggleState(); }
     void pinMeasureAb (std::uint8_t slot)
     {
@@ -155,5 +161,5 @@ private:
         measure_face::paint (g, area, measureSound.getToggleState(),
                              measureSignal.getToggleState(), presentationContext(), measureStatusCaption,
                              measureSoundSnapshot, measureSoundMissing,
-                             &measureAbData, measureAbStatus, measureAbSelected());
+                             &measureAbData, measureAbStatus, measureAbSelected(), measureDisclosureBlocked);
     }
