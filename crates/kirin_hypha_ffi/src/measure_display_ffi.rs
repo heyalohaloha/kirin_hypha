@@ -43,7 +43,7 @@ pub use ab::AbSelectionError;
 
 #[path = "measure_display_geometry.rs"]
 mod geometry;
-pub use geometry::MeasurePlotGeometry;
+pub use geometry::{MeasureEvidencePoint, MeasurePlotGeometry};
 
 type TerminalResult = Result<Box<MeasureDocument>, RunFailure>;
 

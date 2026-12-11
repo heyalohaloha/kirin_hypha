@@ -63,7 +63,7 @@ impl KirinMeasureDisplayOwner {
         // Missing or unsupported identifiers must not produce a drawing.
         if self
             .current_plot_geometry(frame, Some(curve_id), axis)
-            .is_none_or(|curve| curve.points.is_empty() && curve.evidence.is_empty())
+            .is_none_or(|curve| curve.points.is_empty() && curve.evidence_points.is_empty())
         {
             return Err(AbSelectionError::NoPlottableCurve);
         }
