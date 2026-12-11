@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "HyphaSnapshotSource.h"
+#include <limits>
 void KirinHyphaEditor::refreshTimeSnapshot()
 {
     const auto started = juce::Time::getMillisecondCounterHiRes();
@@ -15,6 +16,36 @@ void KirinHyphaEditor::refreshTimeSnapshot()
             observatoryView.setHistory (std::move (history));
             updateTimePageNavigation();
         }
+        const auto& summary = observatoryView.watchRunSummary();
+        const auto& meter = observatoryView.frameForPoll().meter;
+        KirinWatchRunSummaryV1 wire {};
+        if (watchWindowId && ! informationBlockedByBlind() && summary.available()
+            && observatoryView.target() == hypha::observatory::ObservationTarget::absolute)
+        {
+            const auto& run = summary.runs.back();
+            wire.epoch = run.measurementEpoch;
+            wire.generation = run.generation;
+            wire.run = run.runId;
+            wire.first = run.firstObservedFrames;
+            wire.last = run.lastObservedFrames;
+            wire.observations = run.observationCount;
+            wire.rate = meter.sample_rate;
+            wire.channels = meter.channels;
+            wire.exact_timeline = summary.exactTimeline ? 1u : 0u;
+            constexpr auto missing = std::numeric_limits<double>::quiet_NaN();
+            const std::array<hypha::run_summary::Range, 4> ranges { run.momentary, run.shortTerm, run.psr, run.correlation };
+            for (size_t i = 0; i < ranges.size(); ++i)
+            {
+                const auto& r = ranges[i];
+                wire.range[i][0] = r.available ? r.minimum : missing;
+                wire.range[i][1] = r.available ? r.maximum : missing;
+                wire.range[i][2] = r.available ? r.mean : missing;
+            }
+            wire.maximum_true_peak = run.truePeakAvailable ? run.maximumTruePeak : missing;
+            wire.clip_events[0] = run.clipEvents[0];
+            wire.clip_events[1] = run.clipEvents[1];
+        }
+        processorRef.stageWatchRunSummary (watchWindowId, wire.run ? &wire : nullptr);
         return;
     }
    #endif

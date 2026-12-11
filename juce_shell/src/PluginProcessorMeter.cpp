@@ -53,6 +53,16 @@ void KirinHyphaProcessorBase::stageWatchTimePair (uint64_t window, bool eligible
     kirin_hypha_watch_time_pair_proof (hyphaHandle, active, blocked, haveW5 ? &w5 : nullptr, endpoint, delay);
 }
 
+void KirinHyphaProcessorBase::stageWatchRunSummary (uint64_t window, const KirinWatchRunSummaryV1* run) noexcept
+{
+    if (role != Role::Post || ! window || watchWindows.selectedId() != window) return;
+    const juce::ScopedTryLock lock (handleLock);
+    if (! lock.isLocked() || hyphaHandle == nullptr) return;
+    const bool active = run && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+        && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+    kirin_hypha_watch_run_summary (hyphaHandle, active ? run : nullptr, active ? sizeof (*run) : 0);
+}
+
 bool KirinHyphaProcessorBase::pollObservatoryFrame (KirinObservatoryFrame& out) const
 {
     const juce::ScopedLock sl (handleLock);

@@ -95,6 +95,7 @@ public:
     bool pollRecordDisplay (KirinRecordDisplay& out) const; bool pollMeterSession (KirinMeterSession& out) const;
     bool pollRecordWavBindingWaiting (bool& waiting) const;
     void stageWatchTimePair (uint64_t window, bool eligible, const KirinObservatoryFrame* level) noexcept;
+    void stageWatchRunSummary (uint64_t window, const KirinWatchRunSummaryV1*) noexcept;
     bool pollObservatoryFrame (KirinObservatoryFrame& out) const;
     bool pollW5LevelDelta (const KirinObservatoryFrame&, KirinW5LevelDelta&, int64_t* endpoint = nullptr, uint32_t* pdc = nullptr);
     bool pollLevelSnapshot (KirinLevelSnapshot& out,
@@ -319,7 +320,6 @@ public:
     {
         return hostProcessHeartbeat.load (std::memory_order_acquire);
     }
-
     juce::String preName() const   { return persistName; }       // PRE self name (= identity.name)
     juce::String hostTrackName() const { return hostTrackDisplayName; }
     void setWatchWindow (std::uint64_t&, bool, hypha::watch::ViewCodes, hypha::watch::Cause, bool);

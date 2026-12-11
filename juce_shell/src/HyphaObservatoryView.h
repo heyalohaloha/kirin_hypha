@@ -233,7 +233,7 @@ public:
     meter_context::ScaleMode scaleMode() const noexcept { return selectedScaleMode; }
     void setExternalAnalysisBodyActive (bool);
     void setRunSummaryMode (bool);
-    bool runSummaryAvailable() const noexcept { return runSummary.available(); }
+    bool runSummaryAvailable() const noexcept { return runSummary.available(); } const run_summary::Result& watchRunSummary() const noexcept { return runSummary; }
     void setReferenceOwned (bool owned)
     {
         referenceOwned = owned;
