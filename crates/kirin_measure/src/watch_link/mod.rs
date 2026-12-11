@@ -211,6 +211,7 @@ impl WatchMetadata {
                     // Cue needle uses the metric selection's own revision namespace.
                     // A changed Reference owner still invalidates its old receipt.
                     row.sharp_needle = None;
+                    row.meter_pre_needle = None; // POST projection of the same Reference selection.
                     row.reference_lu_detail = None;
                     row.reference_state = None;
                     row.reference_match = None;

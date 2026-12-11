@@ -61,7 +61,14 @@ impl WatchMetadata {
                 let value = n
                     .pre_now_db
                     .filter(|v| n.post && ready && fresh && (-400.0..=400.0).contains(v))
-                    .map(|v| (v * 100.0).round() / 100.0);
+                    .map(|v| {
+                        let rounded = (v * 100.0).round() / 100.0;
+                        if rounded == 0.0 {
+                            0.0
+                        } else {
+                            rounded
+                        }
+                    });
                 let psr = (n.face == 2).then_some(value).flatten();
                 let crest = (n.face == 3).then_some(value).flatten();
                 let facts = Wire {
