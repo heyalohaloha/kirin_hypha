@@ -190,9 +190,6 @@ pub(super) fn store_joined_spectrum(
     local: Option<&SpectrumHistory>,
     remote: Option<&SpectrumHistory>,
 ) {
-    let differences = local.zip(remote).map_or_else(Vec::new, |(post, pre)| {
-        exact_spectrum_differences(post, pre)
-    });
     let latest_endpoints = local
         .and_then(|history| history.newest())
         .zip(remote.and_then(|history| history.newest()))
@@ -205,7 +202,13 @@ pub(super) fn store_joined_spectrum(
     // A worker can complete a short loop between reads and catch up past
     // the old endpoint. Exact, increasing coordinates are still different
     // takes when only one side's lap token changed.
-    if let Some(difference) = differences.last().filter(|_| matching_lap_change) {
+    let differences = local
+        .zip(remote)
+        .filter(|_| matching_lap_change)
+        .map_or_else(Vec::new, |(post, pre)| {
+            exact_spectrum_differences(post, pre)
+        });
+    if let Some(difference) = differences.last() {
         let endpoint = difference.presentation_end_samples;
         let exact_endpoint_is_current =
             latest_endpoints.is_some_and(|(post, pre)| post == endpoint && pre == endpoint);
