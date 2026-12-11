@@ -84,8 +84,7 @@ juce::String RuntimeV2Controller::verifySourceBehindWorker (
     if (!running.check.valid())
     {
         // 走っている hash は止められない。古い押下が空くまで最後の押下だけを持ち、確かめを積み上げない。
-        retireBehindWorker (running.check, retiredSourceVerifications);
-        sourceCheckBlocked = retiredSourceVerifications.size() > retiredSourceCheckLimit;
+        sourceCheckBlocked = sourceChecksInFlight() >= sourceCheckLimit;
         if (sourceCheckBlocked) return "reference_source_revalidating";
         try
         {
@@ -108,12 +107,22 @@ juce::String RuntimeV2Controller::verifySourceBehindWorker (
     return failure;
 }
 
+size_t RuntimeV2Controller::sourceChecksInFlight()
+{
+    std::future<juce::String> nothingToRetire;
+    retireBehindWorker (nothingToRetire, retiredSourceVerifications);
+    const auto running = [] (const auto& check) {
+        return check.valid() && check.wait_for (std::chrono::seconds (0)) == std::future_status::timeout;
+    };
+    return retiredSourceVerifications.size() + size_t (running (sourceVerification.check))
+        + size_t (running (songPreload.check));
+}
+
 bool RuntimeV2Controller::sourceCheckSlotFreed()
 {
     if (!sourceCheckBlocked) return false;
-    std::future<juce::String> nothingToRetire;
-    retireBehindWorker (nothingToRetire, retiredSourceVerifications);
-    return !(sourceCheckBlocked = retiredSourceVerifications.size() > retiredSourceCheckLimit);
+    sourceCheckBlocked = sourceChecksInFlight() >= sourceCheckLimit;
+    return !sourceCheckBlocked;
 }
 
 // 探すのは別の thread。作れなければ空を返す（作業スレッドで探さず、次の周期にやり直す）。

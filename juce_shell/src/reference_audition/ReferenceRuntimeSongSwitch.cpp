@@ -131,7 +131,8 @@ void RuntimeV2Controller::serviceSongPreload()
         preload.source.reset(); preload.nextScanMs = 0;
     }
     if (nowMs < preload.nextScanMs || workspace == nullptr || preparedWorkspace || sourceVerification.check.valid()
-        || appliedSelectionGeneration.load (std::memory_order_acquire) != requestedGeneration()) return;
+        || appliedSelectionGeneration.load (std::memory_order_acquire) != requestedGeneration()
+        || sourceChecksInFlight() != 0) return;
     std::vector<juce::String> wanted;
     { const juce::ScopedLock lock (stateLock); wanted = songPreloadWanted; }
     startSongPreload (wanted, nowMs);
