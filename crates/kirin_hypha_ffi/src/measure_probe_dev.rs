@@ -3,9 +3,10 @@
 use std::num::{NonZeroU32, NonZeroU64};
 
 use kirin_measure::{
-    measure_export::Source,
+    measure_export::{Plan, Source},
     measure_probe_gate::{ProbeGate, Route},
     measure_probe_post_mute::PostMute,
+    measure_probe_signal::{ProbeError, ProbeTable},
     measure_probe_stages::{ProbeStages, StageState, Trial},
     measure_result_owner::{
         adapter::{RunFailure, RunState},
@@ -41,6 +42,7 @@ pub struct DevMeasureProbeReservation {
     stages: ProbeStages,
     expected_capture_frames: u64,
     sample_rate_hz: u32,
+    signal_plan: Plan,
     _pre_gate: ProbeGate,
     _post_mute: PostMute,
     completion: Option<MeasureCompletion>,
@@ -65,6 +67,7 @@ impl DevMeasureProbeReservation {
         };
         let expected_capture_frames = context.plan.recorded_capture_frames()?;
         let sample_rate_hz = context.sample_rate_hz;
+        let signal_plan = context.plan.clone();
         let completion = owner.begin_local_result(context, planned_points)?;
         // The mutable owner is exclusive throughout this reservation; this is
         // the generation just issued by begin_local_result, not a UI selection.
@@ -77,6 +80,7 @@ impl DevMeasureProbeReservation {
             stages,
             expected_capture_frames,
             sample_rate_hz,
+            signal_plan,
             _pre_gate: ProbeGate::default(),
             _post_mute: PostMute::default(),
             completion: Some(completion),
@@ -89,6 +93,14 @@ impl DevMeasureProbeReservation {
 
     pub fn stage(&self) -> StageState {
         self.stages.state()
+    }
+
+    /// Reference for the non-RT worker, always from the source plan already
+    /// reserved for this exact result. This is not proof that PRE emitted it.
+    /// Never use this generated table as a substitute for capture evidence.
+    pub fn planned_reference(&self) -> Result<ProbeTable, ProbeError> {
+        self.signal_plan
+            .build_recorded_probe_reference(self.sample_rate_hz)
     }
 
     /// Non-RT preparation for one independent, future POST repeat.
