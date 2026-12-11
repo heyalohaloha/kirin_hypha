@@ -30,6 +30,7 @@ pub(super) struct PostRepeatLease {
     callback_watermark_ns: Arc<AtomicU64>,
     clock_start: AtomicI64,
     clock_end: AtomicI64,
+    clock_id: AtomicU64,
     clock_epoch: AtomicU64,
     clock_source: AtomicU8,
 }
@@ -94,6 +95,7 @@ pub struct PostCaptureReader {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PostCaptureHostSpan {
     pub source: CaptureClockSource,
+    pub clock_id: u64,
     pub epoch: u64,
     pub start: i64,
     pub end: i64,
@@ -185,6 +187,7 @@ pub(super) fn prepare(
         callback_watermark_ns,
         clock_start: AtomicI64::new(0),
         clock_end: AtomicI64::new(0),
+        clock_id: AtomicU64::new(0),
         clock_epoch: AtomicU64::new(0),
         clock_source: AtomicU8::new(CaptureClockSource::Unknown as u8),
     });
@@ -297,6 +300,7 @@ impl PostIngress {
             self.state
                 .clock_start
                 .store(clock.position, Ordering::Relaxed);
+            self.state.clock_id.store(clock.clock_id, Ordering::Relaxed);
             self.state.clock_epoch.store(clock.epoch, Ordering::Relaxed);
             self.state
                 .clock_source
@@ -373,11 +377,13 @@ impl PostCaptureReader {
         // were published together. Do not manufacture a clock from the buffer length.
         let host_span = PostCaptureHostSpan {
             source: CaptureClockSource::from_abi(self.state.clock_source.load(Ordering::Relaxed)),
+            clock_id: self.state.clock_id.load(Ordering::Relaxed),
             epoch: self.state.clock_epoch.load(Ordering::Relaxed),
             start: self.state.clock_start.load(Ordering::Relaxed),
             end: self.state.clock_end.load(Ordering::Relaxed),
         };
         if host_span.source != CaptureClockSource::AudioRenderTimeline
+            || host_span.clock_id == 0
             || host_span.epoch == 0
             || host_span.end.checked_sub(host_span.start)
                 != Some((self.expected_samples / self.channels) as i64)

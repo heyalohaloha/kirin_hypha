@@ -64,6 +64,8 @@ impl PostMuteProof {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProbeRenderClock {
     pub source: crate::CaptureClockSource,
+    /// Shared physical clock authority, not a separate counter per instance.
+    pub clock_id: u64,
     pub epoch: u64,
     pub position: i64,
 }
@@ -71,6 +73,7 @@ pub struct ProbeRenderClock {
 impl ProbeRenderClock {
     pub(crate) fn end(self, frames: u32) -> Option<i64> {
         if self.source != crate::CaptureClockSource::AudioRenderTimeline
+            || self.clock_id == 0
             || self.epoch == 0
             || frames == 0
         {

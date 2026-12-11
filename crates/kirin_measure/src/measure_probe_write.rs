@@ -77,6 +77,7 @@ pub struct WrittenProbeSpan {
     trial: Trial,
     start: ProbeRenderClock,
     end: i64,
+    program_digest: [u8; 32],
 }
 
 impl WrittenProbeSpan {
@@ -86,11 +87,15 @@ impl WrittenProbeSpan {
     pub fn range(&self) -> (ProbeRenderClock, i64) {
         (self.start, self.end)
     }
+    pub fn matches_program(&self, program: &ProbeTable) -> bool {
+        self.program_digest == program.program_digest()
+    }
 }
 
 pub struct PreparedProbeWrite<'a> {
     trial: Trial,
     table: &'a ProbeTable,
+    program_digest: [u8; 32],
     offset: usize,
     last_emitted_peak: Option<f32>,
     emitted_this_trial: bool,
@@ -116,6 +121,7 @@ impl<'a> PreparedProbeWrite<'a> {
         Some(Self {
             trial,
             table,
+            program_digest: table.program_digest(),
             offset: 0,
             last_emitted_peak: None,
             emitted_this_trial: false,
@@ -249,6 +255,7 @@ impl<'a> PreparedProbeWrite<'a> {
                         && self.emitted_span.as_ref().is_none_or(|span| {
                             span.end != clock.position
                                 || span.start.source != clock.source
+                                || span.start.clock_id != clock.clock_id
                                 || span.start.epoch != clock.epoch
                                 || span.end.checked_sub(span.start.position)
                                     != Some(emitted_before as i64)
@@ -276,12 +283,14 @@ impl<'a> PreparedProbeWrite<'a> {
                     trial: self.trial,
                     start: clock,
                     end,
+                    program_digest: self.program_digest,
                 });
             }
             let span = self.emitted_span.take()?;
             let prior_frames = span.end.checked_sub(span.start.position)?;
             (prior_frames == emitted_before as i64
                 && span.end == clock.position
+                && span.start.clock_id == clock.clock_id
                 && span.start.epoch == clock.epoch
                 && span.start.source == clock.source)
                 .then_some(WrittenProbeSpan { end, ..span })

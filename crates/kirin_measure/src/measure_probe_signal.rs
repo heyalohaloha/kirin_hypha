@@ -1,5 +1,6 @@
 //! Deterministic MEASURE source tables, constructed off the audio thread.
 //! This module has no host, sender, playback, FFI or runtime integration.
+use sha2::{Digest, Sha256};
 use std::f64::consts::{PI, TAU};
 
 pub const SYNC_FRAMES: u32 = 1 << 12;
@@ -75,6 +76,19 @@ pub struct ProbeTable {
 impl ProbeTable {
     pub fn samples(&self) -> &[f32] {
         &self.samples
+    }
+
+    /// Non-RT proof of the exact f32 program and its clock/layout parameters.
+    /// This says nothing about whether a callback wrote or received it.
+    pub fn program_digest(&self) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        hash.update(self.rate_hz.to_le_bytes());
+        hash.update((self.sync_frames as u64).to_le_bytes());
+        hash.update((self.samples.len() as u64).to_le_bytes());
+        for sample in self.samples.as_ref() {
+            hash.update(sample.to_le_bytes());
+        }
+        hash.finalize().into()
     }
 
     /// Non-RT: preserve the exact deterministic shape and synchronization

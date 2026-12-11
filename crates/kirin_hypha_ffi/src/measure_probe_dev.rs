@@ -11,10 +11,12 @@ use std::{
 
 use kirin_measure::{
     measure_export::Source,
+    measure_probe_delay::{DelayError, PilotTake},
     measure_probe_gate::{ProbeGate, Route},
     measure_probe_post_mute::PostMute,
     measure_probe_signal::ProbeTable,
     measure_probe_stages::{ProbeStages, StageState, Trial},
+    measure_probe_write::WrittenProbeSpan,
     measure_result_owner::{
         adapter::{RunFailure, RunState},
         MeasureRunContext, MeasureTicket,
@@ -201,6 +203,86 @@ impl DevMeasureProbeReservation {
         self.last_capture_id = capture_id.get();
         self.active_repeat = Some(lease);
         Some((ingress, reader))
+    }
+
+    /// Non-RT worker: inspect one actual initial safety pilot, independently
+    /// of whether the measured POST output itself was muted.
+    /// Does not certify absence of leakage or authorize the next stage.
+    pub fn inspect_initial_pilot(
+        &self,
+        captured: &post_ingress::FinishedPostCapture,
+        emitted: WrittenProbeSpan,
+        channel: usize,
+        max_lag: usize,
+    ) -> Result<PilotTake, DelayError> {
+        let trial = emitted.trial();
+        if !captured
+            .binding()
+            .accepts(self.binding.ticket, self.binding.trial)
+            || trial != self.binding.trial
+            || channel >= captured.channels()
+            || captured.sample_rate_hz() != self.sample_rate_hz
+            || max_lag > self.sample_rate_hz as usize * 2
+            || !self.owner_live.load(Ordering::Acquire)
+        {
+            return Err(DelayError::NoProof);
+        }
+        let post_host = captured.host_span().ok_or(DelayError::NoProof)?;
+        let (pre_start, pre_end) = emitted.range();
+        if post_host.source != pre_start.source
+            || post_host.clock_id != pre_start.clock_id
+            || post_host.epoch != pre_start.epoch
+        {
+            return Err(DelayError::NoProof);
+        }
+        let emitted_program = self
+            .reference
+            .attenuated_offline(self.limit_cdbfs, trial.peak_cdbfs)
+            .ok_or(DelayError::Invalid)?;
+        let samples = emitted_program.samples();
+        if pre_end.checked_sub(pre_start.position) != Some(samples.len() as i64)
+            || !emitted.matches_program(&emitted_program)
+        {
+            return Err(DelayError::NoProof);
+        }
+        let pilot_n = emitted_program.sync_frames();
+        let pilot = samples
+            .get(..pilot_n)
+            .filter(|pilot| pilot.len() >= 32)
+            .ok_or(DelayError::NoProof)?;
+        // Align the search to where the PRE actually emitted, with a
+        // bounded lag budget. Never construct missing samples at an edge.
+        let offset = pre_start
+            .position
+            .checked_sub(post_host.start)
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or(DelayError::NoProof)?;
+        let requested = pilot_n.checked_add(max_lag).ok_or(DelayError::Invalid)?;
+        let channels = captured.channels();
+        let pcm = captured.samples().ok_or(DelayError::NoProof)?;
+        let end = offset.checked_add(requested).ok_or(DelayError::Invalid)?;
+        let selected = pcm
+            .get(
+                offset.checked_mul(channels).ok_or(DelayError::Invalid)?
+                    ..end.checked_mul(channels).ok_or(DelayError::Invalid)?,
+            )
+            .ok_or(DelayError::NoProof)?;
+        let mono: Vec<_> = selected
+            .chunks_exact(channels)
+            .map(|frame| frame[channel])
+            .collect();
+        let take = PilotTake::from_capture(
+            trial.route,
+            captured.capture_id().get(),
+            self.sample_rate_hz,
+            pilot,
+            &mono,
+            max_lag,
+        )?;
+        self.owner_live
+            .load(Ordering::Acquire)
+            .then_some(take)
+            .ok_or(DelayError::NoProof)
     }
 
     /// Consume the lease without allowing the caller to fabricate a completion.
