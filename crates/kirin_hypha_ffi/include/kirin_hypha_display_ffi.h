@@ -17,10 +17,10 @@ bool kirin_hypha_poll_psb(KirinHypha* handle, KirinPsbView* out);
 /* Producer-owned session maximum, not GUI-observed playback-pass maximum. */
 bool kirin_hypha_poll_meter_display(KirinHypha* handle, KirinWatchDisplay* out);
 
+/* UI only. Retains the normalized shares, never dB; null withdraws. */
+void kirin_hypha_watch_spectrum_psb(KirinHypha*, const KirinPsbView*, size_t);
+
 #ifdef __cplusplus
 }
 static_assert(sizeof(KirinPsbView) == 192, "PSB ABI drift");
 #endif
-
-/* UI only. Retains the normalized shares, never dB; null withdraws. */
-void kirin_hypha_watch_spectrum_psb(KirinHypha*, const KirinPsbView*, size_t);
