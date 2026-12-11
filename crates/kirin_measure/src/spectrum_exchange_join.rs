@@ -226,7 +226,7 @@ pub(super) fn store_joined_spectrum(
         && latest.is_some_and(|(post, pre)| {
             session.last_presented_end_samples == Some(post.presentation_end_samples)
                 && post.presentation_end_samples == pre.presentation_end_samples
-                && difference_post_minus_pre(post, pre).is_some()
+                && post.compatible_with(pre)
         })
     {
         return;
@@ -335,7 +335,7 @@ pub(super) fn store_joined_perceptual(
         .is_some_and(|(post, pre)| {
             session.last_presented_end_samples == Some(post.presentation_end_samples)
                 && post.presentation_end_samples == pre.presentation_end_samples
-                && perceptual_difference_post_minus_pre(post, pre).is_some()
+                && post.compatible_with(pre)
         })
     {
         return;
