@@ -46,7 +46,7 @@ pub fn measure_interval(
         || block.pair_epoch == 0
         || block.callback_epoch == 0
         || block.frames == 0
-        || block.sample_rate_hz == 0
+        || !(8_000..=384_000).contains(&block.sample_rate_hz)
         || block
             .sample_position
             .checked_add(i64::from(block.frames))

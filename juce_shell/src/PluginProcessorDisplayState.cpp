@@ -400,9 +400,19 @@ void KirinHyphaProcessorBase::serviceReferenceLu (const hypha::lu_needle::Facts*
         retire();
         return;
     }
-    const auto key = juce::String (scope.length()) + ":" + scope
-        + juce::String (facts->song.length()) + ":" + facts->song + facts->role
-        + ":" + juce::String (static_cast<int> (facts->zero)) + ":" + comparisonKey;
+    const auto field = [] (const juce::String& value) { return juce::String (value.length()) + ":" + value; };
+    const auto selectionKey = [&] (const auto* selected)
+    {
+        if (selected == nullptr) return juce::String ("0:");
+        return field (selected->presetId) + field (selected->checkId) + field (selected->candidateId)
+            + field (selected->cueId) + field (selected->playbackIdentity)
+            + field (juce::String (static_cast<juce::uint64> (selected->selectionGeneration)));
+    };
+    const auto key = field (scope) + field (facts->song) + field (facts->role)
+        + field (juce::String (static_cast<int> (facts->zero))) + field (comparisonKey)
+        + (runtime == nullptr ? juce::String {} : field (juce::String (runtime->comparisonSlot))
+            + field (runtime->selectedVersionId) + field (selectionKey (hypha::lu_needle::zeroRole (*runtime)))
+            + field (selectionKey (runtime->versionSelection.get())));
     if (referenceLuStamp.key != key && referenceLuRevision == rlu::maxExactRevision)
     {
         retire();

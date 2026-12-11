@@ -107,6 +107,7 @@ void KirinHyphaEditor::openLiveBlind (std::optional<std::uint64_t> waitedTicket)
     }
     liveCompareAuto = {}; // freeze the last explicit MATCH; AUTO never enters Blind
     liveBlindOpen = true;
+    publishWatchWindow (isVisible() && (getPeer() == nullptr || isShowing()));
     juce::PopupMenu::dismissAllActiveMenus();
     // Isolate every measurement, tooltip and accessibility sibling BEFORE publishing an anonymous source.
     layoutLocalBlindProduct();
@@ -123,6 +124,7 @@ void KirinHyphaEditor::refreshLiveBlind()
         const auto stage = processorRef.liveBlindStatus().stage;
         if (stage == BlindStage::idle || stage == BlindStage::finishing) return;
         liveBlindOpen = true;
+        publishWatchWindow (isVisible() && (getPeer() == nullptr || isShowing()));
         layoutLocalBlindProduct();
     }
     monitorLiveCompareOffset (processorRef.liveCompareStatus(), nowSecs());

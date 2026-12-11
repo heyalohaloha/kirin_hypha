@@ -1,5 +1,6 @@
 #pragma once
 #include "reference_audition/ReferenceAuditionController.h"
+#include "reference_audition/ReferenceKirinSpectrum.h"
 #include "kirin_hypha_display_ffi.h"
 #include <algorithm>
 #include <array>
@@ -69,12 +70,26 @@ inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s
             if (found != allowed.end()) out.view_names[i] = static_cast<uint8_t> (found - allowed.begin() + 1);
             if (role->state == RuntimeState::ready || role->state == RuntimeState::verifying)
             {
-                const bool ready = detail != nullptr && (out.view_names[i] == 1 ? detail->waveform.has_value()
-                    : out.view_names[i] == 2 ? detail->spectrum.has_value()
-                    : out.view_names[i] == 5 ? detail->loudness.has_value()
-                    : out.view_names[i] == 6 ? detail->dynamics.has_value()
-                    : out.view_names[i] == 7 ? detail->transient.has_value()
-                    : out.view_names[i] == 8 && detail->stereo.has_value());
+                const auto id = out.view_names[i];
+                const auto hasSpectrum = [&] (double top)
+                {
+                    const auto inBand = [top] (double hz) { return std::isfinite (hz) && hz >= 20.0 && hz <= top; };
+                    // C's visible FREQ uses the Cue curve first, not an unrelated whole-source array.
+                    if (const auto& cue = role->cueSpectrum; cue != nullptr)
+                    {
+                        const auto size = cue->centersHz.size();
+                        return size > 0 && cue->medianDb.size() == size && cue->p10Db.size() == size
+                            && cue->p90Db.size() == size && std::any_of (cue->centersHz.begin(), cue->centersHz.end(), inBand);
+                    }
+                    if (!detail || !detail->spectrum) return false;
+                    const auto& track = *detail->spectrum;
+                    return track.bandCentersHz.size() == track.medianMillidbfs.size()
+                        && std::any_of (track.bandCentersHz.begin(), track.bandCentersHz.end(), inBand);
+                };
+                const bool ready = (id == 2 || id == 3) ? hasSpectrum (id == 3 ? 300.0 : 20000.0)
+                    : detail != nullptr && (id == 1 ? detail->waveform.has_value()
+                    : id == 5 ? detail->loudness.has_value() : id == 6 ? detail->dynamics.has_value()
+                    : id == 7 ? detail->transient.has_value() : id == 8 && detail->stereo.has_value());
                 if (ready) out.view_ready[i] = 2u;
                 else if (role->state == RuntimeState::verifying) out.view_ready[i] = 1u;
             }

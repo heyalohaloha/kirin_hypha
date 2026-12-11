@@ -69,6 +69,7 @@ struct Wire {
 pub(super) struct Stamp {
     at: Instant,
     json: String,
+    without_live: String,
 }
 impl ChainAbInput {
     fn wire(self) -> Option<Wire> {
@@ -174,32 +175,54 @@ impl WatchMetadata {
         let data = input
             .filter(|_| allowed)
             .and_then(ChainAbInput::wire)
-            .and_then(|wire| serde_json::to_string(&wire).ok())
-            .filter(|v| v.len() <= 1536)
-            .map(|json| {
-                Arc::new(Stamp {
+            .and_then(|mut wire| {
+                let json = serde_json::to_string(&wire)
+                    .ok()
+                    .filter(|v| v.len() <= 1536)?;
+                wire.active_side.active_side = "none";
+                wire.active_side.qualified_audio_state = "unknown";
+                if wire.start_phase.phase == "active" {
+                    wire.start_phase.phase = "waiting";
+                    wire.start_phase.reason = Some("host_not_live");
+                }
+                let without_live = serde_json::to_string(&wire)
+                    .ok()
+                    .filter(|v| v.len() <= 1536)?;
+                Some(Arc::new(Stamp {
                     at: Instant::now(),
                     json,
-                })
+                    without_live,
+                }))
             });
         if data.is_some() || row.chain_ab.is_some() {
             Arc::make_mut(&mut row).chain_ab = data;
         }
     }
 }
-pub(super) fn append(wire: &mut String, row: &Metadata, now: Instant, max: usize) {
+pub(super) fn append(
+    wire: &mut String,
+    row: &Metadata,
+    now: Instant,
+    max: usize,
+    live_signal: bool,
+) {
     let Some(p) = row.chain_ab.as_ref() else {
         return;
     };
     const KEY: &str = ",\"chain_ab\":";
+    let json = if live_signal {
+        &p.json
+    } else {
+        &p.without_live
+    };
     if now
         .checked_duration_since(p.at)
         .is_some_and(|age| age < Duration::from_millis(600))
-        && wire.len() + KEY.len() + p.json.len() <= max
+        && wire.len() + KEY.len() + json.len() <= max
     {
         wire.pop();
         wire.push_str(KEY);
-        wire.push_str(&p.json);
+        wire.push_str(json);
         wire.push('}');
     }
 }

@@ -109,6 +109,7 @@ void KirinHyphaEditor::openLocalBlindProduct()
     {
         localBlindPreflight = false;
         localBlindOpen = true;
+        publishWatchWindow (isVisible() && (getPeer() == nullptr || isShowing()));
         refreshLocalBlindProduct();
         return;
     }
@@ -128,6 +129,7 @@ void KirinHyphaEditor::openLocalBlindProduct()
     localBlindPreflight = true;
     localBlindView.setMeterContext (processorRef.meterContextPreference());
     localBlindOpen = true;
+    publishWatchWindow (isVisible() && (getPeer() == nullptr || isShowing()));
     localBlindView.clearActionNotice();
     refreshLocalBlindProduct();
     if (localBlindView.isShowing()) localBlindView.grabKeyboardFocus();

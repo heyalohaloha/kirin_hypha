@@ -19,12 +19,12 @@ pub struct ReferenceLuDetailInput {
     pub levels: [Option<f64>; 3],
     pub pair: Option<(super::TimePairInput, Option<f64>)>,
 }
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 struct Level {
     absolute_lufs: Option<f64>,
     delta_lu: Option<f64>,
 }
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 struct Windows {
     m: Level,
     s: Level,
@@ -72,6 +72,7 @@ pub(super) struct Stamp {
     pair_deadline: Option<Instant>,
     json: String,
     without_pair: Option<String>,
+    without_live: String,
 }
 fn number(input: f64) -> Option<f64> {
     (-400.0..=400.0).contains(&input).then(|| {
@@ -192,12 +193,18 @@ impl WatchMetadata {
                 } else {
                     None
                 };
+                data.lu = Windows::default();
+                data.follow = None;
+                let without_live = serde_json::to_string(&data)
+                    .ok()
+                    .filter(|v| v.len() <= 2048)?;
                 Some(Arc::new(Stamp {
                     revision: p.revision,
                     at: now,
                     pair_deadline: deadline,
                     json,
                     without_pair,
+                    without_live,
                 }))
             });
         if next.is_some() || row.reference_lu_detail.is_some() {
@@ -205,7 +212,13 @@ impl WatchMetadata {
         }
     }
 }
-pub(super) fn append(wire: &mut String, row: &Metadata, now: Instant, max: usize) {
+pub(super) fn append(
+    wire: &mut String,
+    row: &Metadata,
+    now: Instant,
+    max: usize,
+    live_signal: bool,
+) {
     let Some(p) = row.reference_lu_detail.as_ref() else {
         return;
     };
@@ -219,7 +232,9 @@ pub(super) fn append(wire: &mut String, row: &Metadata, now: Instant, max: usize
     {
         return;
     }
-    let json = if p.pair_deadline.is_some_and(|end| now >= end) {
+    let json = if !live_signal {
+        &p.without_live
+    } else if p.pair_deadline.is_some_and(|end| now >= end) {
         let Some(fallback) = p.without_pair.as_ref() else {
             return;
         };

@@ -20,6 +20,7 @@ pub struct PreNeedleInput {
 pub(super) struct Stamp {
     until: Instant,
     json: String,
+    without_live: String,
 }
 #[derive(Serialize)]
 struct Wire {
@@ -71,7 +72,7 @@ impl WatchMetadata {
                     });
                 let psr = (n.face == 2).then_some(value).flatten();
                 let crest = (n.face == 3).then_some(value).flatten();
-                let facts = Wire {
+                let mut facts = Wire {
                     version: 1,
                     publisher_role: if n.post { "POST" } else { "PRE" },
                     face: match n.face {
@@ -109,25 +110,49 @@ impl WatchMetadata {
                     .until
                     .unwrap_or(now + Duration::from_millis(600))
                     .min(now + Duration::from_millis(600));
-                serde_json::to_string(&facts)
+                let json = serde_json::to_string(&facts)
                     .ok()
-                    .filter(|v| v.len() <= 1024 && until > now)
-                    .map(|json| Arc::new(Stamp { until, json }))
+                    .filter(|v| v.len() <= 1024 && until > now)?;
+                facts.measurement_epoch = None;
+                facts.observation_generation = None;
+                facts.pre_psr_state = "missing";
+                facts.pre_psr_db = None;
+                facts.hold_state = "unavailable";
+                facts.pre_crest_live_db = None;
+                let without_live = serde_json::to_string(&facts)
+                    .ok()
+                    .filter(|v| v.len() <= 1024)?;
+                Some(Arc::new(Stamp {
+                    until,
+                    json,
+                    without_live,
+                }))
             });
         if result.is_some() || row.meter_pre_needle.is_some() {
             Arc::make_mut(&mut row).meter_pre_needle = result;
         }
     }
 }
-pub(super) fn append(wire: &mut String, row: &Metadata, now: Instant, max: usize) {
+pub(super) fn append(
+    wire: &mut String,
+    row: &Metadata,
+    now: Instant,
+    max: usize,
+    live_signal: bool,
+) {
     let Some(p) = row.meter_pre_needle.as_ref() else {
         return;
     };
     const KEY: &str = ",\"meter_pre_needle\":";
-    if p.until > now && wire.len() + KEY.len() + p.json.len() <= max {
+    let json = if live_signal {
+        &p.json
+    } else {
+        &p.without_live
+    };
+    if p.until > now && wire.len() + KEY.len() + json.len() <= max {
         wire.pop();
         wire.push_str(KEY);
-        wire.push_str(&p.json);
+        wire.push_str(json);
         wire.push('}');
     }
 }

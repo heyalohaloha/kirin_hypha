@@ -109,10 +109,13 @@ void KirinHyphaEditor::clearWatchTransient (bool localUser)
 
 void KirinHyphaEditor::retireHiddenWatchView (bool explicitVisibility)
 {
-    // For the request ABI, an explicit hide ends the local window lifetime even
-    // without a borrowed view. Other builds keep retirement on the hidden timer.
+    // Every build must withdraw a hidden window at its visibility event.
+    // Non-request builds only close the publication; there is no borrowed view to undo.
     if (explicitVisibility && ! requestAbiAvailable())
+    {
+        publishWatchWindow (false);
         return;
+    }
     (void) watchTransient.currentAckRetry.consume();
     clearWatchTransient (false);
     publishWatchWindow (false);

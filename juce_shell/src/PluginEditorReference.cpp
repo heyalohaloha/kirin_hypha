@@ -174,6 +174,7 @@ bool KirinHyphaEditor::pressVersionBlind (bool approveLower)
     }
     if (displayedBlindId != id) versionBlindNotice = {};
     displayedBlindId = id;
+    publishWatchWindow (isVisible() && (getPeer() == nullptr || isShowing()));
     if (widened) referenceReturnOnBlindEnd = true;
     return true;
 }

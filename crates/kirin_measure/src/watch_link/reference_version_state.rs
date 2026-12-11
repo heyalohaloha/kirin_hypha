@@ -72,6 +72,7 @@ pub(super) struct Stamp {
     at: Instant,
     revision: u64,
     json: String,
+    without_live: String,
 }
 impl ReferenceVersionStateInput {
     fn wire(self, opened: u64) -> Wire {
@@ -112,11 +113,14 @@ impl ReferenceVersionStateInput {
                 },
                 candidate_key: candidate.as_ref().map(|v| v.0.clone()),
                 rank: candidate.as_ref().map(|v| v.1),
-                confidence: candidate.and(
-                    (0.0..=1.0)
-                        .contains(&self.confidence)
-                        .then(|| (self.confidence * 10000.0).round() / 10000.0),
-                ),
+                confidence: candidate.and((0.0..=1.0).contains(&self.confidence).then(|| {
+                    let value = (self.confidence * 10000.0).round() / 10000.0;
+                    if value == 0.0 {
+                        0.0
+                    } else {
+                        value
+                    }
+                })),
             },
             switching: Switch {
                 switch_state: match self.switching {
@@ -177,13 +181,19 @@ impl WatchMetadata {
             })
             .and_then(|p| {
                 let revision = p.revision;
-                let json = serde_json::to_string(&p.wire(row.opened?))
+                let mut data = p.wire(row.opened?);
+                let json = serde_json::to_string(&data)
+                    .ok()
+                    .filter(|v| v.len() <= 2048)?;
+                data.switching.active_version_key = None;
+                let without_live = serde_json::to_string(&data)
                     .ok()
                     .filter(|v| v.len() <= 2048)?;
                 Some(Arc::new(Stamp {
                     at: Instant::now(),
                     revision,
                     json,
+                    without_live,
                 }))
             });
         if next.is_some() || row.reference_version_state.is_some() {
@@ -191,11 +201,22 @@ impl WatchMetadata {
         }
     }
 }
-pub(super) fn append(wire: &mut String, row: &Metadata, now: Instant, max: usize) {
+pub(super) fn append(
+    wire: &mut String,
+    row: &Metadata,
+    now: Instant,
+    max: usize,
+    live_signal: bool,
+) {
     let Some(p) = row.reference_version_state.as_ref() else {
         return;
     };
     const KEY: &str = ",\"reference_version_state\":";
+    let json = if live_signal {
+        &p.json
+    } else {
+        &p.without_live
+    };
     if row
         .reference_lu
         .as_ref()
@@ -203,11 +224,11 @@ pub(super) fn append(wire: &mut String, row: &Metadata, now: Instant, max: usize
         && now
             .checked_duration_since(p.at)
             .is_some_and(|age| age < Duration::from_millis(750))
-        && wire.len() + KEY.len() + p.json.len() <= max
+        && wire.len() + KEY.len() + json.len() <= max
     {
         wire.pop();
         wire.push_str(KEY);
-        wire.push_str(&p.json);
+        wire.push_str(json);
         wire.push('}');
     }
 }

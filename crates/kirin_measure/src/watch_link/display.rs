@@ -24,6 +24,8 @@ pub struct LocalWatchDisplay {
     metadata: Arc<WatchMetadata>,
     channels: usize,
     tracker: Option<Arc<crate::record_take::RecordTakeTracker>>,
+    audition_active: Option<Arc<AtomicBool>>,
+    signal_word: Option<Arc<crate::SignalStateWord>>,
     writer: Mutex<Writer>,
 }
 
@@ -39,6 +41,8 @@ impl LocalWatchDisplay {
             metadata,
             channels,
             tracker: None,
+            audition_active: None,
+            signal_word: None,
             writer: Mutex::default(),
         }
     }
@@ -48,6 +52,16 @@ impl LocalWatchDisplay {
         tracker: Arc<crate::record_take::RecordTakeTracker>,
     ) -> Self {
         self.tracker = Some(tracker);
+        self
+    }
+
+    pub fn with_signal_state(mut self, word: Arc<crate::SignalStateWord>) -> Self {
+        self.signal_word = Some(word);
+        self
+    }
+
+    pub fn with_audition(mut self, active: Arc<AtomicBool>) -> Self {
+        self.audition_active = Some(active);
         self
     }
 
@@ -102,6 +116,7 @@ impl LocalWatchDisplay {
         post: bool,
         output: Output,
     ) -> std::io::Result<String> {
+        let legacy = bounded_watch_legacy(legacy)?;
         // This lock is private to one Watch writer, never to the capture or meter publication.
         let Ok(mut writer) = self.writer.try_lock() else {
             return output.legacy(watch_path, legacy);
@@ -122,11 +137,19 @@ impl LocalWatchDisplay {
             WatchRead::Known(observation) => Some(*observation),
             _ => None,
         };
-        if !writer.owner.is_empty() && writer.owner != owner {
-            // A successor may still see the prior writer's last shelf observation.
-            // Do not timestamp it again under the new ownership.
+        let path_changed = writer
+            .snapshot_path
+            .as_deref()
+            .is_some_and(|path| path != watch_path);
+        if path_changed || (!writer.owner.is_empty() && writer.owner != owner) {
+            // Same editor/engine can rebind after a restored identity or lease replacement.
+            // Neither the prior meter stamp nor staged optional values own this destination.
             writer.meter_clock.retire_observation();
             writer.mix_cache = mix_display::Cache::default();
+            self.metadata.retire_format_observations();
+        }
+        if writer.snapshot_path.as_deref() != Some(watch_path) {
+            writer.snapshot_path = Some(watch_path.to_owned());
         }
         let monotonic = Instant::now();
         let meter = writer.meter_clock.read(source, monotonic, now);
@@ -151,6 +174,16 @@ impl LocalWatchDisplay {
             .filter(|_| request.is_some() && self.metadata.reverse_enabled.load(Ordering::Acquire));
         // The ordinary path reads fresh facts under the same lock order as apply.
         // No metadata or reverse mutex is held across filesystem checks or serialization.
+        let audition_active = self
+            .audition_active
+            .as_ref()
+            .is_some_and(|active| active.load(Ordering::Acquire));
+        if writer.suppress_pair_view_facts != audition_active {
+            // No pre-audition measurement can return at END without a new receipt.
+            self.metadata.retire_pair_observations();
+        }
+        writer.suppress_pair_view_facts = audition_active;
+        let format_scope = self.metadata.format_scope.load(Ordering::Acquire);
         let tick = self.metadata.reverse_tick(
             &mut writer,
             eligible,
@@ -262,7 +295,9 @@ impl LocalWatchDisplay {
         let defer_view = tick.defer_view && reverse_enabled && !blind && !offline;
         let fresh_scope = tick.metadata_current && !offline && matches!(self.channels, 1 | 2);
         // A retained view is navigation only, not permission to replay old observations.
-        writer.suppress_optional_view_facts = !fresh_scope;
+        writer.suppress_optional_view_facts = !fresh_scope || signal == SignalState::Bypassed;
+        // The writer knows about a stop before the editor's next stage callback.
+        writer.suppress_signal_view_facts = signal != SignalState::Active;
         let append_pre = |wire: &mut String| {
             if post && !blind && fresh_scope && view.is_some_and(|(v, _)| v.has_meter_detail()) {
                 if let Some(((observation, source), stamp)) = mix_inputs {
@@ -296,6 +331,33 @@ impl LocalWatchDisplay {
                 if let Some(projection) = next.as_mut() {
                     append_pre(&mut projection.wire);
                 }
+                // Blind can arrive after this tick took its metadata snapshot.
+                // Do not commit a stale extended projection at that boundary.
+                let entered_offline = !offline
+                    && self
+                        .tracker
+                        .as_ref()
+                        .is_some_and(|t| t.watch_block_is_offline());
+                let stopped_or_bypassed = self.signal_word.as_ref().is_some_and(|word| {
+                    let current = crate::load_signal_state(word);
+                    (current == SignalState::Bypassed && signal != SignalState::Bypassed)
+                        || (signal == SignalState::Active && current != SignalState::Active)
+                });
+                let entered_audition = !writer.suppress_pair_view_facts
+                    && self
+                        .audition_active
+                        .as_ref()
+                        .is_some_and(|active| active.load(Ordering::Acquire));
+                if entered_offline
+                    || stopped_or_bypassed
+                    || entered_audition
+                    || (!blind && self.metadata.blind_barrier.load(Ordering::Acquire))
+                    || (tick.metadata_current
+                        && writer.projection_version != self.metadata.local_view_edits.stable())
+                    || format_scope != self.metadata.format_scope.load(Ordering::Acquire)
+                {
+                    next = None;
+                }
                 let bytes = next
                     .as_ref()
                     .map_or(legacy.as_bytes(), |value| value.wire.as_bytes());
@@ -318,4 +380,31 @@ impl LocalWatchDisplay {
         }
         Ok(written.unwrap_or(legacy))
     }
+}
+
+// Normal legacy packets remain byte-identical. The extension limit also applies to
+// fallback, where an exceptionally long editable name must not make the file oversized.
+fn bounded_watch_legacy(legacy: String) -> std::io::Result<String> {
+    use std::io::{Error, ErrorKind};
+    if legacy.len() <= MAX_WATCH_BYTES {
+        return Ok(legacy);
+    }
+    let mut root = serde_json::from_str::<serde_json::Value>(&legacy)
+        .map_err(|_| Error::new(ErrorKind::InvalidData, "invalid oversized Watch snapshot"))?;
+    if let Some(object) = root.as_object_mut() {
+        for label in ["name", "pair_pre_name"] {
+            if let Some(value) = object.get_mut(label).filter(|value| value.is_string()) {
+                *value = serde_json::Value::String(String::new());
+            }
+        }
+    }
+    let bytes = serde_json::to_string(&root)
+        .map_err(|_| Error::new(ErrorKind::InvalidData, "invalid Watch snapshot"))?;
+    if bytes.len() > MAX_WATCH_BYTES {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "Watch snapshot exceeds byte limit",
+        ));
+    }
+    Ok(bytes)
 }

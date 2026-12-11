@@ -294,7 +294,9 @@ void paintVersionSameSection (juce::Graphics& g, juce::Rectangle<int> area, cons
         {
             g.setColour (COL_OBSERVATORY_VALUE);
             g.setFont (monoFont (context, typography::TextRole::readout, typography::Composition::information));
-            const auto value = (difference >= 0.05 ? juce::String ("+") : juce::String()) + juce::String (difference, 1);
+            const auto digits = juce::String (difference, 1);
+            const auto value = (difference >= 0.05 ? juce::String ("+") : juce::String())
+                + (digits == "-0.0" ? juce::String ("0.0") : digits);
             text_style::drawText (g, value, inner.toFloat(), juce::Justification::centredLeft, false, text_style::LabelPolicy::fixed);
         }
         else

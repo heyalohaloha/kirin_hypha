@@ -431,48 +431,14 @@ pub fn write_local_json(mut sink: impl Write, doc: &MeasureDocument) -> Result<(
         .map_err(ExportError::Io)
 }
 
+#[path = "measure_export_bounded.rs"]
+mod bounded_write;
+
 pub(crate) fn encode_local_json(doc: &MeasureDocument) -> Result<Vec<u8>, ExportError> {
-    encode_bounded(doc, Vec::new())
+    validate(doc)?;
+    bounded_write::encode(doc)
 }
 
-fn encode_bounded<W: Write>(doc: &MeasureDocument, sink: W) -> Result<W, ExportError> {
-    validate(doc)?;
-    let mut bounded = BoundedDocument {
-        sink,
-        written: 0,
-        exceeded: false,
-    };
-    if let Err(error) = serde_json::to_writer_pretty(&mut bounded, doc) {
-        return Err(if bounded.exceeded {
-            ExportError::TooLarge
-        } else {
-            ExportError::Json(error)
-        });
-    }
-    Ok(bounded.sink)
-}
-struct BoundedDocument<W> {
-    sink: W,
-    written: usize,
-    exceeded: bool,
-}
-impl<W: Write> Write for BoundedDocument<W> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > MAX_LOCAL_JSON_BYTES - self.written {
-            self.exceeded = true;
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "measurement JSON size limit",
-            ));
-        }
-        let n = self.sink.write(bytes)?;
-        self.written += n;
-        Ok(n)
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        self.sink.flush()
-    }
-}
 /// Read a single local document through the same version, mode, numerical
 /// and per-point state checks as the writer. No file discovery or network.
 pub fn read_local_json(source: impl Read) -> Result<MeasureDocument, ExportError> {

@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "HyphaHostBlockGeometry.h"
 #include "ChannelRoles.h"
+#include "kirin_hypha_watch_metadata.h"
 #include "PluginEditor.h"
 #include "HyphaChainClockPolicy.h"
 #include "HyphaLiveCompareClockPolicy.h"
@@ -58,6 +59,7 @@ void KirinHyphaProcessorBase::prepareEngineForHost (double sampleRate, int sampl
     if (nativeHostContext.reaper.needsService()) requestServiceTimer();
     stopLocalBlindCaptureForFormatChange (sampleRate, roles);
     const juce::ScopedLock sl (handleLock);
+    if (hyphaHandle != nullptr) kirin_hypha_watch_retire_format_observations (hyphaHandle);
     // The estimate and its publication share this non-RT lock: a new epoch cannot expose old PCM.
     if (! preparedFormat.matches (sampleRate, roles))
     {
