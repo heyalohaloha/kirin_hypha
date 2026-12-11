@@ -39,13 +39,13 @@ public:
             // The same observation arriving again is not a new row. A session reset or a rate
             // change makes the stored ages meaningless, so the field starts over rather than
             // mixing two timelines.
-            if (meter.observed_frames == newest.observedFrames)
-                return false;
             if (meter.observed_frames < newest.observedFrames
                 || meter.sample_rate != newest.sampleRate
                 || meter.generation != generation
                 || meter.measurement_epoch != measurementEpoch)
                 clear();
+            else if (meter.observed_frames == newest.observedFrames)
+                return false;
         }
         generation = meter.generation;
         measurementEpoch = meter.measurement_epoch;
