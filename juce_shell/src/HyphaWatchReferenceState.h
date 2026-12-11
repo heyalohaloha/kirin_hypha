@@ -54,7 +54,10 @@ inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s
     const bool following = s.followA && role->followA && slot != 1;
     out.follow_mode = following ? out.role : 0u;
     if (following) out.follow_offset_s = role->followOffsetSeconds;
-    if (slot != 1 && out.keys[3] && !role->selectionRetargeting && role->state == RuntimeState::ready)
+    const bool confirmedCue = slot != 1 && out.keys[3] && !role->selectionRetargeting
+        && !role->songSwitchSettling && role->state == RuntimeState::ready
+        && (slot != 3 || s.selectedSongId == song);
+    if (confirmedCue)
     {
         out.flags |= 4u;
         if (!following && !s.followA && (role->cueLoops || role->cueWraps)) out.flags |= 8u;
