@@ -92,6 +92,7 @@ namespace hypha::reference_audition
         // 窓に一度出した承認の申し出（役と失敗の番号）。窓を開き直しても出し直さない。比較の制御が出す。
         juce::String playbackIdentity; // Worker-published, same complete condition used to revoke audio.
         std::uint64_t selectionGeneration = 0; // 作業スレッドがこの状態を出したときに反映していた選択の世代
+        bool selectionRetargeting = false; // Request owner changed before the worker publication.
         AlignmentMode alignmentMode = AlignmentMode::referenceCue;
         double sourceIntegratedLoudness = 0.0;
         double sourceMaximumTruePeakDbtp = 0.0;
