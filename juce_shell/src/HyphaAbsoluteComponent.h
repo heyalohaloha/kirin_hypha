@@ -27,7 +27,7 @@ public:
     {
         if (sharpnessOnly != value) { sharpnessOnly = value; repaint(); }
     }
-    void setSignalActive (bool active) { if (signalActive != active) { signalActive = active; repaint(); } }
+    void setSignalActive (bool active);
     void setAnalysisOwnerNames (const juce::String& names);
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;
@@ -53,6 +53,7 @@ private:
     KirinAbsoluteView numericSnapshot {};
     bool haveBatch = false;
     bool signalActive = true;
+    bool waitingForFresh = false;
     bool sharpnessOnly = false;
     bool havePendingBatch = false;
     bool haveNumericSnapshot = false;

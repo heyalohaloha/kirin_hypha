@@ -30,6 +30,12 @@ namespace
             && std::isfinite (frame.sharpness) && frame.sharpness >= 0.0;
     }
 
+    bool sameScope (const KirinAbsoluteView& a, const KirinAbsoluteView& b) noexcept
+    {
+        return a.sample_rate == b.sample_rate && a.aperture_samples == b.aperture_samples
+            && a.channels == b.channels && a.state_epoch_samples == b.state_epoch_samples
+            && a.generation == b.generation;
+    }
     bool validBatch (const KirinAbsoluteBatch& value) noexcept
     {
         if (value.count > KIRIN_ABSOLUTE_BATCH_CAPACITY)
@@ -56,8 +62,9 @@ namespace
         return last.presentation_end_samples == value.latest.presentation_end_samples
             && last.state_epoch_samples == value.latest.state_epoch_samples
             && last.generation == value.latest.generation
-            && value.latest.presentation_end_samples
-                   - value.frames[0u].presentation_end_samples <= historySamples;
+            && static_cast<std::uint64_t> (value.latest.presentation_end_samples)
+                   - static_cast<std::uint64_t> (value.frames[0u].presentation_end_samples)
+                <= static_cast<std::uint64_t> (historySamples);
     }
 }
 
@@ -75,6 +82,18 @@ void AbsoluteComponent::setAnalysisOwnerNames (const juce::String& names)
     repaint();
 }
 
+void AbsoluteComponent::setSignalActive (bool active)
+{
+    if (signalActive == active) return;
+    signalActive = active;
+    if (! active)
+    {
+        waitingForFresh = true;
+        haveNumericSnapshot = false;
+    }
+    repaint();
+}
+
 void AbsoluteComponent::setBatch (const KirinAbsoluteBatch& next)
 {
     setBatchAt (next, juce::Time::getMillisecondCounterHiRes());
@@ -84,6 +103,20 @@ void AbsoluteComponent::setBatchAt (const KirinAbsoluteBatch& next, double nowMs
 {
     if (! validBatch (next))
         return;
+    const bool resumed = waitingForFresh;
+    if (waitingForFresh)
+    {
+        if (next.count == 0u)
+        {
+            if (batch.latest.status != next.latest.status) { batch.latest.status = next.latest.status; repaint(); }
+            return;
+        }
+        if (! signalActive || (havePendingBatch && pendingBatch.count > 0u
+            && sameScope (pendingBatch.latest, next.latest)
+            && next.latest.presentation_end_samples <= pendingBatch.latest.presentation_end_samples))
+            return;
+        waitingForFresh = false;
+    }
     // A short worker re-arm publishes WARMING_UP before the next exact 100 ms fact. Retain the
     // last verified field during that internal transition; switching page calls clearSnapshot(),
     // while IN_USE / UNAVAILABLE still replace the field with their explicit user-facing state.
@@ -91,14 +124,9 @@ void AbsoluteComponent::setBatchAt (const KirinAbsoluteBatch& next, double nowMs
         && next.latest.status == KIRIN_SPECTRUM_WARMING_UP
         && haveBatch && batch.count > 0u)
         return;
-    const bool firstPresentation = ! havePendingBatch;
+    const bool firstPresentation = ! havePendingBatch || resumed;
     const bool definitionChanged = havePendingBatch
-        && pendingBatch.count > 0u && next.count > 0u
-        && (pendingBatch.latest.sample_rate != next.latest.sample_rate
-            || pendingBatch.latest.aperture_samples != next.latest.aperture_samples
-            || pendingBatch.latest.channels != next.latest.channels
-            || pendingBatch.latest.state_epoch_samples != next.latest.state_epoch_samples
-            || pendingBatch.latest.generation != next.latest.generation);
+        && pendingBatch.count > 0u && next.count > 0u && ! sameScope (pendingBatch.latest, next.latest);
     const bool hadNumericSnapshot = haveNumericSnapshot;
     pendingBatch = next;
     havePendingBatch = true;
@@ -136,6 +164,7 @@ void AbsoluteComponent::setBatchAt (const KirinAbsoluteBatch& next, double nowMs
 
 void AbsoluteComponent::clearSnapshot()
 {
+    waitingForFresh = false;
     batch = {};
     pendingBatch = {};
     numericSnapshot = {};
@@ -188,7 +217,7 @@ void AbsoluteComponent::paint (juce::Graphics& g)
     const key_light::Scope light (*this);
     absolute_painter::paint (g, getLocalBounds().toFloat(), {
         batch, numericSnapshot, analysisOwnerNames, haveBatch,
-        haveNumericSnapshot && signalActive, signalActive, sharpnessOnly, presentationContext
+        haveNumericSnapshot && signalActive && ! waitingForFresh, signalActive, sharpnessOnly, presentationContext, waitingForFresh
     });
 }
 }
