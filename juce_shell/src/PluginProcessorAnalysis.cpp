@@ -253,6 +253,7 @@ bool KirinHyphaProcessorBase::pollPsb (KirinPsbView& out, uint64_t watchWindow, 
     {
         const auto channels = getTotalNumInputChannels();
         const bool eligible = canShare && (channels == 1 || channels == 2) && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+            && analysisPairingLoopBlock() != live_compare::LoopPairingBlock::auCycle
             && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
         // A busy read has no new PSB observation; hard withdrawal still takes effect now.
         if (got || ! eligible)
