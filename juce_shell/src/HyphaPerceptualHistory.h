@@ -59,7 +59,7 @@ namespace hypha::perceptual_history
                     timelineReset = true;
                 }
                 else
-                    continuous = endpoint - newest.endpoint == cadence;
+                    continuous = elapsedSamples (endpoint, newest.endpoint) == static_cast<uint64_t> (cadence);
             }
             currentSampleRate = sampleRate;
             const Sample next { endpoint, pre, post, delta, continuous };
@@ -112,11 +112,19 @@ namespace hypha::perceptual_history
             if (count == 0u || currentSampleRate == 0u)
                 return 0.0;
             return static_cast<double> (
-                sampleAt (count - 1u).endpoint - sampleAt (logicalIndex).endpoint)
+                elapsedSamples (sampleAt (count - 1u).endpoint, sampleAt (logicalIndex).endpoint))
                 / static_cast<double> (currentSampleRate);
         }
 
     private:
+        // The caller already proved the order. Conversion and subtraction
+        // in unsigned space preserve the nonnegative distance even if a host
+        // reports endpoints on opposite extremes of its signed timeline.
+        static uint64_t elapsedSamples (int64_t newer, int64_t older) noexcept
+        {
+            return static_cast<uint64_t> (newer) - static_cast<uint64_t> (older);
+        }
+
         std::array<Sample, historyCapacity> values {};
         size_t start = 0u;
         size_t count = 0u;
