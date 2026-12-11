@@ -229,6 +229,13 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
     const auto& configuration = prepared.configuration;
     const auto& selection = prepared.selection;
     auto& next = prepared.next;
+    const auto publishCurrent = [&] (Snapshot status)
+    {
+        const juce::ScopedLock lock (stateLock);
+        if (requestedConfiguration.generation == configuration.generation
+            && requestedSelection.generation == selection.generation)
+            publish (std::move (status));
+    };
     const auto* candidate = &prepared.candidate;
     const auto* cue = &prepared.cue;
     const auto selectedSource = prepared.source;
@@ -245,7 +252,7 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
     {
         next.state = RuntimeState::waiting;
         next.rejectionCode = "reference_selection_unavailable";
-        publish (std::move (next));
+        publishCurrent (std::move (next));
         return;
     }
     if (prepared.staged && audible == nullptr)
@@ -256,7 +263,7 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
     if (audible == nullptr && currentPages().sourceInvalidated() && prepared.staged)
     {
         failClosedToA(); next.state = RuntimeState::rejected;
-        next.rejectionCode = "reference_source_changed"; publish (std::move (next)); return;
+        next.rejectionCode = "reference_source_changed"; publishCurrent (std::move (next)); return;
     }
     if (audible == nullptr && (sourceKey != activeSourceKey || ! currentPages().sourceOpen()
                              || (reattachingVersion && !versionReplacementOpened)))
@@ -289,7 +296,7 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
             }
             next.state = openFailure == "reference_source_revalidating" ? RuntimeState::waiting : RuntimeState::rejected;
             next.rejectionCode = openFailure.isNotEmpty() ? openFailure : "reference_source_changed";
-            publish (std::move (next));
+            publishCurrent (std::move (next));
             return;
         }
         activeSourceKey = sourceKey;
