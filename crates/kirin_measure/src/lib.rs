@@ -46,6 +46,8 @@ pub mod measure_decay;
 #[path = "measure_analysis/dynamics.rs"]
 pub mod measure_dynamics_timing;
 pub mod measure_export;
+#[path = "measure_analysis/group_delay.rs"]
+pub mod measure_group_delay;
 #[path = "measure_analysis/harmonics.rs"]
 pub mod measure_harmonics;
 mod measure_json;
