@@ -61,16 +61,20 @@ WatchCompareFacts watchCompareFacts (const State& state)
         || binding.source->audio.sampleRateHz != measurement->audio.sampleRateHz
         || binding.source->audio.totalSampleFrames != measurement->audio.totalSampleFrames)
         return result;
-    const auto rate = static_cast<double> (measurement->audio.sampleRateHz);
+    const auto rate = measurement->audio.sampleRateHz;
     const auto start = binding.sourceCueStartSample, end = binding.sourceCueEndSample;
     if (start < 0 || end <= start || end > measurement->audio.totalSampleFrames) return result;
     using namespace reference_audition;
     const auto c = kirinHops (*measurement, start, end);
+    // A's observed bins are exactly 100 ms, never a rounded substitute for a source hop.
+    if (rate % 10 != 0 || rate < 10 || c.hopSamples <= 0 || c.hopSamples % (rate / 10) != 0)
+        return result;
+    const auto bins = c.hopSamples / (rate / 10);
+    if (bins > DynamicsTicks::capacity) return result;
+    const auto binsPerHop = static_cast<int> (bins);
     const auto ticks = timeline->aTicks;
     const auto window = std::clamp (timeline->binding.matchWindowBlocks, 30, DynamicsTicks::capacity);
     const auto used = ticks ? std::min (ticks->size(), static_cast<std::size_t> (window)) : 0u;
-    const auto binsPerHop = c.hopSamples > 0
-        ? std::max (1, static_cast<int> (std::llround (static_cast<double> (c.hopSamples) * 10.0 / rate))) : 1;
     const auto a = used >= 30 ? aggregateHops (ticks->data() + ticks->size() - used,
                                                used, binsPerHop, timeline->aTickChannels) : DynamicsHops {};
     if (a.size() != 0)
@@ -81,11 +85,16 @@ WatchCompareFacts watchCompareFacts (const State& state)
     {
         if (range.valid()) { out[index] = range.p10; out[index + 1] = range.median; out[index + 2] = range.p90; }
     };
+    const auto sameHop = [&] (const auto& source) { return source && source->hopSamples == c.hopSamples; };
+    const bool sameLoudnessHop = sameHop (measurement->loudness), sameStereoHop = sameHop (measurement->stereo);
+    const bool exact[] { sameHop (measurement->dynamics), sameLoudnessHop, sameStereoHop, sameStereoHop,
+        sameLoudnessHop && measurement->waveform && measurement->waveform->framesPerBin == c.hopSamples };
     for (std::size_t i = 0; i < std::size (metrics); ++i)
-    {
-        copy (5 + i * 6, rangeOf (a[metrics[i]]));
-        copy (8 + i * 6, rangeOf (c[metrics[i]]));
-    }
+        if (exact[i])
+        {
+            copy (5 + i * 6, rangeOf (a[metrics[i]]));
+            copy (8 + i * 6, rangeOf (c[metrics[i]]));
+        }
     return result;
 }
 }
