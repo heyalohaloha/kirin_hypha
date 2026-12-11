@@ -138,7 +138,7 @@
         bool sourceCheckSlotFreed();
         void retireSourceVerification();
         void finishWorkspaceSelection (WorkspaceSelection, const PreparedNormalSelection* audible = nullptr);
-        std::shared_ptr<const RuntimeSource> loadVerifiedSelectionSource (const RuntimeCandidate&, const RequestedSelection&, Snapshot&, std::int64_t);
+        std::shared_ptr<const RuntimeSource> loadVerifiedSelectionSource (const RuntimeCandidate&, const RequestedSelection&, std::uint64_t configuration, Snapshot&, std::int64_t);
         enum class PreparedLevel { none, loudness, peak };
         struct PreparedReturn
         {

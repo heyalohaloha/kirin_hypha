@@ -351,7 +351,7 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
                 preset->sourcePresetArtifact.revisionId, ! item.prepared });
         for (const auto& item : candidate->cues)
             next.cues.push_back ({ item.cueId, item.label, {}, false });
-        const auto selectedSource = loadVerifiedSelectionSource (*candidate, selection, next, nowMs);
+        const auto selectedSource = loadVerifiedSelectionSource (*candidate, selection, configuration.generation, next, nowMs);
         if (! selectedSource) return;
         if (versionComparison && preset->versionEntry)
             observeVersionRemount (configuration, selection, loaded, *candidate, *selectedSource);
