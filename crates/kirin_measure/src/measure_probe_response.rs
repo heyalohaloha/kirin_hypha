@@ -2,7 +2,13 @@
 use crate::measure_probe_signal::{
     RESPONSE_FRAMES, RESPONSE_SWEEP_RATE_FRACTION, RESPONSE_SWEEP_START_HZ,
 };
-use crate::measure_result_owner::MeasureTicket;
+use crate::{
+    measure_export::PlotPoint,
+    measure_presentation::repeats::{
+        prepare_repeat_point, RepeatObservation, RepeatPointScope, RepeatUnit,
+    },
+    measure_result_owner::MeasureTicket,
+};
 use rustfft::{num_complex::Complex, FftPlanner};
 use std::{
     f64::consts::{PI, TAU},
@@ -98,21 +104,63 @@ impl QualifiedSweepObservation {
     }
 }
 
+fn same_sweep_repeats(ticket: MeasureTicket, runs: [&QualifiedSweepObservation; 3]) -> bool {
+    let [a, b, c] = runs;
+    runs.iter()
+        .all(|run| run.ticket == ticket && run.rate == a.rate && run.basis == a.basis)
+        && a.capture_id != b.capture_id
+        && a.capture_id != c.capture_id
+        && b.capture_id != c.capture_id
+}
+
 pub fn summarize_qualified_sweep_repeats(
     ticket: MeasureTicket,
     runs: [&QualifiedSweepObservation; 3],
 ) -> Result<Vec<RepeatedGain>, ResponseError> {
-    let [a, b, c] = runs;
-    if runs
-        .iter()
-        .any(|run| run.ticket != ticket || run.rate != a.rate || run.basis != a.basis)
-        || a.capture_id == b.capture_id
-        || a.capture_id == c.capture_id
-        || b.capture_id == c.capture_id
-    {
+    if !same_sweep_repeats(ticket, runs) {
         return Err(ResponseError::Invalid);
     }
     summarize_gain_repeats(runs.map(QualifiedSweepObservation::bins))
+}
+
+/// §4-2 display projection, not U06's stricter reproducibility verdict.
+/// Keeps the actual extrema of three comparable takes for the varying band.
+/// Only the qualified, same-ticket gain bins can enter the plot.
+pub fn present_qualified_sweep_gain(
+    ticket: MeasureTicket,
+    runs: [&QualifiedSweepObservation; 3],
+    comparison_epoch: NonZeroU64,
+) -> Result<Vec<PlotPoint>, ResponseError> {
+    if !same_sweep_repeats(ticket, runs) {
+        return Err(ResponseError::Invalid);
+    }
+    let [a, b, c] = runs;
+    if a.bins.is_empty() || a.bins.len() != b.bins.len() || a.bins.len() != c.bins.len() {
+        return Err(ResponseError::Invalid);
+    }
+    let mut previous_hz = -1.0;
+    let mut plot = Vec::with_capacity(a.bins.len());
+    for index in 0..a.bins.len() {
+        let hz = a.bins[index].hz;
+        if !hz.is_finite() || hz <= previous_hz || b.bins[index].hz != hz || c.bins[index].hz != hz
+        {
+            return Err(ResponseError::Invalid);
+        }
+        previous_hz = hz;
+        let scope = RepeatPointScope {
+            comparison_epoch: comparison_epoch.get(),
+            sample_rate_hz: a.rate,
+            frequency_hz: hz,
+            unit: RepeatUnit::AmplitudeDb,
+        };
+        let takes = runs.map(|run| RepeatObservation {
+            scope,
+            capture_epoch: run.capture_id.get(),
+            value: run.bins[index].gain_db,
+        });
+        plot.push(prepare_repeat_point(takes).map_err(|_| ResponseError::Invalid)?);
+    }
+    Ok(plot)
 }
 
 fn response_bins(
