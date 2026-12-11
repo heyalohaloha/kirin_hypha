@@ -315,8 +315,8 @@ void SpectrumComponent::queueSnapshot (const KirinSpectrumView& next, uint64_t c
         && next.presentation_end_samples < pendingSnapshot.presentation_end_samples) return;
     const bool clockBreak = previousValid && (identityChanged
         || next.presentation_end_samples <= pendingSnapshot.presentation_end_samples
-        || (continuity == 0 && next.presentation_end_samples - pendingSnapshot.presentation_end_samples
-            > static_cast<int64_t> (next.sample_rate / 20u)));
+        || (continuity == 0 && static_cast<uint64_t> (next.presentation_end_samples)
+            - static_cast<uint64_t> (pendingSnapshot.presentation_end_samples) > next.sample_rate / 20u));
     if (! haveSnapshot || ! previousValid || ! nextValid || layoutChanged || clockBreak || resumeCurve)
     {
         if (identityChanged || layoutChanged || resumeCurve || next.presentation_end_samples <= pendingSnapshot.presentation_end_samples) peakReadout.clear();
