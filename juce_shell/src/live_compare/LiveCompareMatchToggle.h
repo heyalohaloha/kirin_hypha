@@ -21,6 +21,8 @@ hypha::live_compare::MatchToggle KirinHyphaProcessorBase::setLiveCompareMatchOn 
         return {};
     const auto session = liveCompare.sessionGeneration.load (std::memory_order_acquire);
     const auto playback = liveCompare.playbackRun.load (std::memory_order_acquire);
+    const auto compensation = liveCompare.compensationState.load (std::memory_order_acquire);
+    if (on && (compensation & 1u) != 0) return {};
     const auto identity = gainIdentity (*mapping->ring(), liveCompare.authority.ticket());
     mapping.reset(); // the identity is a value; do not hold a borrow across measureLiveCompare().
     const auto gains = readGainSnapshot (liveCompare);
@@ -46,9 +48,12 @@ hypha::live_compare::MatchToggle KirinHyphaProcessorBase::setLiveCompareMatchOn 
             && ! liveCompare.completion.pending() && ! liveCompare.blind.command().active()
             && session == liveCompare.sessionGeneration.load (std::memory_order_acquire)
             && playback == liveCompare.playbackRun.load (std::memory_order_acquire)
+            && (! on || (compensation == liveCompare.compensationState.load (std::memory_order_acquire)
+                         && ! liveCompare.formatChangeHeld.load (std::memory_order_acquire)))
             && on == liveCompare.matchOff.load (std::memory_order_acquire)
             && identity.same (gainIdentity (*current->ring(), liveCompare.authority.ticket()));
     };
+    const std::lock_guard<std::recursive_mutex> commitLock (liveCompare.matchCommitLock);
     if (! stillSelected()) return {};
     GainUpdate update (liveCompare.gainRevision, gains.revision);
     if (! update || ! stillSelected())
