@@ -17,15 +17,17 @@ impl MeterDeltaHistoryExchange {
         self.time_post_span.load(Ordering::Acquire)
     }
 
-    /// The PRE meter progress (observed frames) of the latest PRE publication this POST read.
+    /// PRE span, run and observed frames from the latest valid publication this POST read.
     /// None while busy, unbound, or awaiting the newly selected pair; never blocks the UI.
-    pub fn comparison_pre_observed(&self) -> Option<u64> {
+    pub fn comparison_pre_progress(
+        &self,
+    ) -> Option<(crate::meter_session::TimeSourceSpan, u64, u64)> {
         let delta = self.delta.try_lock().ok()?;
         let binding = delta.pair_key()?.post_binding.as_ref()?;
         if binding.generation != self.time_authority_revision() {
             return None;
         }
-        delta.time.pre_observed()
+        delta.time.pre_progress()
     }
 
     /// Non-RT read of paired momentary loudness, or no frame while the shared cache is busy.

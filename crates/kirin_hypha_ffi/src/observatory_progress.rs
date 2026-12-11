@@ -10,6 +10,7 @@ const JOIN_STALL_AFTER_SECONDS: u64 = 3;
 #[derive(Debug, Default)]
 pub(crate) struct ComparisonWait {
     since: Option<WaitStart>,
+    pre_lineage: Option<(kirin_measure::meter_session::TimeSourceSpan, u64)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -95,7 +96,20 @@ pub(crate) fn qualify_wait(
     let pre_frames = engine
         .meter_delta_history
         .as_ref()
-        .and_then(|exchange| exchange.comparison_pre_observed());
+        .and_then(|exchange| exchange.comparison_pre_progress())
+        .map(|(span, run, frames)| {
+            // A complete PRE restart may fall between two UI polls. Its new
+            // counter can be higher, so a numeric decrease is not required.
+            let lineage = (span, run);
+            if wait
+                .pre_lineage
+                .replace(lineage)
+                .is_some_and(|old| old != lineage)
+            {
+                wait.since = None;
+            }
+            frames
+        });
     if wait.observe(
         waiting,
         key,

@@ -88,12 +88,12 @@ pub(super) struct TimeComparisonState {
     passes: seek::PassAlignment,
     auxiliary: auxiliary::Alignment,
     /// The latest PRE publication's meter progress, for the UI's wait qualification only.
-    pre_observed: Option<u64>,
+    pre_progress: Option<(TimeSourceSpan, u64, u64)>,
 }
 
 impl TimeComparisonState {
-    pub(super) fn pre_observed(&self) -> Option<u64> {
-        self.pre_observed
+    pub(super) fn pre_progress(&self) -> Option<(TimeSourceSpan, u64, u64)> {
+        self.pre_progress
     }
 
     pub(super) fn fail(&mut self, reason: TimeComparisonReason) {
@@ -114,7 +114,7 @@ impl TimeComparisonState {
     }
 
     pub(super) fn fail_without_pre(&mut self, reason: TimeComparisonReason) {
-        self.pre_observed = None;
+        self.pre_progress = None;
         self.fail(reason);
     }
 
@@ -136,7 +136,7 @@ impl TimeComparisonState {
             self.fail_without_pre(TimeComparisonReason::Waiting);
             return;
         };
-        self.pre_observed = Some(pre_latest.observed);
+        self.pre_progress = Some((pre_latest.span, pre_latest.run, pre_latest.observed));
         if post.iter().any(|p| !p.wire.valid(latest.wire.span))
             || !latest.wire.span.valid()
             || latest.wire.span.sample_rate != pre.span.sample_rate
