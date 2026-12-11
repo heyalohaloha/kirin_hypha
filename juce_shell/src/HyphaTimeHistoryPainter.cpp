@@ -301,7 +301,9 @@ void paintMetric (juce::Graphics& g,
 {
     juce::Path mean;
     juce::Path ranges;
+    juce::Path isolated;
     bool open = false;
+    bool lastRunIsSingle = false;
     uint64_t previousGeneration = 0u;
     uint64_t previousRun = 0u;
     float lastX = 0.0f;
@@ -332,9 +334,15 @@ void paintMetric (juce::Graphics& g,
         const bool newRun = ! open || entry.generation != previousGeneration
                          || entry.run_id != previousRun;
         if (newRun)
+        {
+            // An older one-point run has no stroke; keep that factual point, not a bridge.
+            if (lastRunIsSingle)
+                isolated.addEllipse (lastX - 0.9f, lastY - 0.9f, 1.8f, 1.8f);
             mean.startNewSubPath (x, y);
+        }
         else
             mean.lineTo (x, y);
+        lastRunIsSingle = newRun;
         open = true;
         previousGeneration = entry.generation;
         previousRun = entry.run_id;
@@ -351,6 +359,7 @@ void paintMetric (juce::Graphics& g,
                                                juce::PathStrokeType::curved,
                                                juce::PathStrokeType::rounded));
     g.setColour (visual.colour.withAlpha (0.92f));
+    g.fillPath (isolated);
     g.strokePath (mean, juce::PathStrokeType (visual.lineWidth,
                                                juce::PathStrokeType::curved,
                                                juce::PathStrokeType::rounded));
