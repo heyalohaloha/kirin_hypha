@@ -13,7 +13,8 @@ void KirinHyphaEditor::refreshTimeSnapshot()
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (analysisPage == AnalysisPage::run)
     {
-        const auto meter = observatoryView.frameForPoll().meter;
+        const auto& frame = observatoryView.frameForPoll();
+        const auto& meter = frame.meter;
         if (rate > 0.0 && observatoryView.target() == hypha::observatory::ObservationTarget::absolute)
         {
             const KirinTimeSnapshotRequestV2 request { 2, sizeof (request), sizeof (KirinTimeSnapshotV2),
@@ -37,6 +38,8 @@ void KirinHyphaEditor::refreshTimeSnapshot()
         // History and the meter frame arrive independently. Never borrow
         // a newly prepared rate/layout for a previously observed RUN.
         if (watchWindowId && ! informationBlockedByBlind() && summary.available()
+            && frame.signal_state == KIRIN_SIGNAL_STATE_ACTIVE && frame.meter_stalled == 0u
+            && meter.state == KIRIN_METER_SESSION_ACTIVE
             && summary.runs.back().measurementEpoch == meter.measurement_epoch
             && summary.runs.back().generation == meter.generation
             && summary.runs.back().lastObservedFrames <= meter.observed_frames
