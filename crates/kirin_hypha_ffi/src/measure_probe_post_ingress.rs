@@ -472,7 +472,9 @@ impl PostCaptureReader {
             return PostCapturePoll::Invalid;
         }
         self.delivered = true;
-        if !self.state.owner_live.load(Ordering::Acquire) {
+        // The seal can have won before the lease ended, but the receiver
+        // itself cannot hand evidence to a worker after the deadline.
+        if !self.state.owner_live.load(Ordering::Acquire) || Instant::now() >= self.state.deadline {
             self.samples.clear();
             return PostCapturePoll::Invalid;
         }
