@@ -373,7 +373,6 @@ impl TimeComparisonState {
         expected: &TimeComparisonView,
         cutoff: u64,
     ) -> Option<Vec<SoundPairPoint>> {
-        use crate::meter_session::time_observation::TIME_COMPARISON_TTL;
         // A cache refresh between the two UI try-locks cannot substitute a
         // new playback lineage under the earlier authority and cutoff.
         if self.reason != TimeComparisonReason::Active
@@ -382,10 +381,7 @@ impl TimeComparisonState {
             || self.pre_span != Some(expected.pre_span)
             || self.pre_run != expected.pre_run
             || self.post_run != expected.post_run
-            || self
-                .point
-                .as_ref()
-                .is_none_or(|p| p.completed.elapsed() >= TIME_COMPARISON_TTL)
+            || !sound::both_current(expected.point.as_ref(), self.point.as_ref())
         {
             return None;
         }
