@@ -153,6 +153,7 @@ int main() {
   // Compile and exercise the shipping refresh, not a second resize policy.
   editor.editorSizeWritten = { 600, 400 };
   editor.processorRef.editorSizePreference = hypha::observatory::packEditorSize ({ 600, 400 });
+  editor.editorSizeStoredStamp = editor.processorRef.editorSizePreference; // already-seen host stamp: not a new restore
   editor.setSize (900, 600);
   editor.referenceSizeHeld = true;
   editor.refreshObservatory(); editor.refreshObservatory();

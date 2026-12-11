@@ -130,10 +130,14 @@ struct KirinHyphaEditor {
     void setAnalysisPage(AnalysisPage value) { analysisPage = value; } void updateTimePageNavigation() {}
     void leaveDrumOutsideTrack() {}
     hypha::observatory::EditorSize editorSizeWritten {}, editorSize { 300, 200 };
+    std::uint32_t editorSizeStoredStamp = 0;
     bool referenceSizeHeld = false;
     bool referenceHoldsEditorSize() const { return referenceSizeHeld; }
     void updateResizeLimits() {} int getWidth() const { return editorSize.width; } int getHeight() const { return editorSize.height; }
     void setSize(int width, int height) { editorSize = { width, height }; }
+    void applyObservedEditorSize(std::uint32_t stamp, hypha::observatory::EditorSize size) {
+        editorSizeStoredStamp = stamp; editorSizeWritten = size; setSize(size.width, size.height);
+    }
     void refreshComparisonNotice(const KirinObservatoryFrame&) {}
     int observedReferencePairState = -1;
     void refreshReferenceAudition(const KirinObservatoryFrame&, bool, int pairState) { observedReferencePairState = pairState; }
