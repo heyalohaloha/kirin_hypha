@@ -104,6 +104,21 @@ pub(crate) fn frames_for_micros(sample_rate: u32, micros: i64) -> i64 {
     ((i64::from(sample_rate) * micros + 500_000) / 1_000_000).max(1)
 }
 
+/// Centre sample of a HEAD or TAIL envelope cell. Callers use the matching point count.
+pub fn envelope_sample(sample_rate: u32, onset: i64, head: bool, index: usize) -> i64 {
+    let (start, span, count) = if head {
+        (
+            onset.saturating_sub(frames_for_micros(sample_rate, ATTACK_BAND_HEAD_LEAD_MICROS)),
+            ATTACK_BAND_HEAD_SPAN_MICROS,
+            ATTACK_BAND_HEAD_POINTS,
+        )
+    } else {
+        (onset, ATTACK_BAND_TAIL_MICROS, ATTACK_BAND_TAIL_POINTS)
+    };
+    let centre = 2 * index.min(count - 1) as i64 + 1;
+    start.saturating_add(frames_for_micros(sample_rate, span) * centre / (2 * count as i64))
+}
+
 /// A second-order section in direct form I, from the RBJ cookbook.
 #[derive(Clone, Copy, Debug)]
 struct Biquad {
