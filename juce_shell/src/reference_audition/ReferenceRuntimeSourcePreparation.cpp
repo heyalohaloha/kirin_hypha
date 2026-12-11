@@ -19,8 +19,8 @@ void RuntimeV2Controller::serviceVersionReattachObservation (const Configuration
             && (loaded.state == RuntimeWorkspaceLoadState::updated || loaded.state == RuntimeWorkspaceLoadState::unchanged);
         freshVersionPublicationHash = versionPublicationFresh ? loaded.workspace->publicationHash : juce::String {};
         const auto& held = heldSelection.facts;
-        if (held.reattachAudibleBaseline && bSelected.load (std::memory_order_acquire)
-            && bAudibleConfirmations.load (std::memory_order_acquire) == *held.reattachAudibleBaseline
+        if (held.reattachAudibleGate && bSelected.load (std::memory_order_acquire)
+            && reattachAudibleToken.load (std::memory_order_acquire) != *held.reattachAudibleGate
             && (!versionPublicationFresh || held.reattachPublicationHash != freshVersionPublicationHash))
         {
             auto first = firstReattachBlock.load (std::memory_order_acquire);

@@ -325,8 +325,8 @@ namespace hypha::reference_audition
         activeAuditionEpoch.store (epoch, std::memory_order_release);
         normalReturnToken.store (0, std::memory_order_release);
         publicationReturn.store (0, std::memory_order_release);
-        if (reattachDeadline && !heldSelection.facts.reattachAudibleBaseline)
-            heldSelection.facts.reattachAudibleBaseline = bAudibleConfirmations.load (std::memory_order_acquire);
+        if (reattachDeadline)
+            heldSelection.facts.reattachAudibleGate = gateToken;
         firstReattachDeadlineNs.store (reattachDeadline ? std::chrono::duration_cast<std::chrono::nanoseconds> (
             reattachDeadline->time_since_epoch()).count() : 0, std::memory_order_relaxed);
         firstReattachBlock.store (reattachDeadline ? gateToken : 0, std::memory_order_release);

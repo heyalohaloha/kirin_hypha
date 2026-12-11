@@ -318,6 +318,7 @@ namespace hypha::reference_audition
         // Linearize the first valid V block with editor cancellation. Failed
         // page reads and rejected alignment never consume this permission.
         auto first = firstReattachBlock.load (std::memory_order_acquire);
+        bool firstReattached = false;
         if (selected && first != 0)
         {
             const auto now = std::chrono::duration_cast<std::chrono::nanoseconds> (
@@ -336,6 +337,7 @@ namespace hypha::reference_audition
                 finishSwitchBlend();
                 return false;
             }
+            firstReattached = true; // This callback, not a prior selection, claimed this token.
         }
         const float targetGain = path.gain;
         if (path.switchSerial != rtPath.switchSerial) beginSwitchBlend (path);
@@ -385,6 +387,9 @@ namespace hypha::reference_audition
         if (boardSettled && rtNormalBlend == 1.0f && rtTrackingRamp.value() == appliedLinear
             && path.mapping == mappingGeneration.load (std::memory_order_acquire))
             *board = { appliedLinear, renderedSourceStart, path.mapping };
+        if (firstReattached && rtNormalBlend > 0.0f
+            && activeOutputGateToken.load (std::memory_order_acquire) == gateToken)
+            reattachAudibleToken.store (gateToken, std::memory_order_release);
         if (selected) bAudibleConfirmations.fetch_add (1, std::memory_order_release);
         return true;
     }

@@ -293,8 +293,8 @@ namespace hypha::reference_audition
             result.changeNotes.reset();
         result.versionMediaWaiting = versionComparison && (versionReattachWaiting()
             || (heldSelection.valid && heldSelection.facts.reattachDeadline
-                && (!heldSelection.facts.reattachAudibleBaseline
-                    || bAudibleConfirmations.load (std::memory_order_acquire) == *heldSelection.facts.reattachAudibleBaseline)
+                && (!heldSelection.facts.reattachAudibleGate
+                    || reattachAudibleToken.load (std::memory_order_acquire) != *heldSelection.facts.reattachAudibleGate)
                 && ReferenceVersionReattachIntent::Clock::now() < *heldSelection.facts.reattachDeadline));
         result.blindPhase = blindState.phase;
         result.activeBlindStimulus = blindState.activeStimulus;

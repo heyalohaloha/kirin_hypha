@@ -172,15 +172,15 @@ void RuntimeV2Controller::noteVersionPublicationForReattach (
         || configuration.generation != requestedConfiguration.generation) return;
     const auto now = ReferenceVersionReattachIntent::Clock::now();
     auto& previous = heldSelection.facts;
-    if (previous.reattachAudibleBaseline
-        && bAudibleConfirmations.load (std::memory_order_acquire) != *previous.reattachAudibleBaseline)
+    if (previous.reattachAudibleGate
+        && reattachAudibleToken.load (std::memory_order_acquire) == *previous.reattachAudibleGate)
     {
         if (preparedNormalSelection.selectionGeneration == previous.selectionGeneration
             && preparedNormalSelection.reattachDeadline == previous.reattachDeadline)
             preparedNormalSelection.reattachDeadline.reset();
         previous.reattachDeadline.reset();
         previous.reattachPublicationHash.clear();
-        previous.reattachAudibleBaseline.reset();
+        previous.reattachAudibleGate.reset();
     }
     if (versionReattachIntent
         && (!versionReattachIntent->intent.waiting (requestedSelection.generation, now)
@@ -490,7 +490,7 @@ void RuntimeV2Controller::bindVerifiedReattachedVersionLocked()
         return;
     auto facts = pending.facts;
     facts.reattachDeadline = choice.expiry;
-    facts.reattachAudibleBaseline.reset();
+    facts.reattachAudibleGate.reset();
     facts.reattachPublicationHash = freshVersionPublicationHash;
     facts.valid = true;
     heldSelection = { currentSnapshot.playbackIdentity, facts, true };
