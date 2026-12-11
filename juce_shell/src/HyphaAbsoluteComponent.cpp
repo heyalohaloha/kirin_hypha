@@ -22,6 +22,8 @@ namespace
             && frame.generation != 0u
             && frame.state_epoch_samples
                 % static_cast<int64_t> (frame.aperture_samples) == 0
+            && frame.presentation_end_samples
+                % static_cast<int64_t> (frame.aperture_samples) == 0
             && frame.presentation_end_samples > frame.state_epoch_samples
             // The chart's 0 LUFS top is a display scale, not a validity bound.
             && (std::isnan (frame.lufs_m) || std::isfinite (frame.lufs_m))
@@ -58,9 +60,17 @@ namespace
                 return false;
         }
         const auto& last = value.frames[value.count - 1u];
+        const auto sameObservation = [] (double a, double b) noexcept {
+            return (a == b && std::signbit (a) == std::signbit (b))
+                || (std::isnan (a) && std::isnan (b));
+        };
+        // The FFI copies the last frame into latest. Both the graph and
+        // its readout must therefore tell the same observation.
         return last.presentation_end_samples == value.latest.presentation_end_samples
-            && last.state_epoch_samples == value.latest.state_epoch_samples
-            && last.generation == value.latest.generation
+            && sameScope (last, value.latest)
+            && sameObservation (last.lufs_m, value.latest.lufs_m)
+            && sameObservation (last.true_peak, value.latest.true_peak)
+            && sameObservation (last.sharpness, value.latest.sharpness)
             && static_cast<std::uint64_t> (value.latest.presentation_end_samples)
                    - static_cast<std::uint64_t> (value.frames[0u].presentation_end_samples)
                 <= static_cast<std::uint64_t> (historySamples);
