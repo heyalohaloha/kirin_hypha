@@ -14,7 +14,9 @@ pub struct LowBandPreRinging {
 /// Non-RT only. Accepts an already validated band-limited response on the
 /// same time base as the independent main-arrival index. The caller must
 /// exclude ambiguous arrivals, low-coherence bins and truncated response
-/// windows. Never infer alignment, the floor, or a latency correction here.
+/// windows. The nominated arrival sample must exceed the supplied floor; a
+/// later echo cannot substitute for the main arrival. Never infer alignment,
+/// the floor, or a latency correction here.
 pub fn pre_ringing(
     impulse: &[f32],
     main_arrival: usize,
@@ -28,12 +30,13 @@ pub fn pre_ringing(
         || !(8_000..=384_000).contains(&sample_rate_hz)
         || !detection_floor.is_finite()
         || detection_floor <= 0.0
+        || impulse[main_arrival].abs() <= detection_floor
     {
         return None;
     }
 
     let (mut leading_energy, mut total_energy) = (0.0_f64, 0.0_f64);
-    let (mut first_excursion, mut main_above_floor) = (None, false);
+    let mut first_excursion = None;
     for (frame, &value) in impulse.iter().enumerate() {
         if !value.is_finite() {
             return None;
@@ -45,12 +48,7 @@ pub fn pre_ringing(
             if first_excursion.is_none() && value.abs() > detection_floor {
                 first_excursion = Some(frame);
             }
-        } else if frame >= main_arrival && value.abs() > detection_floor {
-            main_above_floor = true;
         }
-    }
-    if !main_above_floor {
-        return None;
     }
 
     Some(LowBandPreRinging {
