@@ -287,6 +287,10 @@ inline RecoveryPresentation candidateNamedPresentation (const live_compare::Stat
 {
     if (candidate && current.reason == Reason::contentAmbiguous && current.action == RecoveryAction::none)
         current.instruction = positionNotice (true);
+    // An observed B/C/V output takes precedence over a PRE1/PRE2 hint.
+    // Repairing a silent candidate cannot return the monitor from REFERENCE.
+    if (current.reason == Reason::outputTaken && current.action == RecoveryAction::none
+        && *current.instruction != 0) return current;
     if (!candidate || !state.active || state.finishing || state.interrupted || !state.prolongedWait
         || state.verdict == live_compare::Verdict::accepted) return current;
     const auto reason = state.reason != Reason::none ? state.reason : state.observation;
