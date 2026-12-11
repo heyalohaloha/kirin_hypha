@@ -112,11 +112,17 @@ impl AutoItem {
                         auto_metric!(
                             "static_output_rms",
                             Dbfs,
-                            "出力実効レベル",
-                            "Output RMS level",
+                            "出力の平均的なレベル（RMS）",
+                            "Output level (RMS)",
                             false
                         ),
-                        auto_metric!("static_gain", Decibels, "静的ゲイン", "Static gain", false),
+                        auto_metric!(
+                            "static_gain",
+                            Decibels,
+                            "入力から出力へのレベル変化",
+                            "Input-to-output level change",
+                            false
+                        ),
                     ],
                 ),
                 Self::AttackAndRelease => (
@@ -138,29 +144,29 @@ impl AutoItem {
                         auto_metric!(
                             "processing_load_median",
                             Milliseconds,
-                            "処理時間（中央値）",
+                            "処理にかかった時間（中央値）",
                             "Processing time (median)",
                             false
                         ),
                         auto_metric!(
                             "processing_load_p99",
                             Milliseconds,
-                            "処理時間（99パーセンタイル）",
+                            "処理にかかった時間（99パーセンタイル）",
                             "Processing time (99th percentile)",
                             false
                         ),
                         auto_metric!(
                             "processing_budget_median",
                             Percent,
-                            "処理時間枠の使用率（中央値）",
-                            "Processing budget usage (median)",
+                            "使える処理時間に占める割合（中央値）",
+                            "Share of available processing time (median)",
                             false
                         ),
                         auto_metric!(
                             "processing_budget_p99",
                             Percent,
-                            "処理時間枠の使用率（99パーセンタイル）",
-                            "Processing budget usage (99th percentile)",
+                            "使える処理時間に占める割合（99パーセンタイル）",
+                            "Share of available processing time (99th percentile)",
                             false
                         ),
                     ],
