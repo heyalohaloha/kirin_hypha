@@ -243,6 +243,8 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
     const auto continuity = absoluteObservation ? postContinuity : deltaContinuity;
     // A new producer segment may have completely displaced the old segment in the recovery ring.
     const bool continuityChanged = continuity != spectrumContinuity;
+    // A real relocation changes the producer identity; a same-segment older batch is stale.
+    if (continuity != 0 && ! continuityChanged && ! definitionChanged && presentationMovedBackwards) return;
     if (resumeCurve && pendingValid && ! continuityChanged && ! definitionChanged
         && batch.latest.presentation_end_samples <= pendingSnapshot.presentation_end_samples)
         return;
@@ -296,6 +298,8 @@ void SpectrumComponent::queueSnapshot (const KirinSpectrumView& next, uint64_t c
     const bool layoutChanged = previousValid && nextValid
         && ! sameLayoutDefinition (pendingSnapshot, next);
     const bool identityChanged = continuity != spectrumContinuity;
+    if (continuity != 0 && ! identityChanged && previousValid && nextValid && ! layoutChanged
+        && next.presentation_end_samples < pendingSnapshot.presentation_end_samples) return;
     const bool clockBreak = previousValid && (identityChanged
         || next.presentation_end_samples <= pendingSnapshot.presentation_end_samples
         || (continuity == 0 && next.presentation_end_samples - pendingSnapshot.presentation_end_samples

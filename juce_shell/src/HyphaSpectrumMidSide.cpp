@@ -112,6 +112,8 @@ void SpectrumComponent::setMidSideSnapshot (const KirinMidSideSpectrumView& next
     const bool valid = validMidSideSnapshot (next);
     const bool sameSource = midSideObservation && midSideSnapshotValid
         && sameMidSideLayout (midSideSnapshot, next) && continuity == midSideContinuity;
+    if (continuity != 0 && sameSource && valid
+        && next.presentation_end_samples < midSideSnapshot.presentation_end_samples) return;
     if (resumeCurve && midSideObservation && midSideSnapshotValid)
     {
         if (! valid)
