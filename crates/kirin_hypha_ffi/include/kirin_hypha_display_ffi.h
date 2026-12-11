@@ -34,6 +34,13 @@ typedef struct {
 } KirinWatchRunSummaryV1;
 void kirin_hypha_watch_run_summary(KirinHypha*, const KirinWatchRunSummaryV1*, size_t);
 
+typedef struct {
+    uint64_t reference_revision;
+    double cue_zero_acum, needle_delta_acum;
+} KirinWatchSharpNeedleV1;
+void kirin_hypha_watch_time_sharp(KirinHypha*, const KirinPerceptualView*, const KirinAbsoluteView*,
+    const KirinWatchSharpNeedleV1*, bool needle_mode);
+
 #ifdef __cplusplus
 }
 static_assert(sizeof(KirinPsbView) == 192, "PSB ABI drift");

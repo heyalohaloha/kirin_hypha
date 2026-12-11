@@ -264,3 +264,6 @@ pub(super) fn to_c_absolute_batch(snapshot: SpectrumViewSnapshot) -> KirinAbsolu
         frames,
     }
 }
+
+#[path = "watch_time_sharp_ffi.rs"]
+mod watch_time_sharp;
