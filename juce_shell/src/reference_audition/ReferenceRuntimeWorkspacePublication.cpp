@@ -341,11 +341,6 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
         ? *selectedSource->measurementSummary->maximumTruePeakDbtp : unavailable();
     KIRIN_REFERENCE_STAGE_FOR_TEST (this, "blind_preparation");
     serviceBlindPreparation (configuration, *candidate, *cue, selectedSource, next, &prepared.versionPosition);
-    KIRIN_REFERENCE_STAGE_FOR_TEST (this, "adoption_write");
-    if (!configuration.identity.library && prepared.adoptionKey != activePresetAdoptionKey
-        && presetAdoptionTransport.write (configuration.identity, prepared.event.manifestRevision,
-            prepared.sourceTemplateArtifact, prepared.event.presetArtifact, prepared.preparedAtMs))
-        activePresetAdoptionKey = prepared.adoptionKey;
     if (versionComparison && candidate->sourceKind == "work_version") rememberVersionMount (*selectedSource);
     {
         const juce::ScopedLock lock (stateLock);
@@ -372,6 +367,13 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
             songBankRetiringSinceMs = juce::jmax<std::int64_t> (1, juce::Time::currentTimeMillis());
         }
     }
+    // Record only a selection that passed the generation check and was
+    // published. Writing outside stateLock keeps file I/O off that lock.
+    KIRIN_REFERENCE_STAGE_FOR_TEST (this, "adoption_write");
+    if (!configuration.identity.library && prepared.adoptionKey != activePresetAdoptionKey
+        && presetAdoptionTransport.write (configuration.identity, prepared.event.manifestRevision,
+            prepared.sourceTemplateArtifact, prepared.event.presetArtifact, prepared.preparedAtMs))
+        activePresetAdoptionKey = prepared.adoptionKey;
     // The new publication can already be selected while the old reader retires.
     if (prepared.staged && audible == nullptr) nextPages().close();
     if (selectionReady && announcedSelectionGeneration != selection.generation)
