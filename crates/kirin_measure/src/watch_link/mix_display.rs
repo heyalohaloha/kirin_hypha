@@ -1,5 +1,5 @@
 //! Optional POST Watch facts: 2MIX LEVEL/SPACE/FREQ, or TRACK FREQ alone.
-use super::{Facet, FacetBody, Frame, Measurement, ReferenceLu};
+use super::{Facet, FacetBody, Frame, Measurement, ReferenceCompare, ReferenceLu};
 use crate::channel_layout::ChannelRole;
 use crate::meter_session::{MeterSessionPublication, MeterSessionSnapshot, WatchObservation};
 use crate::spectrum_runtime::{SpectrumRuntime, WatchSpectrumProof};
@@ -20,6 +20,7 @@ pub(super) struct Cache {
     revision: u64,
     cached: Option<Cached>,
     reference_lu: Option<ReferenceLu>,
+    reference_compare: Option<ReferenceCompare>,
 }
 
 pub(super) struct Cached {
@@ -63,6 +64,34 @@ impl Cache {
                 self.revision = self.revision.checked_add(1)?;
                 cached.revision = self.revision;
                 cached.sample.reference_lu = None;
+                cached.encoded.get_mut().take();
+            }
+        }
+        Some(())
+    }
+
+    pub(super) fn select_reference_compare(
+        &mut self,
+        value: Option<&ReferenceCompare>,
+    ) -> Option<()> {
+        let value = value.filter(|v| {
+            self.reference_lu
+                .as_ref()
+                .is_some_and(|lu| lu.revision() == v.reference_revision)
+        });
+        self.reference_compare = value.cloned();
+        if let Some(cached) = self.cached.as_mut() {
+            if cached.sample.reference_compare.as_ref().is_some_and(|old| {
+                value.is_none_or(|new| old.reference_revision != new.reference_revision)
+                    || cached
+                        .sample
+                        .reference_lu
+                        .as_ref()
+                        .is_none_or(|lu| lu.revision() != old.reference_revision)
+            }) {
+                self.revision = self.revision.checked_add(1)?;
+                cached.revision = self.revision;
+                cached.sample.reference_compare = None;
                 cached.encoded.get_mut().take();
             }
         }
@@ -157,6 +186,7 @@ impl Cache {
             };
             if measurement == Measurement::TwoMix {
                 sample.reference_lu = self.reference_lu.clone();
+                sample.reference_compare = self.reference_compare.clone();
             }
             let spectrum_proof = spectrum_read.and_then(|(proof, _, frames)| {
                 sample.spectrum = Spectrum::from_frames(&frames?);
@@ -236,6 +266,8 @@ struct Sample {
     spectrum: Option<Spectrum>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reference_lu: Option<ReferenceLu>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reference_compare: Option<ReferenceCompare>,
 }
 
 impl Sample {
@@ -245,6 +277,7 @@ impl Sample {
             space: None,
             spectrum: None,
             reference_lu: None,
+            reference_compare: None,
         }
     }
 }
@@ -336,6 +369,7 @@ impl From<&MeterSessionSnapshot> for Sample {
             }),
             spectrum: None,
             reference_lu: None,
+            reference_compare: None,
         }
     }
 }

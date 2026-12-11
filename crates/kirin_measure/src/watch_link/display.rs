@@ -202,7 +202,11 @@ impl LocalWatchDisplay {
             .then_some(row.reference_lu.as_ref())
             .flatten();
         let valid_reference = mix_cache.select_reference_lu(reference_lu).is_some();
-        if !valid_reference {
+        let reference_compare = reference_lu.and(row.reference_compare.as_ref());
+        let valid_compare = mix_cache
+            .select_reference_compare(reference_compare)
+            .is_some();
+        if !valid_reference || !valid_compare {
             mix_cache.clear();
         }
         let mix_display = match (

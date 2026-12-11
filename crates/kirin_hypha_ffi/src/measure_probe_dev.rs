@@ -1,0 +1,88 @@
+//! Development-only, non-RT probe reservation inside the FFI crate.
+//! No C ABI, host admission, source generation, audio callbacks, or document output.
+use std::num::NonZeroU32;
+
+use kirin_measure::{
+    measure_export::Source,
+    measure_probe_gate::{ProbeGate, Route},
+    measure_probe_post_mute::PostMute,
+    measure_probe_stages::{ProbeStages, StageState, Trial},
+    measure_result_owner::{adapter::RunFailure, MeasureRunContext},
+};
+
+use crate::measure_display_ffi::{KirinMeasureDisplayOwner, MeasureCompletion};
+
+/// Hand across the future SPSC boundary as a value, never as an owner pointer.
+/// Full Trial identity rejects old evidence from any level/route/preparation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProbeRunBinding {
+    trial: Trial,
+}
+
+impl ProbeRunBinding {
+    pub fn accepts(self, trial: Trial) -> bool {
+        self.trial == trial
+    }
+}
+
+/// Holds inactive U01/U02 state and the single owner-issued endpoint. Nothing
+/// borrows audio; neither gate press nor mute begin is exposed by this module.
+#[must_use]
+pub struct DevMeasureProbeReservation {
+    binding: ProbeRunBinding,
+    stages: ProbeStages,
+    _pre_gate: ProbeGate,
+    _post_mute: PostMute,
+    completion: Option<MeasureCompletion>,
+}
+
+impl DevMeasureProbeReservation {
+    /// Non-RT only. No route is admitted for PRE or POST output by reserving it.
+    /// The existing owner validates run context and advances its own generation.
+    pub fn reserve(
+        owner: &mut KirinMeasureDisplayOwner,
+        context: MeasureRunContext,
+        route: Route,
+        limit_cdbfs: i16,
+        planned_points: NonZeroU32,
+    ) -> Option<Self> {
+        if context.source != Source::Signal {
+            return None;
+        }
+        let stages = ProbeStages::prepare(route, limit_cdbfs)?;
+        let StageState::AwaitingPress(trial) = stages.state() else {
+            return None;
+        };
+        let completion = owner.begin_local_result(context, planned_points)?;
+        Some(Self {
+            binding: ProbeRunBinding { trial },
+            stages,
+            _pre_gate: ProbeGate::default(),
+            _post_mute: PostMute::default(),
+            completion: Some(completion),
+        })
+    }
+
+    pub fn binding(&self) -> ProbeRunBinding {
+        self.binding
+    }
+
+    pub fn stage(&self) -> StageState {
+        self.stages.state()
+    }
+
+    /// Consume the lease without allowing the caller to fabricate a completion.
+    pub fn reject(mut self, reason: RunFailure) -> bool {
+        self.completion
+            .take()
+            .is_some_and(|endpoint| endpoint.fail(reason))
+    }
+}
+
+impl Drop for DevMeasureProbeReservation {
+    fn drop(&mut self) {
+        if let Some(endpoint) = self.completion.take() {
+            let _ = endpoint.fail(RunFailure::SourceUnavailable);
+        }
+    }
+}

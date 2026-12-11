@@ -78,6 +78,8 @@ mod audition_admission_ffi;
 pub mod channel_abi;
 mod comparison_abi;
 pub mod measure_display_ffi;
+#[cfg(all(debug_assertions, feature = "measure-dev-boundary"))]
+pub mod measure_probe_dev;
 pub mod measure_export_ffi;
 pub use comparison_abi::*;
 mod capture_window_ffi;

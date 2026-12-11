@@ -461,7 +461,7 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
             src/HyphaReferencePaint.cpp
             src/HyphaReferenceNavigation.cpp
             src/HyphaReferenceAComparison.cpp
-            src/HyphaReferenceCueSummary.cpp src/HyphaReferenceCueText.cpp
+            src/HyphaReferenceCueSummary.cpp src/HyphaReferenceCueText.cpp src/HyphaReferenceCompareFacts.cpp
             src/HyphaReferenceCheckNow.cpp
             src/HyphaReferenceVersionPage.cpp
             src/HyphaReferencePreparationWatch.cpp
@@ -678,7 +678,7 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_PREVIEW_RENDERER)
         src/HyphaReferencePaint.cpp
         src/HyphaReferenceNavigation.cpp
         src/HyphaReferenceAComparison.cpp
-        src/HyphaReferenceCueSummary.cpp src/HyphaReferenceCueText.cpp
+        src/HyphaReferenceCueSummary.cpp src/HyphaReferenceCueText.cpp src/HyphaReferenceCompareFacts.cpp
         src/HyphaReferenceCheckNow.cpp
         src/HyphaReferenceVersionPage.cpp
         src/HyphaReferencePreparationWatch.cpp
@@ -858,7 +858,7 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
         src/HyphaReferencePaint.cpp
         src/HyphaReferenceNavigation.cpp
         src/HyphaReferenceAComparison.cpp
-        src/HyphaReferenceCueSummary.cpp src/HyphaReferenceCueText.cpp
+        src/HyphaReferenceCueSummary.cpp src/HyphaReferenceCueText.cpp src/HyphaReferenceCompareFacts.cpp
         src/HyphaReferenceCheckNow.cpp
         src/HyphaReferenceVersionPage.cpp
         src/HyphaReferencePreparationWatch.cpp
@@ -1220,7 +1220,7 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_AUDITION_TESTS)
         src/HyphaReferencePaint.cpp
         src/HyphaReferenceNavigation.cpp
         src/HyphaReferenceAComparison.cpp
-        src/HyphaReferenceCueSummary.cpp src/HyphaReferenceCueText.cpp
+        src/HyphaReferenceCueSummary.cpp src/HyphaReferenceCueText.cpp src/HyphaReferenceCompareFacts.cpp
         src/HyphaReferenceCheckNow.cpp
         src/HyphaReferenceVersionPage.cpp
         src/HyphaReferencePreparationWatch.cpp

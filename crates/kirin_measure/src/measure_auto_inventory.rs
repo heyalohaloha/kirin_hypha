@@ -75,6 +75,24 @@ macro_rules! auto_metric {
     };
 }
 
+/// SOUND-only vocabulary; this does not add AUTO stages or persisted legacy fields.
+pub const SOUND_CONTRAST_METRICS: [AutoMetricMetadata; 2] = [
+    auto_metric!(
+        "spectral_contrast",
+        Decibels,
+        "コントラスト",
+        "Contrast",
+        false
+    ),
+    auto_metric!(
+        "loudness_share",
+        Percent,
+        "ラウドネスへの寄与",
+        "Contribution to loudness",
+        false
+    ),
+];
+
 impl AutoItem {
     /// Map every inventory variant without relying on its numeric discriminant.
     /// An empty candidate list requires a qualified analyzer/basis, not a
@@ -84,8 +102,8 @@ impl AutoItem {
             match self {
                 Self::FrequencyLevel => (
                     "frequency_level",
-                    "周波数・レベル",
-                    "Frequency and level",
+                    "周波数ごとの音量",
+                    "Level by frequency",
                     &[auto_metric!(
                         "response",
                         Decibels,
@@ -106,17 +124,23 @@ impl AutoItem {
                 Self::Impulse => ("impulse", "インパルス応答", "Impulse response", &[]),
                 Self::StaticTransfer => (
                     "static_transfer",
-                    "静的入出力特性",
-                    "Static transfer",
+                    "コンプの効き方の線",
+                    "Compression curve",
                     &[
                         auto_metric!(
                             "static_output_rms",
                             Dbfs,
-                            "出力実効レベル",
-                            "Output RMS level",
+                            "出力の平均的なレベル（RMS）",
+                            "Output level (RMS)",
                             false
                         ),
-                        auto_metric!("static_gain", Decibels, "静的ゲイン", "Static gain", false),
+                        auto_metric!(
+                            "static_gain",
+                            Decibels,
+                            "入力から出力へのレベル変化",
+                            "Input-to-output level change",
+                            false
+                        ),
                     ],
                 ),
                 Self::AttackAndRelease => (
@@ -126,41 +150,41 @@ impl AutoItem {
                     &[],
                 ),
                 Self::Distortion => ("distortion", "歪み", "Distortion", &[]),
-                Self::Aliasing => ("aliasing", "折り返し成分", "Aliasing", &[]),
-                Self::Stereo => ("stereo", "ステレオ特性", "Stereo characteristics", &[]),
-                Self::Hardware => ("hardware", "実機測定", "Hardware measurement", &[]),
-                Self::Decay => ("decay", "減衰", "Decay", &[]),
+                Self::Aliasing => ("aliasing", "エイリアシング", "Aliasing", &[]),
+                Self::Stereo => ("stereo", "左右の音", "Left and right", &[]),
+                Self::Hardware => ("hardware", "アウトボード", "Outboard", &[]),
+                Self::Decay => ("decay", "残響", "Reverb", &[]),
                 Self::ProcessingLoad => (
                     "processing_load",
-                    "処理負荷",
-                    "Processing load",
+                    "処理の重さ（CPU）",
+                    "Processing load (CPU)",
                     &[
                         auto_metric!(
                             "processing_load_median",
                             Milliseconds,
-                            "処理時間（中央値）",
+                            "処理にかかった時間（中央値）",
                             "Processing time (median)",
                             false
                         ),
                         auto_metric!(
                             "processing_load_p99",
                             Milliseconds,
-                            "処理時間（99パーセンタイル）",
+                            "処理にかかった時間（99パーセンタイル）",
                             "Processing time (99th percentile)",
                             false
                         ),
                         auto_metric!(
                             "processing_budget_median",
                             Percent,
-                            "処理時間枠の使用率（中央値）",
-                            "Processing budget usage (median)",
+                            "使える処理時間に占める割合（中央値）",
+                            "Share of available processing time (median)",
                             false
                         ),
                         auto_metric!(
                             "processing_budget_p99",
                             Percent,
-                            "処理時間枠の使用率（99パーセンタイル）",
-                            "Processing budget usage (99th percentile)",
+                            "使える処理時間に占める割合（99パーセンタイル）",
+                            "Share of available processing time (99th percentile)",
                             false
                         ),
                     ],

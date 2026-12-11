@@ -38,6 +38,8 @@ pub mod measure_ab_slots;
 pub mod measure_analysis;
 pub mod measure_auto_inventory;
 pub mod measure_completed_document;
+#[path = "measure_analysis/contrast.rs"]
+pub mod measure_contrast;
 pub mod measure_export;
 mod measure_json;
 #[path = "measure_analysis/low_band.rs"]

@@ -10,6 +10,7 @@ KirinHyphaEditor::~KirinHyphaEditor()
     processorRef.setPreSharpObservationEnabled (false);
     stopTimer();
     publishWatchWindow (false);
+    processorRef.stageReferenceCompareWatch (nullptr, nullptr, this);
     removeMouseListener (&unavailableClicks);
     processorRef.vuLive().setEnabled (false);
     setConstrainer (nullptr); // the size rule is a member and goes before the base editor

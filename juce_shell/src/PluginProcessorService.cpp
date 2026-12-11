@@ -95,6 +95,8 @@ void KirinHyphaProcessorBase::timerCallback()
     }
     serviceReferencePendingAudition();
     serviceReferenceTracking();
+    if (role == Role::Post && referenceComparePendingClear) clearReferenceCompareWatch();
+    if (role == Role::Post && !referenceLuAllowed()) serviceReferenceLu (nullptr);
     serviceReferenceMetrics();
     if (writesEnabled.load (std::memory_order_acquire) && ! localBlindProductSession.needsService()
         && ! heldFormat.held && ! liveCompareNeedsService() && ! referencePendingAuditionNeedsService()

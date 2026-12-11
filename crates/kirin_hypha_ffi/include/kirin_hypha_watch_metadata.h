@@ -14,6 +14,10 @@ void kirin_hypha_watch_set_measurement(KirinHypha* handle, uint8_t code);
 void kirin_hypha_watch_set_reference_lu(KirinHypha* handle, uint8_t window, uint8_t zero,
                                         double delta_lu, double zero_lufs, uint64_t revision,
                                         const uint8_t* label, size_t len);
+/* Local C-view snapshot only: 37 values, NaN means absent. Scope 1=cue, 2=song;
+ * level 1=matched, 2=original. Null values or revision 0 retire the field. */
+void kirin_hypha_watch_set_reference_compare(KirinHypha* handle, uint64_t revision,
+    uint8_t scope, uint8_t level, const double* values, size_t len);
 void kirin_hypha_watch_set_view(KirinHypha* handle, uint64_t opened_ms,
                                uint8_t domain, uint8_t page, uint8_t target, uint8_t range);
 /* Cause 0=host, 1=local user, 2=restore. Request cause is never accepted here. */
