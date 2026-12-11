@@ -8,8 +8,7 @@
 use crate::channel_layout::ChannelLayout;
 use crate::engine::ContentWindowObservation;
 use crate::meter_clock::MeterClockTracker;
-use crate::meter_history::MeterHistory;
-use crate::meter_history::METER_HISTORY_CHANNELS;
+use crate::meter_history::{MeterHistory, METER_HISTORY_CHANNELS};
 use crate::{
     MeasureEngine, MeasureResult, MeterClockStart, MeterHistoryAux, MeterHistoryEntry,
     MeterHistoryResolution, SessionSummary, StereoMeter, StereoMeterSnapshot,
