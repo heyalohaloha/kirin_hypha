@@ -82,6 +82,27 @@ pub struct ProcessingLoadSummary {
     pub p99_budget_percent: f64,
 }
 
+/// Non-RT. Summarize a complete window against callback identities recorded
+/// by the host-side observer. IDs need not be consecutive: only that observer
+/// knows which callbacks belong to this pair and format. A missing first or
+/// last callback must not be hidden by inferring the window from paired samples.
+pub fn summarize_expected(
+    samples: &[ProcessingLoadSample],
+    expected_callbacks: &[u64],
+) -> Option<ProcessingLoadSummary> {
+    if samples.is_empty() || samples.len() != expected_callbacks.len() {
+        return None;
+    }
+    let mut actual: Vec<_> = samples.iter().map(|sample| sample.callback_epoch).collect();
+    let mut expected = expected_callbacks.to_vec();
+    actual.sort_unstable();
+    expected.sort_unstable();
+    if actual != expected || expected[0] == 0 {
+        return None;
+    }
+    summarize(samples)
+}
+
 /// Non-RT. A summary covers one pair, format, actual thread and timebase.
 /// A reconfiguration or duplicate callback needs its own evidence, not a
 /// percentile blending the old and new contexts.
