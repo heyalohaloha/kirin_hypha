@@ -88,7 +88,9 @@ impl WatchMetadata {
         let Ok(mut row) = self.inner.lock() else {
             return;
         };
-        let gate = !row.blind && !self.blind_barrier.load(super::Ordering::Acquire);
+        let gate = row.opened.is_some()
+            && !row.blind
+            && !self.blind_barrier.load(super::Ordering::Acquire);
         let now = Instant::now();
         let next = input
             .filter(|p| {

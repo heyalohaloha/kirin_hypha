@@ -318,6 +318,7 @@ impl WatchMetadata {
                 row.reference_state = None;
                 row.reference_match = None;
                 row.reference_version_state = None;
+                row.reference_lu_detail = None;
             }
             if blind || row.opened != opened || row.view != view {
                 row.spectrum_compare = None;
