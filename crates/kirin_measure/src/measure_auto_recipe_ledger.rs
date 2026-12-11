@@ -313,11 +313,12 @@ impl AutoRecipeLedger {
         }
         let covers = |dispatch: AutoDispatch| self.recipes[dispatch.index].covers(item);
         let has_facts = |r: &AutoAcceptedReceipt| {
-            if r.dispatch.item == item {
-                return true; // The canonical recipe document was accepted.
+            let candidates = item.metadata().candidate_metrics;
+            if candidates.is_empty() {
+                return r.dispatch.item == item; // Accepted document only; no aggregate value.
             }
             covers(r.dispatch)
-                && item.metadata().candidate_metrics.iter().any(|spec| {
+                && candidates.iter().any(|spec| {
                     r.document.results.iter().any(|row| {
                         row.id.as_str() == spec.id
                             && row.unit.as_str() == spec.unit.v1_spelling()
