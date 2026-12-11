@@ -139,7 +139,9 @@ impl DevMeasureProbeReservation {
             .plan
             .build_recorded_probe_reference(sample_rate_hz)
             .ok()?;
-        if Instant::now() >= run_deadline {
+        // The only attached development worker needs an actual pilot.
+        // A body-only plan belongs to a different, future capture runner.
+        if !(32..=4096).contains(&reference.sync_frames()) || Instant::now() >= run_deadline {
             return None;
         }
         let completion = owner.begin_local_result(context, planned_points)?;
