@@ -107,7 +107,7 @@ public:
     // A terminal notification from the OS capture object tied to this source
     // and generation. Losing capture closes E; a generic failure does not
     // establish a permission denial, protected media or an app exit.
-    enum class CaptureEnding { permissionDenied, sourceExited, stoppedOrUnknown };
+    enum class CaptureEnding { permissionDenied, protectedAudio, sourceExited, stoppedOrUnknown };
     Decision observeCaptureEnded(std::uint64_t epoch, SourceEvidence proof,
                                  CaptureEnding ending) noexcept
     {
@@ -119,6 +119,7 @@ public:
         switch (ending)
         {
             case CaptureEnding::permissionDenied: return apply(epoch, Event::permissionDenied);
+            case CaptureEnding::protectedAudio: return apply(epoch, Event::protectedSource);
             case CaptureEnding::sourceExited: return apply(epoch, Event::sourceClosed);
             case CaptureEnding::stoppedOrUnknown: return apply(epoch, Event::captureUnavailable);
         }

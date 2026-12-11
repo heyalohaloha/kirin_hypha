@@ -582,15 +582,28 @@ test('same-turn effect revocation cannot be followed by APP transport activity',
   assert.match(code, /void serviceActive\(\) noexcept[\s\S]*! controlSessionAuthenticated\(lastEpoch\)[\s\S]*pollConfirmedChoice/);
 });
 
-test('APP native denial and protected audio keep their reasons without selecting E', () => {
-  const url = new URL('../juce_shell/src/app_compare/PostHelperMacProductOwner.h', import.meta.url);
-  const b = readFileSync(url, 'utf8');
-  const denied = b.slice(b.indexOf('// These are actual separately observed native terminal facts'),
-                         b.indexOf('child->armApprovedIngress'));
-  assert.match(denied, /Admission::permissionDenied\s*\|\| facts.permission == Admission::protectedAudio/);
-  assert.match(denied, /C::Event::permissionDenied : C::Event::protectedSource/);
-  assert.match(denied, /commands.observe\(lastEpoch, event\)[\s\S]*dispatchPostHelperEffect[\s\S]*return;/);
-  assert.doesNotMatch(denied, /select\(true\)|permission == Admission::unknown/);
+test('APP preserves verified refusal reasons and does not infer them from an unknown native end', () => {
+  const read = file => readFileSync(new URL('../juce_shell/src/app_compare/' + file, import.meta.url), 'utf8');
+  const owner = read('PostHelperMacProductOwner.h');
+  const from = owner.indexOf('if (availability == Native::unavailable');
+  const until = owner.indexOf('nativePermission = Admission::userPermitted;', from);
+  assert.ok(from >= 0 && until > from);
+  const unknown = owner.slice(from, until);
+  assert.match(unknown, /const auto rejected = child->observeNativeUnavailable\(commands\);[\s\S]*?dispatchPostHelperEffect\(\*this, lastEpoch, rejected.effect\)\)\s*child->retire\(route\);\s*return;/);
+  assert.doesNotMatch(unknown, /select\(true\)|enableApprovedAudition\(|armApprovedIngress\(/);
+  const session = read('PostHelperMacWorkerSession.h');
+  assert.match(session, /observeNativeUnavailable\(PostHelperRefCommands& owner\) noexcept[\s\S]*?owner.observeCaptureEnded\(epoch,[\s\S]*?Ending::stoppedOrUnknown\);/);
+  assert.match(session, /if \(permission == Admission::permissionDenied \|\| permission == Admission::protectedAudio\)\s*\{\s*retire\(route\);\s*return Result::retired;/);
+  const commands = read('PostHelperRefCommands.h');
+  assert.match(commands, /if \(permission == CaptureAdmission::permissionDenied\)\s*return observe\(epoch, Event::permissionDenied\);\s*if \(permission == CaptureAdmission::protectedAudio\)\s*return observe\(epoch, Event::protectedSource\);/);
+  assert.match(commands, /observeCaptureEnded\(std::uint64_t epoch, SourceEvidence proof,\s*CaptureEnding ending\) noexcept\s*\{\s*if \(! isCurrent\(epoch\) \|\| ! sameSelectedSource\(proof\)/);
+  assert.match(commands, /case CaptureEnding::permissionDenied: return apply\(epoch, Event::permissionDenied\);\s*case CaptureEnding::protectedAudio: return apply\(epoch, Event::protectedSource\);/);
+  assert.match(commands, /case CaptureEnding::stoppedOrUnknown: return apply\(epoch, Event::captureUnavailable\);/);
+  const lifecycle = read('PostHelperLifecycle.h');
+  assert.match(lifecycle, /case Event::permissionDenied:\s*return finish\(Reason::permission\);/);
+  assert.match(lifecycle, /case Event::protectedSource:\s*return finish\(Reason::protectedAudio\);/);
+  assert.match(lifecycle, /case Event::captureUnavailable:\s*return finish\(Reason::captureUnavailable\);/);
+  assert.match(lifecycle, /constexpr Outcome finish\(Reason reason\) noexcept[\s\S]*?return \{phase, restoreA \| retire, reason\};/);
 });
 
 test('product helper mounts only from a separately linked live native admission source', () => {
