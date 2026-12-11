@@ -385,7 +385,14 @@ namespace hypha::reference_audition
             return versionComparison && !blind.snapshot().eligible ? StartResult::preparing : StartResult::refused;
         }
         const auto result = activatePreparedB (generation);
-        if (result == StartResult::started) beginAuditionEventSession (baseline);
+        if (result == StartResult::started)
+        {
+            const juce::ScopedLock lock (stateLock);
+            // A superseded press cannot open a journal with the next source's context.
+            if (bSelected.load (std::memory_order_acquire)
+                && normalSelectionGeneration.load (std::memory_order_acquire) == generation)
+                beginAuditionEventSession (baseline);
+        }
         return result;
     }
 
