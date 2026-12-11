@@ -286,7 +286,6 @@ void KirinHyphaEditor::applyReferenceRoles (hypha::reference_ui::State& state,
         {
             state.cueKirin = std::move (window);
             state.cueLoudness = checkRole.sourceIntegratedLoudness;
-            state.cuePart = hypha::reference_audition::CuePart::whole;
             state.cueSubstitute = hypha::reference_ui::CueSubstitute::wholeSong;
         }
         else if (hypha::reference_audition::wholeSongSpectrum (*checkRole.detailedMeasurement) == WholeSongSpectrum::differentDefinition)
