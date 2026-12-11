@@ -146,11 +146,34 @@ pub fn bind_drop_commit_for_open_session(
     project_hash: &str,
     session_id: &str,
 ) -> Result<Option<ExpectedWavMetadata>, ExpectedMetadataError> {
+    bind_open_drop_commit(base_dir, project_hash, session_id, None)
+}
+
+/// Require the same document the POST clock already qualified. A replacement
+/// between inspection and binding does not authorize the new document.
+pub(crate) fn bind_inspected_drop_commit_for_open_session(
+    base_dir: &Path,
+    project_hash: &str,
+    session_id: &str,
+    inspected: &ExpectedWavMetadata,
+) -> Result<Option<ExpectedWavMetadata>, ExpectedMetadataError> {
+    bind_open_drop_commit(base_dir, project_hash, session_id, Some(inspected))
+}
+
+fn bind_open_drop_commit(
+    base_dir: &Path,
+    project_hash: &str,
+    session_id: &str,
+    inspected: Option<&ExpectedWavMetadata>,
+) -> Result<Option<ExpectedWavMetadata>, ExpectedMetadataError> {
     let Some((metadata, marker)) =
         read_drop_commit_for_session(base_dir, project_hash, session_id, true)?
     else {
         return Ok(None);
     };
+    if inspected.is_some_and(|expected| expected != &metadata) {
+        return Ok(None);
+    }
     terminalize_drop_generation(base_dir, &marker)?;
     if let Some(existing) = marker.metadata {
         return Ok((existing == metadata).then_some(existing));
@@ -171,7 +194,7 @@ pub fn bind_drop_commit_for_open_session(
 }
 
 /// Read-only validation. The IO owner must prove the BWF range against its capture clock before
-/// calling `bind_drop_commit_for_open_session`.
+/// calling the inspected-open bind.
 pub fn inspect_drop_commit_for_open_session(
     base_dir: &Path,
     project_hash: &str,
