@@ -387,11 +387,15 @@ void ReferenceComparisonController::showNewTargets (const juce::StringArray& ids
     for (const auto& target : current.collection.items) initial.add (target.id);
     visualPreferences->showNewTargets (ids, initial);
 }
-bool ReferenceComparisonController::makeTarget()
+bool ReferenceComparisonController::makeTarget (std::uint64_t restoreEpoch)
 {
     if (trialActive()) return false;
     std::uint64_t epoch = 0;
-    { const juce::ScopedLock transaction (targetChoiceLock); epoch = targets.snapshot().restoreEpoch; }
+    {
+        const juce::ScopedLock transaction (targetChoiceLock);
+        epoch = targets.snapshot().restoreEpoch;
+        if (restoreEpoch != 0 && restoreEpoch != epoch) return false;
+    }
     const auto timeline = visual.snapshot();
     auto target = timeline ? targetFromA (*timeline) : MeasuredTarget {};
     const auto id = target.id;
