@@ -57,7 +57,8 @@ pub(super) fn append(
     if live_signal && live_meter && ordinary_pair && view.is_time_or_level_pair() {
         time_pair_proof::append(wire, row, now, MAX_WATCH_BYTES);
     }
-    if live_signal && view.is_run_summary() {
+    // RUN comes from the live meter history, unlike independent spectrum clocks.
+    if live_signal && live_meter && view.is_run_summary() {
         meter_run_summary::append(wire, row, now, MAX_WATCH_BYTES);
     }
     if live_signal && ordinary_pair {
