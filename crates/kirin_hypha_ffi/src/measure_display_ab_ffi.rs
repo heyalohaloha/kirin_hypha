@@ -1,10 +1,17 @@
 //! Read-only RESPONSE projection and a one-shot pin for the displayed ticket.
 use super::{AbOverlayRowError, MeasurePlotAxis, MeasurePlotGeometry, Slot, SlotError};
+#[path = "measure_display_ab_compact.rs"]
+mod compact;
 use crate::measure_display_ffi::{KirinMeasureDisplayOwner, MeasureDisplayFrame};
+use compact::write_curve;
+use kirin_measure::measure_probe_signal::RESPONSE_FRAMES;
 use kirin_measure::measure_result_owner::adapter::RunState;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const MAX_POINTS: usize = 512;
+// The canonical sweep has 65,537 independent bins including DC and Nyquist.
+// The ABI budget limits a drawing, not the accepted measurement document.
+const MAX_RAW_GRID: usize = RESPONSE_FRAMES as usize / 2 + 1;
 const LABEL_BYTES: usize = 512; // 128 Unicode scalars, up to four bytes each
 const KEY: &str = "response";
 const AXIS: MeasurePlotAxis = MeasurePlotAxis::ResponseDifference;
@@ -50,7 +57,7 @@ impl KirinMeasureDisplayOwner {
             return None;
         };
         let frame = self
-            .copy_selected_frame(ticket, &[KEY], MAX_POINTS)
+            .copy_selected_frame(ticket, &[KEY], MAX_RAW_GRID)
             .ok()??;
         self.current_plot_geometry(&frame, Some(KEY), AXIS)
             .filter(|g| !g.points.is_empty() && g.evidence_points.is_empty())?;
@@ -106,10 +113,11 @@ impl KirinMeasureDisplayOwner {
         out.current_count = self
             .accepted_response_frame()
             .and_then(|frame| self.current_plot_geometry(&frame, Some(KEY), AXIS))
-            .map_or(0, |curve| write_curve(&curve, &mut out.current) as u32);
+            .and_then(|curve| write_curve(&curve, &mut out.current))
+            .unwrap_or(0) as u32;
         out.a_label_len = 0;
         out.b_label_len = 0;
-        let [a, b] = match self.ab_overlay_row(KEY, AXIS, MAX_POINTS * 2) {
+        let [a, b] = match self.ab_overlay_row(KEY, AXIS, MAX_RAW_GRID * 2) {
             Ok(curves) => curves,
             Err(AbOverlayRowError::Selection(SlotError::MissingA)) => return MISSING_A,
             Err(AbOverlayRowError::Selection(SlotError::MissingB)) => return MISSING_B,
@@ -117,7 +125,7 @@ impl KirinMeasureDisplayOwner {
             Err(AbOverlayRowError::TooManyPoints) => return TOO_MANY,
             Err(_) => return NO_CURVE,
         };
-        if a.points.len() > MAX_POINTS || b.points.len() > MAX_POINTS {
+        if a.points.len() > MAX_RAW_GRID || b.points.len() > MAX_RAW_GRID {
             return TOO_MANY;
         }
         // This compact first projection supports only measured ordinary RESPONSE data.
@@ -133,10 +141,15 @@ impl KirinMeasureDisplayOwner {
         let Ok((a_slot, b_slot)) = self.ab_overlay() else {
             return NO_CURVE;
         };
+        let (Some(a_count), Some(b_count)) =
+            (write_curve(&a, &mut out.a), write_curve(&b, &mut out.b))
+        else {
+            return TOO_MANY;
+        };
         out.a_label_len = write_label(a_slot.chain(), &mut out.a_label);
         out.b_label_len = write_label(b_slot.chain(), &mut out.b_label);
-        out.a_count = write_curve(&a, &mut out.a) as u32;
-        out.b_count = write_curve(&b, &mut out.b) as u32;
+        out.a_count = a_count as u32;
+        out.b_count = b_count as u32;
         READY
     }
 }
@@ -156,26 +169,6 @@ fn write_label(text: &str, out: &mut [u8; LABEL_BYTES]) -> u32 {
         size = end;
     }
     size as u32
-}
-
-fn write_curve(curve: &MeasurePlotGeometry, out: &mut [KirinMeasureAbPoint; MAX_POINTS]) -> usize {
-    let mut segments = curve.ordinary.iter().peekable();
-    let mut previous = None;
-    for (target, &(hz, db)) in out.iter_mut().zip(&curve.points) {
-        while segments.peek().is_some_and(|s| s[1].0 < hz) {
-            segments.next();
-        }
-        let current = (hz, db);
-        let join_previous =
-            previous.is_some_and(|prior| segments.peek().is_some_and(|s| **s == [prior, current]));
-        *target = KirinMeasureAbPoint {
-            hz,
-            db,
-            join_previous: u32::from(join_previous),
-        };
-        previous = Some(current);
-    }
-    curve.points.len()
 }
 
 /// # Safety
