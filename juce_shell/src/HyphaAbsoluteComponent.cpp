@@ -104,6 +104,9 @@ void AbsoluteComponent::setBatchAt (const KirinAbsoluteBatch& next, double nowMs
 {
     if (! validBatch (next))
         return;
+    if (next.count > 0u && havePendingBatch && pendingBatch.count > 0u
+        && sameScope (pendingBatch.latest, next.latest)
+        && next.latest.presentation_end_samples < pendingBatch.latest.presentation_end_samples) return;
     const bool resumed = waitingForFresh;
     if (waitingForFresh)
     {

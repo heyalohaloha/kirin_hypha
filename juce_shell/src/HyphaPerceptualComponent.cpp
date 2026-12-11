@@ -104,6 +104,8 @@ bool PerceptualComponent::acceptAfterStop (const KirinPerceptualView& next, bool
 void PerceptualComponent::setSnapshot (const KirinPerceptualView& next)
 {
     const bool nextValid = validSnapshot (next);
+    if (nextValid && havePendingSnapshot && validSnapshot (pendingSnapshot) && sameScope (pendingSnapshot, next)
+        && next.presentation_end_samples < pendingSnapshot.presentation_end_samples) return;
     if (! acceptAfterStop (next, nextValid) || (haveSnapshot && sameSnapshot (snapshot, next)))
         return;
     const bool previousValid = haveSnapshot && validSnapshot (snapshot);
@@ -168,6 +170,8 @@ void PerceptualComponent::setBatch (const KirinPerceptualBatch& batch)
             != next.presentation_end_samples)
         return;
 
+    if (nextValid && havePendingSnapshot && validSnapshot (pendingSnapshot) && sameScope (pendingSnapshot, next)
+        && next.presentation_end_samples < pendingSnapshot.presentation_end_samples) return;
     const bool resumed = waitingForFresh;
     // A rolling batch from the previous scope can straddle the stop. Only its
     // qualified latest frame is a known fresh anchor; older frames may predate the stop.
