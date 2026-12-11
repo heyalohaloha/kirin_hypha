@@ -30,8 +30,7 @@ public:
     /// is not a new exact observation carrying measured bands.
     bool append (const KirinMeterSession& meter) noexcept
     {
-        if (meter.mono_sum_band_count != KIRIN_MONO_SUM_BAND_COUNT || meter.sample_rate == 0u)
-            return false;
+        if (meter.sample_rate == 0u) return false;
 
         if (count > 0u)
         {
@@ -47,6 +46,9 @@ public:
             else if (meter.observed_frames == newest.observedFrames)
                 return false;
         }
+        // An empty first packet may prove a new session, but is not a measured row.
+        if (meter.mono_sum_band_count != KIRIN_MONO_SUM_BAND_COUNT) return false;
+
         generation = meter.generation;
         measurementEpoch = meter.measurement_epoch;
 
