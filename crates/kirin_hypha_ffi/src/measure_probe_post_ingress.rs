@@ -413,6 +413,10 @@ impl Drop for PostIngress {
 }
 
 impl PostCaptureReader {
+    pub(super) fn lease_live(&self, lease: &Arc<PostRepeatLease>) -> Option<bool> {
+        Arc::ptr_eq(&self.state, lease).then(|| Instant::now() < self.state.deadline)
+    }
+
     /// Called only by the one non-RT run worker. Observe the seal before the
     /// final drain so a just-published final block cannot look truncated.
     pub fn poll(&mut self) -> PostCapturePoll {

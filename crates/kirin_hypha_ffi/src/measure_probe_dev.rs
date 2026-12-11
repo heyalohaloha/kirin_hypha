@@ -27,6 +27,33 @@ use crate::measure_display_ffi::{KirinMeasureDisplayOwner, MeasureCompletion};
 
 #[path = "measure_probe_post_ingress.rs"]
 pub mod post_ingress;
+use post_ingress::{FinishedPostCapture, PostCapturePoll, PostCaptureReader};
+
+/// The single non-RT reader owns one repeat, including a delivered capture
+/// waiting for its actual PRE write proof. It never owns the audio producer.
+pub struct DevPilotWorker {
+    reader: PostCaptureReader,
+    delivered: Option<FinishedPostCapture>,
+}
+
+impl DevPilotWorker {
+    pub fn new(reader: PostCaptureReader) -> Self {
+        Self {
+            reader,
+            delivered: None,
+        }
+    }
+}
+
+/// A development-worker turn. A pilot observation is delay evidence only;
+/// it is neither an accepted measurement nor permission to adjust the route.
+pub enum DevPilotWorkerTurn {
+    Pending,
+    PendingPreProof,
+    Observed(PilotTake),
+    Unavailable(DelayError),
+    Consumed,
+}
 
 /// Hand across the future SPSC boundary as a value, never as an owner pointer.
 /// Match the exact trial and result owner generation. Independently reserved
@@ -205,13 +232,65 @@ impl DevMeasureProbeReservation {
         Some((ingress, reader))
     }
 
+    /// Keep draining the bounded POST ring while the actual PRE proof is
+    /// in flight. Holding a capture here neither mints a witness nor clears
+    /// the owner; a foreign reader or cancelled owner cannot observe it.
+    pub fn poll_initial_pilot(
+        &self,
+        worker: &mut DevPilotWorker,
+        emitted: Option<&WrittenProbeSpan>,
+        channel: usize,
+        max_lag: usize,
+    ) -> DevPilotWorkerTurn {
+        let Some(lease_live) = self
+            .active_repeat
+            .as_ref()
+            .and_then(|lease| worker.reader.lease_live(lease))
+        else {
+            return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
+        };
+        if !lease_live || !self.owner_live.load(Ordering::Acquire) {
+            worker.delivered = None;
+            return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
+        }
+        if emitted.is_some_and(|proof| proof.trial() != self.binding.trial)
+            || self
+                .capture_channels
+                .is_none_or(|channels| channel >= channels)
+            || max_lag > self.sample_rate_hz as usize * 2
+        {
+            return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
+        }
+        if worker.delivered.is_none() {
+            match worker.reader.poll() {
+                PostCapturePoll::Pending => return DevPilotWorkerTurn::Pending,
+                PostCapturePoll::Invalid => {
+                    return DevPilotWorkerTurn::Unavailable(DelayError::NoProof)
+                }
+                PostCapturePoll::Delivered => return DevPilotWorkerTurn::Consumed,
+                PostCapturePoll::Ready(capture) => worker.delivered = Some(capture),
+            }
+        }
+        let Some(emitted) = emitted else {
+            return DevPilotWorkerTurn::PendingPreProof;
+        };
+        let Some(capture) = worker.delivered.take() else {
+            return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
+        };
+        self.inspect_initial_pilot(&capture, emitted, channel, max_lag)
+            .map_or_else(
+                DevPilotWorkerTurn::Unavailable,
+                DevPilotWorkerTurn::Observed,
+            )
+    }
+
     /// Non-RT worker: inspect one actual initial safety pilot, independently
     /// of whether the measured POST output itself was muted.
     /// Does not certify absence of leakage or authorize the next stage.
     pub fn inspect_initial_pilot(
         &self,
         captured: &post_ingress::FinishedPostCapture,
-        emitted: WrittenProbeSpan,
+        emitted: &WrittenProbeSpan,
         channel: usize,
         max_lag: usize,
     ) -> Result<PilotTake, DelayError> {
