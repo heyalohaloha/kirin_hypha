@@ -65,7 +65,8 @@ RuntimeStatus runtimeStatus (const reference_audition::Snapshot& runtime, const 
     else if (runtime.bSelected && state.playbackWait != PlaybackWait::unknown)
         result.status = playbackWaitText (state.playbackWait);
     else if (runtime.bSelected)
-        result.status = selected->auditionBuffered
+        // A prefetched page is not proof the selected role reached the output.
+        result.status = state.audibleHeard
             ? juce::String (hypha::reference_ui::roleLetter (runtime.audibleComparisonSlot)) + " AUDITION / PRE DELTA PAUSED"
             : "LOADING " + juce::String (hypha::reference_ui::roleLetter (runtime.audibleComparisonSlot))
                 + " AT PLAYHEAD / KEEP PLAYING";
