@@ -73,15 +73,13 @@ juce::Image View::createCaptureImage (int pixelWidth, int pixelHeight,
         frame.sessionCoverage = levelInspection.sessionCoverage;
         frame.haveSessionCoverage = levelInspection.haveSessionCoverage;
         frame.history = levelInspection.snapshot;
-        // A held chart must not be combined with meter scalars acquired on a later UI poll.
-        if (levelInspection.packetFrameAvailable)
-            frame.observatoryFrame = levelInspection.packetFrame;
-        if (levelInspection.chainSnapshot.count > 0u)
-        {
-            frame.chainSnapshot = levelInspection.chainSnapshot;
-            frame.chainPoints = levelInspection.chainPoints;
-            frame.chainSnapshotAvailable = true;
-        }
+        // Match the held evidence, including anything that was absent then.
+        // A later live meter or chain must not fill gaps in a frozen chart.
+        frame.frameAvailable = levelInspection.packetFrameAvailable;
+        frame.observatoryFrame = frame.frameAvailable ? levelInspection.packetFrame : KirinObservatoryFrame {};
+        frame.chainSnapshotAvailable = levelInspection.chainSnapshot.count > 0u;
+        frame.chainSnapshot = levelInspection.chainSnapshot;
+        frame.chainPoints = levelInspection.chainPoints;
     }
     else
         frame.history = historySnapshot != nullptr ? *historySnapshot : history;
