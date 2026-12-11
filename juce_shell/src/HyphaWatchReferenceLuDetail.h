@@ -21,7 +21,8 @@ inline KirinWatchReferenceLuDetailV1 capture (const reference_audition::Snapshot
     if (role == nullptr || current.zero != Zero::ready) return out;
     out.role = role == runtime.referenceSelection.get() ? 1u : 2u;
     out.zero_scope = role->cueLevelAvailable && std::isfinite (role->cueIntegratedLoudness) ? 1u : 2u;
-    if (! runtime.followA || ! role->followA || ! role->transportPositionValid || ! role->detailedMeasurement
+    if (window == Window::integrated || ! runtime.followA || ! role->followA
+        || ! role->transportPositionValid || ! role->detailedMeasurement
         || runtime.blindPhase != reference_audition::BlindPhase::inactive
         || role->blindPhase != reference_audition::BlindPhase::inactive) return out;
     const auto rate = role->detailedMeasurement->audio.sampleRateHz;
