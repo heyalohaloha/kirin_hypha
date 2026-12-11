@@ -35,24 +35,15 @@ pub mod local_blind_capture_protocol;
 pub mod local_blind_capture_result;
 pub mod log_bands;
 pub mod measure_ab_slots;
-#[path = "measure_analysis/auto_grid.rs"]
-pub mod measure_auto_grid;
+mod measure_analysis;
+pub use measure_analysis::{
+    measure_auto_grid, measure_contrast, measure_decay, measure_dynamics_timing,
+    measure_group_delay, measure_harmonics, measure_low_band, measure_processing_load,
+};
 pub mod measure_auto_inventory;
 pub mod measure_completed_document;
-#[path = "measure_analysis/contrast.rs"]
-pub mod measure_contrast;
-#[path = "measure_analysis/decay.rs"]
-pub mod measure_decay;
-#[path = "measure_analysis/dynamics.rs"]
-pub mod measure_dynamics_timing;
 pub mod measure_export;
-#[path = "measure_analysis/group_delay.rs"]
-pub mod measure_group_delay;
-#[path = "measure_analysis/harmonics.rs"]
-pub mod measure_harmonics;
 mod measure_json;
-#[path = "measure_analysis/low_band.rs"]
-pub mod measure_low_band;
 pub mod measure_presentation;
 pub mod measure_probe_delay;
 pub mod measure_probe_gate;
@@ -63,8 +54,6 @@ pub mod measure_probe_response;
 pub mod measure_probe_signal;
 pub mod measure_probe_stages;
 pub mod measure_probe_write;
-#[path = "measure_analysis/processing_load.rs"]
-pub mod measure_processing_load;
 pub mod measure_purpose_plan;
 pub mod measure_result_owner;
 pub mod measure_signal_curve_key;
