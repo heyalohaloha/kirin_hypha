@@ -171,7 +171,9 @@ fn another_worker_cannot_drop_board_and_owner_drop_does_not_reset_a() {
     let c = config(1);
     let mut a = MeasureEngine::new(c.rate, c.native().unwrap().layout).unwrap();
     let pcm = [0.1_f32; 480];
-    let a_pcm = pcm.map(f64::from);
+    // The A engine publishes counts on native 100 ms boundaries, not
+    // merely because a 240-frame Board packet was delivered.
+    let a_pcm = [0.1_f64; 9_600];
     let _ = a.push(&a_pcm);
     let before = a.total_frames();
 
@@ -198,7 +200,7 @@ fn another_worker_cannot_drop_board_and_owner_drop_does_not_reset_a() {
         kirin_hypha_ref_board_v1_drop(h);
     }
     let _ = a.push(&a_pcm);
-    assert_eq!(a.total_frames(), before + 240);
+    assert_eq!(a.total_frames(), before + 4_800);
 }
 
 #[test]
