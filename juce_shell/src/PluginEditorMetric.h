@@ -14,6 +14,9 @@ inline metric_needle::Frame preFacts (KirinHyphaProcessorBase& processor, metric
     result.face = face; result.ownIsPre = true;
     const auto zero = processor.sharedMetricZero (face, readable);
     result.context.playing = processor.isPlaying();
+    result.context.playbackRun = processor.liveComparePlaybackRun();
+    result.context.sampleRate = zero.rate;
+    result.context.channels = zero.channels;
     // The PRE record exposes a publisher and monotonic publication revision, not a separate
     // selection epoch. Conservatively repaint on each new record, including same-name selections.
     result.context.referenceIdentity = zero.publisher.toStdString();
@@ -26,6 +29,7 @@ inline metric_needle::Frame preFacts (KirinHyphaProcessorBase& processor, metric
     {
         KirinReferenceLiveMetricFrame live {};
         const auto state = processor.pollReferenceLiveMetrics (live, result.context.pairRevision);
+        result.liveMetricBusy = state == metric_needle::ReadStatus::busy;
         if (state == metric_needle::ReadStatus::ready
             && live.sample_rate == zero.rate && live.channels == zero.channels)
         {
