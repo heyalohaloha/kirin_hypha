@@ -46,6 +46,12 @@ inline bool valid (int field, int choice) noexcept
     return field >= 0 && field < fieldCount && choice >= 0 && choice < choiceLimit
         && labels[(size_t) field][(size_t) choice] != nullptr;
 }
+// RATE prose changed to the standard lowercase unit, not the saved project tokens.
+inline const char* storedChoice (int field, int choice) noexcept
+{
+    constexpr std::array<const char*, 4> rateTokens { "LIVE", "0.2 S", "0.5 S", "1 S" };
+    return field == rate ? rateTokens[(size_t) choice] : labels[(size_t) field][(size_t) choice];
+}
 class Preference final
 {
 public:
@@ -70,15 +76,19 @@ public:
         const auto value = get();
         for (int field = 0; field < fieldCount; ++field)
             if (value.selected[(size_t) field] != 0)
-                xml.setAttribute (keys[(size_t) field], labels[(size_t) field][(size_t) value.selected[(size_t) field]]);
+                xml.setAttribute (keys[(size_t) field], storedChoice (field, value.selected[(size_t) field]));
     }
     static Values read (const juce::XmlElement& xml)
     {
         Values value;
         for (int field = 0; field < fieldCount; ++field)
+        {
+            const auto stored = xml.getStringAttribute (keys[(size_t) field]);
             for (int choice = 0; valid (field, choice); ++choice)
-                if (xml.getStringAttribute (keys[(size_t) field]) == labels[(size_t) field][(size_t) choice])
+                if (stored == storedChoice (field, choice)
+                    || (field == rate && stored == labels[(size_t) field][(size_t) choice]))
                     value.selected[(size_t) field] = choice;
+        }
         return value;
     }
 private:
