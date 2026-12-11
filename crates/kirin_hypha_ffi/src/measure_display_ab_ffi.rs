@@ -76,6 +76,9 @@ impl KirinMeasureDisplayOwner {
         }
         self.ab_slots.presented_response = None;
         if self.accepted_response_frame().is_none() {
+            // An accepted document is immutable for this ticket. Do not
+            // rebuild a large rejected or absent RESPONSE every editor tick.
+            self.ab_slots.presented_response = Some((ticket, 0));
             return 0;
         }
         static LAST_TOKEN: AtomicU64 = AtomicU64::new(0);
@@ -90,6 +93,9 @@ impl KirinMeasureDisplayOwner {
     }
 
     fn set_presented_response(&mut self, slot: Slot, token: u64) -> bool {
+        if token == 0 {
+            return false;
+        }
         let Some((ticket, current_token)) = self.ab_slots.presented_response else {
             return false;
         };
