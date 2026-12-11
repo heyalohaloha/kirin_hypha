@@ -47,7 +47,7 @@ public:
     ReferenceComparisonSettings savedSettings();
     TargetService& targetService() noexcept { return targets; }
     bool chooseTarget (const juce::String&, std::uint64_t restoreEpoch = 0);
-    bool removeTarget (const juce::String&);
+    bool removeTarget (const juce::String&, std::uint64_t restoreEpoch);
     bool makeTarget();
    #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
     void setBeforeMakePublishForTest (std::function<void()> probe) { beforeMakePublish = std::move (probe); }

@@ -86,9 +86,10 @@ public:
         if (id.isNotEmpty() && ! state.collection.find (id)) return false;
         state.collection.selected = id; state.issue.clear(); publishSelection(); ++state.revision; return true;
     }
-    bool remove (const juce::String& id)
+    bool remove (const juce::String& id, std::uint64_t restoreEpoch = 0)
     {
         const juce::ScopedLock guard (mutex);
+        if (restoreEpoch != 0 && restoreEpoch != state.restoreEpoch) return false;
         if (! state.collection.find (id)) return false;
         auto& values = state.collection.items;
         values.erase (std::remove_if (values.begin(), values.end(), [&] (const auto& item) { return item.id == id; }), values.end());

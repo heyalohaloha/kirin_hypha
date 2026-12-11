@@ -419,10 +419,10 @@ bool ReferenceComparisonController::chooseTarget (const juce::String& id, std::u
     if (stateChanged) stateChanged();
     return true;
 }
-bool ReferenceComparisonController::removeTarget (const juce::String& id)
+bool ReferenceComparisonController::removeTarget (const juce::String& id, std::uint64_t restoreEpoch)
 {
     const juce::ScopedLock transaction (targetChoiceLock);
-    if (trialActive() || ! targets.remove (id)) return false;
+    if (trialActive() || ! targets.remove (id, restoreEpoch)) return false;
     visualPreferences->forgetTarget (id);
     return true;
 }

@@ -38,7 +38,7 @@ public:
         select.setComponentID ("reference-target-choice"); details.setComponentID ("reference-target-details");
         details.onClick = [this] { expanded = ! expanded; syncExpanded(); resized(); if (onLayoutChange) onLayoutChange(); };
         make.onClick = [this] { send ({ state.measuring ? Request::Action::cancel : Request::Action::make, {}, {} }); };
-        remove.onClick = [this] { send ({ Request::Action::remove, {}, state.collection.selected }); };
+        remove.onClick = [this] { send ({ Request::Action::remove, {}, state.collection.selected, state.restoreEpoch }); };
         select.onChange = [this] {
             const int at = select.getSelectedId() - 2;
             send ({ Request::Action::select, {}, at >= 0 && at < static_cast<int> (state.collection.items.size())
