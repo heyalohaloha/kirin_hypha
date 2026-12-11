@@ -49,7 +49,9 @@ inline Geometry geometry (int width, int height, const presentation::Context& c,
     g.next = clusterActions.removeFromRight (24); g.previous = clusterActions.removeFromRight (24);
     g.cluster = clusterActions;
     g.history = diagram.reduced (2, index <= 2 ? 2 : 0);
-    if (index >= 3 && ! all)
+    // A resize can briefly leave the old display density on a collapsed
+    // component. Keep the existing full-width history if panes cannot fit.
+    if (index >= 3 && ! all && g.history.getWidth() > 10 && g.history.getHeight() > 22)
     {
         auto envelopes = g.history;
         g.history = envelopes.removeFromBottom (20);
@@ -57,7 +59,7 @@ inline Geometry geometry (int width, int height, const presentation::Context& c,
         g.head = envelopes.withWidth ((envelopes.getWidth() - 8) * 2 / 5);
         g.tail = envelopes.withX (g.head.getRight() + 8).withWidth (envelopes.getRight() - g.head.getRight() - 8);
     }
-    if (all && index == 4)
+    if (all && index == 4 && g.history.getWidth() > 308)
     {
         g.loupe = g.history.withTrimmedLeft (g.history.getWidth() - 300);
         g.history = g.history.withWidth (g.history.getWidth() - 308);
