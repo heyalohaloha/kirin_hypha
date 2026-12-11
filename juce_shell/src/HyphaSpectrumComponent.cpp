@@ -230,12 +230,13 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
         return;
     }
     const auto continuity = absoluteObservation ? postContinuity : deltaContinuity;
+    const bool knownPost = absoluteObservation && continuity != 0u;
     uint32_t firstInBatch = 0u;
     // A proven POST seek can leave a previous lap first in the rolling batch.
     // Recover its new suffix, not arbitrary out-of-order packets in one lap.
-    if (absoluteObservation && continuity != 0u)
+    if (knownPost)
         for (uint32_t index = 1u; index < batch.count; ++index)
-            if (batch.frames[index].presentation_end_samples <= batch.frames[index - 1u].presentation_end_samples)
+            if (batch.frames[index].presentation_end_samples < batch.frames[index - 1u].presentation_end_samples)
                 firstInBatch = index;
     // A later poll can still carry the same old prefix. It is eligible
     // only if its suffix starts at or before an already accepted endpoint.
@@ -247,8 +248,8 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
         const auto& frame = batch.frames[index];
         if (! validSnapshot (frame, absoluteObservation)
             || ! sameLayoutDefinition (frame, batch.latest)
-            || (index > firstInBatch && frame.presentation_end_samples
-                <= batch.frames[index - 1u].presentation_end_samples))
+            || (index > firstInBatch && (frame.presentation_end_samples < batch.frames[index - 1u].presentation_end_samples
+                || (! knownPost && frame.presentation_end_samples == batch.frames[index - 1u].presentation_end_samples))))
         {
             return;
         }
