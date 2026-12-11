@@ -11,7 +11,7 @@ use std::{
 
 use super::ProbeRunBinding;
 use kirin_measure::{
-    measure_probe_post_mute::PostOutputReceipt, measure_probe_signal::max_capture_frames,
+    measure_probe_post_mute::PostCaptureClear, measure_probe_signal::max_capture_frames,
 };
 
 const OPEN: u8 = 0;
@@ -171,7 +171,7 @@ impl PostIngress {
         first_frame: u64,
         channels: usize,
         callback_ns: u64,
-        cleared_output: PostOutputReceipt,
+        cleared_output: &PostCaptureClear,
         pcm: &[f32],
     ) -> bool {
         if binding != self.binding
@@ -186,14 +186,16 @@ impl PostIngress {
             return false;
         };
         if callback_ns <= self.last_callback_ns
-            || !cleared_output.confirms_cleared_callback(
-                self.binding.trial.route,
-                self.rate,
-                callback_ns,
-            )
             || channels != self.channels
             || !pcm.len().is_multiple_of(self.channels)
             || frames > MAX_CALLBACK_FRAMES
+            || !cleared_output.confirms(
+                self.binding.trial.route,
+                self.rate,
+                callback_ns,
+                frames as u32,
+                channels,
+            )
             || first_frame != self.next
             || end > self.frame_limit
             || pcm.iter().any(|sample| !sample.is_finite())

@@ -43,6 +43,31 @@ impl PostOutputReceipt {
     }
 }
 
+/// One completed clear of the exact POST callback shape. No caller can
+/// attach a prior mute receipt to a different frame/channel count.
+pub struct PostCaptureClear {
+    receipt: PostOutputReceipt,
+    frames: u32,
+    channels: usize,
+}
+
+impl PostCaptureClear {
+    pub fn confirms(
+        &self,
+        route: Route,
+        rate: u32,
+        callback_ns: u64,
+        frames: u32,
+        channels: usize,
+    ) -> bool {
+        self.frames == frames
+            && self.channels == channels
+            && self
+                .receipt
+                .confirms_cleared_callback(route, rate, callback_ns)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PostMute {
     state: State,
@@ -95,6 +120,27 @@ impl PostMute {
         }
         self.release_requested = true;
         true
+    }
+
+    /// Same U02 processing, with the actual cleared buffer shape bound to
+    /// its receipt. This certifies neither stimulus arrival nor leak safety.
+    pub fn clear_output_for_capture(
+        &mut self,
+        out: &mut [&mut [f32]],
+        frames: u32,
+        observed_rate: Option<u32>,
+        observed_route: Option<Route>,
+        callback_ns: Option<u64>,
+    ) -> (PostOutputReceipt, Option<PostCaptureClear>) {
+        let channels = out.len();
+        let receipt = self.clear_output(out, frames, observed_rate, observed_route, callback_ns);
+        let evidence = (receipt.status == PostMuteStatus::Muted && receipt.ready.is_some())
+            .then_some(PostCaptureClear {
+                receipt,
+                frames,
+                channels,
+            });
+        (receipt, evidence)
     }
 
     /// Invoke after POST has consumed the input. Idle never reads or modifies
