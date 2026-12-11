@@ -3,6 +3,7 @@
 #include "ReferenceVisualTimeline.h"
 #include "ReferenceDynamicsRange.h"
 #include "ReferenceAnalysis.h"
+#include "ReferenceBoardObservation.h"
 #include <array>
 #include <functional>
 namespace hypha::reference_audition
@@ -12,7 +13,11 @@ class VisualObservation final : private juce::Thread
 {
 public:
     using Binding = std::function<VisualBinding()>;
-    explicit VisualObservation (Binding, std::shared_ptr<ReferenceAnalysis> = std::make_shared<ReferenceAnalysis>());
+    using BoardDemand = std::function<ReferenceBoardObservation::Demand()>;
+    using BoardProof = std::function<std::optional<ReferenceBoardObservation::Proof> (
+        const VisualBinding&, std::int64_t hostStart, std::int64_t mappedSourceStart, int frames)>;
+    explicit VisualObservation (Binding, std::shared_ptr<ReferenceAnalysis> = std::make_shared<ReferenceAnalysis>(),
+                                BoardDemand = {}, BoardProof = {});
     ~VisualObservation() override;
     void configure (double sampleRate, int channels);
     void setPresented (bool);
@@ -56,6 +61,8 @@ private:
     std::shared_ptr<ReferenceAnalysis> analysis;
     ReferenceAnalysis::Lease admission;
     Binding binding;
+    const BoardDemand boardDemand;
+    const BoardProof boardProof;
     VisualTimeline timeline;
     std::shared_ptr<const VisualTimeline> published;
     std::unique_ptr<juce::AudioFormatReader> reader;
@@ -83,7 +90,7 @@ private:
     void run() override;
     void clearMeters();
     bool resetMeters();
-    void consumePair (const Block&);
+    void consumePair (const Block&, ReferenceBoardObservation&);
     void consumeKirin (const Block&, int rate);
     void publish();
 };
