@@ -367,7 +367,6 @@ pub fn spawn_io_thread_post(
                 Instant::now(),
                 &record_sm,
                 &signal_state,
-                recording.is_some(),
                 &pair_release_notice,
                 &paired_pre_target,
                 project_hash_ref,
