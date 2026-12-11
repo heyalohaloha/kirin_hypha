@@ -341,7 +341,6 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
         ? *selectedSource->measurementSummary->maximumTruePeakDbtp : unavailable();
     KIRIN_REFERENCE_STAGE_FOR_TEST (this, "blind_preparation");
     serviceBlindPreparation (configuration, *candidate, *cue, selectedSource, next, &prepared.versionPosition);
-    if (versionComparison && candidate->sourceKind == "work_version") rememberVersionMount (*selectedSource);
     {
         const juce::ScopedLock lock (stateLock);
         if (requestedConfiguration.generation != configuration.generation
@@ -367,6 +366,9 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
             songBankRetiringSinceMs = juce::jmax<std::int64_t> (1, juce::Time::currentTimeMillis());
         }
     }
+    // This worker-owned mount cache must describe the published Version,
+    // not an abandoned selection rejected by the check above.
+    if (versionComparison && candidate->sourceKind == "work_version") rememberVersionMount (*selectedSource);
     // Record only a selection that passed the generation check and was
     // published. Writing outside stateLock keeps file I/O off that lock.
     KIRIN_REFERENCE_STAGE_FOR_TEST (this, "adoption_write");
