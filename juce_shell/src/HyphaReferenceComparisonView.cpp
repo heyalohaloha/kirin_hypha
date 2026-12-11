@@ -49,12 +49,23 @@ void ComparisonView::update (std::shared_ptr<const reference_audition::VisualTim
 {
     context = presentation; hidden = concealed; preferences = std::move (saved);
     emptyMessage = std::move (message);
-    if (concealed) { data.reset(); waveformCache = {}; setTitle ({}); return; }
+    if (concealed)
+    {
+        data.reset();
+        waveformCache = {};
+        cacheRevision = 0;
+        pointedTime = dragAnchor = -1;
+        pointer = { -1.0f, -1.0f };
+        setTitle ({});
+        return;
+    }
     data = std::move (next); position = currentPosition;
     if (data && data->binding.key != key)
     {
         key = data->binding.key; following = true; start = 0; end = std::min (12.0, data->duration());
         cacheRevision = 0;
+        pointedTime = dragAnchor = -1;
+        pointer = { -1.0f, -1.0f };
         const auto choice = preferences ? preferences->get() : reference_audition::VisualViewChoice {};
         if (choice.valid() && data->binding.source && data->binding.aligned
             && choice.sourceHash == data->binding.source->sourceFileSha256 && choice.end <= data->duration())
@@ -245,7 +256,7 @@ void ComparisonView::paint (juce::Graphics& g)
     if (getHeight() >= 65) text_style::drawEllipsized (g, heading, juce::Rectangle<int> (7, 3, juce::jmax (0, getWidth() - 76), 18), juce::Justification::centredLeft);
     if (!data || !data->binding.overview || !data->binding.overview->waveform)
     { text_style::drawEllipsized (g, emptyMessage, getLocalBounds().reduced (6, 1), juce::Justification::centred); return; }
-    if (cacheRevision != data->revision) rebuild();
+    if (!waveformCache.isValid() || cacheRevision != data->revision) rebuild();
     if (waveformCache.isValid()) g.drawImageAt (waveformCache, int(waveform.getX()), int(waveform.getY()));
     g.setColour (COL_TEXT_SECONDARY);
     if (waveform.getHeight() >= 24) text_style::drawText (g, "A", juce::Rectangle<float> (4, waveform.getY(), 12, waveform.getHeight()*0.5f), juce::Justification::centred);
