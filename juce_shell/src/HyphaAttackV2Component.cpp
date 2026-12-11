@@ -12,9 +12,15 @@ bool AttackComponent::setNavigationV2 (const KirinSnapshotHeader& h,
     const auto before = v2->navigationHeader();
     if (! v2->navigate (h, keys, post, pre, now, realtime)) return false;
     analysisUnavailable.clear();
-    if (before.source.generation != 0 && (! attack_v2::sameSource (before.source, h.source)
-        || before.authority_revision != h.authority_revision || before.target != h.target
-        || h.cutoff_sample < before.cutoff_sample)) evidenceV2.reset();
+    if (before.source.generation != 0)
+    {
+        // State::navigate discards the selection on this exact source cut.
+        // The widget's old value-axis coordinates belong to that selection too.
+        const auto retired = ! attack_v2::sameSource (before.source, h.source)
+            || before.authority_revision != h.authority_revision || h.cutoff_sample < before.cutoff_sample;
+        if (retired) { selectionLaneV2 = -1; selectionPlotV2 = {}; }
+        if (retired || before.target != h.target) { evidenceV2.reset(); evidenceScrollV2 = 0; }
+    }
     resizeV2(); repaint(); return true;
 }
 bool AttackComponent::setSummarySnapshotV2 (const KirinAttackBandSummaryV2& p, double now)
