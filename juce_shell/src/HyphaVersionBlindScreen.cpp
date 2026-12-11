@@ -8,6 +8,7 @@ blind_ui::Screen versionBlindScreen (const State& state)
     const bool revealed = state.blindPhase == BlindPhase::revealed;
     const bool active = state.blindPhase == BlindPhase::active;
     const bool bypassed = state.playbackWait == PlaybackWait::postBypassed;
+    const auto bypassReason = juce::String::fromUTF8 (u8"POST BYPASSED — ENABLE POST TO COMPARE");
     const bool bothHeard = state.blindStimulusOneHeard && state.blindStimulusTwoHeard;
     screen.title = revealed ? "BLIND RESULT" : "VERSION BLIND";
     if (state.blindPhase == BlindPhase::invalidated)
@@ -15,7 +16,7 @@ blind_ui::Screen versionBlindScreen (const State& state)
     else if (state.versionMediaWaiting)
         screen.instruction = "CHECKING";
     else if ((state.versionBlindArmed || active) && bypassed)
-        screen.instruction = "POST BYPASSED — ENABLE POST TO COMPARE";
+        screen.instruction = bypassReason;
     else if (active && state.blindPaused)
         screen.instruction = "Play the DAW to continue";
     else if ((state.versionBlindArmed || active) && state.playbackWait == PlaybackWait::postNotReporting)
@@ -45,7 +46,7 @@ blind_ui::Screen versionBlindScreen (const State& state)
     // Only while the trial runs; a stopped Blind keeps the generic refusal (a request it kept is not a switch).
     screen.sourceReason = ! (active || revealed) ? juce::String()
                         : state.versionMediaWaiting ? juce::String ("CHECKING")
-                        : bypassed ? juce::String ("POST BYPASSED — ENABLE POST TO COMPARE")
+                        : bypassed ? bypassReason
                         : state.blindPaused ? juce::String ("Play the DAW to continue")
                         : state.pendingBlindStimulus != 0 ? juce::String ("Switching the source") : juce::String();
     screen.sourceOneEnabled = ! bypassed && ! state.blindPaused && state.pendingBlindStimulus != 1;
