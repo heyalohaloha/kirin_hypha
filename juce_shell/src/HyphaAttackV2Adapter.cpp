@@ -80,7 +80,7 @@ juce::String unitFor (bool band, std::size_t index, std::uint8_t target)
 bool validSummary (const KirinAttackBandSummaryV2& s) noexcept
 {
     if (! validHeader (s.header) || s.header.kind != KIRIN_SNAPSHOT_BAND_SUMMARY
-        || s.header.struct_size != sizeof (s) || s.cohort_count > 8
+        || s.header.target > KIRIN_TARGET_DELTA || s.header.struct_size != sizeof (s) || s.cohort_count > 8
         || s.has_representative_pre > 1 || s.has_representative_post > 1) return false;
     const auto detail = [&] (const KirinAttackDetail& d) {
         return d.sample_rate == s.header.source.sample_rate && d.channels == s.header.source.channels
