@@ -275,6 +275,7 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
         : runtime.audibleComparisonSlot == 2 ? runtime.checkSelection.get()
         : runtime.audibleComparisonSlot == 3 ? runtime.referenceSelection.get() : nullptr;
     state.audibleHeard = callbackLive && runtime.transportPlaying && runtime.transportPositionValid
+        && runtime.renderedComparisonSlot == runtime.audibleComparisonSlot
         && heardRole != nullptr && heardRole->bSelected && heardRole->auditionBuffered;
     state.title = runtime.title;
     if (connected && processorRef.stereoWorkflowsSupported() && processorRef.licenseIsOs())
