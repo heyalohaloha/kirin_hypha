@@ -51,7 +51,7 @@ impl TimeBurstPlan {
             return Err(BurstPlanError::InvalidLevel);
         }
         let body_numerator = sample_rate_hz * BURST_CYCLES;
-        if body_numerator % CARRIER_HZ != 0 {
+        if !body_numerator.is_multiple_of(CARRIER_HZ) {
             return Err(BurstPlanError::NonCoherentLength);
         }
         let tone_start = quiet_before.get();

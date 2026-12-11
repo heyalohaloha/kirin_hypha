@@ -73,8 +73,7 @@ impl ImdDesignRecipe {
             ),
         };
         let mut seen = [0_u64; 6];
-        let mut n = 0;
-        for hz in carrier_hz.iter().chain(product_hz) {
+        for (n, hz) in carrier_hz.iter().chain(product_hz).enumerate() {
             let cycles = u64::from(*hz) * u64::from(frames);
             if 2 * *hz >= rate_hz || cycles % u64::from(rate_hz) != 0 {
                 return Err(ImdPlanError::NonCoherentOrOutsideBand);
@@ -84,7 +83,6 @@ impl ImdDesignRecipe {
                 return Err(ImdPlanError::CoincidentComponent);
             }
             seen[n] = bin;
-            n += 1;
         }
         Ok(PreparedImdRecipe {
             rate_hz,
