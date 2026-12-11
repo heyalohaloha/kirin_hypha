@@ -73,6 +73,10 @@ pub(super) fn facet<'a>(frame: &Frame<'a>) -> Option<Facet<'a>> {
 }
 
 impl WatchView {
+    pub(super) fn is_run_summary(self) -> bool {
+        self.domain == "time" && self.page == "run" && self.target == "absolute"
+    }
+
     pub(super) fn is_time_or_level_pair(self) -> bool {
         self.target == "delta"
             && ((self.domain == "time" && matches!(self.page, "history" | "live"))

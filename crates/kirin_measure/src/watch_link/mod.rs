@@ -6,6 +6,8 @@ pub use display::LocalWatchDisplay;
 mod focus;
 mod meter_display;
 mod meter_pre_space;
+mod meter_run_summary;
+pub use meter_run_summary::RunSummaryInput;
 mod mix_display;
 mod owned_file;
 mod permission;
@@ -113,6 +115,7 @@ struct Metadata {
     reference_series: reference_series::SeriesState,
     playback_passes: Option<Arc<PlaybackPasses>>,
     spectrum_compare: Option<Arc<spectrum_compare::StampedCompare>>,
+    meter_run_summary: Option<Arc<meter_run_summary::StampedRun>>,
     time_pair_proof: Option<Arc<time_pair_proof::StampedTimePair>>,
     spectrum_marks: Option<Arc<spectrum_marks::StampedMarks>>,
     spectrum_psb: Option<Arc<spectrum_psb::StampedPsb>>,
@@ -283,6 +286,7 @@ impl WatchMetadata {
             if blind || row.opened != opened || row.view != view {
                 row.spectrum_compare = None;
                 row.time_pair_proof = None;
+                row.meter_run_summary = None;
                 row.spectrum_marks = None;
                 row.spectrum_psb = None;
                 row.spectrum_low_peaks = None;
