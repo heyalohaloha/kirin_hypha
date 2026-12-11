@@ -1,12 +1,12 @@
 //! Optional W5 LEVEL exchange beside, never within, the legacy TIME history.
 //! All IO stays on the already-owned PRE/POST endpoint worker.
+use super::publisher::FileStamp;
 use super::{
     w5_level_reader::{self, W5LevelDelta, W5LevelPoint},
     *,
 };
 use crate::meter_session::{TimeRawPoint, TimeWirePoint};
 use crate::watch_playback_pass::w5::{meter_window::W5MeasuredPoint, W5Binding};
-use std::io::Read;
 use std::time::Instant;
 
 const FILE: &str = "w5_level_history.json";
@@ -24,7 +24,7 @@ pub(super) struct Envelope {
 
 #[derive(Default)]
 pub(super) struct Writer {
-    last: Option<(PathBuf, Envelope)>,
+    last: Option<(PathBuf, Envelope, FileStamp)>,
 }
 
 impl Writer {
@@ -53,11 +53,12 @@ impl Writer {
         let path = dir.join(FILE);
         match fs::symlink_metadata(&path) {
             Ok(metadata) if !metadata.is_file() => return,
-            Ok(_)
-                if self
-                    .last
-                    .as_ref()
-                    .is_some_and(|(old_path, old)| *old_path == path && *old == envelope) =>
+            Ok(metadata)
+                if self.last.as_ref().is_some_and(|(old_path, old, stamp)| {
+                    *old_path == path
+                        && *old == envelope
+                        && FileStamp::from_metadata(&metadata).as_ref() == Some(stamp)
+                }) =>
             {
                 return
             }
@@ -67,40 +68,20 @@ impl Writer {
         let Ok(bytes) = serde_json::to_vec(&envelope) else {
             return;
         };
-        if bytes.len() as u64 <= MAX_EXCHANGE_BYTES
-            && crate::atomic_file::write_bytes_atomic_metadata(&path, &bytes).is_ok()
-        {
-            self.last = Some((path, envelope));
+        if bytes.len() as u64 > MAX_EXCHANGE_BYTES {
+            return;
+        }
+        if let Ok(written) = crate::atomic_file::write_bytes_atomic_metadata(&path, &bytes) {
+            if let Some(stamp) = FileStamp::confirmed_write(&written, &path) {
+                self.last = Some((path, envelope, stamp));
+            }
         }
     }
 }
 
 pub(super) fn read(target: &MeterHistoryTarget, identity: &wire::PreIdentity) -> Option<Envelope> {
     target.post_binding.as_ref()?;
-    let path = target.instance_dir.join(FILE);
-    if !fs::symlink_metadata(&path).ok()?.is_file() {
-        return None;
-    }
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = options.open(&path).ok()?;
-    let metadata = file.metadata().ok()?;
-    if !metadata.is_file() || metadata.len() > MAX_EXCHANGE_BYTES {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_EXCHANGE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > MAX_EXCHANGE_BYTES {
-        return None;
-    }
-    let envelope: Envelope = serde_json::from_slice(&bytes).ok()?;
+    let envelope: Envelope = wire::read_bounded_json(&target.instance_dir.join(FILE)).ok()?;
     (envelope.schema == SCHEMA
         && envelope.pre_instance == identity.instance_id
         && !envelope.watch_owner.is_empty()
