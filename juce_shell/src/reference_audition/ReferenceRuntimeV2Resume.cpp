@@ -403,6 +403,7 @@ void RuntimeV2Controller::observeVersionRemount (
         && versionReattachIntent->intent.waiting (selection.generation, Intent::Clock::now())
         && revision > versionReattachIntent->intent.omissionRevision
         && versionReattachIntent->intent.source.sameAudio (actual)
+        && physical.deviceId == actual.device
         && versionReattachIntent->intent.source.device != physical.deviceId)
     {
         versionReattachIntent->intent.evidence = Intent::MediaEvidence::remountedDevice;
