@@ -3,6 +3,7 @@
 use super::{AutoItem, AUTO_ORDER};
 use crate::measure_export::{valid_capture_plan, valid_pair_identity, MeasureDocument, SignalKind};
 use crate::measure_presentation::MeasureState;
+use crate::measure_probe_signal::RESPONSE_FRAMES;
 use crate::measure_result_owner::{
     adapter::{MeasureResultAdapter, RunFailure, RunProgress, RunState},
     MeasureRunContext, MeasureTicket,
@@ -10,7 +11,11 @@ use crate::measure_result_owner::{
 use std::num::NonZeroU32;
 
 const MAX_RECIPES: usize = 64;
-const MAX_RETAINED_POINTS: usize = 16_384;
+// Keep the full single-sweep grids for PRE, POST, difference, phase, and
+// delay in addition to the original budget for independent small recipes.
+// These are raw measurements, not the smaller display-grid approximation.
+const RESPONSE_GRID_POINTS: usize = RESPONSE_FRAMES as usize / 2 + 1;
+const MAX_RETAINED_POINTS: usize = 5 * (RESPONSE_GRID_POINTS + 1) + 16_384;
 
 pub struct AutoRecipe {
     pub item: AutoItem,
@@ -373,7 +378,7 @@ impl AutoRecipeLedger {
             return AutoRecipeState::Partial;
         }
         let pending = self.recipes[self.next..].iter().any(|r| r.covers(item));
-        let accepted = self.receipts.iter().any(|r| has_facts(r));
+        let accepted = self.receipts.iter().any(&has_facts);
         let unavailable = self.unavailable[item as usize]
             || self
                 .receipts

@@ -19,12 +19,12 @@ static juce::String pagePlaying (int page, int heard)
 }
 
 // 鳴っていた役を Kirin OS の公開が変えた（1）・外した（2）ので A へ戻したことを言う行。
-juce::String publicationReturnLine (int change, int slot)
+juce::String publicationReturnLine (int change, int slot, const juce::String& waiting)
 {
     const auto letter = juce::String (roleLetter (slot));
-    return change == 1 ? letter + (slot == 1 ? ": KIRIN OS CHANGED THE VERSION" : ": KIRIN OS CHANGED THE SECTION")
-                             + " / PRESS " + letter + " TO HEAR IT"
-                       : letter + ": REMOVED IN KIRIN OS / CHOOSE AGAIN";
+    if (change != 1) return letter + ": REMOVED IN KIRIN OS / CHOOSE AGAIN";
+    const auto changeText = letter + (slot == 1 ? ": KIRIN OS CHANGED THE VERSION" : ": KIRIN OS CHANGED THE SECTION");
+    return changeText + " / " + (waiting.isNotEmpty() ? waiting : "PRESS " + letter + " TO HEAR IT");
 }
 
 // C の SONG が使えない・一部だけの理由（2026-11-12）：C の曲全体の値が無い（CUE の値で比べている）、A が DAW の
@@ -191,9 +191,13 @@ static StatusLine composeStatusLine (const State& state, bool returnInFooter)
     const auto letter = juce::String (roleLetter (slot));
     // Kirin OS の公開が鳴っていた区間を変えた・外したので A に戻した（2026-11-11）：理由と、どうすれば聴けるかを言う。
     // 変えた後の区間・Version が鳴らせない（確かめられない・読めない）なら「押せば聴ける」と言わず、下の理由と直し方を出す。
-    if (state.publicationReturn == 2
-        || (state.publicationReturn == 1 && kindOf (step) != StatusKind::unable && state.readiness != Readiness::rejected))
-        return { StatusKind::waiting, publicationReturnLine (state.publicationReturn, slot) };
+    if (state.publicationReturn == 2)
+        return { StatusKind::waiting, publicationReturnLine (2, slot) };
+    if (state.publicationReturn == 1 && kindOf (step) != StatusKind::unable && state.readiness != Readiness::rejected)
+    {
+        const auto next = step == SourceStep::ready ? juce::String() : stageLine (step, slot);
+        return { StatusKind::waiting, publicationReturnLine (1, slot, next) };
+    }
     // B の画面：Kirin OS の新しい公開を読めず前のまま、または曲を外した（名前と直し方）。B は前の公開で鳴らせる。
     if (slot == 3 && state.publicationIssue.isNotEmpty()) return { StatusKind::unable, state.publicationIssue };
     // 見ている役の曲を Kirin OS が準備しているあいだは、Kirin OS の言う理由と進み具合を出す（確かめられない

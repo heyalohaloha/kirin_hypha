@@ -54,7 +54,7 @@ bool versionAuditionHeard (const State&) noexcept;
 bool versionSourceShowsLiveA (const State&) noexcept;
 StatusLine referenceStatusLine (const State&, bool returnInFooter = false);
 // 鳴っていた役を Kirin OS の公開が変えた（1）・外した（2）ので A へ戻したことを言う行（「B: KIRIN OS CHANGED THE SECTION / ...」）。
-juce::String publicationReturnLine (int change, int slot);
+juce::String publicationReturnLine (int change, int slot, const juce::String& waiting = {});
 // Kirin OS の準備の状態（まだ聴けない曲）の言い方。B の一覧の短い語と、状態の行の「理由 / 直し方」。
 // 聴ける曲・Kirin OS から届いていない曲は空。確かめられない曲（preparationFailed）は「できない」。
 juce::String preparationWord (const reference_audition::RuntimeSongPreparation&);

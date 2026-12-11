@@ -39,6 +39,8 @@ float logX (double hz, double minimumHz, double maximumHz, juce::Rectangle<float
 
 juce::String clock (double seconds)
 {
+    if (! std::isfinite (seconds) || seconds > static_cast<double> (std::numeric_limits<int>::max()))
+        return juce::String::fromUTF8 (u8"—");
     const auto whole = static_cast<int> (std::floor (std::max (0.0, seconds)));
     return juce::String (whole / 60) + ":" + juce::String (whole % 60).paddedLeft ('0', 2);
 }
@@ -90,11 +92,18 @@ juce::String songALegend (int slots)
 
 bool kirinComparable (const State& state) noexcept
 {
-    if (! state.aKirin || ! state.cueKirin || state.aKirin->centersHz.size() != state.cueKirin->centersHz.size()
-        || state.cueKirin->medianDb.size() != state.cueKirin->centersHz.size())
+    if (! state.aKirin || ! state.cueKirin) return false;
+    const auto& a = *state.aKirin;
+    const auto& c = *state.cueKirin;
+    const auto count = a.centersHz.size();
+    if (count == 0 || c.centersHz.size() != count || a.medianDb.size() != count || c.medianDb.size() != count)
         return false;
-    for (size_t band = 0; band < state.aKirin->centersHz.size(); ++band)
-        if (std::abs (state.aKirin->centersHz[band] / state.cueKirin->centersHz[band] - 1.0) > 1.0e-3) return false;
+    for (size_t band = 0; band < count; ++band)
+    {
+        const auto aHz = a.centersHz[band], cHz = c.centersHz[band];
+        if (! std::isfinite (aHz) || ! std::isfinite (cHz) || aHz <= 0.0 || cHz <= 0.0
+            || std::abs (aHz / cHz - 1.0) > 1.0e-3) return false;
+    }
     return true;
 }
 
@@ -103,8 +112,11 @@ bool paintCueSpectrum (juce::Graphics& g, juce::Rectangle<float> area, const Sta
 {
     // C の Cue の値があるときだけ。A の窓がまだ足りなければ C だけを描き、A は「集めています」と出す。
     if (! state.separateComparisons || state.comparisonSlot != 2 || ! state.cueKirin) return false;
-    help::note (area, state.song.shown ? help_text::songSpectrum : help_text::cueSpectrum);
     const auto& cue = *state.cueKirin;
+    const auto count = cue.centersHz.size();
+    if (count == 0 || cue.medianDb.size() != count || cue.p10Db.size() != count || cue.p90Db.size() != count)
+        return false;
+    help::note (area, state.song.shown ? help_text::songSpectrum : help_text::cueSpectrum);
     const auto gain = chartGainDb (state);
     const bool matched = std::isfinite (gain);
     const auto shift = matched ? gain : 0.0;
@@ -315,8 +327,12 @@ void paintCueBar (juce::Graphics& g, juce::Rectangle<int> area, const State& sta
     const auto x = [&track, duration] (double seconds)
     { return track.getX() + static_cast<float> (juce::jlimit (0.0, 1.0, seconds / duration)) * track.getWidth(); };
     g.setColour (COL_MUTED.withAlpha (0.16f));
-    for (double tick = 10.0; tick < duration; tick += 10.0)  // 10 秒ごとの目盛り
-        g.drawVerticalLine (juce::roundToInt (x (tick)), track.getY() + track.getHeight() * 0.55f, track.getBottom());
+    // Ten-second divisions remain the base grid. Coarsen by whole divisions
+    // when a long take would otherwise redraw many ticks at the same pixel.
+    const auto visibleTicks = juce::jlimit (1, 80, static_cast<int> (track.getWidth() / 8.0f));
+    const auto tickStep = 10.0 * std::max (1.0, std::ceil (duration / (10.0 * visibleTicks)));
+    for (int i = 1; i <= visibleTicks && i * tickStep < duration; ++i)
+        g.drawVerticalLine (juce::roundToInt (x (i * tickStep)), track.getY() + track.getHeight() * 0.55f, track.getBottom());
     const auto cue = follow ? track : juce::Rectangle<float>::leftTopRightBottom (x (state.cueStartSeconds), track.getY(),
                                           std::max (x (state.cueEndSeconds), x (state.cueStartSeconds) + 2.0f), track.getBottom());
     if (song)

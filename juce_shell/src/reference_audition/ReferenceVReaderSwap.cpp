@@ -299,9 +299,11 @@ void RuntimeV2Controller::serviceVReaderSwap (SwapClock::time_point now)
         if (!proof || swapSerial == UINT64_MAX) return;
         if (t.staged)
         {
-            if (t.standby == activePages.load()
-                || t.standby->tryRetireVersion (t.staged->open) != AudioPages::Retirement::released) return;
-            t.reservation = requestBankRetirementObservation (*t.standby);
+            const auto open = t.staged->open;
+            if (t.standby->openGeneration() == open
+                && (t.standby == activePages.load()
+                    || t.standby->tryRetireVersion (open) == AudioPages::Retirement::busy)) return;
+            t.reservation = {}; // the retired open generation is no longer usable
             t.staged.reset();
         }
        #if JUCE_MAC
@@ -309,7 +311,10 @@ void RuntimeV2Controller::serviceVReaderSwap (SwapClock::time_point now)
        #endif
         const juce::ScopedLock lock (stateLock);
         if (!ownsVReaderSwapLocked()) return;
-        if (!discardedBank) t.reservation = requestBankRetirementObservation (*t.standby);
+        // A single post-ownership request is enough. Replacing it again
+        // could discard an acknowledgement made between the two requests.
+        t.reservation = discardedBank ? PageRetirementObservation::Ticket {}
+                                      : requestBankRetirementObservation (*t.standby);
         t.worker.reset();
         pendingReads = t.plan.reads = std::make_shared<revision_detail::DeviceReadWindow> (t.deadline);
         t.serial = pendingSwap = ++swapSerial;

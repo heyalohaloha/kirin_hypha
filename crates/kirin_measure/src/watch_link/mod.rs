@@ -16,6 +16,11 @@ mod reference_compare;
 pub use reference_compare::ReferenceCompare;
 mod reference_lu;
 pub use reference_lu::{ReferenceLu, ReferenceLuWindow, ReferenceLuZero};
+mod reference_meters;
+pub use reference_meters::{ReferenceMeterInput, ReferenceMeters};
+#[cfg(test)]
+mod reference_meters_tests;
+mod reference_wire_parts;
 mod request;
 #[cfg(all(test, target_os = "macos"))]
 mod request_contention_tests;
@@ -80,6 +85,7 @@ struct Metadata {
     measurement: Option<Measurement>,
     reference_lu: Option<ReferenceLu>,
     reference_compare: Option<ReferenceCompare>,
+    reference_meters: Option<Arc<reference_wire_parts::StampedMeters>>,
     playback_passes: Option<Arc<PlaybackPasses>>,
     opened: Option<u64>,
     touched: Option<u64>,
@@ -141,6 +147,7 @@ impl WatchMetadata {
                     // Retire in the published row, not just the display cache.
                     // A tick between setters must never re-admit the old C data.
                     row.reference_compare = None;
+                    row.reference_meters = None;
                 }
                 row.reference_lu = observation;
             }
@@ -160,6 +167,28 @@ impl WatchMetadata {
                 Arc::make_mut(&mut current).reference_compare = observation;
             }
         }
+    }
+
+    /// Local message-thread producer. Wrong ownership/revision revokes instead of retaining.
+    pub fn set_reference_meters(&self, observation: Option<ReferenceMeters>) -> bool {
+        let Ok(mut current) = self.inner.lock() else {
+            return false;
+        };
+        let valid = observation.as_ref().is_none_or(|value| {
+            current
+                .reference_lu
+                .as_ref()
+                .is_some_and(|lu| lu.revision() == value.reference_revision)
+        });
+        if !valid || observation.is_none() {
+            if current.reference_meters.is_some() {
+                Arc::make_mut(&mut current).reference_meters = None;
+            }
+            return valid;
+        }
+        Arc::make_mut(&mut current).reference_meters =
+            observation.map(|value| Arc::new(reference_wire_parts::StampedMeters::new(value)));
+        true
     }
 
     pub fn set_window(&self, opened: Option<u64>, view: Option<WatchView>) {

@@ -38,11 +38,13 @@ juce::String compareText (const State& state)
         || ! cueComparisonWindowReady (state)) return {};
     const auto englishWindow = state.song.shown ? songALegend (state.song.aSlots) : aWindowLegend (state.aKirin->frames);
     if (state.song.shown && state.song.aSlots <= 0) return {};
-    const auto part = state.song.shown ? i18n::tr ("the whole song") : sectionName (state.cuePart);
+    const auto wholeC = state.song.shown || state.cueSubstitute == CueSubstitute::wholeSong
+        || state.cuePart == reference_audition::CuePart::whole;
     const auto time = state.song.shown ? englishWindow.fromLastOccurrenceOf (" ", false, false) : englishWindow.substring (7);
     const auto a = state.song.shown ? i18n::tr ("A from the start %1").replace ("%1", time)
         : i18n::tr ("A's last %1").replace ("%1", time.replace (" s", i18n::tr (" s")));
-    const auto c = state.song.shown ? i18n::tr ("C's whole song") : i18n::tr ("C's %1").replace ("%1", part);
+    const auto c = wholeC ? i18n::tr ("C's whole song")
+                         : i18n::tr ("C's %1").replace ("%1", sectionName (state.cuePart));
     const auto prefix = i18n::current() == i18n::Language::japanese ? juce::String (" ") : juce::String ("  /  ");
     return prefix + i18n::tr ("Compared: %1 and %2").replace ("%2", a).replace ("%1", c);
 }

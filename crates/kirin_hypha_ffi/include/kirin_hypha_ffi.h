@@ -27,7 +27,6 @@
  */
 #ifndef KIRIN_HYPHA_FFI_H
 #define KIRIN_HYPHA_FFI_H
-
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -36,6 +35,7 @@
 #include "kirin_hypha_reference_ffi.h"
 #include "kirin_hypha_record_binding_ffi.h"
 #include "kirin_hypha_measure_display_ffi.h"
+#include "kirin_hypha_watch_reference_ffi.h"
 #ifdef __cplusplus
 extern "C" {
 #endif

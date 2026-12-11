@@ -119,14 +119,25 @@ fn exact_range_role_and_generation_do_not_cross_receipts() {
         assert_eq!(read(h, 1, &mut out), OK);
         assert_eq!(out.identity[7], 60);
         assert_eq!(out.format[2], 1);
+        // The first native cell is truncated (-20..0) and 60 packets
+        // reach only 14,380. Two whole 4,800-frame cells are not 300 ms.
+        assert_eq!(out.warm_cells, 2);
+        assert_eq!(out.valid_bits & 1, 0);
+        assert_eq!(
+            kirin_hypha_ref_board_v1_push(h, pcm.as_ptr(), pcm.len(), &interval(61)),
+            OK
+        );
+        assert_eq!(read(h, 1, &mut out), OK);
+        assert_eq!(out.identity[7], 61);
+        assert_eq!(out.warm_cells, 3);
         assert_ne!(out.valid_bits & 1, 0);
         assert_eq!(
             (out.windows[0].host_start, out.windows[0].host_end),
-            (-20, 14_380)
+            (0, 14_400)
         );
         assert_eq!(
             (out.windows[0].source_start, out.windows[0].source_end),
-            (110, 14_510)
+            (130, 14_530)
         );
         let mut request = ReadRequest {
             size: 32,
@@ -151,7 +162,7 @@ fn exact_range_role_and_generation_do_not_cross_receipts() {
         assert_eq!(kirin_hypha_ref_board_v1_reset(h, &c, 2), OK);
         assert_eq!(read(h, 1, &mut out), STALE);
         assert_eq!(read(h, 2, &mut out), UNREADY);
-        let mut i = interval(61);
+        let mut i = interval(62);
         i.role = 2;
         i.rate = 96_000;
         i.generation = 2;
@@ -171,7 +182,9 @@ fn another_worker_cannot_drop_board_and_owner_drop_does_not_reset_a() {
     let c = config(1);
     let mut a = MeasureEngine::new(c.rate, c.native().unwrap().layout).unwrap();
     let pcm = [0.1_f32; 480];
-    let a_pcm = pcm.map(f64::from);
+    // The A engine publishes counts on native 100 ms boundaries, not
+    // merely because a 240-frame Board packet was delivered.
+    let a_pcm = [0.1_f64; 9_600];
     let _ = a.push(&a_pcm);
     let before = a.total_frames();
 
@@ -198,7 +211,7 @@ fn another_worker_cannot_drop_board_and_owner_drop_does_not_reset_a() {
         kirin_hypha_ref_board_v1_drop(h);
     }
     let _ = a.push(&a_pcm);
-    assert_eq!(a.total_frames(), before + 240);
+    assert_eq!(a.total_frames(), before + 4_800);
 }
 
 #[test]
@@ -208,7 +221,7 @@ fn withholding_an_unsettled_callback_clears_then_rewarms_only_the_new_span() {
         let pcm = [0.1_f32; 480];
         let mut out = Summary::default();
         assert_eq!(kirin_hypha_ref_board_v1_create(&config(1), &mut h), OK);
-        for seq in 1..=60 {
+        for seq in 1..=61 {
             assert_eq!(
                 kirin_hypha_ref_board_v1_push(h, pcm.as_ptr(), pcm.len(), &interval(seq)),
                 OK
@@ -217,13 +230,13 @@ fn withholding_an_unsettled_callback_clears_then_rewarms_only_the_new_span() {
         assert_eq!(read(h, 1, &mut out), OK);
         assert_ne!(out.valid_bits & 1, 0);
 
-        // Producer withholds callback 61 because the actual render was unsettled.
+        // Producer withholds callback 62 because the actual render was unsettled.
         // Model the worker invalidation without feeding an estimated gain.
         assert_eq!(kirin_hypha_ref_board_v1_reset(h, &config(2), 2), OK);
         assert_eq!(read(h, 1, &mut out), STALE);
         assert_eq!(read(h, 2, &mut out), UNREADY);
         assert_eq!(out.valid_bits, 0);
-        for seq in 62..=121 {
+        for seq in 63..=142 {
             let mut i = interval(seq);
             // Reset changes generation but retains the producer's sequence floor.
             i.generation = 2;
@@ -234,8 +247,17 @@ fn withholding_an_unsettled_callback_clears_then_rewarms_only_the_new_span() {
         }
         assert_eq!(read(h, 2, &mut out), OK);
         assert_ne!(out.valid_bits & 1, 0);
-        assert_eq!(out.windows[0].host_start, interval(62).host_start);
-        assert_eq!(out.windows[0].source_start, interval(62).source_start);
+        // The first whole cell of the new run starts at 19,200, after
+        // the truncated 14,860..19,200 segment; never borrow its prefix.
+        assert_eq!(out.warm_cells, 3);
+        assert_eq!(
+            (out.windows[0].host_start, out.windows[0].host_end),
+            (19_200, 33_600)
+        );
+        assert_eq!(
+            (out.windows[0].source_start, out.windows[0].source_end),
+            (19_330, 33_730)
+        );
         kirin_hypha_ref_board_v1_drop(h);
     }
 }

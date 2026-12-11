@@ -1,6 +1,7 @@
 #ifndef KIRIN_HYPHA_WATCH_METADATA_H
 #define KIRIN_HYPHA_WATCH_METADATA_H
 #include "kirin_hypha_ffi.h"
+#include "kirin_hypha_watch_reference_ffi.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
