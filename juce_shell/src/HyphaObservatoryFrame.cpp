@@ -301,6 +301,12 @@ void View::setW5Level (const KirinObservatoryFrame& frame, const KirinW5LevelDel
         repaint (bodyArea);
 }
 
+void View::expireW5Level()
+{
+    if (w5Level.clearIfExpired (juce::Time::getMillisecondCounterHiRes()))
+        repaint (bodyArea);
+}
+
 bool View::deltaFactsAvailable() const noexcept
 {
     return currentFactsAvailable()

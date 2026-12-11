@@ -84,6 +84,12 @@ void SpectrumComponent::setPsbSnapshot (const KirinPsbView& frame)
     if (psbObservation) repaint();
 }
 
+bool SpectrumComponent::canSharePsbDelta() const noexcept
+{
+    return isShowing() && psbObservation && ! absoluteObservation
+        && signalActive && deltaPsbAvailable && pairingLoopBlock != live_compare::LoopPairingBlock::auCycle;
+}
+
 void SpectrumComponent::setSignalActive (bool active)
 {
     if (signalActive == active) return;

@@ -124,6 +124,7 @@ public:
     void setLowScope (bool low);
     bool isLowScope() const noexcept { return lowScope; }
     void setPsbSnapshot (const KirinPsbView&);
+    bool canSharePsbDelta() const noexcept;
     bool isPsbObservation() const noexcept { return psbObservation; }
     bool isShapeObservationForTest() const noexcept { return shapeObservation; }
     bool isMidSideObservation() const noexcept { return midSideObservation; }

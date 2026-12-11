@@ -46,10 +46,15 @@ bool cueComparisonWindowReady (const State& state) noexcept
     return kirinComparable (state) && state.aKirin->frames >= minimumAFrames;
 }
 
+static bool heardComparison (const State& state) noexcept
+{
+    return state.bSelected && state.audibleHeard && state.audibleComparisonSlot == state.comparisonSlot;
+}
+
 double comparisonGainDb (const State& state) noexcept
 {
     if (state.comparisonMode == "original") return 0.0;
-    if (state.bSelected && state.audibleComparisonSlot == state.comparisonSlot) return state.appliedGainDb;
+    if (heardComparison (state)) return state.appliedGainDb;
     const auto source = state.followA ? state.wholeSongLoudness : state.cueLoudness;  // FOLLOW A は曲全体で合わせる
     return state.comparisonMode == "loudness_match" ? state.aWindowLoudness - (source + state.cueLoudnessOffsetLu)
                                                     : std::numeric_limits<double>::quiet_NaN();
@@ -206,7 +211,7 @@ juce::String matchReadout (const State& state)
     const auto value = "C " + gainText (displayGainDb (state, gain)) + " dB";
     // 合わせ方（MATCHED AND FIXED）は状態の行が言い、鳴っていることは色で分かる。2 度言うと読みが切れた（「MATCHED / C
     // −4.9 dB /…」2026-10-04、「MATCH済み / C −1.2…」2026-10-05）。鳴っていなければ鳴らすときの gain。
-    return state.bSelected && state.audibleComparisonSlot == 2 ? value : "ON PLAY: " + value;
+    return state.comparisonSlot == 2 && heardComparison (state) ? value : "ON PLAY: " + value;
 }
 
 namespace

@@ -344,8 +344,12 @@ void KirinHyphaEditor::refreshObservatory()
         observatoryView.setObservatoryFrame (frame, frameAvailable);
         observatoryView.clearChainObservation();
     }
-    refreshObservatoryW5 (observatoryView, processorRef, frame, frameAvailable && !retainPacket, watchTransient.base.has_value());
-    stageObservatoryWatchTimePair (observatoryView, processorRef, watchWindowId, informationBlockedByBlind(), observatoryDomain, frame, frameAvailable && ! retainPacket, watchTransient.base.has_value());
+    const bool watchBase = watchTransient.base.has_value(), comparisonHidden = informationBlockedByBlind();
+    if (retainPacket && ! comparisonHidden && ! watchBase && observatoryView.w5LevelVisible())
+        observatoryView.expireW5Level(); // Retain only the accepted packet on its existing deadline.
+    else
+        refreshObservatoryW5 (observatoryView, processorRef, frame, frameAvailable && ! retainPacket && ! comparisonHidden, watchBase);
+    stageObservatoryWatchTimePair (observatoryView, processorRef, watchWindowId, comparisonHidden, observatoryDomain, frame, frameAvailable && ! retainPacket, watchBase);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     spectrumView.setComparisonStatus (
         frameAvailable

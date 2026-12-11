@@ -39,6 +39,13 @@ public:
         return changed;
     }
 
+    bool clearIfExpired (double now) noexcept
+    {
+        if (! packet.mask || now < expires) return false;
+        packet = {};
+        return true;
+    }
+
     const KirinW5LevelDelta* current (const KirinObservatoryFrame& frame, double now) const noexcept
     {
         return packet.mask && now < expires && matches (packet, frame)

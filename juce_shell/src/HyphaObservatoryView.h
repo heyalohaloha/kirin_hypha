@@ -186,6 +186,7 @@ public:
     void setDeltaSnapshot (const KirinDelta&, bool available);
     void setObservatoryFrame (const KirinObservatoryFrame&, bool available);
     bool w5LevelVisible() const noexcept; void setW5Level (const KirinObservatoryFrame&, const KirinW5LevelDelta*);
+    void expireW5Level();
     const KirinObservatoryFrame& frameForPoll() const noexcept { return observatoryFrame; }
     void setLevelObservation (const KirinLevelSnapshot*, std::vector<KirinMeterHistoryEntry>,
                               const KirinChainPoint*, const KirinObservatoryFrame* fallback = nullptr);

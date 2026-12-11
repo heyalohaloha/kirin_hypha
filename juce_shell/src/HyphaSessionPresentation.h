@@ -54,6 +54,7 @@ public:
         observed = meter; haveObserved = true;
         if (observedReversal) { invalidate(); return Decision::invalidate; }
         const bool forward = same && frame->comparison_identity == acceptedBinding
+            && frame->comparison_generation == acceptedComparisonGeneration
             && frame->keep_first_pass_only == acceptedKeepFirstPass
             && frame->comparison_state == acceptedComparisonState
             && frame->comparison_reason == acceptedComparisonReason
@@ -83,6 +84,7 @@ public:
         haveAccepted = true;
         accepted = meter;
         acceptedBinding = frame->comparison_identity;
+        acceptedComparisonGeneration = frame->comparison_generation;
         acceptedKeepFirstPass = frame->keep_first_pass_only;
         acceptedComparisonState = frame->comparison_state;
         acceptedComparisonReason = frame->comparison_reason;
@@ -92,7 +94,7 @@ public:
     }
 private:
     KirinMeterSession accepted {}, observed {};
-    std::uint64_t acceptedBinding = 0;
+    std::uint64_t acceptedBinding = 0, acceptedComparisonGeneration = 0;
     unsigned acceptedKeepFirstPass = 0, acceptedComparisonState = 0;
     unsigned acceptedComparisonReason = 0, acceptedDeltaAvailable = 0;
     double acceptedAt = 0;

@@ -129,7 +129,9 @@ unsafe fn poll_spectrum_batch(
             engine.watch_share.observe_spectrum_psb(None);
         }
         let Some(snapshot) = engine.poll_spectrum_batch() else {
-            if watch_current.is_some() {
+            // try_view missed a busy lock, not an invalid observation. Enforce
+            // explicit withdrawal but don't clear or renew an eligible receipt.
+            if watch_current == Some(false) {
                 engine.watch_share.observe_spectrum_compare(None, 0);
             }
             return false;

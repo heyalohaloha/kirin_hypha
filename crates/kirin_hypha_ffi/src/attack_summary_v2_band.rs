@@ -2,7 +2,7 @@
 use super::poll::source_key;
 use super::*;
 use crate::attack_snapshot_classify::{classify_band_lanes, BandSideEvidence};
-use kirin_measure::attack_perception::band::AttackBand;
+use kirin_measure::attack_perception::band::{envelope_sample, AttackBand};
 use kirin_measure::attack_runtime::snapshot::{
     AttackObservationSnapshot, AttackSourceEvidence, AttackSourceKey,
 };
@@ -98,17 +98,7 @@ fn masks<const N: usize>(
     head: bool,
 ) -> [u8; N] {
     std::array::from_fn(|i| {
-        let rate = i64::from(local.sample_rate);
-        // The producer grid rounds microsecond spans to samples, including at 44.1 kHz.
-        let frames = |micros: i64| ((rate * micros + 500_000) / 1_000_000).max(1);
-        let (lead, span) = if head {
-            (frames(20_000), frames(60_000))
-        } else {
-            (0, frames(300_000))
-        };
-        let at = onset
-            .saturating_sub(lead)
-            .saturating_add(span * (2 * i as i64 + 1) / (2 * N as i64));
+        let at = envelope_sample(local.sample_rate, onset, head, i);
         u8::from(proof.is_some_and(|proof| {
             proof.validates_span(
                 band,
