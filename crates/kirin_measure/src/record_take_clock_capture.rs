@@ -154,6 +154,8 @@ impl RecordTakeTracker {
             && previous_generation == 0
             && previous_sequence > 0
             && watch_candidate == previous_sequence
+            // ACK may override its own forced edge; an explicit host LOOP may not.
+            && !host_loop_wrap
             && mapping_contiguous;
 
         let extended = if promote_watch_offline {

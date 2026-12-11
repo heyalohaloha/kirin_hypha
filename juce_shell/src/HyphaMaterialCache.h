@@ -201,9 +201,11 @@ struct Lifetime
 // the software renderer (`juce::LowLevelGraphicsSoftwareRenderer`) or through its pixels.
 inline juce::Image scratchImage (int width, int height)
 {
+    if (width <= 0 || height <= 0) return {};
     if (const auto store = juce::SharedResourcePointer<Store>::getSharedObjectWithoutCreating())
     {
         auto image = (*store)->scratch (width, height);
+        if (! image.isValid()) return {};
         const juce::Image::BitmapData pixels (image, juce::Image::BitmapData::writeOnly);
         for (int y = 0; y < pixels.height; ++y)
             std::memset (pixels.getLinePointer (y), 0, (size_t) (pixels.width * pixels.pixelStride));

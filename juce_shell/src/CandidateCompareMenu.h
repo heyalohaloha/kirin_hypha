@@ -6,9 +6,6 @@ void KirinHyphaEditor::showCandidateCompareMenu()
 {
     if (processorRef.isRecording() || processorRef.keepPhase() != KIRIN_KEEP_PHASE_IDLE)
     { showToast ("A/B: finish Record / Keep first"); return; }
-    liveCompareStartAfterReturnCandidate.clear();
-    liveCompareStartAfterReturnUntil = 0.0;
-    afterTail = {};  // a new A/B replaces V, C, B or Keep waiting for the old one's tail
     const auto original = processorRef.pairedPreInstanceId();
     if (original.isEmpty()) { showToast ("Choose the PRE first"); showCandidateMenu(); return; }
     juce::PopupMenu menu;
@@ -70,6 +67,14 @@ void KirinHyphaEditor::startCandidateConfirmed (const juce::String& pre2, std::u
 {
     const auto result = processorRef.startCandidateCompare (pre2, true, ticket);
     using S = hypha::live_compare::StartResult;
+    const bool willWait = waitForReturn && (result == S::returnRequired || result == S::returnPending);
+    if (result == S::started || willWait)
+    {
+        // Opening, dismissing or failing the menu is not a newer playback choice.
+        liveCompareStartAfterReturnCandidate.clear();
+        liveCompareStartAfterReturnUntil = 0.0;
+        afterTail = {};
+    }
     chainWatchMenu.opaque_pre2 = hypha::watch_reference_state::opaque ("pre2", pre2);
     chainWatchMenuTicket = ticket; chainWatchMenuUntil = nowSecs() + 10.0;
     chainWatchMenu.placement = 2u;
@@ -77,11 +82,11 @@ void KirinHyphaEditor::startCandidateConfirmed (const juce::String& pre2, std::u
     chainWatchMenu.reason = result == S::formatChanged ? 4u : result == S::returnRequired || result == S::returnPending ? 5u
         : result == S::comparisonBusy ? 3u : result == S::preUnavailable || result == S::notReady ? 2u
         : result == S::unsupportedLayout ? 8u : result == S::noPair ? 9u : result == S::preMultiMono ? 10u : 0u;
-    if (result == S::formatChanged) chainWatchMenu.format_state = 2u;
+    // The return retry reuses the menu row; it must not inherit an older format refusal.
+    chainWatchMenu.format_state = result == S::formatChanged ? 2u : 0u;
     const auto generation = processorRef.liveCompareStatus().sessionGeneration;
     const bool fault = refreshLiveCompare();  // a fault it just published is not covered by the bounce notice
-    if (waitForReturn && (result == hypha::live_compare::StartResult::returnRequired
-        || result == hypha::live_compare::StartResult::returnPending))
+    if (willWait)
     {
         observatoryView.onLiveCompareReturn();
         liveCompareStartAfterReturnUntil = nowSecs() + 10.0; afterTail = {};  // one waiting press at a time

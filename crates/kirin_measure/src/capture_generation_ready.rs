@@ -149,6 +149,11 @@ impl ProducerProgress {
         generation: &CaptureGeneration,
     ) -> (usize, usize) {
         let ready = ready_producer_count(base, generation);
+        if ready != 0 && ready == generation.members.len() * 2 {
+            // Both callers consume readiness before progress. Once every exact
+            // writer is ready, skip the additional preparation-only file reads.
+            return (ready, ready);
+        }
         // Only this generation's samples count. Readiness still comes from fresh claims,
         // never from a high-water mark.
         let samples =

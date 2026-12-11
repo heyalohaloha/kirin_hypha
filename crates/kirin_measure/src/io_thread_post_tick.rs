@@ -343,6 +343,8 @@ pub(super) fn run_tick(
             },
         );
         *delta_locked = next;
+        // Like the Active path, release the display lock before Watch/file publication.
+        drop(delta_locked);
 
         // B-027 段階 3-B α-7-1 / Step 6: pair_pre_name は閉路 1 tick の snapshot。
         // Q-A7 採用案 A (post.json schema 拡張による cross-instance 公開)。

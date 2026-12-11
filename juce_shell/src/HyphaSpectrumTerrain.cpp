@@ -376,8 +376,8 @@ bool paintLevelLandscape (juce::Graphics& g, juce::Rectangle<float> plot,
                           const absolute_spectrum::History& history, display_settings::Values settings,
                           float minimumHz, float maximumHz)
 {
-    if (history.size() < 2u || plot.getWidth() < minimumPlotWidth) return false;
-    const auto dpi = std::clamp (g.getInternalContext().getPhysicalPixelScaleFactor(), 1.0f, 4.0f);
+    if (history.size() < 2u || plot.isEmpty() || plot.getWidth() < minimumPlotWidth) return false;
+    const auto dpi = spectrum_display::cachePixelScale (g);
     const auto width = static_cast<int> (std::ceil (plot.getWidth() * dpi));
     const auto height = static_cast<int> (std::ceil (plot.getHeight() * dpi));
     auto image = material_cache::scratchImage (width, height);
