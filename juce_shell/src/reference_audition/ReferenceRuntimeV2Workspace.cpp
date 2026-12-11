@@ -394,8 +394,7 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             next.detailedMeasurement = measurement.measurement;
             next.measurementAvailable = true;
         }
-        // Cue の Kirin OS の値（ranges）。C の Match と B の追従に使う。V は曲全体の位置合わせで合わせる。
-        // 曲全体の範囲（SONG の比べる値）も同じ ranges から読む。
+        // ranges から C の MATCH・B の追従・SONG の値を読む。V は曲全体の位置を合わせる。
         if (! versionComparison)
         {
             const auto levels = readRangeLevels (root, *workspace, *candidate, *cue, *selectedSource);
