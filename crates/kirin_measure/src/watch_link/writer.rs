@@ -345,6 +345,11 @@ impl Writer {
         {
             meter_run_summary::append(&mut wire, &self.metadata, now, MAX_WATCH_BYTES);
         }
+        if !frame.blind && frame.opened.is_some() {
+            if let Some((view, _)) = frame.view {
+                time_sharp::append(&mut wire, &self.metadata, now, MAX_WATCH_BYTES, view);
+            }
+        }
         let reverse = (!defer_view).then(|| ReverseProjection {
             published_view: if selected[..count].iter().any(|(name, _)| *name == "view") {
                 frame

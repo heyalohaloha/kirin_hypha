@@ -73,6 +73,13 @@ pub(super) fn facet<'a>(frame: &Frame<'a>) -> Option<Facet<'a>> {
 }
 
 impl WatchView {
+    pub(super) fn is_sharp_time(self) -> bool {
+        self.domain == "time" && self.page == "sharp"
+    }
+    pub(super) fn is_sharp_needle(self) -> bool {
+        self.domain == "level" && self.page == "vu"
+    }
+
     pub(super) fn is_run_summary(self) -> bool {
         self.domain == "time" && self.page == "run" && self.target == "absolute"
     }
