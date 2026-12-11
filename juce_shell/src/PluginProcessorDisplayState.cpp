@@ -13,7 +13,9 @@
 
 void KirinHyphaProcessorBase::setObservatoryDomainPreference (uint8_t value)
 {
-    const uint8_t bounded = value < 5u ? value : uint8_t { 0 };
+    namespace obs = hypha::observatory;
+    const auto domainRole = role == Role::Post ? obs::Role::post : obs::Role::pre;
+    const auto bounded = obs::stateValue (obs::domainFromState (domainRole, value));
     if (preferredObservatoryDomain.exchange (bounded, std::memory_order_acq_rel) != bounded)
         updateHostDisplay (ChangeDetails {}.withNonParameterStateChanged (true));
 }

@@ -138,8 +138,11 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
             const int displayStateVersion = xml->getIntAttribute ("display_state_version", 0);
             if (displayStateVersion >= 2)
             {
-                restoredObservatoryDomain = (uint8_t) juce::jlimit (
-                    0, 4, xml->getIntAttribute ("observatory_domain", 0));
+                namespace obs = hypha::observatory;
+                const auto savedDomain = xml->getIntAttribute ("observatory_domain", 0);
+                if (savedDomain >= 0 && savedDomain <= obs::stateValue (obs::Domain::measure))
+                    restoredObservatoryDomain = obs::stateValue (obs::domainFromState (
+                        role == Role::Post ? obs::Role::post : obs::Role::pre, static_cast<uint8_t> (savedDomain)));
                 restoredObservatoryTarget = (uint8_t) juce::jlimit (
                     0, 1, xml->getIntAttribute ("observatory_target", 0));
                 restoredObservatoryTimeRange = (uint8_t) juce::jlimit (
