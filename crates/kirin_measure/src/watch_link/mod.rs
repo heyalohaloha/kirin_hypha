@@ -146,6 +146,7 @@ struct Metadata {
     meter_pre_needle: Option<Arc<meter_pre_needle::Stamp>>,
     time_pair_proof: Option<Arc<time_pair_proof::StampedTimePair>>,
     time_sharp: Option<Arc<time_sharp::Stamp>>,
+    last_time_sharp: Option<time_sharp::Receipt>,
     sharp_needle: Option<Arc<time_sharp::Stamp>>,
     spectrum_marks: Option<Arc<spectrum_marks::StampedMarks>>,
     spectrum_psb: Option<Arc<spectrum_psb::StampedPsb>>,

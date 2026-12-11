@@ -40,9 +40,19 @@ struct SharpWire {
     aperture_samples: u32,
     end_sample_exclusive: i64,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Receipt {
+    absolute: bool,
+    mode: u8,
+    channels: u8,
+    rate: u32,
+    epoch: i64,
+    endpoint: i64,
+}
+
 pub(super) struct Stamp {
     at: Instant,
-    identity: Option<(bool, u8, u32, i64, i64)>,
+    is_time: bool,
     json: String,
 }
 fn number(v: f64, min: f64, max: f64) -> Option<f64> {
@@ -105,18 +115,28 @@ impl WatchMetadata {
             && row.view.is_some_and(WatchView::is_sharp_time);
         let prior = row.time_sharp.as_deref();
         if let Some(p) = input.filter(|_| allowed) {
-            let identity = Some((p.absolute, p.mode, p.rate, p.epoch, p.endpoint));
+            let receipt = Receipt {
+                absolute: p.absolute,
+                mode: p.mode,
+                channels: p.channels,
+                rate: p.rate,
+                epoch: p.epoch,
+                endpoint: p.endpoint,
+            };
             let wire = p.wire();
-            if wire.is_some() && prior.is_some_and(|old| old.identity == identity) {
+            // A gap or a hidden view removes the projection, not the receipt.
+            if wire.is_some() && row.last_time_sharp == Some(receipt) {
                 return;
             }
             if let Some(json) = wire
                 .and_then(|v| serde_json::to_string(&v).ok())
                 .filter(|v| v.len() <= 2048)
             {
-                Arc::make_mut(&mut row).time_sharp = Some(Arc::new(Stamp {
+                let current = Arc::make_mut(&mut row);
+                current.last_time_sharp = Some(receipt);
+                current.time_sharp = Some(Arc::new(Stamp {
                     at: Instant::now(),
-                    identity,
+                    is_time: true,
                     json,
                 }));
                 return;
@@ -149,7 +169,7 @@ impl WatchMetadata {
             .map(|json| {
                 Arc::new(Stamp {
                     at: Instant::now(),
-                    identity: None,
+                    is_time: false,
                     json,
                 })
             });
@@ -170,7 +190,7 @@ pub(super) fn append(wire: &mut String, row: &Metadata, now: Instant, max: usize
     let Some(age) = now.checked_duration_since(p.at) else {
         return;
     };
-    let (key, tail, ttl) = if p.identity.is_some() {
+    let (key, tail, ttl) = if p.is_time {
         (",\"time_sharp\":", "}", 1500)
     } else {
         (",\"time_sharp\":{\"version\":1,\"cue_zero\":", "}}", 600)
