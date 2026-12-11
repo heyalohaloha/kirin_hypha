@@ -25,6 +25,9 @@ void AttackComponent::setAnalysisUnavailable (const juce::String& reason)
 {
     if (analysisUnavailable == reason) return;
     v2->retire (KIRIN_REASON_WORKER_UNAVAILABLE);
+    // The first recovery packet has no preceding navigation to compare.
+    // Retire the old evidence now, so it cannot reappear under that packet.
+    evidenceV2.reset(); evidenceScrollV2 = 0; selectionLaneV2 = -1; selectionPlotV2 = {};
     v2->enabled = true;
     analysisUnavailable = reason;
     repaint();
