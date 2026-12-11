@@ -86,7 +86,11 @@ void KirinHyphaEditor::timerCallback()
         if (measureFileRequest != 0) cancelMeasureResultFile();
         return;
     }
-    if (isPost && observatoryView.domain() == hypha::observatory::Domain::measure)
+    const bool measureShown = isPost && observatoryView.domain() == hypha::observatory::Domain::measure;
+    const bool measureMayDisclose = measureShown && ! informationBlockedByBlind();
+    if (measureShown && ! measureMayDisclose)
+        observatoryView.setMeasureStatusCaption ("Available after Blind Compare");
+    if (measureMayDisclose)
     {
         const char* status = "STATE UNKNOWN";
         switch (processorRef.measureViewState())
@@ -102,7 +106,7 @@ void KirinHyphaEditor::timerCallback()
         }
         observatoryView.setMeasureStatusCaption (status);
     }
-    if (isPost && observatoryView.measureSoundSelected())
+    if (measureMayDisclose && observatoryView.measureSoundSelected())
     {
         KirinMeasureSoundView frame {};
         const auto state = processorRef.pollMeasureSound (frame);
@@ -115,12 +119,12 @@ void KirinHyphaEditor::timerCallback()
     }
     else
         observatoryView.setMeasureSound ({}, {});
-    const auto measureFileVisible = isPost && observatoryView.measureFilePresented();
+    const auto measureFileVisible = measureMayDisclose && observatoryView.measureFilePresented();
     const auto filePresentation = measureFileVisible ? processorRef.measureFilePresentation() : 0;
     if (measureFileRequest != 0 && measureFileChosenPresentation != filePresentation)
         cancelMeasureResultFile();
     observatoryView.setMeasureFilePresentation (filePresentation);
-    if (isPost && observatoryView.measureResponsePresented())
+    if (measureMayDisclose && observatoryView.measureResponsePresented())
     {
         const auto token = processorRef.measureAbResponseToken();
         if (observatoryView.needsMeasureAbRefresh (token))

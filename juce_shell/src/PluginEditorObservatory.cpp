@@ -50,6 +50,7 @@ void KirinHyphaEditor::configureMeterContext()
     observatoryView.onMeasureSaveFile = [this] (auto token) { chooseMeasureResultFile (token); };
     observatoryView.onMeasureAbPin = [this] (std::uint64_t token, std::uint8_t slot)
     {
+        if (informationBlockedByBlind()) return;
         if (! processorRef.pinMeasureAbResponse (token, slot))
         {
             showActionNotice ("This result is already pinned or no longer displayed");
