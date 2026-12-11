@@ -99,11 +99,14 @@ void KirinHyphaEditor::showMeterReferenceMenu()
         editor.refreshReferenceAudition (frame, available);
     };
     // The answer is for the song that was listed: one that is gone by then changes nothing and says so.
-    const auto songOfB = [again, sounding] (const juce::String& setId, const juce::String& songId) -> Choice
+    const auto songOfB = [again, sounding, restore = runtime.referenceRestoreEpoch]
+        (const juce::String& setId, const juce::String& songId) -> Choice
     {
-        return [again, sounding, setId, songId] (KirinHyphaEditor& editor)
+        return [again, sounding, restore, setId, songId] (KirinHyphaEditor& editor)
         {
             const auto now = editor.processorRef.referenceAuditionSnapshot();
+            if (now.referenceRestoreEpoch != restore)
+            { editor.showToast ("Song selection was not changed"); return; }
             const bool listed = std::any_of (now.songSets.begin(), now.songSets.end(), [&] (const auto& set)
             {
                 return set.id == setId && std::any_of (set.songs.begin(), set.songs.end(), [&] (const auto& song) { return song.id == songId; });
@@ -138,10 +141,13 @@ void KirinHyphaEditor::showMeterReferenceMenu()
     {
         menu.addSeparator();
         add (menu, "C  " + check->candidateName, zeroIsC,
-             [again, sounding, choice = hypha::reference_ui::CheckMenuChoice (*check)] (KirinHyphaEditor& editor)
+             [again, sounding, restore = runtime.referenceRestoreEpoch,
+              choice = hypha::reference_ui::CheckMenuChoice (*check)] (KirinHyphaEditor& editor)
         {
             using Result = hypha::reference_ui::CheckMenuChoice::Result;
             const auto now = editor.processorRef.referenceAuditionSnapshot();
+            if (now.referenceRestoreEpoch != restore)
+            { editor.showToast ("Song selection was not changed"); return; }
             const auto admission = choice.inspect (now.checkSelection.get());
             if (admission != Result::current)
             {
