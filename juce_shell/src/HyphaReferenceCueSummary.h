@@ -2,6 +2,10 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
 #include "HyphaPresentationContext.h"
 #include "reference_audition/ReferenceCuePart.h"
 
@@ -35,7 +39,13 @@ inline constexpr const char* songUnsupportedText = "SONG works on Spectrum Check
 inline constexpr const char* songUnsupportedNotice = "SONG unavailable; using CUE";
 // 「A FROM START 2:41」。`slots` は値のある 100 ms の区切りの数。
 juce::String songALegend (int slots);
-juce::String referenceCueClock (double seconds);
+inline juce::String referenceCueClock (double seconds)
+{
+    if (! std::isfinite (seconds) || seconds > static_cast<double> (std::numeric_limits<int>::max()))
+        return juce::String::fromUTF8 (u8"—");
+    const auto whole = static_cast<int> (std::floor (std::max (0.0, seconds)));
+    return juce::String (whole / 60) + ":" + juce::String (whole % 60).paddedLeft ('0', 2);
+}
 bool cueComparisonWindowReady (const State&) noexcept;
 // A と C の値が同じ帯域の並びで揃っているか（64 帯域、中心が 0.1% 以内）。
 bool kirinComparable (const State&) noexcept;

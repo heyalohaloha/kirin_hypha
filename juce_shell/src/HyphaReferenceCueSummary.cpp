@@ -39,16 +39,7 @@ float logX (double hz, double minimumHz, double maximumHz, juce::Rectangle<float
     return area.getX() + static_cast<float> (normalized) * area.getWidth();
 }
 
-juce::String clock (double seconds)
-{
-    if (! std::isfinite (seconds) || seconds > static_cast<double> (std::numeric_limits<int>::max()))
-        return juce::String::fromUTF8 (u8"—");
-    const auto whole = static_cast<int> (std::floor (std::max (0.0, seconds)));
-    return juce::String (whole / 60) + ":" + juce::String (whole % 60).paddedLeft ('0', 2);
 }
-}
-
-juce::String referenceCueClock (double seconds) { return clock (seconds); }
 
 bool cueComparisonWindowReady (const State& state) noexcept
 {
@@ -89,7 +80,7 @@ void applySongComparison (State& state, const reference_audition::ASongSummary* 
 
 juce::String songALegend (int slots)
 {
-    return "FROM START " + clock (slots / 10.0);
+    return "FROM START " + referenceCueClock (slots / 10.0);
 }
 
 bool kirinComparable (const State& state) noexcept
@@ -181,7 +172,7 @@ bool paintCueSpectrum (juce::Graphics& g, juce::Rectangle<float> area, const Sta
 juce::String aWindowLegend (int frames)
 {
     const auto seconds = juce::roundToInt (frames / 10.0);
-    return seconds < 60 ? "A LAST " + juce::String (seconds) + " s" : "A LAST " + clock (seconds);
+    return seconds < 60 ? "A LAST " + juce::String (seconds) + " s" : "A LAST " + referenceCueClock (seconds);
 }
 
 juce::String cueSpectrumLegend (const State& state, bool targetRange)
@@ -192,7 +183,7 @@ juce::String cueSpectrumLegend (const State& state, bool targetRange)
     const auto nan = std::numeric_limits<double>::quiet_NaN();
     const auto duration = state.sourceDurationSeconds;
     const auto c = ! state.song.shown ? cuePartLegend ("C", state.cuePart, nan, nan, false)
-        : std::isfinite (duration) && duration > 0.0 ? "C SONG 0:00-" + clock (duration) : juce::String ("C SONG");
+        : std::isfinite (duration) && duration > 0.0 ? "C SONG 0:00-" + referenceCueClock (duration) : juce::String ("C SONG");
     return a + " / " + c + (targetRange ? juce::String (" / ") + targetRangeLegend : juce::String())
         + (std::isfinite (chartGainDb (state)) ? "" : " / LEVEL NOT MATCHED");
 }
@@ -364,8 +355,8 @@ void paintCueBar (juce::Graphics& g, juce::Rectangle<int> area, const State& sta
     g.setColour (COL_FLORA_BR);
     const auto offset = std::abs (state.followOffsetSeconds) < 0.005 ? juce::String() : " " + followOffsetText (state.followOffsetSeconds);
     text_style::drawEllipsized (g, (follow ? "FOLLOW A" + offset
-                                           : "CUE " + clock (state.cueStartSeconds) + "-" + clock (state.cueEndSeconds)
-                                                 + (state.cueLoops ? " / LOOP" : "")) + " / " + clock (duration),
+                                           : "CUE " + referenceCueClock (state.cueStartSeconds) + "-" + referenceCueClock (state.cueEndSeconds)
+                                                 + (state.cueLoops ? " / LOOP" : "")) + " / " + referenceCueClock (duration),
                                 labels, juce::Justification::centredRight);
 }
 }
