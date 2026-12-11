@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from collections import Counter
+from itertools import islice
 from pathlib import Path
 
 AXES = {axis: {f"{axis}{i}" for i in range(rows)} for axis, rows in (("A", 12), ("B", 4), ("M", 4))}
@@ -107,7 +108,10 @@ def read_rows(stream):
     repeated = [key for key, count in Counter(header).items() if count > 1]
     if repeated or not REQUIRED.issubset(header):
         return [], ["duplicate or missing TSV header"]
-    return list(reader), []
+    rows = list(islice(reader, len(ALL_IDS) + 1))
+    if len(rows) > len(ALL_IDS):
+        return [], ["more rows than the canonical evidence table"]
+    return rows, []
 
 
 def inspect_tsv(stream, expected_sha):
@@ -156,8 +160,11 @@ def main():
     parser.add_argument("expected_sha")
     parser.add_argument("--proof", action="append", default=[], metavar="ROW=FILE")
     args = parser.parse_args()
-    with open(args.tsv, encoding="utf-8", newline="") as stream:
-        rows, problems = read_rows(stream)
+    try:
+        with open(args.tsv, encoding="utf-8", newline="") as stream:
+            rows, problems = read_rows(stream)
+    except (OSError, UnicodeError, csv.Error):
+        rows, problems = [], ["cannot read a valid UTF-8 evidence table"]
     problems = problems or inspect(rows, args.expected_sha)
     shape_complete = not problems
     if args.proof and shape_complete:
