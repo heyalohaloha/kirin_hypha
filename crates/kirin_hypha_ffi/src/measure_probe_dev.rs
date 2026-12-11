@@ -3,7 +3,7 @@
 use std::{
     num::{NonZeroU32, NonZeroU64},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc,
     },
     time::Instant,
@@ -54,7 +54,7 @@ pub struct DevMeasureProbeReservation {
     active_repeat: Option<Arc<post_ingress::PostRepeatLease>>,
     owner_live: Arc<AtomicBool>,
     last_capture_id: u64,
-    last_callback_ns: u64,
+    callback_watermark_ns: Arc<AtomicU64>,
     sample_rate_hz: u32,
     limit_cdbfs: i16,
     reference: ProbeTable,
@@ -118,7 +118,7 @@ impl DevMeasureProbeReservation {
             active_repeat: None,
             owner_live,
             last_capture_id: 0,
-            last_callback_ns: 0,
+            callback_watermark_ns: Arc::new(AtomicU64::new(0)),
             sample_rate_hz,
             limit_cdbfs,
             reference,
@@ -162,14 +162,13 @@ impl DevMeasureProbeReservation {
         channels: usize,
         capture_deadline: Instant,
     ) -> Option<(post_ingress::PostIngress, post_ingress::PostCaptureReader)> {
+        if !self.owner_live.load(Ordering::Acquire) {
+            return None;
+        }
         if let Some(active) = self.active_repeat.as_ref() {
             match active.progress() {
                 post_ingress::RepeatProgress::Active => return None,
-                post_ingress::RepeatProgress::Ended {
-                    complete,
-                    last_callback_ns,
-                } => {
-                    self.last_callback_ns = last_callback_ns;
+                post_ingress::RepeatProgress::Ended { complete } => {
                     self.completed_repeats += u8::from(complete);
                     self.active_repeat = None;
                 }
@@ -192,7 +191,7 @@ impl DevMeasureProbeReservation {
             channels,
             self.expected_capture_frames,
             self.sample_rate_hz,
-            self.last_callback_ns,
+            Arc::clone(&self.callback_watermark_ns),
             Arc::clone(&self.owner_live),
             capture_deadline,
         )?;

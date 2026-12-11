@@ -26,15 +26,12 @@ pub(super) struct PostRepeatLease {
     phase: AtomicU8,
     owner_live: Arc<AtomicBool>,
     deadline: Instant,
-    last_callback_ns: AtomicU64,
+    callback_watermark_ns: Arc<AtomicU64>,
 }
 
 pub(super) enum RepeatProgress {
     Active,
-    Ended {
-        complete: bool,
-        last_callback_ns: u64,
-    },
+    Ended { complete: bool },
 }
 
 impl PostRepeatLease {
@@ -48,7 +45,7 @@ impl PostRepeatLease {
     }
 
     fn expire(&self) {
-        if Instant::now() >= self.deadline {
+        if !self.owner_live.load(Ordering::Acquire) || Instant::now() >= self.deadline {
             self.invalidate_unreceived();
         }
     }
@@ -61,7 +58,6 @@ impl PostRepeatLease {
         } else {
             RepeatProgress::Ended {
                 complete: phase == RECEIVED,
-                last_callback_ns: self.last_callback_ns.load(Ordering::Relaxed),
             }
         }
     }
@@ -75,7 +71,6 @@ pub struct PostIngress {
     frame_limit: u64,
     next: u64,
     rate: u32,
-    last_callback_ns: u64,
 }
 
 pub struct PostCaptureReader {
@@ -136,7 +131,7 @@ pub(super) fn prepare(
     channels: usize,
     expected_frames: u64,
     rate: u32,
-    prior_callback_ns: u64,
+    callback_watermark_ns: Arc<AtomicU64>,
     owner_live: Arc<AtomicBool>,
     deadline: Instant,
 ) -> Option<(PostIngress, PostCaptureReader, Arc<PostRepeatLease>)> {
@@ -159,7 +154,7 @@ pub(super) fn prepare(
         phase: AtomicU8::new(OPEN),
         owner_live,
         deadline,
-        last_callback_ns: AtomicU64::new(prior_callback_ns),
+        callback_watermark_ns,
     });
     Some((
         PostIngress {
@@ -170,7 +165,6 @@ pub(super) fn prepare(
             frame_limit: expected_frames,
             next: 0,
             rate,
-            last_callback_ns: prior_callback_ns,
         },
         PostCaptureReader {
             binding,
@@ -205,7 +199,7 @@ impl PostIngress {
             return false;
         }
         if binding != self.binding
-            || self.state.phase.load(Ordering::Relaxed) != OPEN
+            || self.state.phase.load(Ordering::Acquire) != OPEN
             || pcm.is_empty()
         {
             return false;
@@ -215,8 +209,7 @@ impl PostIngress {
             self.cancel();
             return false;
         };
-        if callback_ns <= self.last_callback_ns
-            || channels != self.channels
+        if channels != self.channels
             || !pcm.len().is_multiple_of(self.channels)
             || frames > MAX_CALLBACK_FRAMES
             || !cleared_output.confirms(
@@ -229,16 +222,26 @@ impl PostIngress {
             || first_frame != self.next
             || end > self.frame_limit
             || pcm.iter().any(|sample| !sample.is_finite())
+        {
+            self.cancel();
+            return false;
+        }
+        // Spend this exact callback once for the whole trial, before the ring write.
+        // An old producer can still be returning from a callback when its reader
+        // expires and the next repeat starts. Copying its last timestamp into the
+        // new repeat would miss this in-flight claim and allow a replay.
+        if callback_ns
+            <= self
+                .state
+                .callback_watermark_ns
+                .fetch_max(callback_ns, Ordering::AcqRel)
+            || self.state.phase.load(Ordering::Acquire) != OPEN
             || self.tx.push_entire_slice(pcm).is_err()
         {
             self.cancel();
             return false;
         }
         self.next = end;
-        self.last_callback_ns = callback_ns;
-        self.state
-            .last_callback_ns
-            .store(callback_ns, Ordering::Relaxed);
         if self.next == self.frame_limit {
             return self
                 .state
@@ -249,13 +252,10 @@ impl PostIngress {
         self.state.phase.load(Ordering::Relaxed) == OPEN
     }
 
-    /// An interruption poisons an unfinished capture; later callbacks cannot
-    /// repair the hole or seal it. Caller must not invoke this for other runs.
+    /// An explicit interruption poisons any unfinished delivery, including a
+    /// producer-sealed packet the worker has not yet claimed.
     pub fn cancel(&mut self) {
-        let _ =
-            self.state
-                .phase
-                .compare_exchange(OPEN, INVALID, Ordering::Release, Ordering::Relaxed);
+        self.state.invalidate_unreceived();
     }
 }
 
@@ -263,7 +263,10 @@ impl Drop for PostIngress {
     fn drop(&mut self) {
         // Only a sealed capture survives losing its producer. Shutdown can
         // otherwise remove a callback without another chance to cancel it.
-        self.cancel();
+        let _ =
+            self.state
+                .phase
+                .compare_exchange(OPEN, INVALID, Ordering::Release, Ordering::Relaxed);
     }
 }
 
@@ -275,6 +278,7 @@ impl PostCaptureReader {
             return PostCapturePoll::Delivered;
         }
         if !self.state.owner_live.load(Ordering::Acquire) {
+            self.state.invalidate_unreceived();
             self.samples.clear();
             return PostCapturePoll::Invalid;
         }
