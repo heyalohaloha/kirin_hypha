@@ -39,6 +39,8 @@ pub mod measure_auto_inventory;
 pub mod measure_completed_document;
 #[path = "measure_analysis/contrast.rs"]
 pub mod measure_contrast;
+#[path = "measure_analysis/decay.rs"]
+pub mod measure_decay;
 pub mod measure_export;
 mod measure_json;
 #[path = "measure_analysis/low_band.rs"]
