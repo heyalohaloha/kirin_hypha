@@ -29,8 +29,8 @@ inline KirinWatchReferenceVersionStateV1 capture (const reference_audition::Snap
         : snapshot.switchingSlot == 1 || role.songSwitchSettling || role.selectionRetargeting ? 2u
         : exact && snapshot.versionReady ? 1u : 0u;
     if (exact && snapshot.audibleComparisonSlot == 1 && !role.songSwitchSettling && role.bSelected
-        && snapshot.switchingSlot != 1 && role.auditionPages == AuditionPageState::ready)
-        out.audible_key = out.selected_key; // During the ramp the old audible Version ID is not a published fact.
+        && role.transportPlaying && snapshot.switchingSlot != 1 && role.auditionPages == AuditionPageState::ready)
+        out.audible_key = out.selected_key; // Selection can remain prepared when playback stops; audible status cannot.
     if (identification != nullptr && !identification->matches.empty())
     {
         out.auto_state = identification->autoId.isEmpty() ? 3u
