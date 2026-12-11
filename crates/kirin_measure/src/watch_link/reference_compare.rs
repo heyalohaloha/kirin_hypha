@@ -45,6 +45,14 @@ pub struct ReferenceCompare {
 }
 
 impl ReferenceCompare {
+    /// Cached CUE details must not remain visible under SONG or the opposite
+    /// level basis, even if a producer incorrectly reuses its revision.
+    pub(super) fn same_projection(&self, other: &Self) -> bool {
+        self.reference_revision == other.reference_revision
+            && self.scope == other.scope
+            && self.level == other.level
+    }
+
     pub fn new(revision: u64, scope: u8, level: u8, values: &[f64; 37]) -> Option<Self> {
         if !(1..=9_007_199_254_740_991).contains(&revision) {
             return None;

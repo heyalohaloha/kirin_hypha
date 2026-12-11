@@ -82,7 +82,7 @@ impl Cache {
         self.reference_compare = value.cloned();
         if let Some(cached) = self.cached.as_mut() {
             if cached.sample.reference_compare.as_ref().is_some_and(|old| {
-                value.is_none_or(|new| old.reference_revision != new.reference_revision)
+                value.is_none_or(|new| !old.same_projection(new))
                     || cached
                         .sample
                         .reference_lu
