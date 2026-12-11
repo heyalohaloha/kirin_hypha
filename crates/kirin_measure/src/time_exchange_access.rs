@@ -48,7 +48,15 @@ impl MeterDeltaHistoryExchange {
         {
             return None;
         }
-        delta.time.sound_window(expected, cutoff)
+        // The POST session can retire its span before the IO writer gets
+        // this cache lock. The cached pair still carries the old token.
+        if expected.post_span.token != self.time_post_span_token() {
+            return None;
+        }
+        let view = delta.time.sound_window(expected, cutoff)?;
+        (expected.post_span.token == self.time_post_span_token()
+            && binding.generation == self.time_authority_revision())
+        .then_some(view)
     }
 
     pub fn time_comparison(
