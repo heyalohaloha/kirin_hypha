@@ -74,6 +74,25 @@ public:
     void push (const float* pcm, int frames, std::int64_t position, std::uint64_t discontinuity)
     {
         if (frameLength <= 0 || pcm == nullptr || frames < 1) return;
+        const auto limit = static_cast<std::int64_t> (frameLength) * slotLimit;
+        if (position >= limit)
+        {
+            noteBeyondLimit();
+            if (playing) interrupt();
+            return;
+        }
+        // A block completely before the song contributes nothing. Guard both
+        // ends before adding to a host-supplied position or indexing the grid.
+        if (position <= -static_cast<std::int64_t> (frames))
+        {
+            if (playing) interrupt();
+            return;
+        }
+        if (static_cast<std::int64_t> (frames) > limit - position)
+        {
+            noteBeyondLimit();
+            frames = static_cast<int> (limit - position);
+        }
         if (playing && (position != expected || discontinuity != token)) interrupt();
         if (! playing) { playing = true; token = discontinuity; ++run; }
         expected = position + frames;
@@ -153,13 +172,10 @@ public:
     }
 
 private:
+    void noteBeyondLimit() noexcept { if (!beyond) { beyond = true; ++changes; } }
     void store (std::int64_t slot)
     {
-        if (slot >= slotLimit)
-        {
-            if (! beyond) { beyond = true; ++changes; }
-            return;
-        }
+        if (slot >= slotLimit) { noteBeyondLimit(); return; }
         std::array<float, bands> frameBands {};
         std::array<double, 4> frameBalance {};
         if (slot < 0 || ! meter.lastFrame (frameBands, frameBalance)) return;
