@@ -23,10 +23,12 @@ public:
         held = lock.enter (1000);
        #else
         const auto path = file.getSiblingFile (file.getFileName() + ".lock").getFullPathName();
-        fd = ::open (path.toRawUTF8(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+        // Validate the inode without ever waiting on a non-regular path.
+        fd = ::open (path.toRawUTF8(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
         if (fd < 0) return;
         struct stat info {};
-        if (::fstat (fd, &info) != 0 || ! S_ISREG (info.st_mode) || info.st_uid != ::geteuid()) return;
+        if (::fstat (fd, &info) != 0 || ! S_ISREG (info.st_mode)
+            || info.st_uid != ::geteuid() || info.st_nlink != 1) return;
         const auto deadline = juce::Time::getMillisecondCounter() + 1000u;
         do
         {
