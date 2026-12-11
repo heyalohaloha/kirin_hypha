@@ -27,7 +27,8 @@ juce::String configuredSong (const State& state)
     const auto groups = checkGroups (state.checks);
     if (const auto* group = currentGroup (groups, state.checkId))
         for (const auto& option : group->songs)
-            if (option.id == state.checkId && option.label != "NO SOURCE IN KIRIN OS"
+            // The empty candidate ID marks the placeholder, not its label: a real song can use those words.
+            if (option.id == state.checkId
                 && option.id.fromFirstOccurrenceOf ("/", false, false).isNotEmpty()) return option.label;
     return {};
 }

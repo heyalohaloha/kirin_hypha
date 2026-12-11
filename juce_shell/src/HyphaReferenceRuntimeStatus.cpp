@@ -26,10 +26,15 @@ RuntimeStatus runtimeStatus (const reference_audition::Snapshot& runtime, const 
     else if (pages == reference_audition::AuditionPageState::sourceUnavailable)
         result.status = stageLine (runtime_view::slotStep (
             blindListening && runtime.versionSelection ? *runtime.versionSelection : *selected, true), runtime.comparisonSlot);
-    else if (runtime.blindPhase == hypha::reference_audition::BlindPhase::active && !runtime.transportPlaying)
+    else if (runtime.blindPhase == hypha::reference_audition::BlindPhase::active
+        && state.playbackWait == PlaybackWait::postBypassed)
+        result.status = juce::String::fromUTF8 (u8"POST BYPASSED — ENABLE POST TO COMPARE");
+    else if (runtime.blindPhase == hypha::reference_audition::BlindPhase::active && state.blindPaused)
         result.status = "PAUSED / PLAY TO RESUME BLIND";
     else if (runtime.blindPhase == hypha::reference_audition::BlindPhase::active
-        && runtime.activeBlindStimulus == 0)
+        && state.playbackWait != PlaybackWait::unknown)
+        result.status = playbackWaitText (state.playbackWait);
+    else if (runtime.blindPhase == hypha::reference_audition::BlindPhase::active && state.blindOutsideSong)
         result.status = "PLAY WITHIN THE SONG / A REMAINS LIVE";
     else if (runtime.blindPhase == hypha::reference_audition::BlindPhase::starting)
         result.status = "BLIND / WAITING FOR FIRST AUDIBLE BLOCK";

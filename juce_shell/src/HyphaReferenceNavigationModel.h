@@ -27,7 +27,7 @@ inline std::vector<CheckGroup> checkGroups (const std::vector<SelectionOption>& 
         // producer) is split at its first separator.
         const bool parts = target.checkLabel.isNotEmpty();
         const auto separator = target.label.indexOf ("  /  ");
-        const bool missing = ! parts && target.label.endsWith (noSource);
+        const bool missing = ! parts && target.id.endsWithChar ('/') && target.label.endsWith (noSource);
         const auto label = parts ? target.checkLabel
                          : missing ? target.label.dropLastCharacters (juce::String (noSource).length())
                          : separator >= 0 ? target.label.substring (0, separator) : target.label;

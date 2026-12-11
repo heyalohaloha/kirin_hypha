@@ -13,7 +13,9 @@
 #include "HyphaTheme.h"
 #include "HyphaTextStyle.h"
 #include "reference_audition/ReferenceASong.h"
+#include "reference_audition/ReferenceBlauertBands.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -37,16 +39,7 @@ float logX (double hz, double minimumHz, double maximumHz, juce::Rectangle<float
     return area.getX() + static_cast<float> (normalized) * area.getWidth();
 }
 
-juce::String clock (double seconds)
-{
-    if (! std::isfinite (seconds) || seconds > static_cast<double> (std::numeric_limits<int>::max()))
-        return juce::String::fromUTF8 (u8"—");
-    const auto whole = static_cast<int> (std::floor (std::max (0.0, seconds)));
-    return juce::String (whole / 60) + ":" + juce::String (whole % 60).paddedLeft ('0', 2);
 }
-}
-
-juce::String referenceCueClock (double seconds) { return clock (seconds); }
 
 bool cueComparisonWindowReady (const State& state) noexcept
 {
@@ -87,7 +80,7 @@ void applySongComparison (State& state, const reference_audition::ASongSummary* 
 
 juce::String songALegend (int slots)
 {
-    return "FROM START " + clock (slots / 10.0);
+    return "FROM START " + referenceCueClock (slots / 10.0);
 }
 
 bool kirinComparable (const State& state) noexcept
@@ -98,13 +91,9 @@ bool kirinComparable (const State& state) noexcept
     const auto count = a.centersHz.size();
     if (count == 0 || c.centersHz.size() != count || a.medianDb.size() != count || c.medianDb.size() != count)
         return false;
-    for (size_t band = 0; band < count; ++band)
-    {
-        const auto aHz = a.centersHz[band], cHz = c.centersHz[band];
-        if (! std::isfinite (aHz) || ! std::isfinite (cHz) || aHz <= 0.0 || cHz <= 0.0
-            || std::abs (aHz / cHz - 1.0) > 1.0e-3) return false;
-    }
-    return true;
+    return reference_audition::blauertBandsAligned (a.centersHz, c.centersHz)
+        && std::all_of (a.medianDb.begin(), a.medianDb.end(), [] (float v) { return std::isfinite (v); })
+        && std::all_of (c.medianDb.begin(), c.medianDb.end(), [] (float v) { return std::isfinite (v); });
 }
 
 bool paintCueSpectrum (juce::Graphics& g, juce::Rectangle<float> area, const State& state, double minimumHz, double maximumHz,
@@ -114,8 +103,11 @@ bool paintCueSpectrum (juce::Graphics& g, juce::Rectangle<float> area, const Sta
     if (! state.separateComparisons || state.comparisonSlot != 2 || ! state.cueKirin) return false;
     const auto& cue = *state.cueKirin;
     const auto count = cue.centersHz.size();
-    if (count == 0 || cue.medianDb.size() != count || cue.p10Db.size() != count || cue.p90Db.size() != count)
-        return false;
+    if (cue.medianDb.size() != count || cue.p10Db.size() != count || cue.p90Db.size() != count
+        || ! reference_audition::blauertBandsAligned (cue.centersHz, cue.centersHz)) return false;
+    for (size_t index = 0; index < count; ++index)
+        if (! std::isfinite (cue.p10Db[index]) || ! std::isfinite (cue.medianDb[index]) || ! std::isfinite (cue.p90Db[index])
+            || cue.p10Db[index] > cue.medianDb[index] || cue.medianDb[index] > cue.p90Db[index]) return false;
     help::note (area, state.song.shown ? help_text::songSpectrum : help_text::cueSpectrum);
     const auto gain = chartGainDb (state);
     const bool matched = std::isfinite (gain);
@@ -180,7 +172,7 @@ bool paintCueSpectrum (juce::Graphics& g, juce::Rectangle<float> area, const Sta
 juce::String aWindowLegend (int frames)
 {
     const auto seconds = juce::roundToInt (frames / 10.0);
-    return seconds < 60 ? "A LAST " + juce::String (seconds) + " s" : "A LAST " + clock (seconds);
+    return seconds < 60 ? "A LAST " + juce::String (seconds) + " s" : "A LAST " + referenceCueClock (seconds);
 }
 
 juce::String cueSpectrumLegend (const State& state, bool targetRange)
@@ -191,7 +183,7 @@ juce::String cueSpectrumLegend (const State& state, bool targetRange)
     const auto nan = std::numeric_limits<double>::quiet_NaN();
     const auto duration = state.sourceDurationSeconds;
     const auto c = ! state.song.shown ? cuePartLegend ("C", state.cuePart, nan, nan, false)
-        : std::isfinite (duration) && duration > 0.0 ? "C SONG 0:00-" + clock (duration) : juce::String ("C SONG");
+        : std::isfinite (duration) && duration > 0.0 ? "C SONG 0:00-" + referenceCueClock (duration) : juce::String ("C SONG");
     return a + " / " + c + (targetRange ? juce::String (" / ") + targetRangeLegend : juce::String())
         + (std::isfinite (chartGainDb (state)) ? "" : " / LEVEL NOT MATCHED");
 }
@@ -363,8 +355,8 @@ void paintCueBar (juce::Graphics& g, juce::Rectangle<int> area, const State& sta
     g.setColour (COL_FLORA_BR);
     const auto offset = std::abs (state.followOffsetSeconds) < 0.005 ? juce::String() : " " + followOffsetText (state.followOffsetSeconds);
     text_style::drawEllipsized (g, (follow ? "FOLLOW A" + offset
-                                           : "CUE " + clock (state.cueStartSeconds) + "-" + clock (state.cueEndSeconds)
-                                                 + (state.cueLoops ? " / LOOP" : "")) + " / " + clock (duration),
+                                           : "CUE " + referenceCueClock (state.cueStartSeconds) + "-" + referenceCueClock (state.cueEndSeconds)
+                                                 + (state.cueLoops ? " / LOOP" : "")) + " / " + referenceCueClock (duration),
                                 labels, juce::Justification::centredRight);
 }
 }

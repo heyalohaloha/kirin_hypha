@@ -57,7 +57,7 @@ BalanceSources balanceSources (const State& state, bool allowStandaloneA = false
     for (size_t index = 0; index < state.songFacts.size() && index < state.songs.size(); ++index)
     {
         const auto& fact = state.songFacts[index];
-        if (fact.medianDb.empty()) continue;
+        if (! usableBalanceCurve (fact.centersHz, fact.medianDb)) continue;
         if (sources.target == nullptr && state.songs[index].id == state.songId) sources.chosen = &fact;
         set.push_back (index);
     }
@@ -97,7 +97,8 @@ BalanceSources balanceSources (const State& state, bool allowStandaloneA = false
     const auto aligned = [&state] (const auto& compared)
     { return reference_audition::blauertBandsAligned (state.aKirin->centersHz, compared); };
     sources.aShown = state.aKirin && state.aKirin->frames >= 30 && state.aKirin->centersHz.size() >= 2
-        && ! state.aKirin->medianDb.empty() && ((allowStandaloneA && ! comparing) || (! state.overlay.all || ! comparing
+        && usableBalanceCurve (state.aKirin->centersHz, state.aKirin->medianDb)
+        && ((allowStandaloneA && ! comparing) || (! state.overlay.all || ! comparing
             ? aligned (sources.centers) : state.overlay.drawing != Drawing::lines ? aligned (sources.shape.centers)
             : std::all_of (sources.shown.begin(), sources.shown.end(), [&aligned] (const auto& item) { return aligned (*item.centers); })));
     return sources;
@@ -353,12 +354,16 @@ bool paintBalancePlot (juce::Graphics& g, juce::Rectangle<float> chart, const St
     {
         juce::Path band;
         std::vector<juce::Point<float>> lower;
+        std::vector<double> values;
+        values.reserve (sources.range.size());
+        lower.reserve (centers.size()); rangeLow.reserve (centers.size()); rangeHigh.reserve (centers.size());
         for (size_t bin = 0; bin < centers.size(); ++bin)
         {
-            std::vector<double> values;
+            values.clear();
             for (const auto& [fact, gain] : sources.range) values.push_back (fact->medianDb[bin] + gain);
-            rangeLow.push_back (static_cast<float> (percentile (values, 0.1)));
-            rangeHigh.push_back (static_cast<float> (percentile (values, 0.9)));
+            std::sort (values.begin(), values.end());
+            rangeLow.push_back (static_cast<float> (percentileSorted (values, 0.1)));
+            rangeHigh.push_back (static_cast<float> (percentileSorted (values, 0.9)));
             const juce::Point<float> top { xFor (centers[bin], chart), yFor (rangeHigh.back(), chart) };
             lower.push_back ({ top.x, yFor (rangeLow.back(), chart) });
             if (bin == 0) band.startNewSubPath (top); else band.lineTo (top);

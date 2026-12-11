@@ -25,6 +25,13 @@ inline constexpr const char* overlayEmptyText = "PRESS A NUMBER TO SHOW ITS LINE
 inline constexpr const char* shapeEmptyText = "TURN ON LINES TO SEE THEIR SHAPE";
 inline constexpr const char* noSongsText = "NO SONGS IN THIS SET / CHOOSE A TARGET";
 
+inline bool usableBalanceCurve (const std::vector<double>& centers, const std::vector<float>& medians) noexcept
+{
+    return centers.size() == medians.size()
+        && reference_audition::blauertBandsAligned (centers, centers)
+        && std::all_of (medians.begin(), medians.end(), [] (float db) { return std::isfinite (db); });
+}
+
 // One row of B's list as the overlay sees it.
 struct OverlayItem
 {
@@ -36,7 +43,7 @@ struct OverlayItem
     double gainDb = std::numeric_limits<double>::quiet_NaN();  // the level B would play it at; NaN: not matched
     const reference_audition::BalanceOverlay::Line* line = nullptr;  // shown in ALL
     double drawGainDb = std::numeric_limits<double>::quiet_NaN(); // Chart only, never the MATCH column.
-    bool drawable() const noexcept { return centers != nullptr && medians != nullptr && ! medians->empty(); }
+    bool drawable() const noexcept { return centers != nullptr && medians != nullptr && usableBalanceCurve (*centers, *medians); }
 };
 
 // A target at B's level: A's window less the target's Integrated, with the loudness channel sum
@@ -98,12 +105,8 @@ struct OverlayShape
 
 inline bool overlayShapeIncludes (const OverlayItem& item, const OverlayShape& shape, bool every) noexcept
 {
-    if ((! every && item.line == nullptr) || ! item.drawable() || item.centers->size() != item.medians->size()) return false;
-    // Even the first row must establish a real grid and contribute one known
-    // level per band; otherwise it would set the basis of every later row.
-    if (! std::all_of (item.medians->begin(), item.medians->end(), [] (float db) { return std::isfinite (db); })) return false;
-    const auto& grid = shape.count == 0 ? *item.centers : shape.centers;
-    return reference_audition::blauertBandsAligned (*item.centers, grid);
+    if ((! every && item.line == nullptr) || ! item.drawable()) return false;
+    return shape.count == 0 || reference_audition::blauertBandsAligned (*item.centers, shape.centers);
 }
 
 inline OverlayShape overlayShape (const std::vector<OverlayItem>& items, bool every = false)

@@ -207,6 +207,7 @@ inline bool canSelectB (const State& state) noexcept
 inline bool canStartBlind (const State& state) noexcept
 {
     return state.blindPhase == BlindPhase::available
+        && state.playbackWait != PlaybackWait::postBypassed
         && ! state.blindLowerAApprovalRequired
         && (state.separateComparisons ? state.osAccess != os_access::State::unowned
             && state.libraryReceived && state.aAvailable && state.transportPlaying : canSelectB (state));

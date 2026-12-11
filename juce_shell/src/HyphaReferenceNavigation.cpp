@@ -99,10 +99,11 @@ juce::String Component::stepSong (int direction)
     }
     if (current.comparisonSlot == 2)
     {
-        checkChangeNotice.clear();
         const auto groups = checkGroups (current.checks);
         const auto* group = currentGroup (groups, current.checkId);
-        return choose (stepIn (group != nullptr ? idsOf (group->songs) : juce::StringArray(), current.checkId, direction), onSelectCheck);
+        const auto step = stepIn (group != nullptr ? idsOf (group->songs) : juce::StringArray(), current.checkId, direction);
+        if (step.id.isNotEmpty() && onSelectCheck) checkChangeNotice.clear();
+        return choose (step, onSelectCheck);
     }
     // V：曲ごとに、Kirin OS の順。次の曲はその曲の最初の Version から。
     const auto rows = sourceOrder (current.versions);
@@ -159,7 +160,12 @@ juce::String Component::stepCue (int direction)
 juce::String Component::stepSet (int direction)
 {
     if (isBlindSession (current.blindPhase) || ! current.separateComparisons) return notHere;
-    if (current.comparisonSlot != 3) { checkChangeNotice.clear(); return choose (stepIn (idsOf (current.presets), current.presetId, direction), onSelectPreset); }
+    if (current.comparisonSlot != 3)
+    {
+        const auto step = stepIn (idsOf (current.presets), current.presetId, direction);
+        if (step.id.isNotEmpty() && onSelectPreset) checkChangeNotice.clear();
+        return choose (step, onSelectPreset);
+    }
     return choose (stepIn (idsOf (current.songSets), current.songSetId, direction), onSelectSongSet);
 }
 }

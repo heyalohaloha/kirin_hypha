@@ -73,10 +73,14 @@ inline void paintBlauertReadout (juce::Graphics& g, juce::Rectangle<float> chart
         const auto full = blauertReadout (role, contrasts, true);
         if (text_style::shownWidth (g.getCurrentFont(), full) <= width) text = full;
     }
-    const auto shownWidth = text_style::shownWidth (g.getCurrentFont(), text);
-    // Compact BALANCE suppresses this explanation rather than drawing a fragment.
-    if (context.referenceCompact && role == 'B' && shownWidth > width)
-        return;
+    auto shownWidth = text_style::shownWidth (g.getCurrentFont(), text);
+    if (! context.referenceCompact && shownWidth > width)
+    {
+        text = blauertReadout (role, contrasts);
+        shownWidth = text_style::shownWidth (g.getCurrentFont(), text);
+    }
+    // A fragment without the amount or direction would misstate the comparison.
+    if (shownWidth > width) return;
     if (useCaption) { g.setColour (BG); g.fillRect (row); } // replace only this plot's own caption while pointing
     g.setColour (context.referenceCheck ? COL_NORMAL : COL_TEXT_SECONDARY.withAlpha (0.92f));
     const auto textWidth = std::min (line.getWidth(), std::ceil (shownWidth) + 4.0f);

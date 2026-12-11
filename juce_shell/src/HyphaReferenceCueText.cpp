@@ -2,6 +2,7 @@
 #include "HyphaReferenceComponent.h"
 
 #include <cmath>
+#include <limits>
 
 namespace hypha::reference_ui
 {
@@ -17,13 +18,10 @@ bool songSupported (const State& state) noexcept
 juce::String cuePartLegend (const char* side, reference_audition::CuePart part, double startSeconds, double endSeconds, bool range)
 {
     using reference_audition::CuePart;
-    const auto clock = [] (double seconds)
-    {
-        const auto whole = juce::roundToInt (seconds);
-        return juce::String (whole / 60) + ":" + juce::String (whole % 60).paddedLeft ('0', 2);
-    };
-    const auto times = range && std::isfinite (startSeconds) && std::isfinite (endSeconds) && endSeconds > startSeconds
-        ? " " + clock (startSeconds) + "-" + clock (endSeconds) : juce::String();
+    const auto times = range && std::isfinite (startSeconds) && std::isfinite (endSeconds)
+                         && startSeconds >= 0.0 && endSeconds > startSeconds
+                         && endSeconds <= static_cast<double> (std::numeric_limits<int>::max())
+        ? " " + referenceCueClock (startSeconds) + "-" + referenceCueClock (endSeconds) : juce::String();
     const juce::String name { side };
     switch (part)
     {

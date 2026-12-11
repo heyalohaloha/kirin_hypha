@@ -87,7 +87,13 @@ public:
     }
     Choice chosen() const noexcept { return choice; }
     // C の SONG：A は DAW の頭から（窓を選ばない）。リストは RESET A SPAN だけ（A FROM START も消える）。
-    void setFromStart (bool value) { if (fromStart != value) { fromStart = value; setTitle (titleFor (choice)); } }
+    void setFromStart (bool value)
+    {
+        if (fromStart == value) return;
+        fromStart = value;
+        if (fromStart) closeSecondsEntry();
+        setTitle (titleFor (choice));
+    }
     void setTarget (Target next) noexcept { target = next; }
     Target currentTarget() const noexcept { return target; }
 
@@ -110,6 +116,7 @@ public:
     void choose (Target opened, int item)
     {
         if (item == resetItem) { if (onReset) onReset (opened); return; }
+        if (fromStart && opened.slot == target.slot && opened.epoch == target.epoch) return;
         if (item == secondsItem)
         {
             // A delayed menu reply must not open an input for an old role,
@@ -131,7 +138,8 @@ public:
         entry->onSubmit = [safe, opened] (const juce::String& text)
         {
             const auto value = reference_audition::parseAWindowSeconds (text);
-            if (safe == nullptr || value == 0 || ! safe->onChoose) return false;
+            if (safe == nullptr || value == 0 || ! safe->onChoose
+                || (safe->fromStart && opened.slot == safe->target.slot && opened.epoch == safe->target.epoch)) return false;
             safe->onChoose (opened, Choice::custom, value);
             return true;
         };

@@ -49,12 +49,23 @@ void ComparisonView::update (std::shared_ptr<const reference_audition::VisualTim
 {
     context = presentation; hidden = concealed; preferences = std::move (saved);
     emptyMessage = std::move (message);
-    if (concealed) { data.reset(); waveformCache = {}; setTitle ({}); return; }
+    if (concealed)
+    {
+        data.reset();
+        waveformCache = {};
+        cacheRevision = 0;
+        pointedTime = dragAnchor = -1;
+        pointer = { -1.0f, -1.0f };
+        setTitle ({});
+        return;
+    }
     data = std::move (next); position = currentPosition;
     if (data && data->binding.key != key)
     {
         key = data->binding.key; following = true; start = 0; end = std::min (12.0, data->duration());
         cacheRevision = 0;
+        pointedTime = dragAnchor = -1;
+        pointer = { -1.0f, -1.0f };
         const auto choice = preferences ? preferences->get() : reference_audition::VisualViewChoice {};
         if (choice.valid() && data->binding.source && data->binding.aligned
             && choice.sourceHash == data->binding.source->sourceFileSha256 && choice.end <= data->duration())
@@ -177,7 +188,9 @@ void ComparisonView::rebuild()
 }
 juce::String ComparisonView::valuesAt (double seconds, bool compact) const
 {
-    if (!data || !data->binding.aligned || data->hop <= 0 || seconds < 0 || seconds > data->duration()) return "A  --    V  --";
+    if (!data || !data->binding.aligned || !data->binding.source || data->hop <= 0
+        || data->binding.source->audio.sampleRateHz <= 0 || !std::isfinite (seconds)
+        || seconds < 0 || seconds > data->duration()) return "A  --    V  --";
     const auto& source = *data->binding.source;
     // Values belong to completed bin endpoints; no interpolation or mean LUFS.
     const auto raw = seconds >= data->duration() ? double (data->bins.size()) - 1.0
@@ -192,10 +205,10 @@ juce::String ComparisonView::valuesAt (double seconds, bool compact) const
                            bin.b.frames ? (showingCrest ? bin.b.crest_db : bin.b.short_lufs + data->binding.gainDb) : none };
     };
     // 2026-10-04（A と V を両方読めるように）：その点に A か V が無ければ、見ている範囲の中の直前の
-    // 両方そろう点を出す（時刻を添えるので、どの点かは分かる）。それも無ければ、ある方だけを出す。
+    // 詳細だけは時刻とともに前の両方そろう点を出す。簡易表示の時刻は再生位置なので、欠測を維持する。
     auto index = size_t (raw);
     auto [a, b] = valuesOf (index);
-    if (!std::isfinite (a) || !std::isfinite (b))
+    if (!compact && (!std::isfinite (a) || !std::isfinite (b)))
     {
         const auto first = std::max (0.0, std::floor (start * source.audio.sampleRateHz / data->hop) - 1.0);
         for (auto i = double (index) - 1.0; i >= first; i -= 1.0)
@@ -243,7 +256,7 @@ void ComparisonView::paint (juce::Graphics& g)
     if (getHeight() >= 65) text_style::drawEllipsized (g, heading, juce::Rectangle<int> (7, 3, juce::jmax (0, getWidth() - 76), 18), juce::Justification::centredLeft);
     if (!data || !data->binding.overview || !data->binding.overview->waveform)
     { text_style::drawEllipsized (g, emptyMessage, getLocalBounds().reduced (6, 1), juce::Justification::centred); return; }
-    if (cacheRevision != data->revision) rebuild();
+    if (!waveformCache.isValid() || cacheRevision != data->revision) rebuild();
     if (waveformCache.isValid()) g.drawImageAt (waveformCache, int(waveform.getX()), int(waveform.getY()));
     g.setColour (COL_TEXT_SECONDARY);
     if (waveform.getHeight() >= 24) text_style::drawText (g, "A", juce::Rectangle<float> (4, waveform.getY(), 12, waveform.getHeight()*0.5f), juce::Justification::centred);
@@ -290,8 +303,10 @@ void ComparisonView::paintDetails (juce::Graphics& g)
         const auto& pair = data->bins[i];
         const auto seconds = data->endpoint(i);
         if (!pair.pass || pair.pass != data->pass || seconds < start || seconds > end) continue;
-        const std::array<double,2> values { showingCrest ? pair.a.crest_db : pair.a.short_lufs,
-            pair.b.frames ? (showingCrest ? pair.b.crest_db : pair.b.short_lufs + data->binding.gainDb) : std::numeric_limits<double>::quiet_NaN() };
+        const auto missing = std::numeric_limits<double>::quiet_NaN();
+        const std::array<double,2> values {
+            pair.a.frames ? (showingCrest ? pair.a.crest_db : pair.a.short_lufs) : missing,
+            pair.b.frames ? (showingCrest ? pair.b.crest_db : pair.b.short_lufs + data->binding.gainDb) : missing };
         for (auto value : values) if (std::isfinite (value)) { low = std::min (low,value); high = std::max (high,value); }
     }
     if (std::isfinite (low))
