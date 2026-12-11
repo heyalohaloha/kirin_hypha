@@ -25,6 +25,15 @@ void kirin_hypha_watch_spectrum_psb(KirinHypha*, const KirinPsbView*, size_t);
 void kirin_hypha_watch_time_pair_proof(KirinHypha*, bool live, uint8_t native_block,
     const KirinW5LevelDelta*, int64_t w5_endpoint, uint32_t pdc_samples);
 
+typedef struct {
+    uint64_t epoch, generation, run, first, last, observations;
+    uint32_t rate;
+    uint8_t channels, exact_timeline, reserved[2];
+    double range[4][3], maximum_true_peak;
+    uint64_t clip_events[2];
+} KirinWatchRunSummaryV1;
+void kirin_hypha_watch_run_summary(KirinHypha*, const KirinWatchRunSummaryV1*, size_t);
+
 #ifdef __cplusplus
 }
 static_assert(sizeof(KirinPsbView) == 192, "PSB ABI drift");

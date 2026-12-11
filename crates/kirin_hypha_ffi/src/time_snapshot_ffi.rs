@@ -467,5 +467,7 @@ mod current_tests;
 #[path = "time_snapshot_ffi_tests.rs"]
 mod tests;
 
+#[path = "watch_run_summary_ffi.rs"]
+mod watch_run_summary;
 #[path = "watch_time_pair_ffi.rs"]
 mod watch_time_pair;
