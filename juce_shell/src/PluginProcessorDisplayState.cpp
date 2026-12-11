@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "HyphaObservatoryContract.h"
 #include "HyphaObservatoryResizeContract.h"
 #include "HyphaMetricReferenceZero.h"
 #include "HyphaReferenceLuProjection.h"
