@@ -26,6 +26,24 @@ void KirinHyphaEditor::configureReferenceAudition()
         referenceAccessView.setRecheckUnconfirmed (! processorRef.licenseIsOs());
     };
     scaleRoot.addChildComponent (referenceAccessView);
+   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    scaleRoot.addChildComponent (referenceAppEntry);
+    using AppAction = hypha::app_compare::PostAppAction;
+    const auto requestApp = [this] (AppAction action)
+    {
+        if (! referenceAppEntry.isShowing() || informationBlockedByBlind()) return;
+        (void) processorRef.requestPostAppAction (action);
+    };
+    referenceAppEntry.choose.onClick = [this, requestApp]
+    {
+        using Phase = hypha::reference_ui::AppEntry::Phase;
+        const auto phase = processorRef.postAppSnapshot().phase;
+        if (phase == Phase::ready) requestApp (AppAction::change);
+        else if (phase == Phase::idle || phase == Phase::unavailable) requestApp (AppAction::choose);
+    };
+    referenceAppEntry.start.onClick = [requestApp] { requestApp (AppAction::start); };
+    referenceAppEntry.stop.onClick = [requestApp] { requestApp (AppAction::stop); };
+   #endif
     referenceView.onSelectA = [this] { referenceRematchUntil = liveCompareStartAfterReturnUntil = 0.0; afterTail = {}; processorRef.selectReferenceA(); };
     referenceView.onSelectVisualSlot = [this] (int slot) { processorRef.selectReferenceVisualSlot (slot); };
     // 開いている間に役や状態が替わったリストの回答は断られる（何も変えず、変わっていないと言う）。
@@ -191,6 +209,26 @@ void KirinHyphaEditor::layoutReferenceAudition()
     if (referenceAccessView.isVisible() && ! accessWasVisible) referenceAccessView.toFront (false);
     layoutLocalBlindProduct();
     layoutBodyAndFeedback();
+}
+void KirinHyphaEditor::layoutReferenceBody (juce::Rectangle<int> body)
+{
+   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    const bool referenceVisible = referenceView.isVisible() || referenceAccessView.isVisible();
+    const auto snapshot = referenceVisible && ! informationBlockedByBlind()
+        ? processorRef.postAppSnapshot() : hypha::app_compare::PostAppSnapshot {};
+    const bool shown = snapshot.phase != hypha::reference_ui::AppEntry::Phase::hidden
+        && body.getWidth() >= 366 && body.getHeight() >= 160;
+    const bool wasShown = referenceAppEntry.isVisible();
+    if (shown)
+    {
+        referenceAppEntry.setBounds (body.removeFromBottom (28));
+        referenceAppEntry.display (snapshot, hypha::i18n::current() == hypha::i18n::Language::japanese);
+    }
+    referenceAppEntry.setVisible (shown);
+    if (shown && ! wasShown) referenceAppEntry.toFront (false);
+   #endif
+    referenceView.setBounds (body);
+    referenceAccessView.setBounds (body);
 }
 void KirinHyphaEditor::showReferenceInformationMenu()
 {
