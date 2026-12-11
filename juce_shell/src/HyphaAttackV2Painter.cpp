@@ -50,18 +50,31 @@ std::uint32_t historyRate (const State& state)
 void representativeLoupe (juce::Graphics& g, const RepresentativeLoupe& loupe,
                           juce::Rectangle<int> area, const presentation::Context& context)
 {
+    const auto& s = *loupe.packet;
+    const auto paint = [&] (juce::Graphics& target, juce::Rectangle<int> bounds) {
+        attack_loupe::paint (target, bounds, s.has_representative_pre ? &s.representative_pre : nullptr,
+                             s.has_representative_post ? &s.representative_post : nullptr, context);
+    };
     const auto dpi = g.getInternalContext().getPhysicalPixelScaleFactor();
     const auto scale = std::isfinite (dpi) && dpi > 0 && dpi <= 4 ? dpi : 1.0f;
-    const auto width = static_cast<int> (std::ceil (area.getWidth() * scale));
-    const auto height = static_cast<int> (std::ceil (area.getHeight() * scale));
+    const auto pixelWidth = std::ceil (area.getWidth() * scale);
+    const auto pixelHeight = std::ceil (area.getHeight() * scale);
+    // This retained cache is optional. Bound it like the attack envelope's temporary raster.
+    if (pixelWidth <= 0 || pixelHeight <= 0 || pixelWidth > 4096 || pixelHeight > 4096
+        || pixelWidth * pixelHeight > 2 * 1024 * 1024)
+    {
+        paint (g, area);
+        return;
+    }
+    const auto width = static_cast<int> (pixelWidth);
+    const auto height = static_cast<int> (pixelHeight);
     if (! loupe.image.isValid() || loupe.image.getWidth() != width || loupe.image.getHeight() != height
         || loupe.context != context || loupe.scale != scale || loupe.language != i18n::revision())
     {
         loupe.image = juce::Image (juce::Image::ARGB, width, height, true);
+        if (! loupe.image.isValid()) { paint (g, area); return; }
         juce::Graphics pixels (loupe.image); pixels.addTransform (juce::AffineTransform::scale (scale));
-        const auto& s = *loupe.packet;
-        attack_loupe::paint (pixels, area.withZeroOrigin(), s.has_representative_pre ? &s.representative_pre : nullptr,
-                             s.has_representative_post ? &s.representative_post : nullptr, context);
+        paint (pixels, area.withZeroOrigin());
         loupe.context = context; loupe.scale = scale; loupe.language = i18n::revision();
     }
     g.drawImageTransformed (loupe.image, juce::AffineTransform::scale (1.0f / scale)
