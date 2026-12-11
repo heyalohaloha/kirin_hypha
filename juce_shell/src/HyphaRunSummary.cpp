@@ -25,12 +25,17 @@ struct WeightedRange
     void add (const KirinMeterHistoryRange& value, std::uint64_t observations)
     {
         if (! std::isfinite (value.min) || ! std::isfinite (value.max)
-            || ! std::isfinite (value.mean) || value.min > value.mean || value.mean > value.max
-            || observations == 0)
+            || ! std::isfinite (value.mean) || value.min > value.max || observations == 0)
+            return;
+        // A previously reduced block can already have rounded a constant
+        // mean just outside its bounds. Reject real inconsistencies, not ULPs.
+        const auto boundedMean = std::clamp (value.mean, value.min, value.max);
+        const auto scale = std::max ({ 1.0, std::abs (value.min), std::abs (value.max) });
+        if (std::abs (value.mean - boundedMean) > 32 * std::numeric_limits<double>::epsilon() * scale)
             return;
         minimum = available ? std::min (minimum, value.min) : value.min;
         maximum = available ? std::max (maximum, value.max) : value.max;
-        weightedSum += static_cast<long double> (value.mean)
+        weightedSum += static_cast<long double> (boundedMean)
                      * static_cast<long double> (observations);
         weight += observations;
         available = true;
