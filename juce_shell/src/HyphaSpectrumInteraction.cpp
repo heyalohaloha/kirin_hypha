@@ -255,6 +255,7 @@ bool SpectrumComponent::captureWatchLowPeaks (KirinWatchSpectrumLowPeaksV1& out)
 bool SpectrumComponent::captureWatchMarks (KirinWatchSpectrumMarksV1& out) const noexcept
 {
     if (! isShowing() || absoluteObservation || psbObservation || midSideObservation
+        || pairingLoopBlock == live_compare::LoopPairingBlock::auCycle
         || ! currentSnapshotValid() || ! signalActive || resumeCurve || ! haveSnapshot || spectrumContinuity == 0
         || !(snapshot.max_hz > snapshot.min_hz)) return false;
     out.sample_rate = snapshot.sample_rate;
