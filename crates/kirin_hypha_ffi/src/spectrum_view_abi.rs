@@ -156,6 +156,72 @@ unsafe fn poll_spectrum_batch(
     .unwrap_or(false)
 }
 
+const FOCUS_TRAIL_CAPACITY: usize = 48;
+
+#[repr(C)]
+pub struct KirinWatchSpectrumMarksV1 {
+    sample_rate: u32,
+    trail_count: u32,
+    min_hz: f32,
+    max_hz: f32,
+    focus_hz: f32,
+    shape: u8,
+    have_mark: u8,
+    reserved: [u8; 2],
+    mark_end: i64,
+    trail_end: [i64; FOCUS_TRAIL_CAPACITY],
+    trail_db: [f32; FOCUS_TRAIL_CAPACITY],
+    mark_db: [f32; SPECTRUM_BAND_COUNT],
+    mark_valid: [u8; SPECTRUM_BAND_COUNT],
+}
+
+/// # Safety
+/// The caller serializes the live handle with retirement. A non-null payload
+/// must be valid and readable for the supplied ABI size.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_watch_spectrum_marks(
+    handle: *mut super::KirinHyphaEngine,
+    payload: *const KirinWatchSpectrumMarksV1,
+    size: usize,
+) {
+    use kirin_measure::watch_link::SpectrumMarksInput;
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(engine) = (unsafe { handle.as_ref() }) else {
+            return;
+        };
+        let row = if size == std::mem::size_of::<KirinWatchSpectrumMarksV1>() {
+            unsafe { payload.as_ref() }
+        } else {
+            None
+        };
+        let Some(row) = row.filter(|r| {
+            r.shape <= 1
+                && r.have_mark <= 1
+                && r.reserved == [0; 2]
+                && r.trail_count as usize <= FOCUS_TRAIL_CAPACITY
+        }) else {
+            engine.watch_share.observe_spectrum_marks(None);
+            // PSB/MID-SIDE and lost visible ownership also close the F1 view.
+            engine.watch_share.observe_spectrum_compare(None, 0);
+            return;
+        };
+        let trail = std::array::from_fn::<_, FOCUS_TRAIL_CAPACITY, _>(|i| {
+            (row.trail_end[i], row.trail_db[i])
+        });
+        engine
+            .watch_share
+            .observe_spectrum_marks(Some(SpectrumMarksInput {
+                rate: row.sample_rate,
+                min_hz: row.min_hz,
+                max_hz: row.max_hz,
+                shape: row.shape != 0,
+                focus_hz: row.focus_hz.is_finite().then_some(row.focus_hz),
+                trail: &trail[..row.trail_count as usize],
+                mark: (row.have_mark == 1).then_some((row.mark_end, &row.mark_db, &row.mark_valid)),
+            }));
+    }));
+}
+
 fn post_identity_for(view: &KirinSpectrumView, span: Option<(i64, i64, u64)>) -> u64 {
     span.filter(|(start, end, _)| {
         view.post_has_data != 0 && (*start..=*end).contains(&view.presentation_end_samples)
