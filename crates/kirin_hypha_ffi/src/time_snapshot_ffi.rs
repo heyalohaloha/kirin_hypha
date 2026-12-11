@@ -250,6 +250,10 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
         } else {
             KIRIN_TARGET_PRE
         };
+        // The two display strips usually request the same range/output budget.
+        // Filter/refine/reduce that history once, then copy after releasing the meter lock.
+        let shared_history =
+            main_target == psr_target && main_capacity == psr_capacity && psr_capacity != 0;
         let resolution = match request.resolution {
             0 => MeterHistoryResolution::Hz10,
             1 => MeterHistoryResolution::Hz1,
@@ -275,7 +279,7 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
         } else {
             Vec::new()
         };
-        let local_psr = if psr_target != KIRIN_TARGET_DELTA {
+        let local_psr = if !shared_history && psr_target != KIRIN_TARGET_DELTA {
             match session.time_history(resolution, lower, cutoff, psr_capacity as usize) {
                 Ok(history) => history,
                 Err(_) => return KIRIN_SNAPSHOT_UNSUPPORTED,
@@ -344,7 +348,9 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
         } else {
             local_main
         };
-        let psr_entries = if psr_target == KIRIN_TARGET_DELTA {
+        let psr_entries = if shared_history {
+            main_entries.clone()
+        } else if psr_target == KIRIN_TARGET_DELTA {
             match kirin_measure::meter_history::reduce_time_history(
                 delta_history,
                 psr_capacity as usize,
@@ -364,7 +370,10 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
             return KIRIN_SNAPSHOT_BUSY;
         }
         let now = Instant::now();
-        let active = before.signal == 1 && snapshot.state == MeterSessionState::Active;
+        // A stalled meter may retain fully qualified history but no live point.
+        let active = before.signal == 1
+            && snapshot.state == MeterSessionState::Active
+            && !crate::observatory_progress::stalled_meter(engine, &snapshot, before.signal);
         let main_component = if main_target == KIRIN_TARGET_DELTA {
             compared(
                 comparison.as_ref(),

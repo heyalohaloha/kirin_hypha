@@ -180,6 +180,7 @@ const Entry entries[] = {
     { u8"PRE UPDATE DELAYED — HOLDING MATCHED Δ", u8"PRE更新待ち — 時刻の揃ったΔを保持" },
     { u8"PRE UPDATE DELAYED — WAITING FOR MATCHED DATA", u8"PRE更新待ち — 時刻の揃ったデータを待機中" },
     { u8"POST STOPPED — COMPARISON PAUSED", u8"POST停止中 — 比較を停止" },
+    { u8"METER STOPPED — COMPARISON PAUSED", u8"計測の更新が停止中 — 比較を一時停止" },
     { u8"PRE IS OFF — ENABLE PRE TO COMPARE", u8"PREがオフ — PREを有効にして比較" },
     { u8"PRE NOT RUNNING — CHECK PRE IS ENABLED", u8"PREが動いていない — PREが有効か確認" },
     { u8"CHANNEL LAYOUTS DIFFER — MATCH PRE / POST BUS", u8"チャンネル構成の不一致 — バスを揃えてください" },

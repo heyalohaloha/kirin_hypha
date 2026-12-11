@@ -24,7 +24,10 @@ bool pollLiveDeltaFrame (KirinObservatoryFrame& frame, Poll&& poll)
 
     const auto& oldMeter = prior.meter;
     const auto& newMeter = frame.meter;
+    // A stopped observation clock invalidates a retained comparison even
+    // before the host changes the meter generation or signal state.
     const bool sameRun = prior.version == frame.version
+        && !prior.meter_stalled && !frame.meter_stalled
         && prior.signal_state == KIRIN_SIGNAL_STATE_ACTIVE
         && frame.signal_state == KIRIN_SIGNAL_STATE_ACTIVE
         && oldMeter.state == KIRIN_METER_SESSION_ACTIVE

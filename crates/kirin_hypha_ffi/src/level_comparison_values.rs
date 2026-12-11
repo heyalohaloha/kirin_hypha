@@ -102,6 +102,9 @@ fn acquire_comparison<T>(
     if before.signal != KIRIN_SIGNAL_STATE_ACTIVE {
         return Err(LevelBusy); // A stop raced an active acquisition; retry the local projection.
     }
+    if crate::observatory_progress::stalled_meter(engine, snapshot, before.signal) {
+        return Ok(None); // A known stopped measurement clock is not contention.
+    }
     if post_meter_only && (before.role != Some(PluginDataRole::Post) || before.audition_active) {
         return Ok(None);
     }
@@ -149,13 +152,14 @@ fn acquire_comparison<T>(
     let Some(point) = view.point.as_ref() else {
         return Ok(None);
     };
-    if point.wire.observed > snapshot.observed_frames {
-        // The pair was published after this snapshot was read: not a missing pair.
-        return if post_meter_only {
-            Err(LevelBusy)
-        } else {
-            Ok(None)
-        };
+    if point.wire.observed > snapshot.observed_frames
+        || tail
+            .last()
+            .is_some_and(|latest| latest.wire.observed > snapshot.observed_frames)
+    {
+        // The pair or local proof advanced after this snapshot was read:
+        // contention, not a missing pair or permission to use a later point.
+        return Err(LevelBusy);
     }
     Ok(finish(&view, local_span, &tail))
 }

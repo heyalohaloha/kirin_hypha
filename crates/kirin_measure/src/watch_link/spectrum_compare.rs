@@ -98,8 +98,6 @@ impl Compare {
 }
 
 pub(super) struct StampedCompare {
-    continuity: u64,
-    end: i64,
     at: Instant,
     json: String,
 }
@@ -119,18 +117,18 @@ impl WatchMetadata {
             .filter(|_| eligible && continuity != 0)
             .and_then(|delta| Compare::admitted_mode(delta).map(|mode| (delta, mode)));
         if let Some((next, mode)) = next {
-            // Same-end valid polls must not renew freshness. A malformed or
-            // newly unavailable observation for that end withdraws the old curve.
-            if current.spectrum_compare.as_ref().is_some_and(|prior| {
-                prior.continuity == continuity && next.presentation_end_samples <= prior.end
+            // An unavailable read removes the wire curve. Its continuity/end
+            // is still the same receipt if the reader presents it again.
+            if current.last_spectrum_compare.is_some_and(|(stream, end)| {
+                stream == continuity && next.presentation_end_samples <= end
             }) {
                 return;
             }
             let json = serde_json::to_string(&Compare::new(next, mode)).ok();
             if let Some(json) = json.filter(|json| json.len() <= FIELD_LIMIT) {
-                Arc::make_mut(&mut current).spectrum_compare = Some(Arc::new(StampedCompare {
-                    continuity,
-                    end: next.presentation_end_samples,
+                let row = Arc::make_mut(&mut current);
+                row.last_spectrum_compare = Some((continuity, next.presentation_end_samples));
+                row.spectrum_compare = Some(Arc::new(StampedCompare {
                     at: Instant::now(),
                     json,
                 }));

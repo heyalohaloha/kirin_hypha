@@ -22,19 +22,35 @@ inline const reference_audition::Snapshot* zeroRole (const reference_audition::S
     return songChosen ? song : checkChosen ? check : nullptr;
 }
 
+// Convert the playback copy's integer coordinate directly to the measured source.
+// Integer quotient/remainder retains an exact hop even when seconds would round down.
+inline std::int64_t followSourceSample (const reference_audition::Snapshot& role, std::int64_t sourceRate) noexcept
+{
+    constexpr std::int64_t maxWireSample = 9007199254740991LL;
+    if (sourceRate < 8000 || sourceRate > 384000) return -1;
+    const auto sample = role.followHostRateSample, hostRate = role.hostSampleRateHz;
+    if (sample >= 0)
+    {
+        if (hostRate < 8000 || hostRate > 384000) return -1;
+        const auto seconds = sample / hostRate;
+        const auto remainder = (sample % hostRate) * sourceRate / hostRate;
+        return seconds <= (maxWireSample - remainder) / sourceRate
+            ? seconds * sourceRate + remainder : -1;
+    }
+    const auto approximate = std::floor (role.followPositionSeconds * static_cast<double> (sourceRate));
+    return approximate >= 0.0 && approximate <= static_cast<double> (maxWireSample)
+        ? static_cast<std::int64_t> (approximate) : -1;
+}
+
 // Kirin OS's time series holds one value per hop, read at the end of the hop.
 inline double samePlaceLufs (const reference_audition::RuntimeDetailedMeasurement& measurement,
-                             const char* series, double positionSeconds) noexcept
+                             const char* series, std::int64_t sample) noexcept
 {
-    if (! measurement.loudness || measurement.loudness->hopSamples <= 0
-        || measurement.audio.sampleRateHz <= 0 || ! (positionSeconds >= 0.0)) return nan;
+    if (! measurement.loudness || measurement.loudness->hopSamples <= 0 || sample < 0) return nan;
     const auto found = measurement.loudness->series.find (series);
     if (found == measurement.loudness->series.end()) return nan;
-    const auto sample = positionSeconds * static_cast<double> (measurement.audio.sampleRateHz);
-    const auto hops = std::floor (sample / static_cast<double> (measurement.loudness->hopSamples));
-    // Reject impossible positions before converting the floating-point hop index.
-    if (!std::isfinite (hops) || hops < 1.0 || hops >= 9007199254740992.0
-        || hops > static_cast<double> (found->second.size())) return nan;
+    const auto hops = sample / measurement.loudness->hopSamples;
+    if (hops < 1 || static_cast<std::uint64_t> (hops) > found->second.size()) return nan;
     const auto& value = found->second[static_cast<std::size_t> (hops) - 1];
     return value ? static_cast<double> (*value) / 1000.0 : nan;
 }
@@ -64,8 +80,7 @@ inline Facts referenceFacts (const reference_audition::Snapshot& runtime, bool r
     // The Cue's Integrated loudness; the whole song's when the Cue has no value.
     if (role->cueLevelAvailable && std::isfinite (role->cueIntegratedLoudness))
         facts.zeroLufs = role->cueIntegratedLoudness;
-    else if (role->measurementAvailable && std::isfinite (role->sourceIntegratedLoudness)
-             && role->sourceIntegratedLoudness < 0.0)
+    else if (role->measurementAvailable && std::isfinite (role->sourceIntegratedLoudness))
         facts.zeroLufs = role->sourceIntegratedLoudness;
     facts.zero = std::isfinite (facts.zeroLufs) ? Zero::ready : Zero::noValue;
     if (facts.zero != Zero::ready) return facts;
@@ -76,10 +91,10 @@ inline Facts referenceFacts (const reference_audition::Snapshot& runtime, bool r
         || role->blindPhase != reference_audition::BlindPhase::inactive;
     if (! runtime.followA || ! role->followA || blind || window == Window::integrated) return facts;
     if (! role->transportPositionValid) return facts;
-    const auto value = role->detailedMeasurement && std::isfinite (role->followPositionSeconds)
+    const auto value = role->detailedMeasurement
         ? samePlaceLufs (*role->detailedMeasurement,
                          window == Window::shortTerm ? "lufs_s_millilu" : "lufs_m_millilu",
-                         role->followPositionSeconds)
+                         followSourceSample (*role, role->detailedMeasurement->audio.sampleRateHz))
         : nan;
     if (std::isfinite (value))
     {

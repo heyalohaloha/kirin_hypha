@@ -25,13 +25,13 @@ inline KirinWatchReferenceLuDetailV1 capture (const reference_audition::Snapshot
         || runtime.blindPhase != reference_audition::BlindPhase::inactive
         || role->blindPhase != reference_audition::BlindPhase::inactive) return out;
     const auto rate = role->detailedMeasurement->audio.sampleRateHz;
-    const auto position = std::floor (role->followPositionSeconds * static_cast<double> (rate));
-    if (!(rate >= 8000 && rate <= 384000 && position >= 0.0 && position < 9007199254740992.0)) return out;
+    const auto position = followSourceSample (*role, rate);
+    if (position < 0) return out;
     out.follow_rate = static_cast<uint32_t> (rate);
-    out.follow_sample = static_cast<int64_t> (position);
+    out.follow_sample = position;
     const auto& measure = *role->detailedMeasurement;
-    out.follow[0] = samePlaceLufs (measure, "lufs_m_millilu", role->followPositionSeconds) + current.playedOffsetLu;
-    out.follow[1] = samePlaceLufs (measure, "lufs_s_millilu", role->followPositionSeconds) + current.playedOffsetLu;
+    out.follow[0] = samePlaceLufs (measure, "lufs_m_millilu", position) + current.playedOffsetLu;
+    out.follow[1] = samePlaceLufs (measure, "lufs_s_millilu", position) + current.playedOffsetLu;
     return out;
 }
 }

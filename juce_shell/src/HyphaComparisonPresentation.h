@@ -7,8 +7,11 @@
 
 namespace hypha::comparison_presentation
 {
-inline juce::String statusText (uint8_t state, uint8_t reason)
+inline juce::String statusText (uint8_t state, uint8_t reason, bool meterStalled = false)
 {
+    if (meterStalled && (reason == KIRIN_COMPARISON_REASON_NONE
+        || reason == KIRIN_COMPARISON_REASON_AWAITING_MEASUREMENT || reason == KIRIN_COMPARISON_REASON_STALE))
+        return juce::CharPointer_UTF8 ("METER STOPPED — COMPARISON PAUSED");
     switch (reason)
     {
         case KIRIN_COMPARISON_REASON_NONE: return {};

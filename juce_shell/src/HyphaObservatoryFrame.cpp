@@ -61,7 +61,8 @@ void View::setLevelObservation (const KirinLevelSnapshot* packet,
     }
     if (fallback == nullptr || fallback->version != KIRIN_OBSERVATORY_FRAME_VERSION)
         return;
-    if (timePresentation.observeInput (fallback->signal_state == KIRIN_SIGNAL_STATE_ACTIVE))
+    if (timePresentation.observeInput (fallback->signal_state == KIRIN_SIGNAL_STATE_ACTIVE
+                                      && fallback->meter_stalled == 0u))
         repaint (bodyArea);
     const bool changedSession = ! frameAvailable
         || ! sameMeterSession (observatoryFrame.meter, fallback->meter)
@@ -73,13 +74,17 @@ void View::setLevelObservation (const KirinLevelSnapshot* packet,
     const bool changedBinding = observatoryFrame.comparison_identity != fallback->comparison_identity;
     // Whether the meter advances, and whether a Keep went past its first pass, are local facts
     // of this poll; they change the footer without retiring any observation.
-    const bool changedProgress = observatoryFrame.meter_stalled != fallback->meter_stalled
+    // Standalone progress can retire a live readout, not restart it with an old
+    // LEVEL packet. Only the next complete publication resumes its values.
+    const auto heldMeterStall = static_cast<std::uint8_t> (observatoryFrame.meter_stalled != 0u
+                                                           || fallback->meter_stalled != 0u);
+    const bool changedProgress = observatoryFrame.meter_stalled != heldMeterStall
         || observatoryFrame.keep_first_pass_only != fallback->keep_first_pass_only;
     if (! changedSession && ! changedState && ! changedBinding)
     {
         if (! changedProgress) return;
         auto retained = observatoryFrame;
-        retained.meter_stalled = fallback->meter_stalled;
+        retained.meter_stalled = heldMeterStall;
         retained.keep_first_pass_only = fallback->keep_first_pass_only;
         setObservatoryFrame (retained, true);
         return;
@@ -95,7 +100,7 @@ void View::setLevelObservation (const KirinLevelSnapshot* packet,
         retained.comparison_reason = fallback->comparison_reason;
         retained.comparison_generation = fallback->comparison_generation;
         retained.comparison_identity = fallback->comparison_identity;
-        retained.meter_stalled = fallback->meter_stalled;
+        retained.meter_stalled = heldMeterStall;
         retained.keep_first_pass_only = fallback->keep_first_pass_only;
         retained.delta_available = 0u;
         clearChainObservation();
@@ -200,7 +205,8 @@ void View::setObservatoryFrame (const KirinObservatoryFrame& value, bool availab
 {
     if (! available || value.version != KIRIN_OBSERVATORY_FRAME_VERSION)
         return;
-    if (timePresentation.observeInput (value.signal_state == KIRIN_SIGNAL_STATE_ACTIVE))
+    if (timePresentation.observeInput (value.signal_state == KIRIN_SIGNAL_STATE_ACTIVE
+                                      && value.meter_stalled == 0u))
         repaint (bodyArea);
     // This is the entry point the plug-in uses. Anything a snapshot has to be stored into has to
     // be stored here, not only in setMeterSnapshot, which nothing but tests calls.
@@ -270,7 +276,8 @@ bool View::currentFactsAvailable() const noexcept
 {
     return frameAvailable
         && observatoryFrame.signal_state == KIRIN_SIGNAL_STATE_ACTIVE
-        && observatoryFrame.meter.state == KIRIN_METER_SESSION_ACTIVE;
+        && observatoryFrame.meter.state == KIRIN_METER_SESSION_ACTIVE
+        && observatoryFrame.meter_stalled == 0u;
 }
 
 bool View::cumulativeFactsAvailable() const noexcept

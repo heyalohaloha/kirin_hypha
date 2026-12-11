@@ -90,12 +90,16 @@ capture::PresentationStamp View::capturePresentationStamp() const noexcept
         return { timePresentation.available() ? timePresentation.packet().revision : 0,
                  timePresentation.revision(), analysisPage == analysis_navigation::Page::meters
                      || analysisPage == analysis_navigation::Page::attack };
-    if (selectedDomain == Domain::level && levelInspection.held()
-        && levelInspection.packetFrameAvailable)
+    if (selectedDomain == Domain::level && levelInspection.held())
+    {
+        if (! levelInspection.packetFrameAvailable)
+            return { levelInspection.snapshot.empty() ? 0 : levelInspection.snapshot.back().last_observed_frames,
+                     levelInspection.generation, false };
         return { levelInspection.packetFrame.meter.observed_frames,
                  levelInspection.packetFrame.meter.generation,
                  pendingSummary (levelInspection.packetFrame.meter,
                      levelInspection.haveSessionCoverage ? &levelInspection.sessionCoverage : nullptr) };
+    }
     return { frameAvailable ? observatoryFrame.meter.observed_frames : 0,
              frameAvailable ? observatoryFrame.meter.generation : 0,
              ! recordBodyActive() && sessionSummaryPending() };

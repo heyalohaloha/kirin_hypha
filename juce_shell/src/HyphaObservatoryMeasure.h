@@ -137,13 +137,29 @@ public:
 
     void setMeasureSound (const KirinMeasureSoundView& sound, juce::String missing)
     {
-        if (sound.count == 0 && measureSoundSnapshot.count == 0 && missing == measureSoundMissing)
-            return;
+        bool same = sound.count == measureSoundSnapshot.count && sound.count <= KIRIN_MEASURE_SOUND_POINTS
+            && missing == measureSoundMissing;
+        for (std::uint32_t index = 0; same && index < sound.count; ++index)
+        {
+            const auto& next = sound.points[index];
+            const auto& shown = measureSoundSnapshot.points[index];
+            same = next.seconds_before_cutoff == shown.seconds_before_cutoff
+                && next.pre_lufs_m == shown.pre_lufs_m && next.post_lufs_m == shown.post_lufs_m
+                && next.delta_lu == shown.delta_lu;
+        }
+        if (same) return;
         measureSoundSnapshot = sound;
         measureSoundMissing = std::move (missing);
         if (measureSoundSelected()) repaint();
     }
 private:
+    void leaveMeasurePresentation()
+    {
+        clearMeasureTransientPresentation();
+        setMeasureFilePresentation (0);
+        measureStatusCaption = "STATE UNKNOWN";
+    }
+
     void clearMeasureTransientPresentation()
     {
         measureSoundSnapshot = {};
