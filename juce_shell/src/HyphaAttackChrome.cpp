@@ -4,6 +4,7 @@
 #include <cmath>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 
 #include "HyphaAttackBandPainter.h"
 #include "HyphaAttackBandSummaryPainter.h"
@@ -39,11 +40,17 @@ bool AttackComponent::ChromeKey::operator== (const ChromeKey& other) const noexc
 void AttackComponent::paintChrome (juce::Graphics& g, const attack_ui::Layout& shape, bool dormant)
 {
     const auto scale = g.getInternalContext().getPhysicalPixelScaleFactor();
-    const auto pixelWidth = static_cast<int> (std::ceil (static_cast<float> (getWidth()) * scale));
-    const auto pixelHeight = static_cast<int> (std::ceil (static_cast<float> (getHeight()) * scale));
-    const bool cacheable = std::isfinite (scale) && scale > 0.0f && scale <= 4.0f
-        && pixelWidth > 0 && pixelHeight > 0
-        && static_cast<std::size_t> (pixelWidth) * static_cast<std::size_t> (pixelHeight) * 4
+    const bool validScale = std::isfinite (scale) && scale > 0.0f && scale <= 4.0f;
+    const auto pixelExtent = [scale, validScale] (int extent)
+    {
+        if (! validScale || extent <= 0) return 0;
+        const auto pixels = std::ceil (static_cast<float> (extent) * scale);
+        return static_cast<double> (pixels) <= std::numeric_limits<int>::max()
+            ? static_cast<int> (pixels) : 0;
+    };
+    const auto pixelWidth = pixelExtent (getWidth()), pixelHeight = pixelExtent (getHeight());
+    const bool cacheable = pixelWidth > 0 && pixelHeight > 0
+        && static_cast<std::uint64_t> (pixelWidth) * static_cast<std::uint64_t> (pixelHeight) * 4
                <= chromeByteBudget;
     const ChromeKey key { getWidth(), getHeight(), scale, presentationContext, overlayMode,
                           pairedObservation(), dormant, chosenBand, bandModel.delta, preBand(),
