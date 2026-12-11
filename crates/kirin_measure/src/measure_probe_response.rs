@@ -281,7 +281,7 @@ fn response_bins(
     Ok(out)
 }
 
-fn ambiguous_phase_edge(a: f64, b: f64) -> bool {
+pub(crate) fn ambiguous_phase_edge(a: f64, b: f64) -> bool {
     let tolerance = 32.0 * f64::EPSILON * a.abs().max(b.abs()).max(PI);
     ((b - a).abs() - PI).abs() <= tolerance
 }
