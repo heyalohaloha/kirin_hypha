@@ -286,8 +286,9 @@ void paintRidges (juce::Graphics& g, juce::Rectangle<float> plot, const std::vec
     // One device-resolution raster, drawn once: the ridges never go through path filling.
     const auto reported = g.getInternalContext().getPhysicalPixelScaleFactor();
     const auto dpi = std::isfinite (reported) && reported > 0.0f ? std::min (reported, 4.0f) : 1.0f;
-    const auto width = (int) std::ceil (plot.getWidth() * dpi);
-    const auto height = (int) std::ceil (plot.getHeight() * dpi);
+    const auto size = spectrum_display::rasterSize (plot, dpi);
+    if (! size) return;
+    const auto width = size->x, height = size->y;
     auto raster = material_cache::scratchImage (width, height);
     if (! raster.isValid())
         return;
@@ -378,11 +379,11 @@ bool paintLevelLandscape (juce::Graphics& g, juce::Rectangle<float> plot,
 {
     if (history.size() < 2u || plot.isEmpty() || plot.getWidth() < minimumPlotWidth) return false;
     const auto dpi = spectrum_display::cachePixelScale (g);
-    const auto width = static_cast<int> (std::ceil (plot.getWidth() * dpi));
-    const auto height = static_cast<int> (std::ceil (plot.getHeight() * dpi));
+    const auto size = spectrum_display::rasterSize (plot, dpi);
+    if (! size) return false;
+    const auto width = size->x, height = size->y;
     auto image = material_cache::scratchImage (width, height);
-    if (! image.isValid()) return false;
-    renderLevelLandscape (image, dpi, plot, history, settings, minimumHz, maximumHz);
+    if (! renderLevelLandscape (image, dpi, plot, history, settings, minimumHz, maximumHz)) return false;
     const juce::Graphics::ScopedSaveState saved (g);
     g.reduceClipRegion (plot.toNearestInt()); g.setOpacity (1);
     g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);

@@ -170,6 +170,18 @@ inline float cachePixelScale (juce::Graphics& g)
     return std::isfinite (dpi) ? std::clamp (dpi, 1.0f, 4.0f) : 1.0f;
 }
 
+// Keep ARGB row/bitmap byte counts representable before converting canvas dimensions.
+inline std::optional<juce::Point<int>> rasterSize (juce::Rectangle<float> plot, float dpi) noexcept
+{
+    const auto width = std::ceil (plot.getWidth() * dpi);
+    const auto height = std::ceil (plot.getHeight() * dpi);
+    constexpr auto maxPixels = double (std::numeric_limits<int>::max()) / 4.0;
+    if (! std::isfinite (width) || ! std::isfinite (height)
+        || width < 1 || height < 1 || double (width) * double (height) > maxPixels)
+        return std::nullopt;
+    return juce::Point<int> { static_cast<int> (width), static_cast<int> (height) };
+}
+
 // Only the measured background is cached. Live curves, probes and labels are painted every
 // frame. The instance owns the image, so one editor cannot invalidate another editor's field.
 class Backdrop
@@ -185,6 +197,7 @@ public:
         if (needs (plot, revision, settings, dpi))
         {
             prepare (plot, dpi);
+            if (! image.isValid()) { draw (g); ++builds; return; }
             juce::Graphics target (image);
             target.addTransform (juce::AffineTransform::translation (-plot.getX(), -plot.getY()).scaled (dpi));
             draw (target);
@@ -195,14 +208,18 @@ public:
     // The terrain already rasterizes its pixels. Keep that raster itself, avoiding a second
     // full-size image and compositing pass at every 30 Hz observation.
     template <typename Draw>
-    void paintRaster (juce::Graphics& g, juce::Rectangle<float> plot, uint64_t revision,
+    bool paintRaster (juce::Graphics& g, juce::Rectangle<float> plot, uint64_t revision,
                       display_settings::Values settings, Draw&& draw)
     {
         const auto dpi = cachePixelScale (g);
         if (needs (plot, revision, settings, dpi))
         {
             prepare (plot, dpi);
-            draw (image, dpi);
+            if (! image.isValid() || ! draw (image, dpi))
+            {
+                image = {};
+                return false; // The caller retains its flat history fallback.
+            }
             remember (plot, revision, settings, dpi);
         }
         const juce::Graphics::ScopedSaveState saved (g);
@@ -210,6 +227,7 @@ public:
         g.setOpacity (1);
         g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
         g.drawImage (image, { plot.getX(), plot.getY(), static_cast<float> (image.getWidth()) / dpi, static_cast<float> (image.getHeight()) / dpi });
+        return true;
     }
     unsigned builds = 0;
     bool enabled = true;
@@ -218,8 +236,9 @@ private:
     { return ! image.isValid() || plot != lastPlot || std::abs (dpi - lastDpi) > 0 || revision != lastRevision || settings != lastSettings; }
     void prepare (juce::Rectangle<float> plot, float dpi)
     {
-        const auto width = static_cast<int> (std::ceil (plot.getWidth() * dpi));
-        const auto height = static_cast<int> (std::ceil (plot.getHeight() * dpi));
+        const auto size = rasterSize (plot, dpi);
+        if (! size) { image = {}; return; }
+        const auto width = size->x, height = size->y;
         if (! image.isValid() || image.getWidth() != width || image.getHeight() != height)
             image = juce::Image (juce::Image::ARGB, width, height, true);
         else

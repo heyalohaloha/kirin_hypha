@@ -142,6 +142,7 @@ public:
             }
         // Native pixels: CoreGraphics draws them without first copying the whole raster.
         juce::Image image (juce::Image::ARGB, width, height, true, juce::NativeImageType {});
+        if (! image.isValid()) return {}; // A failed size must not evict a usable previous raster.
         scratches.insert (scratches.begin(), image);
         if (scratches.size() > 3u)
             scratches.pop_back();
@@ -227,6 +228,7 @@ juce::Image image (Key key, int pixelWidth, int pixelHeight, Build&& build)
     if (found.image.isValid() || ! found.build)
         return found.image;
     juce::Image built (juce::Image::ARGB, pixelWidth, pixelHeight, true, juce::SoftwareImageType {});
+    if (! built.isValid()) return {};
     {
         juce::Graphics pixels (built);
         build (pixels);
@@ -246,9 +248,12 @@ void draw (juce::Graphics& g, juce::Rectangle<float> area, Key key, Bleed bleed,
     const auto scale = g.getInternalContext().getPhysicalPixelScaleFactor();
     const auto extent = area.withTop (area.getY() - bleed.top)
                             .withBottom (area.getBottom() + bleed.bottom);
+    const auto deviceWidth = extent.getWidth() * scale;
+    const auto deviceHeight = extent.getHeight() * scale;
     if ((! store.has_value() && initial == InitialPaint::direct) || area.isEmpty()
         || ! std::isfinite (scale) || scale <= 0.0f
-        || scale > 4.0f || extent.getWidth() * scale > 4'096.0f || extent.getHeight() * scale > 4'096.0f)
+        || scale > 4.0f || ! std::isfinite (deviceWidth) || ! std::isfinite (deviceHeight)
+        || deviceWidth <= 0.0f || deviceHeight <= 0.0f || deviceWidth > 4'096.0f || deviceHeight > 4'096.0f)
     {
         KIRIN_WELL_EVENT(key.kind, 3);
         KIRIN_WELL_SCOPE(profileFallback, well_direct_fallback);
@@ -269,13 +274,20 @@ void draw (juce::Graphics& g, juce::Rectangle<float> area, Key key, Bleed bleed,
         paint (g, area);
         return;
     }
-    const auto pixelWidth = (int) std::ceil (extent.getWidth() * scale);
-    const auto pixelHeight = (int) std::ceil (extent.getHeight() * scale);
+    const auto pixelWidth = (int) std::ceil (deviceWidth);
+    const auto pixelHeight = (int) std::ceil (deviceHeight);
     if (! found.image.isValid())
     {
         KIRIN_WELL_EVENT(key.kind, 2);
         KIRIN_WELL_SCOPE(profileBuild, well_cache_build_and_keep);
         juce::Image image (juce::Image::ARGB, pixelWidth, pixelHeight, true);
+        if (! image.isValid())
+        {
+            KIRIN_WELL_EVENT(key.kind, 3);
+            KIRIN_WELL_SCOPE(profileAllocationFallback, well_direct_fallback);
+            paint (g, area);
+            return;
+        }
         {
             juce::Graphics pixels (image);
             pixels.addTransform (juce::AffineTransform::translation (0.0f, bleed.top).scaled (scale));

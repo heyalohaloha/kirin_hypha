@@ -176,6 +176,7 @@ pub(super) fn watch_timing(
     frame: &KirinW5LevelDelta,
     endpoint: i64,
     delay: u32,
+    carried_at: Instant,
 ) -> Option<kirin_measure::watch_link::TimeW5Input> {
     if frame.remaining_ms == 0
         || frame.remaining_ms > 1000
@@ -186,7 +187,7 @@ pub(super) fn watch_timing(
         return None;
     }
     Some(kirin_measure::watch_link::TimeW5Input {
-        until: Instant::now() + std::time::Duration::from_millis(u64::from(frame.remaining_ms)),
+        until: carried_at + std::time::Duration::from_millis(u64::from(frame.remaining_ms)),
         endpoint,
         delay,
         values: std::array::from_fn(|i| ((frame.mask & (1 << i)) != 0).then_some(frame.values[i])),

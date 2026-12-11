@@ -35,10 +35,24 @@ void State::apply (Presentation next)
                 ? livePresentation->representative.get() : nullptr;
             const auto sameSide = [] (auto before, auto after, const auto& oldSide, const auto& newSide)
             {
-                return before == after && (after == 0 || oldSide.complete == newSide.complete);
+                if (before != after) return false;
+                if (after == 0) return true;
+                if (oldSide.generation != newSide.generation || oldSide.event_sample != newSide.event_sample
+                    || oldSide.complete != newSide.complete) return false;
+                // A measured, completed side is immutable within its event. Only a side
+                // still acquiring can refine its drawn result without changing finish.
+                if (newSide.complete != 0) return true;
+                return oldSide.sample_rate == newSide.sample_rate && oldSide.bin_frames == newSide.bin_frames
+                    && oldSide.shape_start_sample == newSide.shape_start_sample
+                    && oldSide.shape_end_sample == newSide.shape_end_sample
+                    && oldSide.body_end_sample == newSide.body_end_sample
+                    && oldSide.transient_available == newSide.transient_available
+                    && oldSide.attack_rms_dbfs == newSide.attack_rms_dbfs
+                    && oldSide.sample_peak_dbfs == newSide.sample_peak_dbfs
+                    && oldSide.shape_count == newSide.shape_count
+                    && newSide.shape_count <= KIRIN_ATTACK_SHAPE_CAPACITY
+                    && std::equal (newSide.shape, newSide.shape + newSide.shape_count, oldSide.shape);
             };
-            // A completed side's waveform is immutable, but the other side's
-            // receipt can arrive later or lose proof for this same event key.
             if (prior != nullptr && sameEvent (key, prior->key)
                 && sameSide (prior->packet->has_representative_pre, cohort->has_representative_pre,
                             prior->packet->representative_pre, cohort->representative_pre)

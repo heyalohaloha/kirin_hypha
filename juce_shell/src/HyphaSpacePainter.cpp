@@ -353,6 +353,7 @@ bool Display::nativeShowing (const juce::ComponentPeer& peer)
 void Display::buildRaster (int pixels)
 {
     raster = juce::Image (juce::Image::ARGB, pixels, pixels, true);
+    if (! raster.isValid()) return; // No BitmapData can be mapped; leave the accepted samples intact.
     ink.assign (static_cast<std::size_t> (pixels * pixels), 0.0f);
     const auto warp = [] (double v) { return std::copysign (std::sqrt (std::min (1.0, std::abs (v))), v); };
     for (std::size_t i = 0; i < snapshot.samples.size(); ++i)
