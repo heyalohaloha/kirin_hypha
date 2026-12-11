@@ -72,6 +72,7 @@ private:
     Binding binding;
     const std::uint64_t boardOwner;
     VisualTimeline timeline;
+    std::shared_ptr<const ReferenceWatchMeterReceipt> lastWatchMeters; // worker-only, kept through withdrawal
     std::shared_ptr<const VisualTimeline> published;
     std::unique_ptr<juce::AudioFormatReader> reader;
     juce::AudioFormatManager formats;

@@ -144,9 +144,12 @@ void VisualObservation::refreshWatchMeters(const ReferenceBoardObservation& boar
         if (timeline.watchMeters) { timeline.watchMeters.reset(); dirty = true; }
         return;
     }
-    if (timeline.watchMeters && candidate.sameObservation (*timeline.watchMeters)) return;
-    candidate.observedAtMs = now; // Only new board identities replace the freshness stamp.
-    timeline.watchMeters = std::make_shared<const ReferenceWatchMeterReceipt> (std::move (candidate));
+    // A missing report can retire the display, but it cannot cause the same
+    // underlying board sequence to acquire a new observation time after recovery.
+    if (lastWatchMeters && candidate.sameObservation (*lastWatchMeters)) return;
+    candidate.observedAtMs = now;
+    lastWatchMeters = std::make_shared<const ReferenceWatchMeterReceipt> (std::move (candidate));
+    timeline.watchMeters = lastWatchMeters;
     dirty = true;
 }
 
