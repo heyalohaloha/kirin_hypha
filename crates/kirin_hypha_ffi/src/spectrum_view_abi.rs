@@ -1,7 +1,12 @@
 //! Same-candidate POST Spectrum ABI. The recovery batch carries already-computed facts only.
 
+use super::{
+    spectrum_status_to_abi, SpectrumViewSnapshot, SpectrumViewStatus, KIRIN_SPECTRUM_ACTIVE,
+    KIRIN_SPECTRUM_CHANNEL_LR, KIRIN_SPECTRUM_HIDDEN,
+};
 use kirin_measure::{
-    SpectrumTimelineFrame, SPECTRUM_BAND_COUNT, SPECTRUM_DIFFERENCE_TIMELINE_CAPACITY,
+    AnalysisViewMode, SpectrumFrame, SpectrumTimelineFrame, SPECTRUM_BAND_COUNT,
+    SPECTRUM_DIFFERENCE_TIMELINE_CAPACITY,
 };
 
 #[derive(Clone, Copy)]
@@ -68,6 +73,138 @@ pub(super) fn c_spectrum_from_timeline(
         shape_energy_delta_db: difference.energy_delta_db.unwrap_or(0.0),
         shape_db: shape.map(|value| value.unwrap_or(0.0)),
         shape_valid: shape.map(|value| u8::from(value.is_some())),
+    }
+}
+
+pub(super) fn to_c_spectrum(snapshot: SpectrumViewSnapshot) -> KirinSpectrumView {
+    to_c_spectrum_view(&snapshot)
+}
+
+fn to_c_spectrum_view(snapshot: &SpectrumViewSnapshot) -> KirinSpectrumView {
+    let status = spectrum_status_to_abi(snapshot.status);
+    if snapshot.analysis_mode == AnalysisViewMode::Spectrum {
+        if let Some(difference) = snapshot.difference.as_ref() {
+            return c_spectrum_from_difference(status, difference);
+        }
+        if let Some(post) = snapshot.post_spectrum.as_ref() {
+            return c_spectrum_from_post(status, post);
+        }
+    }
+    let mut empty = empty_c_spectrum();
+    empty.status = status;
+    empty.channel_mode = snapshot.channel_mode as u8;
+    empty.channels = snapshot.channels;
+    empty
+}
+
+fn c_spectrum_from_difference(
+    status: u8,
+    difference: &kirin_measure::SpectrumDifference,
+) -> KirinSpectrumView {
+    KirinSpectrumView {
+        status,
+        has_data: 1,
+        channel_mode: difference.channel_mode as u8,
+        channels: difference.channels,
+        sample_rate: difference.sample_rate,
+        min_hz: difference.min_hz,
+        max_hz: difference.max_hz,
+        pre_dbfs: difference.pre_dbfs,
+        post_dbfs: difference.post_dbfs,
+        display_db: difference.display_db,
+        presentation_end_samples: difference.presentation_end_samples,
+        aperture_samples: difference.aperture_samples,
+        fft_size: difference.fft_size,
+        approximate_below_hz: difference.approximate_below_hz,
+        post_has_data: 1,
+        post_reserved: [0; 3],
+        shape_has_energy: u8::from(difference.energy_delta_db.is_some()),
+        analysis_view: difference.view,
+        shape_reserved: [0; 2],
+        shape_energy_delta_db: difference.energy_delta_db.unwrap_or(0.0),
+        shape_db: difference.shape_db,
+        shape_valid: difference.shape_valid.map(u8::from),
+    }
+}
+
+fn c_spectrum_from_post(status: u8, post: &SpectrumFrame) -> KirinSpectrumView {
+    KirinSpectrumView {
+        status,
+        has_data: 0,
+        channel_mode: post.channel_mode as u8,
+        channels: post.channels,
+        sample_rate: post.sample_rate,
+        min_hz: post.min_hz,
+        max_hz: post.max_hz,
+        pre_dbfs: [0.0; SPECTRUM_BAND_COUNT],
+        post_dbfs: post.dbfs,
+        display_db: [0.0; SPECTRUM_BAND_COUNT],
+        presentation_end_samples: post.presentation_end_samples,
+        aperture_samples: post.aperture_samples,
+        fft_size: post.fft_size,
+        approximate_below_hz: 3.0 * post.sample_rate as f32 / post.aperture_samples as f32,
+        post_has_data: 1,
+        post_reserved: [0; 3],
+        shape_has_energy: 0,
+        analysis_view: post.view,
+        shape_reserved: [0; 2],
+        shape_energy_delta_db: 0.0,
+        shape_db: [0.0; SPECTRUM_BAND_COUNT],
+        shape_valid: [0; SPECTRUM_BAND_COUNT],
+    }
+}
+
+pub(super) fn empty_c_spectrum() -> KirinSpectrumView {
+    KirinSpectrumView {
+        status: KIRIN_SPECTRUM_HIDDEN,
+        has_data: 0,
+        channel_mode: KIRIN_SPECTRUM_CHANNEL_LR,
+        channels: 0,
+        sample_rate: 0,
+        min_hz: 0.0,
+        max_hz: 0.0,
+        pre_dbfs: [0.0; SPECTRUM_BAND_COUNT],
+        post_dbfs: [0.0; SPECTRUM_BAND_COUNT],
+        display_db: [0.0; SPECTRUM_BAND_COUNT],
+        presentation_end_samples: 0,
+        aperture_samples: 0,
+        fft_size: 0,
+        approximate_below_hz: 0.0,
+        post_has_data: 0,
+        post_reserved: [0; 3],
+        shape_has_energy: 0,
+        analysis_view: 0,
+        shape_reserved: [0; 2],
+        shape_energy_delta_db: 0.0,
+        shape_db: [0.0; SPECTRUM_BAND_COUNT],
+        shape_valid: [0; SPECTRUM_BAND_COUNT],
+    }
+}
+
+pub(super) fn to_c_spectrum_batch(snapshot: SpectrumViewSnapshot) -> KirinSpectrumBatch {
+    let latest = to_c_spectrum_view(&snapshot);
+    let mut frames = [empty_c_spectrum(); SPECTRUM_DIFFERENCE_TIMELINE_CAPACITY];
+    let mut count = 0usize;
+    if snapshot.analysis_mode == AnalysisViewMode::Spectrum {
+        if snapshot.status == SpectrumViewStatus::Active {
+            for difference in snapshot.spectrum_timeline.frames() {
+                frames[count] = c_spectrum_from_timeline(KIRIN_SPECTRUM_ACTIVE, difference);
+                count += 1;
+            }
+        }
+        if count == 0 {
+            let status = spectrum_status_to_abi(snapshot.status);
+            for post in snapshot.post_spectrum_history.frames() {
+                frames[count] = c_spectrum_from_post(status, post);
+                count += 1;
+            }
+        }
+    }
+    KirinSpectrumBatch {
+        latest,
+        count: count as u32,
+        reserved: 0,
+        frames,
     }
 }
 
@@ -139,7 +276,6 @@ unsafe fn poll_spectrum_batch(
         let span = snapshot.post_spectrum_history.continuity_span();
         let delta = snapshot.spectrum_timeline.continuity();
         if let Some(current) = watch_current {
-            use kirin_measure::{spectrum_exchange::SpectrumViewStatus, AnalysisViewMode};
             let observation = snapshot.difference.as_ref().filter(|_| {
                 current
                     && snapshot.status == SpectrumViewStatus::Active
@@ -149,7 +285,7 @@ unsafe fn poll_spectrum_batch(
                 .watch_share
                 .observe_spectrum_compare(observation, delta);
         }
-        let batch = super::to_c_spectrum_batch(snapshot);
+        let batch = to_c_spectrum_batch(snapshot);
         let post = post_identity_for(&batch.latest, span);
         unsafe {
             *out = batch;

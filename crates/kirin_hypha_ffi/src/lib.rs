@@ -26,6 +26,8 @@ use kirin_measure::channel_layout::ChannelLayout;
 use kirin_measure::engine::SessionSummary;
 use kirin_measure::mono_sum::MONO_SUM_BAND_COUNT;
 use kirin_measure::reservation; // B-127 (G-115-364): per-pairing O_EXCL reservation
+#[cfg(test)]
+use kirin_measure::SpectrumFrame;
 use kirin_measure::{
     add_watch_ring_cursor_samples, publish_watch_playback_pass_boundary, reset_watch_ring_cursor,
 };
@@ -52,13 +54,13 @@ use kirin_measure::{
     PresentationLatencySamples, PresentationLatencySource, PsbSummary, RecordDisplaySnapshot,
     RecordDisplayStatus, RecordIngress, RecordMarkQueue, RecordStateMachine, RecordTakeBlock,
     RecordTakeTracker, RecordTraceQueue, ReleaseReason, RestartIoFn, SignalState,
-    SpectrumChannelMode, SpectrumCoordinator, SpectrumFrame, SpectrumRuntime, SpectrumRuntimeStats,
+    SpectrumChannelMode, SpectrumCoordinator, SpectrumRuntime, SpectrumRuntimeStats,
     SpectrumViewSnapshot, SpectrumViewStatus, StoragePaths, WatchMaxTracker, WatchProducerHandoff,
     WatchdogIo, WatchdogParams, ABSOLUTE_TIMELINE_CAPACITY, CAPTURE_PRODUCER_READY_TIMEOUT,
     HISTORY_0_1_HZ_CAPACITY, HISTORY_10_HZ_CAPACITY, HISTORY_1_HZ_CAPACITY, MAX_ACTIVE_PER_PROJECT,
     MAX_AUDIO_BLOCK_FRAMES, MAX_CAPTURE_GENERATION_MEMBERS,
-    PERCEPTUAL_DIFFERENCE_TIMELINE_CAPACITY, SPECTRUM_BAND_COUNT,
-    SPECTRUM_DIFFERENCE_TIMELINE_CAPACITY, STEREO_FIELD_BINS, STEREO_FIELD_SIZE,
+    PERCEPTUAL_DIFFERENCE_TIMELINE_CAPACITY, SPECTRUM_BAND_COUNT, STEREO_FIELD_BINS,
+    STEREO_FIELD_SIZE,
 };
 use std::ffi::CStr;
 use std::os::raw::{c_char, c_void};
@@ -139,7 +141,9 @@ pub use signal_state_ffi::{
     kirin_hypha_set_signal_state,
 };
 pub use spectrum_mid_side_ffi::*;
-use spectrum_view_abi::c_spectrum_from_timeline;
+#[cfg(test)]
+use spectrum_view_abi::empty_c_spectrum;
+use spectrum_view_abi::{to_c_spectrum, to_c_spectrum_batch};
 pub use spectrum_view_abi::{KirinSpectrumBatch, KirinSpectrumView};
 pub use watch_display_ffi::kirin_hypha_poll_watch_display;
 pub const KIRIN_SIGNAL_STATE_INACTIVE: u8 = 0;
@@ -1679,134 +1683,6 @@ pub use spectrum_status_abi::KIRIN_SPECTRUM_OUTPUT_LATENCY_UNAVAILABLE;
 #[path = "analysis_slot_owners_abi.rs"]
 mod analysis_slot_owners_abi;
 use analysis_slot_owners_abi::to_c_analysis_owners;
-
-fn to_c_spectrum(snapshot: SpectrumViewSnapshot) -> KirinSpectrumView {
-    let status = spectrum_status_to_abi(snapshot.status);
-    if snapshot.analysis_mode == AnalysisViewMode::Spectrum {
-        if let Some(difference) = snapshot.difference {
-            return c_spectrum_from_difference(status, &difference);
-        }
-        if let Some(post) = snapshot.post_spectrum {
-            return c_spectrum_from_post(status, &post);
-        }
-    }
-    let mut empty = empty_c_spectrum();
-    empty.status = status;
-    empty.channel_mode = snapshot.channel_mode as u8;
-    empty.channels = snapshot.channels;
-    empty
-}
-
-fn c_spectrum_from_difference(
-    status: u8,
-    difference: &kirin_measure::SpectrumDifference,
-) -> KirinSpectrumView {
-    KirinSpectrumView {
-        status,
-        has_data: 1,
-        channel_mode: difference.channel_mode as u8,
-        channels: difference.channels,
-        sample_rate: difference.sample_rate,
-        min_hz: difference.min_hz,
-        max_hz: difference.max_hz,
-        pre_dbfs: difference.pre_dbfs,
-        post_dbfs: difference.post_dbfs,
-        display_db: difference.display_db,
-        presentation_end_samples: difference.presentation_end_samples,
-        aperture_samples: difference.aperture_samples,
-        fft_size: difference.fft_size,
-        approximate_below_hz: difference.approximate_below_hz,
-        post_has_data: 1,
-        post_reserved: [0; 3],
-        shape_has_energy: u8::from(difference.energy_delta_db.is_some()),
-        analysis_view: difference.view,
-        shape_reserved: [0; 2],
-        shape_energy_delta_db: difference.energy_delta_db.unwrap_or(0.0),
-        shape_db: difference.shape_db,
-        shape_valid: difference.shape_valid.map(u8::from),
-    }
-}
-
-fn c_spectrum_from_post(status: u8, post: &SpectrumFrame) -> KirinSpectrumView {
-    KirinSpectrumView {
-        status,
-        has_data: 0,
-        channel_mode: post.channel_mode as u8,
-        channels: post.channels,
-        sample_rate: post.sample_rate,
-        min_hz: post.min_hz,
-        max_hz: post.max_hz,
-        pre_dbfs: [0.0; SPECTRUM_BAND_COUNT],
-        post_dbfs: post.dbfs,
-        display_db: [0.0; SPECTRUM_BAND_COUNT],
-        presentation_end_samples: post.presentation_end_samples,
-        aperture_samples: post.aperture_samples,
-        fft_size: post.fft_size,
-        approximate_below_hz: 3.0 * post.sample_rate as f32 / post.aperture_samples as f32,
-        post_has_data: 1,
-        post_reserved: [0; 3],
-        shape_has_energy: 0,
-        analysis_view: post.view,
-        shape_reserved: [0; 2],
-        shape_energy_delta_db: 0.0,
-        shape_db: [0.0; SPECTRUM_BAND_COUNT],
-        shape_valid: [0; SPECTRUM_BAND_COUNT],
-    }
-}
-
-fn empty_c_spectrum() -> KirinSpectrumView {
-    KirinSpectrumView {
-        status: KIRIN_SPECTRUM_HIDDEN,
-        has_data: 0,
-        channel_mode: KIRIN_SPECTRUM_CHANNEL_LR,
-        channels: 0,
-        sample_rate: 0,
-        min_hz: 0.0,
-        max_hz: 0.0,
-        pre_dbfs: [0.0; SPECTRUM_BAND_COUNT],
-        post_dbfs: [0.0; SPECTRUM_BAND_COUNT],
-        display_db: [0.0; SPECTRUM_BAND_COUNT],
-        presentation_end_samples: 0,
-        aperture_samples: 0,
-        fft_size: 0,
-        approximate_below_hz: 0.0,
-        post_has_data: 0,
-        post_reserved: [0; 3],
-        shape_has_energy: 0,
-        analysis_view: 0,
-        shape_reserved: [0; 2],
-        shape_energy_delta_db: 0.0,
-        shape_db: [0.0; SPECTRUM_BAND_COUNT],
-        shape_valid: [0; SPECTRUM_BAND_COUNT],
-    }
-}
-
-fn to_c_spectrum_batch(snapshot: SpectrumViewSnapshot) -> KirinSpectrumBatch {
-    let latest = to_c_spectrum(snapshot.clone());
-    let mut frames = [empty_c_spectrum(); SPECTRUM_DIFFERENCE_TIMELINE_CAPACITY];
-    let mut count = 0usize;
-    if snapshot.analysis_mode == AnalysisViewMode::Spectrum {
-        if snapshot.status == SpectrumViewStatus::Active {
-            for difference in snapshot.spectrum_timeline.frames() {
-                frames[count] = c_spectrum_from_timeline(KIRIN_SPECTRUM_ACTIVE, difference);
-                count += 1;
-            }
-        }
-        if count == 0 {
-            let status = spectrum_status_to_abi(snapshot.status);
-            for post in snapshot.post_spectrum_history.frames() {
-                frames[count] = c_spectrum_from_post(status, post);
-                count += 1;
-            }
-        }
-    }
-    KirinSpectrumBatch {
-        latest,
-        count: count as u32,
-        reserved: 0,
-        frames,
-    }
-}
 
 fn to_c_spectrum_stats(stats: SpectrumRuntimeStats) -> KirinSpectrumStats {
     KirinSpectrumStats {
