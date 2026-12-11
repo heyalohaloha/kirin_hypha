@@ -335,7 +335,15 @@ impl DevMeasureProbeReservation {
             return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
         };
         let observed = self.inspect_initial_pilot(&capture, emitted, channel, max_lag);
-        if self.service_run_deadline() {
+        // Correlation may cross the repeat boundary even if the whole run
+        // still has time. Do not count a proof completed after this lease.
+        if self.service_run_deadline()
+            || self
+                .active_repeat
+                .as_ref()
+                .and_then(|lease| worker.reader.lease_live(lease))
+                != Some(true)
+        {
             worker.verdict.store(PILOT_REJECTED, Ordering::Release);
             return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
         }
