@@ -26,8 +26,7 @@ use analysis_commands::AnalysisCommands;
 mod analysis_selection;
 use analysis_selection::AnalysisSelection;
 
-#[path = "spectrum_runtime_assemblers.rs"]
-mod assemblers;
+use crate::spectrum_runtime_assemblers as assemblers;
 #[cfg(test)]
 use crate::perceptual::PerceptualFrame;
 #[cfg(test)]

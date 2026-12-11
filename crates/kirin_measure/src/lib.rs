@@ -115,6 +115,7 @@ pub mod spectrum_exchange;
 mod spectrum_exchange_worker;
 mod spectrum_mid_side;
 pub mod spectrum_runtime;
+mod spectrum_runtime_assemblers;
 pub mod stereo_meter;
 pub mod storage;
 mod sync_recovery;
