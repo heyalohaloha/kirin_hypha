@@ -28,6 +28,16 @@ inline uint64_t opaque (const char* kind, const juce::String& id)
 }
 inline uint8_t roleCode (int slot) noexcept { return slot == 1 ? 3u : slot == 2 ? 2u : slot == 3 ? 1u : 0u; }
 
+// Local REFERENCE and Watch distinguish a requested side from the same role actually rendered.
+inline bool renderedAudition (const reference_audition::Snapshot& s, int slot) noexcept
+{
+    if (slot == 0 || ! s.transportPlaying || ! s.transportPositionValid
+        || s.audibleComparisonSlot != slot || s.renderedComparisonSlot != slot) return false;
+    const auto* role = slot == 1 ? s.versionSelection.get() : slot == 2 ? s.checkSelection.get()
+        : slot == 3 ? s.referenceSelection.get() : nullptr;
+    return role != nullptr && role->bSelected && role->auditionBuffered;
+}
+
 inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s,
     const juce::String& owningRole, uint64_t revision)
 {

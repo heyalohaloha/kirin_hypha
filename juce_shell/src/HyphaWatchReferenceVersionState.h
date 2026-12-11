@@ -11,7 +11,7 @@ namespace hypha::watch_reference_version_state
 {
 inline KirinWatchReferenceVersionStateV1 capture (const reference_audition::Snapshot& snapshot,
     const reference_audition::VisualViewChoice& view, uint8_t group,
-    const reference_audition::VersionIdentity* identification)
+    const reference_audition::VersionIdentity* identification, bool audibleHeard)
 {
     using namespace reference_audition;
     KirinWatchReferenceVersionStateV1 out {};
@@ -29,7 +29,7 @@ inline KirinWatchReferenceVersionStateV1 capture (const reference_audition::Snap
     out.switching = role.publicationReturn != 0 ? 3u
         : snapshot.switchingSlot == 1 || role.songSwitchSettling || role.selectionRetargeting ? 2u
         : exact && snapshot.versionReady ? 1u : 0u;
-    if (exact && snapshot.audibleComparisonSlot == 1 && !role.songSwitchSettling && role.bSelected
+    if (exact && audibleHeard && snapshot.audibleComparisonSlot == 1 && !role.songSwitchSettling && role.bSelected
         && role.transportPlaying && snapshot.switchingSlot != 1 && role.auditionPages == AuditionPageState::ready)
         out.audible_key = out.selected_key; // Selection can remain prepared when playback stops; audible status cannot.
     if (identification != nullptr && !identification->matches.empty())
