@@ -210,11 +210,13 @@ void KirinHyphaProcessorBase::stageReferenceWatchOutputsLocked (const juce::Stri
     { clearReferenceWatchSeriesLocked(); return; }
     if (prior.handle != hyphaHandle || prior.engine != engine || prior.revision != revision || prior.key != stage.key)
         clearReferenceWatchSeriesLocked();
-    // Submit the same immutable number between new editor receptions; Rust
-    // enforces both end-to-end assembly deadline and identical duplicate bytes.
+    // Rust owns the immutable packet after admission and rotates its parts
+    // independently. Do not rebuild it or renew its age on a service repaint.
+    if (prior.snapshot == stage.snapshot
+        && (!stage.balance || prior.balance) && (!stage.version || prior.version)) return;
     const bool balance = stage.balance && stage.balance->submit (hyphaHandle, revision, stage.snapshot);
     const bool version = stage.version && stage.version->submit (hyphaHandle, revision, stage.snapshot);
-    prior = { hyphaHandle, engine, revision, stage.key, balance, version };
+    prior = { hyphaHandle, engine, revision, stage.snapshot, stage.key, balance, version };
    #else
     juce::ignoreUnused (roleName, runtime, revision);
    #endif
