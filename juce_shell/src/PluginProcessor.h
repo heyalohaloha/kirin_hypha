@@ -48,7 +48,7 @@
 #if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
  #include "app_compare/AppCompareRefOutput.h"
  #if defined (__APPLE__)
-  #include "app_compare/PostHelperProcessorPort.h"
+  #include "app_compare/PostAppOutputWitness.h"
  #endif
 #endif
 namespace hypha::snapshots { class Source; }
@@ -421,8 +421,7 @@ private:
   #if defined (HYPHA_POST_APP_PRODUCT_SERVICE_TARGET)
     bool postAppMountAttempted = false; // message thread only
   #endif
-    std::atomic<std::uint64_t> postAppReturnRequested {0}, postAppReturnObserved {0};
-    std::atomic<std::uint64_t> postAppReturnCallback {0}, postAppReturnAfterCallback {0};
+    #include "ProcessorPostAppWitnessMembers.h"
  #endif
 #endif
     juce::AudioParameterBool* bypassParam = nullptr;   // owned by AudioProcessor (addParameter)
