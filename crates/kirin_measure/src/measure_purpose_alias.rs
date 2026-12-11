@@ -3,6 +3,10 @@
 
 use crate::measure_probe_signal::{max_body_frames, Probe, ProbeError, ProbePlan, ProbeTable};
 
+#[path = "measure_analysis/aliasing.rs"]
+mod analysis;
+pub use analysis::{AliasCapture, AliasObservedPaths, AliasProductReadback};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FoldStimulusError {
     InvalidRateOrWindow,
@@ -53,26 +57,8 @@ impl FoldStimulusPlan {
             return Err(FoldStimulusError::NoFoldInRequestedOrders);
         }
 
-        let window = u64::from(frames);
-        let carrier = u64::from(carrier_bin);
-        let bins = 2..=u64::from(max_order);
-        let folded_bin = |order: u64| {
-            let raw = (carrier * order) % window;
-            raw.min(window - raw)
-        };
-        // A nominal fold is not usable if its bin is DC, Nyquist, the
-        // carrier, or indistinguishable from another requested harmonic.
-        // The later analyzer still needs evidence of an actual component.
-        let usable = bins.clone().any(|order| {
-            let bin = folded_bin(order);
-            2 * carrier * order > window
-                && bin != 0
-                && 2 * bin < window
-                && bin != carrier
-                && bins
-                    .clone()
-                    .all(|other| other == order || folded_bin(other) != bin)
-        });
+        let usable = (2..=max_order)
+            .any(|order| distinguishable_fold_bin(carrier_bin, frames, max_order, order).is_some());
         if !usable {
             return Err(FoldStimulusError::NoDistinguishableFold);
         }
@@ -108,4 +94,26 @@ impl FoldStimulusPlan {
             .build_offline()
             .map_err(FoldStimulusError::InvalidWaveform)
     }
+}
+
+// Own the same integer-bin selection at preparation and at readback.
+fn distinguishable_fold_bin(
+    carrier_bin: u32,
+    frames: u32,
+    max_order: u32,
+    order: u32,
+) -> Option<u32> {
+    let window = u64::from(frames);
+    let carrier = u64::from(carrier_bin);
+    let folded_bin = |order: u32| {
+        let raw = (carrier * u64::from(order)) % window;
+        raw.min(window - raw)
+    };
+    let bin = folded_bin(order);
+    (2 * carrier * u64::from(order) > window
+        && bin != 0
+        && 2 * bin < window
+        && bin != carrier
+        && (2..=max_order).all(|other| other == order || folded_bin(other) != bin))
+    .then_some(bin as u32)
 }
