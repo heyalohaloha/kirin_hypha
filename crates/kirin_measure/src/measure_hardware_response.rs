@@ -1,6 +1,6 @@
 //! U30 raw spectral baseline correction. No use of calibrated output as a
 //! routing decision, front-panel action, or DAW delay correction.
-use super::{valid_dbfs, HardwareContext};
+use super::{same_stimulus_level, valid_dbfs, HardwareContext};
 use crate::measure_probe_response::{ambiguous_phase_edge, ResponseBin};
 use std::f64::consts::{PI, TAU};
 
@@ -73,7 +73,7 @@ pub fn subtract_interface_response(
     let control = baseline.capture;
     if observed.context != control.context
         || observed.sweep_id != control.sweep_id
-        || (observed.stimulus_rms_dbfs - control.stimulus_rms_dbfs).abs() > 0.02
+        || !same_stimulus_level(observed.stimulus_rms_dbfs, control.stimulus_rms_dbfs)
         || observed.bins.len() != control.bins.len()
         || observed
             .bins
