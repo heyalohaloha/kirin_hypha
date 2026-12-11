@@ -68,9 +68,10 @@ void SpectrumComponent::setPsbSnapshot (const KirinPsbView& frame)
         && frame.presentation_end_samples > frame.state_epoch_samples
         && frame.presentation_end_samples % frame.aperture_samples == 0
         && frame.state_epoch_samples % frame.aperture_samples == 0;
-    const bool nextAbsoluteAvailable = ready && frame.is_delta == 0 && validAbsolutePsb (nextAbsolute);
-    const bool nextDeltaAvailable = ready && frame.is_delta != 0 && validDeltaPsb (nextDelta);
-    psbMotion.accept (frame, nextAbsoluteAvailable || nextDeltaAvailable, juce::Time::getMillisecondCounterHiRes());
+    const bool validShares = frame.is_delta == 0 ? validAbsolutePsb (nextAbsolute) : validDeltaPsb (nextDelta);
+    const bool available = psbMotion.accept (frame, ready && validShares, juce::Time::getMillisecondCounterHiRes());
+    const bool nextAbsoluteAvailable = available && frame.is_delta == 0;
+    const bool nextDeltaAvailable = available && frame.is_delta != 0;
     if (samePsb (absolutePsb, nextAbsolute) && samePsb (deltaPsb, nextDelta)
         && absolutePsbAvailable == nextAbsoluteAvailable
         && deltaPsbAvailable == nextDeltaAvailable && psbStatus == frame.status)
@@ -88,7 +89,12 @@ void SpectrumComponent::setSignalActive (bool active)
     if (signalActive == active) return;
     signalActive = active;
     frames.setEnabled (active && animationVisible);
-    if (! active) { curveDirty = false; resumeCurve = true; }
+    if (! active)
+    {
+        curveDirty = false; resumeCurve = true;
+        psbMotion.stop();
+        absolutePsbAvailable = deltaPsbAvailable = false;
+    }
     // Stopped: the slow PEAK line keeps its values and its clock stands still until sound returns.
     if (active) peakFall.resume (juce::Time::getMillisecondCounterHiRes());
     else peakFall.pause (displayedPost, juce::Time::getMillisecondCounterHiRes());
