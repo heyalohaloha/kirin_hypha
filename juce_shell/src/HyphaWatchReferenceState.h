@@ -51,19 +51,21 @@ inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s
     out.keys[3] = role->cueId.isNotEmpty() ? opaque ("cue", cue) : 0u;
     out.keys[4] = cueSelected ? (out.keys[3] ? opaque ("cue_scope", cue) : 0u)
         : out.keys[2] ? opaque ("song_scope", song) : 0u;
-    const bool following = s.followA && role->followA && slot != 1;
+    const bool selectionChanging = role->selectionRetargeting || role->songSwitchSettling
+        || (slot == 3 && s.selectedSongId.isNotEmpty() && s.selectedSongId != song);
+    const bool confirmedRole = slot != 1 && out.keys[2] && !selectionChanging
+        && (slot != 3 || s.selectedSongId == song) && role->state == RuntimeState::ready;
+    const bool following = confirmedRole && s.followA && role->followA;
     out.follow_mode = following ? out.role : 0u;
-    if (following) out.follow_offset_s = role->followOffsetSeconds;
-    const bool confirmedCue = slot != 1 && out.keys[3] && !role->selectionRetargeting
-        && !role->songSwitchSettling && role->state == RuntimeState::ready
-        && (slot != 3 || s.selectedSongId == song);
+    // The default 0 seconds does not prove a FOLLOW mapping exists yet.
+    if (following && role->transportPositionValid && (role->followHostRateSample >= 0 || role->followOutside != 0))
+        out.follow_offset_s = role->followOffsetSeconds;
+    const bool confirmedCue = confirmedRole && out.keys[3];
     if (confirmedCue)
     {
         out.flags |= 4u;
         if (!following && !s.followA && (role->cueLoops || role->cueWraps)) out.flags |= 8u;
     }
-    const bool selectionChanging = role->selectionRetargeting || role->songSwitchSettling
-        || (slot == 3 && s.selectedSongId.isNotEmpty() && s.selectedSongId != song);
     const auto* detail = role->detailedMeasurement.get();
     if (slot == 2)
     {
@@ -101,6 +103,7 @@ inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s
             }
         }
     }
+    if (slot == 3 && s.selectedSongId.isEmpty()) return out;
     if (selectionChanging) { out.measure_state = 1u; return out; }
     out.measure_state = cueSelected ? (role->cueLevelAvailable && role->cueSpectrum ? 2u : 0u)
         : (role->songSpectrum && std::isfinite (role->songIntegratedLoudness) ? 2u : 0u);
