@@ -41,6 +41,9 @@ typedef struct {
 void kirin_hypha_watch_time_sharp(KirinHypha*, const KirinPerceptualView*, const KirinAbsoluteView*,
     const KirinWatchSharpNeedleV1*, bool needle_mode);
 
+void kirin_hypha_watch_meter_detail(KirinHypha*, uint64_t epoch, uint64_t generation, uint64_t observed,
+    uint8_t context, uint8_t scale, int8_t vu_zero, bool maximum, bool coverage_pending);
+
 #ifdef __cplusplus
 }
 static_assert(sizeof(KirinPsbView) == 192, "PSB ABI drift");
