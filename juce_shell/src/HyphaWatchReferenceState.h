@@ -2,6 +2,7 @@
 #include "reference_audition/ReferenceAuditionController.h"
 #include "reference_audition/ReferenceKirinSpectrum.h"
 #include "kirin_hypha_display_ffi.h"
+#include "kirin_hypha_reference_board_ffi.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
