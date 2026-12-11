@@ -145,7 +145,7 @@ int main() {
   editor.refreshWatchSnapshot();
   juce::Time::nowMs = 999; editor.refreshObservatory();
   assert(editor.observatoryView.watchDisplay.current.lufs_m == -20);
-  assert(!editor.observatoryView.w5Available);
+  assert(editor.observatoryView.w5Available); // B-10838: a same-generation wait keeps the measured W5 until its original deadline
   juce::Time::nowMs = 1000; editor.refreshObservatory();
   assert(editor.observatoryView.watchDisplay.current.lufs_m == -8);
   assert(!editor.observatoryView.haveSessionCoverage);

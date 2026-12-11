@@ -59,8 +59,14 @@ struct View {
     uint64_t levelChainRevision(bool) const { return 0; }
     template <typename... T> void setLevelObservation(T&&...) {}
     bool w5LevelVisible() const { return true; }
-    void setW5Level(const KirinObservatoryFrame&, const KirinW5LevelDelta* value) { w5Available = value != nullptr; }
-    bool w5Available = false;
+    // B-10838: a retained packet keeps its original deadline; only expiry clears it (as View::expireW5Level).
+    void expireW5Level() { if (w5Available && juce::Time::getMillisecondCounterHiRes() >= w5Expires) w5Available = false; }
+    void setW5Level(const KirinObservatoryFrame&, const KirinW5LevelDelta* value)
+    {
+        w5Available = value != nullptr;
+        if (value) w5Expires = juce::Time::getMillisecondCounterHiRes() + value->remaining_ms;
+    }
+    bool w5Available = false; double w5Expires = 0;
     void setObservatoryFrame(const KirinObservatoryFrame&, bool) {} void clearChainObservation() {}
     void setShortTermLoudness(bool) {} void setSessionCoverage(const KirinMeterSessionV2&);
     struct Capabilities { bool historyRange = false; }; Capabilities capabilities() const { return {}; }
@@ -75,7 +81,7 @@ struct Processor {
     Target preferredTarget = Target::absolute;
     KirinObservatoryFrame frame {};
     KirinMeterSessionV2 coverage {}; unsigned coverageStatus = KIRIN_SNAPSHOT_BUSY;
-    bool pollW5LevelDelta(const KirinObservatoryFrame&, KirinW5LevelDelta&) { return true; }
+    bool pollW5LevelDelta(const KirinObservatoryFrame&, KirinW5LevelDelta& value) { value.remaining_ms = 1000; return true; }
     void stageWatchTimePair(uint64_t, bool, const KirinObservatoryFrame*) noexcept {}
     void stageWatchMeterDetail(uint64_t, const KirinMeterSession*, int, bool, bool) noexcept {}
     bool pollWatchDisplay(KirinWatchDisplay& value) { value = next; return available; }
