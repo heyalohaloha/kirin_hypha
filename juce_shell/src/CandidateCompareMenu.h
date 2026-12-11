@@ -82,7 +82,8 @@ void KirinHyphaEditor::startCandidateConfirmed (const juce::String& pre2, std::u
     chainWatchMenu.reason = result == S::formatChanged ? 4u : result == S::returnRequired || result == S::returnPending ? 5u
         : result == S::comparisonBusy ? 3u : result == S::preUnavailable || result == S::notReady ? 2u
         : result == S::unsupportedLayout ? 8u : result == S::noPair ? 9u : result == S::preMultiMono ? 10u : 0u;
-    if (result == S::formatChanged) chainWatchMenu.format_state = 2u;
+    // The return retry reuses the menu row; it must not inherit an older format refusal.
+    chainWatchMenu.format_state = result == S::formatChanged ? 2u : 0u;
     const auto generation = processorRef.liveCompareStatus().sessionGeneration;
     const bool fault = refreshLiveCompare();  // a fault it just published is not covered by the bounce notice
     if (willWait)
