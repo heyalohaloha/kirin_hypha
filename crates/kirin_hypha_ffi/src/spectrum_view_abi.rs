@@ -269,3 +269,45 @@ mod continuity_tests {
         assert_eq!(post_identity_for(&view, Some((6400, 12800, 23))), 0);
     }
 }
+
+#[repr(C)]
+pub struct KirinWatchSpectrumLowPeaksV1 {
+    end_sample: i64,
+    continuity: u64,
+    sample_rate: u32,
+    count: u32,
+    hz: [f32; 3],
+    db: [f32; 3],
+}
+/// # Safety
+/// UI-thread caller must hold the live handle; a non-null payload must have the indicated ABI size.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_watch_spectrum_low_peaks(
+    handle: *mut super::KirinHyphaEngine,
+    payload: *const KirinWatchSpectrumLowPeaksV1,
+    size: usize,
+) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(engine) = (unsafe { handle.as_ref() }) else {
+            return;
+        };
+        let row = if size == std::mem::size_of::<KirinWatchSpectrumLowPeaksV1>() {
+            unsafe { payload.as_ref() }
+        } else {
+            None
+        };
+        let Some(row) = row.filter(|p| p.count <= 3 && p.continuity != 0) else {
+            engine.watch_share.observe_spectrum_low_peaks(None);
+            return;
+        };
+        let points = std::array::from_fn::<_, 3, _>(|i| (row.hz[i], row.db[i]));
+        engine.watch_share.observe_spectrum_low_peaks(Some(
+            kirin_measure::watch_link::LowPeaksInput {
+                rate: row.sample_rate,
+                end: row.end_sample,
+                continuity: row.continuity,
+                points: &points[..row.count as usize],
+            },
+        ));
+    }));
+}

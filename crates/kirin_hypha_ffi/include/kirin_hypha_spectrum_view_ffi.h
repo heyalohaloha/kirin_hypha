@@ -58,3 +58,11 @@ typedef struct {
 
 /* UI only. Null withdraws this editor's measurement snapshot. */
 void kirin_hypha_watch_spectrum_marks(KirinHypha*, const KirinWatchSpectrumMarksV1*, size_t);
+
+typedef struct {
+  int64_t end_sample;
+  uint64_t continuity;
+  uint32_t sample_rate, count;
+  float hz[3], db[3];
+} KirinWatchSpectrumLowPeaksV1;
+void kirin_hypha_watch_spectrum_low_peaks(KirinHypha*, const KirinWatchSpectrumLowPeaksV1*, size_t);
