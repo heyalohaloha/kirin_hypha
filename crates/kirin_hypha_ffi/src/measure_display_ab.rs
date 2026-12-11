@@ -112,8 +112,7 @@ impl KirinMeasureDisplayOwner {
             .chars()
             .take(MAX_SLOT_LABEL_CHARS)
             .collect();
-        let pinned =
-            SlotResult::new(label, source.clone()).map_err(AbSelectionError::Ineligible)?;
+        let pinned = SlotResult::new(label, source).map_err(AbSelectionError::Ineligible)?;
         self.ab_slots.replace(slot, current, pinned);
         Ok(())
     }
