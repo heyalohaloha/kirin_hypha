@@ -116,6 +116,7 @@ impl LocalWatchDisplay {
         post: bool,
         output: Output,
     ) -> std::io::Result<String> {
+        let legacy = bounded_watch_legacy(legacy)?;
         // This lock is private to one Watch writer, never to the capture or meter publication.
         let Ok(mut writer) = self.writer.try_lock() else {
             return output.legacy(watch_path, legacy);
@@ -374,4 +375,31 @@ impl LocalWatchDisplay {
         }
         Ok(written.unwrap_or(legacy))
     }
+}
+
+// Normal legacy packets remain byte-identical. The extension limit also applies to
+// fallback, where an exceptionally long editable name must not make the file oversized.
+fn bounded_watch_legacy(legacy: String) -> std::io::Result<String> {
+    use std::io::{Error, ErrorKind};
+    if legacy.len() <= MAX_WATCH_BYTES {
+        return Ok(legacy);
+    }
+    let mut root = serde_json::from_str::<serde_json::Value>(&legacy)
+        .map_err(|_| Error::new(ErrorKind::InvalidData, "invalid oversized Watch snapshot"))?;
+    if let Some(object) = root.as_object_mut() {
+        for label in ["name", "pair_pre_name"] {
+            if let Some(value) = object.get_mut(label).filter(|value| value.is_string()) {
+                *value = serde_json::Value::String(String::new());
+            }
+        }
+    }
+    let bytes = serde_json::to_string(&root)
+        .map_err(|_| Error::new(ErrorKind::InvalidData, "invalid Watch snapshot"))?;
+    if bytes.len() > MAX_WATCH_BYTES {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "Watch snapshot exceeds byte limit",
+        ));
+    }
+    Ok(bytes)
 }
