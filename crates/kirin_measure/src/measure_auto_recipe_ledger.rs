@@ -2,9 +2,10 @@
 //! This is not a merged MeasureDocument format, signal producer, or host permission.
 use super::{AutoItem, AUTO_ORDER};
 use crate::measure_export::{
-    valid_capture_plan, valid_pair_identity, MeasureDocument, PlotEvidence, SignalKind,
+    render_evidence, valid_capture_plan, valid_pair_identity, MeasureDocument, PlotEvidence,
+    SignalKind,
 };
-use crate::measure_presentation::MeasureState;
+use crate::measure_presentation::{Mark, MeasureState};
 use crate::measure_probe_signal::RESPONSE_FRAMES;
 use crate::measure_result_owner::{
     adapter::{MeasureResultAdapter, RunFailure, RunProgress, RunState},
@@ -403,12 +404,10 @@ fn has_display_evidence(
     value: Option<f64>,
     evidence: Option<PlotEvidence>,
 ) -> bool {
-    match state {
-        MeasureState::Measured => value.is_some(),
-        MeasureState::Varying => matches!(evidence, Some(PlotEvidence::Varying { .. })),
-        MeasureState::History => matches!(evidence, Some(PlotEvidence::History { .. })),
-        _ => false,
-    }
+    matches!(
+        render_evidence(state, value, evidence).mark(),
+        Mark::Line(_) | Mark::Band { .. } | Mark::History { .. }
+    )
 }
 
 fn same_environment(a: &MeasureRunContext, b: &MeasureRunContext) -> bool {

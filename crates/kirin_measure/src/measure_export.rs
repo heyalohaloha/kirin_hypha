@@ -274,7 +274,7 @@ fn valid_plot_point(point: &PlotPoint, nyquist_hz: f64) -> bool {
         && valid_evidence(point.state, point.value, point.spread, point.evidence)
 }
 
-fn render_evidence(
+pub(crate) fn render_evidence(
     state: MeasureState,
     value: Option<f64>,
     evidence: Option<PlotEvidence>,
