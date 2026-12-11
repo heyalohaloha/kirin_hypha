@@ -360,11 +360,19 @@ bool paintCueRangeStrips (juce::Graphics& g, juce::Rectangle<float> bounds, cons
     const auto* measurement = cueMeasurement (state);
     const auto rate = measurement != nullptr ? static_cast<double> (measurement->audio.sampleRateHz) : 48'000.0;
     Sides sides;
-    if (measurement != nullptr)
+    auto measuredPart = state.cuePart;
+    if (measurement != nullptr && measurement->audio.totalSampleFrames > 0)
     {
-        const auto start = std::isfinite (state.cueStartSeconds) ? std::llround (state.cueStartSeconds * rate) : 0;
-        const auto end = std::isfinite (state.cueEndSeconds) ? std::llround (state.cueEndSeconds * rate) : measurement->audio.totalSampleFrames;
-        sides.other = reference_audition::kirinHops (*measurement, start, end);
+        const auto frames = measurement->audio.totalSampleFrames;
+        const auto length = static_cast<double> (frames) / rate;
+        const bool haveBounds = std::isfinite (state.cueStartSeconds) && std::isfinite (state.cueEndSeconds)
+            && state.cueStartSeconds >= 0.0 && state.cueEndSeconds > state.cueStartSeconds
+            && state.cueStartSeconds < length && state.cueSubstitute != CueSubstitute::wholeSong;
+        const auto start = haveBounds ? std::llround (state.cueStartSeconds * rate) : 0;
+        const auto end = haveBounds ? std::llround (std::min (length, state.cueEndSeconds) * rate) : frames;
+        const bool haveCue = haveBounds && start < end;
+        sides.other = reference_audition::kirinHops (*measurement, haveCue ? start : 0, haveCue ? end : frames);
+        if (!haveCue) measuredPart = reference_audition::CuePart::whole;
         sides.crestName = reference_audition::crestLabel (measurement);
     }
     const auto timeline = state.visualTimeline;
@@ -393,7 +401,7 @@ bool paintCueRangeStrips (juce::Graphics& g, juce::Rectangle<float> bounds, cons
         ? "A LAST " + usedSeconds + " s"
         : binsPerHop == 0 ? i18n::tr ("A WINDOW NOT COMPARABLE") : juce::String ("A WAITING");
     paintReferenceHeader (g, bounds, binding.toUpperCase(),
-        aLegend + " / " + cuePartLegend ("C", state.cuePart, nan, nan, false)
+        aLegend + " / " + cuePartLegend ("C", measuredPart, nan, nan, false)
                 + (anyHeard && ! matched ? " / LEVEL NOT MATCHED" : ""), context);
     paintRows (g, bounds.reduced (14.0f, 8.0f), prepared, sides, context);
     return true;
