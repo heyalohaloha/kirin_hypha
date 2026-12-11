@@ -1,6 +1,6 @@
 //! U30 offline interface-noise baseline; no sample I/O or analogue inference.
 use super::HardwareContext;
-use crate::measure_presentation::MeasureState;
+use crate::measure_presentation::{repeats::subtraction_roundoff, MeasureState};
 
 const FLOOR_GUARD_DB: f64 = 20.0;
 
@@ -104,7 +104,11 @@ pub fn subtract_interface_noise(
     }
     // Use the quietest total and loudest baseline to prove separation before
     // subtracting representative power. Keep both observed levels regardless.
-    let (state, excess_rms_dbfs) = if measured[0] - reference[2] <= FLOOR_GUARD_DB {
+    // Exact guard equality remains below floor. A tiny difference caused
+    // only by the representation of the two dB readings proves nothing.
+    let guard_roundoff = subtraction_roundoff(measured[0], reference[2], FLOOR_GUARD_DB);
+    let (state, excess_rms_dbfs) = if measured[0] - reference[2] <= FLOOR_GUARD_DB + guard_roundoff
+    {
         (MeasureState::BelowFloor, None)
     } else if relation != NoiseRelation::IndependentlyVerifiedIncoherent {
         (MeasureState::NotMeasured, None)
