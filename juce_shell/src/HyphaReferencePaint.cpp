@@ -227,7 +227,13 @@ void Component::paint (juce::Graphics& g)
     }
     else if (standardCheckChart() && ! observationWindowBounds().isEmpty() && ! comparisonView.isVisible())
     {
-        (void) paintConfiguredReferenceViews (g, observationArea.toFloat(), current, presentationContext);
+        if (! paintConfiguredReferenceViews (g, observationArea.toFloat(), current, presentationContext))
+        {
+            g.setColour (COL_NORMAL);
+            text_style::draw (g, i18n::tr ("Graph is unavailable."), observationArea, presentationContext,
+                              typography::TextRole::readout, juce::Justification::centred, 1,
+                              typography::Composition::information);
+        }
         (void) paintCheckFooter (g, area);
     }
     else if (detailedLayout())
