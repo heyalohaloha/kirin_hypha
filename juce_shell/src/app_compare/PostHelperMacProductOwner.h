@@ -167,7 +167,7 @@ private:
         else if (before.phase == Phase::matching || before.phase == Phase::listening)
         {
             using Native = PostHelperMacWorkerSession::NativeReadyState;
-            const auto availability = child->pollNativeReady(route);
+            const auto availability = child->pollNativeReady();
             if (availability == Native::pending) return;
             const auto native = child->nativeAudioOffer();
             const auto hello = child->admittedOffer();
@@ -176,13 +176,14 @@ private:
             expected.identity.sessionLow = hello.challengeLow;
             expected.identity.sessionHigh = hello.challengeHigh;
             expected.identity.generation = static_cast<std::uint32_t>(lastEpoch);
-            if (availability == Native::retired
+            if (availability == Native::unavailable
                 || ! agreePostHelperAudioFormat(hello, native, expected, facts.maximumFrameAgeNs).rateHz)
             {
                 // EOF, unknown native refusal and a mismatch are not reported
                 // as explicit permission denial or protected source.
-                const auto rejected = commands.observe(lastEpoch, C::Event::captureUnavailable);
-                if (! dispatchPostHelperEffect(*this, lastEpoch, rejected.effect))
+                const auto rejected = child->observeNativeUnavailable(commands);
+                if (rejected.result != PostAppRequestResult::accepted
+                    || ! dispatchPostHelperEffect(*this, lastEpoch, rejected.effect))
                     child->retire(route);
                 return;
             }

@@ -121,33 +121,47 @@ public:
         return true;
     }
 
-    enum class NativeReadyState { pending, verified, retired };
+    enum class NativeReadyState { pending, verified, unavailable };
 
-    NativeReadyState pollNativeReady(RefOutput& route) noexcept
+    NativeReadyState pollNativeReady() noexcept
     {
         if (nativeReadyReceipt)
             return NativeReadyState::verified;
-        const auto fail = [&] { retire(route); return NativeReadyState::retired; };
         const auto now = std::chrono::steady_clock::now();
         if (! controlSessionAuthenticated(epoch) || ! channel.authorizedStart
             || now >= nativeStartDeadline || (nativeReadyFilled && now >= nativeReadyFrameDeadline)
             || ! verifyPostHelperMacSource(channel, epoch, selectedSource))
-            return fail();
+            return NativeReadyState::unavailable;
         const auto got = ::recv(channel.fd, nativeReadyBytes.data() + nativeReadyFilled,
                                 nativeReadyBytes.size() - nativeReadyFilled, MSG_DONTWAIT);
         if (got < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
             return NativeReadyState::pending;
-        if (got <= 0) return fail();
+        if (got <= 0) return NativeReadyState::unavailable;
         if (nativeReadyFilled == 0) nativeReadyFrameDeadline = now + std::chrono::milliseconds(250);
         nativeReadyFilled += static_cast<std::size_t>(got);
+        const auto completedAt = std::chrono::steady_clock::now();
+        if (completedAt >= nativeStartDeadline || completedAt >= nativeReadyFrameDeadline)
+            return NativeReadyState::unavailable;
         if (nativeReadyFilled != nativeReadyBytes.size()) return NativeReadyState::pending;
         PostHelperNativeReady receipt {};
         if (! readPostHelperNativeReady(nativeReadyBytes.data(), nativeReadyBytes.size(),
                                        channel.admittedHello, receipt)
+            || ! verifyRunningPostHelper(channel.admittedChild)
             || ! verifyPostHelperMacSource(channel, epoch, selectedSource))
-            return fail();
+            return NativeReadyState::unavailable;
         nativeReadyReceipt = receipt;
         return NativeReadyState::verified;
+    }
+
+    PostHelperRefCommands::Decision observeNativeUnavailable(PostHelperRefCommands& owner) noexcept
+    {
+        // Bind a generic failure to the already accepted selection before
+        // retirement clears it. This fact can stop, never authorize capture.
+        using Ending = PostHelperRefCommands::CaptureEnding;
+        const auto& source = selectedSource;
+        return owner.observeCaptureEnded(epoch,
+            {static_cast<int>(source.pid), source.birthSeconds, source.birthMicros, true, true},
+            Ending::stoppedOrUnknown);
     }
 
     PostHelperAudioFormatOffer nativeAudioOffer() const noexcept
