@@ -20,6 +20,7 @@ public:
         PostHelperAudioFormatOffer expected {};
         std::uint64_t maximumFrameAgeNs = 0, hostCallback = 0;
         bool receiverQuiescent = false, callbackFenced = false, hostLive = false;
+        bool expectedSampled = false; // independently read in the published matching/listening state
         PostHelperAReturnWitness::Stamp ordinaryA {};
     };
 
@@ -168,7 +169,8 @@ private:
         {
             using Native = PostHelperMacWorkerSession::NativeReadyState;
             const auto availability = child->pollNativeReady();
-            if (availability == Native::pending) return;
+            if (availability == Native::pending || (availability == Native::verified && ! facts.expectedSampled))
+                return; // the explicit Start can change the mailbox phase during this turn
             const auto native = child->nativeAudioOffer();
             const auto hello = child->admittedOffer();
             auto& expected = facts.expected;

@@ -73,6 +73,7 @@ private:
             const bool admitted = state.phase == Phase::matching || state.phase == Phase::listening;
             const auto format = admitted ? currentNativeFormat() : NativeFormatFacts {};
             PostHelperMacProductOwner::Evidence evidence {};
+            evidence.expectedSampled = admitted;
             // Local expectation only. Machine format is not OS consent or
             // the actual helper's offer; those arrive from the native tap.
             evidence.expected.rateHz = format.rateHz;
