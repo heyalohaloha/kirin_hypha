@@ -99,6 +99,7 @@ use writer::Link;
 use writer::Writer;
 
 const MAX_WATCH_BYTES: usize = 16 * 1024;
+const MIX_DISPLAY_MAX_BYTES: usize = 3_072;
 pub(crate) type WatchLevels = [Option<f64>; MAX_ABI_CHANNELS];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -406,7 +407,7 @@ const FACETS: &[Registration] = &[
     Registration {
         name: "mix_display",
         cap: "mix_display/1",
-        max: 3072,
+        max: MIX_DISPLAY_MAX_BYTES,
         hidden: |_| false,
         build: mix_display::facet,
     },

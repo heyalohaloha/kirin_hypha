@@ -234,7 +234,7 @@ impl Writer {
             (link, count, "")
         };
         let mut wire = format!("{prefix},\"link\":{link}{alias}");
-        let mut mix_insert_at = None;
+        let mut mix_insert = None;
         let mut meter_insert_at = None;
         for (name, json) in &selected[..count] {
             if *name == "meter_display" && json.ends_with('}') {
@@ -244,15 +244,22 @@ impl Writer {
                 ));
             }
             if *name == "mix_display" && json.starts_with('{') && json.len() > 2 {
-                mix_insert_at = Some(wire.len() + ",\"mix_display\":{".len());
+                mix_insert = Some((wire.len() + ",\"mix_display\":{".len(), json.len()));
             }
             wire.push_str(&format!(",\"{name}\":{json}"));
         }
         wire.push('}');
+        let mix_insert_at = mix_insert.map(|(at, _)| at);
         if let Some((passes, stamp)) = frame.playback_passes {
             let omitted_mix = facets.iter().any(|facet| facet.name == "mix_display")
                 && frame.mix_display.is_some()
                 && mix_insert_at.is_none();
+            // The late extension must fit both the packet and the original MIX value.
+            let mix_room = mix_insert.map_or_else(
+                || MIX_DISPLAY_MAX_BYTES + ",\"mix_display\":".len(),
+                |(_, bytes)| MIX_DISPLAY_MAX_BYTES.saturating_sub(bytes),
+            );
+            let limit = MAX_WATCH_BYTES.min(wire.len() + mix_room);
             playback_passes::add_to_watch(
                 &mut wire,
                 mix_insert_at,
@@ -260,7 +267,7 @@ impl Writer {
                 next,
                 stamp,
                 passes,
-                MAX_WATCH_BYTES,
+                limit,
             );
         }
         if let Some(((at, meter_bytes), extra)) =
