@@ -22,6 +22,7 @@ impl RecordTakeTracker {
         // or seek cannot retain it; the next non-empty block still proves continuity.
         let same_offline_empty = watch_offline_active
             && block.offline
+            && block.playing
             && block.num_frames == 0
             && block.position_valid
             && self
