@@ -13,7 +13,18 @@
     };
     ReferenceCompareStage referenceCompareStage; // message thread only
     bool referenceComparePendingClear = false;
+    struct ReferenceWatchMetersSent
+    {
+        std::shared_ptr<const hypha::reference_audition::ReferenceWatchMeterReceipt> receipt;
+        KirinHypha* handle = nullptr;
+        std::uint64_t engine = 0, revision = 0;
+        bool published = false;
+    };
+    ReferenceWatchMetersSent referenceWatchMetersSent; // protected by the existing handleLock
+    void clearReferenceWatchMetersLocked() noexcept;
+    void stageReferenceWatchMetersLocked(const hypha::reference_audition::Snapshot*, std::uint64_t);
     bool referenceLuAllowed() const;
     void clearReferenceCompareWatch();
     void serviceReferenceLu (const hypha::lu_needle::Facts*, const juce::String& scope = {},
-                             std::uint64_t engine = 0, const juce::String& comparisonKey = {});
+                             std::uint64_t engine = 0, const juce::String& comparisonKey = {},
+                             const hypha::reference_audition::Snapshot* runtime = nullptr);

@@ -344,7 +344,7 @@ void KirinHyphaProcessorBase::serviceReferenceMetrics()
     const bool readable = permitted && runtime.libraryReceived;
     const auto facts = hypha::lu_needle::referenceFacts (runtime, readable, hypha::lu_needle::Window::integrated);
     shareLuZero (facts);
-    serviceReferenceLu (facts.readable ? &facts : nullptr, scope, engine, referenceCompareKey (runtime));
+    serviceReferenceLu (facts.readable ? &facts : nullptr, scope, engine, referenceCompareKey (runtime), &runtime);
     if (!wanted) return; // LU zero never starts a metric analysis worker.
     for (std::size_t i = 0; i < 3; ++i)
         shareMetricZero (scope, hypha::metric_needle::referenceZero (runtime, readable, sampleRate, channels, i));
@@ -368,7 +368,8 @@ bool KirinHyphaProcessorBase::referenceLuAllowed() const
 
 void KirinHyphaProcessorBase::serviceReferenceLu (const hypha::lu_needle::Facts* facts,
                                                   const juce::String& scope, std::uint64_t engine,
-                                                  const juce::String& comparisonKey)
+                                                  const juce::String& comparisonKey,
+                                                  const hypha::reference_audition::Snapshot* runtime)
 {
     const auto* manager = juce::MessageManager::getInstanceWithoutCreating();
     if (manager == nullptr || ! manager->isThisTheMessageThread() || role != Role::Post) return;
@@ -380,7 +381,7 @@ void KirinHyphaProcessorBase::serviceReferenceLu (const hypha::lu_needle::Facts*
     const auto generation = analysisApplication.generation();
     const bool same = hyphaHandle != nullptr && referenceLuStamp.handle == hyphaHandle
         && referenceLuStamp.engine == generation;
-    if (!same) referenceLuStamp = {};
+    if (!same) { clearReferenceWatchMetersLocked(); referenceLuStamp = {}; }
     const auto retire = [&]
     {
         if (referenceLuStamp.handle != nullptr)
@@ -388,6 +389,7 @@ void KirinHyphaProcessorBase::serviceReferenceLu (const hypha::lu_needle::Facts*
             kirin_hypha_watch_set_reference_lu (hyphaHandle, 2u, 0u, rlu::missing, rlu::missing, 0u, nullptr, 0u);
             kirin_hypha_watch_set_reference_compare (hyphaHandle, 0, 0, 0, nullptr, 0);
         }
+        clearReferenceWatchMetersLocked();
         referenceLuStamp = {};
         referenceLuRetirePending = false;
     };
@@ -421,6 +423,7 @@ void KirinHyphaProcessorBase::serviceReferenceLu (const hypha::lu_needle::Facts*
         static_cast<std::uint8_t> (projected.zero), projected.deltaLu, projected.zeroLufs,
         projected.revision, count == 0 ? nullptr : bytes, count);
     referenceLuStamp = { generation, revision, hyphaHandle, key };
+    stageReferenceWatchMetersLocked (facts->role == "C" ? runtime : nullptr, revision);
     const auto& comparison = referenceCompareStage;
     const auto ageMs = juce::Time::getMillisecondCounterHiRes() - comparison.stagedAtMs;
     if (!referenceComparePendingClear && comparison.editor != nullptr && comparison.engine == generation
