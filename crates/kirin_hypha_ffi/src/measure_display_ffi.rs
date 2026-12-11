@@ -1,7 +1,11 @@
 //! Processor-owned non-RT MEASURE lifetime and owned view projection.
 //! The current live-meter ABI does not own MeasureResultAdapter and is not used here.
 
-use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc::{self, Receiver, SyncSender, TryRecvError},
+    Arc,
+};
 use std::{io, num::NonZeroU32};
 
 use crate::measure_export_ffi::{MeasureFileRequest, MeasureFileRequests};
@@ -46,6 +50,7 @@ mod geometry;
 pub use geometry::{MeasureEvidencePoint, MeasurePlotAxis, MeasurePlotGeometry};
 
 type TerminalResult = Result<Box<MeasureDocument>, RunFailure>;
+type PendingResult = (MeasureTicket, Receiver<TerminalResult>, Arc<AtomicBool>);
 
 /// Single-use completion endpoint for one specific local, non-RT worker.
 /// Its endpoint cannot provide or substitute a ticket.
@@ -53,6 +58,7 @@ pub struct MeasureCompletion {
     send: SyncSender<TerminalResult>,
     context: MeasureRunContext,
     planned_points: NonZeroU32,
+    active: Arc<AtomicBool>,
 }
 
 #[derive(Debug)]
@@ -68,6 +74,9 @@ impl MeasureCompletion {
         self,
         observed: CompletedLocalMeasurement,
     ) -> Result<(), MeasureCompletionError> {
+        if !self.active.load(Ordering::Acquire) {
+            return Err(MeasureCompletionError::Retired);
+        }
         let validated = completed_local_document(self.context, self.planned_points, observed);
         match validated {
             Ok(document) => self
@@ -81,6 +90,10 @@ impl MeasureCompletion {
         }
     }
 
+    pub(super) fn active_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.active)
+    }
+
     pub fn fail(self, reason: RunFailure) -> bool {
         self.send.try_send(Err(reason)).is_ok()
     }
@@ -91,7 +104,7 @@ pub struct KirinMeasureDisplayOwner {
     adapter: MeasureResultAdapter,
     files: MeasureFileRequests,
     ab_slots: ab::AbViewState,
-    pending: Option<(MeasureTicket, Receiver<TerminalResult>)>,
+    pending: Option<PendingResult>,
 }
 
 impl KirinMeasureDisplayOwner {
@@ -103,13 +116,16 @@ impl KirinMeasureDisplayOwner {
         planned_points: NonZeroU32,
     ) -> Option<MeasureCompletion> {
         let ticket = self.adapter.begin(context.clone())?;
+        self.retire_pending();
         self.files.retire(&mut self.adapter);
         let (send, receive) = mpsc::sync_channel(1);
-        self.pending = Some((ticket, receive));
+        let active = Arc::new(AtomicBool::new(true));
+        self.pending = Some((ticket, receive, Arc::clone(&active)));
         Some(MeasureCompletion {
             send,
             context,
             planned_points,
+            active,
         })
     }
 
@@ -227,8 +243,14 @@ impl KirinMeasureDisplayOwner {
             .write_selected(&mut self.adapter, request, writer)
     }
 
+    fn retire_pending(&mut self) {
+        if let Some((_, _, active)) = self.pending.take() {
+            active.store(false, Ordering::Release);
+        }
+    }
+
     fn receive_terminal(&mut self) {
-        let Some((ticket, pending)) = self.pending.as_ref() else {
+        let Some((ticket, pending, _)) = self.pending.as_ref() else {
             return;
         };
         let ticket = *ticket;
@@ -241,7 +263,7 @@ impl KirinMeasureDisplayOwner {
                 reason: RunFailure::AnalysisFailed,
             },
         };
-        self.pending = None;
+        self.retire_pending();
         if matches!(self.adapter.deliver(event), Update::Rejected(_)) {
             // An invalid final document is not a retry, a zero, or a ready state.
             let _ = self.adapter.deliver(WorkerEvent::Failed {
@@ -254,7 +276,7 @@ impl KirinMeasureDisplayOwner {
 
 impl Drop for KirinMeasureDisplayOwner {
     fn drop(&mut self) {
-        self.pending = None;
+        self.retire_pending();
         self.files.retire(&mut self.adapter);
         if let RunState::Pending(ticket) | RunState::Stopping(ticket) = self.adapter.state() {
             self.adapter.cancel(ticket);

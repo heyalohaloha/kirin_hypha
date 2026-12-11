@@ -107,6 +107,7 @@ impl DevMeasureProbeReservation {
             let _ = completion.fail(RunFailure::SourceUnavailable);
             return None;
         };
+        let owner_live = completion.active_flag();
         Some(Self {
             binding: ProbeRunBinding { trial, ticket },
             stages,
@@ -115,7 +116,7 @@ impl DevMeasureProbeReservation {
             completed_repeats: 0,
             capture_channels: None,
             active_repeat: None,
-            owner_live: Arc::new(AtomicBool::new(true)),
+            owner_live,
             last_capture_id: 0,
             last_callback_ns: 0,
             sample_rate_hz,
