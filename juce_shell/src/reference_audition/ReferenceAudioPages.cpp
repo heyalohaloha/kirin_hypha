@@ -327,7 +327,12 @@ namespace hypha::reference_audition
                 protectedStarts[protectedCount++] = start;
         };
         protect (current);
-        protect (current + framesPerPage);
+        if (current < length && length - current > framesPerPage)
+            protect (current + framesPerPage);
+        // A 16,384-frame song-start check can span three 8–16 kHz pages.
+        // Refill that interior/far range rather than leaving readiness blocked.
+        if (framesPerPage < 16'384 && current < length && length - current > 2LL * framesPerPage)
+            protect (current + 2LL * framesPerPage);
         protect (current - framesPerPage);
         {
             const juce::ScopedLock lockCue (cueLock);
