@@ -37,7 +37,7 @@ void ReferenceBoardObservation::push(const float* pcm, int frames, const Proof& 
 {
     // Bound both endpoints before subtraction or multiplication. No unknown clock or gain is repaired.
     constexpr auto limit = std::numeric_limits<int64_t>::max() / 4;
-    if (!wanted() || !pcm || frames < 1 || frames > 256 || !discontinuity
+    if (!wanted() || demand.role != p.role || !pcm || frames < 1 || frames > 256 || !discontinuity
         || !p.owner || !p.clock || !p.timeline || !p.selection || !p.mapping || !p.gainEpoch
         || (p.clockKind != KIRIN_REF_BOARD_CLOCK_PROJECT && p.clockKind != KIRIN_REF_BOARD_CLOCK_RENDER)
         || p.hostStart < -limit || p.hostEnd > limit || p.hostEnd <= p.hostStart

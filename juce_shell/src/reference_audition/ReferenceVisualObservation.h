@@ -90,7 +90,7 @@ private:
     void run() override;
     void clearMeters();
     bool resetMeters();
-    void consumePair (const Block&, ReferenceBoardObservation&);
+    void consumePair (const Block&, ReferenceBoardObservation&, const ReferenceAnalysis::Lease&);
     void consumeKirin (const Block&, int rate);
     void publish();
 };

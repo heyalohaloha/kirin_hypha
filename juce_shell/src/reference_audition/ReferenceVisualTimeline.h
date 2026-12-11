@@ -16,6 +16,7 @@ struct VisualBinding
     juce::String key, presetId, presetRevisionId, checkId;
     std::int64_t hostRate = 0, hostAnchor = 0, sourceAnchor = 0, hostPosition = -1;
     int channels = 0;
+    uint32_t boardRole = 0; // controller's actually selected C or V, not the requested board
     bool aligned = false, hidden = false, hostPositionValid = false;
     bool mapPosition (std::int64_t host, std::int64_t& output) const noexcept
     {

@@ -150,7 +150,8 @@ void VisualObservation::consumeKirin (const Block& block, int rate)
     kirinExpected = block.position + block.frames;
     dirty = true;
 }
-void VisualObservation::consumePair (const Block& block, ReferenceBoardObservation& board)
+void VisualObservation::consumePair (const Block& block, ReferenceBoardObservation& board,
+                                     const ReferenceAnalysis::Lease& lease)
 {
     const auto& map = timeline.binding;
     std::int64_t position = 0;
@@ -182,7 +183,9 @@ void VisualObservation::consumePair (const Block& block, ReferenceBoardObservati
             if (board.wanted())
             {
                 const auto proof = boardProof ? boardProof (map, block.position, position, pairFrames) : std::nullopt;
-                if (proof && proof->hostStart == block.position && proof->sourceStart == position)
+                if (proof && proof->hostStart == block.position && proof->sourceStart == position
+                    && analysis->current (lease) && block.generation == generation.load (std::memory_order_acquire)
+                    && boardDemand && board.sameDemand (boardDemand()))
                     board.push (bPcm.data(), pairFrames, *proof, block.discontinuity);
                 else board.retire(); // UI estimates and target gain do not prove the completed block.
             }
@@ -315,7 +318,8 @@ void VisualObservation::run()
         }
         if(!job) { const juce::ScopedLock lock(controlLock); job=admission; }
         const auto readyForBoard = timeline.pairedObserving && analysis->current (job) && boardDemand && boardProof;
-        const auto demand = readyForBoard ? boardDemand() : ReferenceBoardObservation::Demand {};
+        auto demand = readyForBoard ? boardDemand() : ReferenceBoardObservation::Demand {};
+        if (demand.role != timeline.binding.boardRole) demand = {};
         if (bindingChanged || boardLease.owner_before (job) || job.owner_before (boardLease)) board.retire();
         if (readyForBoard) boardLease = job; else boardLease.reset();
         board.configure (demand, readyForBoard ? job->revision : 0, workerGeneration, rate, channels);
@@ -368,7 +372,7 @@ void VisualObservation::run()
                 }
             }
             if (decoded && analysis->current(job) && block.generation == generation.load (std::memory_order_acquire))
-                consumePair (block, board);
+                consumePair (block, board, job);
             else { board.retire(); if (timeline.pairedObserving) clearMeters(); }
             readIndex.store ((read + 1) % queueSize, std::memory_order_release);
             if ((read + 1) % queueSize == aWindowBoundary) aWindowCatchingUp = false;

@@ -24,6 +24,7 @@ ReferenceComparisonController::ReferenceComparisonController (juce::File root, S
       visual ([this] {
           const auto slot = viewedSlot.load (std::memory_order_acquire);
           auto binding = slotController (slot).visualBinding();
+          binding.boardRole = slot == 2 ? KIRIN_REF_BOARD_ROLE_C : slot == 1 ? KIRIN_REF_BOARD_ROLE_V : 0u;
           if (slot != 1)  // V の図は A の窓を使わない
               binding.aDisplayWindowBlocks = visualPreferences->aWindows().blocksOf (slot, binding.cueLengthBlocks);
           binding.songWanted = slot == 2 && visualPreferences->checkSong();
