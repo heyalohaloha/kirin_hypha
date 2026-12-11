@@ -157,6 +157,15 @@ fn decimate_history_impl(
     if max_output == 0 || available == 0 {
         return Ok(Vec::new());
     }
+    if checked_counts && available <= max_output {
+        // The general allocator would retain every run and give every row
+        // its own bucket. Keep its exact normalization/overflow policy
+        // without a temporary copy or a scan of every run for each row.
+        return points
+            .take(available)
+            .map(|point| EntryAggregate::new(point, true).finish_checked(resolution))
+            .collect();
+    }
     let points: Vec<_> = points.take(available).collect();
     if points.is_empty() {
         return Ok(Vec::new());
