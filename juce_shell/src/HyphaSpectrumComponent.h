@@ -203,6 +203,7 @@ private:
         peakFall.accept (spectrum_display::spatial (pendingPost, pendingSnapshot.min_hz, pendingSnapshot.max_hz,
                                                     displaySettings[display_settings::smooth]), displayedPost, nowMs);
     }
+    void refreshStoppedStatus (uint8_t status);
     bool resumeCurve = false, animationVisible = true;
     unsigned tickRepaints = 0;
     class AverageButton final : public juce::Button

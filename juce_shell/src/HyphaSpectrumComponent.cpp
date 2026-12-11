@@ -106,21 +106,21 @@ void SpectrumComponent::setGuideFrequencyOverlay (
     repaint();
 }
 
+void SpectrumComponent::refreshStoppedStatus (uint8_t status)
+{
+    // Preserve the stopped curves and cutoff; let explicit non-active status through.
+    if (status != KIRIN_SPECTRUM_ACTIVE && (! haveSnapshot || snapshot.status != status))
+    {
+        snapshot.status = status;
+        haveSnapshot = true;
+        repaint();
+    }
+}
+
 void SpectrumComponent::setSnapshot (const KirinSpectrumView& next)
 {
-    if (! signalActive)
-    {
-        // POST-only facts also arrive with has_data == 0. Preserve the
-        // stopped curves and cutoff; let explicit non-active status through.
-        if (next.status != KIRIN_SPECTRUM_ACTIVE
-            && (! haveSnapshot || snapshot.status != next.status))
-        {
-            snapshot.status = next.status;
-            haveSnapshot = true;
-            repaint();
-        }
-        return;
-    }
+    // POST-only facts also arrive with has_data == 0.
+    if (! signalActive) { refreshStoppedStatus (next.status); return; }
     if (haveSnapshot && std::memcmp (&snapshot, &next, sizeof (snapshot)) == 0)
         return;
     const bool nextValid = validSnapshot (next, absoluteObservation);
