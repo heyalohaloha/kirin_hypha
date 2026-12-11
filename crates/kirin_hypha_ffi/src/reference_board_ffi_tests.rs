@@ -225,8 +225,8 @@ fn withholding_an_unsettled_callback_clears_then_rewarms_only_the_new_span() {
         assert_eq!(out.valid_bits, 0);
         for seq in 62..=121 {
             let mut i = interval(seq);
+            // Reset changes generation but retains the producer's sequence floor.
             i.generation = 2;
-            i.sequence = seq - 61;
             assert_eq!(
                 kirin_hypha_ref_board_v1_push(h, pcm.as_ptr(), pcm.len(), &i),
                 OK
