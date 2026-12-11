@@ -285,6 +285,9 @@ namespace hypha::reference_audition
        #endif
         const bool stillVerified = sourceVerified.load (std::memory_order_acquire) && pagesRemainValid();
         releaseAll();
+        // A concurrent close can retire the generation while owned cells are still readable.
+        if (generation != activeGeneration.load (std::memory_order_acquire)
+            || !openState.load (std::memory_order_acquire)) return RenderResult::invalid;
         return stillVerified ? RenderResult::rendered : RenderResult::waitingForPages;
     }
 }
