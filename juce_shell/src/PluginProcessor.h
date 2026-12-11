@@ -257,29 +257,7 @@ public:
         const uint8_t bounded = index < 5u ? index : uint8_t { 0 };
         preferredSpectrumSize.store (bounded, std::memory_order_release);
     }
-    uint32_t observatoryEditorSizePreference() const
-    {
-        return preferredEditorSize.load (std::memory_order_acquire);
-    }
-    bool setObservatoryEditorSizePreference (int width, int height);
-    void notifyObservatoryEditorSizeChanged();
-    uint8_t observatoryDomainPreference() const
-    {
-        return preferredObservatoryDomain.load (std::memory_order_acquire);
-    }
-    uint8_t observatoryTargetPreference() const
-    {
-        return preferredObservatoryTarget.load (std::memory_order_acquire);
-    }
-    uint8_t observatoryTimeRangePreference() const
-    {
-        return preferredObservatoryTimeRange.load (std::memory_order_acquire);
-    }
-    void setObservatoryDomainPreference (uint8_t value);
-    void setObservatoryTargetPreference (uint8_t value);
-    void setObservatoryTimeRangePreference (uint8_t value);
-    uint8_t measureModePreference() const noexcept { return preferredMeasureMode.load (std::memory_order_acquire); }
-    void setMeasureModePreference (uint8_t mode);
+    #include "ObservatoryPreferenceProcessorApi.h"
     hypha::meter_context::MeterContext meterContextPreference() const
     {
         return hypha::meter_context::contextFromState (
