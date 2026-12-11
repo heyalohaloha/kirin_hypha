@@ -23,7 +23,8 @@ impl LocalEdits {
             return None;
         }
         let version = self.version.load(Ordering::SeqCst);
-        (self.active.load(Ordering::SeqCst) == 0).then_some(version)
+        (self.active.load(Ordering::SeqCst) == 0 && self.version.load(Ordering::SeqCst) == version)
+            .then_some(version)
     }
 }
 
@@ -58,6 +59,11 @@ impl WatchMetadata {
                 tick.metadata_current = true;
                 writer.metadata = Arc::clone(&row);
                 writer.projection_version = self.local_view_edits.stable();
+                // A producer has started an edit but may still be waiting for this row's lock.
+                // Do not let a half-observed view determine request ownership or acknowledgments.
+                if writer.projection_version.is_none() {
+                    return tick;
+                }
                 // An entering BLIND barrier is authoritative even before its
                 // ordinary metadata arrives. A confirmed BLIND row keeps
                 // the existing decline protocol.
