@@ -89,7 +89,7 @@ namespace hypha::reference_audition
                 && source.sameAudio (candidate)
                 && (evidence == MediaEvidence::physicallyUnavailable
                     || (evidence == MediaEvidence::remountedDevice && remountedDevice.isNotEmpty()
-                        && source.device != remountedDevice && candidate.device == remountedDevice));
+                        && source.device != remountedDevice));
         }
     };
 }
