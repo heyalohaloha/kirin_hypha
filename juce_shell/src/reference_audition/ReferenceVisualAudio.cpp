@@ -1,5 +1,6 @@
 #include "ReferenceVisualAudio.h"
 #include <cmath>
+#include <limits>
 #include <array>
 #include <unordered_map>
 namespace hypha::reference_audition
@@ -9,7 +10,9 @@ bool readReferenceVisualAudio (juce::AudioFormatReader& reader, std::int64_t pag
     juce::AudioBuffer<float>& conversionInput,
     const std::function<bool(const std::function<void()>&)>& conversionGuard)
 {
-    if (pageStart < 0 || framesPerPage < 1 || hostRate < 8000 || hostRate > 768000
+    constexpr auto maximumPosition = std::numeric_limits<std::int64_t>::max();
+    if (pageStart < 0 || framesPerPage < 1 || framesPerPage > 768000 || pageStart > maximumPosition - framesPerPage
+        || hostRate < 8000 || hostRate > 768000 || reader.lengthInSamples <= 0
         || !std::isfinite (reader.sampleRate) || reader.sampleRate < 8000 || reader.sampleRate > 768000
         || channels < 1 || channels > 2
         || (int (reader.numChannels) != channels && ! (reader.numChannels == 1 && channels == 2))) return false;
@@ -23,7 +26,9 @@ bool readReferenceVisualAudio (juce::AudioFormatReader& reader, std::int64_t pag
         constexpr int halfTaps = 24;
         const double ratio = sourceSampleRate / outputSampleRate;
         const double firstPosition = static_cast<double> (pageStart) * ratio;
-        const double lastPosition = static_cast<double> (pageStart + framesPerPage - 1) * ratio;
+        const double lastPosition = static_cast<double> (pageStart + (framesPerPage - 1)) * ratio;
+        // Leave room for the filter taps after converting the computation's double to an integer.
+        if (lastPosition >= std::nextafter (static_cast<double> (maximumPosition), 0.0)) return false;
         const auto rawStart = static_cast<std::int64_t> (std::floor (firstPosition)) - halfTaps;
         const auto rawEnd = static_cast<std::int64_t> (std::ceil (lastPosition)) + halfTaps + 1;
         const auto readStart = juce::jmax<std::int64_t> (0, rawStart);
