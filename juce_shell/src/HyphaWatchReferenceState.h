@@ -62,6 +62,8 @@ inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s
         out.flags |= 4u;
         if (!following && !s.followA && (role->cueLoops || role->cueWraps)) out.flags |= 8u;
     }
+    const bool selectionChanging = role->selectionRetargeting || role->songSwitchSettling
+        || (slot == 3 && s.selectedSongId.isNotEmpty() && s.selectedSongId != song);
     const auto* detail = role->detailedMeasurement.get();
     if (slot == 2)
     {
@@ -71,7 +73,11 @@ inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s
         {
             const auto found = std::find_if (allowed.begin(), allowed.end(), [&] (const char* name) { return role->viewBindings[i] == name; });
             if (found != allowed.end()) out.view_names[i] = static_cast<uint8_t> (found - allowed.begin() + 1);
-            if (role->state == RuntimeState::ready || role->state == RuntimeState::verifying)
+            if (selectionChanging)
+            {
+                if (out.view_names[i] != 0) out.view_ready[i] = 1u;
+            }
+            else if (role->state == RuntimeState::ready || role->state == RuntimeState::verifying)
             {
                 const auto id = out.view_names[i];
                 const auto hasSpectrum = [&] (double top)
@@ -95,6 +101,7 @@ inline KirinWatchReferenceStateV1 capture (const reference_audition::Snapshot& s
             }
         }
     }
+    if (selectionChanging) { out.measure_state = 1u; return out; }
     out.measure_state = cueSelected ? (role->cueLevelAvailable && role->cueSpectrum ? 2u : 0u)
         : (role->songSpectrum && std::isfinite (role->songIntegratedLoudness) ? 2u : 0u);
     if (!out.measure_state && role->state == RuntimeState::verifying) out.measure_state = 1u;
