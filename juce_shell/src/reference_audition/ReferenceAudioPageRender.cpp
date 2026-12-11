@@ -111,8 +111,17 @@ namespace hypha::reference_audition
         const auto first = (sourcePosition / framesPerPage) * framesPerPage;
         const auto lastPosition = sourcePosition + tailFrames;
         const auto last = (lastPosition / framesPerPage) * framesPerPage;
-        return containsReady (first, generation)
-            && (first == last || containsReady (last, generation));
+        if ((last - first) / framesPerPage >= static_cast<std::int64_t> (pageCount))
+            return false;
+        // Both ends can be cached while an interior page is still missing.
+        for (auto page = first;; page += framesPerPage)
+        {
+            if (!containsReady (page, generation)) return false;
+            if (page == last) break;
+        }
+        return openState.load (std::memory_order_acquire)
+            && sourceVerified.load (std::memory_order_acquire)
+            && activeGeneration.load (std::memory_order_acquire) == generation;
     }
 
     bool AudioPages::render (juce::AudioBuffer<float>& destination,
