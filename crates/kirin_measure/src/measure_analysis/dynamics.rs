@@ -93,23 +93,24 @@ pub fn read_static_step(
     let tail = pre[start..]
         .chunks_exact(aperture)
         .zip(post[start..].chunks_exact(aperture));
-    let final_gain =
-        static_gain(&pre[pre.len() - aperture..], &post[post.len() - aperture..]).ok()?;
-    let (mut lo, mut hi) = (final_gain.output_rms_dbfs, final_gain.output_rms_dbfs);
+    let (mut in_lo, mut in_hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     for (pre, post) in tail {
         let gain = static_gain(pre, post).ok()?;
-        if gain.input_rms_dbfs < verified_floor_dbfs
-            || gain.output_rms_dbfs < verified_floor_dbfs
-            || (gain.input_rms_dbfs - final_gain.input_rms_dbfs).abs() > SETTLING_TOLERANCE_DB
-        {
+        if gain.input_rms_dbfs < verified_floor_dbfs || gain.output_rms_dbfs < verified_floor_dbfs {
             return None;
         }
+        in_lo = in_lo.min(gain.input_rms_dbfs);
+        in_hi = in_hi.max(gain.input_rms_dbfs);
         lo = lo.min(gain.output_rms_dbfs);
         hi = hi.max(gain.output_rms_dbfs);
     }
-    if (final_gain.output_rms_dbfs - lo).max(hi - final_gain.output_rms_dbfs)
-        > SETTLING_TOLERANCE_DB
-    {
+    // Opposite excursions around the last window can each fall within
+    // tolerance yet disagree with one another. Bound the observed spread.
+    if in_hi - in_lo > SETTLING_TOLERANCE_DB {
+        return None;
+    }
+    if hi - lo > SETTLING_TOLERANCE_DB {
         return Some(StaticStepReadback::Unsettled {
             min_output_dbfs: lo,
             max_output_dbfs: hi,
