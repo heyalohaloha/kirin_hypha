@@ -1,4 +1,5 @@
 #pragma once
+#include "ReferenceBoardRenderProof.h"
 #include "ReferenceMetricLeaseEpoch.h"
 
 #include <atomic>
@@ -131,7 +132,7 @@ namespace hypha::reference_audition
         bool renderSelectedB (juce::AudioBuffer<float>&, std::int64_t hostPosition,
                               bool positionValid, bool auditionAllowed,
                               bool normalReturnAllowed, bool normalTarget = true, std::uint64_t currentBlindSafety = 0,
-                              float* normalBlend = nullptr, bool* loweredBlind = nullptr) noexcept;
+                              float* normalBlend = nullptr, bool* loweredBlind = nullptr, BoardRenderedGain* = nullptr) noexcept;
         void loseAudibleConfirmation() noexcept;
         // 選んでいるあいだの追従（メッセージスレッドから 1 秒ごと）。history は 10 Hz のメーター履歴、
         // aSessionPeakDbtp は A のセッションの max TP。V と、追従にした役（B）だけが動き、C は固定。

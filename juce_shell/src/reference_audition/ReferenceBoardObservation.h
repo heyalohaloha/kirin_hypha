@@ -28,8 +28,6 @@ public:
     void retire() noexcept;
     void push(const float*, int frames, const Proof&, uint64_t discontinuity) noexcept;
     bool wanted() const noexcept { return demand.page != 0; }
-    bool sameDemand(Demand now) const noexcept
-    { return now.page == demand.page && now.role == demand.role && now.scope == demand.scope && now.mode == demand.mode; }
     // Only the worker may read. No state survives the worker, much less the page.
     bool read(KirinRefBoardSummary&) const noexcept;
 

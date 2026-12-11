@@ -49,6 +49,7 @@ void ReferenceComparisonController::observeAInput (const juce::AudioBuffer<float
     rtInputAllowed = allowed;
     rtInputObserved = true;
     aWriters.fetch_add (1);
+    visual.beginBoardRecord (clock);
     aInput.observe (visual, buffer, position, valid, playing, inputAllowed.value_or (allowed), clock, signature, allowed, aFeed.load());
     aWriters.fetch_sub (1);
     version.observeAInput (buffer, position, valid, playing, allowed && versionChosen.load (std::memory_order_acquire), false);
@@ -110,7 +111,12 @@ bool ReferenceComparisonController::renderSelectedB (juce::AudioBuffer<float>& b
 {
     // The host feeds transport and A before this call. Observe at the same
     // serialized render boundary even when no Version output path was selected.
-    const auto noteExit = [this]() noexcept { version.observeBankRetirementAtComparisonExit(); };
+    BoardRenderedGain boardGain {};
+    int boardSlot = 0;
+    const auto noteExit = [this, &boardGain, &boardSlot, position]() noexcept {
+        visual.finishBoardRecord (boardGain, boardSlot, position);
+        version.observeBankRetirementAtComparisonExit();
+    };
     struct AtComparisonExit
     {
         const decltype (noteExit)& note;
@@ -142,8 +148,11 @@ bool ReferenceComparisonController::renderSelectedB (juce::AudioBuffer<float>& b
     if (count != 0) before();
     if (count == 1)
     {
-        rendered = paths[0]->renderSelectedB (buffer, position, valid, allowed, returnAllowed, target == slots[0], safety);
+        const auto wantsStamp = visual.boardRecordOpen() && (slots[0] == 1 || slots[0] == 2);
+        rendered = paths[0]->renderSelectedB (buffer, position, valid, allowed, returnAllowed, target == slots[0], safety,
+                                               nullptr, nullptr, wantsStamp ? &boardGain : nullptr);
         renderedRole = rendered ? slots[0] : 0;
+        boardSlot = wantsStamp ? renderedRole : 0;
     }
     else if (count > 1)
     {
@@ -218,6 +227,7 @@ bool ReferenceComparisonController::renderSelectedB (juce::AudioBuffer<float>& b
     // 始めに出力を持つ役が無いときに上げ始める（役が自分の音量より大きく鳴らない）。
     const auto applied = heldA.apply (buffer, returnAllowed, count == 0, before);
     if (attenuationApplied) *attenuationApplied = applied;
+    if (applied) boardGain = {}; // global attenuation can itself ramp; never certify it as part of this gain
     // The fact of this block, read by LISTEN's notice: an atomic store only, no wait.
     renderedSlot.store (renderedRole, std::memory_order_relaxed);
     return rendered;

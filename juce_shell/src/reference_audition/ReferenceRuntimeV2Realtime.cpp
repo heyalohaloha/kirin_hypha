@@ -1,6 +1,7 @@
 #include "ReferenceRuntimeV2Controller.h"
 #include "ReferenceCopyCorrespondence.h"
 #include "ReferenceLiveInputRestore.h"
+#include <cmath>
 #include <limits>
 
 namespace hypha::reference_audition
@@ -108,8 +109,9 @@ namespace hypha::reference_audition
                                                bool positionValid,
                                                bool auditionAllowed,
                                                bool normalReturnAllowed, bool normalTarget, std::uint64_t currentBlindSafety,
-                                               float* normalBlend, bool* loweredBlind) noexcept
+                                               float* normalBlend, bool* loweredBlind, BoardRenderedGain* board) noexcept
     {
+        if (board) *board = {};
         // An empty callback has no audition or loss-of-audition evidence.
         if (buffer.getNumSamples() <= 0) return false;
         const bool activeTransport = auditionAllowed
@@ -212,6 +214,7 @@ namespace hypha::reference_audition
             std::copy_n (buffer.getReadPointer (c), frames, normalLiveA[static_cast<size_t> (c)].data());
         const auto inputContinuity = aCapture.continuity();
         NormalPath path;
+        std::int64_t renderedSourceStart = -1;
         bool rendered = false, unstableMapping = false;
         auto pageResult = AudioPages::RenderResult::invalid;
         for (int attempt = 0; attempt < 3 && ! rendered; ++attempt)
@@ -252,6 +255,7 @@ namespace hypha::reference_audition
                 break;
             }
             rendered = pageResult == AudioPages::RenderResult::rendered;
+            if (board && rendered) renderedSourceStart = sourcePosition;
         }
         // A paired switch leaves the old bank open until this thread retires it, so a complete block
         // of the previous song stays valid. Any other replacement of the bank or the map ends the block.
@@ -344,6 +348,12 @@ namespace hypha::reference_audition
             rtNormalBlend = 0.0f;
             finishSwitchBlend();
         }
+        const auto appliedLinear = board ? rtTrackingRamp.value() : 0.0f;
+        const bool boardSettled = board && selected && !pairedSwitch && !unstableMapping
+            && !rtSwitchBlending && rtNormalBlend == 1.0f && rtTrackingRamp.constantFor (targetGain, rampFrames)
+            && std::isfinite (appliedLinear) && appliedLinear > 0.0f
+            && renderedSourceStart >= path.start && path.end >= frames
+            && renderedSourceStart <= path.end - frames;
         const float step = normalFadeStep.load (std::memory_order_acquire);
         for (int f = 0; f < frames; ++f)
         {
@@ -372,6 +382,9 @@ namespace hypha::reference_audition
             if (returningToken != 0 && normalReturnToken.compare_exchange_strong (returningToken, 0, std::memory_order_acq_rel))
                 normalGateReleasePendingToken.store (gateToken, std::memory_order_release);
         }
+        if (boardSettled && rtNormalBlend == 1.0f && rtTrackingRamp.value() == appliedLinear
+            && path.mapping == mappingGeneration.load (std::memory_order_acquire))
+            *board = { appliedLinear, renderedSourceStart, path.mapping };
         if (selected) bAudibleConfirmations.fetch_add (1, std::memory_order_release);
         return true;
     }

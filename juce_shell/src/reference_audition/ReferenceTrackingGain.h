@@ -107,6 +107,8 @@ public:
     }
 
     float value() const noexcept { return current; }
+    bool constantFor (float wanted, int rampFrames) const noexcept
+    { return current == wanted && target == wanted && position >= std::max (1, rampFrames); }
 
 private:
     float start = 1.0f, current = 1.0f, target = 1.0f;
