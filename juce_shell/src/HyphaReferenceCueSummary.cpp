@@ -39,6 +39,8 @@ float logX (double hz, double minimumHz, double maximumHz, juce::Rectangle<float
 
 juce::String clock (double seconds)
 {
+    if (! std::isfinite (seconds) || seconds > static_cast<double> (std::numeric_limits<int>::max()))
+        return juce::String::fromUTF8 (u8"—");
     const auto whole = static_cast<int> (std::floor (std::max (0.0, seconds)));
     return juce::String (whole / 60) + ":" + juce::String (whole % 60).paddedLeft ('0', 2);
 }
@@ -325,8 +327,12 @@ void paintCueBar (juce::Graphics& g, juce::Rectangle<int> area, const State& sta
     const auto x = [&track, duration] (double seconds)
     { return track.getX() + static_cast<float> (juce::jlimit (0.0, 1.0, seconds / duration)) * track.getWidth(); };
     g.setColour (COL_MUTED.withAlpha (0.16f));
-    for (double tick = 10.0; tick < duration; tick += 10.0)  // 10 秒ごとの目盛り
-        g.drawVerticalLine (juce::roundToInt (x (tick)), track.getY() + track.getHeight() * 0.55f, track.getBottom());
+    // Ten-second divisions remain the base grid. Coarsen by whole divisions
+    // when a long take would otherwise redraw many ticks at the same pixel.
+    const auto visibleTicks = juce::jlimit (1, 80, static_cast<int> (track.getWidth() / 8.0f));
+    const auto tickStep = 10.0 * std::max (1.0, std::ceil (duration / (10.0 * visibleTicks)));
+    for (int i = 1; i <= visibleTicks && i * tickStep < duration; ++i)
+        g.drawVerticalLine (juce::roundToInt (x (i * tickStep)), track.getY() + track.getHeight() * 0.55f, track.getBottom());
     const auto cue = follow ? track : juce::Rectangle<float>::leftTopRightBottom (x (state.cueStartSeconds), track.getY(),
                                           std::max (x (state.cueEndSeconds), x (state.cueStartSeconds) + 2.0f), track.getBottom());
     if (song)
