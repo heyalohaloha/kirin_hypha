@@ -111,6 +111,17 @@ void SpectrumComponent::setSnapshot (const KirinSpectrumView& next)
     if (haveSnapshot && std::memcmp (&snapshot, &next, sizeof (snapshot)) == 0)
         return;
     const bool nextValid = validSnapshot (next, absoluteObservation);
+    if (resumeCurve && haveSnapshot && havePendingSnapshot && validSnapshot (pendingSnapshot, absoluteObservation))
+    {
+        if (! nextValid)
+        {
+            snapshot.status = next.status;
+            repaint();
+            return; // Preserve the old cutoff as a fence across an unavailable poll.
+        }
+        if (sameLayoutDefinition (pendingSnapshot, next)
+            && next.presentation_end_samples <= pendingSnapshot.presentation_end_samples) return;
+    }
     const bool layoutChanged = nextValid && haveInteractionDefinition
         && ! sameLayoutDefinition (interactionDefinition, next);
     if (layoutChanged)
@@ -231,6 +242,9 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
     const auto continuity = absoluteObservation ? postContinuity : deltaContinuity;
     // A new producer segment may have completely displaced the old segment in the recovery ring.
     const bool continuityChanged = continuity != spectrumContinuity;
+    if (resumeCurve && pendingValid && ! continuityChanged && ! definitionChanged
+        && batch.latest.presentation_end_samples <= pendingSnapshot.presentation_end_samples)
+        return;
     uint32_t first = 0u;
     if (continuityChanged || ! pendingValid || definitionChanged || presentationMovedBackwards)
     {
