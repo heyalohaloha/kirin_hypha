@@ -127,15 +127,15 @@ fn summarize(samples: &[ProcessingLoadSample]) -> Option<ProcessingLoadSummary> 
     let mut chronological: Vec<_> = samples.iter().collect();
     chronological.sort_unstable_by_key(|sample| sample.start_ns);
     // True same-thread intervals cannot overlap. Even with fresh callback
-    // IDs, a backwards or overlapping render span is not one uninterrupted
-    // measurement window (e.g. a loop, seek or repeated rendering).
+    // IDs, a backwards, overlapping or gapped sample span is not one
+    // uninterrupted measurement window (e.g. a loop, seek or dropped block).
     if chronological.windows(2).any(|pair| {
         let [previous, next] = pair else { return true };
         let end = previous
             .block
             .sample_position
             .checked_add(i64::from(previous.block.frames));
-        previous.end_ns > next.start_ns || end.is_none_or(|end| end > next.block.sample_position)
+        previous.end_ns > next.start_ns || end != Some(next.block.sample_position)
     }) {
         return None;
     }

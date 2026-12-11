@@ -89,6 +89,10 @@ struct TransientView
     std::uint64_t authority = 0, engineGeneration = 0, localSerial = 0;
     std::uint32_t lastLocal = 0, restoreAt = 0;
     bool localSeen = false, restoreSeen = false, ownsLocalTime = false;
+    std::optional<double> localUptime, restoreUptime;
+
+    static bool recentUptime (double now, double event) noexcept
+    { return now >= event && now - event < 1000.0; }
 
     static bool recent (std::uint32_t now, std::uint32_t event) noexcept
     { return now - event < 1000u; } // unsigned 32-bit monotonic rollover is defined.

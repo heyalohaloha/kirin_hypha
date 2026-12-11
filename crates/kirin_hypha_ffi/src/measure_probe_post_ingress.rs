@@ -471,11 +471,13 @@ impl PostCaptureReader {
             self.samples.clear();
             return PostCapturePoll::Invalid;
         }
-        self.delivered = true;
-        if !self.state.owner_live.load(Ordering::Acquire) {
+        // Even a successful seal cannot authorize a late receipt.
+        if !self.state.owner_live.load(Ordering::Acquire) || Instant::now() >= self.state.deadline {
+            self.state.phase.store(INVALID, Ordering::Release);
             self.samples.clear();
             return PostCapturePoll::Invalid;
         }
+        self.delivered = true;
         PostCapturePoll::Ready(FinishedPostCapture {
             binding: self.binding,
             owner_live: Arc::clone(&self.state.owner_live),

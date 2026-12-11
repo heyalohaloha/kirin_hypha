@@ -1,9 +1,18 @@
 //! U28/D01: prepare identical stimuli after two explicitly different histories.
-//! No playback, capture control, or HISTORY/VARYING verdict.
+//! No playback or capture control; classify only six separately witnessed takes.
 
 use std::ops::Range;
 
-use crate::measure_probe_signal::{Probe, ProbeError, ProbePlan, ProbeTable};
+use crate::{
+    measure_export::{PlotEvidence, PlotPoint},
+    measure_presentation::{
+        repeats::{
+            prepare_repeat_point, subtraction_roundoff, RepeatError, RepeatObservation, RepeatUnit,
+        },
+        MeasureState,
+    },
+    measure_probe_signal::{Probe, ProbeError, ProbePlan, ProbeTable},
+};
 
 const PRECONDITION_SECONDS: u32 = 2;
 const PINK_PEAK_DBFS: f64 = -6.0;
@@ -97,4 +106,86 @@ impl HistoryStimulusPlan {
         data[body].copy_from_slice(self.shared_body.samples());
         data.into_boxed_slice()
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HistoryReadbackError {
+    Repeats(RepeatError),
+    SharedCaptureOrScope,
+    UnsupportedUnit,
+}
+
+/// The owner proves both conditioning periods and the identical coherent body
+/// for this plan, point and output axis. A missing take never means silence.
+/// Within-condition variance takes precedence over a difference of medians.
+pub fn read_history_point(
+    after_quiet: [RepeatObservation; 3],
+    after_pink: [RepeatObservation; 3],
+) -> Result<PlotPoint, HistoryReadbackError> {
+    let scope = after_quiet[0].scope;
+    if after_pink[0].scope != scope
+        || after_quiet.iter().any(|q| {
+            after_pink
+                .iter()
+                .any(|p| p.capture_epoch == q.capture_epoch)
+        })
+    {
+        return Err(HistoryReadbackError::SharedCaptureOrScope);
+    }
+    let limit = match scope.unit {
+        RepeatUnit::AmplitudeDb => 0.05,
+        RepeatUnit::PhaseDegrees => 0.5,
+        RepeatUnit::TimeSamples => return Err(HistoryReadbackError::UnsupportedUnit),
+    };
+    let quiet = prepare_repeat_point(after_quiet).map_err(HistoryReadbackError::Repeats)?;
+    let pink = prepare_repeat_point(after_pink).map_err(HistoryReadbackError::Repeats)?;
+    let empty = |state| PlotPoint {
+        frequency_hz: scope.frequency_hz,
+        value: None,
+        spread: None,
+        state,
+        evidence: None,
+    };
+    if quiet.state == MeasureState::OutOfRange {
+        return Ok(quiet);
+    }
+    if quiet.state == MeasureState::NotMeasured || pink.state == MeasureState::NotMeasured {
+        return Ok(empty(MeasureState::NotMeasured));
+    }
+    if quiet.state == MeasureState::Varying || pink.state == MeasureState::Varying {
+        let values = after_quiet
+            .into_iter()
+            .chain(after_pink)
+            .filter_map(|take| take.value);
+        let min = values.clone().fold(f64::INFINITY, f64::min);
+        let max = values.fold(f64::NEG_INFINITY, f64::max);
+        let spread = max - min;
+        if !spread.is_finite() {
+            return Err(HistoryReadbackError::Repeats(RepeatError::InvalidValue));
+        }
+        return Ok(PlotPoint {
+            spread: Some(spread),
+            evidence: Some(PlotEvidence::Varying { min, max }),
+            ..empty(MeasureState::Varying)
+        });
+    }
+    let (Some(after_silence), Some(after_loud)) = (quiet.value, pink.value) else {
+        return Ok(empty(MeasureState::NotMeasured));
+    };
+    let difference = (after_silence - after_loud).abs();
+    if !difference.is_finite() {
+        return Err(HistoryReadbackError::Repeats(RepeatError::InvalidValue));
+    }
+    if difference > limit + subtraction_roundoff(after_silence, after_loud, limit) {
+        return Ok(PlotPoint {
+            evidence: Some(PlotEvidence::History {
+                after_silence,
+                after_loud,
+            }),
+            ..empty(MeasureState::History)
+        });
+    }
+    // No history distinction: show one actually observed steady conditioner,
+    // not a synthetic average of the two histories.
+    Ok(quiet)
 }

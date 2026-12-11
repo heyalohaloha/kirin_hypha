@@ -22,6 +22,12 @@ impl RepeatUnit {
     }
 }
 
+// Allow only binary rounding around explicit thresholds, not measurement
+// precision. A cap protects these rules from unphysical input magnitudes.
+pub(crate) fn subtraction_roundoff(a: f64, b: f64, limit: f64) -> f64 {
+    (2.0 * f64::EPSILON * a.abs().max(b.abs()).max(limit)).min(1e-10)
+}
+
 /// Validate explicit repeat spreads without inferring a spread where the
 /// document does not contain one. Unknown units keep their own policies.
 fn declared_spread_limit(id: &str, unit: &str, sample_rate_hz: u32) -> Option<f64> {
@@ -133,10 +139,13 @@ pub fn prepare_repeat_point(
     if !spread.is_finite() {
         return Err(RepeatError::InvalidValue);
     }
-    if spread <= scope.unit.display_spread_limit() {
+    let limit = scope.unit.display_spread_limit();
+    if spread <= limit + subtraction_roundoff(min, max, limit) {
         Ok(PlotPoint {
             value: Some(middle),
-            spread: Some(spread),
+            // Only canonicalize the arithmetic overhang at the exact limit.
+            // The stored evidence must pass the same existing v1 threshold.
+            spread: Some(spread.min(limit)),
             ..empty(MeasureState::Measured)
         })
     } else {

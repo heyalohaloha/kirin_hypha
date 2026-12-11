@@ -23,7 +23,10 @@ inline std::uint8_t writeNewJson (void* context, const std::uint8_t* bytes, std:
             stream.flush();
             if (stream.getStatus().failed()) return 0;
         }
-        if (! storage::write_guard::permitMutation (file)) return 0;
+        // The closed sibling must hold the whole document before exposing a final name.
+        if (! stage.existsAsFile() || stage.isSymbolicLink()
+            || static_cast<std::uint64_t> (stage.getSize()) != static_cast<std::uint64_t> (length)
+            || ! storage::write_guard::permitMutation (file)) return 0;
         return installWithoutReplace (stage, file) ? 1 : 0;
     }
     catch (...) { return 0; }

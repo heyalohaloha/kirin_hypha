@@ -47,7 +47,7 @@ pub(super) fn db(value: f32) -> Option<f64> {
 }
 
 impl Compare {
-    fn new(source: &SpectrumDifference) -> Option<Self> {
+    fn admitted_mode(source: &SpectrumDifference) -> Option<&'static str> {
         let rate = source.sample_rate;
         let (low, high) = (source.min_hz, source.max_hz);
         let mode = match (source.channels, source.channel_mode) {
@@ -64,20 +64,26 @@ impl Compare {
         {
             return None;
         }
-        let raw: Vec<_> = source.raw_db.iter().copied().map(db).collect();
-        if raw.iter().all(Option::is_none) {
-            return None;
-        }
-        Some(Self {
+        source
+            .raw_db
+            .iter()
+            .any(|value| (-400.0..=400.0).contains(value))
+            .then_some(mode)
+    }
+
+    fn new(source: &SpectrumDifference, mode: &'static str) -> Self {
+        Self {
             version: 1,
             end_sample_exclusive: source.presentation_end_samples,
-            sample_rate_hz: rate,
+            sample_rate_hz: source.sample_rate,
             aperture_samples: source.aperture_samples,
-            min_hz: low,
-            max_hz: high,
+            min_hz: source.min_hz,
+            max_hz: source.max_hz,
             channel_mode: mode,
             channels: source.channels,
-            raw: Raw { raw_delta_db: raw },
+            raw: Raw {
+                raw_delta_db: source.raw_db.iter().copied().map(db).collect(),
+            },
             shape: Shape {
                 shape_delta_db: source
                     .shape_db
@@ -87,7 +93,7 @@ impl Compare {
                     .collect(),
                 energy_delta_db: source.energy_delta_db.and_then(db),
             },
-        })
+        }
     }
 }
 
@@ -109,14 +115,18 @@ impl WatchMetadata {
             && !current.blind
             && current.view.is_some_and(WatchView::is_frequency_delta)
             && !self.blind_barrier.load(super::Ordering::Acquire);
-        let next = source.filter(|_| eligible && continuity != 0);
-        if let Some(next) = next {
+        let next = source
+            .filter(|_| eligible && continuity != 0)
+            .and_then(|delta| Compare::admitted_mode(delta).map(|mode| (delta, mode)));
+        if let Some((next, mode)) = next {
+            // Same-end valid polls must not renew freshness. A malformed or
+            // newly unavailable observation for that end withdraws the old curve.
             if current.spectrum_compare.as_ref().is_some_and(|prior| {
                 prior.continuity == continuity && next.presentation_end_samples <= prior.end
             }) {
                 return;
             }
-            let json = Compare::new(next).and_then(|v| serde_json::to_string(&v).ok());
+            let json = serde_json::to_string(&Compare::new(next, mode)).ok();
             if let Some(json) = json.filter(|json| json.len() <= FIELD_LIMIT) {
                 Arc::make_mut(&mut current).spectrum_compare = Some(Arc::new(StampedCompare {
                     continuity,

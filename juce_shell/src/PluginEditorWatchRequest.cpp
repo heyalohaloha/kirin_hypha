@@ -9,7 +9,7 @@ constexpr int menuAction = 19431;
 struct MachineOptIn
 {
     bool enabled = false, readOnce = false, forceOff = false;
-    std::uint32_t readAt = 0;
+    double readAt = 0.0;
     bool keepsLocalPermission() const noexcept { return ! forceOff; }
     bool readFresh() const
     {
@@ -18,8 +18,8 @@ struct MachineOptIn
     bool read()
     {
         if (forceOff) return false; // never reload a still-enabled file after a failed OFF write in this process.
-        const auto now = juce::Time::getMillisecondCounter();
-        if (! readOnce || ! hypha::watch::TransientView::recent (now, readAt))
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        if (! readOnce || ! hypha::watch::TransientView::recentUptime (now, readAt))
         {
             enabled = readFresh();
             readOnce = true;
@@ -34,7 +34,7 @@ struct MachineOptIn
         if (saved) { enabled = next; forceOff = false; }
         else { enabled = false; forceOff = true; } // never re-enable without a successful explicit write.
         readOnce = true;
-        readAt = juce::Time::getMillisecondCounter();
+        readAt = juce::Time::getMillisecondCounterHiRes();
         return saved;
     }
 };
@@ -64,13 +64,21 @@ hypha::watch::RequestGuards KirinHyphaEditor::watchRequestGuards (std::uint32_t 
         || has (states, State::audition) || has (states, State::auditionHeld) || has (states, State::candidateSession)
         || has (states, State::referenceReturning) || has (states, State::referenceLowered)
         || (!blind && (has (states, State::liveSession) || has (states, State::liveSessionLowered)));
+    const auto uptime = juce::Time::getMillisecondCounterHiRes();
+    const auto recent = [now, uptime] (auto event, const auto& observedUptime)
+    {
+        // The short counter is useful to existing in-process callers; positive live
+        // events carry monotonic uptime so a full 32-bit rollover cannot re-arm them.
+        return observedUptime ? hypha::watch::TransientView::recentUptime (uptime, *observedUptime)
+                              : hypha::watch::TransientView::recent (now, event);
+    };
     const auto authority = processorRef.restoreOrPairTicket();
     const bool restoring = authority != watchTransient.authority || (authority & 0xffffffffu) != 0
         || has (states, State::liveRestoring)
-        || (watchTransient.restoreSeen && watchTransient.recent (now, watchTransient.restoreAt));
+        || (watchTransient.restoreSeen && recent (watchTransient.restoreAt, watchTransient.restoreUptime));
     return { has (states, State::recordKeep) || processorRef.isHostRecording(), listen, blind,
         processorRef.isNonRealtime(), restoring,
-        watchTransient.localSeen && watchTransient.recent (now, watchTransient.lastLocal),
+        watchTransient.localSeen && recent (watchTransient.lastLocal, watchTransient.localUptime),
         isVisible() && (getPeer() == nullptr || isShowing()) };
 }
 
@@ -79,6 +87,7 @@ void KirinHyphaEditor::noteWatchLocalAction() noexcept
     ++watchTransient.localSerial;
     watchTransient.localSeen = true;
     watchTransient.lastLocal = juce::Time::getMillisecondCounter();
+    watchTransient.localUptime = juce::Time::getMillisecondCounterHiRes();
 }
 
 void KirinHyphaEditor::paintWatchTransient (hypha::watch::ViewCodes view, std::uint8_t storedRange)
@@ -151,6 +160,7 @@ void KirinHyphaEditor::guardWatchTransient()
     if (changedRestore)
     {
         watchTransient.restoreAt = now; watchTransient.restoreSeen = true;
+        watchTransient.restoreUptime = juce::Time::getMillisecondCounterHiRes();
     }
     watchTransient.authority = authority;
     const auto engine = processorRef.watchViewEngineGeneration();

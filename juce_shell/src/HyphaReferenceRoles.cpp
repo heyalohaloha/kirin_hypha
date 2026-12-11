@@ -176,8 +176,10 @@ void Component::syncRoles (bool blindSession)
         const auto& song = current.songs[index];
         const auto fact = index < current.songFacts.size() ? current.songFacts[index] : SongFact {};
         const bool selected = song.id == current.songId && current.targets.collection.selected.isEmpty();
-        // 選んだ行はすぐ選択中になり、PLAYING は実際に出力へ出た曲だけに付く。
-        const bool playing = roleSounds && song.id == current.audibleSongId;
+        // An armed role can remain selected during stop. PLAYING is the
+        // same callback/transport/buffer proof used by the status strip.
+        const bool hearingB = roleSounds && current.audibleHeard;
+        const bool playing = hearingB && song.id == current.audibleSongId;
         // MATCH：鳴っている曲は実際の gain、ほかは押したときの gain（A の窓 − その曲の Cue の値）。どちらも読みの基準で。
         const auto would = fact.prepared && ! preparationFailed (fact.preparation)
             ? songPreviewGainDb (current, fact, selected) : std::numeric_limits<double>::quiet_NaN();
@@ -186,7 +188,7 @@ void Component::syncRoles (bool blindSession)
                           selected, playing, ! fact.prepared, preparationWord (fact.preparation),
                           selected && ! playing && current.action.kind == ActionKind::lowerAAndPlay
                               && current.action.offer.slot == 3 ? current.action.offer.db : std::numeric_limits<double>::quiet_NaN(),
-                          selected && ! playing && (roleSounds || current.switchingSlot == 3), fact.loaded });
+                          selected && ! playing && (hearingB || current.switchingSlot == 3 || waiting), fact.loaded });
         rows.back().shown = item.line != nullptr;
         rows.back().colour = colour;
     }

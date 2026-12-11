@@ -1,5 +1,6 @@
 //! Non-RT timing from a caller-proven PRE/POST gain envelope, not sample peaks.
 use crate::measure_low_band::{gain_transition_bounds, LowBandGainTransition};
+use crate::measure_presentation::repeats::subtraction_roundoff;
 use crate::measure_probe_response::{static_gain, StaticGain};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -107,10 +108,14 @@ pub fn read_static_step(
     }
     // Opposite excursions around the last window can each fall within
     // tolerance yet disagree with one another. Bound the observed spread.
-    if in_hi - in_lo > SETTLING_TOLERANCE_DB {
+    let unsettled = |lower, upper| {
+        upper - lower
+            > SETTLING_TOLERANCE_DB + subtraction_roundoff(lower, upper, SETTLING_TOLERANCE_DB)
+    };
+    if unsettled(in_lo, in_hi) {
         return None;
     }
-    if hi - lo > SETTLING_TOLERANCE_DB {
+    if unsettled(lo, hi) {
         return Some(StaticStepReadback::Unsettled {
             min_output_dbfs: lo,
             max_output_dbfs: hi,

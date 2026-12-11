@@ -57,6 +57,8 @@ RuntimeStatus runtimeStatus (const reference_audition::Snapshot& runtime, const 
     else if (runtime.bSelected && selected->sourceStorageNotice.isNotEmpty())
         result.status = selected->sourceStorageNotice == "reference_source_cache_full"
             ? "LOW DISK SPACE / REFERENCE AVAILABLE" : "TEMPORARY STORAGE UNAVAILABLE / REFERENCE AVAILABLE";
+    else if (runtime.bSelected && state.playbackWait != PlaybackWait::unknown)
+        result.status = playbackWaitText (state.playbackWait);
     else if (runtime.bSelected)
         result.status = selected->auditionBuffered
             ? juce::String (hypha::reference_ui::roleLetter (runtime.audibleComparisonSlot)) + " AUDITION / PRE DELTA PAUSED"
@@ -235,6 +237,11 @@ RuntimeStatus runtimeStatus (const reference_audition::Snapshot& runtime, const 
     }
     else if (hypha::reference_ui::opensKirinOsPreset (runtime))
         act (ActionKind::openReference, "OPEN REFERENCE");
+    // Kirin OS request progress is independent of the DAW's audio. Keep
+    // its action and reason, but do not promise A is playing after a stop.
+    if (result.request && state.playbackWait != PlaybackWait::unknown
+        && result.status.endsWith (" / A REMAINS LIVE"))
+        result.status = result.status.dropLastCharacters (juce::String (" / A REMAINS LIVE").length());
     return result;
 }
 }

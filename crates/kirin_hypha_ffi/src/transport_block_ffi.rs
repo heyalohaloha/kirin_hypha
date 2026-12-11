@@ -12,6 +12,13 @@ impl KirinHyphaEngine {
         num_frames: u64,
         force_new_pass: bool,
     ) {
+        // An in-play, zero-frame availability callback witnesses no sample endpoint.
+        // It must not replace the last real block's address (or create a new pass
+        // when a host supplies a provisional position/validity). A real stop and
+        // initial zero-frame Play edge retain their existing transport semantics.
+        if playing && num_frames == 0 && self.transport_previous_playing.load(Ordering::Acquire) {
+            return;
+        }
         let previous_playing = self
             .transport_previous_playing
             .swap(playing, Ordering::AcqRel);

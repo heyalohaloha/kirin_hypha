@@ -352,8 +352,10 @@ impl LocalWatchDisplay {
                     || stopped_or_bypassed
                     || entered_audition
                     || (!blind && self.metadata.blind_barrier.load(Ordering::Acquire))
-                    || (tick.metadata_current
-                        && writer.projection_version != self.metadata.local_view_edits.stable())
+                    || ((tick.metadata_current || view.is_some() || offer)
+                        && (writer.projection_version.is_none()
+                            || writer.projection_version
+                                != self.metadata.local_view_edits.stable()))
                     || format_scope != self.metadata.format_scope.load(Ordering::Acquire)
                 {
                     next = None;

@@ -53,7 +53,8 @@ static StatusLine composeStatusLine (const State& state, bool returnInFooter)
                  state.status };
     if (state.separateComparisons && state.comparisonSlot == 1 && state.versionMediaWaiting
         && state.osAccess != os_access::State::unowned)
-        return { StatusKind::waiting, "A stays live until ready. Press A to cancel." };
+        return { StatusKind::waiting, state.playbackWait == PlaybackWait::unknown
+            ? "A stays live until ready. Press A to cancel." : playbackWaitText (state.playbackWait) };
     const auto& formatCode = state.comparisonSlot == 1 ? state.versionRejectionCode
         : state.comparisonSlot == 3 ? state.referenceRejectionCode : state.checkRejectionCode;
     if (state.separateComparisons && state.comparisonSlot == 1 && formatCode == "reference_reattach_choose_source"
@@ -78,6 +79,9 @@ static StatusLine composeStatusLine (const State& state, bool returnInFooter)
             || state.status == stageLine (SourceStep::cacheSpaceUnavailable, state.comparisonSlot)
             || state.status == stageLine (SourceStep::cacheWriteFailed, state.comparisonSlot))
             return { StatusKind::waiting, state.status };
+        // 選択が残っていても、音が止まった理由を再生中の案内で上書きしない。
+        if (state.playbackWait != PlaybackWait::unknown)
+            return { StatusKind::waiting, playbackWaitText (state.playbackWait) };
         // 選んだ役の音がまだ届かず A が鳴っている（ページの不足・再生位置の読み込み）：聴けるの札を出さず、読み込みを言う。
         if (state.status.startsWith ("LOADING ")) return { StatusKind::waiting, state.status };
         // 聴いているあいだは、何を鳴らしているか（B・C は Kirin OS の決めた区間とループ。A の位置は追わない）と、音量を
@@ -229,6 +233,8 @@ static StatusLine composeStatusLine (const State& state, bool returnInFooter)
     if (step == SourceStep::attention && code.isNotEmpty())
         return { kind, stageLine (step, slot).replace ("SEE THE REASON CODE", "REASON CODE " + code) };
     // 鳴らせるが鳴っていない役の画面（A が鳴っている）：どの画面で何が鳴っているかと、押せば鳴ることを言う。
+    if (step == SourceStep::ready && state.playbackWait != PlaybackWait::unknown)
+        return { StatusKind::waiting, playbackWaitText (state.playbackWait) };
     if (step == SourceStep::ready) return { kind, pagePlaying (slot, 0) + " / PRESS " + letter };
     return { kind, stageLine (step, slot) };
 }
@@ -254,7 +260,7 @@ StatusLine referenceStatusLine (const State& state, bool returnInFooter)
     // 見ている画面と鳴っている役が違う（2026-11-11）：どの画面で何が鳴っているかを先に言う。鳴らしている役の音が
     // 届いていない間（読み込み中・ページの不足）は A が鳴る。文の頭からは推し量らない（保存先の知らせが文を替える）。
     if (state.separateComparisons && state.bSelected && ! isBlindSession (state.blindPhase)
-        && state.audibleComparisonSlot >= 1 && state.audibleComparisonSlot != state.comparisonSlot)
+        && state.playbackWait == PlaybackWait::unknown && state.audibleComparisonSlot >= 1 && state.audibleComparisonSlot != state.comparisonSlot)
     {
         line.text = pagePlaying (state.comparisonSlot, state.audibleHeard ? state.audibleComparisonSlot : 0)
             + "  /  " + line.text;
