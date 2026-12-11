@@ -208,12 +208,21 @@ void paintResponse (juce::Graphics& g, juce::Rectangle<int> panel,
     if (! range (a, aCount) || ! range (b, bCount)) return;
     minDb = std::floor (minDb / 6.) * 6. - 6.;
     maxDb = std::ceil (maxDb / 6.) * 6. + 6.;
+    const auto dbSpan = maxDb - minDb;
+    if (!std::isfinite (dbSpan) || dbSpan <= 0.0)
+    {
+        // Finite input values alone do not guarantee a representable axis.
+        g.setColour (juce::Colour { 0xffd6d0c6 });
+        drawLabel (g, context, TextRole::status, "RESPONSE scale unavailable", room,
+                   juce::Justification::centred, 2);
+        return;
+    }
     const auto logLow = std::log (minHz), logHigh = std::log (maxHz);
     const auto point = [&] (const KirinMeasureAbPoint& p) -> juce::Point<float>
     {
         const auto normalizedX = logHigh > logLow ? (std::log (p.hz) - logLow) / (logHigh - logLow) : 0.5;
         return { plot.getX() + float (normalizedX * plot.getWidth()),
-                 plot.getY() + float ((maxDb - p.db) / (maxDb - minDb) * plot.getHeight()) };
+                 plot.getY() + float ((maxDb - p.db) / dbSpan * plot.getHeight()) };
     };
     const auto gold = juce::Colour { 0xffe0bd7e };
     const auto blue = juce::Colour { 0xff8a94a6 };
