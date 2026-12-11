@@ -71,12 +71,15 @@ bool KirinHyphaProcessorBase::takeLiveCompareMatch (hypha::live_compare::MatchPl
     serviceLiveCompareMatch();
     if (!liveCompare.namedMatchReady) return false;
     const auto state = liveCompareStatus();
-    if (!liveCompare.namedMatchApplied && liveCompare.namedMatchPlan.generationBound
+    if (liveCompare.namedMatchPlan.generationBound
         && liveCompare.namedMatchPlan.generation != state.sessionGeneration)
     {
         liveCompare.namedMatchReady = false;
-        if (!liveCompare.namedMatchApplied) liveCompare.namedMatchPending = true;
-        return false; // a renewed timeline never inherits a pending POST-lowering plan
+        // An unapplied request can measure again within its original deadline.
+        // Already applied is a result from the former run, never an AUTO basis
+        // or an acknowledgement for the new run.
+        liveCompare.namedMatchPending = ! liveCompare.namedMatchApplied;
+        return false;
     }
     plan = liveCompare.namedMatchPlan;
     applied = liveCompare.namedMatchApplied;
