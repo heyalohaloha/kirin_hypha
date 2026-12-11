@@ -325,6 +325,61 @@ pub struct ControlledModulation {
     pub observed_depth_db: f64,
     pub high_only_depth_db: f64,
     pub observed_low_cycles: f64,
+    /// Only the component fitted at the planned low-tone frequency; not the
+    /// broadband extrema above, a loudness estimate, or proof of causation.
+    pub at_low_tone: Option<ToneModulationFit>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToneModulationFit {
+    pub depth_db: f64,
+    /// Fraction of non-constant envelope energy explained by the fitted tone.
+    pub explained_fraction: f64,
+}
+
+fn fit_envelope_at_tone(
+    envelope: &[f32],
+    cycles_per_point: f64,
+    floor: f32,
+) -> Option<ToneModulationFit> {
+    // Least-squares with an intercept, so a non-integral number of observed
+    // cycles does not reclassify the DC level as coherent modulation.
+    let (mut mx, mut mc, mut ms) = (0.0, 0.0, 0.0);
+    let (mut xx, mut cc, mut ss, mut cs, mut xc, mut xs) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    let mut phase = 0.0_f64;
+    let phase_step = std::f64::consts::TAU * cycles_per_point;
+    for (i, &sample) in envelope.iter().enumerate() {
+        let x = f64::from(sample);
+        let (s, c) = phase.sin_cos();
+        phase = (phase + phase_step).rem_euclid(std::f64::consts::TAU);
+        let n = (i + 1) as f64;
+        let (dx, dc, ds) = (x - mx, c - mc, s - ms);
+        mx += dx / n;
+        mc += dc / n;
+        ms += ds / n;
+        xx += dx * (x - mx);
+        cc += dc * (c - mc);
+        ss += ds * (s - ms);
+        cs += dc * (s - ms);
+        xc += dx * (c - mc);
+        xs += dx * (s - ms);
+    }
+    let determinant: f64 = cc * ss - cs * cs;
+    if !determinant.is_finite() || determinant <= f64::EPSILON * cc * ss || xx <= 0.0 {
+        return None;
+    }
+    let ac = (xc * ss - xs * cs) / determinant;
+    let as_ = (xs * cc - xc * cs) / determinant;
+    let amplitude = ac.hypot(as_);
+    let intercept = mx - ac * mc - as_ * ms;
+    let lo = intercept - amplitude;
+    if lo < f64::from(floor) || !amplitude.is_finite() || amplitude == 0.0 {
+        return None;
+    }
+    Some(ToneModulationFit {
+        depth_db: 20.0 * ((intercept + amplitude) / lo).log10(),
+        explained_fraction: ((ac * xc + as_ * xs) / xx).clamp(0.0, 1.0),
+    })
 }
 
 /// Distinguishes invalid observation from a measured 0 dB modulation depth.
@@ -416,5 +471,10 @@ pub fn controlled_high_band_modulation(
         observed_depth_db: observed,
         high_only_depth_db: reference,
         observed_low_cycles,
+        at_low_tone: fit_envelope_at_tone(
+            both.amplitudes,
+            seconds_per_step * low_frequency_hz,
+            calibrated_floor,
+        ),
     })
 }
