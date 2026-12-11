@@ -1,6 +1,8 @@
 #pragma once
 #include "HyphaLuReferenceFacts.h"
 #include "kirin_hypha_display_ffi.h"
+#include <cmath>
+#include <cstdint>
 
 namespace hypha::watch_reference_lu_detail
 {

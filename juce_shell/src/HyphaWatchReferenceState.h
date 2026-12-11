@@ -2,6 +2,10 @@
 #include "reference_audition/ReferenceAuditionController.h"
 #include "kirin_hypha_display_ffi.h"
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <cstdint>
 #include <iterator>
 #include <juce_cryptography/juce_cryptography.h>
 
