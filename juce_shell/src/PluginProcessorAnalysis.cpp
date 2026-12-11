@@ -330,6 +330,7 @@ bool KirinHyphaProcessorBase::pollSpectrumBatch (KirinSpectrumBatch& out, uint64
     const auto channels = getTotalNumInputChannels();
     return kirin_hypha_poll_spectrum_batch_watch (hyphaHandle, &out, post, delta,
         canShare && (channels == 1 || channels == 2) && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+            && analysisPairingLoopBlock() != hypha::live_compare::LoopPairingBlock::auCycle
             && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire));
 }
 
