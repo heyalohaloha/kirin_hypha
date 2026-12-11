@@ -167,6 +167,10 @@ impl ProbeGate {
         true
     }
 
+    pub(crate) fn owning_signal_press(&self, route: Route) -> Option<u64> {
+        (self.pressed == Some(route)).then_some(self.last_press)
+    }
+
     pub fn last_stop(&self) -> Option<Withhold> {
         self.last_stop
     }
