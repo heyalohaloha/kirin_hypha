@@ -17,19 +17,25 @@ public:
         if (next && matches (*next, frame) && next->remaining_ms > 0
             && next->remaining_ms <= 1000 && (next->mask & 0xf0) == 0)
             replacement = *next;
-        const auto samePoint = packet.mask && replacement.mask && matches (packet, frame)
+        const auto samePoint = lastPoint.mask && replacement.mask && matches (lastPoint, frame)
             && comparisonIdentity == frame.comparison_identity && comparisonGeneration == frame.comparison_generation
-            && packet.binding_revision == replacement.binding_revision && packet.post_ticket == replacement.post_ticket
-            && packet.pre_generation == replacement.pre_generation
-            && packet.pre_pdc_generation == replacement.pre_pdc_generation
-            && packet.post_pdc_generation == replacement.post_pdc_generation;
+            && lastPoint.binding_revision == replacement.binding_revision && lastPoint.post_ticket == replacement.post_ticket
+            && lastPoint.pre_generation == replacement.pre_generation
+            && lastPoint.pre_pdc_generation == replacement.pre_pdc_generation
+            && lastPoint.post_pdc_generation == replacement.post_pdc_generation;
         const bool changed = packet.mask != replacement.mask
             || (packet.mask && (!samePoint || now >= expires || differentNumbers (replacement)));
-        const auto deadline = now + replacement.remaining_ms;
-        expires = samePoint ? std::min (expires, deadline) : deadline;
+        if (replacement.mask)
+        {
+            const auto deadline = now + replacement.remaining_ms;
+            expires = samePoint ? std::min (expires, deadline) : deadline;
+            lastPoint = replacement;
+            comparisonIdentity = frame.comparison_identity;
+            comparisonGeneration = frame.comparison_generation;
+        }
+        // Lack of a poll receipt clears the display but does not make the same
+        // recorded point new or allow it to start another display lifetime.
         packet = replacement;
-        comparisonIdentity = frame.comparison_identity;
-        comparisonGeneration = frame.comparison_generation;
         return changed;
     }
 
@@ -63,7 +69,7 @@ private:
             && facts.observed_frames == frame.meter.observed_frames;
     }
 
-    KirinW5LevelDelta packet {};
+    KirinW5LevelDelta packet {}, lastPoint {};
     double expires = 0.0;
     uint64_t comparisonIdentity = 0, comparisonGeneration = 0;
 };
