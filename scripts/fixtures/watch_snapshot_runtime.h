@@ -48,6 +48,7 @@ struct View {
     void setVuCalibration(int, bool) {} bool hybridVuVisible() const { return false; } void toFront(bool) {}
     bool isReferenceOwned() const { return false; } void setReferenceOwned(bool) {}
     Target target() const { return selectedTarget; } Target preferredTarget() const { return selectedTarget; }
+    int vuCalibration() const { return 0; } bool compactMaximum() const { return false; } bool sessionSummaryPending() const { return false; }
     void setTarget(Target value) { selectedTarget = value; }
     hypha::observatory::TimeRange selectedTimeRange() const { return hypha::observatory::TimeRange::seconds30; }
     void setTimeRange(hypha::observatory::TimeRange) {}
@@ -75,6 +76,8 @@ struct Processor {
     KirinObservatoryFrame frame {};
     KirinMeterSessionV2 coverage {}; unsigned coverageStatus = KIRIN_SNAPSHOT_BUSY;
     bool pollW5LevelDelta(const KirinObservatoryFrame&, KirinW5LevelDelta&) { return true; }
+    void stageWatchTimePair(uint64_t, bool, const KirinObservatoryFrame*) noexcept {}
+    void stageWatchMeterDetail(uint64_t, const KirinMeterSession*, int, bool, bool) noexcept {}
     bool pollWatchDisplay(KirinWatchDisplay& value) { value = next; return available; }
     template <typename... T> bool pollLevelSnapshot(KirinLevelSnapshot& value,T&&...) { value.frame = frame; return levelReady; }
     bool pollObservatoryFrame(KirinObservatoryFrame& value) { value = frame; return true; }
@@ -111,6 +114,7 @@ struct KirinHyphaEditor {
     KirinWatchDisplay observatoryWatchDisplay {}; bool haveObservatoryWatchDisplay = false;
     Domain observatoryDomain = Domain::level; bool isPost = !KIRIN_HYPHA_PRE_DISPLAY;
     bool localBlindOpen = false, liveBlindOpen = false;
+    uint64_t watchWindowId = 0; bool informationBlockedByBlind() const { return false; }
     uint32_t seenLegacyTimeRestore = 0;
     bool watchRestoredView = false; uint8_t watchUserTimeRange = 255; void publishUserWatchView() {}
     struct { std::optional<int> base; bool ownsLocalTime = false; } watchTransient;  // No remote view request is shown here.

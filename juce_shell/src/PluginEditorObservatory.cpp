@@ -388,10 +388,7 @@ void KirinHyphaEditor::refreshObservatory()
         observatoryView.clearChainObservation();
     }
     refreshObservatoryW5 (observatoryView, processorRef, frame, frameAvailable && !retainPacket, watchTransient.base.has_value());
-    processorRef.stageWatchTimePair (watchWindowId, ! informationBlockedByBlind()
-        && observatoryView.target() == hypha::observatory::ObservationTarget::delta
-        && (observatoryDomain == hypha::observatory::Domain::time || observatoryDomain == hypha::observatory::Domain::level),
-        frameAvailable && ! retainPacket && ! watchTransient.base.has_value() && observatoryView.w5LevelVisible() ? &frame : nullptr);
+    stageObservatoryWatchTimePair (observatoryView, processorRef, watchWindowId, informationBlockedByBlind(), observatoryDomain, frame, frameAvailable && ! retainPacket, watchTransient.base.has_value());
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     spectrumView.setComparisonStatus (
         frameAvailable
@@ -400,8 +397,7 @@ void KirinHyphaEditor::refreshObservatory()
                   frame.comparison_state, frame.comparison_reason)
             : juce::String());
    #endif
-    processorRef.stageWatchMeterDetail (watchWindowId, frameAvailable && !retainPacket && !informationBlockedByBlind() ? &frame.meter : nullptr,
-        observatoryView.vuCalibration(), observatoryView.compactMaximum(), observatoryView.sessionSummaryPending());
+    stageObservatoryWatchMeterDetail (observatoryView, processorRef, watchWindowId, frame, frameAvailable && ! retainPacket && ! informationBlockedByBlind());
     if (frameAvailable) refreshComparisonNotice (frame);
     if (! retainPacket && (! levelAbsolute || levelReady))
         observatoryView.setWatchDisplay (observatoryWatchDisplay, haveObservatoryWatchDisplay);
