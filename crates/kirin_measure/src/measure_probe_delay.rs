@@ -91,10 +91,32 @@ pub fn estimate_pilot_delay(
     }) {
         return Err(DelayError::Ambiguous);
     }
+    // The FFT and rolling energy locate a candidate. Recheck the much
+    // smaller nominated aperture directly before admitting its evidence.
+    let direct_score = |lag: usize| {
+        let (dot, energy) = reference
+            .iter()
+            .zip(&capture[lag..lag + n])
+            .fold((0.0_f64, 0.0_f64), |(dot, energy), (&r, &x)| {
+                (dot + f64::from(r) * f64::from(x), energy + power(x))
+            });
+        if energy <= f64::EPSILON {
+            0.0
+        } else {
+            (dot.abs() / (reference_power * energy).sqrt()).min(1.0)
+        }
+    };
+    let observed = direct_score(chosen);
+    if observed < MIN_CORRELATION || (observed - score).abs() > REMOTE_MARGIN {
+        return Err(DelayError::NoProof);
+    }
     let fraction = if chosen > 0 && chosen < max_lag {
-        let left = scores[chosen - 1];
-        let right = scores[chosen + 1];
-        let curvature = left - 2.0 * score + right;
+        let left = direct_score(chosen - 1);
+        let right = direct_score(chosen + 1);
+        if left.max(right) - observed > 8.0 * f64::EPSILON {
+            return Err(DelayError::Ambiguous);
+        }
+        let curvature = left - 2.0 * observed + right;
         if curvature < -1.0e-12 {
             (0.5 * (left - right) / curvature).clamp(-0.5, 0.5)
         } else {
@@ -105,7 +127,7 @@ pub fn estimate_pilot_delay(
     };
     Ok(PilotDelay {
         lag_samples: chosen as f64 + fraction,
-        normalized_peak: score,
+        normalized_peak: observed,
     })
 }
 
