@@ -112,7 +112,10 @@ public:
         if (item == resetItem) { if (onReset) onReset (opened); return; }
         if (item == secondsItem)
         {
-            if (! isShowing()) return;
+            // A delayed menu reply must not open an input for an old role,
+            // or when the current SONG view no longer offers a custom span.
+            if (! isShowing() || fromStart
+                || opened.slot != target.slot || opened.epoch != target.epoch) return;
             closeSecondsEntry();
             secondsEntry = &juce::CallOutBox::launchAsynchronously (makeSecondsEntry (opened), getScreenBounds(), nullptr);
             return;
