@@ -44,6 +44,9 @@ void kirin_hypha_watch_time_sharp(KirinHypha*, const KirinPerceptualView*, const
 void kirin_hypha_watch_meter_detail(KirinHypha*, uint64_t epoch, uint64_t generation, uint64_t observed,
     uint8_t context, uint8_t scale, int8_t vu_zero, bool maximum, bool coverage_pending);
 
+void kirin_hypha_watch_pre_needle(KirinHypha*, uint8_t face, uint8_t status, uint64_t revision, bool post,
+    bool live, double display_pre_db, bool display_window_pending);
+
 #ifdef __cplusplus
 }
 static_assert(sizeof(KirinPsbView) == 192, "PSB ABI drift");

@@ -471,3 +471,6 @@ mod tests;
 mod watch_run_summary;
 #[path = "watch_time_pair_ffi.rs"]
 mod watch_time_pair;
+
+#[path = "watch_pre_needle_ffi.rs"]
+mod watch_pre_needle;
