@@ -140,3 +140,159 @@ pub fn spectral_contrast(
         })
     }))
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LoudnessShare {
+    pub pre_percent: [Option<f64>; BANDS],
+    pub post_percent: [Option<f64>; BANDS],
+    pub delta_percentage_points: [Option<f64>; BANDS],
+}
+
+/// Same physical bands as spectral contrast. After separating each band,
+/// sum ungated block energies from the existing BS.1770 K-weighted meter.
+pub fn loudness_share(
+    pre: &[f32],
+    post: &[f32],
+    rate: u32,
+    channels: usize,
+) -> Option<LoudnessShare> {
+    if !(8000..=384_000).contains(&rate)
+        || rate % 10 != 0
+        || !(1..=2).contains(&channels)
+        || pre.len() != post.len()
+        || pre.len() % channels != 0
+        || !(rate as usize / 10..=rate as usize * 6).contains(&(pre.len() / channels))
+        || pre.iter().chain(post).any(|n| !n.is_finite())
+    {
+        return None;
+    }
+    let pre_percent = weighted_shares(pre, rate, channels)?;
+    let post_percent = weighted_shares(post, rate, channels)?;
+    Some(LoudnessShare {
+        pre_percent,
+        post_percent,
+        delta_percentage_points: std::array::from_fn(|k| Some(post_percent[k]? - pre_percent[k]?)),
+    })
+}
+
+fn weighted_shares(samples: &[f32], rate: u32, channels: usize) -> Option<[Option<f64>; BANDS]> {
+    let frames = samples.len() / channels;
+    let hop_window: Vec<_> = (0..SIZE)
+        .map(|i| (1.0 - (TAU * i as f64 / (SIZE - 1) as f64).cos()) * 0.5)
+        .collect();
+    let weight: [f64; HOP] =
+        std::array::from_fn(|i| (i..SIZE).step_by(HOP).map(|k| hop_window[k].powi(2)).sum());
+    let bins: Vec<_> = (0..SIZE)
+        .map(|k| {
+            let hz = k.min(SIZE - k) as f64 * f64::from(rate) / SIZE as f64;
+            EDGES_HZ.partition_point(|edge| *edge <= hz)
+        })
+        .collect();
+    let present: [bool; BANDS] = std::array::from_fn(|i| bins.contains(&i));
+    let mut planner = FftPlanner::<f64>::new();
+    let forward = planner.plan_fft_forward(SIZE);
+    let inverse = planner.plan_fft_inverse(SIZE);
+    let mut scratch = vec![
+        Complex64::default();
+        forward
+            .get_inplace_scratch_len()
+            .max(inverse.get_inplace_scratch_len())
+    ];
+    let mut spectrum = vec![Complex64::default(); SIZE];
+    let mut isolated = vec![Complex64::default(); SIZE];
+    let mut overlap: [Vec<f64>; BANDS] = std::array::from_fn(|_| vec![0.0; SIZE * channels]);
+    let mut meters: Vec<_> = (0..BANDS)
+        .map(|_| EbuR128::new(channels as u32, rate, Mode::M))
+        .collect::<Result<_, _>>()
+        .ok()?;
+    let mut sums = [0.0; BANDS];
+    let aperture = rate as usize / 10;
+    let mut filled = 0;
+    for start in (-(SIZE as isize - HOP as isize)..frames as isize).step_by(HOP) {
+        for ch in 0..channels {
+            for (i, slot) in spectrum.iter_mut().enumerate() {
+                let at = start + i as isize;
+                let sample = if (0..frames as isize).contains(&at) {
+                    f64::from(samples[at as usize * channels + ch])
+                } else {
+                    0.0
+                };
+                *slot = Complex64::new(sample * hop_window[i], 0.0);
+            }
+            forward.process_with_scratch(&mut spectrum, &mut scratch);
+            for (band, target) in overlap.iter_mut().enumerate() {
+                if !present[band] {
+                    continue;
+                }
+                for (i, dest) in isolated.iter_mut().enumerate() {
+                    *dest = if bins[i] == band {
+                        spectrum[i]
+                    } else {
+                        Complex64::default()
+                    };
+                }
+                inverse.process_with_scratch(&mut isolated, &mut scratch);
+                for i in 0..SIZE {
+                    target[i * channels + ch] += isolated[i].re * hop_window[i] / SIZE as f64;
+                }
+            }
+        }
+        if start >= 0 {
+            let count = HOP.min(frames - start as usize);
+            let mut offset = 0;
+            for (i, gain) in weight.iter().enumerate().take(count) {
+                for band in &mut overlap {
+                    for channel in 0..channels {
+                        band[i * channels + channel] /= *gain;
+                    }
+                }
+            }
+            while offset < count {
+                let n = (aperture - filled).min(count - offset);
+                for (meter, band) in meters.iter_mut().zip(&overlap) {
+                    meter
+                        .add_frames_f64(&band[offset * channels..(offset + n) * channels])
+                        .ok()?;
+                }
+                offset += n;
+                filled += n;
+                if filled == aperture {
+                    for (meter, sum) in meters.iter().zip(&mut sums) {
+                        *sum += aperture as f64 * read_weighted_energy(meter, 100)?;
+                    }
+                    filled = 0;
+                }
+            }
+        }
+        for band in &mut overlap {
+            band.copy_within(HOP * channels.., 0);
+            band[(SIZE - HOP) * channels..].fill(0.0);
+        }
+    }
+    // All bands use the same complete millisecond tail; a sub-ms remainder
+    // is excluded instead of padding the measured span.
+    let tail_ms = (filled * 1000 / rate as usize) as u32;
+    if tail_ms > 0 {
+        let tail_frames = tail_ms as usize * rate as usize / 1000;
+        for (meter, sum) in meters.iter().zip(&mut sums) {
+            *sum += tail_frames as f64 * read_weighted_energy(meter, tail_ms)?;
+        }
+    }
+    let total: f64 = sums.iter().sum();
+    if !total.is_finite() || total <= 0.0 {
+        return None;
+    }
+    Some(std::array::from_fn(|i| {
+        present[i].then_some(100.0 * sums[i] / total)
+    }))
+}
+
+fn read_weighted_energy(meter: &EbuR128, ms: u32) -> Option<f64> {
+    let lufs = meter.loudness_window(ms).ok()?;
+    if lufs == f64::NEG_INFINITY {
+        return Some(0.0);
+    }
+    // Common LUFS offset cancels in the normalized band share.
+    let scaled = 10.0_f64.powf(lufs / 10.0);
+    scaled.is_finite().then_some(scaled)
+}
