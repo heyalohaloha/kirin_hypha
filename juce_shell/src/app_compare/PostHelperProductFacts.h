@@ -37,7 +37,23 @@ inline NativeFormatFacts currentNativeFormat() noexcept
     if (AudioObjectGetPropertyData(device, &address, 0, nullptr, &size, &rate) != noErr
         || size != sizeof(rate))
         return {};
-    return nativeFormat(rate);
+    auto facts = nativeFormat(rate);
+    if (facts.rateHz == 0)
+        return {};
+
+    // Helper and POST use the same Core Audio object on this machine.
+    // Recheck after reading the rate so a switch during the query cannot
+    // attach one device's rate to another device's capture.
+    address.mSelector = kAudioHardwarePropertyDefaultOutputDevice;
+    AudioDeviceID current = kAudioObjectUnknown;
+    size = sizeof(current);
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, &current) != noErr
+        || size != sizeof(current) || current != device)
+        return {};
+    // Rate is already a separate wire field. Use actual device identity
+    // here instead of giving every same-rate device the same generation.
+    facts.formatGeneration = static_cast<std::uint32_t>(device);
+    return facts;
 }
 #endif
 }

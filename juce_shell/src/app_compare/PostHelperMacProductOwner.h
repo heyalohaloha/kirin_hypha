@@ -17,10 +17,10 @@ public:
     using Admission = PostHelperRefCommands::CaptureAdmission;
     struct Evidence
     {
-        Admission permission = Admission::unknown;
-        PostHelperAudioFormatOffer offered {}, expected {};
+        PostHelperAudioFormatOffer expected {};
         std::uint64_t maximumFrameAgeNs = 0, hostCallback = 0;
         bool receiverQuiescent = false, callbackFenced = false, hostLive = false;
+        bool expectedSampled = false; // independently read in the published matching/listening state
         PostHelperAReturnWitness::Stamp ordinaryA {};
     };
 
@@ -34,6 +34,7 @@ public:
     void serviceOneTurn(Evidence evidence) noexcept
     {
         facts = evidence;
+        nativePermission = Admission::unknown;
         if (shuttingDown || ! mailbox.ownsVerifiedGeneration(mailboxOwner))
         {
             (void) shutdownOneTurn(facts.callbackFenced);
@@ -134,7 +135,7 @@ public:
     bool enableEForCurrentEpoch(std::uint64_t epoch) noexcept
     {
         return controlSessionAuthenticated(epoch)
-            && child->enableApprovedAudition(commands, route, facts.permission, facts.hostLive);
+            && child->enableApprovedAudition(commands, route, nativePermission, facts.hostLive);
     }
 
     void disarmE(std::uint64_t epoch) noexcept
@@ -166,26 +167,29 @@ private:
             (void) child->pollConfirmedChoice(commands, route);
         else if (before.phase == Phase::matching || before.phase == Phase::listening)
         {
-            const auto offer = child->admittedOffer();
-            for (auto* format : {&facts.offered, &facts.expected})
+            using Native = PostHelperMacWorkerSession::NativeReadyState;
+            const auto availability = child->pollNativeReady();
+            if (availability == Native::pending || (availability == Native::verified && ! facts.expectedSampled))
+                return; // the explicit Start can change the mailbox phase during this turn
+            const auto native = child->nativeAudioOffer();
+            const auto hello = child->admittedOffer();
+            auto& expected = facts.expected;
+            expected.controlEpoch = lastEpoch;
+            expected.identity.sessionLow = hello.challengeLow;
+            expected.identity.sessionHigh = hello.challengeHigh;
+            expected.identity.generation = static_cast<std::uint32_t>(lastEpoch);
+            if (availability == Native::unavailable
+                || ! agreePostHelperAudioFormat(hello, native, expected, facts.maximumFrameAgeNs).rateHz)
             {
-                format->controlEpoch = lastEpoch;
-                format->identity.sessionLow = offer.challengeLow;
-                format->identity.sessionHigh = offer.challengeHigh;
-                format->identity.generation = static_cast<std::uint32_t>(lastEpoch);
-            }
-            // These are actual separately observed native terminal facts,
-            // not synthesized from missing PCM or a generic child exit.
-            if (facts.permission == Admission::permissionDenied
-                || facts.permission == Admission::protectedAudio)
-            {
-                const auto event = facts.permission == Admission::permissionDenied
-                    ? C::Event::permissionDenied : C::Event::protectedSource;
-                const auto rejected = commands.observe(lastEpoch, event);
-                if (! dispatchPostHelperEffect(*this, lastEpoch, rejected.effect))
+                // EOF, unknown native refusal and a mismatch are not reported
+                // as explicit permission denial or protected source.
+                const auto rejected = child->observeNativeUnavailable(commands);
+                if (rejected.result != PostAppRequestResult::accepted
+                    || ! dispatchPostHelperEffect(*this, lastEpoch, rejected.effect))
                     child->retire(route);
                 return;
             }
+            nativePermission = Admission::userPermitted;
             // Host liveness is independent of helper PCM. Once E was admitted,
             // losing the host heartbeat must disarm it before another read; a
             // resumed callback cannot reselect E on the old audition epoch.
@@ -197,13 +201,13 @@ private:
                 return;
             }
             if (! route.armedForIngress(lastEpoch) && commands.preparingCurrentSource(lastEpoch))
-                (void) child->armApprovedIngress(commands, route, facts.receiverQuiescent, facts.offered,
-                                                  facts.expected, facts.maximumFrameAgeNs, facts.permission);
-            (void) child->readAudio(route, facts.permission, facts.expected, facts.maximumFrameAgeNs);
-            if (const auto admitted = child->admitObservedAudio(commands, route, facts.permission))
+                (void) child->armApprovedIngress(commands, route, facts.receiverQuiescent, native,
+                                                  facts.expected, facts.maximumFrameAgeNs, nativePermission);
+            (void) child->readAudio(route, nativePermission, facts.expected, facts.maximumFrameAgeNs);
+            if (const auto admitted = child->admitObservedAudio(commands, route, nativePermission))
                 if (! dispatchPostHelperEffect(*this, lastEpoch, admitted->effect))
                     child->retire(route);
-            (void) child->observeAudibleCallback(commands, route, facts.permission, facts.hostLive);
+            (void) child->observeAudibleCallback(commands, route, nativePermission, facts.hostLive);
         }
         if (child->state() != PostHelperMacWorkerSession::State::controlReady
             && commands.snapshot(true, false, 0).phase != Phase::recovering)
@@ -223,6 +227,7 @@ private:
     PostHelperRefCommands commands;
     std::optional<PostHelperMacWorkerSession> child;
     Evidence facts {};
+    Admission nativePermission = Admission::unknown;
     std::uint64_t lastEpoch = 0;
     bool shuttingDown = false;
 };

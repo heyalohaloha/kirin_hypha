@@ -19,6 +19,8 @@ public:
         : receiver (std::make_unique<Capture>()), audioReader (retainPartial) {}
     bool armQuiescent (const Format& format, std::uint64_t matchEpoch) noexcept
     {
+        const EndpointAccess access (endpointBusy);
+        if (! access.owns) return false; // RT reader can finish; worker retries its existing turn.
         stop();
         state.store (State::idle, std::memory_order_relaxed);
         audioReader.reset(); // allowed only while both endpoints are quiescent
@@ -81,6 +83,10 @@ public:
         gain.store (scalar, std::memory_order_release);
     }
     bool armed() const noexcept { return active.load (std::memory_order_acquire); }
+    // A missed host heartbeat does not prove its reader finished. An inactive
+    // callback cannot enter the reader, and only a quiescent endpoint can rearm.
+    bool readerFenced() const noexcept
+    { return ! armed() && ! endpointBusy.load (std::memory_order_acquire); }
     // Used by the one non-RT ingress owner, serialized with quiescent arm.
     // A delayed worker for an earlier epoch cannot stop or feed a new arm.
     bool armedForIngress (std::uint64_t candidate) const noexcept
@@ -139,6 +145,9 @@ public:
     bool render (float* const* out, int channels, int frames, double hostRate,
                  std::uint64_t nowNs, Callback callback, BeforeOutput beforeOutput) noexcept
     {
+        if (! armed()) return false;
+        const EndpointAccess access (endpointBusy);
+        if (! access.owns || ! armed()) return false; // no lock or wait on the audio thread
         const auto revision = selectionRevision.load (std::memory_order_acquire);
         const float attenuation = gain.load (std::memory_order_acquire);
         if (! selected.load (std::memory_order_acquire) || ! allowed (callback)
@@ -150,11 +159,12 @@ public:
             if (! out[ch]) { audioReader.reset(); return noOutput(); }
         if (! audioReader.assemble (*receiver, frames, channels, nowNs)) return noOutput();
         beforeOutput(); // release the pre-audition observer before touching the buffer
+        // Stop retires active first; the later selection/state changes are separate.
         if (! selected.load (std::memory_order_acquire)
             || state.load (std::memory_order_acquire) != State::audioValid
             || selectionRevision.load (std::memory_order_acquire) != revision
             || gain.load (std::memory_order_acquire) != attenuation
-            || ! audioReader.current (*receiver, nowNs))
+            || ! audioReader.current (*receiver, nowNs) || ! armed())
         { audioReader.reset(); return noOutput(); }
         for (int i = 0; i < frames; ++i)
             for (int ch = 0; ch < channels; ++ch)
@@ -166,6 +176,17 @@ public:
     }
 
 private:
+    struct EndpointAccess
+    {
+        explicit EndpointAccess (std::atomic<bool>& state) noexcept
+            : busy (state), owns (! busy.exchange (true, std::memory_order_acquire)) {}
+        ~EndpointAccess() { if (owns) busy.store (false, std::memory_order_release); }
+        EndpointAccess (const EndpointAccess&) = delete;
+        EndpointAccess& operator= (const EndpointAccess&) = delete;
+        std::atomic<bool>& busy;
+        const bool owns;
+    };
+
     static_assert (std::atomic<float>::is_always_lock_free
                    && std::atomic<bool>::is_always_lock_free && std::atomic<State>::is_always_lock_free
                    && std::atomic<std::uint64_t>::is_always_lock_free);
@@ -182,6 +203,7 @@ private:
     std::atomic<State> state { State::idle };
     std::atomic<std::uint64_t> outputEpoch { 0 }, selectionRevision { 1 }, observedRevision { 0 };
     std::atomic<float> gain { -1.0f };
+    std::atomic<bool> endpointBusy { false };
     std::atomic<bool> active { false }, selected { false }, productPrimed { false };
 };
 }

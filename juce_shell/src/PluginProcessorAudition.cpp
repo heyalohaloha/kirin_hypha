@@ -117,9 +117,7 @@ void KirinHyphaProcessorBase::processComparisonPaths (
             && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire)
             && hostTransportReport() == HostTransportReport::playing
             && callback > postAppReturnAfterCallback.load (std::memory_order_relaxed);
-        if (verifiedA)
-            postAppReturnCallback.store (callback, std::memory_order_relaxed);
-        postAppReturnObserved.store (verifiedA ? appReturning : 0, std::memory_order_release);
+        postAppOutputWitness.publish (verifiedA ? appReturning : 0, callback);
     }
    #else
     processLiveCompare (buffer, clock, bypassed, nonRealtimeMode, referenceRendered);
@@ -138,7 +136,7 @@ void KirinHyphaProcessorBase::noteHostBlockWithoutPostAppOutput() noexcept
     if (appRefOutput.armed())
         appRefOutput.noteHostBlockWithoutApp();
     if (postAppReturnRequested.load (std::memory_order_acquire) != 0)
-        postAppReturnObserved.store (0, std::memory_order_release);
+        postAppOutputWitness.publish (0, 0);
 }
 #endif
 

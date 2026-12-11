@@ -48,7 +48,7 @@
 #if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
  #include "app_compare/AppCompareRefOutput.h"
  #if defined (__APPLE__)
-  #include "app_compare/PostHelperProcessorPort.h"
+  #include "app_compare/PostAppOutputWitness.h"
  #endif
 #endif
 namespace hypha::snapshots { class Source; }
@@ -417,7 +417,7 @@ private:
 
     void prepareEngineForHost (double sampleRate, int samplesPerBlock);
     hypha::PlaybackIngressOwner playbackIngress; // host-quiescent lifecycle; no Watch publication
-    #include "app_compare/PostAppProcessorMembers.h"
+    #include "ProcessorPostAppMembers.h"
     juce::AudioParameterBool* bypassParam = nullptr;   // owned by AudioProcessor (addParameter)
     std::vector<float> interleaveScratch;              // pre-allocated in prepareToPlay (RT-safe; no alloc in processBlock)
     size_t scratchCapacitySamples = 0;                 // B-125: cached interleaveScratch capacity (prealloc-max); processBlock's oversized guard

@@ -322,7 +322,7 @@ test('processor exposes only an authenticated non-RT product port, not a QA endp
   assert.match(body, /heartbeatLive\(\), appRefOutput.observedOutputEpoch\(\)/);
   assert.match(body, /return Result::unavailable/);
   assert.doesNotMatch(body, /appRefTrialEndpoint|launchPostHelperMac|select\(/);
-  assert.match(read('src/app_compare/PostAppProcessorMembers.h'), /std::unique_ptr<hypha::app_compare::PostHelperProcessorPort> postAppPort;/);
+  assert.match(read('src/ProcessorPostAppMembers.h'), /std::unique_ptr<hypha::app_compare::PostHelperProcessorPort> postAppPort;/);
   assert.match(read('src/ReferenceTargetProcessorApi.h'), /requestPostAppAction[\s\S]*postAppSnapshot/);
   assert.match(read('CMakeLists.txt'), /src\/PluginProcessorPostApp.cpp/);
   const policy = read('src/app_compare/PostHelperProcessorPort.h');
@@ -623,7 +623,7 @@ test('a locally owned block retires audible APP evidence when APP render is skip
   const block = callback.slice(callback.indexOf('if (localBlindProductSession.render'),
                                callback.indexOf('// 仕様 A'));
   assert.match(block, /noteHostBlockWithoutPostAppOutput\(\)[\s\S]*return;/);
-  assert.match(callback, /void KirinHyphaProcessorBase::noteHostBlockWithoutPostAppOutput\(\) noexcept[\s\S]*role != Role::Post[\s\S]*appRefOutput.noteHostBlockWithoutApp\(\)[\s\S]*postAppReturnObserved.store \(0/);
+  assert.match(callback, /void KirinHyphaProcessorBase::noteHostBlockWithoutPostAppOutput\(\) noexcept[\s\S]*role != Role::Post[\s\S]*appRefOutput.noteHostBlockWithoutApp\(\)[\s\S]*postAppOutputWitness.publish \(0, 0\)/);
   assert.match(r('src/app_compare/AppCompareRefOutput.h'), /noteHostBlockWithoutApp\(\) noexcept \{ noteOutput \(0\); \}/);
   assert.match(r('tests/AppCompareRefOutputTest.cpp'), /noteHostBlockWithoutApp\(\)[\s\S]*observedOutputEpoch\(\) != 0 \|\| ! route.armed\(\)/);
 });
