@@ -250,6 +250,9 @@ int main()
         == observatory::Domain::level);
     static_assert (observatory::nextDomain (
         observatory::Role::post, observatory::Domain::space)
+        == observatory::Domain::measure);
+    static_assert (observatory::nextDomain (
+        observatory::Role::post, observatory::Domain::measure)
         == observatory::Domain::reference);
     static_assert (observatory::timeRangeFromState (99u)
         == observatory::TimeRange::seconds30);
