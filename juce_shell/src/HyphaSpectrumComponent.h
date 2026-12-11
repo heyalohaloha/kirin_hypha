@@ -246,7 +246,8 @@ private:
     bool curveDirty = false;
     bool numericDirty = false;
     bool haveMark = false;
-    int64_t markedEnd = 0;
+    int64_t markedEnd = 0, watchSegmentStart = 0;
+    uint64_t markedContinuity = 0;
     float hoverNormalisedX = -1.0f;
     float focusFrequencyHz = -1.0f;
     uint8_t channelMode = KIRIN_SPECTRUM_CHANNEL_LR;

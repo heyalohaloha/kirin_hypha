@@ -251,7 +251,8 @@ bool KirinHyphaProcessorBase::pollPsb (KirinPsbView& out, uint64_t watchWindow, 
     const bool got = kirin_hypha_poll_psb (hyphaHandle, &out);
     if (watchWindow != 0 && watchWindows.selectedId() == watchWindow)
     {
-        const bool current = got && canShare && getTotalNumInputChannels() == 2 && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+        const auto channels = getTotalNumInputChannels();
+        const bool current = got && canShare && (channels == 1 || channels == 2) && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
             && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
         kirin_hypha_watch_spectrum_psb (hyphaHandle, current ? &out : nullptr, current ? sizeof (out) : 0);
     }
@@ -300,7 +301,8 @@ void KirinHyphaProcessorBase::stageSpectrumWatchMarks (uint64_t window, const Ki
     if (role != Role::Post || window == 0) return;
     const juce::ScopedTryLock lock (handleLock);
     if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
-    const bool active = getTotalNumInputChannels() == 2 && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+    const auto channels = getTotalNumInputChannels();
+    const bool active = (channels == 1 || channels == 2) && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
         && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
     kirin_hypha_watch_spectrum_marks (hyphaHandle, active ? payload : nullptr, active && payload != nullptr ? sizeof (*payload) : 0);
     kirin_hypha_watch_spectrum_low_peaks (hyphaHandle, active ? peaks : nullptr, active && peaks != nullptr ? sizeof (*peaks) : 0);
@@ -325,8 +327,9 @@ bool KirinHyphaProcessorBase::pollSpectrumBatch (KirinSpectrumBatch& out, uint64
     auto* delta = deltaContinuity != nullptr ? deltaContinuity : &ignoredDelta;
     if (watchWindow == 0 || watchWindows.selectedId() != watchWindow)
         return kirin_hypha_poll_spectrum_batch_continuous (hyphaHandle, &out, post, delta);
+    const auto channels = getTotalNumInputChannels();
     return kirin_hypha_poll_spectrum_batch_watch (hyphaHandle, &out, post, delta,
-        canShare && getTotalNumInputChannels() == 2 && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+        canShare && (channels == 1 || channels == 2) && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
             && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire));
 }
 

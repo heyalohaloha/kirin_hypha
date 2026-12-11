@@ -40,6 +40,7 @@ mod reference_compare;
 pub use reference_compare::ReferenceCompare;
 mod reference_lu;
 mod reference_match;
+mod reference_opaque;
 pub use reference_match::ReferenceMatchInput;
 mod reference_state;
 mod reference_version_state;
@@ -313,6 +314,12 @@ impl WatchMetadata {
                     .reverse
                     .lock()
                     .is_ok_and(|state| state.owns_request_origin(row));
+            if blind || row.opened != opened {
+                row.reference_state = None;
+                row.reference_match = None;
+                row.reference_version_state = None;
+                row.reference_lu_detail = None;
+            }
             if blind || row.opened != opened || row.view != view {
                 row.spectrum_compare = None;
                 row.chain_ab = None;

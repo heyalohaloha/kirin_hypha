@@ -85,9 +85,6 @@ pub(super) struct Stamp {
     at: Instant,
     json: String,
 }
-fn key(value: u64) -> Option<String> {
-    (value != 0).then(|| format!("{value:016x}"))
-}
 fn span(start: i64, end: i64) -> Option<Span> {
     (start >= 0 && end > start && end <= 9_007_199_254_740_991).then_some(Span {
         start_sample: start,
@@ -95,7 +92,8 @@ fn span(start: i64, end: i64) -> Option<Span> {
     })
 }
 impl ReferenceStateInput {
-    fn wire(self, label: Option<&str>) -> Option<Wire> {
+    fn wire(self, label: Option<&str>, opened: u64) -> Option<Wire> {
+        let key = |id| super::reference_opaque::key(opened, id);
         let safe = [
             "waveform",
             "spectrum_full",
@@ -206,7 +204,7 @@ impl WatchMetadata {
                 .reference_lu
                 .as_ref()
                 .filter(|r| r.revision() == revision)?;
-            let data = p.wire(Some(selected.label()))?;
+            let data = p.wire(Some(selected.label()), row.opened?)?;
             let json = serde_json::to_string(&data)
                 .ok()
                 .filter(|v| v.len() <= 2048)?;

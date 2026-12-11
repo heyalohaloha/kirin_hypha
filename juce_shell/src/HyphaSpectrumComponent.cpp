@@ -239,6 +239,7 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
         KIRIN_FREQ_CADENCE(batchSeed);
         setSnapshot (batch.frames[0]);
         spectrumContinuity = continuity;
+        watchSegmentStart = batch.frames[0].presentation_end_samples;
         first = 1u;
     }
     for (uint32_t index = first; index < batch.count; ++index)
@@ -287,6 +288,8 @@ void SpectrumComponent::queueSnapshot (const KirinSpectrumView& next, uint64_t c
         if (identityChanged || layoutChanged || resumeCurve || next.presentation_end_samples <= pendingSnapshot.presentation_end_samples) peakReadout.clear();
         setSnapshot (next);
         spectrumContinuity = continuity;
+        if (identityChanged || layoutChanged || clockBreak || ! previousValid)
+            watchSegmentStart = next.presentation_end_samples;
         return;
     }
 
@@ -366,7 +369,7 @@ void SpectrumComponent::clearInteractionState() noexcept
     focusTrail.reset();
     peakReadout.clear();
     haveInteractionDefinition = false;
-    haveMark = false;
+    haveMark = false; markedContinuity = 0;
     hoverNormalisedX = -1.0f;
     focusFrequencyHz = -1.0f;
 }
