@@ -3,6 +3,7 @@
 #include "kirin_hypha_display_ffi.h"
 #include "kirin_hypha_record_binding_ffi.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 bool KirinHyphaProcessorBase::pollWatchDisplay (KirinWatchDisplay& out) const
@@ -175,6 +176,7 @@ bool KirinHyphaProcessorBase::pollW5LevelDelta (const KirinObservatoryFrame& fra
         KirinW5LevelDelta next {};
         const auto& m = frame.meter;
         int64_t matchedEndpoint = 0;
+        const auto beforeReceipt = std::chrono::steady_clock::now();
         const bool fetched = endpoint == nullptr
             ? kirin_hypha_poll_w5_level_delta (hyphaHandle, &selected.binding, ticket, m.measurement_epoch, m.generation, m.observed_frames, &next)
             : kirin_hypha_poll_w5_level_delta_watch (hyphaHandle, &selected.binding, ticket, m.measurement_epoch, m.generation, m.observed_frames, &next, &matchedEndpoint);
@@ -207,6 +209,12 @@ bool KirinHyphaProcessorBase::pollW5LevelDelta (const KirinObservatoryFrame& fra
             if (liveCompare.authority.ticket() == ticket && w5OrdinaryWatch()
                 && liveCompare.formatGeneration.load (std::memory_order_acquire) == format)
             {
+                // The Rust packet carries a remaining lifetime, not a new lease. Validation
+                // must not add its elapsed time back when the UI or Watch accepts the packet.
+                const auto elapsed = std::chrono::ceil<std::chrono::milliseconds> (
+                    std::chrono::steady_clock::now() - beforeReceipt).count();
+                if (elapsed >= next.remaining_ms) return;
+                next.remaining_ms -= static_cast<uint32_t> (elapsed);
                 out = next;
                 if (endpoint != nullptr) *endpoint = matchedEndpoint;
                 if (pdc != nullptr) *pdc = matchedDelay;
