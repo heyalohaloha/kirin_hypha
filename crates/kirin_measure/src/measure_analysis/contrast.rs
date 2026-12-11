@@ -185,6 +185,16 @@ pub fn loudness_share(
 
 fn weighted_shares(samples: &[f32], rate: u32, channels: usize) -> Option<[Option<f64>; BANDS]> {
     let frames = samples.len() / channels;
+    // Center each entire observation before edge padding and Hann. An
+    // unremoved steady offset at the capture edges otherwise leaks into
+    // non-DC bands and survives K-weighting as an artificial transient.
+    let mut mean = [0.0; 2];
+    for frame in samples.chunks_exact(channels) {
+        for (sum, &sample) in mean.iter_mut().zip(frame) {
+            *sum += f64::from(sample);
+        }
+    }
+    mean.iter_mut().for_each(|sum| *sum /= frames as f64);
     let hop_window: Vec<_> = (0..SIZE)
         .map(|i| (1.0 - (TAU * i as f64 / (SIZE - 1) as f64).cos()) * 0.5)
         .collect();
@@ -196,7 +206,7 @@ fn weighted_shares(samples: &[f32], rate: u32, channels: usize) -> Option<[Optio
             EDGES_HZ.partition_point(|edge| *edge <= hz)
         })
         .collect();
-    let present: [bool; BANDS] = std::array::from_fn(|i| bins.contains(&i));
+    let present: [bool; BANDS] = std::array::from_fn(|i| bins[1..].contains(&i));
     let mut planner = FftPlanner::<f64>::new();
     let forward = planner.plan_fft_forward(SIZE);
     let inverse = planner.plan_fft_inverse(SIZE);
@@ -221,7 +231,7 @@ fn weighted_shares(samples: &[f32], rate: u32, channels: usize) -> Option<[Optio
             for (i, slot) in spectrum.iter_mut().enumerate() {
                 let at = start + i as isize;
                 let sample = if (0..frames as isize).contains(&at) {
-                    f64::from(samples[at as usize * channels + ch])
+                    f64::from(samples[at as usize * channels + ch]) - mean[ch]
                 } else {
                     0.0
                 };
@@ -233,7 +243,7 @@ fn weighted_shares(samples: &[f32], rate: u32, channels: usize) -> Option<[Optio
                     continue;
                 }
                 for (i, dest) in isolated.iter_mut().enumerate() {
-                    *dest = if bins[i] == band {
+                    *dest = if i != 0 && bins[i] == band {
                         spectrum[i]
                     } else {
                         Complex64::default()
