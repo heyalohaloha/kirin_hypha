@@ -83,11 +83,14 @@ static StatusLine composeStatusLine (const State& state, bool returnInFooter)
         if (state.playbackWait != PlaybackWait::unknown)
             return { StatusKind::waiting, playbackWaitText (state.playbackWait) };
         // Output proof, not the wording of the status, separates loading from audition.
-        if (state.status.startsWith ("LOADING ")) return { StatusKind::waiting, state.status };
-        if (state.separateComparisons && ! state.audibleHeard)
+        const bool loadingStatus = state.status.startsWith ("LOADING ");
+        if (loadingStatus || (state.separateComparisons && ! state.audibleHeard))
         {
             const auto slot = state.audibleComparisonSlot != 0 ? state.audibleComparisonSlot : state.comparisonSlot;
-            auto waiting = "LOADING " + juce::String (roleLetter (slot)) + " AT PLAYHEAD / KEEP PLAYING";
+            auto waiting = loadingStatus ? state.status
+                : "LOADING " + juce::String (roleLetter (slot)) + " AT PLAYHEAD / KEEP PLAYING";
+            if (state.heldAttenuationDb < -0.05 && ! returnInFooter)
+                waiting += "  /  A LOWERED " + juce::String (-state.heldAttenuationDb, 1) + " dB";
             if (state.status == "LOW DISK SPACE / REFERENCE AVAILABLE"
                 || state.status == "TEMPORARY STORAGE UNAVAILABLE / REFERENCE AVAILABLE")
                 waiting += "  /  " + state.status;
