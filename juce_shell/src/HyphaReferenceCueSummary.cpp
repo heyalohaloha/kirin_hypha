@@ -13,7 +13,9 @@
 #include "HyphaTheme.h"
 #include "HyphaTextStyle.h"
 #include "reference_audition/ReferenceASong.h"
+#include "reference_audition/ReferenceBlauertBands.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -98,13 +100,9 @@ bool kirinComparable (const State& state) noexcept
     const auto count = a.centersHz.size();
     if (count == 0 || c.centersHz.size() != count || a.medianDb.size() != count || c.medianDb.size() != count)
         return false;
-    for (size_t band = 0; band < count; ++band)
-    {
-        const auto aHz = a.centersHz[band], cHz = c.centersHz[band];
-        if (! std::isfinite (aHz) || ! std::isfinite (cHz) || aHz <= 0.0 || cHz <= 0.0
-            || std::abs (aHz / cHz - 1.0) > 1.0e-3) return false;
-    }
-    return true;
+    return reference_audition::blauertBandsAligned (a.centersHz, c.centersHz)
+        && std::all_of (a.medianDb.begin(), a.medianDb.end(), [] (float v) { return std::isfinite (v); })
+        && std::all_of (c.medianDb.begin(), c.medianDb.end(), [] (float v) { return std::isfinite (v); });
 }
 
 bool paintCueSpectrum (juce::Graphics& g, juce::Rectangle<float> area, const State& state, double minimumHz, double maximumHz,
@@ -114,8 +112,11 @@ bool paintCueSpectrum (juce::Graphics& g, juce::Rectangle<float> area, const Sta
     if (! state.separateComparisons || state.comparisonSlot != 2 || ! state.cueKirin) return false;
     const auto& cue = *state.cueKirin;
     const auto count = cue.centersHz.size();
-    if (count == 0 || cue.medianDb.size() != count || cue.p10Db.size() != count || cue.p90Db.size() != count)
-        return false;
+    if (cue.medianDb.size() != count || cue.p10Db.size() != count || cue.p90Db.size() != count
+        || ! reference_audition::blauertBandsAligned (cue.centersHz, cue.centersHz)) return false;
+    for (size_t index = 0; index < count; ++index)
+        if (! std::isfinite (cue.p10Db[index]) || ! std::isfinite (cue.medianDb[index]) || ! std::isfinite (cue.p90Db[index])
+            || cue.p10Db[index] > cue.medianDb[index] || cue.medianDb[index] > cue.p90Db[index]) return false;
     help::note (area, state.song.shown ? help_text::songSpectrum : help_text::cueSpectrum);
     const auto gain = chartGainDb (state);
     const bool matched = std::isfinite (gain);
