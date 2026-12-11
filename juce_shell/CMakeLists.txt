@@ -228,6 +228,8 @@ set(KIRIN_REFERENCE_AUDITION_SOURCES
     src/reference_audition/ReferenceVisualObservation.cpp
     src/reference_audition/ReferenceBoardObservation.cpp
     src/reference_audition/ReferenceWatchMeters.cpp
+    src/reference_audition/ReferenceWatchBalance.cpp
+    src/reference_audition/ReferenceWatchVersion.cpp
 
 
 
