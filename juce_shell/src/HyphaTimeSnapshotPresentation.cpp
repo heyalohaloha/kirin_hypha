@@ -138,8 +138,12 @@ bool Presentation::apply (const KirinTimeSnapshotV2& packet,
     auto psr = showPsr ? adopt (packet.psr, std::move (psrHistory),
                                 havePacket && showPsrLane ? &psrComponent : nullptr, pollStartedMs)
                       : Component {};
-    if (knownInactive)
+    const bool packetStopped = packet.main.current.state == KIRIN_TIME_CURRENT_STOPPED
+        && (!showPsr || packet.psr.current.state == KIRIN_TIME_CURRENT_STOPPED);
+    if (knownInactive || packetStopped)
     {
+        // The typed TIME packet can arrive before the separate input poll.
+        // Either source can fence the old cutoff, but neither can revive it.
         stoppedCutoff = haveStopFence && sameSpan (stoppedSource, packet.post_span)
             ? std::max (stoppedCutoff, packet.local_cutoff) : packet.local_cutoff;
         stoppedSource = packet.post_span;
