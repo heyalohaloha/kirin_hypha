@@ -294,7 +294,12 @@ namespace hypha::reference_audition
                 && preparedNormalSelection.selectionGeneration == selectionGeneration;
             if (!publicationStillValid)
             {
-                if (!versionBankChanged && !awaitingReattachPublication) preparedNormalSelection.valid = false;
+                // A delayed start may have yielded the prepared slot to a newer press.
+                // It can retire only the facts it originally tried to adopt.
+                if (!versionBankChanged && !awaitingReattachPublication
+                    && preparedNormalSelection.auditionEpoch == epoch
+                    && preparedNormalSelection.selectionGeneration == selectionGeneration)
+                    preparedNormalSelection.valid = false;
             }
             else
             {
