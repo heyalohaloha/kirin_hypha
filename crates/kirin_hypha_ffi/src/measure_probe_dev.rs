@@ -6,6 +6,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
+    time::Instant,
 };
 
 use kirin_measure::{
@@ -156,6 +157,7 @@ impl DevMeasureProbeReservation {
         &mut self,
         capture_id: NonZeroU64,
         channels: usize,
+        capture_deadline: Instant,
     ) -> Option<(post_ingress::PostIngress, post_ingress::PostCaptureReader)> {
         if let Some(active) = self.active_repeat.as_ref() {
             match active.progress() {
@@ -186,6 +188,7 @@ impl DevMeasureProbeReservation {
             self.sample_rate_hz,
             self.last_callback_ns,
             Arc::clone(&self.owner_live),
+            capture_deadline,
         )?;
         self.last_capture_id = capture_id.get();
         self.active_repeat = Some(lease);

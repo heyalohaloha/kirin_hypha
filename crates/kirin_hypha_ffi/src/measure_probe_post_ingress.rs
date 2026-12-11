@@ -7,6 +7,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
         Arc,
     },
+    time::Instant,
 };
 
 use super::ProbeRunBinding;
@@ -23,6 +24,7 @@ const BUFFERED_CALLBACKS: usize = 8;
 pub(super) struct PostRepeatLease {
     phase: AtomicU8,
     owner_live: Arc<AtomicBool>,
+    deadline: Instant,
     last_callback_ns: AtomicU64,
 }
 
@@ -35,7 +37,17 @@ pub(super) enum RepeatProgress {
 }
 
 impl PostRepeatLease {
+    /// Non-RT only; a host stopping callbacks is not an unbounded wait.
+    fn expire(&self) {
+        if Instant::now() >= self.deadline {
+            let _ = self
+                .phase
+                .compare_exchange(OPEN, INVALID, Ordering::AcqRel, Ordering::Acquire);
+        }
+    }
+
     pub(super) fn progress(&self) -> RepeatProgress {
+        self.expire();
         let phase = self.phase.load(Ordering::Acquire);
         if phase == OPEN {
             RepeatProgress::Active
@@ -119,8 +131,10 @@ pub(super) fn prepare(
     rate: u32,
     prior_callback_ns: u64,
     owner_live: Arc<AtomicBool>,
+    deadline: Instant,
 ) -> Option<(PostIngress, PostCaptureReader, Arc<PostRepeatLease>)> {
-    if !owner_live.load(Ordering::Acquire)
+    if Instant::now() >= deadline
+        || !owner_live.load(Ordering::Acquire)
         || !(1..=2).contains(&channels)
         || !(1..=u64::from(max_capture_frames(rate)?)).contains(&expected_frames)
     {
@@ -137,6 +151,7 @@ pub(super) fn prepare(
     let state = Arc::new(PostRepeatLease {
         phase: AtomicU8::new(OPEN),
         owner_live,
+        deadline,
         last_callback_ns: AtomicU64::new(prior_callback_ns),
     });
     Some((
@@ -218,17 +233,22 @@ impl PostIngress {
             .last_callback_ns
             .store(callback_ns, Ordering::Relaxed);
         if self.next == self.frame_limit {
-            self.state.phase.store(SEALED, Ordering::Release);
+            return self
+                .state
+                .phase
+                .compare_exchange(OPEN, SEALED, Ordering::Release, Ordering::Relaxed)
+                .is_ok();
         }
-        true
+        self.state.phase.load(Ordering::Relaxed) == OPEN
     }
 
     /// An interruption poisons an unfinished capture; later callbacks cannot
     /// repair the hole or seal it. Caller must not invoke this for other runs.
     pub fn cancel(&mut self) {
-        if self.state.phase.load(Ordering::Relaxed) == OPEN {
-            self.state.phase.store(INVALID, Ordering::Release);
-        }
+        let _ =
+            self.state
+                .phase
+                .compare_exchange(OPEN, INVALID, Ordering::Release, Ordering::Relaxed);
     }
 }
 
@@ -251,6 +271,7 @@ impl PostCaptureReader {
             self.samples.clear();
             return PostCapturePoll::Invalid;
         }
+        self.state.expire();
         let state = self.state.phase.load(Ordering::Acquire);
         if state == INVALID {
             self.samples.clear();
