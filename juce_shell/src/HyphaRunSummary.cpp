@@ -25,7 +25,8 @@ struct WeightedRange
     void add (const KirinMeterHistoryRange& value, std::uint64_t observations)
     {
         if (! std::isfinite (value.min) || ! std::isfinite (value.max)
-            || ! std::isfinite (value.mean) || observations == 0)
+            || ! std::isfinite (value.mean) || value.min > value.mean || value.mean > value.max
+            || observations == 0)
             return;
         minimum = available ? std::min (minimum, value.min) : value.min;
         maximum = available ? std::max (maximum, value.max) : value.max;
@@ -39,7 +40,8 @@ struct WeightedRange
     {
         return { available, minimum, maximum,
                  available && weight > 0
-                    ? static_cast<double> (weightedSum / static_cast<long double> (weight))
+                    ? std::clamp (static_cast<double> (weightedSum / static_cast<long double> (weight)),
+                                  minimum, maximum)
                     : 0.0 };
     }
 };
