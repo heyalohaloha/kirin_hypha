@@ -107,13 +107,12 @@ void SongList::placeToggles()
     while (toggles.size() < static_cast<size_t> (juce::jmax (0, shown.visible)))
     {
         auto toggle = std::make_unique<NumberToggle>();
-        // The box reads its row when pressed: a press can redraw the list (and move what each box shows).
-        toggle->onClick = [this, slot = static_cast<int> (toggles.size())]
+        // Visible controls are reused, but an in-flight pointer press still
+        // belongs only to the row it started on.
+        toggle->onClick = [this, button = toggle.get()]
         {
-            const auto index = static_cast<size_t> (firstRow + slot);
-            if (index >= items.size() || ! onToggle) return;
-            const auto id = items[index].id;
-            onToggle (id);
+            const auto id = button->clickedRow();
+            if (id.isNotEmpty() && onToggle) onToggle (id);
         };
         toggle->addMouseListener (this, false);
         addChildComponent (*toggle);
@@ -125,6 +124,7 @@ void SongList::placeToggles()
         const auto index = firstRow + static_cast<int> (slot);
         const bool used = overlayAll && static_cast<int> (slot) < shown.visible && index < static_cast<int> (items.size())
             && items[static_cast<size_t> (index)].id.isNotEmpty();
+        toggle.bindRow (used ? items[static_cast<size_t> (index)].id : juce::String {});
         toggle.setVisible (used);
         if (! used) continue;
         const auto& row = items[static_cast<size_t> (index)];

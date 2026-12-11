@@ -224,6 +224,21 @@ public:
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
         setTooltip (help_text::overlayNumber);
     }
+    void bindRow (const juce::String& next) { row = next; }
+    juce::String clickedRow() const
+    { return ! pointerPressed || row == pressedRow ? row : juce::String {}; }
+    void mouseDown (const juce::MouseEvent& event) override
+    {
+        pointerPressed = true;
+        pressedRow = row;
+        juce::Button::mouseDown (event);
+    }
+    void mouseUp (const juce::MouseEvent& event) override
+    {
+        juce::Component::SafePointer<NumberToggle> safe (this);
+        juce::Button::mouseUp (event);
+        if (safe != nullptr) { safe->pointerPressed = false; safe->pressedRow.clear(); }
+    }
     void show (int number, bool shown, int colour, presentation::Context next, bool fixed = false)
     {
         dimmed = fixed;
@@ -253,6 +268,8 @@ public:
     }
 
 private:
+    juce::String row, pressedRow;
+    bool pointerPressed = false;
     int lineColour = 0;
     bool dimmed = false;
     presentation::Context context = presentation::defaultContext();
