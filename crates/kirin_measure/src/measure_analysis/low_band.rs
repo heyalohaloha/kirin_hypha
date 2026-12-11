@@ -262,8 +262,11 @@ pub fn coherent_low_harmonics(
     if fundamental_bin > n / 2 {
         return None;
     }
-    let fundamental_hz = f64::from(sample_rate_hz) * fundamental_bin as f64 / n as f64;
-    if !(40.0..=160.0).contains(&fundamental_hz) {
+    // The coherent bin is exactly (bin * rate) / frames. Check the
+    // inclusive band against that rational, not a rounded Hz value.
+    let hz_numerator = |bin: usize| bin as u64 * u64::from(sample_rate_hz);
+    let frames = n as u64;
+    if !(40 * frames..=160 * frames).contains(&hz_numerator(fundamental_bin)) {
         return None;
     }
     // Integer-cycle observations already land on exact bins. Use one
@@ -282,13 +285,14 @@ pub fn coherent_low_harmonics(
     let mut harmonics = Vec::new();
     for order in 2..=50u16 {
         let bin = usize::from(order) * fundamental_bin;
-        let hz = fundamental_hz * f64::from(order);
-        if hz > 2_000.0 || 2 * bin >= n {
+        let numerator = hz_numerator(bin);
+        if numerator > 2_000 * frames || 2 * bin >= n {
             break;
         }
-        if hz < 100.0 {
+        if numerator < 100 * frames {
             continue;
         }
+        let hz = numerator as f64 / frames as f64;
         let measured = amplitude(bin);
         harmonics.push(CoherentHarmonic {
             order,

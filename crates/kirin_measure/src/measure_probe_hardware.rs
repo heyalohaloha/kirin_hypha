@@ -1,5 +1,6 @@
 //! U30 offline level baseline. No I/O, hardware routing or delay publication.
 
+use crate::measure_presentation::repeats::subtraction_roundoff;
 use crate::measure_probe_delay::{consistent_pilot_takes, DelayError, PilotTake};
 
 #[path = "measure_hardware_calibration_set.rs"]
@@ -55,8 +56,8 @@ fn valid_dbfs(value: f64) -> bool {
 /// The nominal ±0.02 dB window is inclusive. Compensate only for the
 /// representation error of subtracting these already-validated dBFS values.
 fn same_stimulus_level(observed: f64, reference: f64) -> bool {
-    let roundoff = f64::EPSILON * (observed.abs() + reference.abs());
-    (observed - reference).abs() <= 0.02 + roundoff
+    const LIMIT_DB: f64 = 0.02;
+    (observed - reference).abs() <= LIMIT_DB + subtraction_roundoff(observed, reference, LIMIT_DB)
 }
 
 pub fn relative_hardware_level(

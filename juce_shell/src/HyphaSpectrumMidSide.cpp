@@ -108,7 +108,7 @@ void SpectrumComponent::setDisplaySelection (uint8_t selection)
 
 void SpectrumComponent::setMidSideSnapshot (const KirinMidSideSpectrumView& next, uint64_t continuity)
 {
-    if (! signalActive && next.has_data != 0u) return;
+    if (! signalActive) { refreshStoppedStatus (next.status); return; }
     const bool valid = validMidSideSnapshot (next);
     const bool sameSource = midSideObservation && midSideSnapshotValid
         && sameMidSideLayout (midSideSnapshot, next) && continuity == midSideContinuity;
