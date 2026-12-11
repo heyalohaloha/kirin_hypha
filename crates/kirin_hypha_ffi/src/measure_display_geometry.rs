@@ -4,7 +4,8 @@ use kirin_measure::measure_presentation::{
     evidence_segments, ordinary_segments, EvidenceSegment, Mark,
 };
 
-/// Renderer-ready evidence from the complete, unfiltered planned grid.
+/// Geometry for the logarithmic frequency view. Bounds clip the display only;
+/// in-range missing positions remain in the grid and never join across a gap.
 pub struct MeasurePlotGeometry {
     pub ordinary: Vec<[(f64, f64); 2]>,
     /// Exact measured positions, including isolated points without a line.
@@ -29,9 +30,11 @@ pub enum MeasureEvidencePoint {
 
 impl MeasurePlotGeometry {
     pub(super) fn from_series(series: &MeasureDisplaySeries) -> Self {
+        let bound_hz = 10.0..=f64::from(series.sample_rate_hz) * 0.5;
         let grid: Vec<_> = series
             .points
             .iter()
+            .filter(|p| bound_hz.contains(&p.frequency_hz))
             .map(|p| (p.frequency_hz, p.visual))
             .collect();
         Self {
