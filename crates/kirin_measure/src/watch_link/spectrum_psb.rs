@@ -52,7 +52,7 @@ pub(super) struct StampedPsb {
 }
 
 impl PsbInput {
-    fn checked(&self) -> Option<Wire> {
+    fn checked_receipt(&self) -> Option<Receipt> {
         if !(8000..=384_000).contains(&self.rate)
             || !matches!(self.channels, 1 | 2)
             || !self.rate.is_multiple_of(10)
@@ -66,13 +66,26 @@ impl PsbInput {
         {
             return None;
         }
-        Some(Wire {
+        Some(Receipt {
+            end: self.end,
+            epoch: self.state_epoch,
+            rate: self.rate,
+            channels: self.channels,
+        })
+    }
+
+    fn wire(&self) -> Wire {
+        Wire {
             version: 1,
             unit: "ratio",
             psb_delta_db: None,
             psb_delta_ratio: self.shares.map(|value| {
                 let v = (value * 1_000_000.0).round() / 1_000_000.0;
-                if v == 0.0 { 0.0 } else { v }
+                if v == 0.0 {
+                    0.0
+                } else {
+                    v
+                }
             }),
             bark_start: 0,
             bark_step: 1.2,
@@ -80,7 +93,7 @@ impl PsbInput {
             aperture_samples: self.aperture,
             sample_rate_hz: self.rate,
             channels: self.channels,
-        })
+        }
     }
 }
 
@@ -94,16 +107,10 @@ impl WatchMetadata {
             && current.view.is_some_and(WatchView::is_frequency_delta)
             && !self.blind_barrier.load(super::Ordering::Acquire);
         let prior = current.spectrum_psb.as_deref();
-        if let Some((input, wire)) = input
+        if let Some((input, receipt)) = input
             .filter(|_| eligible)
-            .and_then(|input| input.checked().map(|wire| (input, wire)))
+            .and_then(|input| input.checked_receipt().map(|receipt| (input, receipt)))
         {
-            let receipt = Receipt {
-                end: input.end,
-                epoch: input.state_epoch,
-                rate: input.rate,
-                channels: input.channels,
-            };
             // Withdrawal clears the wire, not the identity of its last sample.
             // Showing the same completed slot again must not give it a new clock.
             if current
@@ -112,7 +119,9 @@ impl WatchMetadata {
             {
                 return;
             }
-            if let Some(json) = serde_json::to_string(&wire)
+            // Validate the duplicate too, but round the twenty bands only
+            // when there is a new admitted observation to serialize.
+            if let Some(json) = serde_json::to_string(&input.wire())
                 .ok()
                 .filter(|wire| wire.len() <= 1536)
             {
