@@ -148,6 +148,7 @@ struct Metadata {
     sharp_needle: Option<Arc<time_sharp::Stamp>>,
     spectrum_marks: Option<Arc<spectrum_marks::StampedMarks>>,
     spectrum_psb: Option<Arc<spectrum_psb::StampedPsb>>,
+    last_spectrum_psb: Option<spectrum_psb::Receipt>,
     spectrum_low_peaks: Option<Arc<spectrum_low_peaks::StampedLowPeaks>>,
     opened: Option<u64>,
     touched: Option<u64>,

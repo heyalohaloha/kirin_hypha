@@ -29,11 +29,17 @@ struct Wire {
     channels: u8,
 }
 
-pub(super) struct StampedPsb {
-    at: Instant,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Receipt {
     end: i64,
     epoch: i64,
     rate: u32,
+    channels: u8,
+}
+
+pub(super) struct StampedPsb {
+    at: Instant,
+    receipt: Receipt,
     json: String,
 }
 
@@ -88,22 +94,33 @@ impl WatchMetadata {
             .filter(|_| eligible)
             .and_then(|input| input.checked().map(|wire| (input, wire)))
         {
-            // An equal endpoint never refreshes the clock, but invalid evidence
-            // for it must withdraw the old reading instead of preserving it.
-            if prior.is_some_and(|p| {
-                p.epoch == input.state_epoch && p.rate == input.rate && input.end <= p.end
-            }) {
+            let receipt = Receipt {
+                end: input.end,
+                epoch: input.state_epoch,
+                rate: input.rate,
+                channels: input.channels,
+            };
+            // Withdrawal clears the wire, not the identity of its last sample.
+            // Showing the same completed slot again must not give it a new clock.
+            if current.last_spectrum_psb == Some(receipt)
+                || prior.is_some_and(|p| {
+                    p.receipt.epoch == receipt.epoch
+                        && p.receipt.rate == receipt.rate
+                        && p.receipt.channels == receipt.channels
+                        && receipt.end <= p.receipt.end
+                })
+            {
                 return;
             }
             if let Some(json) = serde_json::to_string(&wire)
                 .ok()
                 .filter(|wire| wire.len() <= 1536)
             {
-                Arc::make_mut(&mut current).spectrum_psb = Some(Arc::new(StampedPsb {
+                let row = Arc::make_mut(&mut current);
+                row.last_spectrum_psb = Some(receipt);
+                row.spectrum_psb = Some(Arc::new(StampedPsb {
                     at: Instant::now(),
-                    end: input.end,
-                    epoch: input.state_epoch,
-                    rate: input.rate,
+                    receipt,
                     json,
                 }));
                 return;
