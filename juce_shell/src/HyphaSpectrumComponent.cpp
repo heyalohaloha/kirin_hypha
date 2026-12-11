@@ -185,7 +185,7 @@ void SpectrumComponent::setSnapshot (const KirinSpectrumView& next)
     lastCurvePresentationMs = nowMs;
     lastCurveUpdateMs = nowMs;
     lastNumericPresentationMs = nowMs;
-    if (nextValid) { peakReadout.update (pendingPost, snapshot.min_hz, snapshot.max_hz, nowMs); notePeak (nowMs); }
+    if (nextValid) { peakReadout.update (pendingPost, snapshot.min_hz, snapshot.max_hz, nowMs, pendingSnapshot.presentation_end_samples); notePeak (nowMs); }
     else peakReadout.clear();
     repaint();
 }
@@ -284,7 +284,7 @@ void SpectrumComponent::queueSnapshot (const KirinSpectrumView& next, uint64_t c
             > static_cast<int64_t> (next.sample_rate / 20u)));
     if (! haveSnapshot || ! previousValid || ! nextValid || layoutChanged || clockBreak || resumeCurve)
     {
-        if (resumeCurve || next.presentation_end_samples <= pendingSnapshot.presentation_end_samples) peakReadout.clear();
+        if (identityChanged || layoutChanged || resumeCurve || next.presentation_end_samples <= pendingSnapshot.presentation_end_samples) peakReadout.clear();
         setSnapshot (next);
         spectrumContinuity = continuity;
         return;
@@ -410,7 +410,7 @@ void SpectrumComponent::presentationTickAt (double nowMs)
         needsRepaint = true;
     }
     if (lowScope && havePendingSnapshot && currentSnapshotValid()
-        && peakReadout.update (pendingPost, snapshot.min_hz, snapshot.max_hz, nowMs)) needsRepaint = true;
+        && peakReadout.update (pendingPost, snapshot.min_hz, snapshot.max_hz, nowMs, pendingSnapshot.presentation_end_samples)) needsRepaint = true;
     if (numericDirty && havePendingSnapshot
         && nowMs - lastNumericPresentationMs >= 1'000.0
             / (double) ui_contract::analysisNumericPresentationHz)

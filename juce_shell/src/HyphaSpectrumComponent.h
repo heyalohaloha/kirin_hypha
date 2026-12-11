@@ -138,6 +138,7 @@ public:
     bool hasFocusLock() const noexcept { return focusFrequencyHz > 0.0f; }
     float focusLockFrequencyHz() const noexcept { return focusFrequencyHz; }
     bool hasMark() const noexcept { return haveMark; }
+    bool captureWatchLowPeaks (KirinWatchSpectrumLowPeaksV1&) const noexcept;
     bool captureWatchMarks (KirinWatchSpectrumMarksV1&) const noexcept;
     uint8_t channelModeForTest() const noexcept { return channelMode; }
     size_t focusTrailSizeForTest() const noexcept

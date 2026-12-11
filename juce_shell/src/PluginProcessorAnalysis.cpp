@@ -295,12 +295,17 @@ bool KirinHyphaProcessorBase::setSpectrumDisplaySelection (
     return true;
 }
 
-void KirinHyphaProcessorBase::stageSpectrumWatchMarks (uint64_t window, const KirinWatchSpectrumMarksV1* payload) noexcept
+void KirinHyphaProcessorBase::stageSpectrumWatchMarks (uint64_t window, const KirinWatchSpectrumMarksV1* payload, const KirinWatchSpectrumLowPeaksV1* peaks) noexcept
 {
     if (role != Role::Post || window == 0 || watchWindows.selectedId() != window) return;
     const juce::ScopedTryLock lock (handleLock);
     if (lock.isLocked() && hyphaHandle != nullptr)
+    {
         kirin_hypha_watch_spectrum_marks (hyphaHandle, payload, payload != nullptr ? sizeof (*payload) : 0);
+        const bool peakLive = peaks != nullptr && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+            && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+        kirin_hypha_watch_spectrum_low_peaks (hyphaHandle, peakLive ? peaks : nullptr, peakLive ? sizeof (*peaks) : 0);
+    }
 }
 
 bool KirinHyphaProcessorBase::pollSpectrum (KirinSpectrumView& out) const

@@ -303,8 +303,11 @@ bool KirinHyphaEditor::refreshAnalysisViews (
         if (watchWindowId != 0)
         {
             KirinWatchSpectrumMarksV1 marks {};
-            const bool shown = ! informationBlockedByBlind() && spectrumView.captureWatchMarks (marks);
-            processorRef.stageSpectrumWatchMarks (watchWindowId, shown ? &marks : nullptr);
+            KirinWatchSpectrumLowPeaksV1 lowPeaks {};
+            const bool canShare = ! informationBlockedByBlind();
+            const bool shown = canShare && spectrumView.captureWatchMarks (marks);
+            const bool lowShown = canShare && spectrumView.captureWatchLowPeaks (lowPeaks);
+            processorRef.stageSpectrumWatchMarks (watchWindowId, shown ? &marks : nullptr, lowShown ? &lowPeaks : nullptr);
         }
     }
     else if (analysisPage == AnalysisPage::perceptual)

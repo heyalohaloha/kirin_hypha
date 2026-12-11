@@ -2,6 +2,7 @@
 #include "HyphaAnalysisUiText.h"
 
 #include "HyphaSpectrumGeometry.h"
+#include "HyphaSpectrumScope.h"
 #include "HyphaSpectrumUiContract.h"
 #include "HyphaKeyLight.h"
 #include "HyphaSurfaceMaterial.h"
@@ -230,6 +231,26 @@ void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
     hoverNormalisedX = normalised;
     requestInteractionRepaint();
 }
+bool SpectrumComponent::captureWatchLowPeaks (KirinWatchSpectrumLowPeaksV1& out) const noexcept
+{
+    if (! isShowing() || ! lowScope || psbObservation || midSideObservation || ! signalActive
+        || ! currentSnapshotValid() || ! currentPostSnapshotValid() || ! peakReadout.ready()
+        || spectrumContinuity == 0 || pairingLoopBlock == live_compare::LoopPairingBlock::auCycle
+        || spectrum_geometry::viewOnly (spectrum_geometry::visualScaleFor (getLocalBounds().toFloat()))
+        || snapshot.min_hz != spectrum_scope::lowMinimumHz || snapshot.max_hz != spectrum_scope::lowMaximumHz)
+        return false;
+    out.sample_rate = snapshot.sample_rate;
+    out.end_sample = peakReadout.endSample;
+    out.continuity = spectrumContinuity;
+    out.count = static_cast<uint32_t> (peakReadout.peaks.count);
+    for (size_t i = 0; i < peakReadout.peaks.count; ++i)
+    {
+        out.hz[i] = peakReadout.peaks.found[i].hz;
+        out.db[i] = peakReadout.peaks.found[i].level;
+    }
+    return true;
+}
+
 bool SpectrumComponent::captureWatchMarks (KirinWatchSpectrumMarksV1& out) const noexcept
 {
     if (! isShowing() || absoluteObservation || psbObservation || midSideObservation
