@@ -31,8 +31,19 @@ void State::apply (Presentation next)
             && (cohort->has_representative_pre || cohort->has_representative_post))
         {
             const auto& key = cohort->events[cohort->cohort_count - 1];
-            if (livePresentation && livePresentation->representative
-                && sameEvent (key, livePresentation->representative->key))
+            const auto* prior = livePresentation && livePresentation->representative
+                ? livePresentation->representative.get() : nullptr;
+            const auto sameSide = [] (auto before, auto after, const auto& oldSide, const auto& newSide)
+            {
+                return before == after && (after == 0 || oldSide.complete == newSide.complete);
+            };
+            // A completed side's waveform is immutable, but the other side's
+            // receipt can arrive later or lose proof for this same event key.
+            if (prior != nullptr && sameEvent (key, prior->key)
+                && sameSide (prior->packet->has_representative_pre, cohort->has_representative_pre,
+                            prior->packet->representative_pre, cohort->representative_pre)
+                && sameSide (prior->packet->has_representative_post, cohort->has_representative_post,
+                            prior->packet->representative_post, cohort->representative_post))
                 next.representative = livePresentation->representative;
             else
             {
