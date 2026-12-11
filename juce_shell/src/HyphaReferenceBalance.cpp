@@ -354,12 +354,16 @@ bool paintBalancePlot (juce::Graphics& g, juce::Rectangle<float> chart, const St
     {
         juce::Path band;
         std::vector<juce::Point<float>> lower;
+        std::vector<double> values;
+        values.reserve (sources.range.size());
+        lower.reserve (centers.size()); rangeLow.reserve (centers.size()); rangeHigh.reserve (centers.size());
         for (size_t bin = 0; bin < centers.size(); ++bin)
         {
-            std::vector<double> values;
+            values.clear();
             for (const auto& [fact, gain] : sources.range) values.push_back (fact->medianDb[bin] + gain);
-            rangeLow.push_back (static_cast<float> (percentile (values, 0.1)));
-            rangeHigh.push_back (static_cast<float> (percentile (values, 0.9)));
+            std::sort (values.begin(), values.end());
+            rangeLow.push_back (static_cast<float> (percentileSorted (values, 0.1)));
+            rangeHigh.push_back (static_cast<float> (percentileSorted (values, 0.9)));
             const juce::Point<float> top { xFor (centers[bin], chart), yFor (rangeHigh.back(), chart) };
             lower.push_back ({ top.x, yFor (rangeLow.back(), chart) });
             if (bin == 0) band.startNewSubPath (top); else band.lineTo (top);

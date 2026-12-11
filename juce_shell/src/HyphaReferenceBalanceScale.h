@@ -23,9 +23,8 @@ inline float yFor (double db, juce::Rectangle<float> area)
                                                   / (maximumDb - minimumDb)) * area.getHeight();
 }
 
-inline double percentile (std::vector<double> values, double fraction)
+inline double percentileSorted (const std::vector<double>& values, double fraction)
 {
-    std::sort (values.begin(), values.end());
     const auto position = fraction * static_cast<double> (values.size() - 1);
     const auto lower = static_cast<size_t> (std::floor (position));
     const auto upper = std::min (values.size() - 1, lower + 1);
