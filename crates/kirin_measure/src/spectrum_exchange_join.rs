@@ -28,15 +28,12 @@ pub(super) fn exact_spectrum_differences(
     post: &SpectrumHistory,
     pre: &SpectrumHistory,
 ) -> Vec<SpectrumDifference> {
-    let pre = current_run(pre.frames(), |frame| frame.presentation_end_samples);
-    current_run(post.frames(), |frame| frame.presentation_end_samples)
-        .into_iter()
-        .filter_map(|post_frame| {
-            pre.iter()
-                .find(|frame| frame.presentation_end_samples == post_frame.presentation_end_samples)
-                .and_then(|pre_frame| difference_post_minus_pre(post_frame, pre_frame))
-        })
-        .collect()
+    exact_pairs(
+        post.frames(),
+        pre.frames(),
+        |frame| frame.presentation_end_samples,
+        difference_post_minus_pre,
+    )
 }
 
 #[cfg(test)]
@@ -54,13 +51,35 @@ pub(super) fn exact_perceptual_differences(
     post: &PerceptualHistory,
     pre: &PerceptualHistory,
 ) -> Vec<PerceptualDifference> {
-    let pre = current_run(pre.frames(), |frame| frame.presentation_end_samples);
-    current_run(post.frames(), |frame| frame.presentation_end_samples)
+    exact_pairs(
+        post.frames(),
+        pre.frames(),
+        |frame| frame.presentation_end_samples,
+        perceptual_difference_post_minus_pre,
+    )
+}
+
+fn exact_pairs<'a, T: 'a, R>(
+    post: impl DoubleEndedIterator<Item = &'a T>,
+    pre: impl DoubleEndedIterator<Item = &'a T>,
+    endpoint: impl Fn(&T) -> i64,
+    difference: impl Fn(&T, &T) -> Option<R>,
+) -> Vec<R> {
+    // Each current run has strictly increasing, unique endpoint coordinates.
+    // After passing a PRE endpoint it can never be an exact match later.
+    let mut pre = current_run(pre, &endpoint).into_iter().peekable();
+    current_run(post, &endpoint)
         .into_iter()
-        .filter_map(|post_frame| {
-            pre.iter()
-                .find(|frame| frame.presentation_end_samples == post_frame.presentation_end_samples)
-                .and_then(|pre_frame| perceptual_difference_post_minus_pre(post_frame, pre_frame))
+        .filter_map(|post| {
+            let key = endpoint(post);
+            while pre.peek().is_some_and(|point| endpoint(point) < key) {
+                pre.next();
+            }
+            if pre.peek().is_some_and(|point| endpoint(point) == key) {
+                difference(post, pre.next()?)
+            } else {
+                None
+            }
         })
         .collect()
 }
@@ -190,22 +209,38 @@ pub(super) fn store_joined_spectrum(
     local: Option<&SpectrumHistory>,
     remote: Option<&SpectrumHistory>,
 ) {
-    let differences = local.zip(remote).map_or_else(Vec::new, |(post, pre)| {
-        exact_spectrum_differences(post, pre)
-    });
-    let latest_endpoints = local
-        .and_then(|history| history.newest())
-        .zip(remote.and_then(|history| history.newest()))
-        .map(|(post, pre)| (post.presentation_end_samples, pre.presentation_end_samples));
+    let latest = local
+        .and_then(SpectrumHistory::newest)
+        .zip(remote.and_then(SpectrumHistory::newest));
+    let latest_endpoints =
+        latest.map(|(post, pre)| (post.presentation_end_samples, pre.presentation_end_samples));
     let laps = (
         local.and_then(SpectrumHistory::transport_lap),
         remote.and_then(SpectrumHistory::transport_lap),
     );
     let (same_lap, matching_lap_change) = same_lap_since_presented(session, latest_endpoints, laps);
+    // Run the two-side lap fence first, even when the repeated endpoint will be skipped.
+    // A revoked presentation lease must still follow the ordinary recovery path.
+    if same_lap
+        && session.last_presented_at.is_some()
+        && latest.is_some_and(|(post, pre)| {
+            session.last_presented_end_samples == Some(post.presentation_end_samples)
+                && post.presentation_end_samples == pre.presentation_end_samples
+                && post.compatible_with(pre)
+        })
+    {
+        return;
+    }
     // A worker can complete a short loop between reads and catch up past
     // the old endpoint. Exact, increasing coordinates are still different
     // takes when only one side's lap token changed.
-    if let Some(difference) = differences.last().filter(|_| matching_lap_change) {
+    let differences = local
+        .zip(remote)
+        .filter(|_| matching_lap_change)
+        .map_or_else(Vec::new, |(post, pre)| {
+            exact_spectrum_differences(post, pre)
+        });
+    if let Some(difference) = differences.last() {
         let endpoint = difference.presentation_end_samples;
         let exact_endpoint_is_current =
             latest_endpoints.is_some_and(|(post, pre)| post == endpoint && pre == endpoint);
@@ -291,6 +326,20 @@ pub(super) fn store_joined_perceptual(
     local: Option<&PerceptualHistory>,
     remote: Option<&PerceptualHistory>,
 ) {
+    // If both sides still report the latest already presented exact point, verify only
+    // that point. Rebuilding every retained SHARP difference cannot change this view.
+    // Invalid newest data still falls through to the normal retained-history handling.
+    if local
+        .and_then(PerceptualHistory::newest)
+        .zip(remote.and_then(PerceptualHistory::newest))
+        .is_some_and(|(post, pre)| {
+            session.last_presented_end_samples == Some(post.presentation_end_samples)
+                && post.presentation_end_samples == pre.presentation_end_samples
+                && post.compatible_with(pre)
+        })
+    {
+        return;
+    }
     let differences = local.zip(remote).map_or_else(Vec::new, |(post, pre)| {
         exact_perceptual_differences(post, pre)
     });

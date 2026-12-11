@@ -86,8 +86,8 @@ impl KirinMeasureDisplayOwner {
             .map(|_| frame)
     }
 
-    fn accepted_harmonic_frame(&self) -> Option<MeasureDisplayFrame> {
-        measured_harmonics(self.adapter.current_result()?.document())?;
+    fn accepted_harmonics(&self) -> Option<(MeasureDisplayFrame, KirinMeasureHarmonicSeries)> {
+        let (_, series) = measured_harmonics(self.adapter.current_result()?.document())?;
         let RunState::Ready(ticket) = self.display_state() else {
             return None;
         };
@@ -96,7 +96,7 @@ impl KirinMeasureDisplayOwner {
             .ok()??;
         self.current_plot_geometry(&frame, Some(HARMONICS), HARMONIC_AXIS)
             .filter(|geometry| !geometry.points.is_empty())?;
-        Some(frame)
+        Some((frame, series))
     }
 
     fn current_response_token(&mut self) -> u64 {
@@ -110,7 +110,7 @@ impl KirinMeasureDisplayOwner {
             }
         }
         self.ab_slots.presented_response = None;
-        if self.drawable_response_frame().is_none() && self.accepted_harmonic_frame().is_none() {
+        if self.drawable_response_frame().is_none() && self.accepted_harmonics().is_none() {
             // An accepted document is immutable for this ticket. Do not
             // rebuild a large rejected or absent RESPONSE every editor tick.
             self.ab_slots.presented_response = Some((ticket, 0));
@@ -136,7 +136,7 @@ impl KirinMeasureDisplayOwner {
         }
         let pinned = if let Some(frame) = self.drawable_response_frame() {
             self.pin_accepted_measure(slot, &frame, KEY, AXIS)
-        } else if let Some(frame) = self.accepted_harmonic_frame() {
+        } else if let Some((frame, _)) = self.accepted_harmonics() {
             self.pin_accepted_measure(slot, &frame, HARMONICS, HARMONIC_AXIS)
         } else {
             return false;
@@ -153,11 +153,7 @@ impl KirinMeasureDisplayOwner {
         // Share the harmonic token's acceptance predicate. A valid result
         // wholly outside the displayed frequency range also has token zero;
         // never attach those samples to a cached undisplayed state.
-        if let Some((_, series)) = self
-            .accepted_harmonic_frame()
-            .and_then(|_| self.adapter.current_result())
-            .and_then(|result| measured_harmonics(result.document()))
-        {
+        if let Some((_, series)) = self.accepted_harmonics() {
             out.current_harmonics = series;
         }
         out.a_label_len = 0;

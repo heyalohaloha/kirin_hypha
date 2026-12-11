@@ -6,6 +6,7 @@
 #include "HyphaAnalysisUiText.h"
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaTheme.h"
+#include "HyphaLevelValueText.h"
 #include "HyphaTextStyle.h"
 
 #include <algorithm>
@@ -112,8 +113,8 @@ namespace
         if (! state.snapshotValid)
             return;
 
-        const auto signedValue = juce::String (state.snapshot.delta_sharpness >= 0.0 ? "+" : "")
-                               + juce::String (state.snapshot.delta_sharpness, 2);
+        const auto signedValue = observatory::level_value_text::valueText (
+            state.snapshot.delta_sharpness, 2, true);
         const float readoutWidth = 67.0f * scale;
         g.setColour (COL_SPECTRUM_DELTA_BR.withAlpha (0.98f));
         text_style::drawText (g, signedValue + " acum",
@@ -286,7 +287,18 @@ namespace
         {
             if (index == points.count || ! history.sampleAt (index).continuesPrevious)
             {
-                paintRun (g, points, runStart, index, plot, zeroY, scale);
+                if (index - runStart > 1u)
+                    paintRun (g, points, runStart, index, plot, zeroY, scale);
+                else if (index < points.count)
+                {
+                    // A one-point run has a measured observation but no line to stroke.
+                    // Keep its dot without joining across the gap or duplicating the newest marker.
+                    const auto point = points.values[runStart];
+                    const auto radius = 0.9f * scale;
+                    g.setColour (COL_SPECTRUM_DELTA.withAlpha (0.90f));
+                    g.fillEllipse (point.x - radius, point.y - radius,
+                                   2.0f * radius, 2.0f * radius);
+                }
                 runStart = index;
             }
         }

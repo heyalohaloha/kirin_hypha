@@ -162,7 +162,7 @@ impl SpectrumCoordinator {
             };
             let enabled = self.runtime.set_enabled(true);
             if !enabled {
-                self.store_absolute_view(SpectrumViewStatus::Unavailable, Default::default());
+                self.store_absolute_view(SpectrumViewStatus::Unavailable, Default::default(), None);
             }
             (enabled, retired)
         }) else {
@@ -187,9 +187,7 @@ impl SpectrumCoordinator {
             } else {
                 SpectrumViewStatus::WarmingUp
             };
-            self.store_absolute_view(status, history);
-            self.stamp_stateful_clock(token);
-            true
+            self.store_absolute_view(status, history, Some(token))
         })
         .unwrap_or(false)
     }
@@ -379,6 +377,10 @@ impl SpectrumCoordinator {
         current.last_renewal_attempt = None;
         current.state_epoch_samples = None;
         current.started_at = None;
+        // A fresh request may observe the same numerical endpoint after a rearm or seek.
+        // Its first exact frame cannot inherit the previous request's presentation receipt.
+        current.last_presented_at = None;
+        current.last_presented_end_samples = None;
         self.store_view(SpectrumViewStatus::WarmingUp, None, None);
         true
     }
