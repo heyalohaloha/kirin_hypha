@@ -108,7 +108,8 @@ void SpectrumComponent::setGuideFrequencyOverlay (
 
 void SpectrumComponent::setSnapshot (const KirinSpectrumView& next)
 {
-    if (haveSnapshot && std::memcmp (&snapshot, &next, sizeof (snapshot)) == 0)
+    if ((! signalActive && next.has_data != 0u)
+        || (haveSnapshot && std::memcmp (&snapshot, &next, sizeof (snapshot)) == 0))
         return;
     const bool nextValid = validSnapshot (next, absoluteObservation);
     if (resumeCurve && haveSnapshot && havePendingSnapshot && validSnapshot (pendingSnapshot, absoluteObservation))
@@ -204,7 +205,7 @@ void SpectrumComponent::setSnapshot (const KirinSpectrumView& next)
 void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t postContinuity, uint64_t deltaContinuity)
 {
     KIRIN_FREQ_CADENCE(batchCalls);
-    if (batch.count > KIRIN_SPECTRUM_BATCH_CAPACITY)
+    if (batch.count > KIRIN_SPECTRUM_BATCH_CAPACITY || (! signalActive && batch.latest.has_data != 0u))
         return;
     const bool latestValid = validSnapshot (batch.latest, absoluteObservation);
     // The FFI batch may carry POST-only history while this component is presenting exact delta.
@@ -282,6 +283,7 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
 void SpectrumComponent::queueSnapshot (const KirinSpectrumView& next, uint64_t continuity)
 {
     KIRIN_FREQ_CADENCE(queueCalls);
+    if (! signalActive && next.has_data != 0u) return;
     if (havePendingSnapshot && continuity == spectrumContinuity
         && std::memcmp (&pendingSnapshot, &next, sizeof (next)) == 0)
     {

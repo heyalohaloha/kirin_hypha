@@ -81,7 +81,8 @@ double Component::shownContentNoticeMs() const noexcept
 }
 void Component::choosePreference (int source)
 {
-    if (preferenceBusy || !memory->preference.canAnswer() || (source != 1 && source != 2) || !onPreferenceAnswer) return;
+    if (preferenceBusy || !memory->preference.canAnswer() || !current.trial.creditCoherent
+        || current.trial.needsRelisten || (source != 1 && source != 2) || !onPreferenceAnswer) return;
     const auto generation = current.generation;
     const auto epoch = current.trial.epoch;
     preferenceBusy = true;
@@ -198,10 +199,12 @@ void Component::decoratePreference (blind_ui::Screen& screen) const
     if (screen.votingComplete)
     {
         screen.roundsShown = false;
-        screen.instruction = "All rounds answered; reveal when ready";
+        if (screen.revealEnabled && !screen.guidanceShown)
+            screen.instruction = "All rounds answered; reveal when ready";
         return;
     }
-    screen.guessShown = true; screen.guessOpen = memory->preference.canAnswer(); screen.guessAnswer = 0;
+    screen.guessShown = true; screen.guessAnswer = 0;
+    screen.guessOpen = memory->preference.canAnswer() && current.trial.creditCoherent && !current.trial.needsRelisten;
     screen.guessQuestion = i18n::tr ("Which do you prefer?"); // localized screen only; keep fixed action labels
     screen.guessQuestionFixed = true;
     screen.guessOutcome = blind_preference::roundProgress(memory->preference.roundNumber(),memory->preference.planned());

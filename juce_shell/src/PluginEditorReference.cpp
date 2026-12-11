@@ -228,6 +228,8 @@ void KirinHyphaEditor::showReferenceInformationMenu()
 void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& frame,
                                                   bool frameAvailable, int observedPairState)
 {
+    const auto sharpAuthority = processorRef.restoreOrPairTicket();
+    const auto sharpFormat = processorRef.watchViewEngineGeneration();
     auto runtime = processorRef.referenceAuditionSnapshot();
     const auto needle = hypha::lu_editor::refreshPost (observatoryView, processorRef, runtime, observedPairState);
     const KirinWatchSharpNeedleV1 sharp { needle.context.referenceRevision, needle.median, hypha::metric_needle::reading (needle).own };
@@ -235,7 +237,7 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
         && needle.face == hypha::metric_needle::Face::sharp && needle.status == hypha::metric_needle::Status::ready
         && needle.context.playing && processorRef.licenseIsOs() && runtime.libraryReceived
         && ! informationBlockedByBlind();
-    processorRef.stageWatchSharp (watchWindowId, nullptr, nullptr, showSharp ? &sharp : nullptr, true);
+    processorRef.stageWatchSharp (watchWindowId, nullptr, nullptr, showSharp ? &sharp : nullptr, true, sharpAuthority, sharpFormat);
     const bool preNeedle = observatoryView.hybridVuVisible() && observatoryView.metricFaceActive()
         && processorRef.licenseIsOs() && runtime.libraryReceived && ! informationBlockedByBlind();
     processorRef.stageWatchPreNeedle (watchWindowId, preNeedle ? &needle : nullptr);
@@ -271,12 +273,8 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
     state.auditionBuffered = callbackLive && runtime.transportPlaying
         && runtime.transportPositionValid && runtime.auditionBuffered;
     // 見ている画面ではなく、鳴らしている役の音が届いているか（状態の行の「C PAGE · V PLAYING」の V か A か）。
-    const auto* heardRole = runtime.audibleComparisonSlot == 1 ? runtime.versionSelection.get()
-        : runtime.audibleComparisonSlot == 2 ? runtime.checkSelection.get()
-        : runtime.audibleComparisonSlot == 3 ? runtime.referenceSelection.get() : nullptr;
-    state.audibleHeard = callbackLive && runtime.transportPlaying && runtime.transportPositionValid
-        && runtime.renderedComparisonSlot == runtime.audibleComparisonSlot
-        && heardRole != nullptr && heardRole->bSelected && heardRole->auditionBuffered;
+    state.audibleHeard = callbackLive
+        && hypha::watch_reference_state::renderedAudition (runtime, runtime.audibleComparisonSlot);
     state.title = runtime.title;
     if (connected && processorRef.stereoWorkflowsSupported() && processorRef.licenseIsOs())
         if (const auto* role = hypha::lu_needle::zeroRole (runtime)) state.meterReferenceSong = role->candidateName;
@@ -432,7 +430,8 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
         const auto at = juce::Time::getMillisecondCounterHiRes();
         const auto* identified = referenceIdentifyAtMs > at && referenceIdentifyAtMs - at <= 3000.0
             ? &referenceVersionIdentity : nullptr;
-        const auto state = hypha::watch_reference_version_state::capture (runtime, selection, group, identified);
+        const auto state = hypha::watch_reference_version_state::capture (runtime, selection, group, identified,
+                                                                          referenceView.state().audibleHeard);
         processorRef.stageReferenceSeriesWatch (&referenceView.state(), &runtime, this,
                                                  group, &selection, runtime.comparisonSlot == 1 ? &state : nullptr);
     }

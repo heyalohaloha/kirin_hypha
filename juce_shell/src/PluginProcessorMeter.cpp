@@ -40,13 +40,12 @@ bool KirinHyphaProcessorBase::pollMeterSession (KirinMeterSession& out) const
 void KirinHyphaProcessorBase::stageWatchTimePair (uint64_t window, bool eligible, const KirinObservatoryFrame* level) noexcept
 {
     if (role != Role::Post || ! window || watchWindows.selectedId() != window) return;
-    const bool active = eligible && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
-        && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+    const juce::ScopedTryLock lock (handleLock);
+    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
+    const bool active = eligible && canShareLiveAnalysisWatch();
     const auto cycle = analysisPairingLoopBlock();
     const uint8_t blocked = cycle == hypha::live_compare::LoopPairingBlock::aaxLoop ? 1u
         : cycle == hypha::live_compare::LoopPairingBlock::auCycle ? 2u : 0u;
-    const juce::ScopedTryLock lock (handleLock);
-    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
     KirinW5LevelDelta w5 {};
     int64_t endpoint = 0;
     uint32_t delay = 0;
@@ -59,9 +58,8 @@ void KirinHyphaProcessorBase::stageWatchRunSummary (uint64_t window, const Kirin
 {
     if (role != Role::Post || ! window || watchWindows.selectedId() != window) return;
     const juce::ScopedTryLock lock (handleLock);
-    if (! lock.isLocked() || hyphaHandle == nullptr) return;
-    const bool active = run && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
-        && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
+    const bool active = run && canShareLiveAnalysisWatch();
     kirin_hypha_watch_run_summary (hyphaHandle, active ? run : nullptr, active ? sizeof (*run) : 0);
 }
 
@@ -70,7 +68,7 @@ void KirinHyphaProcessorBase::stageWatchChainAb (uint64_t window, const KirinWat
     using namespace hypha::live_compare;
     if (! window || watchWindows.selectedId() != window || role != Role::Post) return;
     const juce::ScopedTryLock lock (handleLock);
-    if (! lock.isLocked() || hyphaHandle == nullptr) return;
+    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
     if (menu == nullptr || isNonRealtime() || isHostRecording() || liveCompare.authority.restoring())
     { kirin_hypha_watch_chain_ab (hyphaHandle, nullptr, 0); return; }
     auto packet = *menu;
@@ -88,7 +86,8 @@ void KirinHyphaProcessorBase::stageWatchChainAb (uint64_t window, const KirinWat
     packet.channels = channels == 1 || channels == 2 ? static_cast<uint8_t> (channels) : 0u;
     const bool running = heartbeatLive() && hostTransportReport() == HostTransportReport::playing
         && !candidateHostInactive() && !candidateBypassed() && !status.interrupted && !status.finishing;
-    const bool qualified = candidate && status.active && running && !formatHeld && status.verdict == Verdict::accepted
+    const bool qualified = candidate && status.active && running && packet.channels != 0
+        && !formatHeld && status.verdict == Verdict::accepted
         && ! status.timingReentryPending && !status.preWaiting && referenceOutputSlot() == 0
         && (! status.preSelected || status.preAudible);
     if (candidate)
@@ -120,11 +119,13 @@ void KirinHyphaProcessorBase::stageWatchPreNeedle (uint64_t window, const hypha:
 {
     if (! window || watchWindows.selectedId() != window) return;
     const juce::ScopedTryLock lock (handleLock);
-    if (! lock.isLocked() || hyphaHandle == nullptr) return;
+    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
     using namespace hypha::metric_needle;
     const bool post = role == Role::Post;
-    const bool eligible = frame && metric (frame->face) && ! formatChangeHeld.load (std::memory_order_acquire)
-        && !isNonRealtime() && !isHostRecording();
+    const auto channels = getTotalNumInputChannels();
+    const bool eligible = frame && metric (frame->face) && (channels == 1 || channels == 2)
+        && ! liveCompare.authority.restoring() && ! formatChangeHeld.load (std::memory_order_acquire)
+        && ! isNonRealtime() && ! isHostRecording();
     if (! eligible)
     {
         kirin_hypha_watch_pre_needle (hyphaHandle, 0, 0, 0, post, false, missing, false);
@@ -132,8 +133,8 @@ void KirinHyphaProcessorBase::stageWatchPreNeedle (uint64_t window, const hypha:
     }
     const uint8_t status = frame->status == Status::ready ? 2u : frame->status == Status::measuring ? 1u
         : frame->reason == "no_valid_value" || frame->reason == "cue_too_short" || frame->reason == "audio_too_short" ? 3u : 0u;
-    const bool live = frame->context.playing && !frame->liveMetricBusy && heartbeatLive()
-        && hostTransportReport() == HostTransportReport::playing && !analysisPairingLoopBlocked();
+    const bool live = frame->context.playing && ! frame->liveMetricBusy && ! analysisPairingLoopBlocked()
+        && (post ? canShareLiveAnalysisWatch() : (heartbeatLive() && hostTransportReport() == HostTransportReport::playing));
     kirin_hypha_watch_pre_needle (hyphaHandle, static_cast<uint8_t> (frame->face), status,
         frame->context.referenceRevision, post, live, frame->pre, frame->liveWindowPending);
 }
@@ -143,9 +144,8 @@ void KirinHyphaProcessorBase::stageWatchMeterDetail (uint64_t window, const Kiri
 {
     if (role != Role::Post || ! window || watchWindows.selectedId() != window) return;
     const juce::ScopedTryLock lock (handleLock);
-    if (! lock.isLocked() || hyphaHandle == nullptr) return;
-    const bool active = meter && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
-        && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
+    const bool active = meter && canShareLiveAnalysisWatch();
     kirin_hypha_watch_meter_detail (hyphaHandle, active ? meter->measurement_epoch : 0,
         active ? meter->generation : 0, active ? meter->observed_frames : 0,
         hypha::meter_context::watchContextCode (meterContextPreference()),

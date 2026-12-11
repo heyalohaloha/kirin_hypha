@@ -128,6 +128,7 @@ impl WatchMetadata {
                     .flatten();
                 let follow = p
                     .follow_sample
+                    .filter(|_| p.picked_window != 2)
                     .filter(|sample| (0..=9_007_199_254_740_991).contains(sample))
                     .filter(|_| (8000..=384_000).contains(&p.follow_rate))
                     .and_then(|sample| {

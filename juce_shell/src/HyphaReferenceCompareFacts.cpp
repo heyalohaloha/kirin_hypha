@@ -30,7 +30,7 @@ WatchCompareFacts watchCompareFacts (const State& state)
         for (std::size_t band = 0; band < 4; ++band)
         {
             const auto a = state.aKirin->balanceDb[band], c = state.cueKirin->balanceDb[band];
-            if (std::isfinite (a) && std::isfinite (c) && a > -200.0 && c > -200.0)
+            if (reference_audition::hasCheckBalanceLevel (a) && reference_audition::hasCheckBalanceLevel (c))
                 out[1 + band] = a - c - gain;
         }
         if (state.song.shown)

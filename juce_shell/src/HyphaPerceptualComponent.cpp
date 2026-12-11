@@ -73,6 +73,7 @@ void PerceptualComponent::setSignalActive (bool active)
     signalActive = active;
     if (! active)
     {
+        if (! waitingForFresh) stopFence = havePendingSnapshot ? pendingSnapshot : KirinPerceptualView {};
         waitingForFresh = true;
         curveDirty = numericDirty = false;
     }
@@ -84,13 +85,17 @@ bool PerceptualComponent::acceptAfterStop (const KirinPerceptualView& next, bool
     if (! waitingForFresh) return true;
     if (! valid)
     {
-        if (snapshot.status != next.status) { snapshot.status = next.status; repaint(); }
+        if (! haveSnapshot || snapshot.status != next.status)
+        {
+            snapshot.status = next.status;
+            haveSnapshot = true; // status exists even though there is no new measured frame
+            repaint();
+        }
         return false;
     }
     if (! signalActive) return false;
-    if (havePendingSnapshot && validSnapshot (pendingSnapshot)
-        && sameScope (pendingSnapshot, next)
-        && next.presentation_end_samples <= pendingSnapshot.presentation_end_samples) return false;
+    if (validSnapshot (stopFence) && sameScope (stopFence, next)
+        && next.presentation_end_samples <= stopFence.presentation_end_samples) return false;
     history.clear(); // Do not bridge the stopped interval with the new curve.
     waitingForFresh = false;
     return true;
@@ -99,6 +104,8 @@ bool PerceptualComponent::acceptAfterStop (const KirinPerceptualView& next, bool
 void PerceptualComponent::setSnapshot (const KirinPerceptualView& next)
 {
     const bool nextValid = validSnapshot (next);
+    if (nextValid && havePendingSnapshot && validSnapshot (pendingSnapshot) && sameScope (pendingSnapshot, next)
+        && next.presentation_end_samples < pendingSnapshot.presentation_end_samples) return;
     if (! acceptAfterStop (next, nextValid) || (haveSnapshot && sameSnapshot (snapshot, next)))
         return;
     const bool previousValid = haveSnapshot && validSnapshot (snapshot);
@@ -163,7 +170,12 @@ void PerceptualComponent::setBatch (const KirinPerceptualBatch& batch)
             != next.presentation_end_samples)
         return;
 
+    if (nextValid && havePendingSnapshot && validSnapshot (pendingSnapshot) && sameScope (pendingSnapshot, next)
+        && next.presentation_end_samples < pendingSnapshot.presentation_end_samples) return;
     const bool resumed = waitingForFresh;
+    // A rolling batch from the previous scope can straddle the stop. Only its
+    // qualified latest frame is a known fresh anchor; older frames may predate the stop.
+    const bool resumeSameScope = resumed && validSnapshot (stopFence) && sameScope (stopFence, next);
     if (! acceptAfterStop (next, nextValid)) return;
     const bool previousValid = havePendingSnapshot && validSnapshot (pendingSnapshot);
     const bool layoutChanged = previousValid && nextValid && ! sameScope (pendingSnapshot, next);
@@ -173,7 +185,7 @@ void PerceptualComponent::setBatch (const KirinPerceptualBatch& batch)
     bool appendedAny = false;
     if (nextValid)
     {
-        for (uint32_t index = 0u; index < batch.count; ++index)
+        for (uint32_t index = resumeSameScope ? batch.count - 1u : 0u; index < batch.count; ++index)
         {
             const auto& frame = batch.frames[index];
             if (! history.empty()
@@ -225,7 +237,8 @@ void PerceptualComponent::setBatch (const KirinPerceptualBatch& batch)
 
 void PerceptualComponent::clearSnapshot()
 {
-    waitingForFresh = false;
+    // Clearing for a page or mode switch must not reopen input while the host is stopped.
+    waitingForFresh = waitingForFresh || ! signalActive;
     snapshot = {};
     pendingSnapshot = {};
     history.clear();

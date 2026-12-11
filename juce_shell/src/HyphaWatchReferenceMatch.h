@@ -5,7 +5,7 @@
 
 namespace hypha::watch_reference_match
 {
-inline KirinWatchReferenceMatchV1 capture (const reference_audition::Snapshot& state, uint64_t revision)
+inline KirinWatchReferenceMatchV1 capture (const reference_audition::Snapshot& state, uint64_t revision, bool callbackLive)
 {
     using namespace reference_audition;
     using Start = ReferenceStartIntent;
@@ -26,7 +26,7 @@ inline KirinWatchReferenceMatchV1 capture (const reference_audition::Snapshot& s
     else if (original) out.match_state = 6u;
     else if (role->tracking == TrackingState::following) out.match_state = 2u;
     else if (role->tracking == TrackingState::fixed) out.match_state = 1u;
-    if (state.audibleComparisonSlot == slot && role->bSelected && role->state == RuntimeState::ready
+    if (callbackLive && watch_reference_state::renderedAudition (state, slot) && role->state == RuntimeState::ready
         && !role->selectionRetargeting && !role->songSwitchSettling && role->transportPlaying && !original
         && role->tracking != TrackingState::none)
     {

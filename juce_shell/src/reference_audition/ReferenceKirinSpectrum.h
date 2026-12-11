@@ -2,6 +2,7 @@
 
 #include <array>
 #include <complex>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -9,6 +10,9 @@
 
 namespace hypha::reference_audition
 {
+// C's balance comparison already treats the display floor as unavailable.
+inline bool hasCheckBalanceLevel (double db) noexcept { return std::isfinite (db) && db > -200.0; }
+
 // A（ライブの入力）を、Kirin OS が参照曲の Cue に残す値（kirin_hypha_reference_ranges の
 // spectrum と balance_millidbfs）と同じ定義で測る。定義が違うまま重ねると見かけの差になる（白色雑音で
 // 高域が 4〜5 dB ずれる）ので、Kirin OS のコードは使わず、公開されている式だけを揃えて独立に計算する。

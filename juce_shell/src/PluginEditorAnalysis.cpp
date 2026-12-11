@@ -265,8 +265,16 @@ bool KirinHyphaEditor::refreshAnalysisViews (
         spectrumView.setAnalysisOwnerNames (ownerNames);
         spectrumView.setAverageChoice (processorRef.spectrumAverage.get());
         spectrumView.setDisplaySettings (processorRef.displaySettings.get());
-        if (spectrumAuthorityTicket != processorRef.restoreOrPairTicket())
-        { spectrumView.clearSnapshot(); spectrumAuthorityTicket = processorRef.restoreOrPairTicket(); }
+        const auto authority = processorRef.restoreOrPairTicket();
+        const auto format = processorRef.watchViewEngineGeneration();
+        const auto sameSource = [&] {
+            return authority == processorRef.restoreOrPairTicket() && format == processorRef.watchViewEngineGeneration();
+        };
+        if (spectrumAuthorityTicket != authority || spectrumFormatGeneration != format)
+        {
+            spectrumView.clearSnapshot();
+            spectrumAuthorityTicket = authority; spectrumFormatGeneration = format;
+        }
         spectrumView.setSignalActive (liveInput);
         spectrumView.setPairingLoopBlock (processorRef.analysisPairingLoopBlock());
         const auto selection = processorRef.spectrumDisplaySelection();
@@ -278,10 +286,8 @@ bool KirinHyphaEditor::refreshAnalysisViews (
         if (psb)
         {
             KirinPsbView frame {};
-            const auto authority = processorRef.restoreOrPairTicket();
-            const auto format = processorRef.watchViewEngineGeneration();
             const auto received = processorRef.pollPsb (frame);
-            if (authority == processorRef.restoreOrPairTicket() && format == processorRef.watchViewEngineGeneration())
+            if (sameSource())
             {
                 if (received) spectrumView.setPsbSnapshot (frame);
                 const auto shown = canShare && spectrumView.canSharePsbDelta();
@@ -295,7 +301,7 @@ bool KirinHyphaEditor::refreshAnalysisViews (
             {
                 KirinMidSideSpectrumView frame {};
                 uint64_t continuity = 0;
-                if (processorRef.pollMidSideSpectrum (frame, &continuity, watchWindowId))
+                if (processorRef.pollMidSideSpectrum (frame, &continuity, watchWindowId) && sameSource())
                     spectrumView.setMidSideSnapshot (frame, continuity);
             }
             else
@@ -303,7 +309,7 @@ bool KirinHyphaEditor::refreshAnalysisViews (
                 KirinSpectrumBatch batch {};
                 uint64_t postContinuity = 0, deltaContinuity = 0;
                 const bool canShareDelta = canShare && observatoryView.target() == hypha::observatory::ObservationTarget::delta;
-                if (processorRef.pollSpectrumBatch (batch, &postContinuity, &deltaContinuity, watchWindowId, canShareDelta))
+                if (processorRef.pollSpectrumBatch (batch, &postContinuity, &deltaContinuity, watchWindowId, canShareDelta) && sameSource())
                     spectrumView.setBatch (batch, postContinuity, deltaContinuity);
             }
         }
@@ -314,23 +320,37 @@ bool KirinHyphaEditor::refreshAnalysisViews (
             KirinWatchSpectrumLowPeaksV1 lowPeaks {};
             const bool shown = canShare && spectrumView.captureWatchMarks (marks);
             const bool lowShown = canShare && spectrumView.captureWatchLowPeaks (lowPeaks);
-            processorRef.stageSpectrumWatchMarks (watchWindowId, shown ? &marks : nullptr, lowShown ? &lowPeaks : nullptr);
+            processorRef.stageSpectrumWatchMarks (watchWindowId, shown ? &marks : nullptr,
+                                                 lowShown ? &lowPeaks : nullptr, authority, format);
         }
     }
     else if (analysisPage == AnalysisPage::perceptual)
     {
+        const auto authority = processorRef.restoreOrPairTicket();
+        const auto format = processorRef.watchViewEngineGeneration();
+        if (sharpAuthorityTicket != authority || sharpFormatGeneration != format)
+        {
+            perceptualView.clearSnapshot();
+            absoluteView.clearSnapshot();
+            sharpAuthorityTicket = authority;
+            sharpFormatGeneration = format;
+        }
+        const auto sameSource = [&] {
+            return format == processorRef.watchViewEngineGeneration()
+                && authority == processorRef.restoreOrPairTicket();
+        };
         if (sharpnessUsesAbsolute)
         {
             absoluteView.setSignalActive (liveInput);
             absoluteView.setAnalysisOwnerNames (ownerNames);
             KirinAbsoluteBatch batch {};
             const auto received = processorRef.pollAbsoluteBatch (batch);
-            if (received) absoluteView.setBatch (batch);
+            if (received && sameSource()) absoluteView.setBatch (batch);
             const auto* shown = absoluteView.isShowing() && liveInput && ! informationBlockedByBlind()
                 ? absoluteView.displayedSharp() : nullptr;
             // A busy try-read is neither a fresh measurement nor loss of the displayed one.
             if (received || shown == nullptr)
-                processorRef.stageWatchSharp (watchWindowId, nullptr, shown, nullptr, false);
+                processorRef.stageWatchSharp (watchWindowId, nullptr, shown, nullptr, false, authority, format);
         }
         else
         {
@@ -340,11 +360,11 @@ bool KirinHyphaEditor::refreshAnalysisViews (
             perceptualView.presentationTick();
             KirinPerceptualBatch batch {};
             const auto received = processorRef.pollPerceptualBatch (batch);
-            if (received) perceptualView.setBatch (batch);
+            if (received && sameSource()) perceptualView.setBatch (batch);
             const auto* shown = perceptualView.isShowing() && liveInput && ! informationBlockedByBlind()
                 ? perceptualView.displayedSharp() : nullptr;
             if (received || shown == nullptr)
-                processorRef.stageWatchSharp (watchWindowId, shown, nullptr, nullptr, false);
+                processorRef.stageWatchSharp (watchWindowId, shown, nullptr, nullptr, false, authority, format);
         }
     }
     else if (analysisPage == AnalysisPage::absolute)

@@ -52,6 +52,7 @@ private:
     KirinAbsoluteBatch batch {};
     KirinAbsoluteBatch pendingBatch {};
     KirinAbsoluteView numericSnapshot {};
+    KirinAbsoluteView stopFence {};
     bool haveBatch = false;
     bool signalActive = true;
     bool waitingForFresh = false;

@@ -52,6 +52,18 @@ pub(super) struct Receipt {
     endpoint: i64,
 }
 
+impl Receipt {
+    fn covers(self, other: Self) -> bool {
+        self.absolute == other.absolute
+            && self.mode == other.mode
+            && self.channels == other.channels
+            && self.rate == other.rate
+            && self.epoch == other.epoch
+            && self.generation == other.generation
+            && self.endpoint >= other.endpoint
+    }
+}
+
 pub(super) struct Stamp {
     at: Instant,
     is_time: bool,
@@ -128,7 +140,7 @@ impl WatchMetadata {
             };
             let wire = p.wire();
             // A gap or a hidden view removes the projection, not the receipt.
-            if wire.is_some() && row.last_time_sharp == Some(receipt) {
+            if wire.is_some() && row.last_time_sharp.is_some_and(|last| last.covers(receipt)) {
                 return;
             }
             if let Some(json) = wire

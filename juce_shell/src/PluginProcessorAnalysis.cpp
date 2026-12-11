@@ -255,6 +255,7 @@ bool KirinHyphaProcessorBase::canShareLiveAnalysisWatch() const noexcept
     const auto channels = getTotalNumInputChannels();
     return role == Role::Post && (channels == 1 || channels == 2) && heartbeatLive()
         && hostTransportReport() == HostTransportReport::playing && ! liveCompare.authority.restoring()
+        && ! candidateMeasurementIsolated() && (bypassParam == nullptr || ! bypassParam->get())
         && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
 }
 
@@ -309,11 +310,13 @@ bool KirinHyphaProcessorBase::setSpectrumDisplaySelection (
     return true;
 }
 
-void KirinHyphaProcessorBase::stageSpectrumWatchMarks (uint64_t window, const KirinWatchSpectrumMarksV1* payload, const KirinWatchSpectrumLowPeaksV1* peaks) noexcept
+void KirinHyphaProcessorBase::stageSpectrumWatchMarks (uint64_t window, const KirinWatchSpectrumMarksV1* payload,
+    const KirinWatchSpectrumLowPeaksV1* peaks, uint64_t authority, uint64_t format) noexcept
 {
     if (role != Role::Post || window == 0) return;
     const juce::ScopedTryLock lock (handleLock);
-    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
+    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window
+        || format == 0 || format != watchViewEngineGeneration() || authority != restoreOrPairTicket()) return;
     const bool active = canShareLiveAnalysisWatch();
     kirin_hypha_watch_spectrum_marks (hyphaHandle, active ? payload : nullptr, active && payload != nullptr ? sizeof (*payload) : 0);
     kirin_hypha_watch_spectrum_low_peaks (hyphaHandle, active ? peaks : nullptr, active && peaks != nullptr ? sizeof (*peaks) : 0);
@@ -357,11 +360,13 @@ bool KirinHyphaProcessorBase::pollMidSideSpectrum (KirinMidSideSpectrumView& out
 }
 
 void KirinHyphaProcessorBase::stageWatchSharp (uint64_t window, const KirinPerceptualView* pair,
-    const KirinAbsoluteView* absolute, const KirinWatchSharpNeedleV1* needle, bool needleMode) noexcept
+    const KirinAbsoluteView* absolute, const KirinWatchSharpNeedleV1* needle, bool needleMode,
+    uint64_t authority, uint64_t format) noexcept
 {
     if (role != Role::Post || ! window || watchWindows.selectedId() != window) return;
     const juce::ScopedTryLock lock (handleLock);
-    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
+    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window
+        || format == 0 || format != watchViewEngineGeneration() || authority != restoreOrPairTicket()) return;
     const bool active = canShareLiveAnalysisWatch();
     const bool pairOk = active && ! analysisPairingLoopBlocked();
     kirin_hypha_watch_time_sharp (hyphaHandle, pairOk ? pair : nullptr,

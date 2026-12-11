@@ -78,7 +78,8 @@ blind_ui::Screen screenFor (const live_compare::LiveBlindStatus& current, bool p
     else if (revealed)
         instruction = "Sources revealed; keep comparing";
     else if (live)
-        instruction = current.trial.played == 3 ? "Reveal the sources when ready" : "Try both sources while playing";
+        instruction = current.trial.played == 3 && current.trial.creditCoherent && !current.trial.needsRelisten
+            ? "Reveal the sources when ready" : "Try both sources while playing";
     else
         instruction = "";
     if (const auto note = revealed ? resultNote (current) : juce::String(); note.isNotEmpty())
@@ -135,7 +136,8 @@ blind_ui::Screen screenFor (const live_compare::LiveBlindStatus& current, bool p
     screen.sourcesShown = live || (! screen.guidanceShown && (current.stage == Stage::preparing || current.stage == Stage::settling));
     screen.audible = current.trial.selected; // selected button, not an audio receipt
     screen.revealShown = live && ! revealed;
-    screen.revealEnabled = current.trial.played == 3 && (! guess.asked || guess.answer == 1 || guess.answer == 2);
+    screen.revealEnabled = current.trial.played == 3 && current.trial.creditCoherent && !current.trial.needsRelisten
+        && (! guess.asked || guess.answer == 1 || guess.answer == 2);
     if (guess.asked) screen.revealTitle = "Reveal the sources after choosing an answer";
     // Keep an earned REVEAL reachable; ALIGN OFF only replaces an unavailable action.
     screen.alignOffShown = !failed && !stopped && !finishing && current.prolongedWait
