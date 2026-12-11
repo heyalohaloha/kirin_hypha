@@ -60,6 +60,20 @@ pub enum AutoLedgerError {
     ResultUnavailable,
 }
 
+/// Accounting only; evaluated points can include legitimately missing or
+/// below-floor results. Accepted measurement values remain in the receipts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AutoLedgerProgress {
+    pub planned: u64,
+    pub evaluated: u64,
+    /// The recipe ended without accounting for these points.
+    pub ended_without_observation: u64,
+    /// Never dispatched because the run closed between or during recipes.
+    pub not_started_on_stop: u64,
+    /// Can still be evaluated by this open run.
+    pub remaining: u64,
+}
+
 pub struct AutoAcceptedReceipt {
     pub dispatch: AutoDispatch,
     pub partial: bool,
@@ -296,15 +310,30 @@ impl AutoRecipeLedger {
     }
 
     pub fn totals(&self) -> (u64, u64) {
+        let progress = self.progress();
+        (progress.evaluated, progress.planned)
+    }
+
+    pub fn progress(&self) -> AutoLedgerProgress {
         let queued_from = self.next + usize::from(self.active.is_some());
         let queued = self.recipes[queued_from..]
             .iter()
             .fold(0_u64, |sum, r| sum + u64::from(r.planned.get()));
-        let active = self.active.as_ref().map(|a| a.progress);
-        (
-            self.finished_evaluated + active.map_or(0, |p| u64::from(p.evaluated)),
-            self.finished_planned + queued + active.map_or(0, |p| u64::from(p.planned)),
-        )
+        let (active_evaluated, active_planned) = self.active.as_ref().map_or((0, 0), |a| {
+            (
+                u64::from(a.progress.evaluated),
+                u64::from(a.progress.planned),
+            )
+        });
+        // Both subtractions are constrained by the same-ticket progress
+        // checks before commit. At most 64 u32 plans can enter this ledger.
+        AutoLedgerProgress {
+            planned: self.finished_planned + queued + active_planned,
+            evaluated: self.finished_evaluated + active_evaluated,
+            ended_without_observation: self.finished_planned - self.finished_evaluated,
+            not_started_on_stop: if self.closed { queued } else { 0 },
+            remaining: active_planned - active_evaluated + if self.closed { 0 } else { queued },
+        }
     }
 
     pub fn item_state(&self, item: AutoItem) -> AutoRecipeState {
