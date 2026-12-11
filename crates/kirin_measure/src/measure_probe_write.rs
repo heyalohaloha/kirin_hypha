@@ -1,6 +1,6 @@
 //! U04 PRE single-block copy. The executable audio callback is not bound here.
 //! On the shipping host/format policy (empty) this always preserves output.
-use crate::measure_probe_gate::{BlockEvidence, Decision, ProbeGate, Withhold};
+use crate::measure_probe_gate::{BlockEvidence, Decision, ProbeGate, ProbeRenderClock, Withhold};
 use crate::measure_probe_signal::ProbeTable;
 use crate::measure_probe_stages::{ProbeStages, StageState, Trial, VerdictEvidence};
 
@@ -71,12 +71,30 @@ impl TestSignalSnapshot {
     }
 }
 
+/// Actual PRE output, not a selection, consent, POST arrival, or leak proof.
+/// Private fields prevent a worker from replacing this with a reference table.
+pub struct WrittenProbeSpan {
+    trial: Trial,
+    start: ProbeRenderClock,
+    end: i64,
+}
+
+impl WrittenProbeSpan {
+    pub fn trial(&self) -> Trial {
+        self.trial
+    }
+    pub fn range(&self) -> (ProbeRenderClock, i64) {
+        (self.start, self.end)
+    }
+}
+
 pub struct PreparedProbeWrite<'a> {
     trial: Trial,
     table: &'a ProbeTable,
     offset: usize,
     last_emitted_peak: Option<f32>,
     emitted_this_trial: bool,
+    emitted_span: Option<WrittenProbeSpan>,
     snapshot: Option<TestSignalSnapshot>,
 }
 
@@ -101,6 +119,7 @@ impl<'a> PreparedProbeWrite<'a> {
             offset: 0,
             last_emitted_peak: None,
             emitted_this_trial: false,
+            emitted_span: None,
             snapshot: None,
         })
     }
@@ -209,6 +228,78 @@ impl<'a> PreparedProbeWrite<'a> {
             WriteResult::Wrote { .. } => {}
         }
         result
+    }
+
+    /// Detached development caller. Render clock proof is supplemental:
+    /// the ordinary PRE gate still owns every audio write.
+    pub fn block_with_render_clock(
+        &mut self,
+        stages: &mut ProbeStages,
+        gate: &mut ProbeGate,
+        facts: BlockEvidence,
+        render_clock: Option<ProbeRenderClock>,
+        output: &mut [&mut [f32]],
+    ) -> WriteResult {
+        let emitted_before = self.offset;
+        if self.offset < self.table.samples().len()
+            && stages.state() == StageState::Checking(self.trial)
+            && render_clock.is_none_or(|clock| {
+                clock.end(facts.frames).is_none()
+                    || (emitted_before != 0
+                        && self.emitted_span.as_ref().is_none_or(|span| {
+                            span.end != clock.position
+                                || span.start.source != clock.source
+                                || span.start.epoch != clock.epoch
+                                || span.end.checked_sub(span.start.position)
+                                    != Some(emitted_before as i64)
+                        }))
+            })
+        {
+            self.emitted_span = None;
+            self.last_emitted_peak = None;
+            self.snapshot = None;
+            stages.withhold_trial(self.trial, Withhold::StateUnknown);
+            gate.stop_exact(self.trial.route);
+            return WriteResult::PassThrough(Withhold::StateUnknown);
+        }
+        let result = self.block(stages, gate, facts, output);
+        let WriteResult::Wrote { frames, .. } = result else {
+            if stages.state() != StageState::Checking(self.trial) {
+                self.emitted_span = None;
+            }
+            return result;
+        };
+        let current = render_clock.and_then(|clock| {
+            let end = clock.end(frames)?;
+            if emitted_before == 0 {
+                return Some(WrittenProbeSpan {
+                    trial: self.trial,
+                    start: clock,
+                    end,
+                });
+            }
+            let span = self.emitted_span.take()?;
+            let prior_frames = span.end.checked_sub(span.start.position)?;
+            (prior_frames == emitted_before as i64
+                && span.end == clock.position
+                && span.start.epoch == clock.epoch
+                && span.start.source == clock.source)
+                .then_some(WrittenProbeSpan { end, ..span })
+        });
+        self.emitted_span = current;
+        result
+    }
+
+    /// One receipt only after the actual complete output, while the same
+    /// trial is still current. It is not allowed to jump the verdict gate.
+    pub fn take_written_span(&mut self, stages: &ProbeStages) -> Option<WrittenProbeSpan> {
+        if self.offset != self.table.samples().len()
+            || stages.state() != StageState::Checking(self.trial)
+        {
+            return None;
+        }
+        let span = self.emitted_span.take()?;
+        (span.end.checked_sub(span.start.position) == Some(self.offset as i64)).then_some(span)
     }
 
     fn snapshot_for_block(

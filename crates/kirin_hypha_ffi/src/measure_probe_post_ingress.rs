@@ -12,9 +12,8 @@ use std::{
 
 use super::ProbeRunBinding;
 use kirin_measure::{
-    measure_probe_post_mute::{PostCaptureClear, PostCaptureClock},
-    measure_probe_signal::max_capture_frames,
-    CaptureClockSource,
+    measure_probe_gate::ProbeRenderClock, measure_probe_post_mute::PostCaptureClear,
+    measure_probe_signal::max_capture_frames, CaptureClockSource,
 };
 
 const OPEN: u8 = 0;
@@ -76,7 +75,7 @@ pub struct PostIngress {
     channels: usize,
     frame_limit: u64,
     next: u64,
-    next_clock: Option<PostCaptureClock>,
+    next_clock: Option<ProbeRenderClock>,
     rate: u32,
 }
 
@@ -304,7 +303,7 @@ impl PostIngress {
                 .store(clock.source as u8, Ordering::Relaxed);
         }
         self.next = end;
-        self.next_clock = Some(PostCaptureClock {
+        self.next_clock = Some(ProbeRenderClock {
             position: next_position,
             ..clock
         });
