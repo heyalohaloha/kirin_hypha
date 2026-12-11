@@ -270,7 +270,13 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
         setSnapshot (batch.frames[0]);
         spectrumContinuity = continuity;
         markedContinuity = 0; // Keep local MARK, retire its Watch receipt on a new segment.
-        watchSegmentStart = batch.frames[0].presentation_end_samples;
+        // The rolling display batch can include older measured segments.
+        // Watch's one continuity ID names only the newest segment.
+        auto head = batch.count - 1u;
+        while (head > 0u && static_cast<uint64_t> (batch.frames[head].presentation_end_samples)
+            - static_cast<uint64_t> (batch.frames[head - 1u].presentation_end_samples) <= batch.latest.sample_rate / 20u)
+            --head;
+        watchSegmentStart = batch.frames[head].presentation_end_samples;
         first = 1u;
     }
     for (uint32_t index = first; index < batch.count; ++index)
