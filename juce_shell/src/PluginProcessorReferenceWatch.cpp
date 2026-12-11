@@ -3,6 +3,7 @@
 #include "reference_audition/ReferenceWatchBalance.h"
 #include "reference_audition/ReferenceWatchVersion.h"
 #include <algorithm>
+#include <cmath>
 #include <utility>
 #if ! KIRIN_HYPHA_PRE_DISPLAY
 #include "HyphaReferenceComponent.h"
@@ -145,6 +146,7 @@ void KirinHyphaProcessorBase::stageReferenceSeriesWatch (const hypha::reference_
     const bool same = stage.editor == editor && stage.key == key && stage.selectionKey == selectionKey
         && stage.requestedGroup == versionGroup;
     const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (!std::isfinite (now) || now < 0) { invalidate(); return; }
     const auto age = now - stage.capturedAt;
     if (same && age >= 0.0 && age < 400.0) return;
     uint64_t engine = 0;

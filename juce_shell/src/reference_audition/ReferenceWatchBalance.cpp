@@ -14,7 +14,8 @@ constexpr auto missing = std::numeric_limits<float>::quiet_NaN();
 KirinWatchRefText borrowed (const juce::String& text) noexcept
 {
     if (text.isEmpty()) return {};
-    return { reinterpret_cast<const uint8_t*> (text.toRawUTF8()), text.getNumBytesAsUTF8() };
+    return { reinterpret_cast<const uint8_t*> (text.toRawUTF8()),
+             static_cast<std::size_t> (text.getNumBytesAsUTF8()) };
 }
 juce::String displayName (const juce::String& text)
 {
