@@ -4,6 +4,8 @@ use std::f64::consts::{PI, TAU};
 
 pub const SYNC_FRAMES: u32 = 1 << 12;
 pub const RESPONSE_FRAMES: u32 = 1 << 17;
+pub(crate) const RESPONSE_SWEEP_START_HZ: f64 = 10.0;
+pub(crate) const RESPONSE_SWEEP_RATE_FRACTION: f64 = 0.45;
 const MAX_RATE: u32 = 384_000;
 const MAX_SECONDS: u32 = 8;
 const MAX_STEPS: usize = 128;
@@ -83,7 +85,7 @@ impl ProbePlan<'_> {
         if !(8_000..=MAX_RATE).contains(&self.rate_hz) {
             return Err(ProbeError::InvalidRate);
         }
-        let fmax = self.rate_hz as f64 * 0.45;
+        let fmax = self.rate_hz as f64 * RESPONSE_SWEEP_RATE_FRACTION;
         let max_frames = max_body_frames(self.rate_hz);
         let frames_ok = |frames| (2..=max_frames).contains(&frames);
         let frequency = |hz: f64| {
@@ -145,7 +147,7 @@ impl ProbePlan<'_> {
         }
         match self.probe {
             Probe::Sweep { peak_dbfs } => {
-                chirp(body, self.rate_hz, 10.0, fmax, 0.010);
+                chirp(body, self.rate_hz, RESPONSE_SWEEP_START_HZ, fmax, 0.010);
                 set_peak(body, peak_dbfs)?;
             }
             Probe::Sine { hz, peak_dbfs, .. } => {

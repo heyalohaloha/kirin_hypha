@@ -1,5 +1,6 @@
 //! Non-RT two-pass 2×2 transfer readback, with the observed PRE basis.
 use super::{StereoStimulusAxis, StereoStimulusBasis, StereoSweepPlan};
+use crate::measure_probe_signal::{RESPONSE_SWEEP_RATE_FRACTION, RESPONSE_SWEEP_START_HZ};
 use rustfft::{num_complex::Complex64, FftPlanner};
 use std::num::NonZeroU64;
 
@@ -91,7 +92,16 @@ impl StereoSweepPlan {
         Some(
             (1..max_bin)
                 .map(|k| {
-                    let hz = k as f64 * f64::from(self.source.rate_hz()) / n as f64;
+                    let rate = f64::from(self.source.rate_hz());
+                    let hz = k as f64 * rate / n as f64;
+                    if !(RESPONSE_SWEEP_START_HZ..=rate * RESPONSE_SWEEP_RATE_FRACTION)
+                        .contains(&hz)
+                    {
+                        return StereoTransferBin {
+                            frequency_hz: hz,
+                            matrix: [[None; 2]; 2],
+                        };
+                    }
                     let (a, b, c, d) = (x[0][0][k], x[0][1][k], x[1][0][k], x[1][1][k]);
                     let det = a * d - b * c;
                     let norm = a.norm_sqr() + b.norm_sqr() + c.norm_sqr() + d.norm_sqr();
