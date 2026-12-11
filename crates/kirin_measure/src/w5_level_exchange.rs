@@ -1,5 +1,6 @@
 //! Optional W5 LEVEL exchange beside, never within, the legacy TIME history.
 //! All IO stays on the already-owned PRE/POST endpoint worker.
+use super::publisher::FileStamp;
 use super::{
     w5_level_reader::{self, W5LevelDelta, W5LevelPoint},
     *,
@@ -23,7 +24,7 @@ pub(super) struct Envelope {
 
 #[derive(Default)]
 pub(super) struct Writer {
-    last: Option<(PathBuf, Envelope)>,
+    last: Option<(PathBuf, Envelope, FileStamp)>,
 }
 
 impl Writer {
@@ -52,11 +53,12 @@ impl Writer {
         let path = dir.join(FILE);
         match fs::symlink_metadata(&path) {
             Ok(metadata) if !metadata.is_file() => return,
-            Ok(_)
-                if self
-                    .last
-                    .as_ref()
-                    .is_some_and(|(old_path, old)| *old_path == path && *old == envelope) =>
+            Ok(metadata)
+                if self.last.as_ref().is_some_and(|(old_path, old, stamp)| {
+                    *old_path == path
+                        && *old == envelope
+                        && FileStamp::from_metadata(&metadata).as_ref() == Some(stamp)
+                }) =>
             {
                 return
             }
@@ -66,10 +68,13 @@ impl Writer {
         let Ok(bytes) = serde_json::to_vec(&envelope) else {
             return;
         };
-        if bytes.len() as u64 <= MAX_EXCHANGE_BYTES
-            && crate::atomic_file::write_bytes_atomic_metadata(&path, &bytes).is_ok()
-        {
-            self.last = Some((path, envelope));
+        if bytes.len() as u64 > MAX_EXCHANGE_BYTES {
+            return;
+        }
+        if let Ok(written) = crate::atomic_file::write_bytes_atomic_metadata(&path, &bytes) {
+            if let Some(stamp) = FileStamp::confirmed_write(&written, &path) {
+                self.last = Some((path, envelope, stamp));
+            }
         }
     }
 }
