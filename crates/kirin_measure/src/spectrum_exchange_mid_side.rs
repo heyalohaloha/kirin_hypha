@@ -110,9 +110,11 @@ impl SpectrumCoordinator {
         let stamp = frame
             .as_ref()
             .map(|f| (f.generation(), f.continuity, f.presentation_end_samples()));
-        if stamp != presentation.stamp {
-            presentation.stamp = stamp;
-            presentation.advanced_at = stamp.map(|_| now);
+        // A missed read can hide the frame but cannot erase its watermark.
+        // Explicit scope retirement still clears the whole presentation.
+        if let Some(stamp) = stamp.filter(|&stamp| Some(stamp) != presentation.stamp) {
+            presentation.stamp = Some(stamp);
+            presentation.advanced_at = Some(now);
         }
         let fresh = frame.is_some()
             && presentation.advanced_at.is_some_and(|advanced_at| {
