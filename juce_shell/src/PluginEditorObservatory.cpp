@@ -161,6 +161,8 @@ void KirinHyphaEditor::setObservatoryDomain (hypha::observatory::Domain domain)
         dropReferenceAfterTail();  // leaving REF drops a V, C or B press waiting for the A/B tail
     }
    #endif
+    if (domain != hypha::observatory::Domain::measure && measureFileRequest != 0)
+        cancelMeasureResultFile();
     watchTransient.ownsLocalTime = false;
     observatoryDomain = domain;
     if (domain != hypha::observatory::Domain::measure)
