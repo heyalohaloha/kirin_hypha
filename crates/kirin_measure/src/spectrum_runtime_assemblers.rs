@@ -266,9 +266,17 @@ impl AbsoluteAssembler {
         }
         self.collecting = false;
         self.aligned_start = Some(end);
-        self.analyzer
+        if self
+            .analyzer
             .analyze_aperture(&self.samples, end, self.generation)
-            .ok()
+            .is_err()
+        {
+            // LUFS/TP and SHARP can have advanced different parts of the
+            // failed observation. Require a fresh common aperture epoch.
+            self.reset();
+            return None;
+        }
+        Some(self.analyzer.output_frames())
     }
 
     pub(super) fn reset(&mut self) {

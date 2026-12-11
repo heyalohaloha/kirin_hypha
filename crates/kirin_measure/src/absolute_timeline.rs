@@ -272,7 +272,11 @@ impl AbsoluteContinuousAnalyzer {
         }) {
             self.pending_core.pop_front();
         }
-        Ok(&self.output_frames)
+        Ok(self.output_frames())
+    }
+
+    pub(super) fn output_frames(&self) -> &[AbsoluteFrame] {
+        &self.output_frames
     }
 }
 
