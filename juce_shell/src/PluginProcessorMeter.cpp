@@ -40,13 +40,12 @@ bool KirinHyphaProcessorBase::pollMeterSession (KirinMeterSession& out) const
 void KirinHyphaProcessorBase::stageWatchTimePair (uint64_t window, bool eligible, const KirinObservatoryFrame* level) noexcept
 {
     if (role != Role::Post || ! window || watchWindows.selectedId() != window) return;
-    const bool active = eligible && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
-        && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+    const juce::ScopedTryLock lock (handleLock);
+    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
+    const bool active = eligible && canShareLiveAnalysisWatch();
     const auto cycle = analysisPairingLoopBlock();
     const uint8_t blocked = cycle == hypha::live_compare::LoopPairingBlock::aaxLoop ? 1u
         : cycle == hypha::live_compare::LoopPairingBlock::auCycle ? 2u : 0u;
-    const juce::ScopedTryLock lock (handleLock);
-    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
     KirinW5LevelDelta w5 {};
     int64_t endpoint = 0;
     uint32_t delay = 0;
@@ -59,9 +58,8 @@ void KirinHyphaProcessorBase::stageWatchRunSummary (uint64_t window, const Kirin
 {
     if (role != Role::Post || ! window || watchWindows.selectedId() != window) return;
     const juce::ScopedTryLock lock (handleLock);
-    if (! lock.isLocked() || hyphaHandle == nullptr) return;
-    const bool active = run && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
-        && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window) return;
+    const bool active = run && canShareLiveAnalysisWatch();
     kirin_hypha_watch_run_summary (hyphaHandle, active ? run : nullptr, active ? sizeof (*run) : 0);
 }
 
