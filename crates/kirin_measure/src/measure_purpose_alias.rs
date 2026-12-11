@@ -9,6 +9,7 @@ pub enum FoldStimulusError {
     InvalidLevel,
     CarrierOutsideGeneratorBand,
     NoFoldInRequestedOrders,
+    NoDistinguishableFold,
     InvalidWaveform(ProbeError),
 }
 
@@ -50,6 +51,30 @@ impl FoldStimulusPlan {
             || 2 * u64::from(carrier_bin) * u64::from(max_order) <= u64::from(frames)
         {
             return Err(FoldStimulusError::NoFoldInRequestedOrders);
+        }
+
+        let window = u64::from(frames);
+        let carrier = u64::from(carrier_bin);
+        let bins = 2..=u64::from(max_order);
+        let folded_bin = |order: u64| {
+            let raw = (carrier * order) % window;
+            raw.min(window - raw)
+        };
+        // A nominal fold is not usable if its bin is DC, Nyquist, the
+        // carrier, or indistinguishable from another requested harmonic.
+        // The later analyzer still needs evidence of an actual component.
+        let usable = bins.clone().any(|order| {
+            let bin = folded_bin(order);
+            2 * carrier * order > window
+                && bin != 0
+                && 2 * bin < window
+                && bin != carrier
+                && bins
+                    .clone()
+                    .all(|other| other == order || folded_bin(other) != bin)
+        });
+        if !usable {
+            return Err(FoldStimulusError::NoDistinguishableFold);
         }
 
         Ok(Self {
