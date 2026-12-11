@@ -12,25 +12,41 @@ impl MeterHistory {
         if capacity == 0 || lower > cutoff {
             return Ok(Vec::new());
         }
-        let candidates = self.recent(
-            resolution,
-            match resolution {
-                MeterHistoryResolution::Hz10 => self.exact_capacity,
-                MeterHistoryResolution::Hz1 => self.one_second.capacity + 1,
-                MeterHistoryResolution::Hz0_1 => self.ten_seconds.capacity + 1,
-            },
-        );
+        // Inspect the existing rings by reference; the normal UI window
+        // excludes most historical entries. Copy only overlaps without
+        // first allocating a complete duplicate of the retained tier.
         let mut selected = Vec::new();
-        for point in candidates {
+        let mut take = |point: &MeterHistoryEntry| -> Result<(), TimeHistoryCountOverflow> {
             if point.last_observed_frames < lower || point.first_observed_frames > cutoff {
-                continue;
+                return Ok(());
             }
             if point.segment_id == 0 {
-                selected.extend(self.refine_mixed_bucket(point, lower, cutoff, resolution)?);
+                selected.extend(self.refine_mixed_bucket(*point, lower, cutoff, resolution)?);
             } else if point.first_observed_frames >= lower && point.last_observed_frames <= cutoff {
-                selected.push(point);
+                selected.push(*point);
             } else {
-                selected.extend(self.refine_partial_bucket(point, lower, cutoff, resolution)?);
+                selected.extend(self.refine_partial_bucket(*point, lower, cutoff, resolution)?);
+            }
+            Ok(())
+        };
+        match resolution {
+            MeterHistoryResolution::Hz10 => {
+                for point in &self.exact {
+                    take(point)?;
+                }
+            }
+            MeterHistoryResolution::Hz1 | MeterHistoryResolution::Hz0_1 => {
+                let tier = if resolution == MeterHistoryResolution::Hz1 {
+                    &self.one_second
+                } else {
+                    &self.ten_seconds
+                };
+                for point in &tier.entries {
+                    take(point)?;
+                }
+                if let Some(pending) = tier.pending {
+                    take(&pending.finish(resolution))?;
+                }
             }
         }
         reduce_time_history(&selected, capacity, resolution)
