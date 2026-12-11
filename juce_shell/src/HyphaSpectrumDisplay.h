@@ -4,6 +4,7 @@
 #include "HyphaSpectrumPeaks.h"
 #include "kirin_hypha_ffi.h"
 #include "kirin_hypha_display_ffi.h"
+#include <cmath>
 #include <optional>
 #include <limits>
 
@@ -162,6 +163,13 @@ private:
     bool ready = false;
 };
 
+inline float cachePixelScale (juce::Graphics& g)
+{
+    const auto dpi = g.getInternalContext().getPhysicalPixelScaleFactor();
+    // std::clamp does not turn NaN into a finite value.
+    return std::isfinite (dpi) ? std::clamp (dpi, 1.0f, 4.0f) : 1.0f;
+}
+
 // Only the measured background is cached. Live curves, probes and labels are painted every
 // frame. The instance owns the image, so one editor cannot invalidate another editor's field.
 class Backdrop
@@ -173,7 +181,7 @@ public:
                 display_settings::Values settings, Draw&& draw)
     {
         if (! enabled) { draw (g); ++builds; return; }
-        const auto dpi = pixelScale (g);
+        const auto dpi = cachePixelScale (g);
         if (needs (plot, revision, settings, dpi))
         {
             prepare (plot, dpi);
@@ -190,7 +198,7 @@ public:
     void paintRaster (juce::Graphics& g, juce::Rectangle<float> plot, uint64_t revision,
                       display_settings::Values settings, Draw&& draw)
     {
-        const auto dpi = pixelScale (g);
+        const auto dpi = cachePixelScale (g);
         if (needs (plot, revision, settings, dpi))
         {
             prepare (plot, dpi);
@@ -206,8 +214,6 @@ public:
     unsigned builds = 0;
     bool enabled = true;
 private:
-    static float pixelScale (juce::Graphics& g)
-    { return std::clamp (g.getInternalContext().getPhysicalPixelScaleFactor(), 1.0f, 4.0f); }
     bool needs (juce::Rectangle<float> plot, uint64_t revision, display_settings::Values settings, float dpi) const
     { return ! image.isValid() || plot != lastPlot || std::abs (dpi - lastDpi) > 0 || revision != lastRevision || settings != lastSettings; }
     void prepare (juce::Rectangle<float> plot, float dpi)
