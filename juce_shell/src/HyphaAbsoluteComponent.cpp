@@ -211,12 +211,18 @@ void AbsoluteComponent::mouseExit (const juce::MouseEvent&)
         setTooltip ({});
 }
 
+const KirinAbsoluteView* AbsoluteComponent::displayedSharp() const noexcept
+{
+    return haveNumericSnapshot && signalActive && ! waitingForFresh
+        ? &numericSnapshot : nullptr;
+}
+
 void AbsoluteComponent::paint (juce::Graphics& g)
 {
     const key_light::Scope light (*this);
     absolute_painter::paint (g, getLocalBounds().toFloat(), {
         batch, numericSnapshot, analysisOwnerNames, haveBatch,
-        haveNumericSnapshot && signalActive && ! waitingForFresh, signalActive, sharpnessOnly, presentationContext, waitingForFresh
+        displayedSharp() != nullptr, signalActive, sharpnessOnly, presentationContext, waitingForFresh
     });
 }
 }

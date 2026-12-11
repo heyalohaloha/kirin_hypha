@@ -37,6 +37,7 @@ public:
         pairingLoopBlock = blocked;
         repaint();
     }
+    const KirinPerceptualView* displayedSharp() const noexcept;
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
