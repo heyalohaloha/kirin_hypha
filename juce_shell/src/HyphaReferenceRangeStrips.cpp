@@ -367,10 +367,10 @@ bool paintCueRangeStrips (juce::Graphics& g, juce::Rectangle<float> bounds, cons
         const auto length = static_cast<double> (frames) / rate;
         const bool haveBounds = std::isfinite (state.cueStartSeconds) && std::isfinite (state.cueEndSeconds)
             && state.cueStartSeconds >= 0.0 && state.cueEndSeconds > state.cueStartSeconds
-            && state.cueStartSeconds < length && state.cueSubstitute != CueSubstitute::wholeSong;
+            && state.cueEndSeconds <= length && state.cueSubstitute != CueSubstitute::wholeSong;
         const auto start = haveBounds ? std::llround (state.cueStartSeconds * rate) : 0;
-        const auto end = haveBounds ? std::llround (std::min (length, state.cueEndSeconds) * rate) : frames;
-        const bool haveCue = haveBounds && start < end;
+        const auto end = haveBounds ? std::llround (state.cueEndSeconds * rate) : frames;
+        const bool haveCue = haveBounds && start < end && end <= frames;
         sides.other = reference_audition::kirinHops (*measurement, haveCue ? start : 0, haveCue ? end : frames);
         if (!haveCue) measuredPart = reference_audition::CuePart::whole;
         sides.crestName = reference_audition::crestLabel (measurement);
