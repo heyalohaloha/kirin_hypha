@@ -171,6 +171,9 @@ bool AttackComponent::keyPressedV2 (const juce::KeyPress& key)
     if (evidenceV2 && (key == juce::KeyPress::upKey || key == juce::KeyPress::downKey))
     { evidenceScrollV2 = std::clamp (evidenceScrollV2 + (key == juce::KeyPress::downKey ? 28 : -28), 0, 1600); repaint(); return true; }
     if (key != juce::KeyPress::leftKey && key != juce::KeyPress::rightKey && key != juce::KeyPress::homeKey) return false;
+    // Evidence is a frozen readout. Its keys must not select or request
+    // another hit behind that overlay.
+    if (evidenceV2) return true;
     std::vector<KirinSnapshotEventKey> window;
     const auto shape = attack_v2::geometry (getWidth(), getHeight(), presentationContext, chosenBand == 0);
     if (v2->selection.dragging)
