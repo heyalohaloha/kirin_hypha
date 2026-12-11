@@ -178,6 +178,15 @@ void VisualObservation::publish()
     }
     else { timeline.aFingerprint.reset(); timeline.aFingerprintEndTick = -1; }
     timeline.vPairKirin = pairVMeter.window (300);
+    timeline.watchAEnd.retain (timeline.aKirin ? kirinExpected - kirinMeter.pendingSamples() : -1, now);
+    const auto matchedTicks = timeline.aPairTicks && timeline.vPairTicks
+        && timeline.aPairTicks->size() == timeline.vPairTicks->size()
+        && pairATicks.pendingSamples() == pairVTicks.pendingSamples();
+    timeline.watchPairTickEnd.retain (matchedTicks ? pairKirinExpected - pairATicks.pendingSamples() : -1, now);
+    const auto matchedTone = timeline.aPairKirin && timeline.vPairKirin
+        && timeline.aPairKirin->frames == timeline.vPairKirin->frames
+        && pairAMeter.pendingSamples() == pairVMeter.pendingSamples();
+    timeline.watchPairToneEnd.retain (matchedTone ? pairKirinExpected - pairAMeter.pendingSamples() : -1, now);
     ++timeline.revision; dirty = false;
     auto next = std::make_shared<const VisualTimeline> (timeline);
     const juce::ScopedLock lock (snapshotLock); published = std::move (next);
@@ -187,6 +196,7 @@ void VisualObservation::clearMeters()
 {
     pairAMeter.reset(); pairVMeter.reset(); pairKirinExpected = -1;
     pairATicks.reset(); pairVTicks.reset();
+    timeline.watchPairTickEnd = timeline.watchPairToneEnd = {};
     kirin_reference_visual_drop (aMeter); kirin_reference_visual_drop (bMeter);
     aMeter = bMeter = nullptr; expected = -1; completeBin = false; measuring = false;
 }

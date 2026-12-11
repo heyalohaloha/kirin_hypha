@@ -46,6 +46,7 @@ public:
     // interleaved の frames × channels（configure と同じ ch 数）。100 ms がたまるたびに 1 フレームを足す。
     void push (const float* interleaved, int frames) noexcept;
     int framesHeld() const noexcept { return held; }
+    int pendingSamples() const noexcept { return pendingCount; }
     // 直近 wantedFrames フレーム（足りなければあるだけ）の要約。1 フレームも無ければ空。
     std::shared_ptr<const KirinSpectrumWindow> window (int wantedFrames) const;
     // 試験用：最後に足したフレームの 64 帯域（dBFS）と 4 帯域 Balance（dBFS）。

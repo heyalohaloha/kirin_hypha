@@ -329,7 +329,7 @@ impl ReferenceVersionPart {
                 .centers
                 .iter()
                 .zip(pair.a.iter().zip(&pair.v))
-                .any(|(&hz, (a, v))| hz >= nyquist && (!a.is_nan() || !v.is_nan()))
+                .any(|(&hz, (a, v))| hz > nyquist && (!a.is_nan() || !v.is_nan()))
             {
                 return None;
             }
