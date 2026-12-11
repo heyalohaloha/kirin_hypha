@@ -242,8 +242,18 @@ fn weighted_shares(samples: &[f32], rate: u32, channels: usize) -> Option<[Optio
     let mut spectrum = vec![Complex64::default(); SIZE];
     let mut isolated = vec![Complex64::default(); SIZE];
     let mut overlap: [Vec<f64>; BANDS] = std::array::from_fn(|_| vec![0.0; SIZE * channels]);
-    let mut meters: Vec<_> = (0..BANDS)
-        .map(|_| EbuR128::new(channels as u32, rate, Mode::M))
+    // An absent band has no observation or meter. In particular, the
+    // lowest sample rates must not depend on a silence-window report for
+    // bands above Nyquist that were never isolated in this run.
+    let mut meters: Vec<_> = present
+        .into_iter()
+        .map(|available| {
+            if available {
+                EbuR128::new(channels as u32, rate, Mode::M).map(Some)
+            } else {
+                Ok(None)
+            }
+        })
         .collect::<Result<_, _>>()
         .ok()?;
     let mut sums = [0.0; BANDS];
@@ -291,15 +301,19 @@ fn weighted_shares(samples: &[f32], rate: u32, channels: usize) -> Option<[Optio
             while offset < count {
                 let n = (aperture - filled).min(count - offset);
                 for (meter, band) in meters.iter_mut().zip(&overlap) {
-                    meter
-                        .add_frames_f64(&band[offset * channels..(offset + n) * channels])
-                        .ok()?;
+                    if let Some(meter) = meter {
+                        meter
+                            .add_frames_f64(&band[offset * channels..(offset + n) * channels])
+                            .ok()?;
+                    }
                 }
                 offset += n;
                 filled += n;
                 if filled == aperture {
                     for (meter, sum) in meters.iter().zip(&mut sums) {
-                        *sum += aperture as f64 * read_weighted_energy(meter, 100)?;
+                        if let Some(meter) = meter {
+                            *sum += aperture as f64 * read_weighted_energy(meter, 100)?;
+                        }
                     }
                     filled = 0;
                 }
@@ -316,7 +330,9 @@ fn weighted_shares(samples: &[f32], rate: u32, channels: usize) -> Option<[Optio
     if tail_ms > 0 {
         let tail_frames = tail_ms as usize * rate as usize / 1000;
         for (meter, sum) in meters.iter().zip(&mut sums) {
-            *sum += tail_frames as f64 * read_weighted_energy(meter, tail_ms)?;
+            if let Some(meter) = meter {
+                *sum += tail_frames as f64 * read_weighted_energy(meter, tail_ms)?;
+            }
         }
     }
     let total: f64 = sums.iter().sum();
