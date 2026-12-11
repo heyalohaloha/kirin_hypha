@@ -35,6 +35,8 @@ pub mod local_blind_capture_protocol;
 pub mod local_blind_capture_result;
 pub mod log_bands;
 pub mod measure_ab_slots;
+#[path = "measure_analysis/auto_grid.rs"]
+pub mod measure_auto_grid;
 pub mod measure_auto_inventory;
 pub mod measure_completed_document;
 #[path = "measure_analysis/contrast.rs"]
