@@ -422,6 +422,8 @@ impl DevMeasureProbeReservation {
 
     /// Consume the lease without allowing the caller to fabricate a completion.
     pub fn reject(mut self, reason: RunFailure) -> bool {
+        // Retire POST ingress before publishing the terminal outcome.
+        self.owner_live.store(false, Ordering::Release);
         self.completion
             .take()
             .is_some_and(|endpoint| endpoint.fail(reason))
