@@ -146,7 +146,7 @@ struct Sides
     reference_audition::DynamicsHops a, other;
     bool aReady = false;
     const char* crestName = "CREST";
-    double shift = 0.0;  // 比べる側の gain（合わせていなければ 0）
+    double shift = nan;  // NaN = gain unknown; display raw observations but not a matched delta
     const char* letter = "C";
 };
 
@@ -162,10 +162,11 @@ std::vector<Prepared> prepare (const std::vector<Row>& rows, const Sides& sides)
 {
     const auto dash = juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94"));
     std::vector<Prepared> prepared;
+    const bool matched = std::isfinite (sides.shift);
     for (const auto& row : rows)
     {
         Prepared item { row, { reference_audition::rangeOf (sides.a[row.fact]), sides.aReady, 0.0 },
-                        { reference_audition::rangeOf (sides.other[row.fact]), true, row.asHeard ? sides.shift : 0.0 } };
+                        { reference_audition::rangeOf (sides.other[row.fact]), true, row.asHeard && matched ? sides.shift : 0.0 } };
         item.aBar.shown = item.aBar.shown && item.aBar.range.valid();
         item.otherBar.shown = item.otherBar.range.valid();
         item.minimum = row.minimum;
@@ -182,7 +183,7 @@ std::vector<Prepared> prepare (const std::vector<Row>& rows, const Sides& sides)
         const auto value = [&row] (const Bar& bar) { return row.spread ? bar.range.p90 - bar.range.p10 : bar.range.median + bar.shift; };
         item.aText = item.aBar.shown ? valueText (row.unit, value (item.aBar)) : dash;  // 測れていない側は「—」（凡例が A WAITING と言う）
         item.otherText = item.otherBar.shown ? valueText (row.unit, value (item.otherBar)) : dash;
-        if (item.aBar.shown && item.otherBar.shown)
+        if (item.aBar.shown && item.otherBar.shown && (! row.asHeard || matched))
             item.difference = differenceText (row, { value (item.aBar), value (item.otherBar) }, sides.letter[0]);
         prepared.push_back (std::move (item));
     }
@@ -378,7 +379,7 @@ bool paintCueRangeStrips (juce::Graphics& g, juce::Rectangle<float> bounds, cons
     sides.aReady = sides.a.size() > 0;
     const auto gain = comparisonGainDb (state);
     const bool matched = std::isfinite (gain);
-    sides.shift = matched ? gain : 0.0;
+    sides.shift = gain;
     const auto prepared = prepare (rows, sides);
     bool anyHeard = false;
     for (const auto& item : prepared) anyHeard = anyHeard || item.row.asHeard;
@@ -408,7 +409,7 @@ bool paintVersionRangeStrips (juce::Graphics& g, juce::Rectangle<float> area, co
                                                      timeline->pairTickChannels);
     sides.aReady = sides.a.size() > 0;
     sides.letter = "V";
-    sides.shift = std::isfinite (gainDb) ? gainDb : 0.0;
+    sides.shift = gainDb;
     const auto prepared = prepare (rows, sides);
     if (area.getHeight() < 75.0f)
     {
