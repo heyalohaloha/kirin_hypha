@@ -6,7 +6,6 @@ use super::{
 };
 use crate::meter_session::{TimeRawPoint, TimeWirePoint};
 use crate::watch_playback_pass::w5::{meter_window::W5MeasuredPoint, W5Binding};
-use std::io::Read;
 use std::time::Instant;
 
 const FILE: &str = "w5_level_history.json";
@@ -77,44 +76,7 @@ impl Writer {
 
 pub(super) fn read(target: &MeterHistoryTarget, identity: &wire::PreIdentity) -> Option<Envelope> {
     target.post_binding.as_ref()?;
-    let path = target.instance_dir.join(FILE);
-    if !fs::symlink_metadata(&path).ok()?.is_file() {
-        return None;
-    }
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    let file = options.open(&path).ok()?;
-    let metadata = file.metadata().ok()?;
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return None;
-        }
-    }
-    if !metadata.is_file() || metadata.len() > MAX_EXCHANGE_BYTES {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_EXCHANGE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > MAX_EXCHANGE_BYTES {
-        return None;
-    }
-    let envelope: Envelope = serde_json::from_slice(&bytes).ok()?;
+    let envelope: Envelope = wire::read_bounded_json(&target.instance_dir.join(FILE)).ok()?;
     (envelope.schema == SCHEMA
         && envelope.pre_instance == identity.instance_id
         && !envelope.watch_owner.is_empty()
