@@ -117,17 +117,24 @@ fn confirmed_pair(
     snapshot: &MeterSessionSnapshot,
 ) -> Option<time_ffi::PairedBoundary> {
     let exchange = engine.meter_delta_history.as_ref()?;
-    let source = PairSource {
+    let read_source = || PairSource {
         measurement_epoch: snapshot.measurement_epoch,
         generation: snapshot.generation,
         span_token: exchange.time_post_span_token(),
         pairing: exchange.time_authority_revision(),
         playback: engine.watch_playback_pass_id.load(Ordering::Acquire),
     };
+    let source = read_source();
     let pair = time_ffi::paired_boundary_values(engine, snapshot);
-    engine
+    // An authority change may be reported as contention by the acquisition.
+    // That is not permission to replay the held PRE from the retired source.
+    if read_source() != source {
+        return None;
+    }
+    let held = engine
         .reference_pair_hold
-        .resolve(source, pair, Instant::now())
+        .resolve(source, pair, Instant::now());
+    held.filter(|_| read_source() == source)
 }
 
 /// # Safety

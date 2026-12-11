@@ -71,11 +71,14 @@ void AttackComponent::resizeV2()
     if (selectionLaneV2 >= 0 && ! selectionPlotV2.isEmpty())
     {
         const auto plot = shape.lanes[static_cast<std::size_t> (selectionLaneV2)].axis;
-        if (! plot.isEmpty())
+        if (! plot.isEmpty() && plot.getWidth() > 1 && selectionPlotV2.getWidth() > 1)
         {
+            // Match the painted endpoint (right - 1); keep the last usable
+            // scale through a resize that temporarily hides or collapses the lane.
+            const auto factor = static_cast<float> (plot.getWidth() - 1)
+                              / static_cast<float> (selectionPlotV2.getWidth() - 1);
             for (auto& e : v2->selection.frozen)
             {
-                const auto factor = static_cast<float> (plot.getWidth()) / selectionPlotV2.getWidth();
                 e.x = plot.getX() + (e.x - selectionPlotV2.getX()) * factor; e.halfWidth *= factor;
             }
             selectionPlotV2 = plot;
@@ -103,7 +106,7 @@ bool AttackComponent::mouseDownV2 (juce::Point<int> point)
     { v2->selection.live = false; v2->changedSelection(); repaint(); return true; }
     if (chosenBand != 0 && v2->cohort && v2->cohort->header.target == v2->target)
         for (std::size_t i = 0; i < shape.lanes.size(); ++i)
-            if (! shape.lanes[i].axis.isEmpty() && shape.lanes[i].axis.contains (point))
+            if (shape.lanes[i].axis.getWidth() > 1 && shape.lanes[i].axis.contains (point))
             {
                 const auto scale = attack_lanes::scaleFor (attack_lanes::bandLanes[i], v2->target == KIRIN_TARGET_DELTA);
                 std::vector<attack_v2::LocatedEvent> dots;
@@ -121,12 +124,17 @@ bool AttackComponent::mouseDownV2 (juce::Point<int> point)
                         ? location (e.interval.upper.value) : left;
                     dots.push_back ({ v2->cohort->events[hit], (left + right) * .5f, std::abs (right - left) * .5f });
                 }
-                selectionLaneV2 = static_cast<int> (i); selectionPlotV2 = shape.lanes[i].axis;
+                // A click on another value axis is not another click on
+                // the previous lane's cluster, even at the same screen x.
+                const auto lane = static_cast<int> (i);
+                if (selectionLaneV2 != lane) v2->selection.escape();
+                selectionLaneV2 = lane; selectionPlotV2 = shape.lanes[i].axis;
                 v2->selection.begin (dots, static_cast<float> (point.x));
                 if (v2->selection.live) v2->goLive(); else v2->changedSelection();
                 repaint(); return true;
             }
     if (! shape.history.contains (point)) return false;
+    if (selectionLaneV2 >= 0) v2->selection.escape(); // The history uses a time axis.
     selectionLaneV2 = -1; selectionPlotV2 = {};
     v2->selection.begin (attack_v2::visibleEvents (*v2, shape), static_cast<float> (point.x));
     if (v2->selection.live) v2->goLive(); else v2->changedSelection();

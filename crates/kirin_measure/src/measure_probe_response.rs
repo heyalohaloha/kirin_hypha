@@ -218,8 +218,9 @@ fn response_bins(
     let mut x = encode(source);
     let mut y = encode(capture);
     let fft = FftPlanner::<f64>::new().plan_fft_forward(n);
-    fft.process(&mut x);
-    fft.process(&mut y);
+    let mut scratch = vec![Complex::default(); fft.get_inplace_scratch_len()];
+    fft.process_with_scratch(&mut x, &mut scratch);
+    fft.process_with_scratch(&mut y, &mut scratch);
     let peak = x[..=n / 2].iter().map(|z| z.norm()).fold(0.0, f64::max);
     if peak <= f64::EPSILON {
         return Err(ResponseError::NoReference);
@@ -236,13 +237,21 @@ fn response_bins(
             group_delay_seconds: None,
         };
         // A bin with no provable reference content must not be interpolated.
-        let outside_evidence = floors.is_some_and(|floor| {
-            !(RESPONSE_SWEEP_START_HZ..=f64::from(rate) * RESPONSE_SWEEP_RATE_FRACTION)
+        if floors.is_some()
+            && !(RESPONSE_SWEEP_START_HZ..=f64::from(rate) * RESPONSE_SWEEP_RATE_FRACTION)
                 .contains(&hz)
-                || x[i].norm() / n as f64 <= 10.0 * floor.source
-                || y[i].norm() / n as f64 <= 10.0 * floor.capture
+        {
+            previous = None;
+            out.push(bin);
+            continue;
+        }
+        let pre_norm = x[i].norm();
+        let post_norm = y[i].norm();
+        let below_floor = floors.is_some_and(|floor| {
+            pre_norm / n as f64 <= 10.0 * floor.source
+                || post_norm / n as f64 <= 10.0 * floor.capture
         });
-        if outside_evidence || x[i].norm() <= peak * 1.0e-7 || y[i].norm() <= f64::EPSILON {
+        if below_floor || pre_norm <= peak * 1.0e-7 || post_norm <= f64::EPSILON {
             previous = None;
         } else {
             let h = y[i] / x[i] * Complex::from_polar(1.0, TAU * i as f64 * offset / n as f64);
