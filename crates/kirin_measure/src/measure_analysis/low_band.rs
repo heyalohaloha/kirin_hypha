@@ -257,19 +257,15 @@ pub fn coherent_low_harmonics(
     if !(40.0..=160.0).contains(&fundamental_hz) {
         return None;
     }
-    let amplitude = |bin: usize| {
-        let (re, im) = window
-            .iter()
-            .enumerate()
-            .fold((0.0, 0.0), |(re, im), (i, &value)| {
-                let cycles = (i as u64 * bin as u64) % n as u64;
-                let phase = std::f64::consts::TAU * cycles as f64 / n as f64;
-                let (sin, cos) = phase.sin_cos();
-                let value = f64::from(value);
-                (re + value * cos, im - value * sin)
-            });
-        2.0 * re.hypot(im) / n as f64
-    };
+    // Integer-cycle observations already land on exact bins. Use one
+    // rectangular transform for every harmonic, without taper or zero padding.
+    use rustfft::{num_complex::Complex64, FftPlanner};
+    let mut spectrum: Vec<_> = window
+        .iter()
+        .map(|&sample| Complex64::new(f64::from(sample), 0.0))
+        .collect();
+    FftPlanner::new().plan_fft_forward(n).process(&mut spectrum);
+    let amplitude = |bin: usize| 2.0 * spectrum[bin].norm() / n as f64;
     let fundamental = amplitude(fundamental_bin);
     if fundamental < detection_floor {
         return None;
