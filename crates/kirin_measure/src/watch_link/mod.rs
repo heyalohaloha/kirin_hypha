@@ -46,7 +46,9 @@ mod reverse_publication;
 pub use reverse::{CurrentAck, WatchRequest};
 mod spectrum_compare;
 mod spectrum_marks;
+mod spectrum_psb;
 pub use spectrum_marks::SpectrumMarksInput;
+pub use spectrum_psb::PsbInput;
 mod view;
 mod writer;
 
@@ -107,6 +109,7 @@ struct Metadata {
     playback_passes: Option<Arc<PlaybackPasses>>,
     spectrum_compare: Option<Arc<spectrum_compare::StampedCompare>>,
     spectrum_marks: Option<Arc<spectrum_marks::StampedMarks>>,
+    spectrum_psb: Option<Arc<spectrum_psb::StampedPsb>>,
     opened: Option<u64>,
     touched: Option<u64>,
     view: Option<WatchView>,
@@ -273,6 +276,7 @@ impl WatchMetadata {
             if blind || row.opened != opened || row.view != view {
                 row.spectrum_compare = None;
                 row.spectrum_marks = None;
+                row.spectrum_psb = None;
             }
             row.opened = opened;
             row.touched = opened.and(touched);

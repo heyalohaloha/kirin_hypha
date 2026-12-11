@@ -321,6 +321,7 @@ impl Writer {
         {
             spectrum_compare::append(&mut wire, &self.metadata, now, MAX_WATCH_BYTES);
             spectrum_marks::append(&mut wire, &self.metadata, now, MAX_WATCH_BYTES);
+            spectrum_psb::append(&mut wire, &self.metadata, now, MAX_WATCH_BYTES);
         }
         let reverse = (!defer_view).then(|| ReverseProjection {
             published_view: if selected[..count].iter().any(|(name, _)| *name == "view") {
