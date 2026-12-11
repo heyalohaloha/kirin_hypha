@@ -39,6 +39,7 @@ void VisualObservation::configure (double sampleRate, int channels)
     const juce::ScopedLock lock (controlLock);
     if (configuredRate == rate && configuredChannels == channels) return;
     accepting.store (false, std::memory_order_release);
+    boardWanted.store (false, std::memory_order_release);
     configuredRate = rate; configuredChannels = channels;
     generation.fetch_add (1, std::memory_order_acq_rel);
     formatChanges.fetch_add (1, std::memory_order_release);  // A FROM START は形式が替わった時に空にする
@@ -58,6 +59,7 @@ void VisualObservation::pauseAdmission()
 {
     const juce::ScopedLock lock (controlLock);
     paused = true; accepting.store (false, std::memory_order_release);
+    boardWanted.store (false, std::memory_order_release);
     generation.fetch_add (1, std::memory_order_acq_rel);
     admission.reset();
     notify();
@@ -334,7 +336,7 @@ void VisualObservation::run()
         next.aligned = next.aligned && sourceUnchanged;
         const bool bindingChanged = timeline.binding.key != next.key
             || timeline.binding.aligned != next.aligned;
-        bool wanted = false, pairWanted = false;
+        bool wanted = false, pairWanted = false, requestBoard = false;
         {
             const juce::ScopedLock lock (controlLock);
             if(requestedGeneration!=generation.load(std::memory_order_acquire)) { board.retire(); continue; }
@@ -376,11 +378,13 @@ void VisualObservation::run()
                 generation.fetch_add (1, std::memory_order_acq_rel);
             if (workerGeneration != generation.load (std::memory_order_acquire))
             { clearMeters(); kirinMeter.reset(); targetPeaks->reset(); printMeter.reset(); aSongMeter.interrupt(); ++timeline.pass; dirty = true; workerGeneration = generation.load (std::memory_order_acquire); }
+            if (! job) job = admission;
+            requestBoard = timeline.observing && !next.hidden && next.source
+                && timeline.binding.boardRole != 0 && analysis->current (job);
+            // Use the existing visibility/admission serialization. A stale
+            // worker iteration cannot restore demand after hide or pause.
+            boardWanted.store (requestBoard, std::memory_order_release);
         }
-        if(!job) { const juce::ScopedLock lock(controlLock); job=admission; }
-        const bool requestBoard = timeline.observing && timeline.binding.source
-            && timeline.binding.boardRole != 0 && analysis->current (job);
-        boardWanted.store (requestBoard, std::memory_order_release);
         auto demand = requestBoard ? ReferenceBoardObservation::Demand { workerGeneration, timeline.binding.boardRole, 0, 0 }
                                    : ReferenceBoardObservation::Demand {};
         if (demand.role != timeline.binding.boardRole || !timeline.pairedObserving) demand = {};
