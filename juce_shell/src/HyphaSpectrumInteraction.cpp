@@ -206,6 +206,7 @@ void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
             markedDelta = pendingDelta;
             markedDeltaValid = pendingDeltaValid;
             markedEnd = (havePendingSnapshot ? pendingSnapshot : snapshot).presentation_end_samples;
+            markedContinuity = spectrumContinuity;
             haveMark = true;
         }
         else
@@ -254,7 +255,7 @@ bool SpectrumComponent::captureWatchLowPeaks (KirinWatchSpectrumLowPeaksV1& out)
 bool SpectrumComponent::captureWatchMarks (KirinWatchSpectrumMarksV1& out) const noexcept
 {
     if (! isShowing() || absoluteObservation || psbObservation || midSideObservation
-        || ! currentSnapshotValid() || ! signalActive || ! haveSnapshot
+        || ! currentSnapshotValid() || ! signalActive || ! haveSnapshot || spectrumContinuity == 0
         || !(snapshot.max_hz > snapshot.min_hz)) return false;
     out.sample_rate = snapshot.sample_rate;
     out.min_hz = snapshot.min_hz;
@@ -267,17 +268,20 @@ bool SpectrumComponent::captureWatchMarks (KirinWatchSpectrumMarksV1& out) const
     {
         const auto x = spectrum_geometry::clampToBandCentreRange (
             spectrum_geometry::normalisedXForFrequency (focusFrequencyHz, snapshot.min_hz, snapshot.max_hz));
-        const auto available = focusTrail->size();
+        size_t first = 0;
+        while (first < focusTrail->size() && focusTrail->endpointAt (first) < watchSegmentStart)
+            ++first;
+        const auto available = focusTrail->size() - first;
         const auto count = std::min (available, static_cast<size_t> (KIRIN_WATCH_FOCUS_TRAIL_CAPACITY));
         for (size_t i = 0; i < count; ++i)
         {
-            const auto at = count > 1 ? i * (available - 1) / (count - 1) : available - 1;
+            const auto at = first + (count > 1 ? i * (available - 1) / (count - 1) : available - 1);
             out.trail_end[i] = focusTrail->endpointAt (at);
             out.trail_db[i] = focusTrail->valueAt (at, x);
         }
         out.trail_count = static_cast<uint32_t> (count);
     }
-    if (haveMark)
+    if (haveMark && markedContinuity == spectrumContinuity && markedEnd >= watchSegmentStart)
     {
         out.have_mark = 1;
         out.mark_end = markedEnd;
