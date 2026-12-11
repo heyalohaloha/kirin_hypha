@@ -249,15 +249,17 @@ Snapshot ReferenceComparisonController::snapshot()
         && viewedMap.mapPosition (viewedMap.hostPosition, visualPosition))
         result.visualPositionSeconds = double (visualPosition) / viewedMap.hostRate;
     result.cuePlayheadSeconds = viewedMap.cuePlayheadSeconds;  // C の画面の Cue の時間軸
-    if (viewedMap.hidden || (result.visualTimeline && result.visualTimeline->binding.key != viewedMap.key))
+    if (viewedMap.hidden || !viewedMap.aligned
+        || (result.visualTimeline && result.visualTimeline->binding.key != viewedMap.key))
     {
-        // 見ている役の図（V の時間軸）は外し、A の値（C・B の画面のスペクトルと範囲の帯、V の AUTO の指紋）は残す。
-        // 2026-10-04 までは Balance の計測があるか（A が鳴っていれば真）で決めていた。
+        // 旧役と組にした値は外し、独立した A のスペクトル・帯・指紋だけを残す。
         if (result.visualTimeline && result.visualTimeline->hasAData())
         {
             auto aOnly = std::make_shared<VisualTimeline> (*result.visualTimeline);
             aOnly->binding = {}; aOnly->bins.clear(); aOnly->hop = 0;
             aOnly->pairedObserving = false;
+            aOnly->aPairKirin.reset(); aOnly->vPairKirin.reset();
+            aOnly->aPairTicks.reset(); aOnly->vPairTicks.reset(); aOnly->pairTickChannels = 0;
             result.visualTimeline = std::shared_ptr<const VisualTimeline> (std::move (aOnly));
         }
         else result.visualTimeline.reset();
