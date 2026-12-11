@@ -310,12 +310,16 @@ void VisualObservation::run()
                     if (sourceAvailable && (readerKey != next.key || !reader))
                     { reader = revision_detail::snapshotReader (formats, *next.source); readerKey = next.key; }
                     std::int64_t position = 0;
-                    if (reader && sourceAvailable && next.mapPosition (block.position, position))
+                    const auto end = VisualTimeline::outputSample (next.source->audio.totalSampleFrames,
+                        next.source->audio.sampleRateHz, next.hostRate);
+                    if (reader && sourceAvailable && next.mapPosition (block.position, position)
+                        && position >= 0 && position < end)
                     {
+                        const auto pairedFrames = static_cast<int> (juce::jmin<std::int64_t> (block.frames, end - position));
                         decoded = true;
-                        for (int offset = 0; offset < block.frames && decoded; offset += 256)
+                        for (int offset = 0; offset < pairedFrames && decoded; offset += 256)
                         {
-                            const auto frames = juce::jmin (256, block.frames-offset);
+                            const auto frames = juce::jmin (256, pairedFrames-offset);
                             decoded = readReferenceVisualAudio (*reader, position+offset, frames, int (next.hostRate),
                                 next.channels, bAudio, scratch, [this, epoch, &job] (const auto& convert) {
                                     const juce::ScopedLock lock (controlLock);
