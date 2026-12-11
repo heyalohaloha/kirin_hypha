@@ -280,7 +280,7 @@ bool KirinHyphaEditor::refreshAnalysisViews (
         if (psb)
         {
             KirinPsbView frame {};
-            if (processorRef.pollPsb (frame)) spectrumView.setPsbSnapshot (frame);
+            if (processorRef.pollPsb (frame, watchWindowId)) spectrumView.setPsbSnapshot (frame);
         }
         else
         {

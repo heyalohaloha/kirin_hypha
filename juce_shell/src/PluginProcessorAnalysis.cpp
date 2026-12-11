@@ -244,11 +244,18 @@ bool KirinHyphaProcessorBase::attackStats (KirinAttackStats& out) const
         && kirin_hypha_attack_stats (hyphaHandle, &out);
 }
 
-bool KirinHyphaProcessorBase::pollPsb (KirinPsbView& out) const
+bool KirinHyphaProcessorBase::pollPsb (KirinPsbView& out, uint64_t watchWindow) const
 {
     const juce::ScopedLock sl (handleLock);
-    return role == Role::Post && hyphaHandle != nullptr
-        && kirin_hypha_poll_psb (hyphaHandle, &out);
+    if (role != Role::Post || hyphaHandle == nullptr) return false;
+    const bool got = kirin_hypha_poll_psb (hyphaHandle, &out);
+    if (watchWindow != 0 && watchWindows.selectedId() == watchWindow)
+    {
+        const bool current = got && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+            && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+        kirin_hypha_watch_spectrum_psb (hyphaHandle, current ? &out : nullptr, current ? sizeof (out) : 0);
+    }
+    return got;
 }
 
 bool KirinHyphaProcessorBase::setSpectrumChannelMode (uint8_t channelMode)
@@ -323,6 +330,7 @@ bool KirinHyphaProcessorBase::pollMidSideSpectrum (KirinMidSideSpectrumView& out
         return false;
     const juce::ScopedLock sl (handleLock);
     uint64_t ignored = 0;
+    if (hyphaHandle != nullptr) kirin_hypha_watch_spectrum_psb (hyphaHandle, nullptr, 0);
     return hyphaHandle != nullptr
         && kirin_hypha_poll_mid_side_spectrum_continuous (hyphaHandle, &out,
                                                        continuity != nullptr ? continuity : &ignored);
