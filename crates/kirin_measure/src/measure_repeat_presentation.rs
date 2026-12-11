@@ -24,25 +24,40 @@ impl RepeatUnit {
 
 /// Validate explicit repeat spreads without inferring a spread where the
 /// document does not contain one. Unknown units keep their own policies.
-fn accepts_declared_spread(unit: &str, state: MeasureState, spread: Option<f64>) -> bool {
-    if state != MeasureState::Measured {
-        return true;
+fn declared_spread_limit(id: &str, unit: &str, sample_rate_hz: u32) -> Option<f64> {
+    match (id, unit.trim()) {
+        (_, "dB" | "dBu" | "dBFS" | "dBTP") => Some(RepeatUnit::AmplitudeDb.display_spread_limit()),
+        (_, "°" | "deg") => Some(RepeatUnit::PhaseDegrees.display_spread_limit()),
+        (_, "sample" | "samples") => Some(RepeatUnit::TimeSamples.display_spread_limit()),
+        ("phase", "rad") => Some(RepeatUnit::PhaseDegrees.display_spread_limit().to_radians()),
+        ("group_delay", "s") => {
+            Some(RepeatUnit::TimeSamples.display_spread_limit() / f64::from(sample_rate_hz))
+        }
+        ("group_delay", "ms") => Some(
+            1_000.0 * RepeatUnit::TimeSamples.display_spread_limit() / f64::from(sample_rate_hz),
+        ),
+        _ => None,
     }
-    let unit = match unit.trim() {
-        "dB" | "dBu" | "dBFS" | "dBTP" => RepeatUnit::AmplitudeDb,
-        "°" | "deg" => RepeatUnit::PhaseDegrees,
-        "sample" | "samples" => RepeatUnit::TimeSamples,
-        _ => return true,
-    };
-    spread.is_none_or(|reported| reported <= unit.display_spread_limit())
 }
 
-pub(crate) fn valid_metric_spreads(metric: &crate::measure_export::Metric) -> bool {
-    accepts_declared_spread(&metric.unit, metric.state, metric.spread)
+pub(crate) fn valid_metric_spreads(
+    metric: &crate::measure_export::Metric,
+    sample_rate_hz: u32,
+) -> bool {
+    if sample_rate_hz == 0 {
+        return false;
+    }
+    let Some(limit) = declared_spread_limit(&metric.id, &metric.unit, sample_rate_hz) else {
+        return true;
+    };
+    let accepted = |state, spread: Option<f64>| {
+        state != MeasureState::Measured || spread.is_none_or(|reported| reported <= limit)
+    };
+    accepted(metric.state, metric.spread)
         && metric
             .curve
             .iter()
-            .all(|point| accepts_declared_spread(&metric.unit, point.state, point.spread))
+            .all(|point| accepted(point.state, point.spread))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
