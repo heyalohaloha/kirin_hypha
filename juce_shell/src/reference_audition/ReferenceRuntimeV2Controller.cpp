@@ -140,7 +140,6 @@ namespace hypha::reference_audition
         metricObservationEnabled.store (enabled, std::memory_order_release);
         notify();
     }
-
     Snapshot RuntimeV2Controller::snapshot() const
     {
         const juce::ScopedLock lock (stateLock);
@@ -296,8 +295,28 @@ namespace hypha::reference_audition
                 && (!heldSelection.facts.reattachAudibleGate
                     || reattachAudibleToken.load (std::memory_order_acquire) != *heldSelection.facts.reattachAudibleGate)
                 && ReferenceVersionReattachIntent::Clock::now() < *heldSelection.facts.reattachDeadline));
-        result.blindPhase = blindState.phase;
-        result.activeBlindStimulus = blindState.activeStimulus;
+        if (versionComparison && !result.selectionRetargeting && blindState.phase == BlindPhase::inactive)
+        {
+            const auto now = ReferenceVersionReattachIntent::Clock::now();
+            if (versionReattachIntent && versionReattachIntent->intent.waiting (requestedSelection.generation, now))
+            {
+                result.watchVersionMedia = 1u;
+                result.watchVersionRemainingMs = static_cast<uint32_t> (std::chrono::duration_cast<std::chrono::milliseconds> (versionReattachIntent->intent.expiry - now).count());
+            }
+            if (heldSelection.valid && heldSelection.facts.reattachDeadline && heldSelection.facts.reattachAudibleGate
+                && reattachAudibleToken.load (std::memory_order_acquire) == *heldSelection.facts.reattachAudibleGate && result.bSelected)
+                result.watchVersionMedia = 3u;
+            else if (heldSelection.valid && heldSelection.facts.reattachDeadline && now < *heldSelection.facts.reattachDeadline && publishedReady)
+            {
+                result.watchVersionMedia = 2u;
+                result.watchVersionRemainingMs = static_cast<uint32_t> (std::chrono::duration_cast<std::chrono::milliseconds> (*heldSelection.facts.reattachDeadline - now).count());
+            }
+            if (result.rejectionCode == "reference_reattach_choose_source") result.watchVersionMedia = 4u;
+            if (result.rejectionCode == "reference_source_audio_mismatch") result.watchVersionContent = 2u;
+            else if (publishedReady && publishedSource && publishedSource->sourceFileSha256.length() == 64
+                && publishedSource->sourcePcmSha256.length() == 64 && result.sourceKind == "work_version") result.watchVersionContent = 1u;
+        }
+        result.blindPhase = blindState.phase; result.activeBlindStimulus = blindState.activeStimulus;
         result.pendingBlindStimulus = blindState.pendingStimulus;
         result.answeredBlindStimulus = blindState.answeredStimulus;
         const auto minimumFrames = blindState.wholeSong ? static_cast<std::uint64_t> (blindState.aSampleRateHz) * 3 : 1;
