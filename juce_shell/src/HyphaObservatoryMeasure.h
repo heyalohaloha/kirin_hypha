@@ -26,7 +26,7 @@ public:
             measureAbControlsReady = true;
             for (auto* button : { &measureAbA, &measureAbB, &measureAbViewButton })
             {
-                styleButton (*button);
+                button->setMouseCursor (juce::MouseCursor::PointingHandCursor);
                 addChildComponent (*button);
             }
             measureAbA.setComponentID ("measure-response-pin-a");
@@ -69,7 +69,7 @@ public:
         if (! measureFileControlReady)
         {
             measureFileControlReady = true;
-            styleButton (measureFileButton);
+            measureFileButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
             addChildComponent (measureFileButton);
             measureFileButton.setComponentID ("measure-save-result");
             measureFileButton.onClick = [this]
