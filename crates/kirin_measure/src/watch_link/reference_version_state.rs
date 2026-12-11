@@ -112,11 +112,14 @@ impl ReferenceVersionStateInput {
                 },
                 candidate_key: candidate.as_ref().map(|v| v.0.clone()),
                 rank: candidate.as_ref().map(|v| v.1),
-                confidence: candidate.and(
-                    (0.0..=1.0)
-                        .contains(&self.confidence)
-                        .then(|| (self.confidence * 10000.0).round() / 10000.0),
-                ),
+                confidence: candidate.and((0.0..=1.0).contains(&self.confidence).then(|| {
+                    let value = (self.confidence * 10000.0).round() / 10000.0;
+                    if value == 0.0 {
+                        0.0
+                    } else {
+                        value
+                    }
+                })),
             },
             switching: Switch {
                 switch_state: match self.switching {
