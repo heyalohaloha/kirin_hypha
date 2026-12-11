@@ -72,8 +72,9 @@ pub(super) struct VersionKey {
 
 impl VersionKey {
     pub(super) fn same_control(&self, other: &Self) -> bool {
+        let companion = matches!((self.group, other.group), (2, 3) | (3, 2));
         self.alignment == other.alignment
-            && self.group == other.group
+            && (self.group == other.group || companion)
             && self.channels == other.channels
             && self.level == other.level
             && self.gain == other.gain
@@ -150,11 +151,12 @@ pub struct ReferenceVersionPart {
 }
 
 type Metric = (&'static str, f32, f32);
+type MetricGroup = (&'static str, u32, u32, &'static [Metric]);
 const LW: Metric = ("lufs_s", -150.0, 60.0);
 const CREST: Metric = ("crest", 0.0, 150.0);
 
-fn group(code: u8) -> Option<(&'static str, u32, u32, &'static [Metric])> {
-    Some(match code {
+fn group(code: u8) -> Option<MetricGroup> {
+    let spec: MetricGroup = match code {
         0 => ("state", 0, 1, &[]),
         1 => ("tone", 64, 64, &[("median", -300.0, 120.0)]),
         2 => (
@@ -177,7 +179,8 @@ fn group(code: u8) -> Option<(&'static str, u32, u32, &'static [Metric])> {
             &[("width_percent", 0.0, 150.0), ("correlation", -1.0, 1.0)],
         ),
         _ => return None,
-    })
+    };
+    Some(spec)
 }
 
 fn statistics(values: [f64; 3], lo: f32, hi: f32) -> Option<Option<[f64; 3]>> {

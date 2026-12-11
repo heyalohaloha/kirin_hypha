@@ -54,6 +54,7 @@ struct Transfer {
 struct Cursor {
     last: Option<Source>,
     active: Option<Transfer>,
+    barrier: u64,
 }
 
 #[derive(Clone, Default)]
@@ -78,6 +79,7 @@ impl Cursor {
         offer: &SeriesOffer<'_>,
         names: (&str, &str),
         available: Option<Source>,
+        barrier: u64,
     ) {
         let Some(revision) = offer.revision else {
             *self = Self::default();
@@ -103,6 +105,19 @@ impl Cursor {
                 value,
             )
         };
+        // A clear can be followed by new data before the writer's next
+        // wake. Never miss the explicit withdrawal or finish old fragments.
+        if self.barrier != barrier {
+            self.active = None;
+            if self.last.is_some() {
+                if fits(wire, "null") {
+                    self.last = None;
+                    self.barrier = barrier;
+                }
+                return;
+            }
+            self.barrier = barrier;
+        }
         let available = available.filter(|item| item.revision() == revision);
         if self.last.as_ref().is_some_and(|prior| {
             available
@@ -172,7 +187,9 @@ impl SeriesWire {
             .as_ref()
             .filter(|stamp| stamp.live(offer.now))
             .map(|stamp| Source::Version(Arc::clone(&stamp.value)));
-        self.balance.push(wire, &offer, BALANCE, balance);
-        self.version.push(wire, &offer, VERSION, version);
+        self.balance
+            .push(wire, &offer, BALANCE, balance, offer.source.balance_barrier);
+        self.version
+            .push(wire, &offer, VERSION, version, offer.source.version_barrier);
     }
 }
