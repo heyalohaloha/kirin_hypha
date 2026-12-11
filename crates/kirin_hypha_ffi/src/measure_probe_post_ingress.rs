@@ -188,15 +188,16 @@ pub(super) fn prepare(
 
 impl PostIngress {
     /// Single POST audio producer only, with PCM already admitted by the
-    /// independent route/mute gate. `first_frame` is relative to this capture;
-    /// it is never inferred from how much data the worker managed to read.
+    /// independent route/mute gate. The callback's clear receipt is consumed:
+    /// a subsequent reservation for the same route must not replay it.
+    /// `first_frame` is relative to this capture, never inferred from read progress.
     pub fn push(
         &mut self,
         binding: ProbeRunBinding,
         first_frame: u64,
         channels: usize,
         callback_ns: u64,
-        cleared_output: &PostCaptureClear,
+        cleared_output: PostCaptureClear,
         pcm: &[f32],
     ) -> bool {
         if !self.state.owner_live.load(Ordering::Acquire) {
