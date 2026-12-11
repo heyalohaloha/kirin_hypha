@@ -150,9 +150,11 @@ void ReferenceComparisonController::settleSwitchBack()
 }
 
 // 仕様 A：鳴っている役はそのまま（利用者が選んで聴いている）。A に戻っている選択と、押した後の待ちを忘れる。
-void ReferenceComparisonController::cancelVersionMediaReattach() noexcept
+void ReferenceComparisonController::cancelVersionMediaReattach (const void* editor) noexcept
 {
     const juce::ScopedLock transaction (targetChoiceLock);
+    // A DAW can leave a retired editor hidden or destroy it after opening its successor.
+    if (editor != nullptr && presentingEditor != nullptr && presentingEditor != editor) return;
     if (!version.cancelVersionReattach()) return;
     if (pendingSlot() == 1) clearPendingAudition();
     if (!version.outputSelected())

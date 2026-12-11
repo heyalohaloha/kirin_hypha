@@ -17,8 +17,8 @@ KirinHyphaEditor::~KirinHyphaEditor()
     processorRef.vuLive().setEnabled (false);
     setConstrainer (nullptr); // the size rule is a member and goes before the base editor
     pairPreview.reset();
+    processorRef.cancelReferenceMediaReattach (this);
     processorRef.setReferenceViewPresented (false, this);
-    processorRef.cancelReferenceMediaReattach();
     releaseAppearanceVisibility();
     commitEditorSizeStateIfSettled (true);
     tooltip.setLookAndFeel (nullptr);
@@ -69,8 +69,8 @@ void KirinHyphaEditor::timerCallback()
         pairPreview.reset();
         pairPreviewShown = {};
         pairPreviewObservedGeneration = 0;
+        processorRef.cancelReferenceMediaReattach (this);
         processorRef.setReferenceViewPresented (false, this);
-        processorRef.cancelReferenceMediaReattach();
         processorRef.vuLive().setEnabled (false);
         processorRef.setPreSharpObservationEnabled (false);
        #if ! KIRIN_HYPHA_PRE_DISPLAY
