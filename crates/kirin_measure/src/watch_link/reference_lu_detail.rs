@@ -105,12 +105,14 @@ impl WatchMetadata {
             .and_then(|p| {
                 let zero = number(p.zero_lufs);
                 let value = |i: usize| {
-                    let absolute = p.levels[i];
+                    let absolute_lufs = p.levels[i].and_then(number);
                     Level {
-                        absolute_lufs: absolute.and_then(number),
-                        delta_lu: absolute
+                        absolute_lufs,
+                        // Preserve full input precision, but a rejected observation cannot supply a delta.
+                        delta_lu: absolute_lufs
                             .zip(zero)
-                            .and_then(|(level, _)| number(level - p.zero_lufs)),
+                            .and_then(|_| p.levels[i])
+                            .and_then(|level| number(level - p.zero_lufs)),
                     }
                 };
                 let [low, med, high] = p.set_band;
