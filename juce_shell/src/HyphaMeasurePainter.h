@@ -12,6 +12,11 @@ constexpr Mode selectedMode (bool sound, bool signal) noexcept
     return sound ? Mode::sound : signal ? Mode::signal : Mode::automatic;
 }
 
+inline int modeControlWidth (int available) noexcept
+{
+    return juce::jmin (available, available < 326 ? 144 : 210);
+}
+
 void attachControls (juce::Component&, juce::TextButton&, juce::TextButton&, juce::TextButton&);
 void layoutControls (juce::Rectangle<int>, bool, juce::TextButton&, juce::TextButton&, juce::TextButton&);
 void paint (juce::Graphics&, juce::Rectangle<int>, bool sound, bool signal,

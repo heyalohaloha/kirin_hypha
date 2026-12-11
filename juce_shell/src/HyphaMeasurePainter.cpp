@@ -367,7 +367,7 @@ void attachControls (juce::Component& view, juce::TextButton& a, juce::TextButto
 void layoutControls (juce::Rectangle<int> body, bool visible, juce::TextButton& a, juce::TextButton& s, juce::TextButton& g)
 {
     auto row = body.reduced (8).removeFromTop (26);
-    row = row.removeFromRight (juce::jmin (210, row.getWidth()));
+    row = row.removeFromRight (modeControlWidth (row.getWidth()));
     const auto width = row.getWidth() / 3;
     for (auto* b : { &a, &s, &g })
     {
