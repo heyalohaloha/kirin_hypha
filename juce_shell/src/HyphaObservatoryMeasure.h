@@ -10,7 +10,11 @@ public:
     {
         if (measureDisclosureBlocked == blocked) return;
         measureDisclosureBlocked = blocked;
-        if (blocked) clearMeasureTransientPresentation();
+        if (blocked)
+        {
+            clearMeasureTransientPresentation();
+            setMeasureFilePresentation (0);
+        }
         repaint();
     }
     bool measureSoundSelected() const noexcept
@@ -104,7 +108,8 @@ public:
 
     bool measureFilePresented() const noexcept
     {
-        return selectedDomain == Domain::measure && role == Role::post && ! recordDisplayShowing();
+        return selectedDomain == Domain::measure && role == Role::post
+            && ! measureDisclosureBlocked && ! recordDisplayShowing();
     }
     std::uint64_t measureFileOverflowToken() const noexcept
     {
