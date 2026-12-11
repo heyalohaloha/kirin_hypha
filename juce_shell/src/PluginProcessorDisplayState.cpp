@@ -34,6 +34,13 @@ void KirinHyphaProcessorBase::setObservatoryTimeRangePreference (uint8_t value)
         updateHostDisplay (ChangeDetails {}.withNonParameterStateChanged (true));
 }
 
+void KirinHyphaProcessorBase::setMeasureModePreference (uint8_t mode)
+{
+    if (role == Role::Post && mode <= 2u
+        && preferredMeasureMode.exchange (mode, std::memory_order_acq_rel) != mode)
+        updateHostDisplay (ChangeDetails {}.withNonParameterStateChanged (true));
+}
+
 void KirinHyphaProcessorBase::setMeterContextPreference (
     hypha::meter_context::MeterContext value, bool notifyHost)
 {

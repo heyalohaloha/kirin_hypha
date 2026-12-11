@@ -278,6 +278,8 @@ public:
     void setObservatoryDomainPreference (uint8_t value);
     void setObservatoryTargetPreference (uint8_t value);
     void setObservatoryTimeRangePreference (uint8_t value);
+    uint8_t measureModePreference() const noexcept { return preferredMeasureMode.load (std::memory_order_acquire); }
+    void setMeasureModePreference (uint8_t mode);
     hypha::meter_context::MeterContext meterContextPreference() const
     {
         return hypha::meter_context::contextFromState (
@@ -459,6 +461,7 @@ private:
     std::atomic<uint8_t> preferredSpectrumSize { 3 };      // new/no-size state opens at 200%
     // Packed into one atomic so a concurrent host state read can never persist mismatched axes.
     std::atomic<uint32_t> preferredEditorSize { (600u << 16u) | 400u }; // DisplayState v3
+    std::atomic<uint8_t> preferredMeasureMode { 0 }; // MEASURE display only; AUTO page, never a run
     std::atomic<uint8_t> preferredObservatoryDomain { 0 }; // DisplayState v2; LEVEL
     std::atomic<uint8_t> preferredObservatoryTarget { 0 }; // DisplayState v2; absolute
     std::atomic<uint8_t> preferredObservatoryTimeRange { 0 }; // DisplayState v2; 30 s

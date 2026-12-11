@@ -1,5 +1,14 @@
 // Included inside HyphaObservatoryView; used by the editor's message thread.
 public:
+    void restoreMeasureMode (std::uint8_t mode)
+    {
+        if (role != Role::post || mode > 2u || displayedMeasureMode == mode) return;
+        auto& button = mode == 1u ? measureSound : mode == 2u ? measureSignal : measureAuto;
+        button.setToggleState (true, juce::dontSendNotification);
+        adoptMeasureMode (mode);
+    }
+    std::function<void (std::uint8_t)> onMeasureModeChanged;
+
     void setMeasureStatusCaption (juce::String caption)
     {
         if (caption == measureStatusCaption) return;
@@ -170,9 +179,25 @@ private:
     {
         measure_face::attachControls (*this, measureAuto, measureSound, measureSignal);
         for (auto* button : { &measureAuto, &measureSound, &measureSignal })
-            button->onClick = [this] { clearMeasureTransientPresentation(); resized(); repaint(); };
+            button->onClick = [this]
+            {
+                const auto mode = std::uint8_t (measureSound.getToggleState() ? 1u
+                                            : measureSignal.getToggleState() ? 2u : 0u);
+                if (displayedMeasureMode == mode) return;
+                adoptMeasureMode (mode);
+                if (onMeasureModeChanged) onMeasureModeChanged (mode);
+            };
     }
 
+    void adoptMeasureMode (std::uint8_t mode)
+    {
+        displayedMeasureMode = mode;
+        clearMeasureTransientPresentation();
+        resized();
+        repaint();
+    }
+
+    std::uint8_t displayedMeasureMode = 0;
     KirinMeasureSoundView measureSoundSnapshot {};
     juce::String measureSoundMissing;
     juce::String measureStatusCaption { "STATE UNKNOWN" };

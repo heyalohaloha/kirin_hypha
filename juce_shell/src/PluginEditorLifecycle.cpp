@@ -87,6 +87,7 @@ void KirinHyphaEditor::timerCallback()
         return;
     }
     const bool measureShown = isPost && observatoryView.domain() == hypha::observatory::Domain::measure;
+    if (measureShown) observatoryView.restoreMeasureMode (processorRef.measureModePreference());
     const bool measureMayDisclose = measureShown && ! informationBlockedByBlind();
     observatoryView.setMeasureDisclosureBlocked (measureShown && ! measureMayDisclose);
     if (measureMayDisclose)
