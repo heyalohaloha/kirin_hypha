@@ -2,6 +2,10 @@
 #include "HyphaObservatoryResizeContract.h"
 #include "HyphaMetricReferenceZero.h"
 #include "HyphaReferenceLuProjection.h"
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+ #include "HyphaReferenceCompareFacts.h"
+ #include "HyphaReferenceComponent.h"
+#endif
 #include "kirin_hypha_vu_calibration_ffi.h"
 #include "kirin_hypha_watch_metadata.h"
 #include <algorithm>
@@ -197,6 +201,88 @@ void KirinHyphaProcessorBase::setReferenceMetricObservationEnabled (bool enabled
     requestServiceTimer();
 }
 
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+namespace
+{
+juce::String referenceCompareKey (const hypha::reference_audition::Snapshot& snapshot)
+{
+    const auto& c = snapshot.checkSelection ? *snapshot.checkSelection : snapshot;
+    const auto field = [] (const juce::String& text)
+    { return juce::String (text.length()) + ":" + text; };
+    const auto windows = snapshot.visualPreferences ? snapshot.visualPreferences->aWindows()
+                                                     : hypha::reference_audition::AWindowChoices {};
+    const auto song = snapshot.visualPreferences && snapshot.visualPreferences->checkSong();
+    return field (snapshot.selectedSongSetId) + field (snapshot.selectedSongId)
+        + field (c.checkId) + field (c.candidateId) + field (c.cueId)
+        + field (snapshot.comparisonMode) + ":" + juce::String (static_cast<int> (windows.of (2)))
+        + ":" + juce::String (windows.secondsOf (2)) + (song ? ":song" : ":cue");
+}
+}
+#endif
+
+void KirinHyphaProcessorBase::clearReferenceCompareWatch()
+{
+    const juce::ScopedTryLock guard (handleLock);
+    if (!guard.isLocked()) return;
+    if (hyphaHandle != nullptr && referenceLuStamp.handle == hyphaHandle
+        && referenceLuStamp.engine == analysisApplication.generation())
+        kirin_hypha_watch_set_reference_compare (hyphaHandle, 0, 0, 0, nullptr, 0);
+    referenceComparePendingClear = false;
+}
+
+void KirinHyphaProcessorBase::stageReferenceCompareWatch (
+    const hypha::reference_ui::State* state, const hypha::reference_audition::Snapshot* snapshot,
+    const void* editor)
+{
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+    const auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+    if (manager == nullptr || !manager->isThisTheMessageThread() || role != Role::Post) return;
+    const auto invalidate = [&]
+    {
+        if (referenceCompareStage.editor != editor) return;
+        referenceCompareStage = {};
+        referenceComparePendingClear = true;
+        clearReferenceCompareWatch();
+    };
+    if (editor == nullptr || state == nullptr || snapshot == nullptr || !referenceLuAllowed()
+        || !state->libraryReceived || !state->separateComparisons || state->comparisonSlot != 2
+        || snapshot->blindPhase != hypha::reference_audition::BlindPhase::inactive
+        || !state->visualTimeline || state->visualTimeline != snapshot->visualTimeline)
+    { invalidate(); return; }
+
+    const auto& c = snapshot->checkSelection ? *snapshot->checkSelection : *snapshot;
+    const auto& binding = state->visualTimeline->binding;
+    if (binding.hidden || binding.source == nullptr || c.checkId.isEmpty()
+        || binding.checkId != c.checkId || binding.presetId != c.presetId)
+    { invalidate(); return; }
+    const auto key = referenceCompareKey (*snapshot);
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (referenceCompareStage.key != key)
+    {
+        referenceCompareStage = {};
+        referenceComparePendingClear = true;
+        clearReferenceCompareWatch();
+    }
+    if (referenceCompareStage.editor == editor && now - referenceCompareStage.stagedAtMs < 500.0) return;
+    std::uint64_t engine = 0;
+    {
+        const juce::ScopedTryLock guard (handleLock);
+        if (!guard.isLocked()) return;
+        engine = hyphaHandle && analysisApplication.isReady() ? analysisApplication.generation() : 0;
+    }
+    if (engine == 0) { invalidate(); return; }
+    const auto facts = hypha::reference_ui::watchCompareFacts (*state);
+    referenceCompareStage = { editor, key, now, engine, facts.scope, facts.level, facts.values };
+    if (facts.scope == 0 || facts.level == 0)
+    {
+        referenceComparePendingClear = true;
+        clearReferenceCompareWatch();
+    }
+#else
+    juce::ignoreUnused (state, snapshot, editor);
+#endif
+}
+
 void KirinHyphaProcessorBase::serviceReferenceMetrics()
 {
     if (!metricChainDemand.serviceDue()) return;
@@ -251,7 +337,7 @@ void KirinHyphaProcessorBase::serviceReferenceMetrics()
     const bool readable = permitted && runtime.libraryReceived;
     const auto facts = hypha::lu_needle::referenceFacts (runtime, readable, hypha::lu_needle::Window::integrated);
     shareLuZero (facts);
-    serviceReferenceLu (facts.readable ? &facts : nullptr, scope, engine);
+    serviceReferenceLu (facts.readable ? &facts : nullptr, scope, engine, referenceCompareKey (runtime));
     if (!wanted) return; // LU zero never starts a metric analysis worker.
     for (std::size_t i = 0; i < 3; ++i)
         shareMetricZero (scope, hypha::metric_needle::referenceZero (runtime, readable, sampleRate, channels, i));
@@ -274,7 +360,8 @@ bool KirinHyphaProcessorBase::referenceLuAllowed() const
 }
 
 void KirinHyphaProcessorBase::serviceReferenceLu (const hypha::lu_needle::Facts* facts,
-                                                  const juce::String& scope, std::uint64_t engine)
+                                                  const juce::String& scope, std::uint64_t engine,
+                                                  const juce::String& comparisonKey)
 {
     const auto* manager = juce::MessageManager::getInstanceWithoutCreating();
     if (manager == nullptr || ! manager->isThisTheMessageThread() || role != Role::Post) return;
@@ -290,7 +377,10 @@ void KirinHyphaProcessorBase::serviceReferenceLu (const hypha::lu_needle::Facts*
     const auto retire = [&]
     {
         if (referenceLuStamp.handle != nullptr)
+        {
             kirin_hypha_watch_set_reference_lu (hyphaHandle, 2u, 0u, rlu::missing, rlu::missing, 0u, nullptr, 0u);
+            kirin_hypha_watch_set_reference_compare (hyphaHandle, 0, 0, 0, nullptr, 0);
+        }
         referenceLuStamp = {};
         referenceLuRetirePending = false;
     };
@@ -302,7 +392,7 @@ void KirinHyphaProcessorBase::serviceReferenceLu (const hypha::lu_needle::Facts*
     }
     const auto key = juce::String (scope.length()) + ":" + scope
         + juce::String (facts->song.length()) + ":" + facts->song + facts->role
-        + ":" + juce::String (static_cast<int> (facts->zero));
+        + ":" + juce::String (static_cast<int> (facts->zero)) + ":" + comparisonKey;
     if (referenceLuStamp.key != key && referenceLuRevision == rlu::maxExactRevision)
     {
         retire();
@@ -324,6 +414,16 @@ void KirinHyphaProcessorBase::serviceReferenceLu (const hypha::lu_needle::Facts*
         static_cast<std::uint8_t> (projected.zero), projected.deltaLu, projected.zeroLufs,
         projected.revision, count == 0 ? nullptr : bytes, count);
     referenceLuStamp = { generation, revision, hyphaHandle, key };
+    const auto& comparison = referenceCompareStage;
+    const auto ageMs = juce::Time::getMillisecondCounterHiRes() - comparison.stagedAtMs;
+    if (!referenceComparePendingClear && comparison.editor != nullptr && comparison.engine == generation
+        && comparison.key == comparisonKey && ageMs >= 0.0 && ageMs < 1500.0
+        && comparison.scope != 0 && comparison.level != 0)
+        kirin_hypha_watch_set_reference_compare (hyphaHandle, revision, comparison.scope, comparison.level,
+                                                   comparison.values.data(), comparison.values.size());
+    else
+        kirin_hypha_watch_set_reference_compare (hyphaHandle, 0, 0, 0, nullptr, 0);
+    referenceComparePendingClear = false;
 }
 
 void KirinHyphaProcessorBase::shareMetricZero (const juce::String& scope, const hypha::metric_needle::SharedReferenceZero& zero)

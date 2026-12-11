@@ -48,6 +48,7 @@
  #include "app_compare/AppCompareRefOutput.h"
 #endif
 namespace hypha::snapshots { class Source; }
+namespace hypha::reference_ui { struct State; }
 class LiveTimingFixtureAccess; // non-shipping synthetic-host / atomic-receipt fixture only
 // Role-parameterized base for both the Kirin Hypha PRE and POST JUCE shells (B-070).
 // All FFI wiring (create / set_license / push_samples / poll_result), the identity state
@@ -303,11 +304,8 @@ public:
     void shareMetricZero (const juce::String& scope, const hypha::metric_needle::SharedReferenceZero&);
     hypha::metric_needle::SharedReferenceZero sharedMetricZero (hypha::metric_needle::Face, bool readable);
     void shareLuZero (const hypha::lu_needle::Facts&); hypha::lu_needle::Facts sharedLuZero(); // POST to its PRE; message thread
-    struct ReferenceLuStamp { std::uint64_t engine = 0, revision = 0; KirinHypha* handle = nullptr; juce::String key; };
-    ReferenceLuStamp referenceLuStamp; // guarded by handleLock
-    std::uint64_t referenceLuRevision = 0; bool referenceLuRetirePending = false; // message thread
-    bool referenceLuAllowed() const;
-    void serviceReferenceLu (const hypha::lu_needle::Facts*, const juce::String& scope = {}, std::uint64_t engine = 0);
+    void stageReferenceCompareWatch (const hypha::reference_ui::State*, const hypha::reference_audition::Snapshot*, const void* editor);
+    #include "HyphaReferenceWatchMembers.inc"
     bool isPlaying() const { return lastPlaying.load (std::memory_order_acquire); } // transport (POST pair lock)
     enum class HostTransportReport : uint8_t { absent, stopped, playing };
     HostTransportReport hostTransportReport() const noexcept { return lastHostTransport.load (std::memory_order_acquire); }

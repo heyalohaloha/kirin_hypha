@@ -404,6 +404,7 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
             report == KirinHyphaProcessorBase::HostTransportReport::stopped, hostTransportReported);
         if (runtime.startIntent.reason == SI::Reason::outside) state.versionStep = hypha::reference_ui::SourceStep::outsideVersion;
     }
+    processorRef.stageReferenceCompareWatch (&state, &runtime, this);
     referenceView.setState (std::move (state));
     if (juce::Time::getMillisecondCounter() > versionBlindNoticeUntil) versionBlindNotice = {};
     versionBlindView.setScreen (hypha::reference_ui::versionBlindScreen (referenceView.state(), versionBlindNotice));
