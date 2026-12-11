@@ -187,7 +187,8 @@ Component::StatusTextLayout Component::statusTextLayout (juce::Rectangle<int> st
     if (emptySet.isNotEmpty() && ! statusRowConcealed())
     {
         // Keep any shortfall, attenuation, failure, or required action first.
-        const bool ordinary = (line.kind == StatusKind::ready || line.kind == StatusKind::waiting)
+        const bool ordinary = (line.kind == StatusKind::ready
+                               || (! current.bSelected && line.kind == StatusKind::waiting))
             && current.heldAttenuationDb >= -0.05 && current.peakShortfallDb <= 0.05
             && std::abs (current.rangeShortfallDb) <= 0.5 && current.publicationIssue.isEmpty()
             && current.targets.issue.isEmpty() && ! current.targets.measuring && current.preparationOverdue.isEmpty()
