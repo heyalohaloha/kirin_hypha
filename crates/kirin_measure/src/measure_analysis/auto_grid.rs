@@ -21,6 +21,16 @@ pub struct RefinementPoint {
     pub input_cdbfs: i16,
 }
 
+/// Observed value for the AUTO terrain. The owner's resolved plan supplies
+/// the frequency labels; an index cannot stand in for measured Hz.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AutoGainCell {
+    pub third_octave_index: u8,
+    pub input_cdbfs: i16,
+    pub median_gain_db: f64,
+    pub repeat_spread_db: f64,
+}
+
 #[derive(Clone, Copy)]
 struct GainSummary {
     median: f64,
@@ -86,6 +96,31 @@ impl AutoGainGrid {
         self.accepted_receipts
             .extend(takes.map(|take| take.receipt));
         true
+    }
+
+    /// Present only positively observed cells of this ticket. The phase,
+    /// capture owner and current waveform are not altered by this read.
+    pub fn measured_terrain(&self, ticket: MeasureTicket) -> Option<Vec<AutoGainCell>> {
+        if ticket != self.ticket {
+            return None;
+        }
+        Some(
+            self.coarse
+                .iter()
+                .enumerate()
+                .flat_map(|(third_octave, row)| {
+                    row.iter().enumerate().filter_map(move |(level, cell)| {
+                        let cell = cell.as_ref()?;
+                        Some(AutoGainCell {
+                            third_octave_index: third_octave as u8,
+                            input_cdbfs: -6_000 + 600 * level as i16,
+                            median_gain_db: cell.median,
+                            repeat_spread_db: cell.spread,
+                        })
+                    })
+                })
+                .collect(),
+        )
     }
 
     pub(crate) fn observed_cells(&self, ticket: MeasureTicket) -> Option<usize> {
