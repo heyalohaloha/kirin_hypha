@@ -118,13 +118,15 @@ LowerAApproval ReferenceComparisonController::approveLowerAAndPlay (const LowerA
     if (offered.matchFailure != MatchFailure::ceilingExceeded || offered.playbackIdentity != offer.playbackIdentity
         || offered.selectionGeneration != offer.selectionGeneration || offered.matchFailureSerial != offer.failureSerial)
         return LowerAApproval::stale;
-    const auto before = heldA.targetDb();
+    const auto unavailable = std::numeric_limits<double>::quiet_NaN();
+    if (!queueAudition (slot, pendingSafetyEpoch.load (std::memory_order_acquire), unavailable, unavailable,
+                        nullptr, offer.selectionGeneration, offer.playbackIdentity))
+        return LowerAApproval::refused;
+    // Pending playback uses the same transaction lock and still waits for the
+    // attenuation ramp. A rejected or obsolete request never changes A.
     heldA.hold (approvedDb);
     for (auto* role : { &version, &check, &reference }) role->setHeldAttenuation (heldA.targetDb());
-    if (queueAudition (slot, pendingSafetyEpoch.load (std::memory_order_acquire))) return LowerAApproval::lowered;
-    heldA.restore (before);
-    for (auto* role : { &version, &check, &reference }) role->setHeldAttenuation (heldA.targetDb());
-    return LowerAApproval::refused;
+    return LowerAApproval::lowered;
 }
 
 // RETURN：鳴っている役を止めてから A を通常の音量へ（0.5 秒で上げる）。役の gain は下げた A に合わせてあり、

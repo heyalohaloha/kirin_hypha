@@ -165,10 +165,10 @@ bool ReferenceComparisonController::queueAudition (int slot, std::uint64_t safet
     if (trialActive()
         || !(slot == 1 ? state.versionArmable : slot == 2 ? state.checkArmable : state.referenceArmable)) return false;
     { const juce::ScopedLock lock (gateLock); if (localBlindOwned || blindGuardOwned) return false; }
-    const auto identity = (slot == 1 ? *state.versionSelection : slot == 2 ? *state.checkSelection
-                                                               : *state.referenceSelection).playbackIdentity;
+    const auto& selected = slot == 1 ? *state.versionSelection : slot == 2 ? *state.checkSelection : *state.referenceSelection;
+    const auto identity = selected.playbackIdentity;
     if (identity.isEmpty() || (expectedPlayback.isNotEmpty() && identity != expectedPlayback)
-        || (pressedBank && state.versionSelection->selectionGeneration != selection)) return false;
+        || ((pressedBank || selection != 0) && selected.selectionGeneration != selection)) return false;
     PendingIntent next;
     if (slot == 1)
     {
