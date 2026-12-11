@@ -36,6 +36,7 @@ void VisualObservation::configure (double sampleRate, int channels)
     configuredRate = rate; configuredChannels = channels;
     generation.fetch_add (1, std::memory_order_acq_rel);
     formatChanges.fetch_add (1, std::memory_order_release);  // A FROM START は形式が替わった時に空にする
+    notify();
 }
 void VisualObservation::setPresented (bool value)
 {
@@ -45,6 +46,7 @@ void VisualObservation::setPresented (bool value)
     accepting.store (false, std::memory_order_release);
     generation.fetch_add (1, std::memory_order_acq_rel);
     if (!value) admission.reset();
+    notify();
 }
 void VisualObservation::pauseAdmission()
 {
@@ -52,11 +54,13 @@ void VisualObservation::pauseAdmission()
     paused = true; accepting.store (false, std::memory_order_release);
     generation.fetch_add (1, std::memory_order_acq_rel);
     admission.reset();
+    notify();
 }
 void VisualObservation::resumeObservation()
 {
     const juce::ScopedLock lock (controlLock);
     paused = false;
+    notify();
 }
 void VisualObservation::enqueue(const float* pcm,int frames,int channels,std::int64_t position,std::uint64_t epoch,std::uint64_t discontinuity) noexcept
 {
@@ -235,7 +239,9 @@ void VisualObservation::run()
             if (dirty) publish();
             readIndex.store (writeIndex.load (std::memory_order_acquire), std::memory_order_release);
             aWindowCatchingUp = false;
-            wait (100); continue;
+            // Hidden or closed: do not poll. Any control change that can
+            // recreate the observation explicitly wakes this worker.
+            wait (-1); continue;
         }
         ReferenceAnalysis::Lease job;
         { const juce::ScopedLock lock(controlLock); job=admission; }
