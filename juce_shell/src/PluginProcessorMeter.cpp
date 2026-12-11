@@ -63,6 +63,21 @@ void KirinHyphaProcessorBase::stageWatchRunSummary (uint64_t window, const Kirin
     kirin_hypha_watch_run_summary (hyphaHandle, active ? run : nullptr, active ? sizeof (*run) : 0);
 }
 
+void KirinHyphaProcessorBase::stageWatchMeterDetail (uint64_t window, const KirinMeterSession* meter,
+    int vuZero, bool maximum, bool coveragePending) noexcept
+{
+    if (role != Role::Post || ! window || watchWindows.selectedId() != window) return;
+    const juce::ScopedTryLock lock (handleLock);
+    if (! lock.isLocked() || hyphaHandle == nullptr) return;
+    const bool active = meter && heartbeatLive() && hostTransportReport() == HostTransportReport::playing
+        && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+    kirin_hypha_watch_meter_detail (hyphaHandle, active ? meter->measurement_epoch : 0,
+        active ? meter->generation : 0, active ? meter->observed_frames : 0,
+        hypha::meter_context::watchContextCode (meterContextPreference()),
+        hypha::meter_context::stateValue (scaleModePreference()), static_cast<int8_t> (vuZero),
+        maximum, coveragePending);
+}
+
 bool KirinHyphaProcessorBase::pollObservatoryFrame (KirinObservatoryFrame& out) const
 {
     const juce::ScopedLock sl (handleLock);

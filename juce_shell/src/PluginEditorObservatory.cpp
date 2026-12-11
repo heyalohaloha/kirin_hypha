@@ -395,6 +395,8 @@ void KirinHyphaEditor::refreshObservatory()
                   frame.comparison_state, frame.comparison_reason)
             : juce::String());
    #endif
+    processorRef.stageWatchMeterDetail (watchWindowId, frameAvailable && !retainPacket && !informationBlockedByBlind() ? &frame.meter : nullptr,
+        observatoryView.vuCalibration(), observatoryView.compactMaximum(), observatoryView.sessionSummaryPending());
     if (frameAvailable) refreshComparisonNotice (frame);
     if (! retainPacket && (! levelAbsolute || levelReady))
         observatoryView.setWatchDisplay (observatoryWatchDisplay, haveObservatoryWatchDisplay);
