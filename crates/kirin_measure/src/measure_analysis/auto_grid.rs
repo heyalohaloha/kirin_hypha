@@ -30,6 +30,7 @@ struct GainSummary {
 pub struct AutoGainGrid {
     ticket: MeasureTicket,
     coarse: [[Option<GainSummary>; COARSE_LEVEL_POINTS]; COARSE_OCTAVE_POINTS],
+    accepted_receipts: BTreeSet<NonZeroU64>,
 }
 
 impl AutoGainGrid {
@@ -37,6 +38,7 @@ impl AutoGainGrid {
         Self {
             ticket,
             coarse: [[None; COARSE_LEVEL_POINTS]; COARSE_OCTAVE_POINTS],
+            accepted_receipts: BTreeSet::new(),
         }
     }
 
@@ -50,7 +52,9 @@ impl AutoGainGrid {
         takes: [GridGainTake; 3],
     ) -> bool {
         if ticket != self.ticket
-            || takes.iter().any(|t| !t.gain_db.is_finite())
+            || takes
+                .iter()
+                .any(|t| !t.gain_db.is_finite() || self.accepted_receipts.contains(&t.receipt))
             || takes[0].receipt == takes[1].receipt
             || takes[0].receipt == takes[2].receipt
             || takes[1].receipt == takes[2].receipt
@@ -77,6 +81,10 @@ impl AutoGainGrid {
             median: levels[1],
             spread,
         });
+        // A capture of one recipe cell is not evidence of another. Consume
+        // receipts only after all checks so a failed observation can retry.
+        self.accepted_receipts
+            .extend(takes.map(|take| take.receipt));
         true
     }
 
