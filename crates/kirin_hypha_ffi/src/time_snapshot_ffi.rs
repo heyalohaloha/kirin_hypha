@@ -364,7 +364,10 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
             return KIRIN_SNAPSHOT_BUSY;
         }
         let now = Instant::now();
-        let active = before.signal == 1 && snapshot.state == MeterSessionState::Active;
+        // A stalled meter may retain fully qualified history but no live point.
+        let active = before.signal == 1
+            && snapshot.state == MeterSessionState::Active
+            && !crate::observatory_progress::stalled_meter(engine, &snapshot, before.signal);
         let main_component = if main_target == KIRIN_TARGET_DELTA {
             compared(
                 comparison.as_ref(),
