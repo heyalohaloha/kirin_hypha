@@ -74,15 +74,17 @@ void View::setLevelObservation (const KirinLevelSnapshot* packet,
     const bool changedBinding = observatoryFrame.comparison_identity != fallback->comparison_identity;
     // Whether the meter advances, and whether a Keep went past its first pass, are local facts
     // of this poll; they change the footer without retiring any observation.
-    const bool changedProgress = observatoryFrame.meter_stalled != fallback->meter_stalled
+    // Standalone progress can retire a live readout, not restart it with an old
+    // LEVEL packet. Only the next complete publication resumes its values.
+    const auto heldMeterStall = static_cast<std::uint8_t> (observatoryFrame.meter_stalled != 0u
+                                                           || fallback->meter_stalled != 0u);
+    const bool changedProgress = observatoryFrame.meter_stalled != heldMeterStall
         || observatoryFrame.keep_first_pass_only != fallback->keep_first_pass_only;
     if (! changedSession && ! changedState && ! changedBinding)
     {
         if (! changedProgress) return;
         auto retained = observatoryFrame;
-        // Standalone progress can retire a live readout, not restart it with
-        // an old LEVEL packet. Its next complete publication resumes values.
-        retained.meter_stalled = retained.meter_stalled || fallback->meter_stalled;
+        retained.meter_stalled = heldMeterStall;
         retained.keep_first_pass_only = fallback->keep_first_pass_only;
         setObservatoryFrame (retained, true);
         return;
@@ -98,7 +100,7 @@ void View::setLevelObservation (const KirinLevelSnapshot* packet,
         retained.comparison_reason = fallback->comparison_reason;
         retained.comparison_generation = fallback->comparison_generation;
         retained.comparison_identity = fallback->comparison_identity;
-        retained.meter_stalled = fallback->meter_stalled;
+        retained.meter_stalled = heldMeterStall;
         retained.keep_first_pass_only = fallback->keep_first_pass_only;
         retained.delta_available = 0u;
         clearChainObservation();
