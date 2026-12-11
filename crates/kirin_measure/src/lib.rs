@@ -42,6 +42,8 @@ pub mod measure_contrast;
 #[path = "measure_analysis/decay.rs"]
 pub mod measure_decay;
 pub mod measure_export;
+#[path = "measure_analysis/harmonics.rs"]
+pub mod measure_harmonics;
 mod measure_json;
 #[path = "measure_analysis/low_band.rs"]
 pub mod measure_low_band;
