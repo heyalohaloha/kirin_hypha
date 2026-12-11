@@ -57,10 +57,16 @@ void KirinHyphaEditor::chooseMeasureResultFile (std::uint64_t presentation)
 {
     if (! isPost || ! observatoryView.measureFilePresented() || measureFileRequest != 0
         || informationBlockedByBlind()) return;
-    const auto request = processorRef.prepareMeasureFile (presentation);
-    if (request == 0)
+    std::uint64_t request = 0;
+    const auto prepared = processorRef.prepareMeasureFile (presentation, request);
+    if (prepared != KIRIN_MEASURE_FILE_PREPARED || request == 0)
     {
-        showActionNotice ("The displayed measurement is no longer available to save");
+        if (prepared == KIRIN_MEASURE_FILE_TOO_LARGE)
+            showActionNotice ("This measurement exceeds the JSON export size limit");
+        else if (prepared == KIRIN_MEASURE_FILE_STALE)
+            showActionNotice ("The displayed measurement is no longer available to save");
+        else
+            showActionNotice ("The measurement could not be prepared for export");
         return;
     }
     measureFileRequest = request;

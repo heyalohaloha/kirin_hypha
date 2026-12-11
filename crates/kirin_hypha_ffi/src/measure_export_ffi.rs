@@ -60,15 +60,17 @@ impl MeasureFileRequests {
         adapter: &mut MeasureResultAdapter,
         ticket: MeasureTicket,
         presentation: u64,
-    ) -> Option<u64> {
+    ) -> Result<u64, PrepareExportError> {
         if self.presented != Some((ticket, presentation)) {
-            return None;
+            return Err(PrepareExportError::NoCurrentResult);
         }
-        let id = next_presentation_id()?;
-        let request = self.prepare(adapter).ok()?;
-        self.bridge_request = Some((id, request));
+        let id = next_presentation_id().ok_or(PrepareExportError::SequenceExhausted)?;
+        let prepared = self.prepare(adapter);
+        // The result remains the same on a preparation error; only the old
+        // chooser permission was retired. Keep the displayed token usable.
         self.presented = Some((ticket, presentation));
-        Some(id)
+        self.bridge_request = Some((id, prepared?));
+        Ok(id)
     }
 
     pub(crate) fn take_bridge(&mut self, id: u64) -> Option<MeasureFileRequest> {

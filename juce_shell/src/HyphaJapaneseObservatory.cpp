@@ -88,6 +88,8 @@ const Entry entries[] = {
     { "Save result", u8"結果を保存" },
     { "Save the measurement result", u8"測定結果を保存" },
     { "The displayed measurement is no longer available to save", u8"表示していた測定結果は保存できなくなりました" },
+    { "This measurement exceeds the JSON export size limit", u8"測定結果がJSONの書き出し上限を超えています" },
+    { "The measurement could not be prepared for export", u8"測定結果を書き出す準備ができませんでした" },
     { "Measurement result saved locally", u8"測定結果をこの機器に保存しました" },
     { "The result could not be saved. Choose a new JSON file", u8"保存できませんでした。新しいJSONファイル名を選んでください" },
     { "Pin a completed measurement to A", u8"完了した測定結果をAに登録してください" },
