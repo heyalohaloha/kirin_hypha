@@ -15,6 +15,7 @@ pub struct SharpInput {
     pub aperture: u32,
     pub endpoint: i64,
     pub epoch: i64,
+    pub generation: Option<u64>, // exposed by the absolute source; paired source has no such field
     /// PRE, POST, Delta for comparison; Sharp, M, TP for absolute.
     pub values: [f64; 3],
 }
@@ -47,6 +48,7 @@ pub(super) struct Receipt {
     channels: u8,
     rate: u32,
     epoch: i64,
+    generation: Option<u64>,
     endpoint: i64,
 }
 
@@ -121,6 +123,7 @@ impl WatchMetadata {
                 channels: p.channels,
                 rate: p.rate,
                 epoch: p.epoch,
+                generation: p.generation,
                 endpoint: p.endpoint,
             };
             let wire = p.wire();
