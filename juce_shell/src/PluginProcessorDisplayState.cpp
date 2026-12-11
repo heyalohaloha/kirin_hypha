@@ -212,6 +212,7 @@ juce::String referenceCompareKey (const hypha::reference_audition::Snapshot& sna
     const auto windows = snapshot.visualPreferences ? snapshot.visualPreferences->aWindows()
                                                      : hypha::reference_audition::AWindowChoices {};
     const auto song = snapshot.visualPreferences && snapshot.visualPreferences->checkSong();
+    const auto pass = snapshot.visualTimeline ? snapshot.visualTimeline->pass : 0;
     // Match the Check receipt used by CheckMenuChoice: a preset or accepted
     // playback can change without renaming the visible Check, song or Cue.
     return field (snapshot.selectedSongSetId) + field (snapshot.selectedSongId)
@@ -219,6 +220,7 @@ juce::String referenceCompareKey (const hypha::reference_audition::Snapshot& sna
         + field (c.playbackIdentity)
         + field (juce::String (static_cast<juce::uint64> (c.selectionGeneration)))
         + field (juce::String (static_cast<juce::int64> (c.manifestRevision)))
+        + field (juce::String (static_cast<juce::uint64> (pass)))
         + field (snapshot.comparisonMode) + ":" + juce::String (static_cast<int> (windows.of (2)))
         + ":" + juce::String (windows.secondsOf (2)) + (song ? ":song" : ":cue");
 }
