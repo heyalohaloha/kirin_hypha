@@ -8,6 +8,16 @@
 
 namespace hypha::metric_editor
 {
+// The render thread may cross a seek, pause or input loss while the UI tries
+// to read the native frame. That is not a BUSY tick eligible to hold old needles.
+inline metric_needle::ReadStatus readLiveMetrics (KirinHyphaProcessorBase& processor,
+    KirinReferenceLiveMetricFrame& live, metric_needle::FrameContext& context)
+{
+    const auto status = processor.pollReferenceLiveMetrics (live, context.pairRevision);
+    return processor.liveComparePlaybackRun() == context.playbackRun
+        && processor.isPlaying() && processor.hasLiveInput()
+        ? status : metric_needle::ReadStatus::missing;
+}
 inline metric_needle::Frame preFacts (KirinHyphaProcessorBase& processor, metric_needle::Face face, bool readable)
 {
     metric_needle::Frame result;
@@ -28,7 +38,7 @@ inline metric_needle::Frame preFacts (KirinHyphaProcessorBase& processor, metric
         && (face == metric_needle::Face::psr || face == metric_needle::Face::crest))
     {
         KirinReferenceLiveMetricFrame live {};
-        const auto state = processor.pollReferenceLiveMetrics (live, result.context.pairRevision);
+        const auto state = readLiveMetrics (processor, live, result.context);
         result.liveMetricBusy = state == metric_needle::ReadStatus::busy;
         if (state == metric_needle::ReadStatus::ready
             && live.sample_rate == zero.rate && live.channels == zero.channels)
@@ -108,7 +118,7 @@ inline metric_needle::Frame facts (KirinHyphaProcessorBase& processor,
             KirinReferenceLiveMetricFrame live {};
             result.context.sampleRate = series.rate;
             result.context.channels = series.channels;
-            const auto state = processor.pollReferenceLiveMetrics (live, result.context.pairRevision);
+            const auto state = readLiveMetrics (processor, live, result.context);
             result.liveMetricBusy = state == metric_needle::ReadStatus::busy;
             if (state == metric_needle::ReadStatus::ready
                 && live.sample_rate == series.rate && live.channels == series.channels)
