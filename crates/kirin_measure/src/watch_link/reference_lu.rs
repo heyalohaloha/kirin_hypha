@@ -70,6 +70,10 @@ impl ReferenceLu {
         })
     }
 
+    pub(super) fn label(&self) -> &str {
+        &self.reference_label
+    }
+
     pub(super) fn revision(&self) -> u64 {
         self.reference_revision
     }

@@ -20,6 +20,9 @@ pub(super) fn append(wire: &mut String, row: &Metadata, frame: &Frame<'_>, now: 
         meter_run_summary::append(wire, row, now, MAX_WATCH_BYTES);
     }
     time_sharp::append(wire, row, now, MAX_WATCH_BYTES, view);
+    if view.is_reference() && frame.measurement == Some(Measurement::TwoMix) {
+        reference_state::append(wire, row, now, MAX_WATCH_BYTES);
+    }
     if view.is_sharp_needle() {
         meter_pre_needle::append(wire, row, now, MAX_WATCH_BYTES);
         if frame.measurement == Some(Measurement::TwoMix) {
