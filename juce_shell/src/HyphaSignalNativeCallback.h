@@ -323,9 +323,10 @@ public:
                     const native_receipts::Receipt receipt { command.plan, command.preparation, command.exactPair,
                         command.receiptBinding.run, facts.clock_id, facts.clock_epoch, facts.callback_ns,
                         facts.render_position, facts.frames, written, event };
-                    exchange->publish (post ? native_receipts::Producer::post : native_receipts::Producer::pre,
-                                       command.receiptWriter, receipt);
+                    return exchange->publish (post ? native_receipts::Producer::post : native_receipts::Producer::pre,
+                                              command.receiptWriter, receipt);
                 }
+                return true;
             };
             auto* first = audio.getWritePointer (0);
             auto* second = channels == 2 ? audio.getWritePointer (1) : nullptr;
@@ -353,12 +354,11 @@ public:
                         || command.lifetime->detached.load (std::memory_order_seq_cst)))
                 {
                     // Do not return generated PCM from a callback overlapping native removal.
-                    audio.clear();
-                    outcome.preWrittenFrames = 0;
-                    kirin_hypha_signal_pre_rt_invalidate (command.pre);
+                    suppressPreOutput (audio, command, outcome);
                 }
-                if (outcome.preWrittenFrames != 0)
-                    publishNativeReceipt (native_receipts::Event::preWrote, outcome.preWrittenFrames);
+                if (outcome.preWrittenFrames != 0
+                    && ! publishNativeReceipt (native_receipts::Event::preWrote, outcome.preWrittenFrames))
+                    suppressPreOutput (audio, command, outcome);
                 return;
             }
             for (int frame = 0; frame < frames; ++frame)
@@ -394,6 +394,19 @@ public:
         return outcome;
     }
 private:
+    template <typename Sample>
+    static void suppressPreOutput (juce::AudioBuffer<Sample>& audio, NativeCommand& command,
+                                   BlockOutcome& outcome) noexcept
+    {
+        // A failed cross-module receipt means the generated native block
+        // is not allowed out, even before the next callback observes the close.
+        command.lifetime->detached.store (true, std::memory_order_seq_cst);
+        audio.clear();
+        outcome.isolated = true;
+        outcome.preWrittenFrames = 0;
+        kirin_hypha_signal_pre_rt_invalidate (command.pre);
+    }
+
     static bool receiptRouteCurrent (const NativeCommand& command) noexcept
     {
         auto* exchange = command.nativeReceipts.get();
