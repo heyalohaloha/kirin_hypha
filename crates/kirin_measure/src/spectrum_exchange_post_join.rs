@@ -201,6 +201,10 @@ impl SpectrumCoordinator {
             .is_some_and(|(new, old)| new.clock_revision != old.clock_revision);
         if session.analysis_mode == AnalysisViewMode::Spectrum
             && spectrum_clock_kind.is_some()
+            // An observed PRE on another coordinate system is already
+            // known to be unaligned; keep POST absolute and do not replace
+            // its unavailable status with a fresh warming request.
+            && !clock_mismatch
             && !legacy_spectrum_peer
             && current.spectrum_wrap.is_some()
             && post_clock_rebuilt
