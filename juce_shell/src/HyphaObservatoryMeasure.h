@@ -283,5 +283,5 @@ private:
         measure_face::paint (g, area, measureSound.getToggleState(),
                              measureSignal.getToggleState(), presentationContext(), measureStatusCaption,
                              measureSoundSnapshot, measureSoundMissing,
-                             &measureAbData, measureAbStatus, measureAbSelected(), measureDisclosureBlocked);
+                             &measureAbData, measureAbStatus, measureAbSelected(), measureDisclosureBlocked, measureFileToken != 0);
     }

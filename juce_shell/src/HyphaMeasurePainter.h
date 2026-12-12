@@ -23,5 +23,5 @@ void paint (juce::Graphics&, juce::Rectangle<int>, bool sound, bool signal,
             const presentation::Context&, const juce::String& caption,
             const KirinMeasureSoundView&, const juce::String& soundMissing,
             const KirinMeasureAbView* = nullptr, std::uint8_t abStatus = KIRIN_MEASURE_AB_UNAVAILABLE,
-            bool compare = false, bool disclosureBlocked = false);
+            bool compare = false, bool disclosureBlocked = false, bool resultCanBeSaved = false);
 }

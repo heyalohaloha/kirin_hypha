@@ -108,7 +108,23 @@ impl SpectrumCoordinator {
             && (stateful_token != self.runtime.analysis_clock_token()
                 || !self
                     .runtime
-                    .low_history_is_current(&view.post_spectrum_history))
+                    .low_history_is_current(&view.post_spectrum_history)
+                || view.post_spectrum.as_ref().is_some_and(|frame| {
+                    if frame.scope != crate::spectrum::SpectrumScope::Full {
+                        return false;
+                    }
+                    let history = &view.post_spectrum_history;
+                    let live_lap = self.runtime.spectrum_transport_lap();
+                    history.local_written_at().is_none_or(|at| {
+                        self.clock_now().saturating_duration_since(at) >= super::PRESENTATION_HOLD
+                    }) || history
+                        .local_origin_epoch()
+                        .is_some_and(|epoch| !self.runtime.lap_origin_epoch_is_current(epoch))
+                        || (live_lap != 0
+                            && history.transport_lap().is_none_or(|lap| {
+                                lap != live_lap && lap.checked_add(1) != Some(live_lap)
+                            }))
+                }))
         {
             view.status = SpectrumViewStatus::WarmingUp;
             view.post_spectrum = None;

@@ -96,6 +96,9 @@ impl SpectrumRuntime {
         scope: SpectrumScope,
     ) {
         history.spectrum_written_at = published.then(std::time::Instant::now);
+        history
+            .value
+            .stamp_local_publication(history.spectrum_written_at);
         if published && scope == SpectrumScope::Low {
             self.low_history_continuity
                 .store(history.value.continuity(), Ordering::Release);

@@ -128,13 +128,14 @@ void paintHarmonics (juce::Graphics& g, juce::Rectangle<int> panel,
 }
 
 void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel,
-                       const presentation::Context& context, bool showEmptyHarmonics = true)
+                       const presentation::Context& context, bool showEmptyHarmonics, bool resultCanBeSaved)
 {
+    const auto* empty = resultCanBeSaved ? "RESULT NOT DISPLAYED" : "NO RESULT";
     auto room = panel.reduced (8, 4);
     g.setColour (juce::Colour { 0xffd6d0c6 });
     if (room.getWidth() < 195 || room.getHeight() < 85)
     {
-        drawLabel (g, context, TextRole::status, "NO RESULT", room, juce::Justification::centred);
+        drawLabel (g, context, TextRole::status, empty, room, juce::Justification::centred, 2);
         return;
     }
     if (showEmptyHarmonics)
@@ -154,8 +155,7 @@ void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel,
     }
     auto headers = room.removeFromTop (18).reduced (4, 0);
     auto difference = headers.removeFromRight (42);
-    drawLabel (g, context, TextRole::legend, juce::String::fromUTF8 (u8"RESPONSE · PRE / POST dBFS"), headers,
-               juce::Justification::centredLeft);
+    drawLabel (g, context, TextRole::legend, "RESPONSE", headers, juce::Justification::centredLeft);
     drawLabel (g, context, TextRole::axis, juce::String::fromUTF8 (u8"Δ dB"), difference,
                juce::Justification::centredRight);
     drawLabel (g, context, TextRole::axis, "Hz", room.removeFromBottom (14), juce::Justification::centred);
@@ -163,7 +163,7 @@ void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel,
     g.setColour (juce::Colour { 0xff554e46 });
     g.drawRect (plot.toFloat());
     g.setColour (juce::Colour { 0xffd6d0c6 });
-    drawLabel (g, context, TextRole::status, "NO RESULT", plot, juce::Justification::centred);
+    drawLabel (g, context, TextRole::status, empty, plot, juce::Justification::centred, 2);
 }
 
 const char* abReason (std::uint8_t status)
@@ -453,7 +453,7 @@ void layoutControls (juce::Rectangle<int> body, bool visible, juce::TextButton& 
 void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signal,
             const presentation::Context& context, const juce::String& caption,
             const KirinMeasureSoundView& soundView, const juce::String& soundMissing,
-            const KirinMeasureAbView* ab, std::uint8_t abStatus, bool compare, bool disclosureBlocked)
+            const KirinMeasureAbView* ab, std::uint8_t abStatus, bool compare, bool disclosureBlocked, bool resultCanBeSaved)
 {
     auto area = body.reduced (8);
     area.removeFromTop (32);
@@ -493,7 +493,7 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
         if (ab != nullptr && (compare || ab->current_count != 0))
             paintResponse (g, area, context, *ab, abStatus, compare);
         else
-            paintEmptySignal (g, area, context, !haveHarmonics);
+            paintEmptySignal (g, area, context, !haveHarmonics, resultCanBeSaved);
     }
     else paintSound (g, area, context, soundView, soundMissing);
 }
