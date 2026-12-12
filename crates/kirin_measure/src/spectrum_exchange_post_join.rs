@@ -212,8 +212,20 @@ impl SpectrumCoordinator {
             && self.runtime.spectrum_clock_is_current(clock_revision)
             && self.pair_authority_revision.load(Ordering::Acquire) == current.authority_revision
         {
-            self.rearm_joined_spectrum_request(current);
-            return true;
+            if crate::spectrum_exchange::joining::spectrum_pair_has_fresh_unwrapped_windows(
+                current,
+                spectrum_local.as_ref(),
+                spectrum_remote.as_ref(),
+            ) {
+                // The same request already has two fresh matching windows
+                // on the new coordinate system. Join those, not the old lease.
+                current.last_presented_at = None;
+                current.last_presented_end_samples = None;
+                current.spectrum_wrap = None;
+            } else {
+                self.rearm_joined_spectrum_request(current);
+                return true;
+            }
         }
         if legacy_spectrum_peer {
             // 05 and 06 never renew the displayed pair. The last admitted
