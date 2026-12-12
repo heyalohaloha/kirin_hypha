@@ -1,7 +1,7 @@
 //! Narrow C ABI. Raw callback values cannot create a port or host admission.
 use super::{
     post::{apply_post_block, invalidate_post_block, PreparedSignalPost},
-    pre::{apply_pre_block, PreparedSignalPre},
+    pre::{apply_pre_block, invalidate_pre_block, PreparedSignalPre},
     SignalAudioPort,
 };
 use crate::measure_display_ffi::post_capture::PostObservedBlock;
@@ -155,6 +155,24 @@ unsafe fn outputs<'a>(
 }
 
 /// # Safety
+/// One serial callback owns the live native port.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_invalidate(port: *mut KirinSignalPreRt) {
+    if let Some(port) = unsafe { port.as_mut() } {
+        invalidate_pre_block(&mut port.0);
+    }
+}
+
+/// # Safety
+/// One serial callback owns the live native port. This never grants unmute.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_signal_post_rt_invalidate(port: *mut KirinSignalPostRt) {
+    if let Some(port) = unsafe { port.as_mut() } {
+        invalidate_post_block(&mut port.0);
+    }
+}
+
+/// # Safety
 /// The port and facts are live on the serial callback; output buffers are
 /// valid and writable for the frame count. Null port is passive.
 #[no_mangle]
@@ -168,14 +186,17 @@ pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_block(
         return PASSIVE;
     };
     let Some(facts) = (unsafe { facts.as_ref() }) else {
+        invalidate_pre_block(&mut port.0);
         return INVALID_BUFFER;
     };
     let Some(observed) = facts.observed() else {
+        invalidate_pre_block(&mut port.0);
         return INVALID_BUFFER;
     };
     let channels = usize::from(facts.channels);
     let Some(mut out) = (unsafe { outputs(first, second, facts.frames as usize, channels, None) })
     else {
+        invalidate_pre_block(&mut port.0);
         return INVALID_BUFFER;
     };
     let evidence = BlockEvidence {

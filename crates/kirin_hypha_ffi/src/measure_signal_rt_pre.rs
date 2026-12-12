@@ -171,6 +171,18 @@ impl PreparedSignalPre {
     }
 }
 
+pub(super) fn invalidate_pre_block(port: &mut SignalAudioPort<PreparedSignalPre>) {
+    if let Some((command, _)) = port.current_for_post_drain() {
+        if let StageState::Checking(trial) = command.stages.state() {
+            command.stages.interrupt(trial);
+            command.gate.stop();
+        }
+        command.signals.ready.store(false, Ordering::Release);
+        command.stopped = Some(false);
+        port.finish_block();
+    }
+}
+
 /// Called with the prepared native callback facts. An output takeover or
 /// lost physical clock is not equivalent to the last accepted observation.
 pub fn apply_pre_block(

@@ -30,6 +30,8 @@ typedef struct KirinSignalRtFacts {
 #define KIRIN_SIGNAL_RT_STATUS_MASK 3u
 /* Serial callback only, original input and outputs are distinct live buffers.
    A null port passes through. Fault never grants existing POST mute release. */
+void kirin_hypha_signal_pre_rt_invalidate(KirinSignalPreRt *port);
+void kirin_hypha_signal_post_rt_invalidate(KirinSignalPostRt *port);
 uint8_t kirin_hypha_signal_pre_rt_block(
     KirinSignalPreRt *port, const KirinSignalRtFacts *facts, float *first, float *second);
 uint8_t kirin_hypha_signal_post_rt_block(
