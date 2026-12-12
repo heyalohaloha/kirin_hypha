@@ -187,8 +187,9 @@ fn same_lap_since_presented(
     )
 }
 
-/// A complete side with lap zero after a proved wrap has rebuilt its
-/// producer stream. Aging out a read or a normal positive wrap is not a reset.
+/// A completed observation whose sender-local lap decreased has left the
+/// old stream. Its first rebuilt FFT can already be on a positive lap.
+/// Missing reads and normal advances are not resets.
 pub(super) fn spectrum_pair_stream_rebuilt(
     session: &PostSession,
     local: Option<&SpectrumHistory>,
@@ -203,8 +204,9 @@ pub(super) fn spectrum_pair_stream_rebuilt(
     if post.newest().is_none() || pre.newest().is_none() {
         return false;
     }
-    let reset =
-        |prior: Option<u64>, next: Option<u64>| prior.is_some_and(|lap| lap > 0) && next == Some(0);
+    let reset = |prior: Option<u64>, next: Option<u64>| {
+        prior.zip(next).is_some_and(|(prior, next)| next < prior)
+    };
     reset(previous.presented_laps.0, post.transport_lap())
         || reset(previous.presented_laps.1, pre.transport_lap())
 }
