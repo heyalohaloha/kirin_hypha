@@ -22,6 +22,7 @@ uuid = { workspace = true }
 serde_json = { workspace = true }
 
 [features]
+u07q = ["kirin_measure/u07q"]
 # Disabled by default; no native headers or link targets enable this.
 measure-dev-boundary = []
 native-test-support = ["kirin_measure/test-support"]

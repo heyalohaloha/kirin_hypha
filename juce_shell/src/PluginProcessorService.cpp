@@ -139,7 +139,13 @@ std::uint8_t KirinHyphaProcessorBase::writeMeasureFile (std::uint64_t request, c
 bool KirinHyphaProcessorBase::signalUserCanStart() noexcept
 {
     return role == Role::Post && measureModePreference() == 2u
-        && outputStates() == 0 && signalMeasureCallback.controlReady();
+       #if defined (KIRIN_HYPHA_U07Q)
+        && qualification.ready()
+        && (outputStates() & ~hypha::output_owner::bit (hypha::output_owner::State::signalMeasure)) == 0
+       #else
+        && outputStates() == 0
+       #endif
+        && signalMeasureCallback.controlReady();
 }
 
 bool KirinHyphaProcessorBase::handleSignalUserAction (
@@ -153,8 +159,15 @@ bool KirinHyphaProcessorBase::handleSignalUserAction (
     {
         if (! signalUserCanStart() || signalUserPressSequence == UINT64_MAX)
             return false;
+   #if defined (KIRIN_HYPHA_U07Q)
+        return qualification.start (*this, signalMeasureCallback, ++signalUserPressSequence);
+   #else
         return signalMeasureCallback.userAction (action, ++signalUserPressSequence);
+   #endif
     }
+   #if defined (KIRIN_HYPHA_U07Q)
+    if (action == Action::stop) qualification.stop();
+   #endif
     // Stop/release requests are allowed even while our output is held.
     return signalMeasureCallback.userAction (action, 0);
 }
@@ -183,7 +196,11 @@ void KirinHyphaProcessorBase::timerCallback()
         postAppPort->observeHost (currentPostAppHostFacts());
    #endif
     // PRE variants also observe the shared reclaim and retire their own slot.
+   #if defined (KIRIN_HYPHA_U07Q)
+    qualification.service (*this, signalMeasureCallback);
+   #else
     if (signalMeasureCallback.hasPrepared()) signalMeasureCallback.serviceOwner();
+   #endif
     signalMeasureCallback.collect();
     // B-126 + Logic stopped-state fix: non-RT enable poll on the message thread.
     if (! writesEnabled.load (std::memory_order_acquire)
@@ -230,6 +247,10 @@ void KirinHyphaProcessorBase::timerCallback()
     if (role == Role::Post && referenceComparePendingClear) clearReferenceCompareWatch();
     if (role == Role::Post && !referenceLuAllowed()) serviceReferenceLu (nullptr);
     serviceReferenceMetrics();
+   #if defined (KIRIN_HYPHA_U07Q)
+    const int period = qualification.reserved() ? 10 : 100;
+    if (getTimerInterval() != period) startTimer (period);
+   #else
     if (writesEnabled.load (std::memory_order_acquire) && ! localBlindProductSession.needsService()
         && ! heldFormat.held && ! liveCompareNeedsService() && ! referencePendingAuditionNeedsService()
         && ! referenceTrackingNeedsService() && !nativeHostContext.reaper.needsService()
@@ -247,6 +268,7 @@ void KirinHyphaProcessorBase::timerCallback()
         const int interval = idleTiming && !nativeHostContext.reaper.monitoring() ? 250 : 50;
         if (getTimerInterval() != interval) startTimer (interval);
     }
+   #endif
 }
 
 bool KirinHyphaProcessorBase::referencePendingAuditionNeedsService() const

@@ -30,13 +30,24 @@ void KirinHyphaEditor::showOperationsMenu()
     operationsMenu().showMenuAsync (options, [safe, saveResult, saveModeGeneration, abOffer, signalGeneration] (int result)
     {
         if (safe == nullptr) return;
+   #if defined (KIRIN_HYPHA_U07Q)
+        if (result >= 700 && result <= 704)
+        {
+            safe->showActionNotice (safe->processorRef.qualification.action (safe->processorRef, result));
+            return;
+        }
+   #endif
         if (result == signalStartAction || result == signalStopAction || result == signalReleaseAction)
         {
             using Action = hypha::signal_measure::NativeCallback::UserAction;
-            if (result == signalStartAction && (! safe->observatoryView.measureResponsePresented()
-                || safe->observatoryView.measureFileModeGeneration() != saveModeGeneration
-                || safe->informationBlockedByBlind()))
-                return;
+            if (result == signalStartAction)
+            {
+                const auto showing = safe->isVisible() && (safe->getPeer() == nullptr || safe->isShowing());
+                if (! showing || ! safe->observatoryView.measureResponsePresented()
+                    || safe->observatoryView.measureFileModeGeneration() != saveModeGeneration
+                    || safe->informationBlockedByBlind())
+                    return;
+            }
             const auto action = result == signalStartAction ? Action::start
                               : result == signalStopAction ? Action::stop : Action::releaseQuietTail;
             if (! safe->processorRef.handleSignalUserAction (action, signalGeneration))
@@ -80,6 +91,22 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
     const int nReady = processorRef.keepReadyCount();
     juce::PopupMenu menu;
     menu.setLookAndFeel (&pairMenuLookAndFeel());
+   #if defined (KIRIN_HYPHA_U07Q)
+    menu.addSectionHeader ("KIRIN_U07Q_ONLY_v1 / NOT FOR DISTRIBUTION");
+    menu.addItem (705, processorRef.qualification.status(), false);
+    if (isPost)
+    {
+        menu.addItem (703, "Save passive settings / reset series");
+        menu.addItem (704, "Prepare next SIGNAL take");
+    }
+    else
+    {
+        menu.addItem (700, "Use as source PRE");
+        menu.addItem (701, "Passive A after PRE");
+        menu.addItem (702, "Passive B after POST");
+    }
+   #endif
+
     if (isPost && stereoWorkflows && (keepActive || hypha::keep_release::newStartsEnabled()))
     {
         menu.addSectionHeader ("Keep");

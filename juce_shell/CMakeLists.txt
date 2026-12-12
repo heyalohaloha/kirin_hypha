@@ -64,28 +64,8 @@ include(cmake/HyphaShortcuts.cmake)
 include(cmake/HyphaSnapshotSources.cmake)
 kirin_hypha_configure_aax(KIRIN_HYPHA_AAX_ENABLED)
 
-# B-376: The C ABI symbol name does not encode its argument list, so an old staticlib can link
-# successfully against a newer header and fail only at runtime. For the default local path on every
-# platform, always ask Cargo to refresh the release staticlib before JUCE compiles or links. Cargo's
-# own dependency graph makes an unchanged build a no-op. CMake canonicalises FILEPATH cache values,
-# so compare normalised absolute paths rather than the original strings (whose default contains `..`).
-# Explicit universal/staticlib overrides remain owned by scripts/build_juce_universal.sh and are not
-# rebuilt here.
-set(_KIRIN_FFI_SELECTED_PATH "${KIRIN_FFI_LIB}")
-set(_KIRIN_FFI_DEFAULT_PATH "${_KIRIN_FFI_DEFAULT}")
-cmake_path(ABSOLUTE_PATH _KIRIN_FFI_SELECTED_PATH NORMALIZE
-    OUTPUT_VARIABLE _KIRIN_FFI_SELECTED_ABS)
-cmake_path(ABSOLUTE_PATH _KIRIN_FFI_DEFAULT_PATH NORMALIZE
-    OUTPUT_VARIABLE _KIRIN_FFI_DEFAULT_ABS)
-if("${_KIRIN_FFI_SELECTED_ABS}" STREQUAL "${_KIRIN_FFI_DEFAULT_ABS}")
-    find_program(KIRIN_CARGO_EXECUTABLE cargo REQUIRED)
-    add_custom_target(KirinHyphaRustFFI
-        COMMAND ${KIRIN_CARGO_EXECUTABLE} build --release -p kirin_hypha_ffi --locked
-        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/..
-        BYPRODUCTS ${KIRIN_FFI_LIB}
-        VERBATIM
-        COMMENT "B-376: refresh kirin_hypha_ffi release staticlib before JUCE link")
-endif()
+option(KIRIN_HYPHA_U07Q "Non-distributable U07 qualification only" OFF)
+include(cmake/RustArchive.cmake)
 
 if(APPLE)
     set(KIRIN_PLUGIN_FORMATS AU VST3)
@@ -562,6 +542,7 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
             add_custom_command(TARGET ${TARGET}_${format} POST_BUILD
                 COMMAND "${CMAKE_COMMAND}"
                     "-DHYPHA_BINARY=$<TARGET_FILE:${TARGET}_${format}>"
+                    "-DHYPHA_U07Q=${KIRIN_HYPHA_U07Q}"
                     "-DHYPHA_MACOS=${APPLE}"
                     "-DHYPHA_ARCHS=${_KIRIN_KEEP_ARCHS}"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyClosedKeep.cmake"
@@ -611,6 +592,7 @@ endfunction()
 add_kirin_plugin(KirinHyphaPRE  Khpr "Kirin Hypha PRE"  "PRE Kirin Hypha"  src/PluginMainPRE.cpp  "com.kirinmastering.hypha.pre")
 add_kirin_plugin(KirinHyphaPOST Khpo "Kirin Hypha POST" "POST Kirin Hypha" src/PluginMainPOST.cpp "com.kirinmastering.hypha.post")
 
+include(cmake/U07Q.cmake)
 include(cmake/PdcValidation.cmake)
 
 option(KIRIN_HYPHA_BUILD_AUDIO_TRANSPARENCY_TESTS

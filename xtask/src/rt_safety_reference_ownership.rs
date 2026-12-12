@@ -34,16 +34,20 @@ pub(super) fn assert_editor_routes(source: &str) {
         );
     }
     let menu = function_body(&source, "void KirinHyphaEditor::showMeterReferenceMenu");
-    let choice = "[again, sounding, choice = hypha::reference_ui::CheckMenuChoice (*check)]";
+    let choice = "[again, sounding, restore = runtime.referenceRestoreEpoch,\n              choice = hypha::reference_ui::CheckMenuChoice (*check)]";
     assert_eq!(menu.matches(choice).count(), 1);
     let (_, tail) = menu.split_once(choice).expect("the C row exists");
     let (c_row, _) = tail.split_once("\n        });").expect("the C row closes");
+    let restore = c_row
+        .find("if (now.referenceRestoreEpoch != restore)")
+        .expect("C row must reject a restored session");
     let current = c_row
         .find("if (admission != Result::current)")
         .expect("C row must confirm the chosen receipt");
     let ordinary_c = c_row
         .find("if (sounding (now) == 3) editor.referenceView.onSelectC();")
         .expect("the C row's audible branch must use the ownership-guarded C button");
+    assert!(restore < current && c_row[restore..current].contains("return;"));
     assert!(current < ordinary_c && c_row[current..ordinary_c].contains("return;"));
     assert!(c_row.contains("else { editor.dropReferenceAfterTail(); editor.processorRef.selectReferenceVisualSlot (2); }"));
     assert_eq!(c_row.matches("onSelectC()").count(), 1);

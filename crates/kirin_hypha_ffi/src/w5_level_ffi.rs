@@ -31,7 +31,7 @@ pub unsafe extern "C" fn kirin_hypha_poll_w5_level_delta(
     observed_frames: u64,
     out: *mut KirinW5LevelDelta,
 ) -> bool {
-    unsafe {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         poll_w5(
             handle,
             binding,
@@ -42,7 +42,8 @@ pub unsafe extern "C" fn kirin_hypha_poll_w5_level_delta(
             out,
             std::ptr::null_mut(),
         )
-    }
+    }))
+    .unwrap_or(false)
 }
 
 /// # Safety
@@ -58,7 +59,7 @@ pub unsafe extern "C" fn kirin_hypha_poll_w5_level_delta_watch(
     out: *mut KirinW5LevelDelta,
     endpoint: *mut i64,
 ) -> bool {
-    unsafe {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         poll_w5(
             handle,
             binding,
@@ -69,7 +70,8 @@ pub unsafe extern "C" fn kirin_hypha_poll_w5_level_delta_watch(
             out,
             endpoint,
         )
-    }
+    }))
+    .unwrap_or(false)
 }
 
 #[allow(clippy::too_many_arguments)]

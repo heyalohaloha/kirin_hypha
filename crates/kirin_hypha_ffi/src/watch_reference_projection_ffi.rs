@@ -110,31 +110,34 @@ pub unsafe extern "C" fn kirin_hypha_watch_set_reference_meters(
     payload: *const KirinWatchReferenceMetersV1,
     payload_bytes: usize,
 ) -> u8 {
-    if !aligned(handle) {
-        return 0;
-    }
-    let engine = unsafe { &*handle };
-    let operation = catch_unwind(AssertUnwindSafe(|| {
-        if revision == 0 && payload.is_null() && payload_bytes == 0 {
-            return if engine.watch_share.set_reference_meters(None) {
-                2
-            } else {
-                0
-            };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if !aligned(handle) {
+            return 0;
         }
-        let value = if aligned(payload) && payload_bytes == size_of::<KirinWatchReferenceMetersV1>()
-        {
-            unsafe { (&*payload).checked(revision) }
-        } else {
-            None
-        };
-        let valid = value.is_some();
-        u8::from(engine.watch_share.set_reference_meters(value) && valid)
-    }));
-    operation.unwrap_or_else(|_| {
-        engine.watch_share.set_reference_meters(None);
-        0
-    })
+        let engine = unsafe { &*handle };
+        let operation = catch_unwind(AssertUnwindSafe(|| {
+            if revision == 0 && payload.is_null() && payload_bytes == 0 {
+                return if engine.watch_share.set_reference_meters(None) {
+                    2
+                } else {
+                    0
+                };
+            }
+            let value =
+                if aligned(payload) && payload_bytes == size_of::<KirinWatchReferenceMetersV1>() {
+                    unsafe { (&*payload).checked(revision) }
+                } else {
+                    None
+                };
+            let valid = value.is_some();
+            u8::from(engine.watch_share.set_reference_meters(value) && valid)
+        }));
+        operation.unwrap_or_else(|_| {
+            engine.watch_share.set_reference_meters(None);
+            0
+        })
+    }))
+    .unwrap_or(0)
 }
 
 #[path = "watch_reference_state_ffi.rs"]

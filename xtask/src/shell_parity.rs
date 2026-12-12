@@ -251,14 +251,25 @@ mod tests {
 
     #[test]
     fn juce_default_build_refreshes_rust_ffi_before_link() {
-        assert!(JUCE_CMAKE.contains("add_custom_target(KirinHyphaRustFFI"));
-        assert!(JUCE_CMAKE.contains("build --release -p kirin_hypha_ffi --locked"));
-        assert!(JUCE_CMAKE.contains("BYPRODUCTS ${KIRIN_FFI_LIB}"));
-        assert!(JUCE_CMAKE.contains("add_dependencies(${TARGET} KirinHyphaRustFFI)"));
-        assert!(JUCE_CMAKE.contains("cmake_path(ABSOLUTE_PATH _KIRIN_FFI_SELECTED_PATH NORMALIZE"));
-        assert!(JUCE_CMAKE.contains("cmake_path(ABSOLUTE_PATH _KIRIN_FFI_DEFAULT_PATH NORMALIZE"));
-        assert!(JUCE_CMAKE
-            .contains("if(\"${_KIRIN_FFI_SELECTED_ABS}\" STREQUAL \"${_KIRIN_FFI_DEFAULT_ABS}\")"));
+        let (paths, branches) = RUST_ARCHIVE_CMAKE
+            .split_once("\nif(KIRIN_HYPHA_U07Q)")
+            .expect("normalise paths before selecting the archive");
+        assert!(paths.contains("cmake_path(ABSOLUTE_PATH _KIRIN_FFI_SELECTED_PATH NORMALIZE"));
+        assert!(paths.contains("cmake_path(ABSOLUTE_PATH _KIRIN_FFI_DEFAULT_PATH NORMALIZE"));
+        let product = between(
+            branches,
+            "\nelseif(\"${_KIRIN_FFI_SELECTED_ABS}\" STREQUAL \"${_KIRIN_FFI_DEFAULT_ABS}\")",
+            "\nendif()",
+        );
+        assert!(product.contains("add_custom_target(KirinHyphaRustFFI"));
+        assert!(product.contains("build --release -p kirin_hypha_ffi --locked"));
+        assert!(product.contains("BYPRODUCTS ${KIRIN_FFI_LIB}"));
+        let before_link = between(
+            JUCE_CMAKE,
+            "include(cmake/RustArchive.cmake)",
+            "target_link_libraries(${TARGET} PRIVATE ${KIRIN_FFI_LIB}",
+        );
+        assert!(before_link.contains("add_dependencies(${TARGET} KirinHyphaRustFFI)"));
     }
 
     #[test]

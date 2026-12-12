@@ -198,26 +198,29 @@ pub unsafe extern "C" fn kirin_hypha_ref_board_v1_create(
     config: *const Config,
     out: *mut *mut Handle,
 ) -> i32 {
-    if !valid(out) {
-        return INVALID;
-    }
-    out.write(ptr::null_mut());
-    let config = match read_versioned(config) {
-        Ok(config) => config,
-        Err(code) => return code,
-    };
-    let Some(native) = config.native() else {
-        return INVALID;
-    };
-    let Ok(chain) = ReferenceBoardChain::new(native) else {
-        return INVALID;
-    };
-    out.write(Box::into_raw(Box::new(Handle {
-        owner_thread: thread::current().id(),
-        config,
-        chain,
-    })));
-    OK
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if !valid(out) {
+            return INVALID;
+        }
+        out.write(ptr::null_mut());
+        let config = match read_versioned(config) {
+            Ok(config) => config,
+            Err(code) => return code,
+        };
+        let Some(native) = config.native() else {
+            return INVALID;
+        };
+        let Ok(chain) = ReferenceBoardChain::new(native) else {
+            return INVALID;
+        };
+        out.write(Box::into_raw(Box::new(Handle {
+            owner_thread: thread::current().id(),
+            config,
+            chain,
+        })));
+        OK
+    }))
+    .unwrap_or(-1)
 }
 
 /// # Safety
@@ -230,40 +233,43 @@ pub unsafe extern "C" fn kirin_hypha_ref_board_v1_push(
     len: usize,
     interval: *const Interval,
 ) -> i32 {
-    if !valid(handle) {
-        return INVALID;
-    }
-    if !(*handle).on_owner() {
-        return WRONG_THREAD;
-    }
-    let h = &mut *handle;
-    let interval = match read_versioned(interval) {
-        Ok(interval) => interval,
-        Err(code) => return h.invalid(code),
-    };
-    let Some(native) = interval.native(h.config) else {
-        return h.invalid(INVALID);
-    };
-    let frames = interval.host_end.checked_sub(interval.host_start);
-    if !valid(pcm)
-        || !(1..=MAX_SAMPLES).contains(&len)
-        || !frames.is_some_and(|n| {
-            (1..=256).contains(&n)
-                && Some(n) == interval.source_end.checked_sub(interval.source_start)
-                && n.checked_mul(i64::from(interval.channels)) == Some(len as i64)
-        })
-    {
-        return h.invalid(INVALID);
-    }
-    let pcm = slice::from_raw_parts(pcm, len);
-    if pcm.iter().any(|sample| !sample.is_finite()) {
-        return h.invalid(INVALID);
-    }
-    match h.chain.push(native, pcm) {
-        BoardPush::Accepted | BoardPush::Restarted => OK,
-        BoardPush::Stale | BoardPush::Sealed => STALE,
-        BoardPush::Invalid => h.invalid(INVALID),
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if !valid(handle) {
+            return INVALID;
+        }
+        if !(*handle).on_owner() {
+            return WRONG_THREAD;
+        }
+        let h = &mut *handle;
+        let interval = match read_versioned(interval) {
+            Ok(interval) => interval,
+            Err(code) => return h.invalid(code),
+        };
+        let Some(native) = interval.native(h.config) else {
+            return h.invalid(INVALID);
+        };
+        let frames = interval.host_end.checked_sub(interval.host_start);
+        if !valid(pcm)
+            || !(1..=MAX_SAMPLES).contains(&len)
+            || !frames.is_some_and(|n| {
+                (1..=256).contains(&n)
+                    && Some(n) == interval.source_end.checked_sub(interval.source_start)
+                    && n.checked_mul(i64::from(interval.channels)) == Some(len as i64)
+            })
+        {
+            return h.invalid(INVALID);
+        }
+        let pcm = slice::from_raw_parts(pcm, len);
+        if pcm.iter().any(|sample| !sample.is_finite()) {
+            return h.invalid(INVALID);
+        }
+        match h.chain.push(native, pcm) {
+            BoardPush::Accepted | BoardPush::Restarted => OK,
+            BoardPush::Stale | BoardPush::Sealed => STALE,
+            BoardPush::Invalid => h.invalid(INVALID),
+        }
+    }))
+    .unwrap_or(-1)
 }
 
 /// # Safety
@@ -275,28 +281,31 @@ pub unsafe extern "C" fn kirin_hypha_ref_board_v1_reset(
     config: *const Config,
     generation: u64,
 ) -> i32 {
-    if !valid(handle) {
-        return INVALID;
-    }
-    if !(*handle).on_owner() {
-        return WRONG_THREAD;
-    }
-    let h = &mut *handle;
-    let config = match read_versioned(config) {
-        Ok(config) => config,
-        Err(code) => return h.invalid(code),
-    };
-    let Some(native) = config.native() else {
-        return h.invalid(INVALID);
-    };
-    if generation != config.generation || generation <= h.config.generation {
-        return h.invalid(INVALID);
-    }
-    if h.chain.reconfigure(native).is_err() {
-        return INVALID;
-    }
-    h.config = config;
-    OK
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if !valid(handle) {
+            return INVALID;
+        }
+        if !(*handle).on_owner() {
+            return WRONG_THREAD;
+        }
+        let h = &mut *handle;
+        let config = match read_versioned(config) {
+            Ok(config) => config,
+            Err(code) => return h.invalid(code),
+        };
+        let Some(native) = config.native() else {
+            return h.invalid(INVALID);
+        };
+        if generation != config.generation || generation <= h.config.generation {
+            return h.invalid(INVALID);
+        }
+        if h.chain.reconfigure(native).is_err() {
+            return INVALID;
+        }
+        h.config = config;
+        OK
+    }))
+    .unwrap_or(-1)
 }
 
 /// # Safety
@@ -304,11 +313,13 @@ pub unsafe extern "C" fn kirin_hypha_ref_board_v1_reset(
 /// most once, on the worker that created it.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_ref_board_v1_drop(handle: *mut Handle) {
-    // The owner must drop before terminating the worker. A different worker
-    // cannot take ownership of or retire the handle.
-    if valid(handle) && (*handle).on_owner() {
-        drop(Box::from_raw(handle));
-    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // The owner must drop before terminating the worker. A different worker
+        // cannot take ownership of or retire the handle.
+        if valid(handle) && (*handle).on_owner() {
+            drop(Box::from_raw(handle));
+        }
+    }));
 }
 
 #[cfg(test)]
