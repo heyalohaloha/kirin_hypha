@@ -153,7 +153,7 @@ bool allLiveAndLockedValues (const presentation::Context& context, int width, in
             MAIN_Q (renderAttack (*r.view).isValid());
             const auto evidence = facts.texts().joinIntoString ("\n");
             // An exact-hit tally ("Measured 8") is not the two timestamp endpoints of a band window.
-            MAIN_Q (! evidence.contains (words ("Requested ", u8"調べた区間："))
+            MAIN_Q (! evidence.contains (words ("Requested ", u8"測定を指定した区間："))
                 && ! evidence.contains (words ("Resolution ", u8"測れる細かさ："))
                 && ! evidence.contains (juce::String::fromUTF8 (u8"…"))
                 && ! evidence.contains (juce::String::fromUTF8 (u8"測れた区間：")));
