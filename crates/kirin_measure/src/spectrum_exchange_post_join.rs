@@ -324,6 +324,7 @@ impl SpectrumCoordinator {
                 spectrum_local.as_ref(),
                 spectrum_remote.as_ref(),
                 fresh_boundary,
+                stateful_token,
             ),
             AnalysisViewMode::Perceptual => store_joined_perceptual(
                 self,
@@ -337,10 +338,7 @@ impl SpectrumCoordinator {
             }
             AnalysisViewMode::Absolute => {}
         }
-        if matches!(
-            session.analysis_mode,
-            AnalysisViewMode::Perceptual | AnalysisViewMode::Spectrum
-        ) {
+        if session.analysis_mode == AnalysisViewMode::Perceptual {
             self.stamp_stateful_clock(stateful_token);
         }
         true

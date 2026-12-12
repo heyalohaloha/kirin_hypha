@@ -28,3 +28,22 @@ pub(in crate::spectrum_exchange) fn spectrum_handover(
     }
     SpectrumHandover::Rearm
 }
+
+#[cfg(test)]
+pub(in crate::spectrum_exchange) fn store_joined_spectrum(
+    coordinator: &super::SpectrumCoordinator,
+    session: &mut PostSession,
+    now: std::time::Instant,
+    local: Option<&SpectrumHistory>,
+    remote: Option<&SpectrumHistory>,
+) {
+    super::store_joined_spectrum_at_boundary(
+        coordinator,
+        session,
+        now,
+        local,
+        remote,
+        false,
+        coordinator.runtime.analysis_clock_token(),
+    );
+}
