@@ -2,8 +2,11 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <new>
 #include <type_traits>
 
 namespace hypha::signal_measure::native_receipts
@@ -93,7 +96,8 @@ public:
 
     bool matches (std::uint32_t process, const Binding& exact) const noexcept
     {
-        return version == 1 && bytes == sizeof(Exchange) && process != 0 && processId == process
+        return signature == expectedSignature && version == 1 && bytes == sizeof(Exchange)
+            && process != 0 && processId == process
             && binding.plan == exact.plan && binding.preparation == exact.preparation
             && binding.pair == exact.pair && binding.run == exact.run
             && binding.clock == exact.clock && binding.epoch == exact.epoch
@@ -139,6 +143,8 @@ public:
     }
 
 private:
+    static constexpr std::uint64_t expectedSignature = 0x4b485349474e5231ULL; // KHSIGNR1
+    std::uint64_t signature = expectedSignature;
     std::uint32_t version, bytes, processId;
     Binding binding;
     std::atomic<std::uint64_t> preWriter { 0 }, postWriter { 0 };
@@ -151,6 +157,33 @@ private:
         return side == Producer::pre ? &preWriter : side == Producer::post ? &postWriter : nullptr;
     }
 };
+
+// The platform coordinator owns the authenticated mapping. Only its creator
+// calls initialize on new, unpublished bytes. A peer uses attach only after
+// that same coordinator publishes the fully constructed region off RT.
+inline bool regionFits (const std::shared_ptr<void>& region, std::size_t bytes) noexcept
+{
+    return region && bytes >= sizeof(Exchange)
+        && reinterpret_cast<std::uintptr_t> (region.get()) % alignof(Exchange) == 0;
+}
+
+inline std::shared_ptr<Exchange> initialize (std::shared_ptr<void> newRegion, std::size_t bytes,
+                                            std::uint32_t process, const Binding& binding) noexcept
+{
+    if (! regionFits (newRegion, bytes)) return {};
+    auto* value = ::new (newRegion.get()) Exchange (process, binding);
+    if (! value->matches (process, binding)) return {};
+    return std::shared_ptr<Exchange> (newRegion, value);
+}
+
+inline std::shared_ptr<Exchange> attach (std::shared_ptr<void> publishedRegion, std::size_t bytes,
+                                        std::uint32_t process, const Binding& binding) noexcept
+{
+    if (! regionFits (publishedRegion, bytes)) return {};
+    auto* value = std::launder (static_cast<Exchange*> (publishedRegion.get()));
+    if (! value->matches (process, binding)) return {};
+    return std::shared_ptr<Exchange> (publishedRegion, value);
+}
 
 static_assert (std::is_standard_layout_v<Exchange> && std::atomic<std::uint64_t>::is_always_lock_free);
 static_assert (std::is_trivially_copyable_v<Receipt> && std::is_standard_layout_v<Receipt>);
