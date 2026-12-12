@@ -1,4 +1,5 @@
 #include "Controller.h"
+#include "../AtomicFile.h"
 #include <algorithm>
 #include <juce_cryptography/juce_cryptography.h>
 
@@ -38,12 +39,12 @@ void Controller::snapshotInterruption (Run& run)
         auto save = [&] (Tap& tap, const char* name, const char* key)
         {
             const auto length = tap.committed.load();
-            if (length && dir.getChildFile (name).replaceWithData (tap.pcm.data(), length * sizeof (float)))
+            if (length && storage::writeData (dir.getChildFile (name), tap.pcm.data(), length * sizeof (float)))
                 metadata.getDynamicObject()->setProperty (key, juce::int64 (tap.first));
         };
         save (pin->a, "A.f32", "a_first_frame");
         save (pin->b, "B.f32", "b_first_frame");
-        dir.getChildFile ("evidence.json").replaceWithText (juce::JSON::toString (metadata), false, false, "\n");
+        storage::writeText (dir.getChildFile ("evidence.json"), juce::JSON::toString (metadata), false, false, "\n");
     });
 }
 
@@ -88,7 +89,7 @@ int Controller::Report::write()
     data->setProperty ("interrupted", run.failed.load());
     auto save = [&] (const char* name, const float* pcm, std::size_t length)
     {
-        return length && pcm && directory.getChildFile (name).replaceWithData (pcm, length * sizeof (float));
+        return length && pcm && storage::writeData (directory.getChildFile (name), pcm, length * sizeof (float));
     };
     bool saved = save ("A.f32", run.a.pcm.data(), sizeA);
     saved &= save ("B.f32", run.b.pcm.data(), sizeB);
@@ -103,7 +104,7 @@ int Controller::Report::write()
             << juce::int64 (receipt.position) << "," << int (receipt.frames) << ","
             << int (receipt.written) << "\n";
     }
-    saved &= directory.getChildFile ("callbacks.csv").replaceWithText (log, false, false, "\n");
+    saved &= storage::writeText (directory.getChildFile ("callbacks.csv"), log, false, false, "\n");
     for (auto name : { "A.f32", "B.f32", "M.f32", "callbacks.csv" })
     {
         const auto file = directory.getChildFile (name);
@@ -118,7 +119,7 @@ int Controller::Report::write()
             first, end);
     data->setProperty ("status", verdict == 2 ? "series captured, review required"
         : verdict == 1 ? "take captured" : "incomplete or interrupted");
-    if (! directory.getChildFile ("evidence.json").replaceWithText (
+    if (! storage::writeText (directory.getChildFile ("evidence.json"),
             juce::JSON::toString (request), false, false, "\n")) verdict = 0;
     return verdict;
 }

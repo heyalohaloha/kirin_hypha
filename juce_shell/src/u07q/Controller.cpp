@@ -1,5 +1,6 @@
 #include "../PluginProcessor.h"
 #include "HyphaBuildIdentity.h"
+#include "../AtomicFile.h"
 #if JUCE_WINDOWS
  #include <process.h>
 #else
@@ -34,7 +35,7 @@ juce::var row (const Participant& p, Format f, int buffer)
 }
 bool writeJson (const juce::File& file, const juce::var& value)
 {
-    return file.replaceWithText (juce::JSON::toString (value), false, false, "\n");
+    return storage::writeText (file, juce::JSON::toString (value), false, false, "\n");
 }
 }
 Controller::~Controller()

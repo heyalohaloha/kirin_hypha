@@ -7,6 +7,18 @@ namespace hypha::i18n::catalog
 namespace
 {
 const Entry entries[] = {
+    // U07Q: certification-only build (KIRIN_HYPHA_U07Q=ON); never in the distributed product.
+    { "KIRIN_U07Q_ONLY_v1 / NOT FOR DISTRIBUTION", u8"KIRIN_U07Q_ONLY_v1 / 配布不可" },
+    { "Save passive settings / reset series", u8"観測の設定を保存／系列をリセット" },
+    { "Prepare next SIGNAL take", u8"次のSIGNALのテイクを準備" },
+    { "Use as source PRE", u8"送り元のPREにする" },
+    { "Passive A after PRE", u8"観測A（PREの後）" },
+    { "Passive B after POST", u8"観測B（POSTの後）" },
+    { "U07Q | Busy", u8"U07Q｜処理中" },
+    { "U07Q | Passive A", u8"U07Q｜観測A" },
+    { "U07Q | Passive B", u8"U07Q｜観測B" },
+    { "U07Q | No current host identity", u8"U07Q｜今のホストを確認できません" },
+    { "U07Q | No fresh callback", u8"U07Q｜新しいコールバックがありません" },
     { "REF not linked", u8"REF未接続" },
     { "REF no song", u8"REF曲なし" },
     { "REF unmeasured", u8"REF未計測" },
