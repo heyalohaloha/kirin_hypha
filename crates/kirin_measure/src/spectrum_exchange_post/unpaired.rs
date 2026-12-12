@@ -7,29 +7,32 @@ impl SpectrumCoordinator {
         if !self.enable_unpaired_visible_runtime(generation, AnalysisViewMode::Spectrum) {
             return false;
         }
-        let clock_token = self.runtime.analysis_clock_token();
-        let (history, written_at) = match self.runtime.read_history_for_exchange() {
-            SpectrumHistoryRead::Ready {
-                history,
-                written_at,
-                ..
-            } => (history, written_at),
-            SpectrumHistoryRead::Busy(_) => return true,
-            _ => (SpectrumHistory::default(), None),
-        };
         self.with_visible_post_session(generation, |_| {
             if self.runtime.analysis_mode() != AnalysisViewMode::Spectrum
                 || self.runtime.mid_side_enabled()
             {
                 return false;
             }
+            // Like M/S, the dedicated and fallback readers share this
+            // nonwaiting POST guard. Read here so an earlier clone cannot
+            // replace a newly rendered absolute frame from the same lap.
+            let clock_token = self.runtime.analysis_clock_token();
+            let (history, written_at) = match self.runtime.read_history_for_exchange() {
+                SpectrumHistoryRead::Ready {
+                    history,
+                    written_at,
+                    ..
+                } => (history, written_at),
+                SpectrumHistoryRead::Busy(_) => return true,
+                _ => (SpectrumHistory::default(), None),
+            };
             // Read and validate the same producer observation. Never clear a newer
             // clock or selection using a stale read of its predecessor.
             if self.runtime.analysis_clock_token() != clock_token {
                 return false;
             }
             let live_lap = self.runtime.spectrum_transport_lap();
-            let now = Instant::now();
+            let now = self.clock_now();
             let present = history.newest().is_some_and(|frame| {
                 if frame.scope != SpectrumScope::Full {
                     return self.runtime.low_history_is_current(&history);
