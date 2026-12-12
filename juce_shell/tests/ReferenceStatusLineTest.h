@@ -266,7 +266,8 @@ inline void verifyReferenceStatusLine()
              "a role short of A keeps playing, says how far short, and its button says the fix: " + offerLine.text);
 
     offered.rangeShortfallDb = 9.0;
-    require (reference_ui::referenceStatusLine (offered).text == "9.0 dB UNDER A",
+    // The difference leads; while B is actually heard the line then names it (StatusModel.cpp:139-157).
+    require (reference_ui::referenceStatusLine (offered).text == "9.0 dB UNDER A  /  B AUDITION",
              "when both limits apply the compact approval line reports the actual remaining difference");
 
     // 2026-10-04：上限で 0.5 dB 以下だけ届かず、上限まで上げて鳴らしているときは、その量を言う。
