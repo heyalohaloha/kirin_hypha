@@ -35,6 +35,29 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
     juce::ignoreUnused (looping, callbackNanos); // Used by the comparison paths below.
     lastPlaying.store (playing, std::memory_order_release); // POST pair lock reads this
     const bool measurementIsolated = role == Role::Post && candidateMeasurementIsolated();
+    if (signalMeasureCallback.hasPrepared())
+    {
+        const auto hostTransport = hostTransportReport();
+        const auto transport = static_cast<std::uint8_t> (hostTransport == HostTransportReport::stopped ? 1
+            : hostTransport == HostTransportReport::playing ? 2 : 0);
+        const auto wrapper = static_cast<std::uint8_t> (wrapperType == wrapperType_AudioUnit ? 1
+            : wrapperType == wrapperType_VST3 ? 2 : wrapperType == wrapperType_AAX ? 3 : 0);
+        const auto reportedRate = preparedFormat.sampleRate;
+        const auto exactRate = std::isfinite (reportedRate) && reportedRate >= 8000.0 && reportedRate <= 384000.0
+            && std::floor (reportedRate) == reportedRate ? static_cast<std::uint32_t> (reportedRate) : 0u;
+        // PRE's existing wall-time field may be zero; never recycle a prior block's time.
+        const auto signalNanos = callbackNanos != 0 ? callbackNanos : hypha::live_compare::callbackWallNanos();
+        const auto prepareEpoch = liveCompare.formatGeneration.load (std::memory_order_acquire);
+        if (signalMeasureCallback.process (buffer, processClock, signalNanos, prepareEpoch, exactRate,
+                wrapper, role == Role::Post, ! isUsingDoublePrecision(), numCh, transport,
+                isNonRealtime(), bypassed, measurementIsolated || outputStatesRealtime (false) != 0))
+        {
+            // Explicit SIGNAL does not feed normal capture, Keep, Reference or Watch.
+            kirin_hypha_set_signal_state (hyphaHandle, KIRIN_SIGNAL_STATE_INACTIVE);
+            feedNoMeasurement (static_cast<std::uint32_t> (numCh > 0 ? numCh : 0));
+            return;
+        }
+    }
     if (role == Role::Post)
     {
         using Transport = hypha::PlaybackIngressOwner::Transport;

@@ -26,6 +26,14 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<double>& buffer, j
     const int channels = getTotalNumInputChannels(), frames = buffer.getNumSamples();
     for (int ch = channels; ch < getTotalNumOutputChannels(); ++ch) buffer.clear (ch, 0, frames);
     if (hyphaHandle == nullptr) return;
+    // Double SIGNAL is not qualified by the float scratch adapter. If an
+    // earlier POST mute is still active, clear the native doubles exactly.
+    if (signalMeasureCallback.hasPrepared() && signalMeasureCallback.withoutFloatPath (buffer, role == Role::Post))
+    {
+        kirin_hypha_set_signal_state (hyphaHandle, KIRIN_SIGNAL_STATE_INACTIVE);
+        feedNoMeasurement (static_cast<std::uint32_t> (channels > 0 ? channels : 0));
+        return;
+    }
     if (channels < 1 || channels > 2 || channels != precisionScratchChannels
         || buffer.getNumChannels() < channels || frames > precisionScratchFrames)
     {

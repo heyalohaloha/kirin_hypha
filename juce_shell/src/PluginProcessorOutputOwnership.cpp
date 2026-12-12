@@ -35,8 +35,7 @@ States KirinHyphaProcessorBase::outputStates() const
     return states;
 }
 
-#if defined (KIRIN_HYPHA_APP_REF_TRIAL)
-States KirinHyphaProcessorBase::appOutputStatesRealtime() noexcept
+States KirinHyphaProcessorBase::outputStatesRealtime ([[maybe_unused]] bool appCallback) noexcept
 {
     States states = 0;
     if (! stereoWorkflowsSupported()) states |= bit (State::layout);
@@ -53,11 +52,10 @@ States KirinHyphaProcessorBase::appOutputStatesRealtime() noexcept
     if (kirin_hypha_is_recording (hyphaHandle) || kirin_hypha_keep_active_realtime (hyphaHandle))
         states |= bit (State::recordKeep);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
-    if (referenceAuditionController != nullptr) states |= referenceAuditionController->ownOutputStatesRealtime (true);
+    if (referenceAuditionController != nullptr) states |= referenceAuditionController->ownOutputStatesRealtime (appCallback);
    #endif
     return states;
 }
-#endif
 
 Decision KirinHyphaProcessorBase::outputDecision (Activity activity) const
 {
