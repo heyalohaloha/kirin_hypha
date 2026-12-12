@@ -239,13 +239,41 @@ template<class Require> void verifyCandidatePostOnlyReturn (Require require)
         // four-second settling interval; requireKeep alone does not advance enough callbacks.
         host.render (1600, false, false, false);
         require (!post.candidateTailPending(), "continuous bounded processing drains the old tail");
+        for (auto& processor : host.instances) { awaitAnalysisInput (*processor); awaitAnalysisExchange (*processor, true); }
+        require (post.pairedPreInstanceId() == host.pre1().instanceId(), "the restored pair targets the new PRE");
         host.requireKeep (post, "re-paired PRE permits real Keep");
-        for (int tick = 0; tick < 24 && !post.isRecording(); ++tick)
-        { host.render (1, false, false); for (auto& processor : host.instances) awaitAnalysisExchange (*processor, true); }
-        require (post.isRecording(), "re-paired Keep reaches Record");
+        // Spectrum exchange notifications can run ahead of the independent Keep
+        // writers. Wait for their actual commit, then allow at most 24 exchanges
+        // for Record, with one wall deadline for both (as in the ordinary Keep).
+        const auto started = std::chrono::steady_clock::now();
+        const auto deadline = started + std::chrono::seconds (10);
+        int armedTicks = 0;
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            const int phase = post.keepPhase();
+            if (phase == KIRIN_KEEP_PHASE_IDLE) break;
+            if (phase == KIRIN_KEEP_PHASE_ARMED)
+            {
+                if (post.isRecording() || armedTicks == 24) break;
+                ++armedTicks;
+            }
+            host.render (1, false, false);
+            for (auto& processor : host.instances) awaitAnalysisExchange (*processor, true);
+        }
+        const bool recorded = post.isRecording() && post.keepPhase() == KIRIN_KEEP_PHASE_ARMED
+            && std::chrono::steady_clock::now() < deadline;
+        if (!recorded)
+            std::cerr << "re-paired Keep: postOnly=" << postOnly << " phase=" << post.keepPhase()
+                      << " recording=" << post.isRecording() << " armedTicks=" << armedTicks
+                      << " samePRE=" << (post.pairedPreInstanceId() == host.pre1().instanceId())
+                      << " pairStatus=" << int (post.pairStatus()) << " tail=" << post.candidateTailPending()
+                      << " elapsed_ms=" << std::chrono::duration_cast<std::chrono::milliseconds> (
+                             std::chrono::steady_clock::now() - started).count()
+                      << " notice=" << post.drainKeepActionNotice() << std::endl;
+        require (recorded, "re-paired Keep reaches Record with its generation committed");
         post.stopPair(); host.render (20, false, false);
         for (auto& processor : host.instances) awaitAnalysisExchange (*processor, true);
-        require (post.keepPhase() == KIRIN_KEEP_PHASE_IDLE, "Record stops before another comparison");
+        require (!post.isRecording() && post.keepPhase() == KIRIN_KEEP_PHASE_IDLE, "Record stops before another comparison");
         require (post.startCandidateCompare (host.pre2().instanceId(), true) == StartResult::started,
                  "next comparison starts after re-pair and Record");
         for (auto& processor : host.instances) processor->getVST3ClientExtensions()->setIHostApplication (nullptr);

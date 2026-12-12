@@ -17,9 +17,16 @@ RECEIPT_PROBE_EXPORT bool retainReceiptProbeModule()
 #else
  #include "../src/reference_audition/ReferenceRuntimeV2Controller.h"
  #include "KirinLibraryFixture.h"
+ #include <cstdio>
 
 namespace hypha::tests::receipt_plugin
 {
+static void traceProbe (const char* stage)
+{
+    std::fprintf (stderr, "receipt POST probe: %s\n", stage);
+    std::fflush (stderr);
+}
+
 using Runtime = reference_audition::RuntimeV2Controller;
 using Writer = reference_audition::LibraryReceivedWriter;
 struct WriterTag {};
@@ -51,12 +58,15 @@ RECEIPT_PROBE_EXPORT void* startReceiptControllerProbe (
     const char* sandbox, bool (*store) (void*, const char*, const char*), void* context)
 {
     using namespace hypha::tests::receipt_plugin;
+    traceProbe ("copying library");
     const auto root = kirin_library_fixture::copy (juce::File (sandbox), "library");
     if (root == juce::File()) return nullptr;
+    traceProbe ("constructing runtime");
     auto probe = std::make_unique<Probe>();
     probe->runtime = std::make_unique<Runtime> (root, Runtime::SelectionGate {}, false,
         [store, context] (const juce::File& file, const juce::String& text)
         { return store (context, file.getFullPathName().toRawUTF8(), text.toRawUTF8()); });
+    traceProbe ("enabling receipt and configuring runtime");
     probe->runtime->reportLibraryReceived();
     hypha::reference_audition::RuntimeIdentity identity;
     identity.library = true;
@@ -75,8 +85,11 @@ RECEIPT_PROBE_EXPORT bool destroyReceiptControllerProbe (void* opaque)
 {
     using namespace hypha::tests::receipt_plugin;
     auto& probe = *static_cast<Probe*> (opaque);
+    traceProbe ("stopping worker");
     if (! ((juce::Thread&) *probe.runtime).stopThread (5000)) return false;
+    traceProbe ("worker stopped, retaining completion");
     probe.completion = completionFor (writerFor (*probe.runtime, {}), {});
+    traceProbe ("destroying runtime");
     probe.runtime.reset();
     return probe.completion.valid();
 }

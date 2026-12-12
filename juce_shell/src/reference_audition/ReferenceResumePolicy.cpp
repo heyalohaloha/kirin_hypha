@@ -26,7 +26,8 @@ bool ReferenceComparisonController::armResume()
         const auto state = target.snapshot();
         std::uint64_t wanted = 0;
         { const juce::ScopedLock lock (selectionLock); wanted = switchGeneration; }
-        if (!wanted || target.requestedGeneration() != wanted || state.selectionGeneration > wanted)
+        // An explicit press can target the default B/C before its first successful read.
+        if ((slot == 1 && !wanted) || target.requestedGeneration() != wanted || state.selectionGeneration > wanted)
         {
             // A newer publication changes the owner's target, even when it
             // happens to retain the same file. Never start it for an old press.
@@ -144,7 +145,7 @@ void ReferenceComparisonController::settleSwitchBack()
     if (slot < 1 || slot > 3 || ! slotController (slot).outputSelected()) return;
     std::uint64_t wanted = 0;
     { const juce::ScopedLock lock (selectionLock); wanted = switchGeneration; }
-    if (wanted != 0 && slotController (slot).requestedGeneration() == wanted
+    if ((slot != 1 || wanted != 0) && slotController (slot).requestedGeneration() == wanted
         && slotController (slot).snapshot().selectionGeneration == wanted)
         switchSlot.compare_exchange_strong (slot, 0, std::memory_order_acq_rel);
 }

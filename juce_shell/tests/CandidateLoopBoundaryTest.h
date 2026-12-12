@@ -175,6 +175,8 @@ template<class Require> void verifyCandidateLoopBoundary (Require require)
             for (int mode = route.hardware && seconds != 21 ? 5 : 0; mode < 5; ++mode)
             {
                 const auto frames = route.frames;
+                std::cerr << "Candidate loop: frames=" << frames << " seconds=" << seconds
+                          << " hardware=" << route.hardware << " mode=" << mode << std::endl;
                 ProductTestClock wall;
                 CandidateChainHost api; api.delay = route.chain;
                 CandidateHost<Require> host (wall, require, 2, frames);
