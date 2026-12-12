@@ -90,6 +90,13 @@ impl MeterDeltaHistoryExchange {
         );
         if binding.generation != self.time_authority_revision()
             || post_span != self.time_post_span_token()
+            // A reset before this read can leave an older span cached until IO catches up.
+            // The surrounding live checks alone would then agree on the new token.
+            || view
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .is_some_and(|view| view.post_span.token != 0 && view.post_span.token != post_span)
         {
             return Some(Ok(None));
         }
