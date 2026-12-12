@@ -125,6 +125,22 @@ impl PreparedSignalPost {
     }
 }
 
+/// Even if the native block cannot be mapped to safe slices, the old mute
+/// receipt must not authorize any more PRE samples.
+pub(super) fn invalidate_post_block(port: &mut SignalAudioPort<PreparedSignalPost>) {
+    if let Some((command, _)) = port.current_for_post_drain() {
+        command.mute_relay.record_post(command.binding, None);
+        command.ingress.cancel();
+        if command.begun {
+            command
+                .mute
+                .hold_without_release(command.binding.trial().route);
+        } else {
+            port.finish_block();
+        }
+    }
+}
+
 /// POST takes original input only after physically clearing the same output.
 /// It does not run if no command exists and rejects a wrong representation.
 pub fn apply_post_block(

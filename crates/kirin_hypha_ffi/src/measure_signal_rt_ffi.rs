@@ -1,6 +1,6 @@
 //! Narrow C ABI. Raw callback values cannot create a port or host admission.
 use super::{
-    post::{apply_post_block, PreparedSignalPost},
+    post::{apply_post_block, invalidate_post_block, PreparedSignalPost},
     pre::{apply_pre_block, PreparedSignalPre},
     SignalAudioPort,
 };
@@ -22,6 +22,7 @@ const PASSIVE: u8 = 0;
 const WROTE_OR_MUTED: u8 = 1;
 const TAIL_ACTIVE: u8 = 2;
 const INVALID_BUFFER: u8 = 3;
+const CAPTURED: u8 = 4;
 
 #[repr(C)]
 pub struct KirinSignalRtFacts {
@@ -230,28 +231,28 @@ pub unsafe extern "C" fn kirin_hypha_signal_post_rt_block(
         return PASSIVE;
     };
     let Some(binding) = (unsafe { binding.as_ref() }).copied() else {
-        return INVALID_BUFFER;
+        return reject_post(port);
     };
     let Some(facts) = (unsafe { facts.as_ref() }) else {
-        return INVALID_BUFFER;
+        return reject_post(port);
     };
     let Some(observed) = facts.observed() else {
-        return INVALID_BUFFER;
+        return reject_post(port);
     };
     let channels = usize::from(facts.channels);
     let frames = facts.frames as usize;
     let Some(samples) = frames.checked_mul(channels) else {
-        return INVALID_BUFFER;
+        return reject_post(port);
     };
     let Some(original_range) = addresses(original, samples) else {
-        return INVALID_BUFFER;
+        return reject_post(port);
     };
     let Some(mut out) = (unsafe { outputs(first, second, frames, channels, Some(original_range)) })
     else {
-        return INVALID_BUFFER;
+        return reject_post(port);
     };
     let original = unsafe { slice::from_raw_parts(original, samples) };
-    let (receipt, _) = apply_post_block(
+    let (receipt, captured) = apply_post_block(
         &mut port.0,
         observed,
         PostObservedBlock {
@@ -268,9 +269,15 @@ pub unsafe extern "C" fn kirin_hypha_signal_post_rt_block(
         facts.output_reserved != 0,
         &mut out[..channels],
     );
-    match receipt.status {
+    let status = match receipt.status {
         PostMuteStatus::PassThrough => PASSIVE,
         PostMuteStatus::Muted => WROTE_OR_MUTED,
         PostMuteStatus::TailActive => TAIL_ACTIVE,
-    }
+    };
+    status | if captured { CAPTURED } else { 0 }
+}
+
+fn reject_post(port: &mut KirinSignalPostRt) -> u8 {
+    invalidate_post_block(&mut port.0);
+    INVALID_BUFFER
 }

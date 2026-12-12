@@ -25,6 +25,9 @@ typedef struct KirinSignalRtFacts {
 #define KIRIN_SIGNAL_RT_WROTE_OR_MUTED 1u
 #define KIRIN_SIGNAL_RT_TAIL_ACTIVE 2u
 #define KIRIN_SIGNAL_RT_INVALID_BUFFER 3u
+/* OR-ed into full status only when POST accepted a real capture block. */
+#define KIRIN_SIGNAL_RT_CAPTURED 4u
+#define KIRIN_SIGNAL_RT_STATUS_MASK 3u
 /* Serial callback only, original input and outputs are distinct live buffers.
    A null port passes through. Fault never grants existing POST mute release. */
 uint8_t kirin_hypha_signal_pre_rt_block(
