@@ -1,6 +1,15 @@
 if(NOT KIRIN_HYPHA_U07Q)
     foreach(plugin IN ITEMS KirinHyphaPRE KirinHyphaPOST)
         target_compile_definitions(${plugin} PRIVATE KIRIN_HYPHA_PRODUCT_SIGNAL_BOUNDARY=1)
+        if(APPLE)
+            # API_AVAILABLE classes can emit weak default-visible RTTI on Intel
+            # even with hidden CXX visibility. Keep JUCE typeinfo and names local.
+            foreach(format IN LISTS KIRIN_PLUGIN_FORMATS)
+                target_link_options(${plugin}_${format} PRIVATE
+                    "LINKER:-unexported_symbol,__ZTIN4juce*"
+                    "LINKER:-unexported_symbol,__ZTSN4juce*")
+            endforeach()
+        endif()
     endforeach()
     return()
 endif()
