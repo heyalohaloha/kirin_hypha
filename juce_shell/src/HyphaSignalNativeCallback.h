@@ -144,6 +144,7 @@ public:
         return trial != nullptr && trial->postSide
             && trial->lifetime->publishedTogether.load (std::memory_order_acquire)
             && ! trial->lifetime->detached.load (std::memory_order_acquire)
+            && receiptRouteCurrent (*trial.operator->())
             && kirin_hypha_signal_trial_ready (trial->lifetime->owner.get()) != 0;
     }
 
@@ -159,6 +160,7 @@ public:
         switch (action)
         {
             case UserAction::start: return ! trial->lifetime->detached.load (std::memory_order_acquire)
+                                          && receiptRouteCurrent (*trial.operator->())
                                           && kirin_hypha_signal_trial_start (owner, sequence, 1500) != 0;
             case UserAction::stop:  kirin_hypha_signal_trial_stop (owner); return true;
             case UserAction::releaseQuietTail: return kirin_hypha_signal_trial_release_tail (owner) != 0;
@@ -190,6 +192,8 @@ public:
         if (current == nullptr) return;
         auto& lifetime = *current->lifetime;
         if (! lifetime.publishedTogether.load (std::memory_order_acquire)) return;
+        if (! receiptRouteCurrent (*current.operator->()))
+            lifetime.detached.store (true, std::memory_order_seq_cst);
         if (current->postSide && ! lifetime.reclaimed.load (std::memory_order_acquire))
         {
             if (lifetime.detached.load (std::memory_order_acquire))
@@ -257,6 +261,8 @@ public:
             if (! command.lifetime->publishedTogether.load (std::memory_order_acquire)
                 || command.finished.load (std::memory_order_acquire))
                 return;
+            if (! receiptRouteCurrent (command))
+                command.lifetime->detached.store (true, std::memory_order_seq_cst);
             if (command.lifetime->detached.load (std::memory_order_seq_cst))
             {
                 if (! post && command.pre != nullptr)
@@ -343,7 +349,8 @@ public:
                     outcome.isolated = kirin_hypha_signal_pre_rt_block (
                         command.pre, &facts, first, second, &outcome.preWrittenFrames) == KIRIN_SIGNAL_RT_WROTE_OR_MUTED;
                 if (outcome.preWrittenFrames != 0
-                    && command.lifetime->detached.load (std::memory_order_seq_cst))
+                    && (! receiptRouteCurrent (command)
+                        || command.lifetime->detached.load (std::memory_order_seq_cst)))
                 {
                     // Do not return generated PCM from a callback overlapping native removal.
                     audio.clear();
@@ -387,6 +394,13 @@ public:
         return outcome;
     }
 private:
+    static bool receiptRouteCurrent (const NativeCommand& command) noexcept
+    {
+        auto* exchange = command.nativeReceipts.get();
+        return exchange == nullptr || exchange->current (
+            command.postSide ? native_receipts::Producer::post : native_receipts::Producer::pre,
+            command.receiptWriter);
+    }
     local_blind::RtPublicationSlot<NativeCommand> commands;
     std::atomic<bool> outputOwned { false };
     std::uint64_t publicationSequence = 0; // sole non-RT publisher
