@@ -181,6 +181,17 @@ impl SpectrumCoordinator {
         analysis_mode: AnalysisViewMode,
         instance_dir: &Path,
     ) -> bool {
+        // One PRE filesystem publisher per coordinator, never the session lock.
+        // An older lap must not retire bytes a concurrent tick just published
+        // under the same request ID. Competing ticks do not wait for IO.
+        let mut spectrum_io = if analysis_mode == AnalysisViewMode::Spectrum {
+            let Ok(guard) = self.pre_spectrum_publication.try_lock() else {
+                return true;
+            };
+            Some(guard)
+        } else {
+            None
+        };
         let clock = self.runtime.analysis_clock_token();
         let lap = self.runtime.spectrum_transport_lap();
         let spectrum_current = || {
@@ -272,10 +283,7 @@ impl SpectrumCoordinator {
             }) else {
                 return false;
             };
-            if analysis_mode == AnalysisViewMode::Spectrum {
-                let Ok(mut key) = self.pre_spectrum_publication.try_lock() else {
-                    return false;
-                };
+            if let Some(key) = spectrum_io.as_mut() {
                 if key.replace((clock, lap)) != Some((clock, lap)) {
                     current.last_written_end = None;
                     current.last_write_attempt_end = None;
