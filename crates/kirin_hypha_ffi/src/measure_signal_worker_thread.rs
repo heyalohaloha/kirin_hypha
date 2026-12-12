@@ -6,7 +6,7 @@ use std::{
     io,
     sync::{
         atomic::AtomicU8,
-        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError},
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -25,11 +25,17 @@ enum Command {
         callback_watermark_ns: Arc<AtomicU64>,
         reply: mpsc::Sender<Option<PostIngress>>,
     },
-    Written(WrittenProbeSpan, SweepNoiseFloor),
+    Written(Box<SignalWrittenProof>),
     Finish(
         CompletedLocalMeasurement,
         mpsc::Sender<Result<(), MeasureCompletionError>>,
     ),
+}
+
+/// One actual completed PRE write, owned by the non-RT controller until queued.
+pub struct SignalWrittenProof {
+    pub span: WrittenProbeSpan,
+    pub floors: SweepNoiseFloor,
 }
 
 /// Owner/control-thread end. Commands carry only already available proofs.
@@ -81,10 +87,23 @@ impl SignalWorkerHandle {
         Some(prepared)
     }
 
-    pub fn submit_written(&self, written: WrittenProbeSpan, floors: SweepNoiseFloor) -> bool {
-        self.command
-            .as_ref()
-            .is_some_and(|command| command.try_send(Command::Written(written, floors)).is_ok())
+    /// A full queue returns the exact proof, allowing a control-thread retry
+    /// rather than losing a completed PRE write while POST is still draining.
+    pub fn submit_written(
+        &self,
+        proof: Box<SignalWrittenProof>,
+    ) -> Result<(), Box<SignalWrittenProof>> {
+        let Some(command) = self.command.as_ref() else {
+            return Err(proof);
+        };
+        match command.try_send(Command::Written(proof)) {
+            Ok(()) => Ok(()),
+            Err(
+                TrySendError::Full(Command::Written(proof))
+                | TrySendError::Disconnected(Command::Written(proof)),
+            ) => Err(proof),
+            Err(_) => unreachable!("try_send returns precisely the submitted command"),
+        }
     }
 
     pub fn observed_repeats(&self) -> u8 {
@@ -141,12 +160,12 @@ fn run(mut worker: SignalMeasureWorker, commands: Receiver<Command>, observed: A
                 );
                 let _ = reply.send(result);
             }
-            Ok(Command::Written(span, floors)) => {
+            Ok(Command::Written(proof)) => {
                 if worker.next_repeat.is_none() || written.is_some() {
                     worker.analysis_failed();
                     return;
                 }
-                written = Some((span, floors));
+                written = Some(proof);
             }
             Ok(Command::Finish(document, reply)) => {
                 let _ = reply.send(worker.finish(document));
@@ -157,7 +176,7 @@ fn run(mut worker: SignalMeasureWorker, commands: Receiver<Command>, observed: A
         }
         // Poll independent of PRE proof and of UI or control tick. Waiting
         // for the write receipt must not fill the bounded POST ring.
-        match worker.poll(written.as_ref().map(|(span, floors)| (span, *floors))) {
+        match worker.poll(written.as_ref().map(|proof| (&proof.span, proof.floors))) {
             SignalWorkerTurn::Pending | SignalWorkerTurn::PendingPreProof => {}
             SignalWorkerTurn::Observed => {
                 written = None;
