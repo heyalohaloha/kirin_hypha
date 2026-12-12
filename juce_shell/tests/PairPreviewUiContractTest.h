@@ -110,7 +110,11 @@ inline void verifyPairPreviewUiContract()
     require (demanded && !selected,"keyboard focus requests evidence but never connects");
     require (name.keyPressed (juce::KeyPress (juce::KeyPress::returnKey)) && selected,"keyboard selection has a direct action");
     name.setSelectionPreview ("+ PRE 76543210",8);
-    require (name.paintedSelectionGeneration() == 0,"changed generation invalidates the painted receipt");
+    // B-11210: the receipt keeps naming the label actually painted; the editor latches that identity
+    // and rechecks it live before connecting. An unseen generation is never acknowledged.
+    require (name.paintedSelectionGeneration() == 7,"a changed generation is not acknowledged before it is painted");
+    name.paint (graphics);
+    require (name.paintedSelectionGeneration() == 8,"painting the changed label acknowledges the new generation");
     name.setSize (70,30);
     name.paint (graphics); require (name.paintedSelectionGeneration() == 0,"resize invalidates a preview before the next timer update");
     require (!name.setSelectionPreview ("+ PRE 76543210",8),"narrow labels retain the ordinary menu instead of truncating identity");

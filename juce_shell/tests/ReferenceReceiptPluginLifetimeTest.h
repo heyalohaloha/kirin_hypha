@@ -79,7 +79,19 @@ int testReceiptPluginLifetime (const juce::File& plugin, const juce::File& pinMo
         const auto destroy = reinterpret_cast<bool(*)(void*)> (library.getFunction ("destroyReceiptControllerProbe"));
         const auto finish = reinterpret_cast<bool(*)(void*)> (library.getFunction ("finishReceiptControllerProbe"));
         require (start != nullptr && destroy != nullptr && finish != nullptr, "test-only plugin probe exports");
-        receiptStage (cycle + 1, "exports resolved, creating fixture");
+        using CheckStrings = void (*) (void (*) (const void*, const void*));
+        const auto checkStrings = reinterpret_cast<CheckStrings> (library.getFunction ("checkReceiptProbeStrings"));
+        require (checkStrings != nullptr, "test-only JUCE string ownership probe");
+        receiptStage (cycle + 1, "exports resolved, checking JUCE empty strings");
+        checkStrings ([] (const void* pluginEmpty, const void* missing)
+        {
+            const juce::String hostEmpty;
+            const auto* host = hostEmpty.getCharPointer().getAddress();
+            require (pluginEmpty != host, "host and POST have separate JUCE empty strings");
+            require (missing != host, "POST void var must not dispatch to the host's JUCE empty string");
+            require (missing == pluginEmpty, "a missing POST property must use POST's own empty string");
+        });
+        receiptStage (cycle + 1, "JUCE empty strings verified, creating fixture");
         const auto root = sandbox.directory().getChildFile ("cycle-" + juce::String (cycle));
         require (root.createDirectory().wasOk(), "isolated plugin receipt fixture");
         PluginReceiptStore store;
