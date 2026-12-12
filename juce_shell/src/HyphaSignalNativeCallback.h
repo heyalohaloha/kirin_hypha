@@ -21,22 +21,30 @@ struct NativeTrialLifetime final
     std::atomic<bool> publishedTogether { false }, reclaimed { false };
 };
 
-// Created by the non-RT safety controller, not by an editor view or this adapter.
-struct NativeCommand final
+// One actual paired render authority, owned off RT. An implementation
+// makes a bounded read of the role's proven native clock; no locks or I/O.
+class NativeRenderAuthority
 {
-    struct RenderFacts
+public:
+    struct Facts
     {
         std::uint64_t clockId = 0, epoch = 0;
         std::int64_t position = 0;
         std::uint8_t source = 0, recording = 0;
     };
-    using RenderAuthority = bool (*) (const HostProcessClock&, RenderFacts&) noexcept;
+    virtual ~NativeRenderAuthority() = default;
+    virtual bool observe (bool post, const HostProcessClock&, Facts&) const noexcept = 0;
+};
+
+// Created by the non-RT safety controller, not by an editor view or this adapter.
+struct NativeCommand final
+{
     std::shared_ptr<NativeTrialLifetime> lifetime;
+    std::shared_ptr<const NativeRenderAuthority> renderAuthority;
     host_identity::MeasureIdentity expectedHost;
     bool postSide = false;
     KirinSignalPreRt* pre = nullptr;
     KirinSignalPostRt* post = nullptr;
-    RenderAuthority observeExactRender = nullptr;
     std::uint64_t plan = 0, preparation = 0, exactPair = 0;
     std::uint32_t confirmedBufferFrames = 0;
     std::uint64_t captureOffset = 0; // serial callback only
@@ -57,7 +65,7 @@ public:
     bool canPrepare (NativeCommand& next) noexcept
     {
         commands.collect();
-        if (commands.hasStorage() || ! next.lifetime || ! next.lifetime->owner || ! next.observeExactRender
+        if (commands.hasStorage() || ! next.lifetime || ! next.lifetime->owner || ! next.renderAuthority
             || next.plan == 0 || next.preparation == 0 || next.exactPair == 0
             || next.confirmedBufferFrames == 0
             || next.lifetime->publishedTogether.load (std::memory_order_acquire))
@@ -224,8 +232,8 @@ public:
             facts.offline = offline ? 2 : 1;
             facts.bypassed = bypassed ? 2 : 1;
             facts.output_reserved = outputReserved ? 1 : 0;
-            NativeCommand::RenderFacts render;
-            if (command.observeExactRender (clock, render))
+            NativeRenderAuthority::Facts render;
+            if (command.renderAuthority->observe (post, clock, render))
             {
                 facts.render_source = render.source;
                 facts.clock_id = render.clockId;

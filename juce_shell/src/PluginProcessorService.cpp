@@ -151,6 +151,7 @@ bool KirinHyphaProcessorBase::publishPreparedSignalPair (
 {
     if (! preCommand || ! postCommand || pre.role != Role::Pre || post.role != Role::Post
         || ! preCommand->lifetime || preCommand->lifetime != postCommand->lifetime
+        || ! preCommand->renderAuthority || preCommand->renderAuthority != postCommand->renderAuthority
         || preCommand->plan != postCommand->plan || preCommand->preparation != postCommand->preparation
         || preCommand->exactPair != postCommand->exactPair
         || preCommand->confirmedBufferFrames != postCommand->confirmedBufferFrames
