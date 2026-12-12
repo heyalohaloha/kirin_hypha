@@ -323,7 +323,8 @@ inline void verifyCLimitNoticeFits()
             auto state = a_direction::checkState();
             state.viewBindings = { "dynamics" };
             state.blindLargeScreen = size.density == observatory::Density::inspection;
-            state.bSelected = true; state.audibleComparisonSlot = state.comparisonSlot = 2;
+            state.bSelected = state.audibleHeard = true;
+            state.audibleComparisonSlot = state.comparisonSlot = 2;
             state.tracking = reference_audition::TrackingState::fixed;
             state.appliedGainDb = 3.3; state.peakShortfallDb = 5.8;
             state.action = { reference_ui::ActionKind::lowerAAndPlay, { 2, -9.1, "source", 1, 1 } };
