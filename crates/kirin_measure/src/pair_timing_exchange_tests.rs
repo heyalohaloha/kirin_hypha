@@ -94,7 +94,7 @@ fn a_schema_nine_peer_is_incompatible_and_creates_no_delta() {
         br#"{"instance_id":"pre","daw_session_id":"song","watch_owner_id":"owner","signal_state":"active"}"#,
     )
     .unwrap();
-    let target = || MeterHistoryTarget::from_pre_json("pre".into(), &pre_json);
+    let target = || crate::meter_delta_history::chain_exchange_tests::bound_target(&pre_json);
     let exchange_file = directory.path().join(METER_HISTORY_EXCHANGE_FILE);
     let mut wire: serde_json::Value =
         serde_json::from_slice(&fs::read(&exchange_file).unwrap()).unwrap();
