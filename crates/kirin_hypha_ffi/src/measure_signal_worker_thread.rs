@@ -190,7 +190,11 @@ fn run(
                     deadline,
                     callback_watermark_ns,
                 );
-                let _ = reply.send(result);
+                if matches!(reply.send(result), Err(mpsc::SendError(Some(_)))) {
+                    // No controller took the POST ingress. Drop its paired
+                    // reader immediately; a callback can never complete it.
+                    return;
+                }
             }
             Ok(Command::Written(proof)) => {
                 if worker.next_repeat.is_none() || written.is_some() {
