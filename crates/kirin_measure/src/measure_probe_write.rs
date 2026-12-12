@@ -4,6 +4,7 @@ use crate::measure_probe_gate::qualification::{ApprovedProbeRoute, ProbeCallback
 use crate::measure_probe_gate::{BlockEvidence, Decision, ProbeGate, ProbeRenderClock, Withhold};
 use crate::measure_probe_signal::ProbeTable;
 use crate::measure_probe_stages::{ProbeStages, StageState, Trial, VerdictEvidence};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WriteResult {
@@ -94,9 +95,23 @@ impl WrittenProbeSpan {
     }
 }
 
+enum ProbeWaveform<'a> {
+    Borrowed(&'a ProbeTable),
+    Owned(Arc<ProbeTable>),
+}
+
+impl AsRef<ProbeTable> for ProbeWaveform<'_> {
+    fn as_ref(&self) -> &ProbeTable {
+        match self {
+            Self::Borrowed(table) => table,
+            Self::Owned(table) => table.as_ref(),
+        }
+    }
+}
+
 pub struct PreparedProbeWrite<'a> {
     trial: Trial,
-    table: &'a ProbeTable,
+    table: ProbeWaveform<'a>,
     program_digest: [u8; 32],
     offset: usize,
     last_emitted_peak: Option<f32>,
@@ -106,9 +121,22 @@ pub struct PreparedProbeWrite<'a> {
     snapshot_press: Option<u64>,
 }
 
+impl PreparedProbeWrite<'static> {
+    /// Construct and retire on the non-RT owner. The callback only borrows
+    /// this prepared writer; it does not clone or drop its waveform.
+    pub fn prepare_owned(trial: Trial, table: Arc<ProbeTable>) -> Option<Self> {
+        Self::prepare_storage(trial, ProbeWaveform::Owned(table))
+    }
+}
+
 impl<'a> PreparedProbeWrite<'a> {
     /// Verify the completed table and its level before entering the callback.
     pub fn prepare_offline(trial: Trial, table: &'a ProbeTable) -> Option<Self> {
+        Self::prepare_storage(trial, ProbeWaveform::Borrowed(table))
+    }
+
+    fn prepare_storage(trial: Trial, storage: ProbeWaveform<'a>) -> Option<Self> {
+        let table = storage.as_ref();
         if !(-12_000..=0).contains(&trial.peak_cdbfs) || trial.ordinal == 0 {
             return None;
         }
@@ -123,8 +151,8 @@ impl<'a> PreparedProbeWrite<'a> {
         }
         Some(Self {
             trial,
-            table,
             program_digest: table.program_digest(),
+            table: storage,
             offset: 0,
             last_emitted_peak: None,
             emitted_this_trial: false,
@@ -206,7 +234,8 @@ impl<'a> PreparedProbeWrite<'a> {
         };
         if self.trial != evidence.trial
             || !self.emitted_this_trial
-            || !stages.conclude_after_write(evidence, self.offset == self.table.samples().len())
+            || !stages
+                .conclude_after_write(evidence, self.offset == self.table.as_ref().samples().len())
         {
             return false;
         }
@@ -248,7 +277,7 @@ impl<'a> PreparedProbeWrite<'a> {
             // A stale writer may not stop a newer trial or its gate.
             return WriteResult::PassThrough(Withhold::RouteChanged);
         };
-        if self.offset >= self.table.samples().len() {
+        if self.offset >= self.table.as_ref().samples().len() {
             // The gate was closed at completion; await the separate verdict.
             return WriteResult::PassThrough(Withhold::NotRequested);
         }
@@ -256,7 +285,9 @@ impl<'a> PreparedProbeWrite<'a> {
             stages.withhold_trial(self.trial, Withhold::NotRequested);
             return WriteResult::PassThrough(Withhold::NotRequested);
         }
-        if facts.route != Some(self.trial.route) || facts.sample_rate != self.table.rate_hz() {
+        if facts.route != Some(self.trial.route)
+            || facts.sample_rate != self.table.as_ref().rate_hz()
+        {
             stages.withhold_trial(self.trial, Withhold::RouteChanged);
             gate.stop_exact(self.trial.route);
             return WriteResult::PassThrough(Withhold::RouteChanged);
@@ -341,7 +372,7 @@ impl<'a> PreparedProbeWrite<'a> {
         output: &mut [&mut [f32]],
     ) -> WriteResult {
         let emitted_before = self.offset;
-        if self.offset < self.table.samples().len()
+        if self.offset < self.table.as_ref().samples().len()
             && stages.state() == StageState::Checking(self.trial)
             && render_clock.is_none_or(|clock| {
                 clock.end(facts.frames).is_none()
@@ -400,7 +431,7 @@ impl<'a> PreparedProbeWrite<'a> {
     /// One receipt only after the actual complete output, while the same
     /// trial is still current. It is not allowed to jump the verdict gate.
     pub fn take_written_span(&mut self, stages: &ProbeStages) -> Option<WrittenProbeSpan> {
-        if self.offset != self.table.samples().len()
+        if self.offset != self.table.as_ref().samples().len()
             || stages.state() != StageState::Checking(self.trial)
         {
             return None;
@@ -417,7 +448,8 @@ impl<'a> PreparedProbeWrite<'a> {
     ) -> Option<TestSignalSnapshot> {
         let active = self.active_test_signal(stages)?;
         let observed_ns = callback_ns.filter(|&time| time > 0)?;
-        let callback_span_ns = u64::from(frames) * 1_000_000_000 / u64::from(self.table.rate_hz());
+        let callback_span_ns =
+            u64::from(frames) * 1_000_000_000 / u64::from(self.table.as_ref().rate_hz());
         Some(TestSignalSnapshot {
             active,
             observed_ns,
@@ -435,21 +467,21 @@ impl<'a> PreparedProbeWrite<'a> {
         if let Decision::PassThrough(reason) = decision {
             return WriteResult::PassThrough(reason);
         }
-        let end = (self.offset + frames as usize).min(self.table.samples().len());
-        let slice = &self.table.samples()[self.offset..end];
+        let end = (self.offset + frames as usize).min(self.table.as_ref().samples().len());
+        let slice = &self.table.as_ref().samples()[self.offset..end];
         for channel in output {
             channel[..slice.len()].copy_from_slice(slice);
         }
         self.emitted_this_trial |= !slice.is_empty();
         self.offset = end;
-        self.last_emitted_peak = (end < self.table.samples().len()).then(|| {
+        self.last_emitted_peak = (end < self.table.as_ref().samples().len()).then(|| {
             slice
                 .iter()
                 .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
         });
         WriteResult::Wrote {
             frames: slice.len() as u32,
-            finished: end == self.table.samples().len(),
+            finished: end == self.table.as_ref().samples().len(),
         }
     }
 }
