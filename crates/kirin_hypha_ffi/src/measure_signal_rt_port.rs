@@ -134,7 +134,7 @@ impl<T: Send> SignalAudioPort<T> {
         self.current.is_some()
     }
 
-    fn current_is_allowed(&self) -> bool {
+    pub(super) fn current_is_allowed(&self) -> bool {
         self.current
             .as_ref()
             .is_some_and(|entry| self.allowed.load(Ordering::Acquire) == entry.generation.get())

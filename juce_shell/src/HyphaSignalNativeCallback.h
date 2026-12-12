@@ -407,7 +407,8 @@ public:
                 if (outcome.preWrittenFrames != 0
                     && ! publishNativeReceipt (native_receipts::Event::preWrote, outcome.preWrittenFrames))
                     suppressPreOutput (audio, command, outcome);
-                if (outcome.preWrittenFrames != 0 && outcome.preWrittenFrames <= static_cast<std::uint32_t> (frames))
+                if (outcome.preWrittenFrames != 0 && outcome.preWrittenFrames <= static_cast<std::uint32_t> (frames)
+                    && kirin_hypha_signal_pre_rt_still_active (command.pre) != 0)
                 {
                     float writtenPeak = 0.f;
                     for (std::uint32_t k = 0; k < outcome.preWrittenFrames; ++k)

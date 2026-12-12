@@ -29,6 +29,19 @@ const INVALID_BUFFER: u8 = 3;
 const CAPTURED: u8 = 4;
 const CONFIRMED_CLEAR: u8 = 8;
 
+/// # Safety
+/// Read only on the same serial PRE callback immediately after a real write.
+/// Terminal blocks have returned their command already. This check never arms it.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_still_active(
+    port: *const KirinSignalPreRt,
+) -> u8 {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        u8::from(unsafe { port.as_ref() }.is_some_and(|port| port.0.current_is_allowed()))
+    }))
+    .unwrap_or(0)
+}
+
 #[repr(C)]
 pub struct KirinSignalRtFacts {
     prepare_epoch: u64,
