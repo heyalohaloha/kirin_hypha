@@ -201,6 +201,10 @@ impl SpectrumCoordinator {
             .is_some_and(|(new, old)| new.clock_revision != old.clock_revision);
         if session.analysis_mode == AnalysisViewMode::Spectrum
             && spectrum_clock_kind.is_some()
+            // An observed PRE on another coordinate system is already
+            // known to be unaligned; keep POST absolute and do not replace
+            // its unavailable status with a fresh warming request.
+            && !clock_mismatch
             && !legacy_spectrum_peer
             && current.spectrum_wrap.is_some()
             && post_clock_rebuilt
@@ -208,8 +212,20 @@ impl SpectrumCoordinator {
             && self.runtime.spectrum_clock_is_current(clock_revision)
             && self.pair_authority_revision.load(Ordering::Acquire) == current.authority_revision
         {
-            self.rearm_joined_spectrum_request(current);
-            return true;
+            if crate::spectrum_exchange::joining::spectrum_pair_has_fresh_unwrapped_windows(
+                current,
+                spectrum_local.as_ref(),
+                spectrum_remote.as_ref(),
+            ) {
+                // The same request already has two fresh matching windows
+                // on the new coordinate system. Join those, not the old lease.
+                current.last_presented_at = None;
+                current.last_presented_end_samples = None;
+                current.spectrum_wrap = None;
+            } else {
+                self.rearm_joined_spectrum_request(current);
+                return true;
+            }
         }
         if legacy_spectrum_peer {
             // 05 and 06 never renew the displayed pair. The last admitted

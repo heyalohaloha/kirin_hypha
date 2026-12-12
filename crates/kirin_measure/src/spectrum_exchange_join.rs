@@ -1,5 +1,6 @@
 #[path = "spectrum_exchange_lap.rs"]
 mod lap;
+pub(super) use lap::spectrum_pair_has_fresh_unwrapped_windows;
 use lap::LapPair;
 use std::time::Instant;
 
