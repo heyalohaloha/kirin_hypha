@@ -161,3 +161,6 @@ impl<T: Send> SignalAudioPort<T> {
         }
     }
 }
+
+#[path = "measure_signal_rt_pre.rs"]
+pub mod pre;
