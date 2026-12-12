@@ -9,7 +9,37 @@ use kirin_measure::{
     measure_probe_stages::{ProbeStages, StageState, VerdictEvidence},
     measure_probe_write::{PreparedProbeWrite, WriteResult, WrittenProbeSpan},
 };
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    Arc,
+};
+
+struct StartSignals {
+    ready: AtomicBool,
+    press: AtomicU64,
+}
+
+pub struct SignalPreStartControl {
+    signals: Arc<StartSignals>,
+}
+
+impl SignalPreStartControl {
+    pub fn ready_to_press(&self) -> bool {
+        self.signals.ready.load(Ordering::Acquire)
+    }
+
+    /// Call once for an actual user press on this owner, after POST proved
+    /// its independent mute. A queued press cannot rearm another trial.
+    pub fn request_start(&self, explicit_press: u64) -> bool {
+        explicit_press != 0
+            && self.ready_to_press()
+            && self
+                .signals
+                .press
+                .compare_exchange(0, explicit_press, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+    }
+}
 
 /// The non-RT owner issues the explicit press and an existing exact-route
 /// admission before submitting this immutable waveform/one-trial command.
@@ -17,6 +47,8 @@ pub struct PreparedSignalPre {
     admission: Arc<ApprovedProbeRoute>,
     binding: ProbeRunBinding,
     stopped: Option<bool>,
+    signals: Arc<StartSignals>,
+    armed: bool,
     gate: ProbeGate,
     stages: ProbeStages,
     writer: PreparedProbeWrite<'static>,
@@ -39,11 +71,10 @@ impl PreparedSignalPre {
     pub fn prepare(
         admission: Arc<ApprovedProbeRoute>,
         observed: ProbeCallbackFormat,
-        mut stages: ProbeStages,
+        stages: ProbeStages,
         binding: ProbeRunBinding,
-        explicit_press: u64,
         table: Arc<ProbeTable>,
-    ) -> Option<Self> {
+    ) -> Option<(Self, SignalPreStartControl)> {
         let StageState::AwaitingPress(trial) = stages.state() else {
             return None;
         };
@@ -54,18 +85,26 @@ impl PreparedSignalPre {
             return None;
         }
         let writer = PreparedProbeWrite::prepare_owned(trial, table)?;
-        let mut gate = ProbeGate::default();
-        if !stages.press(explicit_press, trial) || !gate.press(explicit_press, trial.route) {
-            return None;
-        }
-        Some(Self {
-            admission,
-            binding,
-            stopped: None,
-            gate,
-            stages,
-            writer,
-        })
+        let signals = Arc::new(StartSignals {
+            ready: AtomicBool::new(false),
+            press: AtomicU64::new(0),
+        });
+        let control = SignalPreStartControl {
+            signals: Arc::clone(&signals),
+        };
+        Some((
+            Self {
+                admission,
+                binding,
+                stopped: None,
+                signals,
+                armed: false,
+                gate: ProbeGate::default(),
+                stages,
+                writer,
+            },
+            control,
+        ))
     }
 
     /// The returned command may yield its actual written span off RT.
@@ -107,9 +146,30 @@ pub fn apply_pre_block(
             command.stages.interrupt(trial);
             command.gate.stop();
         }
+        command.signals.ready.store(false, Ordering::Release);
         command.stopped = Some(false);
         port.finish_block();
         return WriteResult::PassThrough(Withhold::RouteChanged);
+    }
+    if !command.armed {
+        let press = command.signals.press.swap(0, Ordering::AcqRel);
+        if press == 0 {
+            let ready =
+                command
+                    .gate
+                    .observe_qualified_before_press(facts, &command.admission, observed);
+            command.signals.ready.store(ready, Ordering::Release);
+            return WriteResult::PassThrough(Withhold::NotRequested);
+        }
+        let ready = command.signals.ready.swap(false, Ordering::AcqRel);
+        let trial = command.binding.trial();
+        if !ready || !command.stages.press(press, trial) || !command.gate.press(press, trial.route)
+        {
+            command.stopped = Some(false);
+            port.finish_block();
+            return WriteResult::PassThrough(Withhold::StateUnknown);
+        }
+        command.armed = true;
     }
     let result = command.writer.qualified_block_with_render_clock(
         &mut command.stages,

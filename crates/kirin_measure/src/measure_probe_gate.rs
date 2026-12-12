@@ -203,6 +203,29 @@ impl ProbeGate {
         self.block_with_proof(facts, qualified)
     }
 
+    /// Collect the actual quiet/stopped history before any user press. A
+    /// ready observation is not a mute receipt or permission to write.
+    pub fn observe_qualified_before_press(
+        &mut self,
+        facts: BlockEvidence,
+        admission: &qualification::ApprovedProbeRoute,
+        observed: qualification::ProbeCallbackFormat,
+    ) -> bool {
+        if self.pressed.is_some()
+            || self.qualified_block(facts, admission, observed)
+                != Decision::PassThrough(Withhold::NotRequested)
+        {
+            return false;
+        }
+        let minimum = facts.sample_rate.div_ceil(2);
+        self.stopped_frames >= minimum
+            && self.silent_frames >= minimum
+            && facts
+                .callback_ns
+                .zip(self.stable_since_ns)
+                .is_some_and(|(now, since)| now.saturating_sub(since) >= 500_000_000)
+    }
+
     fn reset_observation(&mut self) {
         self.previous_position = None;
         self.previous_ns = None;
