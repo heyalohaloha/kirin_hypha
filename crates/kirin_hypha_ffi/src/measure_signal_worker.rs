@@ -63,6 +63,7 @@ pub struct SignalAnalysisSelection {
     pub comparison_epoch: NonZeroU64,
     pub max_lag_frames: NonZeroU32,
     pub channel: usize,
+    pub run_deadline: Instant,
 }
 
 pub struct SignalMeasureWorker {
@@ -73,6 +74,7 @@ pub struct SignalMeasureWorker {
     observed: Vec<QualifiedSignalTake>,
     max_lag_frames: usize,
     analysis_channel: usize,
+    run_deadline: Instant,
     channels: Option<usize>,
     prior: Option<(ProbeRenderClock, i64)>,
     expected_digest: [u8; 32],
@@ -152,6 +154,7 @@ impl SignalMeasureWorker {
                 != u64::try_from(reference.samples().len()).ok()
             || reference.sync_frames() == 0
             || selection.channel >= 2
+            || Instant::now() >= selection.run_deadline
             || selection.max_lag_frames.get() > context.sample_rate_hz.saturating_mul(2)
             || !completion.active.load(Ordering::Acquire)
         {
@@ -166,6 +169,7 @@ impl SignalMeasureWorker {
             observed: Vec::with_capacity(3),
             max_lag_frames: selection.max_lag_frames.get() as usize,
             analysis_channel: selection.channel,
+            run_deadline: selection.run_deadline,
             channels: None,
             prior: Some(safety_write.range()),
             expected_digest,
@@ -185,6 +189,8 @@ impl SignalMeasureWorker {
     ) -> Option<PostIngress> {
         let owner = self.completion.as_ref()?;
         if self.next_repeat.is_some()
+            || Instant::now() >= deadline
+            || deadline > self.run_deadline
             || self.observed.len() >= 3
             || self.analysis_channel >= channels
             || self.channels.is_some_and(|prior| prior != channels)
@@ -242,6 +248,9 @@ impl SignalMeasureWorker {
             self.completion = None;
             return SignalWorkerTurn::Retired;
         }
+        if Instant::now() >= self.run_deadline {
+            return self.analysis_failed();
+        }
         let Some(repeat) = self.next_repeat.as_mut() else {
             return SignalWorkerTurn::Pending;
         };
@@ -271,7 +280,10 @@ impl SignalMeasureWorker {
         let Some(observed) = self.qualify_capture(&capture, emitted, floors, rate, frames) else {
             return self.analysis_failed();
         };
-        if capture.samples().is_none() || !owner.active.load(Ordering::Acquire) {
+        if capture.samples().is_none()
+            || Instant::now() >= self.run_deadline
+            || !owner.active.load(Ordering::Acquire)
+        {
             return self.analysis_failed();
         }
         self.prior = Some(emitted.range());
@@ -372,6 +384,10 @@ impl SignalMeasureWorker {
         let Some(owner) = self.completion.take() else {
             return Err(MeasureCompletionError::Retired);
         };
+        if Instant::now() >= self.run_deadline || !owner.active.load(Ordering::Acquire) {
+            owner.fail(RunFailure::SourceUnavailable);
+            return Err(MeasureCompletionError::Retired);
+        }
         let Ok([a, b, c]) = <[_; 3]>::try_from(std::mem::take(&mut self.observed)) else {
             owner.fail(RunFailure::AnalysisFailed);
             return Err(MeasureCompletionError::Retired);
@@ -416,6 +432,10 @@ impl SignalMeasureWorker {
             owner.fail(RunFailure::AnalysisFailed);
             return Err(MeasureCompletionError::Retired);
         };
+        if Instant::now() >= self.run_deadline {
+            owner.fail(RunFailure::AnalysisFailed);
+            return Err(MeasureCompletionError::Retired);
+        }
         document.observed_context = owner.context.clone();
         document.observed_points = u32::try_from(metric.curve.len()).unwrap_or(0);
         document.observed_repeats = vec![a.repeat, b.repeat, c.repeat];
