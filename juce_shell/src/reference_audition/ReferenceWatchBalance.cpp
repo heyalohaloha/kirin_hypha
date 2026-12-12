@@ -1,4 +1,5 @@
 #include "ReferenceWatchBalance.h"
+#include "ReferenceTextEdges.h"
 #include "../HyphaReferenceOverlay.h"
 #include <array>
 #include <cmath>
@@ -34,7 +35,7 @@ juce::String displayName (const juce::String& text)
         else
             bytes = 97; // Continue validating; never share the prefix of a path.
     }
-    name = name.trim();
+    name = reference_text::trimEdges (name);
     return name == "." || name == ".." ? juce::String {} : name;
 }
 float level (float db) noexcept
