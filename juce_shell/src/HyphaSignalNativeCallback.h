@@ -18,7 +18,7 @@ namespace hypha::signal_measure
 struct NativeTrialLifetime final
 {
     std::shared_ptr<KirinSignalTrialOwner> owner;
-    std::atomic<bool> reclaimed { false };
+    std::atomic<bool> publishedTogether { false }, reclaimed { false };
 };
 
 // Created by the non-RT safety controller, not by an editor view or this adapter.
@@ -54,18 +54,30 @@ struct BlockOutcome
 class NativeCallback
 {
 public:
-    bool publishPrepared (std::unique_ptr<NativeCommand> next) noexcept
+    bool canPrepare (NativeCommand& next) noexcept
     {
-        if (! next || ! next->lifetime || ! next->lifetime->owner || ! next->observeExactRender
-            || next->plan == 0 || next->preparation == 0 || next->exactPair == 0
-            || next->confirmedBufferFrames == 0)
+        commands.collect();
+        if (commands.hasStorage() || ! next.lifetime || ! next.lifetime->owner || ! next.observeExactRender
+            || next.plan == 0 || next.preparation == 0 || next.exactPair == 0
+            || next.confirmedBufferFrames == 0
+            || next.lifetime->publishedTogether.load (std::memory_order_acquire))
             return false;
         // A caller cannot attach a port from a different trial.
-        next->pre = next->postSide ? nullptr : kirin_hypha_signal_trial_pre (next->lifetime->owner.get());
-        next->post = next->postSide ? kirin_hypha_signal_trial_post (next->lifetime->owner.get()) : nullptr;
-        if (next->pre == nullptr && next->post == nullptr)
-            return false;
-        return commands.publish (std::move (next));
+        next.pre = next.postSide ? nullptr : kirin_hypha_signal_trial_pre (next.lifetime->owner.get());
+        next.post = next.postSide ? kirin_hypha_signal_trial_post (next.lifetime->owner.get()) : nullptr;
+        return next.pre != nullptr || next.post != nullptr;
+    }
+
+    bool publishPrepared (std::unique_ptr<NativeCommand> next) noexcept
+    {
+        return next && canPrepare (*next) && commands.publish (std::move (next));
+    }
+
+    void discardUnpublished() noexcept
+    {
+        const auto* current = commands.control();
+        if (current != nullptr && ! current->lifetime->publishedTogether.load (std::memory_order_acquire))
+            commands.retire();
     }
 
     bool hasPrepared() const noexcept { return commands.hasPublishedRealtime(); }
@@ -91,6 +103,7 @@ public:
         auto current = commands.borrowControl();
         if (current == nullptr) return;
         auto& lifetime = *current->lifetime;
+        if (! lifetime.publishedTogether.load (std::memory_order_acquire)) return;
         if (current->postSide && ! lifetime.reclaimed.load (std::memory_order_acquire))
         {
             kirin_hypha_signal_trial_service (lifetime.owner.get());
@@ -118,6 +131,7 @@ public:
     {
         bool isolated = false;
         commands.withRealtime ([&] (NativeCommand& command) {
+            if (! command.lifetime->publishedTogether.load (std::memory_order_acquire)) return;
             if (post && command.post != nullptr)
             {
                 kirin_hypha_signal_post_rt_invalidate (command.post);
@@ -151,7 +165,8 @@ public:
                 audio.clear();
                 outcome.isolated = outcome.postCleared = true;
             };
-            if (command.finished.load (std::memory_order_acquire))
+            if (! command.lifetime->publishedTogether.load (std::memory_order_acquire)
+                || command.finished.load (std::memory_order_acquire))
                 return;
             if (channels < 1 || channels > 2 || audio.getNumChannels() != channels
                 || frames < 1 || frames > 4096

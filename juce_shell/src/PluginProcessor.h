@@ -296,8 +296,10 @@ public:
     enum class HostTransportReport : uint8_t { absent, stopped, playing };
     HostTransportReport hostTransportReport() const noexcept { return lastHostTransport.load (std::memory_order_acquire); }
     bool isHostRecording() const noexcept { return lastHostRecording.load (std::memory_order_acquire); }
-    // Internal non-RT side of an already-issued owner; does not arm it.
-    bool publishPreparedSignalTrial (std::unique_ptr<hypha::signal_measure::NativeCommand>);
+    // One non-RT paired owner issues both commands; neither armed here.
+    static bool publishPreparedSignalPair (KirinHyphaProcessorBase& pre, KirinHyphaProcessorBase& post,
+        std::unique_ptr<hypha::signal_measure::NativeCommand>,
+        std::unique_ptr<hypha::signal_measure::NativeCommand>);
 
     std::uint64_t hostProcessHeartbeatValue() const noexcept
     {
@@ -389,6 +391,7 @@ private:
     bool processSignalNative (juce::AudioBuffer<Sample>&, const hypha::HostProcessClock&) noexcept;
     std::optional<hypha::HostProcessClock> signalDoubleClock; // serial Audio Thread
     bool signalFromNativeDouble = false;
+    bool acceptsSignalPublication (const hypha::signal_measure::NativeCommand&) const;
     const Role role;                                   // Pre or Post (selects enable + display name)
     hypha::local_blind::VST3HostContext nativeHostContext;
     mutable hypha::local_blind::HostClockProbe hostClockProbe;
