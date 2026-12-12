@@ -291,6 +291,15 @@ impl SpectrumCoordinator {
             self.store_perceptual_view(SpectrumViewStatus::Unavailable, &[]);
             return true;
         }
+        if uses_stateful_clock && self.runtime.analysis_clock_token() != stateful_token {
+            // A live change after the earlier admission check is different
+            // from a prior published view whose stamp needs to be replaced.
+            current.last_presented_at = None;
+            current.last_presented_end_samples = None;
+            current.post_spectrum_receipt = order_only;
+            self.store_view(SpectrumViewStatus::WarmingUp, None, None);
+            return false;
+        }
         if uses_stateful_clock && self.stateful_clock_token() != stateful_token {
             current.last_presented_at = None;
             current.last_presented_end_samples = None;
