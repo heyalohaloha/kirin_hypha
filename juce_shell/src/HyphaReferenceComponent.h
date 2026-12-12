@@ -353,7 +353,10 @@ public:
                 range.getStart(), range.getEnd(), comparisonView.selectionFollowsPlayback(), false } : reference_audition::VisualViewChoice {};
     }
     bool standardCheckChart() const noexcept { return checkPage() && presentationContext.density == observatory::Density::standard; }
-    bool denseStatusCChart() const noexcept { return standardCheckChart() && statusRowHeight() > 24; }
+    bool denseStatusCChart() const noexcept
+    {
+        return standardCheckChart() && (statusRowHeight() > 24 || (! guideShown && checkFooterHeight() > 0));
+    }
     int panelHeaderHeight() const noexcept { return shortPanel() ? 20 : standardCheckChart() ? (denseStatusCChart() ? 24 : 26) : (presentationContext.referenceCheck || versionSharedRail()) && detailedLayout() ? (presentationContext.density == observatory::Density::observatory ? 26 : 28) : detailedLayout() ? 42 : 34; }
     int panelPickerHeight() const noexcept { return shortPanel() ? 18 : 24; }
     int panelGap() const noexcept { return shortPanel() ? 2 : denseStatusCChart() ? 0 : versionSharedRail() ? 3 : 4; }

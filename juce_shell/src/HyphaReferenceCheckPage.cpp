@@ -389,7 +389,7 @@ int Component::checkFooterHeight() const noexcept
 int Component::checkFooterHeightFor (juce::Rectangle<int> area) const noexcept
 {
     const auto preferred = checkFooterHeight();
-    if (! standardCheckChart() || statusRowHeight() <= 24) return preferred;
+    if (! denseStatusCChart()) return preferred;
     const auto spare = area.getHeight() - 96 - 2 * main_frame::insetFor (presentationContext);
     return preferred > 0 && spare >= 18 ? juce::jmin (preferred, spare) : 0;
 }
