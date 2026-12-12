@@ -7,6 +7,7 @@ import { requireWindowsInstaller } from './build_kirin_hypha_release_set.mjs';
 import { AAX_APPLE_AUTHORITY, AAX_PACE_RECEIPT_ENV, AAX_PACE_RECEIPT_SHA256_ENV } from './aax_bundle_verify.mjs';
 import { fileFact, treeFact, readJson, resolveInput, safeStatePath, Checkpoint, atomicJson, CI_ORACLES, checkFacts, assertIndependentDeliveryTree } from './hypha_release_contract.mjs';
 import { inspectUpdateBinary, verifyUpdatePlist, assertPackageUpdateBinding } from '../updates/update_key_binding.mjs';
+import { assertNoJuceExports } from '../hypha_build_artifacts.mjs';
 import { verifyLegalDelivery } from '../provenance/legal_delivery.mjs';
 import { verifyPkgResume } from './pkg_staple.mjs';
 import { pkgRecoveryContext, requirePkgRecovery } from './pkg_release_recovery.mjs';
@@ -43,6 +44,10 @@ export async function verifyMac(state, run, aax = false, { signedAaxReceipt = fa
     verifyUpdatePlist(plist, state.inputs.updatePublicKey, b.kind === 'au');
     const architectures = (await run('lipo', ['-archs', binary], { capture: true })).trim().split(/\s+/).sort();
     if (architectures.join(',') !== 'arm64,x86_64') throw new Error('macOS payload is not Universal');
+    for (const arch of architectures) {
+      const output = await run('nm', ['-arch', arch, '-gU', binary], { capture: true });
+      assertNoJuceExports(b.label, arch, output);
+    }
     const version = (await run('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString',
       path.join(b.sourcePath, 'Contents/Info.plist')], { capture: true })).trim();
     if (version !== state.candidate.version) throw new Error('macOS payload version mismatch');
