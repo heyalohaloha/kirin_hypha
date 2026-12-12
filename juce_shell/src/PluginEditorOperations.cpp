@@ -23,15 +23,17 @@ void KirinHyphaEditor::showOperationsMenu()
     const auto options = hypha::kirin_popup::options (observatoryView.operationsMenuAnchor(), *this, getWidth());
     juce::Component::SafePointer<KirinHyphaEditor> safe (this);
     const auto saveResult = observatoryView.measureFileOverflowToken();
+    const auto saveModeGeneration = observatoryView.measureFileModeGeneration();
     const auto abOffer = observatoryView.measureAbMenuOffer();
-    operationsMenu().showMenuAsync (options, [safe, saveResult, abOffer] (int result)
+    operationsMenu().showMenuAsync (options, [safe, saveResult, saveModeGeneration, abOffer] (int result)
     {
         if (safe == nullptr) return;
         if (result == measureSaveOverflowAction)
         {
-            // Preserve the result offered when this menu opened, not whatever
-            // measurement might have completed before the click arrived.
-            if (saveResult != 0) safe->chooseMeasureResultFile (saveResult);
+            // The same result token can reappear after switching away and
+            // back. Do not let the old menu authorize a new save chooser.
+            if (saveResult != 0 && safe->observatoryView.measureFileModeGeneration() == saveModeGeneration)
+                safe->chooseMeasureResultFile (saveResult);
             return;
         }
         if (result == measureAbPinAAction || result == measureAbPinBAction || result == measureAbCompareAction)
