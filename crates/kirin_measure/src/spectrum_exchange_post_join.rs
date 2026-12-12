@@ -293,7 +293,14 @@ impl SpectrumCoordinator {
             // An old exact fact's lease cannot cross incompatible coordinate meanings.
             current.last_presented_at = None;
             current.last_presented_end_samples = None;
-            self.store_spectrum_view(self.spectrum_gap_status(), None, spectrum_local.as_ref());
+            let status = if clock_mismatch {
+                // Two known, different coordinate meanings cannot become
+                // comparable by waiting for another window of the same kinds.
+                SpectrumViewStatus::Unavailable
+            } else {
+                self.spectrum_gap_status()
+            };
+            self.store_spectrum_view(status, None, spectrum_local.as_ref());
             return true;
         }
         if session.analysis_mode == AnalysisViewMode::Perceptual && perceptual_clock_mismatch {
