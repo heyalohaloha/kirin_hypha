@@ -73,6 +73,8 @@ pub unsafe extern "C" fn kirin_hypha_watch_run_summary(
                     clip_events: p.clip_events,
                 })
             });
-        engine.watch_share.observe_run_summary(data);
+        engine
+            .watch_share
+            .observe_run_summary(data, engine.meter_session.as_ref());
     }));
 }

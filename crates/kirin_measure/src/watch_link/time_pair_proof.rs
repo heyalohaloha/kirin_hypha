@@ -151,25 +151,32 @@ impl WatchMetadata {
             && !self.blind_barrier.load(super::Ordering::Acquire)
             && row.view.is_some_and(WatchView::is_time_or_level_pair);
         let now = Instant::now();
+        let blocked = matches!(native_block, 1 | 2);
         let w5 = w5.filter(|w| {
-            w.until > now && w.delay != 0 && w.endpoint.unsigned_abs() <= 9_007_199_254_740_991
+            !blocked
+                && w.until > now
+                && w.delay != 0
+                && w.endpoint.unsigned_abs() <= 9_007_199_254_740_991
         });
-        let pair = input
+        // An admitted W5 observation is the source of the currently displayed
+        // LEVEL values. Do not replace it with an ordinary pair that became
+        // ready between reading the display and staging the Watch packet.
+        let paired_time = input
             .as_ref()
-            .filter(|p| p.until > now)
+            .filter(|p| !blocked && w5.is_none() && p.until > now)
             .and_then(TimePairInput::clean);
-        let until = input.as_ref().filter(|_| pair.is_some()).map_or_else(
-            || {
-                w5.as_ref()
-                    .map_or(now + Duration::from_millis(600), |p| p.until)
-            },
-            |pair| pair.until,
-        );
+        let pair_until = input
+            .as_ref()
+            .filter(|_| paired_time.is_some())
+            .map(|p| p.until);
+        let until = w5
+            .as_ref()
+            .map(|w| w.until)
+            .or(pair_until)
+            .unwrap_or(now + Duration::from_millis(600));
         let data = allowed
             .then(|| {
-                let blocked = matches!(native_block, 1 | 2);
-                let paired_time = (!blocked).then_some(pair).flatten();
-                let w5 = w5.as_ref().filter(|_| !blocked && paired_time.is_none());
+                let w5 = w5.as_ref();
                 let endpoint = paired_time
                     .as_ref()
                     .map(|pair| pair.section.end_sample_exclusive)
