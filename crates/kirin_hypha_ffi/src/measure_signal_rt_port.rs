@@ -167,3 +167,6 @@ pub mod pre;
 
 #[path = "measure_signal_rt_post.rs"]
 pub mod post;
+
+#[path = "measure_signal_rt_ffi.rs"]
+pub mod native;

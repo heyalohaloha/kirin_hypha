@@ -1,0 +1,276 @@
+//! Narrow C ABI. Raw callback values cannot create a port or host admission.
+use super::{
+    post::{apply_post_block, PreparedSignalPost},
+    pre::{apply_pre_block, PreparedSignalPre},
+    SignalAudioPort,
+};
+use crate::measure_display_ffi::post_capture::PostObservedBlock;
+use kirin_measure::{
+    measure_probe_gate::{
+        qualification::{ProbeCallbackFormat, ProbePrecision, QualifiedProbeFormat},
+        BlockEvidence, HostFormat, ProbeRenderClock, ProbeRunBinding, Route, Transport, Wrapper,
+    },
+    measure_probe_post_mute::PostMuteStatus,
+    measure_probe_write::WriteResult,
+    CaptureClockSource,
+};
+use std::{mem::size_of, num::NonZeroU64, slice};
+
+pub struct KirinSignalPreRt(pub SignalAudioPort<PreparedSignalPre>);
+pub struct KirinSignalPostRt(pub SignalAudioPort<PreparedSignalPost>);
+const PASSIVE: u8 = 0;
+const WROTE_OR_MUTED: u8 = 1;
+const TAIL_ACTIVE: u8 = 2;
+const INVALID_BUFFER: u8 = 3;
+
+#[repr(C)]
+pub struct KirinSignalRtFacts {
+    prepare_epoch: u64,
+    route_plan: u64,
+    route_prepare_epoch: u64,
+    exact_pair: u64,
+    callback_ns: u64,
+    clock_id: u64,
+    clock_epoch: u64,
+    capture_offset: u64,
+    render_position: i64,
+    project_position: i64,
+    rate_hz: u32,
+    buffer_frames: u32,
+    frames: u32,
+    input_peak: f32,
+    wrapper: u8,
+    precision: u8,
+    channels: u8,
+    transport: u8,
+    recording: u8,
+    offline: u8,
+    bypassed: u8,
+    render_source: u8,
+    position_valid: u8,
+    peak_valid: u8,
+    output_reserved: u8,
+}
+
+impl KirinSignalRtFacts {
+    fn observed(&self) -> Option<ProbeCallbackFormat> {
+        Some(ProbeCallbackFormat {
+            prepare_epoch: NonZeroU64::new(self.prepare_epoch)?,
+            format: QualifiedProbeFormat {
+                wrapper: match self.wrapper {
+                    1 => Wrapper::Au,
+                    2 => Wrapper::Vst3,
+                    3 => Wrapper::Aax,
+                    _ => return None,
+                },
+                precision: match self.precision {
+                    32 => ProbePrecision::Float,
+                    64 => ProbePrecision::Double,
+                    _ => return None,
+                },
+                rate_hz: self.rate_hz,
+                buffer_frames: self.buffer_frames,
+                callback_frames: self.frames,
+                channels: self.channels,
+            },
+        })
+    }
+    fn route(&self) -> Option<Route> {
+        NonZeroU64::new(self.route_plan)?;
+        NonZeroU64::new(self.route_prepare_epoch)?;
+        NonZeroU64::new(self.exact_pair)?;
+        Some(Route {
+            plan: self.route_plan,
+            prepare_epoch: self.route_prepare_epoch,
+            exact_pair: self.exact_pair,
+        })
+    }
+    fn render(&self) -> Option<ProbeRenderClock> {
+        let clock = ProbeRenderClock {
+            source: CaptureClockSource::from_abi(self.render_source),
+            clock_id: self.clock_id,
+            epoch: self.clock_epoch,
+            position: self.render_position,
+        };
+        clock.end(self.frames)?;
+        Some(clock)
+    }
+    fn callback_time(&self) -> Option<u64> {
+        NonZeroU64::new(self.callback_ns).map(NonZeroU64::get)
+    }
+}
+
+fn tri(value: u8) -> Option<bool> {
+    match value {
+        1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
+}
+
+fn addresses(ptr: *const f32, count: usize) -> Option<(usize, usize)> {
+    if ptr.is_null() || !ptr.is_aligned() || !(1..=8192).contains(&count) {
+        return None;
+    }
+    let start = ptr as usize;
+    Some((
+        start,
+        start.checked_add(count.checked_mul(size_of::<f32>())?)?,
+    ))
+}
+
+fn overlaps(a: (usize, usize), b: (usize, usize)) -> bool {
+    a.0 < b.1 && b.0 < a.1
+}
+
+// Safety: the caller owns initialized, writable, live buffers for the block.
+unsafe fn outputs<'a>(
+    first: *mut f32,
+    second: *mut f32,
+    frames: usize,
+    channels: usize,
+    independent_input: Option<(usize, usize)>,
+) -> Option<[&'a mut [f32]; 2]> {
+    if !(1..=4096).contains(&frames) || !(1..=2).contains(&channels) {
+        return None;
+    }
+    let a = addresses(first, frames)?;
+    if independent_input.is_some_and(|input| overlaps(input, a)) {
+        return None;
+    }
+    if channels == 1 {
+        return Some([unsafe { slice::from_raw_parts_mut(first, frames) }, &mut []]);
+    }
+    let b = addresses(second, frames)?;
+    if overlaps(a, b) || independent_input.is_some_and(|input| overlaps(input, b)) {
+        return None;
+    }
+    Some(unsafe {
+        [
+            slice::from_raw_parts_mut(first, frames),
+            slice::from_raw_parts_mut(second, frames),
+        ]
+    })
+}
+
+/// # Safety
+/// The port and facts are live on the serial callback; output buffers are
+/// valid and writable for the frame count. Null port is passive.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_block(
+    port: *mut KirinSignalPreRt,
+    facts: *const KirinSignalRtFacts,
+    first: *mut f32,
+    second: *mut f32,
+) -> u8 {
+    let Some(port) = (unsafe { port.as_mut() }) else {
+        return PASSIVE;
+    };
+    let Some(facts) = (unsafe { facts.as_ref() }) else {
+        return INVALID_BUFFER;
+    };
+    let Some(observed) = facts.observed() else {
+        return INVALID_BUFFER;
+    };
+    let channels = usize::from(facts.channels);
+    let Some(mut out) = (unsafe { outputs(first, second, facts.frames as usize, channels, None) })
+    else {
+        return INVALID_BUFFER;
+    };
+    let evidence = BlockEvidence {
+        // Host identity was bound off RT. Never manufacture a host ID here.
+        host: HostFormat {
+            host_id: 0,
+            host_version: 0,
+            wrapper: observed.format.wrapper,
+        },
+        sample_rate: facts.rate_hz,
+        frames: facts.frames,
+        transport: match facts.transport {
+            1 => Transport::Stopped,
+            2 => Transport::Playing,
+            _ => Transport::Unknown,
+        },
+        recording: tri(facts.recording),
+        offline: tri(facts.offline),
+        bypass: tri(facts.bypassed),
+        position: (facts.position_valid == 1).then_some(facts.project_position),
+        callback_ns: facts.callback_time(),
+        input_peak: (facts.peak_valid == 1).then_some(facts.input_peak),
+        route: facts.route(),
+        post_muted: None, // Only the exact POST relay can supply it.
+    };
+    match apply_pre_block(
+        &mut port.0,
+        observed,
+        evidence,
+        facts.render(),
+        facts.output_reserved != 0,
+        &mut out[..channels],
+    ) {
+        WriteResult::PassThrough(_) => PASSIVE,
+        WriteResult::Wrote { .. } => WROTE_OR_MUTED,
+    }
+}
+
+/// # Safety
+/// The port has one callback owner. Binding is a live owner-issued Rust token.
+/// Original input and native outputs are valid, distinct actual buffers.
+/// A malformed shape is a fault, never permission to release existing mute.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_signal_post_rt_block(
+    port: *mut KirinSignalPostRt,
+    binding: *const ProbeRunBinding,
+    facts: *const KirinSignalRtFacts,
+    original: *const f32,
+    first: *mut f32,
+    second: *mut f32,
+) -> u8 {
+    let Some(port) = (unsafe { port.as_mut() }) else {
+        return PASSIVE;
+    };
+    let Some(binding) = (unsafe { binding.as_ref() }).copied() else {
+        return INVALID_BUFFER;
+    };
+    let Some(facts) = (unsafe { facts.as_ref() }) else {
+        return INVALID_BUFFER;
+    };
+    let Some(observed) = facts.observed() else {
+        return INVALID_BUFFER;
+    };
+    let channels = usize::from(facts.channels);
+    let frames = facts.frames as usize;
+    let Some(samples) = frames.checked_mul(channels) else {
+        return INVALID_BUFFER;
+    };
+    let Some(original_range) = addresses(original, samples) else {
+        return INVALID_BUFFER;
+    };
+    let Some(mut out) = (unsafe { outputs(first, second, frames, channels, Some(original_range)) })
+    else {
+        return INVALID_BUFFER;
+    };
+    let original = unsafe { slice::from_raw_parts(original, samples) };
+    let (receipt, _) = apply_post_block(
+        &mut port.0,
+        observed,
+        PostObservedBlock {
+            binding,
+            first_frame: facts.capture_offset,
+            sample_rate_hz: Some(facts.rate_hz),
+            route: facts.route(),
+            callback_ns: facts.callback_time(),
+            clock: facts.render(),
+            frames: facts.frames,
+            channels,
+            input: original,
+        },
+        facts.output_reserved != 0,
+        &mut out[..channels],
+    );
+    match receipt.status {
+        PostMuteStatus::PassThrough => PASSIVE,
+        PostMuteStatus::Muted => WROTE_OR_MUTED,
+        PostMuteStatus::TailActive => TAIL_ACTIVE,
+    }
+}
