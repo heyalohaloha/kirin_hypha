@@ -27,20 +27,15 @@ use super::{
     MeasureCompletion, MeasureCompletionError,
 };
 
+#[path = "measure_signal_worker_thread.rs"]
+mod service;
+pub use service::{SignalWorkerHandle, SignalWrittenProof};
+
 /// Owned by the non-RT worker until the corresponding PRE write proof arrives.
-pub struct SignalRepeat {
+struct SignalRepeat {
     reader: PostCaptureReader,
     capture: Option<FinishedPostCapture>,
-    binding: ProbeRunBinding,
-}
-impl SignalRepeat {
-    pub fn new(reader: PostCaptureReader, binding: ProbeRunBinding) -> Self {
-        Self {
-            reader,
-            capture: None,
-            binding,
-        }
-    }
+    deadline: Instant,
 }
 
 pub enum SignalWorkerTurn {
@@ -219,26 +214,19 @@ impl SignalMeasureWorker {
             owner_live: Arc::clone(&owner.active),
             deadline,
         })?;
-        self.install_repeat(SignalRepeat::new(reader, self.binding))
-            .then_some(ingress)
-    }
-
-    pub fn install_repeat(&mut self, repeat: SignalRepeat) -> bool {
-        if self.completion.is_none()
-            || self.next_repeat.is_some()
-            || self.observed.len() >= 3
-            || repeat.binding != self.binding
-        {
-            return false;
-        }
-        self.next_repeat = Some(repeat);
-        true
+        // Only install the reader constructed above with this endpoint's
+        // owner lease. A matching wire binding is not another owner's lease.
+        self.next_repeat = Some(SignalRepeat {
+            reader,
+            capture: None,
+            deadline,
+        });
+        Some(ingress)
     }
 
     pub fn poll(
         &mut self,
-        emitted: Option<&WrittenProbeSpan>,
-        floors: SweepNoiseFloor,
+        proof: Option<(&WrittenProbeSpan, SweepNoiseFloor)>,
     ) -> SignalWorkerTurn {
         let Some(owner) = &self.completion else {
             return SignalWorkerTurn::Retired;
@@ -254,6 +242,11 @@ impl SignalMeasureWorker {
         let Some(repeat) = self.next_repeat.as_mut() else {
             return SignalWorkerTurn::Pending;
         };
+        // The repeat remains pending until both POST capture and the real
+        // PRE proof arrive. A completed POST alone does not extend its deadline.
+        if Instant::now() >= repeat.deadline {
+            return self.analysis_failed();
+        }
         if repeat.capture.is_none() {
             match repeat.reader.poll() {
                 PostCapturePoll::Pending => return SignalWorkerTurn::Pending,
@@ -270,7 +263,7 @@ impl SignalMeasureWorker {
         {
             return self.analysis_failed();
         }
-        let Some(emitted) = emitted else {
+        let Some((emitted, floors)) = proof else {
             return SignalWorkerTurn::PendingPreProof;
         };
         let Some(capture) = self.next_repeat.take().and_then(|repeat| repeat.capture) else {
