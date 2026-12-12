@@ -91,7 +91,6 @@ const Entry entries[] = {
     { "RESULT PENDING", u8"測定結果を確定中" },
     { "Select a PRE and POST pair", u8"PREとPOSTのペアを選んでください" },
     { "No aligned PRE and POST loudness", u8"同じ区間のPREとPOSTのラウドネスがありません" },
-    { u8"PRE -- / POST — · LUFS-M", u8"PRE / POST · LUFS-M" },
     { u8"POST − PRE · LU", u8"POST − PRE · LU" },
     { "SOUND data unavailable", u8"SOUNDのデータを取得できません" },
     { "Enlarge the window to see the SOUND plot", u8"SOUNDのグラフを見るには、画面を広げてください" },

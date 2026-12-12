@@ -71,7 +71,7 @@ bool quietValuesAndFacts (const presentation::Context& context, int width, int h
         MAIN_Q (text.contains (caption ("Exact median", u8"確定した打音の中央値："))
             && text.contains (caption (" / age ", u8"秒前）"))
             && text.contains (caption ("Clock changed 4", u8"再生の時刻が変わりました 4")));
-        MAIN_Q (! text.contains ("Snapshot") && ! text.contains ("Sourcegeneration") && ! text.contains ("Pairauthority"));
+        MAIN_Q (! text.contains ("Snapshot") && ! text.contains ("Sourceupdate") && ! text.contains ("PRE/POSTlink"));
         {
             // The very same frozen summary is exported with its former English evidence.
             auto capture = context;
@@ -84,7 +84,7 @@ bool quietValuesAndFacts (const presentation::Context& context, int width, int h
             MAIN_Q (savedText.contains ("Exact/bound/unknown/pending/N/A:4/0/4/0/0")
                 && savedText.contains ("Exactmedian") && savedText.contains ("/age")
                 && savedText.contains ("Clockchanged4") && savedText.contains ("Snapshot")
-                && savedText.contains ("Sourcegeneration") && savedText.contains ("Pairauthority"));
+                && savedText.contains ("Sourceupdate") && savedText.contains ("PRE/POSTlink"));
             MAIN_Q (! savedText.contains ("Measured4,Unknown4")
                 && ! requiresJapaneseGlyphs (savedText) && i18n::current() == (japanese ? i18n::Language::japanese : i18n::Language::english));
         }
