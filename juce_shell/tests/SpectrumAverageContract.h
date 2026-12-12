@@ -176,7 +176,7 @@ inline void verifySpectrumAverageContract()
         std::fill (std::begin (frame.mid_dbfs), std::end (frame.mid_dbfs), -40.0f);
         std::fill (std::begin (frame.side_dbfs), std::end (frame.side_dbfs), -50.0f);
         SpectrumComponent component;
-        component.setAverageChoice (option); component.setMidSideSnapshot (frame);
+        component.setAverageChoice (option); component.setSignalActive (true); component.setMidSideSnapshot (frame);
         const auto now = component.curveUpdateTimeForTest();
         // Establish the display clock without sleeping.
         component.presentationTickAt (now);
@@ -204,6 +204,7 @@ inline void verifySpectrumAverageContract()
     {
         SpectrumComponent component;
         auto frame = lowFrame (48'000, true);
+        component.setSignalActive (true);
         component.setSnapshot (frame);
         const auto now = component.curveUpdateTimeForTest();
         const auto initial = component.displayedPostForTest (220);
@@ -228,6 +229,7 @@ inline void verifySpectrumAverageContract()
             std::fill (std::begin (frame.shape_db), std::end (frame.shape_db), 4.0f);
             std::fill (std::begin (frame.shape_valid), std::end (frame.shape_valid), 1u);
             frame.shape_valid[220] = 0;
+            component.setSignalActive (true);
             component.setSnapshot (frame);
             const auto bounds = component.getLocalBounds().toFloat();
             const auto selector = spectrum_geometry::deltaModeBoundsFor (spectrum_geometry::plotBoundsFor (bounds), spectrum_geometry::visualScaleFor (bounds));

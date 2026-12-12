@@ -221,7 +221,7 @@ void paintResponse (juce::Graphics& g, juce::Rectangle<int> panel,
     {
         // Finite input values alone do not guarantee a representable axis.
         g.setColour (juce::Colour { 0xffd6d0c6 });
-        drawLabel (g, context, TextRole::status, "RESPONSE scale unavailable", room,
+        drawLabel (g, context, TextRole::status, "Cannot display the response", room,
                    juce::Justification::centred, 2);
         return;
     }
