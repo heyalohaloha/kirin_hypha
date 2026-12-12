@@ -278,13 +278,9 @@ private:
     void selectPairPreview();
     void unpairAutomaticNotice();
     hypha::pair_preview::Ticket pairPreview;
-    KirinPairPreviewValue pairPreviewShown {};
-    KirinPairPreviewValue pairPreviewPainted {};
-    KirinPairPreviewValue pairPreviewPressed {};
-    double pairPreviewPressedAt = 0;
+    KirinPairPreviewValue pairPreviewShown {}, pairPreviewPainted {}, pairPreviewPressed {};
     bool pairPreviewWasFocused = false;
-    double pairPreviewRefreshAt = 0;
-    double pairPreviewNextDemandAt = 0;
+    double pairPreviewPressedAt = 0, pairPreviewRefreshAt = 0, pairPreviewNextDemandAt = 0;
     double pairPreviewRetrySeconds = 1.05;
     std::uint64_t pairPreviewObservedGeneration = 0;
     void showOperationsMenu();
