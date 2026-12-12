@@ -82,7 +82,7 @@ std::uint64_t KirinHyphaProcessorBase::measureFilePresentation() noexcept
 #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
         manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
-        return kirin_hypha_measure_file_presentation (measureDisplayOwner);
+        return kirin_hypha_measure_file_presentation_for_mode (measureDisplayOwner, measureModePreference());
 #endif
     return 0;
 }
