@@ -19,7 +19,7 @@ use kirin_measure::{
     measure_probe_write::WrittenProbeSpan,
     measure_result_owner::{
         adapter::{RunFailure, RunState},
-        MeasureRunContext, MeasureTicket,
+        MeasureRunContext,
     },
 };
 
@@ -66,20 +66,8 @@ pub enum DevPilotWorkerTurn {
     Consumed,
 }
 
-/// Hand across the future SPSC boundary as a value, never as an owner pointer.
-/// Match the exact trial and result owner generation. Independently reserved
-/// runs may otherwise have identical stages, route values, and level.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ProbeRunBinding {
-    trial: Trial,
-    ticket: MeasureTicket,
-}
-
-impl ProbeRunBinding {
-    pub fn accepts(self, ticket: MeasureTicket, trial: Trial) -> bool {
-        self.ticket == ticket && self.trial == trial
-    }
-}
+// Keep the development API path for existing callers; both workers use one proof type.
+pub use kirin_measure::measure_probe_gate::ProbeRunBinding;
 
 /// Holds inactive U01/U02 state and the single owner-issued endpoint. Nothing
 /// borrows audio; neither gate press nor mute begin is exposed by this module.
@@ -173,7 +161,7 @@ impl DevMeasureProbeReservation {
         };
         let owner_live = completion.active_flag();
         Some(Self {
-            binding: ProbeRunBinding { trial, ticket },
+            binding: ProbeRunBinding::new(ticket, trial),
             stages,
             expected_capture_frames,
             run_deadline,
@@ -350,7 +338,7 @@ impl DevMeasureProbeReservation {
             );
             return DevPilotWorkerTurn::Unavailable(DelayError::NoProof);
         }
-        if emitted.is_some_and(|proof| proof.trial() != self.binding.trial)
+        if emitted.is_some_and(|proof| proof.trial() != self.binding.trial())
             || self
                 .capture_channels
                 .is_none_or(|channels| channel >= channels)
