@@ -1,6 +1,6 @@
 //! Owned frames for one published Spectrum history.
 use crate::spectrum::SpectrumFrame;
-use std::collections::VecDeque;
+use std::{collections::VecDeque, time::Instant};
 
 pub const SPECTRUM_HISTORY_CAPACITY: usize = 8;
 
@@ -18,6 +18,7 @@ pub struct SpectrumHistory {
     transport_lap: Option<u64>,
     lap_origin: Option<SpectrumLapOrigin>,
     local_origin_epoch: Option<u64>,
+    local_written_at: Option<Instant>,
 }
 
 // Equality remains measurement equality: local presentation identity is not in the wire format.
@@ -36,6 +37,7 @@ impl SpectrumHistory {
             transport_lap: Some(0),
             lap_origin: None,
             local_origin_epoch: None,
+            local_written_at: None,
         }
     }
 
@@ -94,6 +96,14 @@ impl SpectrumHistory {
 
     pub(crate) fn local_origin_epoch(&self) -> Option<u64> {
         self.local_origin_epoch
+    }
+
+    pub(crate) fn stamp_local_publication(&mut self, written_at: Option<Instant>) {
+        self.local_written_at = written_at;
+    }
+
+    pub(crate) fn local_written_at(&self) -> Option<Instant> {
+        self.local_written_at
     }
 
     /// Presentation identity retained beyond the short recovery ring. Never a measurement value.
