@@ -207,7 +207,7 @@ Component::StatusTextLayout Component::statusTextLayout (juce::Rectangle<int> st
         available.setRight (juce::jmin (available.getRight(), actionButton.getX() - 6));
     // 鳴っている役の gain の読みは要るだけの幅（右）。残りを状態の文に渡す（C は MATCH の横に出す）。案内が出ている
     // あいだと Blind の間は出さない（Blind では gain がどちらが鳴っているかの手がかりになる）。
-    const bool gainShown = detailedLayout() && current.bSelected && std::isfinite (current.appliedGainDb) && current.comparisonSlot != 2
+    const bool gainShown = detailedLayout() && current.bSelected && current.audibleHeard && std::isfinite (current.appliedGainDb) && current.comparisonSlot != 2
                         && ! guideShown && ! isBlindSession (current.blindPhase)
                         && ! (current.comparisonSlot == 3 && current.audibleComparisonSlot == 3 && actionButton.isVisible()
                               && current.action.kind == ActionKind::lowerAAndPlay);

@@ -168,7 +168,8 @@ inline void verifyApprovalPreview()
         }
         auto other = offer;
         other.audibleHeard = false;
-        require (reference_ui::referenceStatusLine (other).text == amount, "no B playback claim while its pages are not heard");
+        require (reference_ui::referenceStatusLine (other).text == "LOADING B AT PLAYHEAD / KEEP PLAYING",
+                 "unheard B reports loading before the shortfall");
         other.audibleHeard = true;
         other.comparisonSlot = other.audibleComparisonSlot = 1;
         other.versionPlaying = "Synthetic v1"; other.versionPositioning = "Synthetic v2";
