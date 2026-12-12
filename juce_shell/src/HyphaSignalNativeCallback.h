@@ -89,11 +89,12 @@ public:
             || next.confirmedBufferFrames == 0 || next.lifetime->detached.load (std::memory_order_acquire)
             || next.lifetime->publishedTogether.load (std::memory_order_acquire))
             return false;
-        if (next.nativeReceipts && (! next.nativeReceipts->current (
-            next.postSide ? native_receipts::Producer::post : native_receipts::Producer::pre, next.receiptWriter)
+        // PRE and POST are separate native modules. A local Rust owner alone
+        // cannot prove that the exact peer receives this trial's observations.
+        if (! receiptRouteCurrent (next)
             || next.receiptBinding.plan != next.plan || next.receiptBinding.preparation != next.preparation
             || next.receiptBinding.pair != next.exactPair || next.receiptBinding.run == 0
-            || next.receiptBinding.clock == 0 || next.receiptBinding.epoch == 0))
+            || next.receiptBinding.clock == 0 || next.receiptBinding.epoch == 0)
             return false;
         // A caller cannot attach a port from a different trial.
         next.pre = next.postSide ? nullptr : kirin_hypha_signal_trial_pre (next.lifetime->owner.get());
@@ -326,7 +327,7 @@ public:
                     return exchange->publish (post ? native_receipts::Producer::post : native_receipts::Producer::pre,
                                               command.receiptWriter, receipt);
                 }
-                return true;
+                return false;
             };
             auto* first = audio.getWritePointer (0);
             auto* second = channels == 2 ? audio.getWritePointer (1) : nullptr;
@@ -410,9 +411,9 @@ private:
     static bool receiptRouteCurrent (const NativeCommand& command) noexcept
     {
         auto* exchange = command.nativeReceipts.get();
-        return exchange == nullptr || exchange->current (
+        return exchange != nullptr && exchange->currentBinding (
             command.postSide ? native_receipts::Producer::post : native_receipts::Producer::pre,
-            command.receiptWriter);
+            command.receiptWriter, command.receiptBinding);
     }
     local_blind::RtPublicationSlot<NativeCommand> commands;
     std::atomic<bool> outputOwned { false };

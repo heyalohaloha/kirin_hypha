@@ -124,6 +124,14 @@ public:
             && postWriter.load (std::memory_order_acquire) != 0;
     }
 
+    bool currentBinding (Producer side, std::uint64_t nonce, const Binding& exact) noexcept
+    {
+        return binding.plan == exact.plan && binding.preparation == exact.preparation
+            && binding.pair == exact.pair && binding.run == exact.run
+            && binding.clock == exact.clock && binding.epoch == exact.epoch
+            && current (side, nonce);
+    }
+
     bool publish (Producer side, std::uint64_t nonce, const Receipt& receipt) noexcept
     {
         if (! current (side, nonce)) return false;
