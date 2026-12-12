@@ -16,7 +16,7 @@ impl SpectrumCoordinator {
             {
                 return false;
             }
-            if history.newest().is_some() {
+            if history.newest().is_some() && self.runtime.low_history_is_current(&history) {
                 self.store_unpaired_spectrum_view(&history, clock_token)
             } else {
                 self.store_spectrum_view(SpectrumViewStatus::WarmingUp, None, None);
