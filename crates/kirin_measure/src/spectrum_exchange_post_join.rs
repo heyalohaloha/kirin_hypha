@@ -179,11 +179,10 @@ impl SpectrumCoordinator {
             }
         }
         if legacy_spectrum_peer {
-            // 05 and 06 do not prove a transport origin. Do not renew or retain
-            // a paired difference from their locally numbered windows.
+            // 05 and 06 never renew the displayed pair. The last admitted
+            // modern anchor is ordering/provenance only; an intervening old
+            // payload must not turn the next modern read into a new first pair.
             current.last_presented_at = None;
-            current.last_presented_end_samples = None;
-            current.spectrum_wrap = None;
             let live_lap = self.runtime.spectrum_transport_lap();
             let local = spectrum_local.as_ref().filter(|history| {
                 self.runtime.analysis_clock_token() == stateful_token
