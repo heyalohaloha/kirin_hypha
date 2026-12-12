@@ -21,7 +21,6 @@ const Entry entries[] = {
 
     { "Turn Cycle off to compare", u8"サイクルをオフにすると比べられます" },
 
-    { "Facts (frozen) / Esc / End: LIVE", u8"根拠（固定）／Escで閉じる／EndでLIVE" },
     { "Range only", u8"範囲だけ" },
     { "Not applicable", u8"対象外" },
     { "dBTP or above", u8"dBTP 以上" },

@@ -118,8 +118,8 @@ bool evidenceLanguageContracts()
                 const auto requested = juce::String::fromUTF8 (! capture && ja ? u8"調べた区間：21…87" : u8"Requested 21…87");
                 const auto measured = juce::String::fromUTF8 (! capture && ja ? u8"測れた区間：23…86" : u8"Measured 23…86");
                 Q (joined.contains (requested) && joined.contains (measured));
-                Q (joined.contains ("Snapshot ") == capture && joined.contains ("Pair authority ") == capture
-                    && joined.contains ("Source generation ") == capture && joined.contains (" / V ") == capture);
+                Q (joined.contains ("Snapshot ") == capture && joined.contains ("PRE/POST link ") == capture
+                    && joined.contains ("Source update ") == capture && joined.contains (" / V ") == capture);
                 if (capture || ! ja) Q (! requiresJapaneseGlyphs (joined));
                 else Q (requiresJapaneseGlyphs (joined));
                 for (const auto& text : log.texts())

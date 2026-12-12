@@ -9,9 +9,9 @@ namespace hypha::tests
 {
 inline bool keptEnglishFactsLabel (const juce::String& text)
 {
-    for (const auto* allowed : { "Max age ", u8"Facts — frozen / ESC close / End LIVE", " / presentation ",
-        "Whole interval ", "Exact median ", "Raw interval ", " / Whole within", "Source generation ",
-        "Pair authority ", "FREQ" })
+    for (const auto* allowed : { "Max age ", " / presentation ",
+        "Whole interval ", "Exact median ", "Raw interval ", " / Whole within",
+        "FREQ" })
         if (text == juce::String::fromUTF8 (allowed)) return true;
     return false;
 }
@@ -76,7 +76,7 @@ inline void verifyJapaneseTerms()
         }
     }
     for (const auto* facts : { "Max age ", "Whole interval ", "Exact median ",
-                               "Raw interval ", "Source generation ", "Pair authority " })
+                               "Raw interval " })
         if (i18n::translate (facts, i18n::Language::japanese) != facts)
         {
             std::cerr << "Facts label must retain English: " << facts << '\n';
