@@ -27,6 +27,12 @@ impl LapPair {
         })
     }
 
+    /// An observed wrap cannot establish the first shared occurrence from
+    /// two independently started counters.
+    pub(super) fn has_observed_wrap(self) -> bool {
+        self.post.transport.lap != 0 || self.pre.transport.lap != 0
+    }
+
     pub(super) fn advances_equally_from(self, previous: Self) -> bool {
         let advance = |newest: Side, prior: Side| {
             if newest.selection_generation != prior.selection_generation

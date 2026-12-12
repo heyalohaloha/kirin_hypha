@@ -290,6 +290,18 @@ pub(super) fn store_joined_spectrum(
             return;
         }
     }
+    if session
+        .spectrum_wrap
+        .and_then(|window| window.observed)
+        .is_none()
+        && observed.is_some_and(LapPair::has_observed_wrap)
+    {
+        // At least one host stream has actually wrapped. Equal content
+        // endpoints are not evidence for the first common occurrence.
+        session.last_presented_at = None;
+        coordinator.store_spectrum_view(SpectrumViewStatus::Unavailable, None, local);
+        return;
+    }
     let new_lap = session.spectrum_wrap.is_some_and(|previous| {
         let advanced = |old: Option<u64>, next: Option<u64>| {
             next.zip(old).is_some_and(|(next, old)| next > old)
