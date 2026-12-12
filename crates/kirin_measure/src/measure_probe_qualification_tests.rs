@@ -72,3 +72,31 @@ fn shipped_table_does_not_admit_a_fixture() {
     let format = callback(FORMAT, 2);
     assert!(approved_probe_pair(ROUTE, HOST, format, HOST, format).is_none());
 }
+
+#[cfg(feature = "u07q")]
+#[test]
+fn qualification_requires_a_pin_and_never_changes_shipped_admission() {
+    let host = ExactHost {
+        os_build: "macOS 23A1",
+        executable: "REAPER",
+        version: "7.1 / build 123",
+        process_architecture: "x86_64",
+    };
+    let pin = (host, FORMAT);
+    let pre = (host, callback(FORMAT, 3));
+    let post = (host, callback(FORMAT, 4));
+    let admission = qualification_pair(pin, ROUTE, pre, post).unwrap();
+    assert!(!admission.admits_pre(ROUTE, post.1));
+    assert!(approved_probe_pair(ROUTE, host, pre.1, host, post.1).is_none());
+    let wrong = ExactHost { version: "7.1", ..host };
+    assert!(qualification_pair((wrong, FORMAT), ROUTE, pre, post).is_none());
+    let changed = QualifiedProbeFormat { buffer_frames: 128, ..FORMAT };
+    assert!(qualification_pair((host, changed), ROUTE, pre, post).is_none());
+    for bad in [
+        ExactHost { executable: "Logic Pro", ..host },
+        ExactHost { os_build: "macOS ", ..host },
+        ExactHost { executable: "Cubase 16", ..host },
+    ] {
+        assert!(qualification_pair((bad, FORMAT), ROUTE, (bad, pre.1), (bad, post.1)).is_none());
+    }
+}
