@@ -1,5 +1,5 @@
 //! Non-RT consumer of an already admitted SIGNAL capture; no audio activation.
-use std::num::NonZeroU64;
+use std::num::{NonZeroU32, NonZeroU64};
 use std::sync::atomic::Ordering;
 
 use kirin_measure::{
@@ -9,7 +9,7 @@ use kirin_measure::{
     measure_export::{SignalKind, Source},
     measure_probe_delay::{consistent_pilot_takes, PilotTake},
     measure_probe_gate::{ProbeRenderClock, ProbeRunBinding, ProbeSpanExpectation},
-    measure_probe_response::{PhaseBasis, QualifiedSweepObservation, SweepNoiseFloor},
+    measure_probe_response::{QualifiedSweepObservation, SweepNoiseFloor},
     measure_probe_signal::ProbeTable,
     measure_probe_stages::ProbeStages,
     measure_probe_write::WrittenProbeSpan,
@@ -45,12 +45,20 @@ pub enum SignalWorkerTurn {
     Retired,
 }
 
+struct QualifiedSignalTake {
+    pcm_from_pre_start: Vec<f32>,
+    pilot: PilotTake,
+    repeat: CompletedRepeat,
+    floors: SweepNoiseFloor,
+}
+
 pub struct SignalMeasureWorker {
     completion: Option<MeasureCompletion>,
     reference: ProbeTable,
     binding: ProbeRunBinding,
     next_repeat: Option<SignalRepeat>,
-    observed: Vec<(QualifiedSweepObservation, PilotTake, CompletedRepeat)>,
+    observed: Vec<QualifiedSignalTake>,
+    max_lag_frames: usize,
     prior: Option<(ProbeRenderClock, i64)>,
     expected_digest: [u8; 32],
     comparison_epoch: NonZeroU64,
@@ -76,6 +84,7 @@ impl SignalMeasureWorker {
         reference: ProbeTable,
         binding: ProbeRunBinding,
         comparison_epoch: NonZeroU64,
+        max_lag_frames: NonZeroU32,
     ) -> Result<Self, RunFailure> {
         let context = &completion.context;
         let expected_digest = reference.program_digest();
@@ -94,6 +103,7 @@ impl SignalMeasureWorker {
             || context.plan.recorded_capture_frames()
                 != u64::try_from(reference.samples().len()).ok()
             || reference.sync_frames() == 0
+            || max_lag_frames.get() > context.sample_rate_hz.saturating_mul(2)
             || !completion.active.load(Ordering::Acquire)
         {
             completion.fail(RunFailure::SourceUnavailable);
@@ -105,6 +115,7 @@ impl SignalMeasureWorker {
             binding,
             next_repeat: None,
             observed: Vec::with_capacity(3),
+            max_lag_frames: max_lag_frames.get() as usize,
             prior: Some(safety_write.range()),
             expected_digest,
             comparison_epoch,
@@ -180,7 +191,7 @@ impl SignalMeasureWorker {
         floors: SweepNoiseFloor,
         rate: u32,
         frames: usize,
-    ) -> Option<(QualifiedSweepObservation, PilotTake, CompletedRepeat)> {
+    ) -> Option<QualifiedSignalTake> {
         let observed_clock = capture.host_span()?;
         let capture_id = capture.capture_id();
         let channels = capture.channels();
@@ -190,7 +201,7 @@ impl SignalMeasureWorker {
             || self
                 .observed
                 .iter()
-                .any(|(_, _, repeat)| repeat.capture_id == capture_id)
+                .any(|take| take.repeat.capture_id == capture_id)
         {
             return None;
         }
@@ -211,16 +222,14 @@ impl SignalMeasureWorker {
         )?;
         let sync = self.reference.sync_frames();
         let pcm = capture.samples()?;
+        let end = usize::try_from(observed_clock.end.checked_sub(observed_clock.start)?).ok()?;
         let mono: Vec<f32> = pcm
-            .get(start.checked_mul(channels)?..start.checked_add(frames)?.checked_mul(channels)?)?
+            .get(start.checked_mul(channels)?..end.checked_mul(channels)?)?
             .chunks_exact(channels)
             .map(|frame| frame[0])
             .collect();
         let source = self.reference.samples();
-        // Search only within captured PCM. Sweep shape remains on the observed raw grid.
-        let max_lag = usize::try_from(rate / 100)
-            .ok()?
-            .min(frames.checked_sub(sync)?);
+        let max_lag = self.max_lag_frames;
         let pilot = PilotTake::from_capture(
             self.binding.trial().route,
             capture_id.get(),
@@ -237,24 +246,15 @@ impl SignalMeasureWorker {
         if !lag.is_finite() || lag < 0.0 || (tail as f64) < lag.ceil() {
             return None;
         }
-        let response = QualifiedSweepObservation::from_capture(
-            self.binding.ticket(),
-            capture_id,
-            source.get(sync..)?,
-            mono.get(sync..)?,
-            rate,
-            PhaseBasis::Raw,
-            floors,
-        )
-        .ok()?;
-        Some((
-            response,
+        Some(QualifiedSignalTake {
+            pcm_from_pre_start: mono,
             pilot,
-            CompletedRepeat {
+            repeat: CompletedRepeat {
                 capture_id,
                 frames: u64::try_from(frames).ok()?,
             },
-        ))
+            floors,
+        })
     }
 
     fn analysis_failed(&mut self) -> SignalWorkerTurn {
@@ -278,22 +278,44 @@ impl SignalMeasureWorker {
             owner.fail(RunFailure::AnalysisFailed);
             return Err(MeasureCompletionError::Retired);
         };
-        let selected = consistent_pilot_takes([a.1, b.1, c.1]).ok().and_then(|_| {
-            completed_response_metric(
-                self.binding.ticket(),
-                [&a.0, &b.0, &c.0],
-                self.comparison_epoch,
-            )
-            .ok()
-            .flatten()
-        });
+        let selected = (|| {
+            let delay = consistent_pilot_takes([a.pilot, b.pilot, c.pilot]).ok()?;
+            let whole = delay.floor() as usize;
+            let sync = self.reference.sync_frames();
+            let source = self.reference.samples().get(sync..)?;
+            let analyse = |take: &QualifiedSignalTake| {
+                let start = sync.checked_add(whole)?;
+                let end_with_tail = sync
+                    .checked_add(delay.ceil() as usize)?
+                    .checked_add(source.len())?;
+                if take.pcm_from_pre_start.len() < end_with_tail {
+                    return None;
+                }
+                QualifiedSweepObservation::from_aligned_capture(
+                    self.binding.ticket(),
+                    take.repeat.capture_id,
+                    source,
+                    take.pcm_from_pre_start
+                        .get(start..start.checked_add(source.len())?)?,
+                    owner.context.sample_rate_hz,
+                    whole,
+                    delay,
+                    take.floors,
+                )
+                .ok()
+            };
+            let (x, y, z) = (analyse(&a)?, analyse(&b)?, analyse(&c)?);
+            completed_response_metric(self.binding.ticket(), [&x, &y, &z], self.comparison_epoch)
+                .ok()
+                .flatten()
+        })();
         let Some(metric) = selected else {
             owner.fail(RunFailure::AnalysisFailed);
             return Err(MeasureCompletionError::Retired);
         };
         document.observed_context = owner.context.clone();
         document.observed_points = u32::try_from(metric.curve.len()).unwrap_or(0);
-        document.observed_repeats = vec![a.2, b.2, c.2];
+        document.observed_repeats = vec![a.repeat, b.repeat, c.repeat];
         document.results = vec![metric];
         owner.complete(document)
     }
