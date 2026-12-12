@@ -1,4 +1,6 @@
 // Public, non-RT Reference controls, included inside KirinHyphaProcessorBase.
+    hypha::app_compare::PostAppRequestResult requestPostAppAction (hypha::app_compare::PostAppAction) noexcept;
+    hypha::app_compare::PostAppSnapshot postAppSnapshot() const noexcept;
     hypha::reference_audition::TargetSnapshot referenceTargetSnapshot() const;
     bool changeReferenceTarget (const hypha::reference_audition::TargetRequest&);
     void setReferenceViewPresented (bool, const void* editor);

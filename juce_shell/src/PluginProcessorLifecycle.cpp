@@ -4,6 +4,10 @@ KirinHyphaProcessorBase::~KirinHyphaProcessorBase()
 {
     cancelPendingUpdate();
     stopTimer(); // Stop the non-RT enable poll before teardown.
+#if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) \
+    && defined (HYPHA_POST_APP_PRODUCT_SERVICE_TARGET) && ! KIRIN_HYPHA_PRE_DISPLAY
+    postAppPort.reset(); // host is quiescent; release verified worker before appRefOutput
+#endif
     localBlindCapture.stop();
 #if ! KIRIN_HYPHA_PRE_DISPLAY
     kirin_hypha_measure_display_owner_destroy (measureDisplayOwner);

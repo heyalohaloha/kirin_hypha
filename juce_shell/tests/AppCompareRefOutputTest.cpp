@@ -1,8 +1,171 @@
 #include "AppCompareRefFixture.h"
+#include "../src/app_compare/PostHelperProcessorPort.h"
+#include "../src/app_compare/PostHelperAudioIngress.h"
+#include "../src/app_compare/PostHelperAudioFraming.h"
+#include "../src/app_compare/PostHelperAudioFormatAgreement.h"
+#include "../src/app_compare/PostHelperAudioLease.h"
+#include "../src/app_compare/PostHelperAReturnWitness.h"
 #include <iostream>
 
 namespace
 {
+using Snapshot = hypha::app_compare::PostAppSnapshot;
+using hypha::app_compare::presentAuthenticatedPostAppSnapshot;
+constexpr Snapshot unwitnessed {Snapshot::Phase::listening, {}, 0, true};
+constexpr Snapshot claimed {Snapshot::Phase::listening, {}, 7, true};
+static_assert(presentAuthenticatedPostAppSnapshot(unwitnessed, true, 0).phase == Snapshot::Phase::hidden);
+static_assert(presentAuthenticatedPostAppSnapshot(claimed, false, 7).phase == Snapshot::Phase::matching);
+static_assert(presentAuthenticatedPostAppSnapshot(claimed, true, 6).phase == Snapshot::Phase::matching);
+static_assert(presentAuthenticatedPostAppSnapshot(claimed, true, 7).phase == Snapshot::Phase::listening);
+static_assert(! presentAuthenticatedPostAppSnapshot(claimed, true, 7).aOutputConfirmed);
+constexpr Snapshot returning{Snapshot::Phase::recovering, hypha::app_compare::PostHelperLifecycle::Reason::returned, 7, false};
+static_assert(presentAuthenticatedPostAppSnapshot(returning, true, 0, 7).aOutputConfirmed);
+static_assert(! presentAuthenticatedPostAppSnapshot(returning, false, 0, 7).aOutputConfirmed);
+static_assert(! presentAuthenticatedPostAppSnapshot(returning, true, 0, 6).aOutputConfirmed);
+static_assert(! presentAuthenticatedPostAppSnapshot(claimed, true, 7, 7).aOutputConfirmed);
+
+constexpr bool productFormatOnly()
+{
+    namespace f = hypha::tests::app_ref;
+    namespace app = hypha::app_compare;
+    constexpr app::PostHelperHello hello {app::PostHelperHelloKind::offer, f::epoch,
+                                          f::identity.sessionLow, f::identity.sessionHigh};
+    constexpr app::PostHelperAudioFormatOffer expected {f::epoch, f::identity, 48000, 1, f::stereo};
+    auto changed = expected;
+    ++changed.identity.formatGeneration;
+    if (app::agreePostHelperAudioFormat(hello, changed, expected, 1000).rateHz != 0)
+        return false;
+    changed = expected;
+    changed.rateHz = 44100;
+    if (app::agreePostHelperAudioFormat(hello, changed, expected, 1000).rateHz != 0)
+        return false;
+    const auto armed = app::agreePostHelperAudioFormat(hello, expected, expected, 1000);
+    return armed.maximumAgeNs == 1000
+        && app::stillMatchesPostHelperAudioFormat(armed, f::epoch, expected, 1000)
+        && ! app::stillMatchesPostHelperAudioFormat(armed, f::epoch, changed, 1000)
+        && ! app::stillMatchesPostHelperAudioFormat(armed, f::epoch, expected, 999)
+        && ! app::stillMatchesPostHelperAudioFormat(armed, f::epoch + 1, expected, 1000);
+}
+static_assert(productFormatOnly());
+
+constexpr bool productLease()
+{
+    using Lease = hypha::app_compare::PostHelperAudioLease;
+    using namespace std::chrono_literals;
+    Lease lease;
+    constexpr Lease::Time start {};
+    if (! lease.start(7, start) || lease.start(8, start)
+        || lease.forwarded(6, start + 700ms) || lease.isLive(7, start + 750ms)
+        || lease.forwarded(7, start + 750ms))
+        return false;
+    lease.end(7);
+    if (lease.start(7, start + 751ms) || ! lease.start(8, start + 751ms))
+        return false;
+    lease.end(7);
+    return lease.forwarded(8, start + 1500ms) && lease.isLive(8, start + 2200ms);
+}
+static_assert(productLease());
+
+constexpr bool productReturnWitness()
+{
+    using Witness = hypha::app_compare::PostHelperAReturnWitness;
+    using Output = Witness::Output;
+    Witness facts;
+    return facts.begin(7, 10)
+        && ! facts.observe({7, 10, Output::ordinaryUnityPostA})
+        && ! facts.observe({6, 11, Output::ordinaryUnityPostA})
+        && ! facts.observe({7, 12, Output::unknown})
+        && ! facts.corroborates(7, 12, true)
+        && facts.observe({7, 13, Output::ordinaryUnityPostA})
+        && facts.corroborates(7, 13, true)
+        && ! facts.corroborates(7, 14, true)
+        && ! facts.corroborates(7, 13, false)
+        && ! facts.observe({7, 14, Output::otherOutput})
+        && ! facts.corroborates(7, 14, true);
+}
+static_assert(productReturnWitness());
+
+bool productFraming()
+{
+    using Framing = hypha::app_compare::PostHelperAudioFraming;
+    namespace wire = kirin::app_compare::wire;
+    Framing frame;
+    using Read = Framing::Read;
+    constexpr auto size = Framing::minimumPayload;
+    wire::store32(frame.writeAt(), size);
+    if (frame.commit(2) != Read::partial || frame.remaining() != 2
+        || frame.commit(2) != Read::partial || frame.remaining() != size)
+        return false;
+    frame.writeAt()[0] = 0x7f;
+    if (frame.commit(1) != Read::partial || frame.commit(size - 1) != Read::complete
+        || frame.size() != size || frame.packet()[0] != 0x7f)
+        return false;
+    frame.clear();
+    if (frame.pending() || frame.packet()[0] != 0)
+        return false;
+    wire::store32(frame.writeAt(), Framing::maximumPayload + 1);
+    return frame.commit(4) == Read::invalid && frame.remaining() == 0;
+}
+
+bool productIngress()
+{
+    namespace app = hypha::app_compare;
+    namespace f = hypha::tests::app_ref;
+    namespace wire = kirin::app_compare::wire;
+    const app::RefOutput::Format format {f::identity, 48000, 1, f::stereo, 100000000};
+    const app::PostHelperHello hello {app::PostHelperHelloKind::offer, f::epoch,
+                                     f::identity.sessionLow, f::identity.sessionHigh};
+    constexpr std::uint64_t now = 105;
+    app::RefOutput route;
+    if (! route.armQuiescent(format, f::epoch))
+        return false;   // Product starts idle: no synthetic audioValid state.
+    route.publishMatch(app::planMatch({-23, -12, 100, 100, f::epoch},
+                                     {-17, -6, 100, 100, f::epoch}, f::epoch));
+    constexpr auto body = wire::audioHeaderBytes + 8;
+    std::array<std::uint8_t, wire::headerBytes + body> packet {};
+    if (! wire::writeEnvelope(packet.data(), packet.size(), wire::Kind::audio, f::identity, body))
+        return false;
+    auto* p = packet.data() + wire::headerBytes;
+    wire::store64(p, 1);
+    wire::store64(p + 16, now - 1);
+    wire::store32(p + 24, 1);
+    wire::store32(p + 28, 48000);
+    wire::store32(p + 32, 8);
+    wire::store32(p + 36, 1);
+    p[40] = static_cast<std::uint8_t>(wire::Layout::stereoLR);
+    p[41] = wire::timestampValid;
+    p[42] = wire::pcmFloat32;
+    wire::store32(p + wire::audioHeaderBytes, 0x3e800000u);
+    wire::store32(p + wire::audioHeaderBytes + 4, 0xbf000000u);
+
+    auto stale = hello;
+    --stale.epoch;
+    using Result = app::PostHelperAudioResult;
+    using Permission = app::PostHelperRefCommands::CaptureAdmission;
+    constexpr auto consent = Permission::userPermitted;
+    app::RefOutput refused;
+    if (! refused.armQuiescent(format, f::epoch)
+        || app::forwardAdmittedPostHelperAudio(refused, hello, format, Permission::unknown,
+                                              packet.data(), packet.size(), now) != Result::rejected
+        || refused.armed() || refused.productFrameAccepted(f::epoch))
+        return false;
+    if (app::forwardAdmittedPostHelperAudio(route, stale, format, consent, packet.data(), packet.size(), now) != Result::inactive
+        || ! route.armed() || app::forwardAdmittedPostHelperAudio(route, hello, format, consent, packet.data(), packet.size(), now) != Result::forwarded
+        || ! route.productFrameAccepted(f::epoch) || route.productFrameAccepted(f::epoch + 1)
+        || route.observedOutputEpoch() != 0)
+        return false; // transfer alone does not select or write E
+    route.select(true); // synthetic test only; not part of the forwarding path
+    float left = 0.125f, right = 0.125f;
+    float* channels[] { &left, &right };
+    constexpr app::RefOutput::Callback ordinary {true, false, false, false, false, 0};
+    if (! route.render(channels, 2, 1, 48000, now + 1, ordinary, [] {})
+        || route.observedOutputEpoch() != f::epoch || left < 0.125f || right >= 0.0f)
+        return false;
+    wire::store32(packet.data() + 44, f::identity.formatGeneration + 1);
+    return app::forwardAdmittedPostHelperAudio(route, hello, format, consent, packet.data(), packet.size(), now + 2) == Result::rejected
+        && ! route.armed() && route.observedOutputEpoch() == 0;
+}
+
 bool reblock()
 {
     using R = hypha::app_compare::RefOutput;
@@ -89,7 +252,14 @@ int main()
     // control prevents an always-A implementation from appearing to pass.
     if (! verify (false, ordinary)) return 2;
     route.select (true);
-    if (! verify (true, ordinary)) return 3;
+    if (! verify (true, ordinary) || route.observedOutputEpoch() == 0) return 3;
+    route.select (false);
+    route.select (true);
+    if (route.observedOutputEpoch() != 0 || ! verify (true, ordinary)
+        || route.observedOutputEpoch() == 0) return 3;
+    route.noteHostBlockWithoutApp();
+    if (route.observedOutputEpoch() != 0 || ! route.armed()
+        || ! verify (true, ordinary) || route.observedOutputEpoch() != fixture::epoch) return 3;
     for (auto blocked : { R::Callback {false, false, false, false, false, 0},
                           R::Callback {true, true, false, false, false, 0},
                           R::Callback {true, false, true, false, false, 0},
@@ -103,5 +273,7 @@ int main()
         if (! verify (false, blocked)) return 4;
     if (! verify (false, ordinary, true)) return 5;
     if (! reblock()) return 6;
+    if (! productIngress()) return 7;
+    if (! productFraming()) return 8;
     std::cout << "REF APP: E positive, bit-identical A fallback, bounded split/merge/underflow/expiry\n";
 }

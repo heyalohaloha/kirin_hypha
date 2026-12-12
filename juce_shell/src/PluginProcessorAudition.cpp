@@ -9,6 +9,10 @@ void KirinHyphaProcessorBase::processComparisonPaths (
     hypha::chain_trace::Scope trace (liveCompare, buffer.getArrayOfReadPointers(),
         buffer.getNumChannels(), buffer.getNumSamples(), preparedFormat.sampleRate,
         role == Role::Post, static_cast<int> (wrapperType), clock, bypassed, nonRealtimeMode, isUsingDoublePrecision() ? 64 : 32);
+   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+    const auto appReturning = role == Role::Post
+        ? postAppReturnRequested.load (std::memory_order_acquire) : 0;
+   #endif
     // A dormant lane is one atomic null-pointer check. Once a non-RT owner arms it, the exact
     // role-local A input is copied before any audition path can replace the output buffer.
     const hypha::local_blind::CaptureClockObservation captureClock {
@@ -49,6 +53,9 @@ void KirinHyphaProcessorBase::processComparisonPaths (
                                              buffer.getNumSamples(), block))
         {
             processLiveCompare (buffer, clock, bypassed, nonRealtimeMode, true);
+           #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+            noteHostBlockWithoutPostAppOutput();
+           #endif
             return;
         }
     }
@@ -99,12 +106,39 @@ void KirinHyphaProcessorBase::processComparisonPaths (
     }
    #endif
     // Live PRE/POST compare comes last: A is already observed and another audition keeps POST.
+   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    bool ordinaryPostUnchanged = false;
+    processLiveCompare (buffer, clock, bypassed, nonRealtimeMode, referenceRendered,
+                        appReturning != 0 ? &ordinaryPostUnchanged : nullptr);
+    if (appReturning != 0 && postAppReturnRequested.load (std::memory_order_acquire) == appReturning)
+    {
+        const auto callback = hostProcessHeartbeatValue();
+        const bool verifiedA = ordinaryPostUnchanged && ! referenceAttenuated && ! appRefOutput.armed()
+            && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire)
+            && hostTransportReport() == HostTransportReport::playing
+            && callback > postAppReturnAfterCallback.load (std::memory_order_relaxed);
+        postAppOutputWitness.publish (verifiedA ? appReturning : 0, callback);
+    }
+   #else
     processLiveCompare (buffer, clock, bypassed, nonRealtimeMode, referenceRendered);
+   #endif
 #else
     // The PRE product feeds the live compare ring only while a POST session demands it.
     processLiveCompare (buffer, clock, bypassed, nonRealtimeMode, false);
 #endif
 }
+
+#if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+void KirinHyphaProcessorBase::noteHostBlockWithoutPostAppOutput() noexcept
+{
+    if (role != Role::Post)
+        return;
+    if (appRefOutput.armed())
+        appRefOutput.noteHostBlockWithoutApp();
+    if (postAppReturnRequested.load (std::memory_order_acquire) != 0)
+        postAppOutputWitness.publish (0, 0);
+}
+#endif
 
 // What the last block actually played, for LISTEN's notice. A plain atomic read; once the host stops
 // calling the audio callback, nothing plays and no role is named.

@@ -1,0 +1,85 @@
+#pragma once
+
+#include "HelperProductControlLifetime.h"
+#include "HelperProductEntry.h"
+
+namespace hypha::app_compare::mac
+{
+// Only the product target holding the native audio owner can supply this
+// receiver. Neither the QA delegate nor an absent provider may advertise
+// readiness. The child alone drives AppKit; the host never fabricates clicks.
+class HelperProductAppReceiver final : public ProductControlReceiver
+{
+public:
+    explicit HelperProductAppReceiver(ProductNativeAudioOwner& nativeOwner) noexcept
+        : native(nativeOwner) {}
+    HelperProductAppReceiver(const HelperProductAppReceiver&) = delete;
+    HelperProductAppReceiver& operator=(const HelperProductAppReceiver&) = delete;
+
+    bool canAcceptPrivateControl() const noexcept override
+    {
+        return ! used && [NSThread isMainThread] && ::getppid() > 1
+            && native.productEntryAvailable();
+    }
+
+    int runAuthenticatedControl(int fd, PostHelperHello offer) noexcept override
+    {
+        constexpr int unavailable = 78;
+        const auto parent = ::getppid();
+        if (! canAcceptPrivateControl() || ! HelperLive::validEndpoint(fd, parent)
+            || offer.kind != PostHelperHelloKind::offer || ! allowedPostHelperHello(offer)
+            || ! native.readyToTry(offer.epoch))
+            return unavailable;
+        used = true;
+
+        @autoreleasepool {
+            auto* application = [NSApplication sharedApplication];
+            if (application == nil)
+                return unavailable;
+            [application setActivationPolicy:NSApplicationActivationPolicyAccessory];
+            auto* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 420, 125)
+                styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable)
+                backing:NSBackingStoreBuffered defer:NO];
+            if (window == nil)
+                return unavailable;
+            window.title = @"Hypha APP";
+            window.releasedWhenClosed = NO;
+            [window center];
+            [window makeKeyAndOrderFront:nil];
+
+            {
+                HelperProductControlLifetime lifetime(fd, parent, offer, native);
+                if (! lifetime.show(window, true))
+                {
+                    [window close];
+                    return unavailable;
+                }
+                // One bounded wait before checking the endpoint and capture
+                // lease again; closing the window retires the current owner.
+                while (window.isVisible)
+                {
+                    @autoreleasepool {
+                        if (auto* event = [application nextEventMatchingMask:NSEventMaskAny
+                            untilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]
+                            inMode:NSDefaultRunLoopMode dequeue:YES])
+                            [application sendEvent:event];
+                        if (! window.isVisible
+                            || lifetime.service() == HelperProductControlLifetime::Phase::ended)
+                            break;
+                        [application updateWindows];
+                    }
+                }
+                lifetime.stop();
+                if (window.attachedSheet != nil)
+                    [window endSheet:window.attachedSheet returnCode:NSModalResponseCancel];
+            }
+            [window close];
+        }
+        return 0;
+    }
+
+private:
+    ProductNativeAudioOwner& native;
+    bool used = false;
+};
+}

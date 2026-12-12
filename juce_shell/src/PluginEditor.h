@@ -41,6 +41,9 @@
 #include "HyphaVersionBlindScreen.h"
  #include "HyphaReferencePreparationWatch.h"
  #include "HyphaReferenceAccessPanel.h"
+ #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+  #include "HyphaReferenceAppEntry.h"
+ #endif
  #include "HyphaLocalBlindComponent.h"
  #include "HyphaLiveBlindComponent.h"
  #include "HyphaMatchChoicePopup.h"
@@ -251,8 +254,7 @@ private:
     void stopLiveCompareAuto (const juce::String& notice);
     double liveCompareStartAfterReturnUntil = 0.0;  // INV-LC14：RETURN してから始める LISTEN の押し
     KirinWatchChainAbV1 chainWatchMenu {};
-    double chainWatchMenuUntil = 0.0;
-    uint64_t chainWatchMenuTicket = 0;
+    double chainWatchMenuUntil = 0.0; uint64_t chainWatchMenuTicket = 0;
     juce::String liveCompareStartAfterReturnCandidate; // PRE2 for this unsaved, confirmed press
     juce::String liveCompareStartAfterReturnKey;     // 押したときの組み（PRE が替われば捨てる）
     bool liveCompareStartAfterReturnBlind = false;   // その押しが BLIND（false は LISTEN）
@@ -358,8 +360,7 @@ private:
     hypha::StatusLed          led;
     hypha::EditableName       nameField;                  // PRE name / POST exact-pair selector
     hypha::FeedbackStrip      feedbackStrip;              // compact sizes: toast > persistent error > Keeping
-    std::unique_ptr<juce::FileChooser> captureChooser;
-    std::unique_ptr<juce::FileChooser> measureFileChooser;
+    std::unique_ptr<juce::FileChooser> captureChooser, measureFileChooser;
     std::uint64_t measureFileRequest {}, measureFileChosenPresentation {};
     void chooseMeasureResultFile (std::uint64_t presentation);
     void pinMeasureAbResult (std::uint64_t token, std::uint8_t slot);
@@ -379,6 +380,10 @@ private:
     hypha::AttackComponent attackView;         // POST ATTACK product view
     hypha::reference_ui::Component referenceView; // POST-only Kirin OS prepared A/B
     hypha::reference_ui::AccessPanel referenceAccessView;
+    void layoutReferenceBody (juce::Rectangle<int>);
+   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    hypha::reference_ui::AppEntry referenceAppEntry;
+   #endif
     hypha::local_blind_ui::Component localBlindView;
     hypha::live_blind_ui::Component liveBlindView;
     hypha::blind_ui::ScreenComponent versionBlindView { "version-blind" };  // REF の VERSION BLIND（LIVE BLIND と同じ画面）
@@ -445,8 +450,7 @@ private:
     juce::String automaticPairNoticeId;
     double toastUntil  = 0.0;
     double editorSizeLastChangedAt = 0.0;
-    bool editorSizePersistenceReady = false;
-    bool editorSizeStateDirty = false;
+    bool editorSizePersistenceReady = false, editorSizeStateDirty = false;
     // The size this editor last wrote. A relayout at that same size (a page or VU change while a
     // restored state waits to be applied) must not write it back over the restored size.
     hypha::observatory::EditorSize editorSizeWritten {};

@@ -140,8 +140,13 @@ option(KIRIN_HYPHA_KIMERA_APP_LICENSE_CONFIRMED
 option(KIRIN_HYPHA_AAX_DISTRIBUTION_BUILD
     "Stamp AAX bundles as distribution candidates independently of optional typography" OFF)
 
-option(KIRIN_HYPHA_APP_REF_TRIAL
-    "Enable only for a private POST APP audition candidate, not for distribution" OFF)
+if(APPLE)
+    set(_app_default ON)
+else()
+    set(_app_default OFF)
+endif()
+option(KIRIN_HYPHA_APP_REF_TRIAL "Build APP comparison into POST; OFF removes it" ${_app_default})
+include(cmake/AppProductTargets.cmake)
 
 set(KIRIN_HYPHA_DATA_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../crates/hypha_gui/assets/bg_mycelium.png
@@ -341,7 +346,7 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
         src/PluginProcessorValidation.cpp
         src/PluginProcessorDisplayState.cpp
         src/PluginProcessorReferenceWatch.cpp
-        src/PluginProcessorGuideTransport.cpp src/PluginProcessorReference.cpp src/PluginProcessorReferenceLowerA.cpp
+        src/PluginProcessorGuideTransport.cpp src/PluginProcessorReference.cpp src/PluginProcessorReferenceLowerA.cpp src/PluginProcessorPostApp.cpp
         src/PluginProcessorOutputOwnership.cpp src/PluginProcessorKeep.cpp
         src/PluginProcessorNote.cpp
         src/PluginEditor.cpp
@@ -494,6 +499,17 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
         target_compile_definitions(${TARGET} PRIVATE KIRIN_HYPHA_PRE_DISPLAY=0)
         if(KIRIN_HYPHA_APP_REF_TRIAL)
             target_compile_definitions(${TARGET} PUBLIC KIRIN_HYPHA_APP_REF_TRIAL=1)
+            if(APPLE)
+                target_sources(${TARGET} PRIVATE src/app_compare/PostHelperMacBundleInspection.cpp
+                    src/app_compare/PostHelperMacLaunch.cpp)
+                target_link_libraries(${TARGET} PRIVATE "-framework CoreFoundation" "-framework Security")
+                # Do not advertise native APP from POST if its paired helper
+                # cannot mount an independently verified admission provider.
+                if(TARGET hypha_mac_post_app_product_service AND TARGET hypha_app_native_admission)
+                    target_link_libraries(${TARGET} PRIVATE hypha_mac_post_app_product_service)
+                    target_compile_definitions(${TARGET} PRIVATE HYPHA_POST_APP_PRODUCT_SERVICE_TARGET=1)
+                endif()
+            endif()
         endif()
     endif()
 
