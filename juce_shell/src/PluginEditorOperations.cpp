@@ -33,10 +33,14 @@ void KirinHyphaEditor::showOperationsMenu()
         if (result == signalStartAction || result == signalStopAction || result == signalReleaseAction)
         {
             using Action = hypha::signal_measure::NativeCallback::UserAction;
-            if (result == signalStartAction && (! safe->observatoryView.measureResponsePresented()
-                || safe->observatoryView.measureFileModeGeneration() != saveModeGeneration
-                || safe->informationBlockedByBlind()))
-                return;
+            if (result == signalStartAction)
+            {
+                const auto showing = safe->isVisible() && (safe->getPeer() == nullptr || safe->isShowing());
+                if (! showing || ! safe->observatoryView.measureResponsePresented()
+                    || safe->observatoryView.measureFileModeGeneration() != saveModeGeneration
+                    || safe->informationBlockedByBlind())
+                    return;
+            }
             const auto action = result == signalStartAction ? Action::start
                               : result == signalStopAction ? Action::stop : Action::releaseQuietTail;
             if (! safe->processorRef.handleSignalUserAction (action, signalGeneration))
