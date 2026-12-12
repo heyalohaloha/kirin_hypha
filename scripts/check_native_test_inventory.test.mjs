@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync, readFileSync, appendFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync, readFileSync, appendFileSync, existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -328,6 +328,17 @@ test('Darwin APP helper keeps the JUCE shell on its CXX visibility settings', ()
   const enableObjCxx = /\b(?:project|enable_language)\s*\([^)]*\bOBJCXX\b/i;
   assert.doesNotMatch(shell, enableObjCxx);
   assert.doesNotMatch(helper, enableObjCxx);
+  // Every CMake file the shell includes (cmake/, tools/) stays on CXX; only the standalone
+  // helper project may enable OBJCXX. AppProductTargets.cmake once re-enabled it.
+  const root = new URL('../juce_shell/', import.meta.url);
+  const included = [];
+  for (const dir of ['cmake', 'tools/app_compare_mac']) {
+    for (const name of readdirSync(new URL(dir + '/', root))) {
+      if (name.endsWith('.cmake')) included.push(dir + '/' + name);
+    }
+  }
+  assert.ok(included.includes('cmake/AppProductTargets.cmake'));
+  for (const file of included) assert.doesNotMatch(read(file), enableObjCxx, file);
   assert.match(read('tools/app_compare_mac/CMakeLists.txt'), enableObjCxx);
   for (const language of ['CXX', 'OBJCXX']) {
     assert.match(helper, new RegExp(String.raw`\b${language}_STANDARD\s+17\s+${language}_STANDARD_REQUIRED\s+YES\b`));
