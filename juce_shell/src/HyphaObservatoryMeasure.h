@@ -142,6 +142,9 @@ public:
         }
         if (measureFileBoundMode != displayedMeasureMode) presented = 0;
         if (measureFileToken == presented) return;
+        // Closing/blocking the panel revokes the offered action even when
+        // the same accepted result is visible again later.
+        if (measureFileToken != 0) ++measureFileModeRevision;
         measureFileToken = presented;
         if (! measureFileControlReady)
         {
