@@ -27,6 +27,7 @@ const WROTE_OR_MUTED: u8 = 1;
 const TAIL_ACTIVE: u8 = 2;
 const INVALID_BUFFER: u8 = 3;
 const CAPTURED: u8 = 4;
+const CONFIRMED_CLEAR: u8 = 8;
 
 #[repr(C)]
 pub struct KirinSignalRtFacts {
@@ -379,7 +380,13 @@ unsafe fn native_post_block<Sample: ProbeOutputSample>(
         PostMuteStatus::Muted => WROTE_OR_MUTED,
         PostMuteStatus::TailActive => TAIL_ACTIVE,
     };
-    status | if captured { CAPTURED } else { 0 }
+    let confirmed_clear = facts
+        .route()
+        .zip(facts.callback_time())
+        .is_some_and(|(route, at)| receipt.confirms_cleared_callback(route, facts.rate_hz, at));
+    status
+        | (if captured { CAPTURED } else { 0 })
+        | (if confirmed_clear { CONFIRMED_CLEAR } else { 0 })
 }
 
 fn reject_post(port: &mut KirinSignalPostRt) -> u8 {
