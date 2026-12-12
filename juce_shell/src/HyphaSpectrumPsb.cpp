@@ -145,7 +145,7 @@ void SpectrumComponent::paint (juce::Graphics& g)
             midSideObservation, shapeObservation,
             haveSnapshot, signalActive && ! resumeCurve && currentSnapshotValid()
                 && (absoluteObservation || pairingLoopBlock != live_compare::LoopPairingBlock::auCycle),
-            haveMark, hoverNormalisedX, focusFrequencyHz, channelMode, inputChannels, signalActive,
+            haveMark, hoverNormalisedX, focusFrequencyHz, channelMode, controlInputChannels(), signalActive,
             presentationContext, pairingLoopBlock == live_compare::LoopPairingBlock::auCycle
                 ? pairingLoopBlock : live_compare::LoopPairingBlock::none,
             signalActive && ! resumeCurve && currentPostSnapshotValid(), lowScope, average, displaySettings,

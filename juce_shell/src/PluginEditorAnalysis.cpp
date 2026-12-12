@@ -10,6 +10,7 @@ namespace ui = hypha::ui_contract;
 
 void KirinHyphaEditor::configureSpectrumCallbacks()
 {
+    spectrumView.setInputLayoutChannels (processorRef.getTotalNumInputChannels());
     spectrumView.setDisplaySettings (processorRef.displaySettings.get());
     spectrumView.setAverageChoice (processorRef.spectrumAverage.get());
     spectrumView.onAverageChange = [this] (auto value) { processorRef.setSpectrumAveragePreference (value); };
@@ -263,6 +264,8 @@ bool KirinHyphaEditor::refreshAnalysisViews (
     processorRef.pollAnalysisSlotLabel (ownerNames);
     if (analysisPage == AnalysisPage::spectrum)
     {
+        // The host bus layout is available before any measurement, including stopped FREQ.
+        spectrumView.setInputLayoutChannels (processorRef.getTotalNumInputChannels());
         spectrumView.setGuideFrequencyOverlay (hypha::guide_frequency::fromGuidePresentation (
             processorRef.guidePresentationSnapshot()));
         spectrumView.setAnalysisOwnerNames (ownerNames);

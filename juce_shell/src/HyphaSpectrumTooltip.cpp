@@ -54,7 +54,7 @@ void SpectrumComponent::mouseMove (const juce::MouseEvent& event)
     for (size_t index = 0; index < ui_contract::spectrumDisplayModeWidths.size(); ++index)
         if (spectrum_geometry::displayModeBoundsFor (index, outer, scale).contains (position))
             tip = index == KIRIN_SPECTRUM_SELECTION_MID_SIDE
-                ? analysis_ui::midSideModeTooltip (absoluteObservation, inputChannels == 2u)
+                ? analysis_ui::midSideModeTooltip (absoluteObservation, controlInputChannels() == 2u)
                 : analysis_ui::channelModeTooltip (static_cast<uint8_t> (index));
 
     if (! absoluteObservation && ! midSideObservation && tip.isEmpty())
