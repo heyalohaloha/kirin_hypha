@@ -164,3 +164,6 @@ impl<T: Send> SignalAudioPort<T> {
 
 #[path = "measure_signal_rt_pre.rs"]
 pub mod pre;
+
+#[path = "measure_signal_rt_post.rs"]
+pub mod post;

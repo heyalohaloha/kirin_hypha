@@ -125,6 +125,17 @@ impl PostMute {
         true
     }
 
+    /// An uncertain or revoked route must not grant permission to unmute.
+    /// This transition makes no claim that PRE has actually stopped.
+    pub fn hold_without_release(&mut self, route: Route) {
+        if matches!(self.state, State::Muting(current) | State::Tail { route: current, .. } if current == route)
+        {
+            self.state = State::TailActive(route);
+            self.quiet_seen = false;
+            self.release_requested = false;
+        }
+    }
+
     /// Explicit release is only a request. It is consumed by the next
     /// still-muted block, and that block must independently prove silence.
     pub fn request_quiet_tail_release(&mut self, route: Route) -> bool {

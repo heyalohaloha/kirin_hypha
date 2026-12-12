@@ -258,6 +258,10 @@ pub struct PostObservedBlock<'a> {
 }
 
 impl PostIngress {
+    pub(crate) fn belongs_to(&self, binding: ProbeRunBinding) -> bool {
+        self.binding == binding
+    }
+
     /// Detached U02→SPSC bridge: one POST callback clears its output and
     /// offers only its original input with that consumed clear receipt.
     /// Never starts mute, admits a host, arms PRE, or allocates.
