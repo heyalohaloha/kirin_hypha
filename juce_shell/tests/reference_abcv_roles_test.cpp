@@ -390,9 +390,10 @@ static void rolesShareOneOutput (const juce::File& sandbox)
         host (true);
         if (controller.pendingAuditionNeedsService()) controller.servicePendingAudition (-14.0, -2.0, true);
         return ready();
-    });
+    }, "the requested C Cue never became audible");
     host (true); host (true);
-    require (controller.snapshot().audibleComparisonSlot == 2 && controller.snapshot().checkSelection->cueId == checkState.cueId
+    require (controller.snapshot().audibleComparisonSlot == 2 && controller.snapshot().renderedComparisonSlot == 2
+                 && controller.snapshot().checkSelection->cueId == checkState.cueId
                  && closeTo (block.getSample (0, 479), -0.25 * gain (4.0)),
              "C continues with the new Cue and its own MATCH");
     require (controller.requestAudition (3, -14.0, -2.0) && host (true) && host (true)
@@ -409,7 +410,7 @@ static void rolesShareOneOutput (const juce::File& sandbox)
         if (controller.pendingAuditionNeedsService()) controller.servicePendingAudition (-14.0, -2.0, true);
         return controller.snapshot().selectedSongId == state.songSets[0].songs[1].id
             && closeTo (block.getSample (0, 479), 0.2 * gain (2.0));
-    });
+    }, "the new B song never reached its own MATCH");
     host (true); host (true);
     require (controller.snapshot().audibleComparisonSlot == 3 && closeTo (block.getSample (0, 479), 0.2 * gain (2.0)),
              "the new song sounds as B with its own MATCH");
@@ -455,7 +456,7 @@ static void rolesShareOneOutput (const juce::File& sandbox)
         if (controller.snapshot().audibleComparisonSlot == 3) return true;
         host (true); controller.servicePendingAudition (-14.0, -2.0, true);
         return controller.snapshot().audibleComparisonSlot == 3;
-    });
+    }, "the waited B press never reached output");
     host (true); host (true);
     require (controller.snapshot().audibleComparisonSlot == 3 && controller.snapshot().selectedSongId == state.songSets[0].songs[0].id
                  && closeTo (block.getSample (0, 479), 0.1 * gain (4.0)),
