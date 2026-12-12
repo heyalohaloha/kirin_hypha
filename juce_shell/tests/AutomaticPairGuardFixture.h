@@ -248,19 +248,19 @@ private:
         if (stage == 10 && mode == "disconnect")
         {
             if (now - observedAt < std::chrono::seconds (3)) return;
+            if (post->pairedPreInstanceId().isNotEmpty()) return finish (false, "restored disconnect paired without a choice");
             auto* view = dynamic_cast<KirinHyphaEditor*> (editor.get());
             auto& name = view->*fixtureName (hypha::tests::NameField {});
             juce::Image image (juce::Image::ARGB, name.getWidth(), name.getHeight(), true);
             juce::Graphics graphics (image); name.paint (graphics);
             if (! name.paintedSelectionGeneration()) return finish (false, "candidate was not painted");
-            (view->*fixtureSelect (hypha::tests::SelectField {}))();
-            if ((view->*fixtureToast (hypha::tests::ToastField {})) == "PRE changed")
-                return finish (false, "expired preview reported PRE changed");
+            // A press chooses this PRE; badge_expired covers that explicit action.
             second = make (Processor::Role::Pre);
             observedAt = now; stage = 9; return;
         }
         if (stage == 9 && mode == "disconnect")
         {
+            if (post->pairedPreInstanceId().isNotEmpty()) return finish (false, "restored disconnect paired without a choice");
             if (! hypha::tests::fixtureStorageReady (*second) || post->enumeratePreCandidates().size() < 2) return;
             auto* view = dynamic_cast<KirinHyphaEditor*> (editor.get());
             if (! (view->*fixturePreview (hypha::tests::PreviewField {})).has_single)
