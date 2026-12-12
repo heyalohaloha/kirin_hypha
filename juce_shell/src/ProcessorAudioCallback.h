@@ -61,16 +61,17 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
 
     const int numCh     = getTotalNumInputChannels();
     const int numOut    = getTotalNumOutputChannels();
+    const int actual    = buffer.getNumChannels();
     const int numFrames = buffer.getNumSamples();
 
     // R-12 A path: read-only passthrough. Explicit POST Reference B, if selected, is rendered
     // only after the canonical A measurement transaction at the end of this callback.
-    for (int ch = numCh; ch < numOut; ++ch)
+    for (int ch = numCh; ch < juce::jmin (numOut, actual); ++ch)
         buffer.clear (ch, 0, numFrames);
 
     // Not locked on the audio thread: JUCE suspends processing around prepare/release,
     // so hyphaHandle is stable here. (The editor poll and create/destroy use handleLock.)
-    if (hyphaHandle == nullptr)
+    if (hyphaHandle == nullptr || actual < juce::jmax (numCh, numOut))
     {
    #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
         noteHostBlockWithoutPostAppOutput();

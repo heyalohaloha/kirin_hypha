@@ -59,6 +59,17 @@ struct NativeCommand final
     std::atomic<bool> postFence { false };
     std::atomic<bool> finished { false };
     bool detachObserved = false; // serial callback only
+    std::atomic<std::uint64_t> preReadoutRevision { 0 }, preReadoutStamp { 0 };
+    std::atomic<float> preReadoutPeak { 0.f };
+    static_assert (std::atomic<float>::is_always_lock_free && std::atomic<std::uint64_t>::is_always_lock_free);
+
+    void publishPreReadout (std::uint64_t stamp, float peak = 0.f) noexcept
+    {
+        preReadoutRevision.fetch_add (1);
+        preReadoutPeak.store (peak);
+        preReadoutStamp.store (stamp);
+        preReadoutRevision.fetch_add (1);
+    }
     std::uint64_t uiGeneration = 0; // published before handing to the message thread
 };
 
@@ -178,6 +189,29 @@ public:
         return false;
     }
 
+    struct PreReadout { std::uint64_t generation = 0; float peak = 0.f; };
+    PreReadout preReadout (std::uint64_t now) noexcept
+    {
+        auto trial = commands.borrowControl();
+        if (trial == nullptr || trial->postSide || ! receiptRouteCurrent (*trial.operator->())
+            || ! trial->lifetime->publishedTogether.load() || trial->lifetime->detached.load()) return {};
+        const auto revision = trial->preReadoutRevision.load();
+        const auto stamp = trial->preReadoutStamp.load();
+        const auto peak = trial->preReadoutPeak.load();
+        if ((revision & 1) != 0 || revision != trial->preReadoutRevision.load()
+            || stamp == 0 || now < stamp || now - stamp > 100000000 || trial->lifetime->detached.load()) return {};
+        return { trial->uiGeneration, peak };
+    }
+
+    void stopFromPre (std::uint64_t generation) noexcept
+    {
+        auto trial = commands.borrowControl();
+        if (generation == 0 || trial == nullptr || trial->postSide || trial->uiGeneration != generation
+            || ! trial->lifetime->publishedTogether.load() || ! receiptRouteCurrent (*trial.operator->())) return;
+        trial->lifetime->detached.store (true);
+        trial->nativeReceipts->revoke (native_receipts::Producer::pre, trial->receiptWriter);
+    }
+
     bool hasPrepared() const noexcept { return commands.hasPublishedRealtime(); }
     bool ownsPostOutput() const noexcept { return outputOwned.load (std::memory_order_acquire); }
 
@@ -245,7 +279,10 @@ public:
                 }
             }
             else if (! post && command.pre != nullptr)
+            {
+                command.publishPreReadout (0);
                 kirin_hypha_signal_pre_rt_invalidate (command.pre);
+            }
         });
         return isolated;
     }
@@ -261,6 +298,7 @@ public:
         constexpr std::uint8_t nativePrecision = std::is_same_v<NativeSample, double> ? 64 : 32;
         BlockOutcome outcome;
         commands.withRealtime ([&] (NativeCommand& command) {
+            if (! post) command.publishPreReadout (0);
             const auto frames = audio.getNumSamples();
             const auto oldFence = command.postFence.load (std::memory_order_relaxed);
             const auto preserveFence = [&] {
@@ -369,6 +407,15 @@ public:
                 if (outcome.preWrittenFrames != 0
                     && ! publishNativeReceipt (native_receipts::Event::preWrote, outcome.preWrittenFrames))
                     suppressPreOutput (audio, command, outcome);
+                if (outcome.preWrittenFrames != 0 && outcome.preWrittenFrames <= static_cast<std::uint32_t> (frames)
+                    && kirin_hypha_signal_pre_rt_still_active (command.pre) != 0)
+                {
+                    float writtenPeak = 0.f;
+                    for (std::uint32_t k = 0; k < outcome.preWrittenFrames; ++k)
+                        writtenPeak = juce::jmax (writtenPeak, static_cast<float> (second == nullptr
+                            ? std::abs (first[k]) : juce::jmax (std::abs (first[k]), std::abs (second[k]))));
+                    if (std::isfinite (writtenPeak)) command.publishPreReadout (callbackNanos, writtenPeak);
+                }
                 return;
             }
             for (int frame = 0; frame < frames; ++frame)

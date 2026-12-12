@@ -126,7 +126,6 @@ void paintHarmonics (juce::Graphics& g, juce::Rectangle<int> panel,
         drawLabel (g, context, TextRole::readout, value (a, index), row, juce::Justification::centredRight);
     }
 }
-
 void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel,
                        const presentation::Context& context, bool showEmptyHarmonics, bool resultCanBeSaved)
 {
@@ -165,7 +164,6 @@ void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel,
     g.setColour (juce::Colour { 0xffd6d0c6 });
     drawLabel (g, context, TextRole::status, empty, plot, juce::Justification::centred, 2);
 }
-
 const char* abReason (std::uint8_t status)
 {
     switch (status)
@@ -178,7 +176,6 @@ const char* abReason (std::uint8_t status)
         default: return "Comparable RESPONSE curves unavailable";
     }
 }
-
 void paintResponse (juce::Graphics& g, juce::Rectangle<int> panel,
                     const presentation::Context& context, const KirinMeasureAbView& frame,
                     std::uint8_t status, bool compare)
@@ -465,8 +462,11 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     const auto mode = selectedMode (sound, signal);
     const auto* name = mode == Mode::sound ? "SOUND" : mode == Mode::signal ? "SIGNAL" : "AUTO";
     g.setColour (juce::Colour { 0xffeee5d6 });
-    drawLabel (g, context, TextRole::sectionTitle, name, area.removeFromTop (24).reduced (8, 0),
-               juce::Justification::centredLeft);
+    auto heading = area.removeFromTop (24).reduced (8, 0);
+    drawLabel (g, context, TextRole::sectionTitle, name, heading, juce::Justification::centredLeft);
+    if (! disclosureBlocked && ! compare && resultCanBeSaved && heading.getWidth() >= 155)
+        drawLabel (g, context, TextRole::status, caption, heading.withTrimmedLeft (57),
+                   juce::Justification::centredRight);
     if (disclosureBlocked)
     {
         drawLabel (g, context, TextRole::status, "Available after Blind Compare",

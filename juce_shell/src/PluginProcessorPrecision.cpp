@@ -24,8 +24,9 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<double>& buffer, j
 {
     juce::ScopedNoDenormals noDenormals;
     const int channels = getTotalNumInputChannels(), frames = buffer.getNumSamples();
-    for (int ch = channels; ch < getTotalNumOutputChannels(); ++ch) buffer.clear (ch, 0, frames);
-    if (hyphaHandle == nullptr)
+    const int outputs = getTotalNumOutputChannels(), actual = buffer.getNumChannels();
+    for (int ch = channels; ch < juce::jmin (actual, outputs); ++ch) buffer.clear (ch, 0, frames);
+    if (hyphaHandle == nullptr || actual < juce::jmax (channels, outputs))
     {
    #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
         noteHostBlockWithoutPostAppOutput();
@@ -34,7 +35,7 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<double>& buffer, j
         return;
     }
     if (channels < 1 || channels > 2 || channels != precisionScratchChannels
-        || buffer.getNumChannels() < channels || frames > precisionScratchFrames)
+        || frames > precisionScratchFrames)
     {
         if (signalMeasureCallback.hasPrepared() && signalMeasureCallback.withoutUsableNativePath (buffer, role == Role::Post))
         {

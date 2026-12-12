@@ -120,20 +120,41 @@ void KirinHyphaProcessorBase::cancelMeasureFile (std::uint64_t request) noexcept
 #endif
 }
 
-std::uint8_t KirinHyphaProcessorBase::writeMeasureFile (std::uint64_t request, const juce::File& destination)
+std::uint8_t KirinHyphaProcessorBase::writeMeasureFile (std::uint64_t request, std::uint64_t presentation,
+                                                       const juce::File& destination)
 {
 #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
         manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
     {
+        if (presentation == 0 || measureFilePresentation() != presentation)
+        {
+            kirin_hypha_measure_file_cancel (measureDisplayOwner, request);
+            return KIRIN_MEASURE_FILE_STALE;
+        }
         auto local = destination;
         return kirin_hypha_measure_file_write (measureDisplayOwner, request,
                                               hypha::measure_file::writeNewJson, &local);
     }
 #else
-    juce::ignoreUnused (request, destination);
+    juce::ignoreUnused (request, presentation, destination);
 #endif
     return KIRIN_MEASURE_FILE_STALE;
+}
+
+hypha::signal_measure::NativeCallback::PreReadout KirinHyphaProcessorBase::signalPreReadout() noexcept
+{
+    if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+        role == Role::Pre && manager != nullptr && manager->isThisTheMessageThread())
+        return signalMeasureCallback.preReadout (hypha::live_compare::callbackWallNanos());
+    return {};
+}
+
+void KirinHyphaProcessorBase::stopSignalFromPre (std::uint64_t generation) noexcept
+{
+    if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+        role == Role::Pre && manager != nullptr && manager->isThisTheMessageThread())
+        signalMeasureCallback.stopFromPre (generation);
 }
 
 bool KirinHyphaProcessorBase::signalUserCanStart() noexcept

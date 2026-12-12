@@ -116,7 +116,7 @@ void KirinHyphaEditor::chooseMeasureResultFile (std::uint64_t presentation)
             safe->showActionNotice ("The displayed measurement is no longer available to save");
             return;
         }
-        const auto result = safe->processorRef.writeMeasureFile (request, selected);
+        const auto result = safe->processorRef.writeMeasureFile (request, presentation, selected);
         if (result == KIRIN_MEASURE_FILE_WRITTEN)
             safe->showActionNotice ("Measurement result saved locally");
         else if (result == KIRIN_MEASURE_FILE_STALE)

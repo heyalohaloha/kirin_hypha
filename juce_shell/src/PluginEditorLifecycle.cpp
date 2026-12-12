@@ -2,6 +2,7 @@
 #include "PluginEditorLu.h"
 #include "HyphaMeterMaterialPreference.h"
 #include "HyphaLocalBlindUiContract.h"
+#include "HyphaLanguage.h"
 
 KirinHyphaEditor::~KirinHyphaEditor()
 {
@@ -80,16 +81,35 @@ void KirinHyphaEditor::timerCallback()
         dropWaitingRequests();
         syncAnalysisDemand();
        #endif
+        observatoryView.setPreTestSignal (0, {}, {});
         observatoryView.setMeasureSound ({}, {});
         observatoryView.clearMeasureAbPresentation();
         observatoryView.setMeasureFilePresentation (0);
         if (measureFileRequest != 0) cancelMeasureResultFile();
         return;
     }
+    if (! isPost)
+    {
+        const auto pre = processorRef.signalPreReadout();
+        juce::String title;
+        if (pre.generation != 0)
+        {
+            title = hypha::i18n::tr ("TEST SIGNAL");
+            if (pre.peak > 0.f)
+                title += "  " + juce::String (20.0 * std::log10 (pre.peak), 1) + " dBFS";
+        }
+        observatoryView.setPreTestSignal (pre.generation, title, hypha::i18n::tr ("Stop test signal"));
+    }
     const bool measureShown = observatoryView.measurePanelVisible();
     if (measureShown) observatoryView.restoreMeasureMode (processorRef.measureModePreference());
     const bool measureMayDisclose = measureShown && ! informationBlockedByBlind();
     observatoryView.setMeasureDisclosureBlocked (measureShown && ! measureMayDisclose);
+    const auto filePresentation = measureMayDisclose && observatoryView.measureFilePresented()
+        ? processorRef.measureFilePresentation() : 0;
+    observatoryView.setMeasureFilePresentation (filePresentation);
+    const auto currentResult = observatoryView.acceptsMeasureFilePresentation (filePresentation);
+    if (measureFileRequest != 0 && (! currentResult || measureFileChosenPresentation != filePresentation))
+        cancelMeasureResultFile();
     if (measureMayDisclose)
     {
         const char* status = "STATE UNKNOWN";
@@ -101,7 +121,8 @@ void KirinHyphaEditor::timerCallback()
             case KIRIN_MEASURE_VIEW_CANCELLED: status = "CANCELLED"; break;
             case KIRIN_MEASURE_VIEW_FAILED:    status = "RESULT UNAVAILABLE"; break;
             case KIRIN_MEASURE_VIEW_PARTIAL:   status = "PARTIAL RESULT NOT DISPLAYED"; break;
-            case KIRIN_MEASURE_VIEW_READY:     status = "RESULT NOT DISPLAYED"; break;
+            case KIRIN_MEASURE_VIEW_READY:
+                status = currentResult ? "MEASUREMENT COMPLETE" : "RESULT NOT DISPLAYED"; break;
             default: break;
         }
         observatoryView.setMeasureStatusCaption (status);
@@ -119,11 +140,6 @@ void KirinHyphaEditor::timerCallback()
     }
     else
         observatoryView.setMeasureSound ({}, {});
-    const auto measureFileVisible = measureMayDisclose && observatoryView.measureFilePresented();
-    const auto filePresentation = measureFileVisible ? processorRef.measureFilePresentation() : 0;
-    if (measureFileRequest != 0 && measureFileChosenPresentation != filePresentation)
-        cancelMeasureResultFile();
-    observatoryView.setMeasureFilePresentation (filePresentation);
     if (measureMayDisclose && observatoryView.measureResponsePresented())
     {
         const auto token = processorRef.measureAbResponseToken();

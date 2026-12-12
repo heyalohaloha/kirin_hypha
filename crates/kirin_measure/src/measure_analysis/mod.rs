@@ -13,5 +13,7 @@ pub mod measure_group_delay;
 pub mod measure_harmonics;
 #[path = "low_band.rs"]
 pub mod measure_low_band;
+#[path = "low_band_auto_plan.rs"]
+pub mod measure_low_band_auto_plan;
 #[path = "processing_load.rs"]
 pub mod measure_processing_load;

@@ -59,7 +59,20 @@ RECEIPT_PROBE_EXPORT void* startReceiptControllerProbe (
 {
     using namespace hypha::tests::receipt_plugin;
     traceProbe ("copying library");
-    const auto root = kirin_library_fixture::copy (juce::File (sandbox), "library");
+    const juce::File destination (sandbox);
+    const auto source = juce::File (KIRIN_REFERENCE_FIXTURE_DIR).getChildFile ("kirin_os_library_abcv");
+    std::fprintf (stderr, "receipt fixture source=%s directory=%d destination=%s directory=%d writable=%d target_exists=%d\n",
+                  source.getFullPathName().toRawUTF8(), source.isDirectory(), sandbox, destination.isDirectory(),
+                  destination.hasWriteAccess(), destination.getChildFile ("library").exists());
+    std::fflush (stderr);
+    juce::File root;
+    try { root = kirin_library_fixture::copy (destination, "library", traceProbe); }
+    catch (const std::exception& error)
+    {
+        std::fprintf (stderr, "receipt fixture exception: %s\n", error.what());
+        std::fflush (stderr);
+        return nullptr;
+    }
     if (root == juce::File()) return nullptr;
     traceProbe ("constructing runtime");
     auto probe = std::make_unique<Probe>();
