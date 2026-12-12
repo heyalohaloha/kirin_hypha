@@ -247,11 +247,14 @@ pub(super) fn store_joined_spectrum(
             return false;
         };
         let immediate_completion = lap.checked_add(1) == Some(live_lap)
-            && session.post_spectrum_receipt.is_some_and(|receipt| {
-                receipt.window_valid
-                    && receipt.end_samples == frame.presentation_end_samples
-                    && now.saturating_duration_since(receipt.written_at) < PRESENTATION_HOLD
-            });
+            && session
+                .post_spectrum_receipt
+                .and_then(|read| read.window)
+                .is_some_and(|window| {
+                    window.valid
+                        && window.end_samples == frame.presentation_end_samples
+                        && now.saturating_duration_since(window.written_at) < PRESENTATION_HOLD
+                });
         frame.scope == SpectrumScope::Full
             && live_lap > 0
             && lap != live_lap

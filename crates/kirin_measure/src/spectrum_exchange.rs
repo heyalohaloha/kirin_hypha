@@ -7,9 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
 use uuid::Uuid;
-
 #[path = "attack_exchange_codec.rs"]
 mod attack_codec;
 #[path = "attack_exchange_join.rs"]
@@ -36,7 +34,6 @@ mod post_tick;
 mod pre_tick;
 #[path = "spectrum_exchange_view.rs"]
 mod view_state;
-
 use crate::absolute_timeline::AbsoluteTimeline;
 #[cfg(test)]
 use crate::analysis_exchange_protocol::JSON_MAX_BYTES as REQUEST_MAX_BYTES;
@@ -150,12 +147,16 @@ pub struct AttackPairViewSnapshot {
 
 #[derive(Clone, Copy)]
 struct PostSpectrumReceipt {
+    read_started_at: Instant,
+    window: Option<PostSpectrumWindow>,
+}
+#[derive(Clone, Copy)]
+struct PostSpectrumWindow {
     identity: SnapshotIdentity,
     clock_revision: u64,
     end_samples: i64,
     written_at: Instant,
-    read_started_at: Instant,
-    window_valid: bool,
+    valid: bool,
 }
 #[derive(Clone)]
 struct PostSession {
@@ -175,7 +176,6 @@ struct PostSession {
     spectrum_scope: SpectrumScope,
     state_epoch_samples: Option<i64>,
 }
-
 #[derive(Clone)]
 struct PreSession {
     request_id: Uuid,

@@ -33,12 +33,14 @@ impl SpectrumCoordinator {
             }) => {
                 let receipt = history.newest().zip(written_at).map(|(frame, written_at)| {
                     PostSpectrumReceipt {
-                        identity,
-                        clock_revision,
-                        end_samples: frame.presentation_end_samples,
-                        written_at,
                         read_started_at,
-                        window_valid: true,
+                        window: Some(PostSpectrumWindow {
+                            identity,
+                            clock_revision,
+                            end_samples: frame.presentation_end_samples,
+                            written_at,
+                            valid: true,
+                        }),
                     }
                 });
                 (Some(history), clock, receipt, None)
@@ -125,11 +127,14 @@ impl SpectrumCoordinator {
         // indistinguishable one cannot change the view, even on busy/clock loss.
         if current.post_spectrum_receipt.is_some_and(|latest| {
             read_started_at <= latest.read_started_at
-                || receipt.is_some_and(|read| {
-                    read.identity == latest.identity
-                        && read.clock_revision == latest.clock_revision
-                        && read.written_at < latest.written_at
-                })
+                || receipt
+                    .and_then(|read| read.window)
+                    .zip(latest.window)
+                    .is_some_and(|(read, prior)| {
+                        read.identity == prior.identity
+                            && read.clock_revision == prior.clock_revision
+                            && read.written_at < prior.written_at
+                    })
         }) {
             return true;
         }
@@ -145,12 +150,17 @@ impl SpectrumCoordinator {
         }
         // Absolute display authority can expire without forgetting which
         // read this same request most recently admitted.
-        let order_only = current.post_spectrum_receipt.map(|mut latest| {
-            // Record this newer observation, not just the original PCM receipt.
-            // An older pending read must not undo this expiry or clock loss.
-            latest.read_started_at = read_started_at;
-            latest.window_valid = false;
-            latest
+        let order_only = Some(PostSpectrumReceipt {
+            // Even the first new invalidation excludes an older in-flight read;
+            // missing PCM is not a synthetic window or a valid lease.
+            read_started_at,
+            window: current
+                .post_spectrum_receipt
+                .and_then(|latest| latest.window)
+                .map(|mut window| {
+                    window.valid = false;
+                    window
+                }),
         });
         let uses_stateful_clock = matches!(
             spectrum_clock_kind.or(perceptual_clock_kind),
@@ -192,9 +202,8 @@ impl SpectrumCoordinator {
                     && self.runtime.low_history_is_current(history)
                     && history.newest().is_some_and(|frame| {
                         frame.scope != SpectrumScope::Full
-                            || (receipt.is_some_and(|receipt| {
-                                now.saturating_duration_since(receipt.written_at)
-                                    < PRESENTATION_HOLD
+                            || (receipt.and_then(|read| read.window).is_some_and(|window| {
+                                now.saturating_duration_since(window.written_at) < PRESENTATION_HOLD
                             }) && (live_lap == 0
                                 || history.transport_lap().is_some_and(|lap| {
                                     lap == live_lap || lap.checked_add(1) == Some(live_lap)
@@ -211,13 +220,17 @@ impl SpectrumCoordinator {
         }
         if session.analysis_mode == AnalysisViewMode::Spectrum {
             if let Some(identity) = busy {
-                if let Some(previous) = current.post_spectrum_receipt.filter(|previous| {
-                    previous.window_valid
-                        && previous.identity == identity
-                        && previous.clock_revision == clock_revision
-                        && now.saturating_duration_since(previous.written_at) < PRESENTATION_HOLD
-                        && self.runtime.analysis_clock_token() == stateful_token
-                }) {
+                if let Some(previous) = current
+                    .post_spectrum_receipt
+                    .and_then(|receipt| receipt.window)
+                    .filter(|window| {
+                        window.valid
+                            && window.identity == identity
+                            && window.clock_revision == clock_revision
+                            && now.saturating_duration_since(window.written_at) < PRESENTATION_HOLD
+                            && self.runtime.analysis_clock_token() == stateful_token
+                    })
+                {
                     // The cached POST is a local fact. A missed read cannot renew an exact
                     // comparison, or keep its Delta alive across an unproven transport tick.
                     if self.retain_post_spectrum_on_busy(previous) {
@@ -225,7 +238,7 @@ impl SpectrumCoordinator {
                         current.post_spectrum_receipt = Some(PostSpectrumReceipt {
                             // The view ordering advances, not the PCM/lease timestamp.
                             read_started_at,
-                            ..previous
+                            window: Some(previous),
                         });
                         return true;
                     }
