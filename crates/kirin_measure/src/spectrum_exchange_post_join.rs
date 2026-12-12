@@ -19,6 +19,7 @@ impl SpectrumCoordinator {
         now: Instant,
         after_read: impl FnOnce(),
     ) -> bool {
+        let read_started_at = Instant::now();
         let clock_revision = self.runtime.spectrum_clock_revision();
         let stateful_token = self.runtime.analysis_clock_token();
         let spectrum_observation = (session.analysis_mode == AnalysisViewMode::Spectrum)
@@ -36,6 +37,8 @@ impl SpectrumCoordinator {
                         clock_revision,
                         end_samples: frame.presentation_end_samples,
                         written_at,
+                        read_started_at,
+                        window_valid: true,
                     }
                 });
                 (Some(history), clock, receipt, None)
@@ -118,6 +121,18 @@ impl SpectrumCoordinator {
         }) else {
             return false;
         };
+        // Once this same request admitted a later read, an older or
+        // indistinguishable one cannot change the view, even on busy/clock loss.
+        if current.post_spectrum_receipt.is_some_and(|latest| {
+            read_started_at <= latest.read_started_at
+                || receipt.is_some_and(|read| {
+                    read.identity == latest.identity
+                        && read.clock_revision == latest.clock_revision
+                        && read.written_at < latest.written_at
+                })
+        }) {
+            return true;
+        }
         // The PRE file read and the session recheck can cross a FULL lease.
         // A caller's earlier tick time is not evidence that the receipt is fresh.
         let now = if session.analysis_mode == AnalysisViewMode::Spectrum {
@@ -128,6 +143,12 @@ impl SpectrumCoordinator {
         if current.started_at.is_none() {
             current.started_at = Some(now);
         }
+        // Absolute display authority can expire without forgetting which
+        // read this same request most recently admitted.
+        let order_only = current.post_spectrum_receipt.map(|mut latest| {
+            latest.window_valid = false;
+            latest
+        });
         let uses_stateful_clock = matches!(
             spectrum_clock_kind.or(perceptual_clock_kind),
             Some(
@@ -141,7 +162,7 @@ impl SpectrumCoordinator {
             // receipt, even when the source is now classified as unknown.
             current.last_presented_at = None;
             current.last_presented_end_samples = None;
-            current.post_spectrum_receipt = None;
+            current.post_spectrum_receipt = order_only;
             self.store_view(SpectrumViewStatus::WarmingUp, None, None);
             return false;
         }
@@ -151,7 +172,7 @@ impl SpectrumCoordinator {
         {
             current.last_presented_at = None;
             current.last_presented_end_samples = None;
-            current.post_spectrum_receipt = None;
+            current.post_spectrum_receipt = order_only;
             self.reset_spectrum_clock_view(self.runtime.spectrum_clock_revision());
             if !self.runtime.spectrum_clock_is_current(clock_revision) {
                 return false;
@@ -163,18 +184,34 @@ impl SpectrumCoordinator {
             current.last_presented_at = None;
             current.last_presented_end_samples = None;
             current.spectrum_wrap = None;
-            current.post_spectrum_receipt = receipt;
-            self.store_spectrum_view(
-                SpectrumViewStatus::Unavailable,
-                None,
-                spectrum_local.as_ref(),
-            );
-            return true;
+            let live_lap = self.runtime.spectrum_transport_lap();
+            let local = spectrum_local.as_ref().filter(|history| {
+                self.runtime.analysis_clock_token() == stateful_token
+                    && self.runtime.low_history_is_current(history)
+                    && history.newest().is_some_and(|frame| {
+                        frame.scope != SpectrumScope::Full
+                            || (receipt.is_some_and(|receipt| {
+                                now.saturating_duration_since(receipt.written_at)
+                                    < PRESENTATION_HOLD
+                            }) && (live_lap == 0
+                                || history.transport_lap().is_some_and(|lap| {
+                                    lap == live_lap || lap.checked_add(1) == Some(live_lap)
+                                })))
+                    })
+            });
+            current.post_spectrum_receipt = receipt.filter(|_| local.is_some()).or(order_only);
+            return if let Some(history) = local {
+                self.store_unpaired_spectrum_view(history, stateful_token)
+            } else {
+                self.store_spectrum_view(SpectrumViewStatus::Unavailable, None, None);
+                true
+            };
         }
         if session.analysis_mode == AnalysisViewMode::Spectrum {
             if let Some(identity) = busy {
                 if let Some(previous) = current.post_spectrum_receipt.filter(|previous| {
-                    previous.identity == identity
+                    previous.window_valid
+                        && previous.identity == identity
                         && previous.clock_revision == clock_revision
                         && now.saturating_duration_since(previous.written_at) < PRESENTATION_HOLD
                         && self.runtime.analysis_clock_token() == stateful_token
@@ -188,23 +225,11 @@ impl SpectrumCoordinator {
                 }
                 // Keep the rollback boundary even when there is no safe POST trace to keep.
                 current.last_presented_at = None;
-                current.post_spectrum_receipt = None;
+                current.post_spectrum_receipt = order_only;
                 self.store_spectrum_view(self.spectrum_gap_status(), None, None);
                 return true;
             }
-            // The dedicated and fallback ticks read before taking the POST lock.
-            // A late read of an older publication is not a new transport lap.
-            if receipt
-                .zip(current.post_spectrum_receipt)
-                .is_some_and(|(read, latest)| {
-                    read.identity == latest.identity
-                        && read.clock_revision == latest.clock_revision
-                        && read.written_at < latest.written_at
-                })
-            {
-                return true;
-            }
-            current.post_spectrum_receipt = receipt;
+            current.post_spectrum_receipt = receipt.or(order_only);
             if !clock_mismatch
                 && self.runtime.analysis_clock_token() == stateful_token
                 && self.pair_authority_revision.load(Ordering::Acquire)

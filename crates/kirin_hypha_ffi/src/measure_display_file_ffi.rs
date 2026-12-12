@@ -28,6 +28,33 @@ pub unsafe extern "C" fn kirin_hypha_measure_file_presentation(
 }
 
 /// # Safety
+/// Same ownership and thread contract as file_presentation. The mode comes
+/// from the actual visible MEASURE pane, not from a result's signal plan.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_measure_file_presentation_for_mode(
+    owner: *mut KirinMeasureDisplayOwner,
+    mode: u8,
+) -> u64 {
+    let Some(owner) = (unsafe { owner.as_mut() }) else {
+        return 0;
+    };
+    let source = owner
+        .adapter
+        .current_result()
+        .map(|result| result.document().source);
+    use kirin_measure::measure_export::Source;
+    // AUTO is not yet presenting its own accepted recipe output. Its pane
+    // must not adopt whichever individual SOUND / SIGNAL result was last saved.
+    if !matches!(
+        (mode, source),
+        (1, Some(Source::Sound { .. })) | (2, Some(Source::Signal))
+    ) {
+        return 0;
+    }
+    displayed_ticket(owner).map_or(0, |ticket| owner.files.presentation(ticket))
+}
+
+/// # Safety
 /// Live, exclusively accessed POST owner on the message thread, following an
 /// explicit user's Export action. The token must come from the visible result.
 #[no_mangle]

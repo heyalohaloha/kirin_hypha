@@ -265,6 +265,7 @@ impl SpectrumRuntime {
                             block.stream_generation,
                             block.selection,
                             spectrum.lap_origin(),
+                            spectrum.lap_origin_epoch(),
                         );
                     }
                 }

@@ -77,6 +77,7 @@ uint8_t kirin_hypha_measure_ab_response_view(const KirinMeasureDisplayOwner *own
 #define KIRIN_MEASURE_FILE_IO_FAILED 2u
 typedef uint8_t (*KirinMeasureLocalWriter)(void *destination, const uint8_t *bytes, size_t len);
 uint64_t kirin_hypha_measure_file_presentation(KirinMeasureDisplayOwner *owner);
+uint64_t kirin_hypha_measure_file_presentation_for_mode(KirinMeasureDisplayOwner *owner, uint8_t mode);
 uint64_t kirin_hypha_measure_file_prepare(KirinMeasureDisplayOwner *owner, uint64_t presentation);
 /* No chooser unless PREPARED with a non-zero request. Output is zero otherwise. */
 #define KIRIN_MEASURE_FILE_PREPARED 1u

@@ -195,20 +195,22 @@ impl SpectrumCoordinator {
         };
         let clock = self.runtime.analysis_clock_token();
         let mut completed = None;
-        let spectrum_current = |completed: Option<(SpectrumLapOrigin, bool, Option<Instant>)>| {
-            let Some((lap, full, written_at)) = completed else {
-                return false;
+        let spectrum_current =
+            |completed: Option<(SpectrumLapOrigin, u64, bool, Option<Instant>)>| {
+                let Some((lap, origin_epoch, full, written_at)) = completed else {
+                    return false;
+                };
+                let live_lap = self.runtime.spectrum_transport_lap();
+                self.runtime.spectrum_clock_is_current(clock.0)
+                    && self.runtime.analysis_clock_token() == clock
+                    && (live_lap == lap.lap
+                        || (full
+                            && lap.lap.checked_add(1) == Some(live_lap)
+                            && written_at.is_some_and(|at| {
+                                self.clock_now().saturating_duration_since(at) < PRESENTATION_HOLD
+                            })))
+                    && self.runtime.lap_origin_epoch_is_current(origin_epoch)
             };
-            let live_lap = self.runtime.spectrum_transport_lap();
-            self.runtime.spectrum_clock_is_current(clock.0)
-                && self.runtime.analysis_clock_token() == clock
-                && (live_lap == lap.lap
-                    || (full
-                        && lap.lap.checked_add(1) == Some(live_lap)
-                        && written_at.is_some_and(|at| {
-                            self.clock_now().saturating_duration_since(at) < PRESENTATION_HOLD
-                        })))
-        };
         let (newest_end, bytes, expected_epoch) = match analysis_mode {
             AnalysisViewMode::Spectrum => {
                 if self.runtime.spectrum_clock_kind().is_none() {
@@ -225,10 +227,12 @@ impl SpectrumCoordinator {
                 };
                 completed = history
                     .lap_origin()
+                    .zip(history.local_origin_epoch())
                     .zip(history.newest())
-                    .map(|(lap, frame)| {
+                    .map(|((lap, origin_epoch), frame)| {
                         (
                             lap,
+                            origin_epoch,
                             frame.scope == crate::spectrum::SpectrumScope::Full,
                             written_at,
                         )
@@ -308,7 +312,7 @@ impl SpectrumCoordinator {
             }) else {
                 return false;
             };
-            if let (Some(key), Some((lap, _, _))) = (spectrum_io.as_mut(), completed) {
+            if let (Some(key), Some((lap, _, _, _))) = (spectrum_io.as_mut(), completed) {
                 if key.replace((clock, lap)) != Some((clock, lap)) {
                     current.last_written_end = None;
                     current.last_write_attempt_end = None;

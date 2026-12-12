@@ -126,8 +126,21 @@ public:
     {
         return measureFilePresented() && ! measureFileButton.isVisible() ? measureFileToken : 0;
     }
+    std::uint64_t measureFileModeGeneration() const noexcept { return measureFileModeRevision; }
+    bool acceptsMeasureFilePresentation (std::uint64_t presented) const noexcept
+    {
+        return presented != 0 && measureFilePresented() && measureFileToken == presented;
+    }
     void setMeasureFilePresentation (std::uint64_t presented)
     {
+        // A still-current result is not a result of the newly displayed mode.
+        // Remember the mode of its original presentation even when hidden.
+        if (presented != 0 && presented != measureFileModeBoundToken)
+        {
+            measureFileModeBoundToken = presented;
+            measureFileBoundMode = displayedMeasureMode;
+        }
+        if (measureFileBoundMode != displayedMeasureMode) presented = 0;
         if (measureFileToken == presented) return;
         measureFileToken = presented;
         if (! measureFileControlReady)
@@ -194,12 +207,15 @@ private:
     void adoptMeasureMode (std::uint8_t mode)
     {
         displayedMeasureMode = mode;
+        ++measureFileModeRevision;
+        setMeasureFilePresentation (0);
         clearMeasureTransientPresentation();
         resized();
         repaint();
     }
 
-    std::uint8_t displayedMeasureMode = 0;
+    std::uint8_t displayedMeasureMode = 0, measureFileBoundMode = 0;
+    std::uint64_t measureFileModeRevision = 0, measureFileModeBoundToken = 0;
     KirinMeasureSoundView measureSoundSnapshot {};
     juce::String measureSoundMissing;
     juce::String measureStatusCaption { "STATE UNKNOWN" };

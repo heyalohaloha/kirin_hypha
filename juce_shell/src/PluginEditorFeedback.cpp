@@ -69,8 +69,9 @@ void KirinHyphaEditor::pinMeasureAbResult (std::uint64_t token, std::uint8_t slo
 
 void KirinHyphaEditor::chooseMeasureResultFile (std::uint64_t presentation)
 {
-    if (! isPost || ! observatoryView.measureFilePresented() || measureFileRequest != 0
+    if (! isPost || ! observatoryView.acceptsMeasureFilePresentation (presentation) || measureFileRequest != 0
         || informationBlockedByBlind()) return;
+    const auto modeGeneration = observatoryView.measureFileModeGeneration();
     std::uint64_t request = 0;
     const auto prepared = processorRef.prepareMeasureFile (presentation, request);
     if (prepared != KIRIN_MEASURE_FILE_PREPARED || request == 0)
@@ -93,14 +94,16 @@ void KirinHyphaEditor::chooseMeasureResultFile (std::uint64_t presentation)
     juce::Component::SafePointer<KirinHyphaEditor> safe (this);
     measureFileChooser->launchAsync (juce::FileBrowserComponent::saveMode
                                        | juce::FileBrowserComponent::canSelectFiles,
-                                    [safe, request, presentation] (const juce::FileChooser& chooser)
+                                    [safe, request, presentation, modeGeneration] (const juce::FileChooser& chooser)
     {
         if (safe == nullptr || safe->measureFileRequest != request) return;
         const auto selected = chooser.getResult();
         safe->measureFileRequest = safe->measureFileChosenPresentation = 0;
         // A native dialog may call back before the editor's hidden-state timer.
         const auto showing = safe->isVisible() && (safe->getPeer() == nullptr || safe->isShowing());
-        if (selected == juce::File {} || ! showing || ! safe->observatoryView.measureFilePresented()
+        if (selected == juce::File {} || ! showing
+            || ! safe->observatoryView.acceptsMeasureFilePresentation (presentation)
+            || safe->observatoryView.measureFileModeGeneration() != modeGeneration
             || safe->informationBlockedByBlind())
         {
             safe->processorRef.cancelMeasureFile (request);

@@ -1,12 +1,16 @@
 //! Non-RT consumer of an already admitted SIGNAL capture; no audio activation.
 use std::num::{NonZeroU32, NonZeroU64};
-use std::sync::atomic::Ordering;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
+use std::time::Instant;
 
 use kirin_measure::{
     measure_completed_document::{
         completed_response_metric, CompletedLocalMeasurement, CompletedRepeat,
     },
-    measure_export::{SignalKind, Source},
+    measure_export::{Metric, PlotEvidence, SignalKind, Source},
     measure_probe_delay::{consistent_pilot_takes, PilotTake},
     measure_probe_gate::{ProbeRenderClock, ProbeRunBinding, ProbeSpanExpectation},
     measure_probe_response::{QualifiedSweepObservation, SweepNoiseFloor},
@@ -17,7 +21,9 @@ use kirin_measure::{
 };
 
 use super::{
-    post_capture::{FinishedPostCapture, PostCapturePoll, PostCaptureReader},
+    post_capture::{
+        self, FinishedPostCapture, PostCapturePoll, PostCaptureReader, PostCaptureSpec, PostIngress,
+    },
     MeasureCompletion, MeasureCompletionError,
 };
 
@@ -52,6 +58,14 @@ struct QualifiedSignalTake {
     floors: SweepNoiseFloor,
 }
 
+/// Exact non-RT analysis selection, independent of the host admission.
+pub struct SignalAnalysisSelection {
+    pub comparison_epoch: NonZeroU64,
+    pub max_lag_frames: NonZeroU32,
+    pub channel: usize,
+    pub run_deadline: Instant,
+}
+
 pub struct SignalMeasureWorker {
     completion: Option<MeasureCompletion>,
     reference: ProbeTable,
@@ -59,9 +73,46 @@ pub struct SignalMeasureWorker {
     next_repeat: Option<SignalRepeat>,
     observed: Vec<QualifiedSignalTake>,
     max_lag_frames: usize,
+    analysis_channel: usize,
+    run_deadline: Instant,
+    channels: Option<usize>,
     prior: Option<(ProbeRenderClock, i64)>,
     expected_digest: [u8; 32],
     comparison_epoch: NonZeroU64,
+}
+
+fn select_requested_points(
+    mut metric: Metric,
+    frequencies: &[f64],
+    expected_points: NonZeroU32,
+) -> Option<Metric> {
+    if !frequencies.is_empty() {
+        let mut indices = Vec::with_capacity(frequencies.len());
+        for frequency in frequencies {
+            // The canonical plan can select native FFT points, not invent
+            // a measurement between two observed bins.
+            indices.push(
+                metric
+                    .curve
+                    .binary_search_by(|point| point.frequency_hz.total_cmp(frequency))
+                    .ok()?,
+            );
+        }
+        indices.sort_unstable();
+        indices.dedup();
+        if indices.len() != frequencies.len() {
+            return None;
+        }
+        metric.curve = indices
+            .into_iter()
+            .map(|index| metric.curve[index].clone())
+            .collect();
+    }
+    (metric.curve.len() == expected_points.get() as usize
+        && metric.curve.iter().any(|point| {
+            point.value.is_some() || matches!(point.evidence, Some(PlotEvidence::Varying { .. }))
+        }))
+    .then_some(metric)
 }
 
 impl Drop for SignalMeasureWorker {
@@ -83,8 +134,7 @@ impl SignalMeasureWorker {
         safety_write: &WrittenProbeSpan,
         reference: ProbeTable,
         binding: ProbeRunBinding,
-        comparison_epoch: NonZeroU64,
-        max_lag_frames: NonZeroU32,
+        selection: SignalAnalysisSelection,
     ) -> Result<Self, RunFailure> {
         let context = &completion.context;
         let expected_digest = reference.program_digest();
@@ -96,14 +146,16 @@ impl SignalMeasureWorker {
             || context.plan.signal != Some(SignalKind::Sweep)
             || context.plan.repeats != 3
             || context.sample_rate_hz != reference.rate_hz()
-            || context
+            || !context
                 .plan
                 .build_recorded_probe_reference(context.sample_rate_hz)
-                .map_or(true, |planned| planned.program_digest() != expected_digest)
+                .is_ok_and(|planned| planned.program_digest() == expected_digest)
             || context.plan.recorded_capture_frames()
                 != u64::try_from(reference.samples().len()).ok()
             || reference.sync_frames() == 0
-            || max_lag_frames.get() > context.sample_rate_hz.saturating_mul(2)
+            || selection.channel >= 2
+            || Instant::now() >= selection.run_deadline
+            || selection.max_lag_frames.get() > context.sample_rate_hz.saturating_mul(2)
             || !completion.active.load(Ordering::Acquire)
         {
             completion.fail(RunFailure::SourceUnavailable);
@@ -115,11 +167,60 @@ impl SignalMeasureWorker {
             binding,
             next_repeat: None,
             observed: Vec::with_capacity(3),
-            max_lag_frames: max_lag_frames.get() as usize,
+            max_lag_frames: selection.max_lag_frames.get() as usize,
+            analysis_channel: selection.channel,
+            run_deadline: selection.run_deadline,
+            channels: None,
             prior: Some(safety_write.range()),
             expected_digest,
-            comparison_epoch,
+            comparison_epoch: selection.comparison_epoch,
         })
+    }
+
+    /// Reserve the bounded transport for an already authorized repeat without
+    /// enabling native audio or changing the separate host/mute permission.
+    pub fn prepare_repeat(
+        &mut self,
+        capture_id: NonZeroU64,
+        channels: usize,
+        expected_frames: u64,
+        deadline: Instant,
+        callback_watermark_ns: Arc<AtomicU64>,
+    ) -> Option<PostIngress> {
+        let owner = self.completion.as_ref()?;
+        if self.next_repeat.is_some()
+            || Instant::now() >= deadline
+            || deadline > self.run_deadline
+            || self.observed.len() >= 3
+            || self.analysis_channel >= channels
+            || self.channels.is_some_and(|prior| prior != channels)
+            || self
+                .observed
+                .iter()
+                .any(|take| take.repeat.capture_id == capture_id)
+        {
+            return None;
+        }
+        let minimum = self
+            .reference
+            .samples()
+            .len()
+            .checked_add(self.max_lag_frames)?;
+        if expected_frames < u64::try_from(minimum).ok()? {
+            return None;
+        }
+        let (ingress, reader, _) = post_capture::prepare(PostCaptureSpec {
+            binding: self.binding,
+            capture_id,
+            channels,
+            expected_frames,
+            rate: owner.context.sample_rate_hz,
+            callback_watermark_ns,
+            owner_live: Arc::clone(&owner.active),
+            deadline,
+        })?;
+        self.install_repeat(SignalRepeat::new(reader, self.binding))
+            .then_some(ingress)
     }
 
     pub fn install_repeat(&mut self, repeat: SignalRepeat) -> bool {
@@ -146,6 +247,9 @@ impl SignalMeasureWorker {
             self.next_repeat = None;
             self.completion = None;
             return SignalWorkerTurn::Retired;
+        }
+        if Instant::now() >= self.run_deadline {
+            return self.analysis_failed();
         }
         let Some(repeat) = self.next_repeat.as_mut() else {
             return SignalWorkerTurn::Pending;
@@ -176,10 +280,14 @@ impl SignalMeasureWorker {
         let Some(observed) = self.qualify_capture(&capture, emitted, floors, rate, frames) else {
             return self.analysis_failed();
         };
-        if capture.samples().is_none() || !owner.active.load(Ordering::Acquire) {
+        if capture.samples().is_none()
+            || Instant::now() >= self.run_deadline
+            || !owner.active.load(Ordering::Acquire)
+        {
             return self.analysis_failed();
         }
         self.prior = Some(emitted.range());
+        self.channels = Some(capture.channels());
         self.observed.push(observed);
         SignalWorkerTurn::Observed
     }
@@ -198,6 +306,8 @@ impl SignalMeasureWorker {
         if capture.binding() != self.binding
             || capture.sample_rate_hz() != rate
             || !matches!(channels, 1 | 2)
+            || self.analysis_channel >= channels
+            || self.channels.is_some_and(|prior| prior != channels)
             || self
                 .observed
                 .iter()
@@ -226,7 +336,7 @@ impl SignalMeasureWorker {
         let mono: Vec<f32> = pcm
             .get(start.checked_mul(channels)?..end.checked_mul(channels)?)?
             .chunks_exact(channels)
-            .map(|frame| frame[0])
+            .map(|frame| frame[self.analysis_channel])
             .collect();
         let source = self.reference.samples();
         let max_lag = self.max_lag_frames;
@@ -274,6 +384,10 @@ impl SignalMeasureWorker {
         let Some(owner) = self.completion.take() else {
             return Err(MeasureCompletionError::Retired);
         };
+        if Instant::now() >= self.run_deadline || !owner.active.load(Ordering::Acquire) {
+            owner.fail(RunFailure::SourceUnavailable);
+            return Err(MeasureCompletionError::Retired);
+        }
         let Ok([a, b, c]) = <[_; 3]>::try_from(std::mem::take(&mut self.observed)) else {
             owner.fail(RunFailure::AnalysisFailed);
             return Err(MeasureCompletionError::Retired);
@@ -298,7 +412,6 @@ impl SignalMeasureWorker {
                     take.pcm_from_pre_start
                         .get(start..start.checked_add(source.len())?)?,
                     owner.context.sample_rate_hz,
-                    whole,
                     delay,
                     take.floors,
                 )
@@ -309,10 +422,20 @@ impl SignalMeasureWorker {
                 .ok()
                 .flatten()
         })();
-        let Some(metric) = selected else {
+        let Some(metric) = selected.and_then(|metric| {
+            select_requested_points(
+                metric,
+                &owner.context.plan.frequencies_hz,
+                owner.planned_points,
+            )
+        }) else {
             owner.fail(RunFailure::AnalysisFailed);
             return Err(MeasureCompletionError::Retired);
         };
+        if Instant::now() >= self.run_deadline {
+            owner.fail(RunFailure::AnalysisFailed);
+            return Err(MeasureCompletionError::Retired);
+        }
         document.observed_context = owner.context.clone();
         document.observed_points = u32::try_from(metric.curve.len()).unwrap_or(0);
         document.observed_repeats = vec![a.repeat, b.repeat, c.repeat];

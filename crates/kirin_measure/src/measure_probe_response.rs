@@ -125,11 +125,10 @@ impl QualifiedSweepObservation {
         source: &[f32],
         capture: &[f32],
         rate: u32,
-        whole_samples: usize,
         delay_samples: f64,
         floors: SweepNoiseFloor,
     ) -> Result<Self, ResponseError> {
-        let residual = delay_samples - whole_samples as f64;
+        let residual = delay_samples.fract();
         if !delay_samples.is_finite()
             || !(0.0..=f64::from(rate) * 2.0).contains(&delay_samples)
             || !(0.0..1.0).contains(&residual)

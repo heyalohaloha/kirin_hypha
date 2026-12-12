@@ -17,7 +17,12 @@ impl SpectrumRuntime {
             Err(_) => return SpectrumHistoryRead::Unavailable,
         };
         if !self.spectrum_history_is_current(identity)
-            || (snapshot.value.newest().is_some() && snapshot.identity != identity)
+            || (snapshot.value.newest().is_some()
+                && (snapshot.identity != identity
+                    || snapshot
+                        .value
+                        .local_origin_epoch()
+                        .is_some_and(|epoch| !self.lap_origin_epoch_is_current(epoch))))
         {
             return SpectrumHistoryRead::Unavailable;
         }
