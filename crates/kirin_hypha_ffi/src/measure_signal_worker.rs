@@ -27,6 +27,10 @@ use super::{
     MeasureCompletion, MeasureCompletionError,
 };
 
+#[path = "measure_signal_worker_thread.rs"]
+mod service;
+pub use service::SignalWorkerHandle;
+
 /// Owned by the non-RT worker until the corresponding PRE write proof arrives.
 pub struct SignalRepeat {
     reader: PostCaptureReader,
@@ -237,8 +241,7 @@ impl SignalMeasureWorker {
 
     pub fn poll(
         &mut self,
-        emitted: Option<&WrittenProbeSpan>,
-        floors: SweepNoiseFloor,
+        proof: Option<(&WrittenProbeSpan, SweepNoiseFloor)>,
     ) -> SignalWorkerTurn {
         let Some(owner) = &self.completion else {
             return SignalWorkerTurn::Retired;
@@ -270,7 +273,7 @@ impl SignalMeasureWorker {
         {
             return self.analysis_failed();
         }
-        let Some(emitted) = emitted else {
+        let Some((emitted, floors)) = proof else {
             return SignalWorkerTurn::PendingPreProof;
         };
         let Some(capture) = self.next_repeat.take().and_then(|repeat| repeat.capture) else {

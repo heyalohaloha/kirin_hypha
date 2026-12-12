@@ -1,0 +1,169 @@
+//! Explicit non-RT SIGNAL driver. Merely constructing a worker never spawns
+//! this service, arms audio, or makes an uncertified host eligible.
+use super::*;
+
+use std::{
+    io,
+    sync::{
+        atomic::AtomicU8,
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+const COMMANDS: usize = 4;
+const DRAIN_INTERVAL: Duration = Duration::from_millis(3);
+const IDLE_INTERVAL: Duration = Duration::from_millis(100);
+
+enum Command {
+    Prepare {
+        capture_id: NonZeroU64,
+        channels: usize,
+        expected_frames: u64,
+        deadline: Instant,
+        callback_watermark_ns: Arc<AtomicU64>,
+        reply: mpsc::Sender<Option<PostIngress>>,
+    },
+    Written(WrittenProbeSpan, SweepNoiseFloor),
+    Finish(
+        CompletedLocalMeasurement,
+        mpsc::Sender<Result<(), MeasureCompletionError>>,
+    ),
+}
+
+/// Owner/control-thread end. Commands carry only already available proofs.
+/// There is no constructor or write path for starting host playback here.
+pub struct SignalWorkerHandle {
+    command: Option<SyncSender<Command>>,
+    joined: Option<JoinHandle<()>>,
+    observed: Arc<AtomicU8>,
+}
+
+impl SignalMeasureWorker {
+    pub fn spawn(self) -> io::Result<SignalWorkerHandle> {
+        let (command, receiver) = mpsc::sync_channel(COMMANDS);
+        let observed = Arc::new(AtomicU8::new(0));
+        let status = Arc::clone(&observed);
+        let joined = thread::Builder::new()
+            .name("hypha-measure-signal".into())
+            .spawn(move || run(self, receiver, status))?;
+        Ok(SignalWorkerHandle {
+            command: Some(command),
+            joined: Some(joined),
+            observed,
+        })
+    }
+}
+
+impl SignalWorkerHandle {
+    /// Control thread only. The returned receiver never waits on the audio thread.
+    pub fn request_repeat(
+        &self,
+        capture_id: NonZeroU64,
+        channels: usize,
+        expected_frames: u64,
+        deadline: Instant,
+        callback_watermark_ns: Arc<AtomicU64>,
+    ) -> Option<Receiver<Option<PostIngress>>> {
+        let (reply, prepared) = mpsc::channel();
+        self.command
+            .as_ref()?
+            .try_send(Command::Prepare {
+                capture_id,
+                channels,
+                expected_frames,
+                deadline,
+                callback_watermark_ns,
+                reply,
+            })
+            .ok()?;
+        Some(prepared)
+    }
+
+    pub fn submit_written(&self, written: WrittenProbeSpan, floors: SweepNoiseFloor) -> bool {
+        self.command
+            .as_ref()
+            .is_some_and(|command| command.try_send(Command::Written(written, floors)).is_ok())
+    }
+
+    pub fn observed_repeats(&self) -> u8 {
+        self.observed.load(Ordering::Acquire)
+    }
+
+    /// Only a controller that observed the three real outcomes should request completion.
+    pub fn request_finish(
+        &self,
+        document: CompletedLocalMeasurement,
+    ) -> Option<Receiver<Result<(), MeasureCompletionError>>> {
+        if self.observed_repeats() != 3 {
+            return None;
+        }
+        let (reply, receipt) = mpsc::channel();
+        self.command
+            .as_ref()?
+            .try_send(Command::Finish(document, reply))
+            .ok()?;
+        Some(receipt)
+    }
+
+    /// Teardown only, off the audio thread. A dropped result receiver does
+    /// not permit the pump to send a second terminal result.
+    pub fn stop_and_join(mut self) -> thread::Result<()> {
+        drop(self.command.take());
+        self.joined.take().map_or(Ok(()), JoinHandle::join)
+    }
+}
+
+fn run(mut worker: SignalMeasureWorker, commands: Receiver<Command>, observed: Arc<AtomicU8>) {
+    let mut written = None;
+    loop {
+        let interval = if worker.next_repeat.is_some() {
+            DRAIN_INTERVAL
+        } else {
+            IDLE_INTERVAL
+        };
+        match commands.recv_timeout(interval) {
+            Ok(Command::Prepare {
+                capture_id,
+                channels,
+                expected_frames,
+                deadline,
+                callback_watermark_ns,
+                reply,
+            }) => {
+                let result = worker.prepare_repeat(
+                    capture_id,
+                    channels,
+                    expected_frames,
+                    deadline,
+                    callback_watermark_ns,
+                );
+                let _ = reply.send(result);
+            }
+            Ok(Command::Written(span, floors)) => {
+                if worker.next_repeat.is_none() || written.is_some() {
+                    worker.analysis_failed();
+                    return;
+                }
+                written = Some((span, floors));
+            }
+            Ok(Command::Finish(document, reply)) => {
+                let _ = reply.send(worker.finish(document));
+                return;
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        // Poll independent of PRE proof and of UI or control tick. Waiting
+        // for the write receipt must not fill the bounded POST ring.
+        match worker.poll(written.as_ref().map(|(span, floors)| (span, *floors))) {
+            SignalWorkerTurn::Pending | SignalWorkerTurn::PendingPreProof => {}
+            SignalWorkerTurn::Observed => {
+                written = None;
+                observed.fetch_add(1, Ordering::Release);
+            }
+            SignalWorkerTurn::Failed | SignalWorkerTurn::Retired => return,
+        }
+    }
+}
