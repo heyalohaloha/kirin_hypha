@@ -44,7 +44,7 @@ fn host_policy_is_explicit_and_a_change_republishes_without_resetting_measuremen
         advance_exact(&post_session, at, at, 0, 0.5);
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let snapshot = post_session.lock().unwrap().snapshot();
     let unknown = post.chain_snapshot(0, &snapshot).unwrap();
@@ -64,7 +64,7 @@ fn host_policy_is_explicit_and_a_change_republishes_without_resetting_measuremen
         advance_exact(&post_session, at, at, 0, 0.5);
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let snapshot = post_session.lock().unwrap().snapshot();
     let qualified = post.chain_snapshot(0, &snapshot).unwrap();
@@ -101,7 +101,7 @@ fn exact_host_identity_does_not_promote_missing_output_latency_to_zero() {
         }
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let snapshot = post_session.lock().unwrap().snapshot();
     let chain = post.chain_snapshot(0, &snapshot).unwrap();
@@ -130,7 +130,7 @@ fn previous_exchange_schema_is_rejected_instead_of_mixing_old_and_new_facts() {
         serde_json::to_vec(&old).unwrap(),
     )
     .unwrap();
-    post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+    post.service_post_endpoint(bound_target(&identity));
     assert!(post.recent(MeterHistoryResolution::Hz10, 32).is_empty());
     let snapshot = post_session.lock().unwrap().snapshot();
     let chain = post.chain_snapshot(0, &snapshot).unwrap();

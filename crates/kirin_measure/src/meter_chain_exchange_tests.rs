@@ -161,6 +161,13 @@ fn active_pair(directory: &std::path::Path) -> ActivePair {
     (pre_session, post_session, pre, post, identity)
 }
 
+/// 製品の POST が渡す形：確認した PRE に、pair の持ち主と世代 1 の束縛を付けた物。
+/// 束縛の無い target は現在の pair の世代と一致せず、CHAIN も recent も空を返す（B-11014・B-11027）。
+pub(super) fn bound_target(identity: &std::path::Path) -> Option<MeterHistoryTarget> {
+    MeterHistoryTarget::from_pre_json("pre".into(), identity)
+        .and_then(|target| target.with_post_binding("pair-owner", "post", 1, 1.0))
+}
+
 #[path = "meter_chain_binding_tests.rs"]
 mod binding_tests;
 #[path = "meter_chain_clock_policy_tests.rs"]
@@ -179,7 +186,7 @@ fn exact_auxiliary_occurrence_and_pdc_produce_chain_facts_after_warmup() {
         advance_exact(&post_session, project, common_occurrence, 0, 0.5);
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let meter = post_session.lock().unwrap().snapshot();
     let chain = post.chain_snapshot(0, &meter).unwrap();
@@ -200,7 +207,7 @@ fn a_4096_sample_host_delay_joins_only_identical_content_windows() {
         advance_content_exact(&post_session, at, at - 4_096, 0, 0.5);
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let meter = post_session.lock().unwrap().snapshot();
     let chain = post.chain_snapshot(0, &meter).unwrap();
@@ -231,7 +238,7 @@ fn host_sized_528_frame_callbacks_preserve_the_common_grid() {
         if callbacks.is_multiple_of(9) || at == 3 * 48_000 {
             pre.service_pre_endpoint("pre", "song", "owner", directory.path())
                 .unwrap();
-            post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+            post.service_post_endpoint(bound_target(&identity));
         }
     }
     let meter = post_session.lock().unwrap().snapshot();
@@ -257,7 +264,7 @@ fn a_one_sample_clock_mapping_error_never_enters_the_chain() {
         advance_exact(&post_session, at, at - 4_095, 0, 0.5);
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let meter = post_session.lock().unwrap().snapshot();
     let chain = post.chain_snapshot(0, &meter).unwrap();
@@ -279,7 +286,7 @@ fn one_sided_pause_reestablishes_a_new_comparison_run_without_resetting_session(
         advance_exact(&post_session, at, at, 0, 0.5);
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let meter = post_session.lock().unwrap().snapshot();
     let chain = post.chain_snapshot(0, &meter).unwrap();
@@ -301,7 +308,7 @@ fn project_loop_wrap_recovers_on_the_same_monotonic_auxiliary_occurrence() {
         advance_exact(&post_session, project, occurrence, 0, 0.5);
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let meter = post_session.lock().unwrap().snapshot();
     let chain = post.chain_snapshot(0, &meter).unwrap();
@@ -319,7 +326,7 @@ fn reused_auxiliary_coordinates_in_a_short_loop_remain_fail_closed() {
         advance_exact(&post_session, at, at, 0, 0.5);
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let meter = post_session.lock().unwrap().snapshot();
     let chain = post.chain_snapshot(0, &meter).unwrap();
@@ -334,7 +341,7 @@ fn a_seek_reusing_auxiliary_samples_invalidates_chain_until_old_high_water_is_pa
     let service = |pre: &Arc<MeterDeltaHistoryExchange>, post: &Arc<MeterDeltaHistoryExchange>| {
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     };
     for block in 0..16_i64 {
         let at = block * 4_800;
@@ -394,7 +401,7 @@ fn au_clock_is_carried_but_cannot_reuse_vst3_host_evidence() {
         );
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let meter = post_session.lock().unwrap().snapshot();
     let chain = post.chain_snapshot(0, &meter).unwrap();
@@ -420,10 +427,7 @@ fn matching_content_position_cannot_certify_pdc_or_the_same_loop_occurrence() {
         advance(&post_session, start, 0.5);
         pre.service_pre_endpoint("pre", "song", "owner", dir.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json(
-            "pre".into(),
-            &identity_path,
-        ));
+        post.service_post_endpoint(bound_target(&identity_path));
     }
     let legacy = post.recent(MeterHistoryResolution::Hz10, 64);
     assert_eq!(legacy.len(), 20);
@@ -433,10 +437,7 @@ fn matching_content_position_cannot_certify_pdc_or_the_same_loop_occurrence() {
     assert_eq!(chain.status, chain::Status::Unavailable);
     assert!(chain.points.is_empty()); // No fabricated exact chain proof from legacy TIME success.
     for _ in 0..1_000 {
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json(
-            "pre".into(),
-            &identity_path,
-        ));
+        post.service_post_endpoint(bound_target(&identity_path));
         assert!(post.chain_snapshot(chain.revision, &meter).is_none());
     }
     let mut old_wire = read_publication(dir.path()).unwrap();
@@ -461,10 +462,7 @@ fn matching_content_position_cannot_certify_pdc_or_the_same_loop_occurrence() {
             serde_json::to_vec(&claimed).unwrap(),
         )
         .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json(
-            "pre".into(),
-            &identity_path,
-        ));
+        post.service_post_endpoint(bound_target(&identity_path));
     }
     let meter = post_session.lock().unwrap().snapshot();
     let chain = post.chain_snapshot(0, &meter).unwrap();

@@ -93,9 +93,11 @@ fn filesystem_stalls_never_hold_post_or_pre_session_locks() {
     let rescue_started = Instant::now();
     assert!(pre.pre_tick("pre", &pre_dir));
     assert!(rescue_started.elapsed() < Duration::from_millis(250));
-    assert!(read_snapshot(&pre_dir).is_some());
+    // 送出は 1 つの専用 publisher だけが書く（B-11024）。止まった書込みの間、補助の tick は
+    // 待たずに戻り、同じ file を書き直さない。正しい証拠は止めた書込みが済んだ後に届く。
     snapshot_pause.release();
     assert!(pre_tick.join().unwrap());
+    assert!(read_snapshot(&pre_dir).is_some());
     drop(snapshot_pause);
 
     pre.shutdown();
