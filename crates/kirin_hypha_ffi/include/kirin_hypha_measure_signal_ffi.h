@@ -44,7 +44,8 @@ typedef struct KirinSignalRtFacts {
 void kirin_hypha_signal_pre_rt_invalidate(KirinSignalPreRt *port);
 void kirin_hypha_signal_post_rt_invalidate(KirinSignalPostRt *port);
 uint8_t kirin_hypha_signal_pre_rt_block(
-    KirinSignalPreRt *port, const KirinSignalRtFacts *facts, float *first, float *second);
+    KirinSignalPreRt *port, const KirinSignalRtFacts *facts, float *first, float *second,
+    uint32_t *written_frames);
 uint8_t kirin_hypha_signal_post_rt_block(
     KirinSignalPostRt *port, const KirinSignalRtFacts *facts,
     const float *original, float *first, float *second);

@@ -7,7 +7,7 @@ use super::{
 use crate::measure_display_ffi::post_capture::{PostIngress, PostObservedBlock};
 use kirin_measure::{
     measure_probe_gate::{
-        qualification::{ApprovedProbeRoute, ProbeCallbackFormat, ProbePrecision},
+        qualification::{ApprovedProbeRoute, ProbeCallbackFormat},
         ProbeMuteRelay, ProbeRunBinding,
     },
     measure_probe_post_mute::{PostMute, PostMuteStatus, PostOutputReceipt},
@@ -165,7 +165,6 @@ pub fn apply_post_block(
         && block.sample_rate_hz == Some(observed.format.rate_hz)
         && block.frames == observed.format.callback_frames
         && block.channels == usize::from(observed.format.channels)
-        && observed.format.precision == ProbePrecision::Float
         && block.callback_ns.is_some_and(|ns| ns != 0)
         && block
             .clock

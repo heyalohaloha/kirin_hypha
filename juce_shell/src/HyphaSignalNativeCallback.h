@@ -42,6 +42,12 @@ struct NativeCommand final
     std::atomic<bool> finished { false };
 };
 
+struct BlockOutcome
+{
+    bool isolated = false, postCleared = false;
+    std::uint32_t preWrittenFrames = 0;
+};
+
 class NativeCallback
 {
 public:
@@ -123,24 +129,24 @@ public:
         return isolated;
     }
 
-    bool process (juce::AudioBuffer<float>& audio, const HostProcessClock& clock,
+    BlockOutcome process (juce::AudioBuffer<float>& audio, const HostProcessClock& clock,
                   std::uint64_t callbackNanos, std::uint64_t prepareEpoch, std::uint32_t rate,
-                  std::uint8_t wrapper, bool post, bool nativeFloat, int channels,
+                  std::uint8_t wrapper, bool post, std::uint8_t nativePrecision, int channels,
                   std::uint8_t hostTransport, bool offline, bool bypassed,
                   bool outputReserved) noexcept
     {
-        bool isolated = false;
+        BlockOutcome outcome;
         commands.withRealtime ([&] (NativeCommand& command) {
             const auto frames = audio.getNumSamples();
             const auto oldFence = command.postFence.load (std::memory_order_relaxed);
             const auto preserveFence = [&] {
                 if (! post || ! oldFence) return;
                 audio.clear();
-                isolated = true;
+                outcome.isolated = outcome.postCleared = true;
             };
             if (command.finished.load (std::memory_order_acquire))
                 return;
-            if (! nativeFloat || channels < 1 || channels > 2 || audio.getNumChannels() != channels
+            if ((nativePrecision != 32 && nativePrecision != 64) || channels < 1 || channels > 2 || audio.getNumChannels() != channels
                 || frames < 1 || frames > 4096
                 || ((command.post != nullptr) != post))
             {
@@ -162,7 +168,7 @@ public:
             facts.buffer_frames = command.confirmedBufferFrames;
             facts.frames = static_cast<std::uint32_t> (frames);
             facts.wrapper = wrapper;
-            facts.precision = 32;
+            facts.precision = nativePrecision;
             facts.channels = static_cast<std::uint8_t> (channels);
             facts.transport = hostTransport;
             facts.offline = offline ? 2 : 1;
@@ -192,7 +198,8 @@ public:
                 }
                 facts.input_peak = peak;
                 facts.peak_valid = finite;
-                isolated = kirin_hypha_signal_pre_rt_block (command.pre, &facts, first, second)
+                outcome.isolated = kirin_hypha_signal_pre_rt_block (
+                    command.pre, &facts, first, second, &outcome.preWrittenFrames)
                     == KIRIN_SIGNAL_RT_WROTE_OR_MUTED;
                 return;
             }
@@ -209,12 +216,12 @@ public:
                 preserveFence();
                 return;
             }
-            isolated = status != KIRIN_SIGNAL_RT_PASSIVE;
-            command.postFence.store (isolated, std::memory_order_release);
-            if (! isolated && oldFence)
+            outcome.isolated = outcome.postCleared = status != KIRIN_SIGNAL_RT_PASSIVE;
+            command.postFence.store (outcome.isolated, std::memory_order_release);
+            if (! outcome.isolated && oldFence)
                 command.finished.store (true, std::memory_order_release);
         });
-        return isolated;
+        return outcome;
     }
 private:
     local_blind::RtPublicationSlot<NativeCommand> commands;

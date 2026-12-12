@@ -2,7 +2,7 @@
 use super::SignalAudioPort;
 use kirin_measure::{
     measure_probe_gate::{
-        qualification::{ApprovedProbeRoute, ProbeCallbackFormat, ProbePrecision},
+        qualification::{ApprovedProbeRoute, ProbeCallbackFormat},
         BlockEvidence, ProbeGate, ProbeMuteRelay, ProbeRenderClock, ProbeRunBinding, Withhold,
     },
     measure_probe_signal::ProbeTable,
@@ -119,7 +119,6 @@ impl PreparedSignalPre {
         };
         if trial != binding.trial()
             || !mute_relay.matches(binding, observed.format.rate_hz)
-            || observed.format.precision != ProbePrecision::Float
             || !admission.admits_pre(trial.route, observed)
         {
             return None;

@@ -177,14 +177,18 @@ pub unsafe extern "C" fn kirin_hypha_signal_post_rt_invalidate(port: *mut KirinS
 
 /// # Safety
 /// The port and facts are live on the serial callback; output buffers are
-/// valid and writable for the frame count. Null port is passive.
+/// valid and writable for the frame count. Frame receipt is null or live. Null port is passive.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_block(
     port: *mut KirinSignalPreRt,
     facts: *const KirinSignalRtFacts,
     first: *mut f32,
     second: *mut f32,
+    written_frames: *mut u32,
 ) -> u8 {
+    if let Some(output) = unsafe { written_frames.as_mut() } {
+        *output = 0;
+    }
     let Some(port) = (unsafe { port.as_mut() }) else {
         return PASSIVE;
     };
@@ -234,7 +238,12 @@ pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_block(
         &mut out[..channels],
     ) {
         WriteResult::PassThrough(_) => PASSIVE,
-        WriteResult::Wrote { .. } => WROTE_OR_MUTED,
+        WriteResult::Wrote { frames, .. } => {
+            if let Some(output) = unsafe { written_frames.as_mut() } {
+                *output = frames;
+            }
+            WROTE_OR_MUTED
+        }
     }
 }
 

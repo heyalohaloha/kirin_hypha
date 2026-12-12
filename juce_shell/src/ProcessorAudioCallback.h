@@ -48,9 +48,12 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
         // PRE's existing wall-time field may be zero; never recycle a prior block's time.
         const auto signalNanos = callbackNanos != 0 ? callbackNanos : hypha::live_compare::callbackWallNanos();
         const auto prepareEpoch = liveCompare.formatGeneration.load (std::memory_order_acquire);
-        if (signalMeasureCallback.process (buffer, processClock, signalNanos, prepareEpoch, exactRate,
-                wrapper, role == Role::Post, ! isUsingDoublePrecision(), numCh, transport,
-                isNonRealtime(), bypassed, measurementIsolated || outputStatesRealtime (false) != 0))
+        const auto nativePrecision = static_cast<std::uint8_t> (signalFromNativeDouble ? 64 : 32);
+        const auto signal = signalMeasureCallback.process (buffer, processClock, signalNanos, prepareEpoch, exactRate,
+            wrapper, role == Role::Post, nativePrecision, numCh, transport,
+            isNonRealtime(), bypassed, measurementIsolated || outputStatesRealtime (false) != 0);
+        if (signalFromNativeDouble) signalNativeDoubleOutcome = signal;
+        if (signal.isolated)
         {
             // Explicit SIGNAL does not feed normal capture, Keep, Reference or Watch.
             kirin_hypha_set_signal_state (hyphaHandle, KIRIN_SIGNAL_STATE_INACTIVE);

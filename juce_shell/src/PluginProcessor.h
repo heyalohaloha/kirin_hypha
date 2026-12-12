@@ -381,6 +381,8 @@ private:
     hypha::output_owner::States appOutputStatesRealtime() noexcept { return outputStatesRealtime (true); }
    #endif
     hypha::signal_measure::NativeCallback signalMeasureCallback;
+    hypha::signal_measure::BlockOutcome signalNativeDoubleOutcome; // serial Audio Thread
+    bool signalFromNativeDouble = false;
     const Role role;                                   // Pre or Post (selects enable + display name)
     hypha::local_blind::VST3HostContext nativeHostContext;
     mutable hypha::local_blind::HostClockProbe hostClockProbe;
