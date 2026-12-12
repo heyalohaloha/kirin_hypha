@@ -155,8 +155,8 @@ struct PostSpectrumReceipt {
     clock_revision: u64,
     end_samples: i64,
     written_at: Instant,
+    read_started_at: Instant,
 }
-
 #[derive(Clone)]
 struct PostSession {
     request_id: Uuid,

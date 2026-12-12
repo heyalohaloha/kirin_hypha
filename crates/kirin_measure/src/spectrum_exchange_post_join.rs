@@ -19,6 +19,7 @@ impl SpectrumCoordinator {
         now: Instant,
         after_read: impl FnOnce(),
     ) -> bool {
+        let read_started_at = Instant::now();
         let clock_revision = self.runtime.spectrum_clock_revision();
         let stateful_token = self.runtime.analysis_clock_token();
         let spectrum_observation = (session.analysis_mode == AnalysisViewMode::Spectrum)
@@ -36,6 +37,7 @@ impl SpectrumCoordinator {
                         clock_revision,
                         end_samples: frame.presentation_end_samples,
                         written_at,
+                        read_started_at,
                     }
                 });
                 (Some(history), clock, receipt, None)
@@ -157,6 +159,20 @@ impl SpectrumCoordinator {
                 return false;
             }
         }
+        // Check read order under the same request lock before either a
+        // legacy fallback or a PRE regression can retire the newer result.
+        // Equal timer readings are ambiguous: let a later tick resolve them.
+        if receipt
+            .zip(current.post_spectrum_receipt)
+            .is_some_and(|(read, latest)| {
+                read.read_started_at <= latest.read_started_at
+                    || (read.identity == latest.identity
+                        && read.clock_revision == latest.clock_revision
+                        && read.written_at < latest.written_at)
+            })
+        {
+            return true;
+        }
         if legacy_spectrum_peer {
             // 05 and 06 do not prove a transport origin. Do not renew or retain
             // a paired difference from their locally numbered windows.
@@ -205,18 +221,6 @@ impl SpectrumCoordinator {
                 current.last_presented_at = None;
                 current.post_spectrum_receipt = None;
                 self.store_spectrum_view(self.spectrum_gap_status(), None, None);
-                return true;
-            }
-            // The dedicated and fallback ticks read before taking the POST lock.
-            // A late read of an older publication is not a new transport lap.
-            if receipt
-                .zip(current.post_spectrum_receipt)
-                .is_some_and(|(read, latest)| {
-                    read.identity == latest.identity
-                        && read.clock_revision == latest.clock_revision
-                        && read.written_at < latest.written_at
-                })
-            {
                 return true;
             }
             current.post_spectrum_receipt = receipt;
