@@ -35,6 +35,7 @@ pub use service::{SignalWorkerHandle, SignalWrittenProof};
 struct SignalRepeat {
     reader: PostCaptureReader,
     capture: Option<FinishedPostCapture>,
+    deadline: Instant,
 }
 
 pub enum SignalWorkerTurn {
@@ -218,6 +219,7 @@ impl SignalMeasureWorker {
         self.next_repeat = Some(SignalRepeat {
             reader,
             capture: None,
+            deadline,
         });
         Some(ingress)
     }
@@ -240,6 +242,11 @@ impl SignalMeasureWorker {
         let Some(repeat) = self.next_repeat.as_mut() else {
             return SignalWorkerTurn::Pending;
         };
+        // The repeat remains pending until both POST capture and the real
+        // PRE proof arrive. A completed POST alone does not extend its deadline.
+        if Instant::now() >= repeat.deadline {
+            return self.analysis_failed();
+        }
         if repeat.capture.is_none() {
             match repeat.reader.poll() {
                 PostCapturePoll::Pending => return SignalWorkerTurn::Pending,
