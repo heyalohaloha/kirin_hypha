@@ -15,8 +15,7 @@ impl SpectrumRuntime {
         scope: SpectrumScope,
     ) -> bool {
         let began = assembler.begin_block(start, generation);
-        self.spectrum_transport_lap
-            .store(assembler.transport_lap(), Ordering::Release);
+        self.publish_live_transport(assembler);
         self.observe_low_segment(assembler, scope);
         began
     }
@@ -26,12 +25,18 @@ impl SpectrumRuntime {
         assembler: &SpectrumAssembler,
         scope: SpectrumScope,
     ) {
-        self.spectrum_transport_lap
-            .store(assembler.transport_lap(), Ordering::Release);
+        self.publish_live_transport(assembler);
         // A malformed or incomplete block can reset the assembler during consumption.
         self.observe_low_segment(assembler, scope);
         self.spectrum_window_short
             .store(assembler.window_is_short(), Ordering::Release);
+    }
+
+    fn publish_live_transport(&self, assembler: &SpectrumAssembler) {
+        self.spectrum_lap_origin_epoch
+            .store(assembler.lap_origin_epoch(), Ordering::Release);
+        self.spectrum_transport_lap
+            .store(assembler.transport_lap(), Ordering::Release);
     }
 
     fn observe_low_segment(&self, assembler: &SpectrumAssembler, scope: SpectrumScope) {
@@ -56,6 +61,7 @@ impl SpectrumRuntime {
         stream_generation: u64,
         selection: u64,
         lap: SpectrumLapOrigin,
+        epoch: u64,
     ) {
         if !self.frame_is_current(&frame, stream_generation) {
             return;
@@ -76,6 +82,7 @@ impl SpectrumRuntime {
                 // The source saw the wrap even if neither side emitted a
                 // frame before the exact same endpoint was reached again.
                 history.value.set_lap_origin(lap);
+                history.value.stamp_local_origin(epoch);
                 history.identity = identity;
                 self.mark_spectrum_publication(&mut history, published, scope);
             }
@@ -97,6 +104,10 @@ impl SpectrumRuntime {
 
     pub(crate) fn spectrum_transport_lap(&self) -> u64 {
         self.spectrum_transport_lap.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn lap_origin_epoch_is_current(&self, observed: u64) -> bool {
+        observed != 0 && self.spectrum_lap_origin_epoch.load(Ordering::Acquire) == observed
     }
 
     pub(crate) fn low_history_is_current(&self, history: &SpectrumHistory) -> bool {

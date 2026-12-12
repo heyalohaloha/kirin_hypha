@@ -17,6 +17,7 @@ pub struct SpectrumHistory {
     continuity_start: i64,
     transport_lap: Option<u64>,
     lap_origin: Option<SpectrumLapOrigin>,
+    local_origin_epoch: Option<u64>,
 }
 
 // Equality remains measurement equality: local presentation identity is not in the wire format.
@@ -34,6 +35,7 @@ impl SpectrumHistory {
             continuity_start: 0,
             transport_lap: Some(0),
             lap_origin: None,
+            local_origin_epoch: None,
         }
     }
 
@@ -84,6 +86,14 @@ impl SpectrumHistory {
     pub(crate) fn set_lap_origin(&mut self, lap: SpectrumLapOrigin) {
         self.transport_lap = (lap.lap != u64::MAX).then_some(lap.lap);
         self.lap_origin = self.transport_lap.map(|_| lap);
+    }
+
+    pub(crate) fn stamp_local_origin(&mut self, epoch: u64) {
+        self.local_origin_epoch = Some(epoch);
+    }
+
+    pub(crate) fn local_origin_epoch(&self) -> Option<u64> {
+        self.local_origin_epoch
     }
 
     /// Presentation identity retained beyond the short recovery ring. Never a measurement value.

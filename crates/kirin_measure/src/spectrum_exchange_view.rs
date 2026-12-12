@@ -275,7 +275,12 @@ impl SpectrumCoordinator {
         };
         if unpaired_token.is_some_and(|token| {
             self.runtime.analysis_clock_token() != token
-                || post_history.is_some_and(|history| !self.runtime.low_history_is_current(history))
+                || post_history.is_some_and(|history| {
+                    !self.runtime.low_history_is_current(history)
+                        || history
+                            .local_origin_epoch()
+                            .is_some_and(|epoch| !self.runtime.lap_origin_epoch_is_current(epoch))
+                })
         }) {
             return false;
         }

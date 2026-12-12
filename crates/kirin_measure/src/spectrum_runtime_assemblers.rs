@@ -24,6 +24,7 @@ pub(super) struct SpectrumAssembler {
     continuity: u64,
     transport_lap: u64,
     lap_origin: uuid::Uuid,
+    lap_origin_epoch: u64,
 }
 
 impl SpectrumAssembler {
@@ -47,6 +48,7 @@ impl SpectrumAssembler {
             continuity: crate::spectrum_mid_side::next_mid_side_continuity(),
             transport_lap: 0,
             lap_origin: uuid::Uuid::new_v4(),
+            lap_origin_epoch: crate::spectrum_mid_side::next_mid_side_continuity(),
         }
     }
 
@@ -63,6 +65,10 @@ impl SpectrumAssembler {
             origin: self.lap_origin,
             lap: self.transport_lap,
         }
+    }
+
+    pub(super) fn lap_origin_epoch(&self) -> u64 {
+        self.lap_origin_epoch
     }
 
     pub(super) fn window_is_short(&self) -> bool {
@@ -156,6 +162,7 @@ impl SpectrumAssembler {
         self.reset_window();
         self.transport_lap = 0;
         self.lap_origin = uuid::Uuid::new_v4();
+        self.lap_origin_epoch = self.continuity;
     }
 
     fn reset_window(&mut self) {
