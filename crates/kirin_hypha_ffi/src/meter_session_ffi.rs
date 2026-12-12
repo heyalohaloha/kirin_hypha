@@ -38,8 +38,12 @@ impl KirinHyphaEngine {
         let Ok(mut watch_max) = self.watch_max.lock() else {
             return false;
         };
+        let Ok(published) = self.measure_result.lock() else {
+            return false;
+        };
         self.record_sm.reset_meter_session(&mut session);
-        watch_max.reset();
+        watch_max.reset_excluding(&published);
+        drop(published);
         if let Some(publication) = self.meter_session_publication.as_ref() {
             publication.publish(session.snapshot());
         }
