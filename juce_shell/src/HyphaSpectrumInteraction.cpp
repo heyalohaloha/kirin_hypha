@@ -126,27 +126,7 @@ void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
             requestInteractionRepaint();
             return;
         }
-        snapshot = {};
-        pendingSnapshot = {};
-        displayedPre.fill (0.0f);
-        displayedPost.fill (0.0f);
-        displayedDelta.fill (0.0f);
-        readoutPre.fill (0.0f);
-        readoutPost.fill (0.0f);
-        readoutDelta.fill (0.0f);
-        pendingPre.fill (0.0f);
-        pendingPost.fill (0.0f);
-        pendingDelta.fill (0.0f);
-        displayedDeltaValid.fill (0u);
-        readoutDeltaValid.fill (0u);
-        pendingDeltaValid.fill (0u);
-        clearInteractionState();
-        haveSnapshot = false;
-        havePendingSnapshot = false;
-        curveDirty = false;
-        numericDirty = false;
-        channelMode = requestedMode;
-        midSideObservation = requestedMode == KIRIN_SPECTRUM_SELECTION_MID_SIDE;
+        setDisplaySelection (requestedMode);
         requestInteractionRepaint();
         return;
     }
