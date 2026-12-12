@@ -315,8 +315,12 @@ inline void verifyReferenceFollowAPages()
         for (const auto language : { i18n::Language::english, i18n::Language::japanese })
         {
             const auto joined = shownTexts (bPage, language).joinIntoString ("|");
+            // While B is actually heard the header names it (HyphaReferenceBalanceDisplay.inc:20-25) and the
+            // footer drops the same "B FOLLOWS A" (HyphaReferenceStatusRow.cpp:306-315).
             require (! joined.contains (" LOOP") && ! joined.contains (juce::String::fromUTF8 (u8"繰り返し"))
-                         && (joined.contains ("B FOLLOW A") || joined.contains (juce::String::fromUTF8 (u8"B：Aの位置"))),
+                         && (joined.contains ("B FOLLOW A") || joined.contains (juce::String::fromUTF8 (u8"B：Aの位置"))
+                             || joined.contains ("B plays the whole song from A's position")
+                             || joined.contains (juce::String::fromUTF8 (u8"Bで鳴らします：曲全体をAの位置から"))),
                      "B playing in FOLLOW A never reads as a loop on its page: " + joined);
         }
     }

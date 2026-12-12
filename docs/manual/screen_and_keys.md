@@ -40,6 +40,7 @@ the on-screen buttons to do the same thing instead.
 | Keys | Does |
 |---|---|
 | Shift+1 to Shift+5 | LEVEL, TIME, FREQ, SPACE, REFERENCE |
+| 5 | MEASURE (POST) |
 | Q, W, E | LISTEN, A/B (asks for PRE2 and the placement first), BLIND (Version Blind in REF) |
 | 1, 2 | PRE and POST in LISTEN, A and B in A/B, SOURCE 1 and 2 in BLIND |
 | 1, 2, 3, 4 | A, B, C and V in REF |

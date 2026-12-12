@@ -145,8 +145,8 @@ fn local_read_limits_input_before_parsing_and_rejects_multiple_documents() {
 
 #[test]
 fn stored_curve_retains_evidence_and_never_fills_sparse_or_uncertain_points() {
+    use self::MeasureState::*;
     use crate::measure_presentation::Mark;
-    use MeasureState::*;
     let mut metric: Metric = serde_json::from_value(serde_json::json!({
         "id":"response", "unit":"dB", "basis":{"kind":"raw"},
         "value":null, "spread":null, "state":"varying",

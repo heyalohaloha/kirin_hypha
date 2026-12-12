@@ -63,8 +63,9 @@ surround mode. Hypha does not claim EBU Mode conformance and does not use the EB
 
 ## Channel scope
 
-- **Mono and stereo:** LEVEL / TIME / FREQ / SPACE, Reference, local PRE/POST Blind and live
-  PRE/POST compare are available where their normal role, license and platform gates allow them.
+- **Mono and stereo:** LEVEL / TIME / FREQ / SPACE, MEASURE (POST), Reference, local PRE/POST Blind
+  and live PRE/POST compare are available where their normal role, license and platform gates
+  allow them.
   Kirin Hypha 1.1.60 does not start new Keep or All Keep sessions.
 - **Surround, including exact 5.1:** not offered in this release. The measurement core keeps an
   exact 5.1 (`L, R, C, LFE, Ls, Rs`) LEVEL / TIME measurement-only mode, but the plug-in does not

@@ -15,6 +15,7 @@ use kirin_measure::{
     measure_result_owner::{MeasureResultOwner, MeasureRunContext, MeasureTicket},
 };
 use serde_json::Value;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::{
     ptr, slice,
     sync::atomic::{AtomicBool, AtomicU64},
@@ -331,24 +332,28 @@ pub unsafe extern "C" fn kirin_u07q_create(
     pre: u64,
     post: u64,
 ) -> *mut Session {
-    if json.is_null() || !(1..=32768).contains(&len) {
-        return ptr::null_mut();
-    }
-    let data = unsafe { slice::from_raw_parts(json, len) };
-    serde_json::from_slice(data)
-        .ok()
-        .and_then(|v| {
-            create(
-                &v,
-                Route {
-                    plan,
-                    prepare_epoch: epoch,
-                    exact_pair: pair,
-                },
-                [pre, post],
-            )
-        })
-        .map_or(ptr::null_mut(), |s| Box::into_raw(Box::new(s)))
+    // A panic must not cross the C ABI; it reads as the same failure value.
+    catch_unwind(AssertUnwindSafe(|| {
+        if json.is_null() || !(1..=32768).contains(&len) {
+            return ptr::null_mut();
+        }
+        let data = unsafe { slice::from_raw_parts(json, len) };
+        serde_json::from_slice(data)
+            .ok()
+            .and_then(|v| {
+                create(
+                    &v,
+                    Route {
+                        plan,
+                        prepare_epoch: epoch,
+                        exact_pair: pair,
+                    },
+                    [pre, post],
+                )
+            })
+            .map_or(ptr::null_mut(), |s| Box::into_raw(Box::new(s)))
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// # Safety
@@ -358,9 +363,13 @@ pub unsafe extern "C" fn kirin_u07q_prepare(
     s: *mut Session,
     id: u64,
 ) -> *mut KirinSignalTrialOwner {
-    unsafe { s.as_mut() }
-        .and_then(|s| s.prepare(NonZeroU64::new(id)?))
-        .map_or(ptr::null_mut(), Box::into_raw)
+    // A panic must not cross the C ABI; it reads as the same failure value.
+    catch_unwind(AssertUnwindSafe(|| {
+        unsafe { s.as_mut() }
+            .and_then(|s| s.prepare(NonZeroU64::new(id)?))
+            .map_or(ptr::null_mut(), Box::into_raw)
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// # Safety
@@ -372,32 +381,36 @@ pub unsafe extern "C" fn kirin_u07q_poll(
     count: *mut usize,
     start: *mut i64,
 ) -> u8 {
-    if data.is_null() || count.is_null() || start.is_null() {
-        return 0;
-    }
-    let Some(take) = unsafe { s.as_mut() }.and_then(|s| s.take.as_mut()) else {
-        return 0;
-    };
-    if take.capture.is_none() {
-        match take.reader.poll() {
-            PostCapturePoll::Ready(c) => take.capture = Some(c),
-            PostCapturePoll::Pending => return 1,
-            _ => return 0,
+    // A panic must not cross the C ABI; it reads as the same failure value.
+    catch_unwind(AssertUnwindSafe(|| {
+        if data.is_null() || count.is_null() || start.is_null() {
+            return 0;
         }
-    }
-    if let Some((pcm, span)) = take
-        .capture
-        .as_ref()
-        .and_then(|c| c.samples().zip(c.host_span()))
-    {
-        unsafe {
-            *data = pcm.as_ptr();
-            *count = pcm.len();
-            *start = span.start;
+        let Some(take) = unsafe { s.as_mut() }.and_then(|s| s.take.as_mut()) else {
+            return 0;
+        };
+        if take.capture.is_none() {
+            match take.reader.poll() {
+                PostCapturePoll::Ready(c) => take.capture = Some(c),
+                PostCapturePoll::Pending => return 1,
+                _ => return 0,
+            }
         }
-        return 2;
-    }
-    0
+        if let Some((pcm, span)) = take
+            .capture
+            .as_ref()
+            .and_then(|c| c.samples().zip(c.host_span()))
+        {
+            unsafe {
+                *data = pcm.as_ptr();
+                *count = pcm.len();
+                *start = span.start;
+            }
+            return 2;
+        }
+        0
+    }))
+    .unwrap_or(0)
 }
 
 /// # Safety
@@ -412,21 +425,25 @@ pub unsafe extern "C" fn kirin_u07q_conclude(
     first: i64,
     end: i64,
 ) -> u8 {
-    if a.is_null() || b.is_null() || ptr::eq(a, b) || !(1..=32_000_000).contains(&samples) {
-        return 0;
-    }
-    let (Some(s), Some(owner)) = (unsafe { s.as_mut() }, unsafe { owner.as_mut() }) else {
-        return 0;
-    };
-    unsafe {
-        s.conclude(
-            owner,
-            slice::from_raw_parts(a, samples),
-            slice::from_raw_parts(b, samples),
-            first,
-            end,
-        )
-    }
+    // A panic must not cross the C ABI; it reads as the same failure value.
+    catch_unwind(AssertUnwindSafe(|| {
+        if a.is_null() || b.is_null() || ptr::eq(a, b) || !(1..=32_000_000).contains(&samples) {
+            return 0;
+        }
+        let (Some(s), Some(owner)) = (unsafe { s.as_mut() }, unsafe { owner.as_mut() }) else {
+            return 0;
+        };
+        unsafe {
+            s.conclude(
+                owner,
+                slice::from_raw_parts(a, samples),
+                slice::from_raw_parts(b, samples),
+                first,
+                end,
+            )
+        }
+        .unwrap_or(0)
+    }))
     .unwrap_or(0)
 }
 
@@ -434,7 +451,9 @@ pub unsafe extern "C" fn kirin_u07q_conclude(
 /// Exactly once after the sole non-RT reader is done.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_u07q_destroy(s: *mut Session) {
-    if !s.is_null() {
-        drop(unsafe { Box::from_raw(s) });
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !s.is_null() {
+            drop(unsafe { Box::from_raw(s) });
+        }
+    }));
 }

@@ -64,7 +64,7 @@ selection or MATCH permission.
 The first loop can establish its offset using REAPER's live `chain_pdc_actual` observation.
 The supported route is a normal two-channel track with mono/stereo inserts, exactly one PRE and
 one POST in that order in the main serial FX chain. Input/take FX, containers, parallel FX,
-oversampling, external hardware inserts, special PDC modes and unreadable identities are withheld from this new route.
+oversampling, outboard inserts, special PDC modes and unreadable identities are withheld from this new route.
 The message thread reads the public host API, binds every FX GUID and its order to the live
 project/track/process, and discards pre-playback observations even when the API reports success.
 Two agreeing observations with callback progress are required. API/identity/configuration changes,

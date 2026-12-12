@@ -63,7 +63,7 @@ impl VisualPoint {
 }
 
 pub fn visual_point(state: MeasureState, a: Option<f64>, b: Option<f64>) -> VisualPoint {
-    use MeasureState::*;
+    use self::MeasureState::*;
     let a = a.filter(|n| n.is_finite());
     let b = b.filter(|n| n.is_finite());
     let (mark, tag) = match state {
@@ -206,7 +206,7 @@ mod tests {
     use super::*;
     #[test]
     fn only_measured_draws_the_line_and_state_specific_layers_are_distinct() {
-        use MeasureState::*;
+        use self::MeasureState::*;
         for (state, mark, tag) in [
             (Measured, Mark::Line(-3.1), None),
             (
@@ -248,7 +248,7 @@ mod tests {
 
     #[test]
     fn segments_never_bridge_nonmeasured_or_invalid_grid_edges() {
-        use MeasureState::*;
+        use self::MeasureState::*;
         let point = |state, value| visual_point(state, Some(value), Some(value + 1.0));
         let points = [
             (10.0, point(Measured, -2.0)),
@@ -269,7 +269,7 @@ mod tests {
     }
     #[test]
     fn range_and_history_layers_are_separate_and_respect_missing_points() {
-        use MeasureState::*;
+        use self::MeasureState::*;
         let point = |hz, state, a, b| (hz, visual_point(state, a, b));
         let points = [
             point(100.0, Varying, Some(-2.0), Some(1.0)),

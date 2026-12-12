@@ -176,4 +176,6 @@ pub(super) mod u07q;
 // Link-time contract for production JUCE modules, including external archives.
 #[cfg(not(feature = "u07q"))]
 #[no_mangle]
-pub extern "C" fn kirin_hypha_product_signal_boundary_v1() {}
+pub extern "C" fn kirin_hypha_product_signal_boundary_v1() {
+    let _ = std::panic::catch_unwind(|| ());
+}

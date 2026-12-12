@@ -135,7 +135,12 @@
         );
         let clock = cpp_body(PLUGIN_PROCESSOR_CLOCK_CPP,
                              "KirinHyphaProcessorBase::readHostProcessClock");
-        assert!(body.contains("= readHostProcessClock();"));
+        // B-11157: the f32 callback reuses the clock the f64 product callback already read for the
+        // same block, otherwise it reads the host clock itself.
+        assert!(
+            body.contains("= readHostProcessClock();")
+                || body.contains("? *signalDoubleClock : readHostProcessClock();")
+        );
         assert!(clock.contains(
             "wrapperType == juce::AudioProcessor::wrapperType_AudioUnit\n                    && hypha::clock_source_contract::audioUnitV2UsesRenderTimeline ("
         ));
