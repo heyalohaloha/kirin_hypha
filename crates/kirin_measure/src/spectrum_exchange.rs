@@ -65,17 +65,17 @@ use attack_joining::store_joined_attack;
 #[cfg(test)]
 use codec::{decode_snapshot, SNAPSHOT_MAX_BYTES};
 use codec::{encode_snapshot, read_snapshot, remove_snapshot, write_snapshot};
+use joining::store_joined_perceptual;
 #[cfg(test)]
 use joining::{
     exact_perceptual_differences, newest_exact_difference, newest_exact_perceptual_difference,
+    store_joined_spectrum,
 };
-use joining::{store_joined_perceptual, store_joined_spectrum};
 #[cfg(test)]
 use perceptual_codec::encode_perceptual_snapshot;
 use perceptual_codec::{
     encode_perceptual_snapshot_with_clock, read_perceptual_snapshot, write_perceptual_snapshot,
 };
-
 const REQUEST_RENEW_INTERVAL: Duration = Duration::from_millis(500);
 pub(crate) const REQUEST_LEASE_MS: i64 = 1_500;
 const WARMUP_LIMIT: Duration = Duration::from_secs(2);

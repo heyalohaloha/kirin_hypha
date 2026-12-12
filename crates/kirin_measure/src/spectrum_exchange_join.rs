@@ -1,7 +1,11 @@
 #[path = "spectrum_exchange_lap.rs"]
 mod lap;
-pub(super) use lap::spectrum_pair_has_fresh_unwrapped_windows;
 use lap::LapPair;
+#[path = "spectrum_exchange_handover.rs"]
+mod handover;
+#[cfg(test)]
+pub(super) use handover::store_joined_spectrum;
+pub(super) use handover::{spectrum_handover, SpectrumHandover};
 use std::time::Instant;
 
 use super::{
@@ -161,20 +165,12 @@ fn same_lap_since_presented(
     latest: Option<(i64, i64)>,
     laps: (Option<u64>, Option<u64>),
 ) -> (bool, bool) {
-    let Some(presented) = session.last_presented_end_samples else {
-        session.spectrum_wrap = None;
+    // The last admitted pair is a transport anchor, not a drawing lease.
+    // Losing the displayed endpoint does not mint a fresh first occurrence.
+    let Some(mut sides) = session.spectrum_wrap else {
         return (true, true);
     };
-    let mut sides = session
-        .spectrum_wrap
-        .filter(|sides| sides.presented_end_samples == presented)
-        .unwrap_or(SidesSincePresented {
-            presented_end_samples: presented,
-            post_moved: false,
-            pre_moved: false,
-            presented_laps: laps,
-            observed: None,
-        });
+    let presented = sides.presented_end_samples;
     if let Some((post, pre)) = latest {
         sides.post_moved |= post != presented || laps.0 != sides.presented_laps.0;
         sides.pre_moved |= pre != presented || laps.1 != sides.presented_laps.1;
@@ -196,7 +192,7 @@ fn same_lap_since_presented(
 /// A completed observation whose sender-local lap decreased has left the
 /// old stream. Its first rebuilt FFT can already be on a positive lap.
 /// Missing reads and normal advances are not resets.
-pub(super) fn spectrum_pair_stream_rebuilt(
+fn spectrum_pair_stream_rebuilt(
     session: &PostSession,
     local: Option<&SpectrumHistory>,
     remote: Option<&SpectrumHistory>,
@@ -237,16 +233,16 @@ fn joined_spectrum_status(
     })
 }
 
-pub(super) fn store_joined_spectrum(
+pub(super) fn store_joined_spectrum_at_boundary(
     coordinator: &SpectrumCoordinator,
     session: &mut PostSession,
     now: Instant,
     local: Option<&SpectrumHistory>,
     remote: Option<&SpectrumHistory>,
+    fresh_boundary: bool,
+    stateful_token: (u64, u64),
 ) {
-    // The previous FULL aperture may be the only completed one in a short
-    // loop. Keep its displayed receipt only for the existing lease, never
-    // mistake equal cached PRE/POST endpoints for completion of the new lap.
+    // A previous FULL aperture is lease-bound, not proof of a completed new lap.
     let live_lap = coordinator.runtime.spectrum_transport_lap();
     let full_aperture_retired = local.is_some_and(|history| {
         let Some((frame, lap)) = history.newest().zip(history.transport_lap()) else {
@@ -330,8 +326,7 @@ pub(super) fn store_joined_spectrum(
         advanced(previous.presented_laps.0, laps.0) && advanced(previous.presented_laps.1, laps.1)
     });
     let (same_lap, matching_lap_change) = same_lap_since_presented(session, latest_endpoints, laps);
-    // Run the two-side lap fence first, even when the repeated endpoint will be skipped.
-    // A revoked presentation lease must still follow the ordinary recovery path.
+    // Fence repeated endpoints too: an expired lease follows ordinary recovery.
     if same_lap
         && !new_lap
         && session.last_presented_at.is_some()
@@ -343,9 +338,7 @@ pub(super) fn store_joined_spectrum(
     {
         return;
     }
-    // A worker can complete a short loop between reads and catch up past
-    // the old endpoint. Exact, increasing coordinates are still different
-    // takes when only one side's lap token changed.
+    // Equal endpoints may belong to different laps; fence one-sided wraps.
     let differences = local
         .zip(remote)
         .filter(|_| {
@@ -363,27 +356,31 @@ pub(super) fn store_joined_spectrum(
         let exact_endpoint_is_current =
             latest_endpoints.is_some_and(|(post, pre)| post == endpoint && pre == endpoint);
         if new_lap || session.last_presented_end_samples != Some(endpoint) {
-            let moved_backwards = session
-                .last_presented_end_samples
-                .is_some_and(|previous| endpoint < previous);
-            // PRE and POST workers do not have to publish the first frame of a new transport run
-            // in the same 30 Hz exchange tick. Confirm the backwards boundary from each side's
-            // newest verified endpoint, then restart at their newest exact intersection. Requiring
-            // both newest endpoints to be identical can reject every valid lower frame forever
-            // when the two workers remain one frame apart. A one-sided late result still cannot
-            // cross this gate.
-            let both_sides_moved_backwards = session
-                .last_presented_end_samples
+            let admitted_end = session.spectrum_wrap.map(|pair| pair.presented_end_samples);
+            let moved_backwards = admitted_end.is_some_and(|previous| endpoint < previous);
+            // Confirm both newest endpoints crossed the boundary; publish their exact intersection.
+            let both_sides_moved_backwards = admitted_end
                 .zip(latest_endpoints)
                 .is_some_and(|(previous, (post, pre))| post < previous && pre < previous);
-            if (new_lap && !moved_backwards) || (moved_backwards && both_sides_moved_backwards) {
-                coordinator.store_spectrum_sequence(&differences, local, true);
+            if fresh_boundary
+                || (new_lap && !moved_backwards)
+                || (moved_backwards && both_sides_moved_backwards)
+            {
+                coordinator.store_stamped_spectrum_sequence(
+                    &differences,
+                    local,
+                    true,
+                    stateful_token,
+                );
             } else if !moved_backwards {
-                coordinator.store_spectrum_sequence(&differences, local, false);
+                coordinator.store_stamped_spectrum_sequence(
+                    &differences,
+                    local,
+                    false,
+                    stateful_token,
+                );
             } else {
-                // Keep the prior exact fact only for the bounded presentation lease. If the
-                // second side never crosses the boundary, normal unavailable handling below
-                // remains authoritative instead of freezing the old frame indefinitely.
+                // Retain a prior exact value only on its bounded lease.
                 if session
                     .last_presented_at
                     .is_some_and(|presented| now.duration_since(presented) < PRESENTATION_HOLD)
@@ -411,7 +408,12 @@ pub(super) fn store_joined_spectrum(
             && (can_republish_same_endpoint || session.last_presented_at.is_some())
         {
             if session.last_presented_at.is_none() {
-                coordinator.store_spectrum_sequence(&differences, local, false);
+                coordinator.store_stamped_spectrum_sequence(
+                    &differences,
+                    local,
+                    false,
+                    stateful_token,
+                );
                 session.last_presented_at = Some(now);
                 session.spectrum_wrap = Some(SidesSincePresented {
                     presented_end_samples: endpoint,
@@ -431,8 +433,7 @@ pub(super) fn store_joined_spectrum(
         return;
     }
     if !same_lap {
-        // Retain the rollback boundary, not the expired display lease. The
-        // same endpoint can become available once both sides prove movement.
+        // Keep the rollback boundary, not the expired display lease.
         session.last_presented_at = None;
     }
     let status = joined_spectrum_status(coordinator, session, now, local, remote);

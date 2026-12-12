@@ -6,13 +6,29 @@ use crate::spectrum_runtime::SpectrumHistory;
 use std::sync::{atomic::Ordering, TryLockError};
 
 impl SpectrumCoordinator {
-    /// Publish every retained exact match under one UI publication lock. Never synthesize missing
-    /// points, or expose an older intermediate endpoint while recovering a delayed exchange tick.
+    #[cfg(test)]
     pub(super) fn store_spectrum_sequence(
         &self,
         differences: &[SpectrumDifference],
         post_history: Option<&SpectrumHistory>,
         reset: bool,
+    ) {
+        self.store_stamped_spectrum_sequence(
+            differences,
+            post_history,
+            reset,
+            self.runtime.analysis_clock_token(),
+        );
+    }
+
+    /// Publish every retained exact match under one UI publication lock. Never synthesize missing
+    /// points, or expose an older intermediate endpoint while recovering a delayed exchange tick.
+    pub(super) fn store_stamped_spectrum_sequence(
+        &self,
+        differences: &[SpectrumDifference],
+        post_history: Option<&SpectrumHistory>,
+        reset: bool,
+        stateful_token: (u64, u64),
     ) {
         let mut view = self.view.lock().unwrap_or_else(|p| p.into_inner());
         let continuing = !reset
@@ -53,6 +69,7 @@ impl SpectrumCoordinator {
             analysis_owner_names: Default::default(),
             analysis_occupied_slots: 0,
         };
+        self.stamp_stateful_clock_under_view_lock(stateful_token);
     }
 
     pub fn try_view(&self) -> Option<SpectrumViewSnapshot> {

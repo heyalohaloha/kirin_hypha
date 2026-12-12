@@ -1,5 +1,5 @@
 //! POST local observation and exact PRE/POST join have separate clock authority.
-use super::*;
+use super::{joining::store_joined_spectrum_at_boundary, *};
 use crate::spectrum_runtime::SpectrumHistoryRead;
 
 impl SpectrumCoordinator {
@@ -199,34 +199,7 @@ impl SpectrumCoordinator {
             .and_then(|read| read.window)
             .zip(order_only.and_then(|read| read.window))
             .is_some_and(|(new, old)| new.clock_revision != old.clock_revision);
-        if session.analysis_mode == AnalysisViewMode::Spectrum
-            && spectrum_clock_kind.is_some()
-            // An observed PRE on another coordinate system is already
-            // known to be unaligned; keep POST absolute and do not replace
-            // its unavailable status with a fresh warming request.
-            && !clock_mismatch
-            && !legacy_spectrum_peer
-            && current.spectrum_wrap.is_some()
-            && post_clock_rebuilt
-            && self.runtime.analysis_clock_token() == stateful_token
-            && self.runtime.spectrum_clock_is_current(clock_revision)
-            && self.pair_authority_revision.load(Ordering::Acquire) == current.authority_revision
-        {
-            if crate::spectrum_exchange::joining::spectrum_pair_has_fresh_unwrapped_windows(
-                current,
-                spectrum_local.as_ref(),
-                spectrum_remote.as_ref(),
-            ) {
-                // The same request already has two fresh matching windows
-                // on the new coordinate system. Join those, not the old lease.
-                current.last_presented_at = None;
-                current.last_presented_end_samples = None;
-                current.spectrum_wrap = None;
-            } else {
-                self.rearm_joined_spectrum_request(current);
-                return true;
-            }
-        }
+        let mut fresh_boundary = false;
         if legacy_spectrum_peer {
             // 05 and 06 never renew the displayed pair. The last admitted
             // modern anchor is ordering/provenance only; an intervening old
@@ -287,20 +260,31 @@ impl SpectrumCoordinator {
             }
             current.post_spectrum_receipt = receipt.or(order_only);
             if !clock_mismatch
+                && spectrum_clock_kind.is_some()
                 && self.runtime.analysis_clock_token() == stateful_token
+                && self.runtime.spectrum_clock_is_current(clock_revision)
                 && self.pair_authority_revision.load(Ordering::Acquire)
                     == current.authority_revision
-                && crate::spectrum_exchange::joining::spectrum_pair_stream_rebuilt(
+            {
+                use crate::spectrum_exchange::joining::{spectrum_handover, SpectrumHandover};
+                match spectrum_handover(
                     current,
+                    post_clock_rebuilt,
                     spectrum_local.as_ref(),
                     spectrum_remote.as_ref(),
-                )
-            {
-                // New exact request: the PRE re-arms on its ID and the POST
-                // does not join either side's old completed windows. The next
-                // regular tick publishes the replacement outside this lock.
-                self.rearm_joined_spectrum_request(current);
-                return true;
+                ) {
+                    SpectrumHandover::Keep => {}
+                    SpectrumHandover::FreshPair => {
+                        fresh_boundary = true;
+                        current.last_presented_at = None;
+                        current.last_presented_end_samples = None;
+                        current.spectrum_wrap = None;
+                    }
+                    SpectrumHandover::Rearm => {
+                        self.rearm_joined_spectrum_request(current);
+                        return true;
+                    }
+                }
             }
         }
         if session.analysis_mode == AnalysisViewMode::Spectrum
@@ -333,12 +317,14 @@ impl SpectrumCoordinator {
             self.store_view(SpectrumViewStatus::WarmingUp, None, None);
         }
         match session.analysis_mode {
-            AnalysisViewMode::Spectrum => store_joined_spectrum(
+            AnalysisViewMode::Spectrum => store_joined_spectrum_at_boundary(
                 self,
                 current,
                 now,
                 spectrum_local.as_ref(),
                 spectrum_remote.as_ref(),
+                fresh_boundary,
+                stateful_token,
             ),
             AnalysisViewMode::Perceptual => store_joined_perceptual(
                 self,
@@ -352,10 +338,7 @@ impl SpectrumCoordinator {
             }
             AnalysisViewMode::Absolute => {}
         }
-        if matches!(
-            session.analysis_mode,
-            AnalysisViewMode::Perceptual | AnalysisViewMode::Spectrum
-        ) {
+        if session.analysis_mode == AnalysisViewMode::Perceptual {
             self.stamp_stateful_clock(stateful_token);
         }
         true
