@@ -79,14 +79,21 @@ impl MeterDeltaHistoryExchange {
         if binding.generation != self.time_authority_revision() {
             return Some(Ok(None));
         }
-        Some(delta.time.view(
+        let post_span = self.time_post_span_token();
+        let view = delta.time.view(
             pair,
             delta.time_history.as_deref(),
             resolution,
             lower,
             cutoff,
             capacity,
-        ))
+        );
+        if binding.generation != self.time_authority_revision()
+            || post_span != self.time_post_span_token()
+        {
+            return Some(Ok(None));
+        }
+        Some(view)
     }
 }
 
