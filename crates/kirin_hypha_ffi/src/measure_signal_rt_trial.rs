@@ -15,7 +15,7 @@ use kirin_measure::{
     measure_probe_signal::ProbeTable,
     measure_probe_stages::ProbeStages,
 };
-use std::{num::NonZeroU64, sync::Arc};
+use std::{num::NonZeroU64, sync::Arc, time::Instant};
 
 pub struct SignalTrialParts {
     pub control: SignalTrialControl,
@@ -31,7 +31,7 @@ pub struct SignalTrialControl {
     post_port: SignalControlPort<PreparedSignalPost>,
     pre_start: SignalPreStartControl,
     post_control: SignalPostStopControl,
-    pending_press: Option<SignalExplicitPress>,
+    pending_press: Option<(SignalExplicitPress, Instant)>,
     stopped: bool,
 }
 
@@ -104,8 +104,8 @@ impl SignalTrialControl {
 
     /// One explicit UI action arms POST first. A later render-phase report
     /// cannot create an action of its own.
-    pub fn on_user_start(&mut self, sequence: u64) -> bool {
-        if !self.ready_to_press() || self.pending_press.is_some() {
+    pub fn on_user_start(&mut self, sequence: u64, expires_at: Instant) -> bool {
+        if !self.ready_to_press() || self.pending_press.is_some() || expires_at <= Instant::now() {
             return false;
         }
         let Some(press) = self.pre_start.authorize_user_press(sequence) else {
@@ -114,22 +114,22 @@ impl SignalTrialControl {
         if !self.post_control.request_capture(&press) {
             return false;
         }
-        self.pending_press = Some(press);
+        self.pending_press = Some((press, expires_at));
         true
     }
 
     pub fn service_real_mute(&mut self) {
-        if self.pending_press.is_none() || self.stopped {
+        let Some((_, expires_at)) = self.pending_press.as_ref() else {
             return;
-        }
-        if !self.pre_start.ready_to_press() {
+        };
+        if self.stopped || Instant::now() >= *expires_at || !self.pre_start.ready_to_press() {
             self.stop();
             return;
         }
         if self.relay.observed_by_pre(self.binding).is_none() {
             return;
         }
-        if let Some(press) = self.pending_press.take() {
+        if let Some((press, _)) = self.pending_press.take() {
             if !self.pre_start.request_start(&press) {
                 self.stop();
             }
