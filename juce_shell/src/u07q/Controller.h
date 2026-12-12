@@ -8,6 +8,9 @@ class KirinHyphaProcessorBase;
 
 namespace hypha::u07q
 {
+// Both roles stamp callback entry for qualification, including the passive PRE taps.
+inline Word callbackStartNanos() noexcept { return live_compare::callbackWallNanos(); }
+
 class Controller
 {
 public:
