@@ -325,7 +325,8 @@ impl SignalMeasureWorker {
         let observed_clock = capture.host_span()?;
         let capture_id = capture.capture_id();
         let channels = capture.channels();
-        if capture.binding() != self.binding
+        if !floors.is_usable()
+            || capture.binding() != self.binding
             || capture.sample_rate_hz() != rate
             || !matches!(channels, 1 | 2)
             || self.analysis_channel >= channels
