@@ -115,6 +115,13 @@ impl SpectrumCoordinator {
         }) else {
             return false;
         };
+        // The PRE file read and the session recheck can cross a FULL lease.
+        // A caller's earlier tick time is not evidence that the receipt is fresh.
+        let now = if session.analysis_mode == AnalysisViewMode::Spectrum {
+            now.max(Instant::now())
+        } else {
+            now
+        };
         if current.started_at.is_none() {
             current.started_at = Some(now);
         }
