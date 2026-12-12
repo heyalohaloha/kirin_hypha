@@ -332,14 +332,34 @@ impl MeterDeltaHistoryExchange {
         delta.chain.finish();
     }
 
+    // Pair selection retires the old authority synchronously, before the IO
+    // worker can replace its cached history. Both legacy-format UI readers
+    // must stop returning that old pair's rows as soon as authority changes.
+    fn current_pair_rows(
+        &self,
+        read: impl FnOnce(&MeterHistory) -> Vec<MeterHistoryEntry>,
+    ) -> Vec<MeterHistoryEntry> {
+        let delta = lock_recover(&self.delta);
+        let expected = delta
+            .pair_key()
+            .and_then(|pair| pair.post_binding.as_ref())
+            .map_or(0, |binding| binding.generation);
+        if self.time_authority_revision() != expected {
+            return Vec::new();
+        }
+        let rows = read(&delta.history);
+        if self.time_authority_revision() != expected {
+            return Vec::new();
+        }
+        rows
+    }
+
     pub fn recent(
         &self,
         resolution: MeterHistoryResolution,
         max_entries: usize,
     ) -> Vec<MeterHistoryEntry> {
-        lock_recover(&self.delta)
-            .history
-            .recent(resolution, max_entries)
+        self.current_pair_rows(|history| history.recent(resolution, max_entries))
     }
 
     pub fn recent_decimated(
@@ -348,9 +368,9 @@ impl MeterDeltaHistoryExchange {
         max_entries: usize,
         max_output: usize,
     ) -> Vec<MeterHistoryEntry> {
-        lock_recover(&self.delta)
-            .history
-            .recent_decimated(resolution, max_entries, max_output)
+        self.current_pair_rows(|history| {
+            history.recent_decimated(resolution, max_entries, max_output)
+        })
     }
 
     pub fn reset(&self) {
