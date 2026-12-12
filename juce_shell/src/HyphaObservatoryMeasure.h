@@ -8,6 +8,30 @@ public:
         adoptMeasureMode (mode);
     }
     std::function<void (std::uint8_t)> onMeasureModeChanged;
+    std::function<void (std::uint64_t)> onStopPreTestSignal;
+    void setPreTestSignal (std::uint64_t generation, const juce::String& title, const juce::String& stop)
+    {
+        if (role != Role::pre || (generation == preTestSignalGeneration
+            && (generation == 0 || title == preTestSignal.getButtonText()))) return;
+        const auto wasActive = preTestSignalGeneration != 0;
+        preTestSignalGeneration = generation;
+        if (generation != 0)
+        {
+            if (preTestSignal.getParentComponent() == nullptr)
+            {
+                addChildComponent (preTestSignal);
+                preTestSignal.setComponentID ("measure-pre-test-signal-stop");
+                preTestSignal.onClick = [this] {
+                    if (preTestSignalGeneration != 0 && onStopPreTestSignal)
+                        onStopPreTestSignal (preTestSignalGeneration);
+                };
+            }
+            preTestSignal.setButtonText (title);
+            preTestSignal.setTitle (stop);
+            preTestSignal.setTooltip (stop);
+        }
+        if (wasActive != (generation != 0)) resized();
+    }
 
     void setMeasureStatusCaption (juce::String caption)
     {
@@ -257,6 +281,23 @@ private:
         if (measureResponsePresented() && ! measureDisclosureBlocked && canPinMeasureAb() && onMeasureAbPin)
             onMeasureAbPin (measureAbToken, slot);
     }
+    Button preTestSignal { "", true };
+    std::uint64_t preTestSignalGeneration = 0;
+    bool layoutPreTestSignal (juce::Rectangle<int> besideTitle, juce::Rectangle<int> fallback)
+    {
+        const bool active = preTestSignalGeneration != 0 && ! captureFrame;
+        const bool inHeader = active && besideTitle.getWidth() >= 146;
+        if (active)
+        {
+            auto where = inHeader ? besideTitle.reduced (1, 2) : fallback.reduced (4).removeFromTop (24);
+            preTestSignal.setBounds (where.removeFromLeft (juce::jmin (190, where.getWidth())));
+            preTestSignal.setPresentationContext (presentationContext());
+            preTestSignal.toFront (false);
+        }
+        preTestSignal.setVisible (active);
+        return inHeader;
+    }
+
     Button measureFileButton { "Save result", true };
     std::uint64_t measureFileToken {};
     bool measureFileControlReady {};

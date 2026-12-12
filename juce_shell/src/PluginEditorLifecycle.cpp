@@ -2,6 +2,7 @@
 #include "PluginEditorLu.h"
 #include "HyphaMeterMaterialPreference.h"
 #include "HyphaLocalBlindUiContract.h"
+#include "HyphaLanguage.h"
 
 KirinHyphaEditor::~KirinHyphaEditor()
 {
@@ -80,11 +81,24 @@ void KirinHyphaEditor::timerCallback()
         dropWaitingRequests();
         syncAnalysisDemand();
        #endif
+        observatoryView.setPreTestSignal (0, {}, {});
         observatoryView.setMeasureSound ({}, {});
         observatoryView.clearMeasureAbPresentation();
         observatoryView.setMeasureFilePresentation (0);
         if (measureFileRequest != 0) cancelMeasureResultFile();
         return;
+    }
+    if (! isPost)
+    {
+        const auto pre = processorRef.signalPreReadout();
+        juce::String title;
+        if (pre.generation != 0)
+        {
+            title = hypha::i18n::tr ("TEST SIGNAL");
+            if (pre.peak > 0.f)
+                title += "  " + juce::String (20.0 * std::log10 (pre.peak), 1) + " dBFS";
+        }
+        observatoryView.setPreTestSignal (pre.generation, title, hypha::i18n::tr ("Stop test signal"));
     }
     const bool measureShown = observatoryView.measurePanelVisible();
     if (measureShown) observatoryView.restoreMeasureMode (processorRef.measureModePreference());

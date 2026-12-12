@@ -138,6 +138,21 @@ std::uint8_t KirinHyphaProcessorBase::writeMeasureFile (std::uint64_t request, s
     return KIRIN_MEASURE_FILE_STALE;
 }
 
+hypha::signal_measure::NativeCallback::PreReadout KirinHyphaProcessorBase::signalPreReadout() noexcept
+{
+    if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+        role == Role::Pre && manager != nullptr && manager->isThisTheMessageThread())
+        return signalMeasureCallback.preReadout (hypha::live_compare::callbackWallNanos());
+    return {};
+}
+
+void KirinHyphaProcessorBase::stopSignalFromPre (std::uint64_t generation) noexcept
+{
+    if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+        role == Role::Pre && manager != nullptr && manager->isThisTheMessageThread())
+        signalMeasureCallback.stopFromPre (generation);
+}
+
 bool KirinHyphaProcessorBase::signalUserCanStart() noexcept
 {
     return role == Role::Post && measureModePreference() == 2u
