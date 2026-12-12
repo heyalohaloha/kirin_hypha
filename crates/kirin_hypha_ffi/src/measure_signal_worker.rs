@@ -1,6 +1,10 @@
 //! Non-RT consumer of an already admitted SIGNAL capture; no audio activation.
 use std::num::{NonZeroU32, NonZeroU64};
-use std::sync::atomic::Ordering;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
+use std::time::Instant;
 
 use kirin_measure::{
     measure_completed_document::{
@@ -17,7 +21,9 @@ use kirin_measure::{
 };
 
 use super::{
-    post_capture::{FinishedPostCapture, PostCapturePoll, PostCaptureReader},
+    post_capture::{
+        self, FinishedPostCapture, PostCapturePoll, PostCaptureReader, PostCaptureSpec, PostIngress,
+    },
     MeasureCompletion, MeasureCompletionError,
 };
 
@@ -59,6 +65,7 @@ pub struct SignalMeasureWorker {
     next_repeat: Option<SignalRepeat>,
     observed: Vec<QualifiedSignalTake>,
     max_lag_frames: usize,
+    channels: Option<usize>,
     prior: Option<(ProbeRenderClock, i64)>,
     expected_digest: [u8; 32],
     comparison_epoch: NonZeroU64,
@@ -96,10 +103,10 @@ impl SignalMeasureWorker {
             || context.plan.signal != Some(SignalKind::Sweep)
             || context.plan.repeats != 3
             || context.sample_rate_hz != reference.rate_hz()
-            || context
+            || !context
                 .plan
                 .build_recorded_probe_reference(context.sample_rate_hz)
-                .map_or(true, |planned| planned.program_digest() != expected_digest)
+                .is_ok_and(|planned| planned.program_digest() == expected_digest)
             || context.plan.recorded_capture_frames()
                 != u64::try_from(reference.samples().len()).ok()
             || reference.sync_frames() == 0
@@ -116,10 +123,54 @@ impl SignalMeasureWorker {
             next_repeat: None,
             observed: Vec::with_capacity(3),
             max_lag_frames: max_lag_frames.get() as usize,
+            channels: None,
             prior: Some(safety_write.range()),
             expected_digest,
             comparison_epoch,
         })
+    }
+
+    /// Reserve the bounded transport for an already authorized repeat without
+    /// enabling native audio or changing the separate host/mute permission.
+    pub fn prepare_repeat(
+        &mut self,
+        capture_id: NonZeroU64,
+        channels: usize,
+        expected_frames: u64,
+        deadline: Instant,
+        callback_watermark_ns: Arc<AtomicU64>,
+    ) -> Option<PostIngress> {
+        let owner = self.completion.as_ref()?;
+        if self.next_repeat.is_some()
+            || self.observed.len() >= 3
+            || self.channels.is_some_and(|prior| prior != channels)
+            || self
+                .observed
+                .iter()
+                .any(|take| take.repeat.capture_id == capture_id)
+        {
+            return None;
+        }
+        let minimum = self
+            .reference
+            .samples()
+            .len()
+            .checked_add(self.max_lag_frames)?;
+        if expected_frames < u64::try_from(minimum).ok()? {
+            return None;
+        }
+        let (ingress, reader, _) = post_capture::prepare(PostCaptureSpec {
+            binding: self.binding,
+            capture_id,
+            channels,
+            expected_frames,
+            rate: owner.context.sample_rate_hz,
+            callback_watermark_ns,
+            owner_live: Arc::clone(&owner.active),
+            deadline,
+        })?;
+        self.install_repeat(SignalRepeat::new(reader, self.binding))
+            .then_some(ingress)
     }
 
     pub fn install_repeat(&mut self, repeat: SignalRepeat) -> bool {
@@ -180,6 +231,7 @@ impl SignalMeasureWorker {
             return self.analysis_failed();
         }
         self.prior = Some(emitted.range());
+        self.channels = Some(capture.channels());
         self.observed.push(observed);
         SignalWorkerTurn::Observed
     }
@@ -198,6 +250,7 @@ impl SignalMeasureWorker {
         if capture.binding() != self.binding
             || capture.sample_rate_hz() != rate
             || !matches!(channels, 1 | 2)
+            || self.channels.is_some_and(|prior| prior != channels)
             || self
                 .observed
                 .iter()
@@ -298,7 +351,6 @@ impl SignalMeasureWorker {
                     take.pcm_from_pre_start
                         .get(start..start.checked_add(source.len())?)?,
                     owner.context.sample_rate_hz,
-                    whole,
                     delay,
                     take.floors,
                 )

@@ -259,16 +259,16 @@ impl DevMeasureProbeReservation {
         {
             return None;
         }
-        let (ingress, reader, lease) = post_ingress::prepare(
-            self.binding,
+        let (ingress, reader, lease) = post_ingress::prepare(post_ingress::PostCaptureSpec {
+            binding: self.binding,
             capture_id,
             channels,
-            capture_frames,
-            self.sample_rate_hz,
-            Arc::clone(&self.callback_watermark_ns),
-            Arc::clone(&self.owner_live),
-            capture_deadline,
-        )?;
+            expected_frames: capture_frames,
+            rate: self.sample_rate_hz,
+            callback_watermark_ns: Arc::clone(&self.callback_watermark_ns),
+            owner_live: Arc::clone(&self.owner_live),
+            deadline: capture_deadline,
+        })?;
         // The run's observed layout is fixed by its first admitted repeat.
         // A different mono/stereo layout needs a new owner-issued ticket.
         self.capture_channels = Some(channels);

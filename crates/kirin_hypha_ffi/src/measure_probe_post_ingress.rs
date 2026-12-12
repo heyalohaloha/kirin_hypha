@@ -37,6 +37,7 @@ pub(crate) struct PostRepeatLease {
     clock_source: AtomicU8,
 }
 
+#[cfg(all(debug_assertions, feature = "measure-dev-boundary"))]
 pub(crate) enum RepeatProgress {
     Active,
     Ended { complete: bool },
@@ -65,6 +66,7 @@ impl PostRepeatLease {
         }
     }
 
+    #[cfg(all(debug_assertions, feature = "measure-dev-boundary"))]
     pub(crate) fn progress(&self) -> RepeatProgress {
         self.expire();
         let phase = self.phase.load(Ordering::Acquire);
@@ -163,18 +165,32 @@ pub enum PostCapturePoll {
     Ready(FinishedPostCapture),
 }
 
+pub(crate) struct PostCaptureSpec {
+    pub(crate) binding: ProbeRunBinding,
+    pub(crate) capture_id: NonZeroU64,
+    pub(crate) channels: usize,
+    pub(crate) expected_frames: u64,
+    pub(crate) rate: u32,
+    pub(crate) callback_watermark_ns: Arc<AtomicU64>,
+    pub(crate) owner_live: Arc<AtomicBool>,
+    pub(crate) deadline: Instant,
+}
+
 /// Non-RT only, for one exact repeat and its POST processor. Read and write
 /// must never share a thread. Retire both halves off the audio thread.
 pub(crate) fn prepare(
-    binding: ProbeRunBinding,
-    capture_id: NonZeroU64,
-    channels: usize,
-    expected_frames: u64,
-    rate: u32,
-    callback_watermark_ns: Arc<AtomicU64>,
-    owner_live: Arc<AtomicBool>,
-    deadline: Instant,
+    spec: PostCaptureSpec,
 ) -> Option<(PostIngress, PostCaptureReader, Arc<PostRepeatLease>)> {
+    let PostCaptureSpec {
+        binding,
+        capture_id,
+        channels,
+        expected_frames,
+        rate,
+        callback_watermark_ns,
+        owner_live,
+        deadline,
+    } = spec;
     if Instant::now() >= deadline
         || !owner_live.load(Ordering::Acquire)
         || !(1..=2).contains(&channels)
@@ -423,6 +439,7 @@ impl Drop for PostIngress {
     }
 }
 
+#[cfg(all(debug_assertions, feature = "measure-dev-boundary"))]
 impl PostCaptureReader {
     pub(crate) fn lease_live(&self, lease: &Arc<PostRepeatLease>) -> Option<bool> {
         Arc::ptr_eq(&self.state, lease).then(|| Instant::now() < self.state.deadline)
