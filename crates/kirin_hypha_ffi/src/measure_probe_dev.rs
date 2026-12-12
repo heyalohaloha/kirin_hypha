@@ -25,8 +25,7 @@ use kirin_measure::{
 
 use crate::measure_display_ffi::{KirinMeasureDisplayOwner, MeasureCompletion};
 
-#[path = "measure_probe_post_ingress.rs"]
-pub mod post_ingress;
+pub use crate::measure_display_ffi::post_capture as post_ingress;
 use post_ingress::{FinishedPostCapture, PostCapturePoll, PostCaptureReader};
 #[path = "measure_probe_dev_pilot.rs"]
 mod pilot;
