@@ -234,19 +234,28 @@ pub(super) fn store_joined_spectrum(
     // The previous FULL aperture may be the only completed one in a short
     // loop. Keep its displayed receipt only for the existing lease, never
     // mistake equal cached PRE/POST endpoints for completion of the new lap.
+    let live_lap = coordinator.runtime.spectrum_transport_lap();
     let full_aperture_retired = local.is_some_and(|history| {
-        history
-            .newest()
-            .is_some_and(|frame| frame.scope == SpectrumScope::Full)
-            && history
-                .transport_lap()
-                .is_some_and(|lap| lap != coordinator.runtime.spectrum_transport_lap())
+        let Some((frame, lap)) = history.newest().zip(history.transport_lap()) else {
+            return false;
+        };
+        let immediate_completion = lap.checked_add(1) == Some(live_lap)
+            && session.post_spectrum_receipt.is_some_and(|receipt| {
+                receipt.end_samples == frame.presentation_end_samples
+                    && now.saturating_duration_since(receipt.written_at) < PRESENTATION_HOLD
+            });
+        frame.scope == SpectrumScope::Full
+            && live_lap > 0
+            && lap != live_lap
+            && !immediate_completion
     });
-    if full_aperture_retired
-        && session
+    if full_aperture_retired {
+        if session
             .last_presented_at
-            .is_none_or(|presented| now.saturating_duration_since(presented) >= PRESENTATION_HOLD)
-    {
+            .is_some_and(|presented| now.saturating_duration_since(presented) < PRESENTATION_HOLD)
+        {
+            return;
+        }
         session.last_presented_at = None;
         coordinator.store_spectrum_view(SpectrumViewStatus::Unavailable, None, None);
         return;

@@ -195,7 +195,7 @@ impl SpectrumCoordinator {
         };
         let clock = self.runtime.analysis_clock_token();
         let mut completed = None;
-        let spectrum_current = |completed: Option<(u64, bool, Instant)>| {
+        let spectrum_current = |completed: Option<(u64, bool, Option<Instant>)>| {
             let Some((lap, full, written_at)) = completed else {
                 return false;
             };
@@ -205,8 +205,9 @@ impl SpectrumCoordinator {
                 && (live_lap == lap
                     || (full
                         && lap.checked_add(1) == Some(live_lap)
-                        && self.clock_now().saturating_duration_since(written_at)
-                            < PRESENTATION_HOLD))
+                        && written_at.is_some_and(|at| {
+                            self.clock_now().saturating_duration_since(at) < PRESENTATION_HOLD
+                        })))
         };
         let (newest_end, bytes, expected_epoch) = match analysis_mode {
             AnalysisViewMode::Spectrum => {
@@ -216,7 +217,7 @@ impl SpectrumCoordinator {
                 let SpectrumHistoryRead::Ready {
                     history,
                     clock: Some(clock_kind),
-                    written_at: Some(written_at),
+                    written_at,
                     ..
                 } = self.runtime.read_history_for_exchange()
                 else {
