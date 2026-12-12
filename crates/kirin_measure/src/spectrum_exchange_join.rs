@@ -231,6 +231,27 @@ pub(super) fn store_joined_spectrum(
     local: Option<&SpectrumHistory>,
     remote: Option<&SpectrumHistory>,
 ) {
+    // The previous FULL aperture may be the only completed one in a short
+    // loop. Keep its displayed receipt only for the existing lease, never
+    // mistake equal cached PRE/POST endpoints for completion of the new lap.
+    let full_aperture_retired = local.is_some_and(|history| {
+        history
+            .newest()
+            .is_some_and(|frame| frame.scope == SpectrumScope::Full)
+            && history
+                .transport_lap()
+                .is_some_and(|lap| lap != coordinator.runtime.spectrum_transport_lap())
+    });
+    if full_aperture_retired
+        && session
+            .last_presented_at
+            .is_none_or(|presented| now.saturating_duration_since(presented) >= PRESENTATION_HOLD)
+    {
+        session.last_presented_at = None;
+        coordinator.store_spectrum_view(SpectrumViewStatus::Unavailable, None, None);
+        return;
+    }
+
     let latest = local
         .and_then(SpectrumHistory::newest)
         .zip(remote.and_then(SpectrumHistory::newest));
