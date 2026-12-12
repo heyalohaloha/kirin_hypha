@@ -55,8 +55,9 @@ void KirinHyphaEditor::cancelMeasureResultFile()
 
 void KirinHyphaEditor::chooseMeasureResultFile (std::uint64_t presentation)
 {
-    if (! isPost || ! observatoryView.acceptsMeasureFilePresentation (presentation) || measureFileRequest != 0
-        || informationBlockedByBlind()) return;
+    const auto showing = isVisible() && (getPeer() == nullptr || isShowing());
+    if (! isPost || ! showing || ! observatoryView.acceptsMeasureFilePresentation (presentation)
+        || measureFileRequest != 0 || informationBlockedByBlind()) return;
     const auto modeGeneration = observatoryView.measureFileModeGeneration();
     std::uint64_t request = 0;
     const auto prepared = processorRef.prepareMeasureFile (presentation, request);
