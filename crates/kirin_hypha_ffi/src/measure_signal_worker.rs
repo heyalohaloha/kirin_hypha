@@ -10,7 +10,7 @@ use kirin_measure::{
     measure_completed_document::{
         completed_response_metric, CompletedLocalMeasurement, CompletedRepeat,
     },
-    measure_export::{SignalKind, Source},
+    measure_export::{Metric, PlotEvidence, SignalKind, Source},
     measure_probe_delay::{consistent_pilot_takes, PilotTake},
     measure_probe_gate::{ProbeRenderClock, ProbeRunBinding, ProbeSpanExpectation},
     measure_probe_response::{QualifiedSweepObservation, SweepNoiseFloor},
@@ -69,6 +69,40 @@ pub struct SignalMeasureWorker {
     prior: Option<(ProbeRenderClock, i64)>,
     expected_digest: [u8; 32],
     comparison_epoch: NonZeroU64,
+}
+
+fn select_requested_points(
+    mut metric: Metric,
+    frequencies: &[f64],
+    expected_points: NonZeroU32,
+) -> Option<Metric> {
+    if !frequencies.is_empty() {
+        let mut indices = Vec::with_capacity(frequencies.len());
+        for frequency in frequencies {
+            // The canonical plan can select native FFT points, not invent
+            // a measurement between two observed bins.
+            indices.push(
+                metric
+                    .curve
+                    .binary_search_by(|point| point.frequency_hz.total_cmp(frequency))
+                    .ok()?,
+            );
+        }
+        indices.sort_unstable();
+        indices.dedup();
+        if indices.len() != frequencies.len() {
+            return None;
+        }
+        metric.curve = indices
+            .into_iter()
+            .map(|index| metric.curve[index].clone())
+            .collect();
+    }
+    (metric.curve.len() == expected_points.get() as usize
+        && metric.curve.iter().any(|point| {
+            point.value.is_some() || matches!(point.evidence, Some(PlotEvidence::Varying { .. }))
+        }))
+    .then_some(metric)
 }
 
 impl Drop for SignalMeasureWorker {
@@ -361,7 +395,13 @@ impl SignalMeasureWorker {
                 .ok()
                 .flatten()
         })();
-        let Some(metric) = selected else {
+        let Some(metric) = selected.and_then(|metric| {
+            select_requested_points(
+                metric,
+                &owner.context.plan.frequencies_hz,
+                owner.planned_points,
+            )
+        }) else {
             owner.fail(RunFailure::AnalysisFailed);
             return Err(MeasureCompletionError::Retired);
         };
