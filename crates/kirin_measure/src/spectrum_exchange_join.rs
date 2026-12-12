@@ -1,7 +1,9 @@
 #[path = "spectrum_exchange_lap.rs"]
 mod lap;
-pub(super) use lap::spectrum_pair_has_fresh_unwrapped_windows;
 use lap::LapPair;
+#[path = "spectrum_exchange_handover.rs"]
+mod handover;
+pub(super) use handover::{spectrum_handover, SpectrumHandover};
 use std::time::Instant;
 
 use super::{
@@ -196,7 +198,7 @@ fn same_lap_since_presented(
 /// A completed observation whose sender-local lap decreased has left the
 /// old stream. Its first rebuilt FFT can already be on a positive lap.
 /// Missing reads and normal advances are not resets.
-pub(super) fn spectrum_pair_stream_rebuilt(
+fn spectrum_pair_stream_rebuilt(
     session: &PostSession,
     local: Option<&SpectrumHistory>,
     remote: Option<&SpectrumHistory>,

@@ -64,20 +64,17 @@ impl LapPair {
 
 /// Both exact producers have demonstrably emitted a new, unwrapped window
 /// under the current request. Neither old origin can confirm a handover.
-pub(in crate::spectrum_exchange) fn spectrum_pair_has_fresh_unwrapped_windows(
+pub(super) fn spectrum_pair_has_fresh_unwrapped_windows(
     session: &PostSession,
-    local: Option<&SpectrumHistory>,
-    remote: Option<&SpectrumHistory>,
+    post: &SpectrumHistory,
+    pre: &SpectrumHistory,
 ) -> bool {
-    let Some((post, pre)) = local.zip(remote) else {
-        return false;
-    };
     let Some(previous) = session.spectrum_wrap.and_then(|window| window.observed) else {
         return false;
     };
     LapPair::observe(post, pre).is_some_and(|current| current.both_fresh_unwrapped_from(previous))
-        && post.newest().zip(pre.newest()).is_some_and(|(post, pre)| {
-            post.presentation_end_samples == pre.presentation_end_samples
-                && post.compatible_with(pre)
+        && post.frames().rev().any(|post_frame| {
+            pre.matching_presentation_end(post_frame.presentation_end_samples)
+                .is_some_and(|pre_frame| post_frame.compatible_with(pre_frame))
         })
 }
