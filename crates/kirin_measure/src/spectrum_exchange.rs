@@ -83,7 +83,6 @@ const REQUEST_RENEW_INTERVAL: Duration = Duration::from_millis(500);
 pub(crate) const REQUEST_LEASE_MS: i64 = 1_500;
 const WARMUP_LIMIT: Duration = Duration::from_secs(2);
 const PRESENTATION_HOLD: Duration = Duration::from_millis(REQUEST_LEASE_MS as u64);
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SpectrumTarget {
     pub pre_instance_id: String,
@@ -156,6 +155,7 @@ struct PostSpectrumReceipt {
     end_samples: i64,
     written_at: Instant,
     read_started_at: Instant,
+    window_valid: bool,
 }
 #[derive(Clone)]
 struct PostSession {

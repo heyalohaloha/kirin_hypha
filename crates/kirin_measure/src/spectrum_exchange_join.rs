@@ -248,7 +248,8 @@ pub(super) fn store_joined_spectrum(
         };
         let immediate_completion = lap.checked_add(1) == Some(live_lap)
             && session.post_spectrum_receipt.is_some_and(|receipt| {
-                receipt.end_samples == frame.presentation_end_samples
+                receipt.window_valid
+                    && receipt.end_samples == frame.presentation_end_samples
                     && now.saturating_duration_since(receipt.written_at) < PRESENTATION_HOLD
             });
         frame.scope == SpectrumScope::Full
