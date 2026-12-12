@@ -218,10 +218,19 @@ pub(super) fn store_joined_spectrum(
         local.and_then(SpectrumHistory::transport_lap),
         remote.and_then(SpectrumHistory::transport_lap),
     );
+    let new_lap = session.spectrum_wrap.is_some_and(|previous| {
+        let advanced = |old: Option<u64>, next: Option<u64>| {
+            next.zip(old).is_some_and(|(next, old)| next > old)
+        };
+        // Each side owns its ordinal. An observed rise by both is required;
+        // the wire also carries older sender-local tokens, not shared counts.
+        advanced(previous.presented_laps.0, laps.0) && advanced(previous.presented_laps.1, laps.1)
+    });
     let (same_lap, matching_lap_change) = same_lap_since_presented(session, latest_endpoints, laps);
     // Run the two-side lap fence first, even when the repeated endpoint will be skipped.
     // A revoked presentation lease must still follow the ordinary recovery path.
     if same_lap
+        && !new_lap
         && session.last_presented_at.is_some()
         && latest.is_some_and(|(post, pre)| {
             session.last_presented_end_samples == Some(post.presentation_end_samples)
@@ -236,7 +245,13 @@ pub(super) fn store_joined_spectrum(
     // takes when only one side's lap token changed.
     let differences = local
         .zip(remote)
-        .filter(|_| matching_lap_change)
+        .filter(|_| {
+            matching_lap_change
+                && (new_lap
+                    || session
+                        .spectrum_wrap
+                        .is_none_or(|previous| (laps.0, laps.1) == previous.presented_laps))
+        })
         .map_or_else(Vec::new, |(post, pre)| {
             exact_spectrum_differences(post, pre)
         });
@@ -244,7 +259,7 @@ pub(super) fn store_joined_spectrum(
         let endpoint = difference.presentation_end_samples;
         let exact_endpoint_is_current =
             latest_endpoints.is_some_and(|(post, pre)| post == endpoint && pre == endpoint);
-        if session.last_presented_end_samples != Some(endpoint) {
+        if new_lap || session.last_presented_end_samples != Some(endpoint) {
             let moved_backwards = session
                 .last_presented_end_samples
                 .is_some_and(|previous| endpoint < previous);
@@ -258,7 +273,7 @@ pub(super) fn store_joined_spectrum(
                 .last_presented_end_samples
                 .zip(latest_endpoints)
                 .is_some_and(|(previous, (post, pre))| post < previous && pre < previous);
-            if moved_backwards && both_sides_moved_backwards {
+            if (new_lap && !moved_backwards) || (moved_backwards && both_sides_moved_backwards) {
                 coordinator.store_spectrum_sequence(&differences, local, true);
             } else if !moved_backwards {
                 coordinator.store_spectrum_sequence(&differences, local, false);

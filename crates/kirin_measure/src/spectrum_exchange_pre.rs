@@ -181,7 +181,13 @@ impl SpectrumCoordinator {
         analysis_mode: AnalysisViewMode,
         instance_dir: &Path,
     ) -> bool {
-        let clock_revision = self.runtime.spectrum_clock_revision();
+        let clock = self.runtime.analysis_clock_token();
+        let lap = self.runtime.spectrum_transport_lap();
+        let spectrum_current = || {
+            self.runtime.spectrum_clock_is_current(clock.0)
+                && self.runtime.analysis_clock_token() == clock
+                && self.runtime.spectrum_transport_lap() == lap
+        };
         let (newest_end, bytes, expected_epoch) = match analysis_mode {
             AnalysisViewMode::Spectrum => {
                 if self.runtime.spectrum_clock_kind().is_none() {
@@ -191,6 +197,9 @@ impl SpectrumCoordinator {
                 else {
                     return true;
                 };
+                if !spectrum_current() || history.transport_lap() != Some(lap) {
+                    return true;
+                }
                 (
                     history.newest().map(|frame| frame.presentation_end_samples),
                     encode_snapshot(request_id, clock_kind, &history),
@@ -263,15 +272,15 @@ impl SpectrumCoordinator {
             }) else {
                 return false;
             };
-            if analysis_mode == AnalysisViewMode::Spectrum
-                && self
-                    .pre_spectrum_clock_revision
-                    .swap(clock_revision, Ordering::AcqRel)
-                    != clock_revision
-            {
-                current.last_written_end = None;
-                current.last_write_attempt_end = None;
-                current.last_write_attempt_at = None;
+            if analysis_mode == AnalysisViewMode::Spectrum {
+                let Ok(mut key) = self.pre_spectrum_publication.try_lock() else {
+                    return false;
+                };
+                if key.replace((clock, lap)) != Some((clock, lap)) {
+                    current.last_written_end = None;
+                    current.last_write_attempt_end = None;
+                    current.last_write_attempt_at = None;
+                }
             }
             if current.last_written_end == Some(newest_end) {
                 return true;
@@ -289,9 +298,7 @@ impl SpectrumCoordinator {
         if !publish {
             return true;
         }
-        if analysis_mode == AnalysisViewMode::Spectrum
-            && !self.runtime.spectrum_clock_is_current(clock_revision)
-        {
+        if analysis_mode == AnalysisViewMode::Spectrum && !spectrum_current() {
             return false;
         }
         let write_started = self.clock_now();
@@ -320,9 +327,7 @@ impl SpectrumCoordinator {
         let request_is_live = self.clock_now().saturating_duration_since(write_started)
             <= PRESENTATION_HOLD
             && self.pre_request_is_live(instance_dir, pre_instance_id, request_id);
-        if analysis_mode == AnalysisViewMode::Spectrum
-            && !self.runtime.spectrum_clock_is_current(clock_revision)
-        {
+        if analysis_mode == AnalysisViewMode::Spectrum && !spectrum_current() {
             // The completed IO wrote facts cloned under retired authority. Remove only this
             // request's result; returning to the same endpoint must perform a fresh write.
             self.remove_retired_spectrum_result(request_id, instance_dir);
@@ -342,9 +347,7 @@ impl SpectrumCoordinator {
         }) else {
             return false;
         };
-        if analysis_mode == AnalysisViewMode::Spectrum
-            && !self.runtime.spectrum_clock_is_current(clock_revision)
-        {
+        if analysis_mode == AnalysisViewMode::Spectrum && !spectrum_current() {
             drop(slot);
             self.remove_retired_spectrum_result(request_id, instance_dir);
             return false;

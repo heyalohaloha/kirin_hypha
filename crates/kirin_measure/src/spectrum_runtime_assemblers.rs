@@ -21,6 +21,7 @@ pub(super) struct SpectrumAssembler {
     next_position: Option<i64>,
     generation: u64,
     continuity: u64,
+    transport_lap: u64,
 }
 
 impl SpectrumAssembler {
@@ -42,11 +43,16 @@ impl SpectrumAssembler {
             next_position: None,
             generation: 0,
             continuity: crate::spectrum_mid_side::next_mid_side_continuity(),
+            transport_lap: 0,
         }
     }
 
     pub(super) fn segment(&self) -> u64 {
         self.continuity
+    }
+
+    pub(super) fn transport_lap(&self) -> u64 {
+        self.transport_lap
     }
 
     pub(super) fn window_is_short(&self) -> bool {
@@ -58,9 +64,16 @@ impl SpectrumAssembler {
             self.reset();
             return false;
         }
-        if self.generation != generation || self.next_position.is_some_and(|next| next != start) {
+        if self.generation != generation {
             self.reset();
             self.generation = generation;
+        } else if let Some(previous) = self.next_position.filter(|&next| next != start) {
+            let lap = self
+                .transport_lap
+                .saturating_add(u64::from(start < previous));
+            self.reset();
+            self.generation = generation;
+            self.transport_lap = lap;
         }
         self.next_position = Some(start);
         true
@@ -130,6 +143,7 @@ impl SpectrumAssembler {
 
     pub(super) fn reset(&mut self) {
         self.continuity = crate::spectrum_mid_side::next_mid_side_continuity();
+        self.transport_lap = 0;
         self.write_index = 0;
         self.filled = 0;
         self.next_position = None;
