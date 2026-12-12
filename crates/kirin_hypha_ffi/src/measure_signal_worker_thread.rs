@@ -27,7 +27,7 @@ enum Command {
     },
     Written(Box<SignalWrittenProof>),
     Finish(
-        CompletedLocalMeasurement,
+        Box<CompletedLocalMeasurement>,
         mpsc::Sender<Result<(), MeasureCompletionError>>,
     ),
 }
@@ -115,19 +115,26 @@ impl SignalWorkerHandle {
     }
 
     /// Only a controller that observed the three real outcomes should request completion.
+    /// A busy/closed mailbox returns the same report metadata for an explicit retry.
     pub fn request_finish(
         &self,
-        document: CompletedLocalMeasurement,
-    ) -> Option<Receiver<Result<(), MeasureCompletionError>>> {
+        document: Box<CompletedLocalMeasurement>,
+    ) -> Result<Receiver<Result<(), MeasureCompletionError>>, Box<CompletedLocalMeasurement>> {
         if self.observed_repeats() != 3 {
-            return None;
+            return Err(document);
         }
+        let Some(command) = self.command.as_ref() else {
+            return Err(document);
+        };
         let (reply, receipt) = mpsc::channel();
-        self.command
-            .as_ref()?
-            .try_send(Command::Finish(document, reply))
-            .ok()?;
-        Some(receipt)
+        match command.try_send(Command::Finish(document, reply)) {
+            Ok(()) => Ok(receipt),
+            Err(
+                TrySendError::Full(Command::Finish(document, _))
+                | TrySendError::Disconnected(Command::Finish(document, _)),
+            ) => Err(document),
+            Err(_) => unreachable!("try_send returns precisely the submitted command"),
+        }
     }
 
     /// Teardown only, off the audio thread. A dropped result receiver does
@@ -193,7 +200,7 @@ fn run(
                 written = Some(proof);
             }
             Ok(Command::Finish(document, reply)) => {
-                let _ = reply.send(worker.finish(document));
+                let _ = reply.send(worker.finish(*document));
                 return;
             }
             Err(RecvTimeoutError::Disconnected) => return,
