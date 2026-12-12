@@ -1,8 +1,9 @@
 //! One selected RUN from the existing RUN summary, not session-wide totals.
 use super::{Metadata, WatchMetadata, WatchView};
+use crate::meter_session::MeterSession;
 use serde::Serialize;
 use std::{
-    sync::Arc,
+    sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
 
@@ -61,6 +62,7 @@ impl Receipt {
 pub(super) struct StampedRun {
     at: Instant,
     receipt: Receipt,
+    session: Weak<Mutex<MeterSession>>,
     json: String,
 }
 impl RunSummaryInput {
@@ -119,7 +121,11 @@ impl RunSummaryInput {
     }
 }
 impl WatchMetadata {
-    pub fn observe_run_summary(&self, input: Option<RunSummaryInput>) {
+    pub fn observe_run_summary(
+        &self,
+        input: Option<RunSummaryInput>,
+        session: Option<&Arc<Mutex<MeterSession>>>,
+    ) {
         let Ok(mut row) = self.inner.lock() else {
             return;
         };
@@ -128,7 +134,7 @@ impl WatchMetadata {
             && !self.blind_barrier.load(super::Ordering::Acquire)
             && row.view.is_some_and(WatchView::is_run_summary);
         let prior = row.meter_run_summary.as_deref();
-        if let Some(input) = input.filter(|_| allowed) {
+        if let Some((input, session)) = input.filter(|_| allowed).zip(session) {
             let receipt = Receipt {
                 epoch: input.epoch,
                 generation: input.generation,
@@ -154,7 +160,12 @@ impl WatchMetadata {
                 let at = same_end.map_or_else(Instant::now, |p| p.at);
                 let row = Arc::make_mut(&mut row);
                 row.last_meter_run_summary = Some(receipt);
-                row.meter_run_summary = Some(Arc::new(StampedRun { at, receipt, json }));
+                row.meter_run_summary = Some(Arc::new(StampedRun {
+                    at,
+                    receipt,
+                    session: Arc::downgrade(session),
+                    json,
+                }));
                 return;
             }
         }
@@ -171,10 +182,27 @@ pub(super) fn append(wire: &mut String, row: &Metadata, now: Instant, max: usize
         return;
     };
     const KEY: &str = ",\"meter_run_summary\":";
-    if age < Duration::from_millis(1500) && wire.len() + KEY.len() + p.json.len() <= max {
-        wire.pop();
-        wire.push_str(KEY);
-        wire.push_str(&p.json);
-        wire.push('}');
+    if age >= Duration::from_millis(1500) || wire.len() + KEY.len() + p.json.len() > max {
+        return;
     }
+    // A seek can retire the run while the editor still holds its last summary.
+    // The writer needs a fresh receipt, not just the editor's cached deadline.
+    let current = p.session.upgrade().and_then(|session| {
+        let session = session.try_lock().ok()?;
+        session.current_time_run()
+    });
+    if !current.is_some_and(|(span, run, observed)| {
+        span.epoch == p.receipt.epoch
+            && span.generation == p.receipt.generation
+            && run == p.receipt.run
+            && observed
+                .checked_sub(p.receipt.end)
+                .is_some_and(|lag| lag <= u64::from(span.sample_rate) * 2)
+    }) {
+        return;
+    }
+    wire.pop();
+    wire.push_str(KEY);
+    wire.push_str(&p.json);
+    wire.push('}');
 }
