@@ -25,11 +25,15 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<double>& buffer, j
     juce::ScopedNoDenormals noDenormals;
     const int channels = getTotalNumInputChannels(), frames = buffer.getNumSamples();
     for (int ch = channels; ch < getTotalNumOutputChannels(); ++ch) buffer.clear (ch, 0, frames);
-    if (hyphaHandle == nullptr) return;
+    if (hyphaHandle == nullptr)
+    {
+        signalMeasureCallback.withoutUsableNativePath (buffer, role == Role::Post);
+        return;
+    }
     if (channels < 1 || channels > 2 || channels != precisionScratchChannels
         || buffer.getNumChannels() < channels || frames > precisionScratchFrames)
     {
-        if (signalMeasureCallback.hasPrepared() && signalMeasureCallback.withoutFloatPath (buffer, role == Role::Post))
+        if (signalMeasureCallback.hasPrepared() && signalMeasureCallback.withoutUsableNativePath (buffer, role == Role::Post))
         {
             kirin_hypha_set_signal_state (hyphaHandle, KIRIN_SIGNAL_STATE_INACTIVE);
             feedNoMeasurement (static_cast<std::uint32_t> (channels > 0 ? channels : 0));

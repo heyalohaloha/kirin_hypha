@@ -48,7 +48,10 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
     // Not locked on the audio thread: JUCE suspends processing around prepare/release,
     // so hyphaHandle is stable here. (The editor poll and create/destroy use handleLock.)
     if (hyphaHandle == nullptr)
+    {
+        signalMeasureCallback.withoutUsableNativePath (buffer, role == Role::Post);
         return;
+    }
 
     // Enable writes once, deferred to the message-thread Timer so any
     // setStateInformation (identity / pair name restore) can win before the io_thread snapshots

@@ -176,7 +176,8 @@ public:
         return commands.retire();
     }
 
-    bool withoutFloatPath (juce::AudioBuffer<double>& audio, bool post) noexcept
+    template <typename Sample>
+    bool withoutUsableNativePath (juce::AudioBuffer<Sample>& audio, bool post) noexcept
     {
         bool isolated = false;
         commands.withRealtime ([&] (NativeCommand& command) {
