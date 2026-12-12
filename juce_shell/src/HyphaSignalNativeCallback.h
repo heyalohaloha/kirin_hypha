@@ -67,6 +67,7 @@ public:
     }
 
     bool hasPrepared() const noexcept { return commands.hasPublishedRealtime(); }
+    bool ownsPostOutput() const noexcept { return outputOwned.load (std::memory_order_acquire); }
 
     // An active POST command is never withdrawn just to stop its work.
     // The control owner must revoke PRE and let the real POST tail complete.
@@ -229,6 +230,7 @@ public:
             }
             outcome.isolated = outcome.postCleared = status != KIRIN_SIGNAL_RT_PASSIVE;
             command.postFence.store (outcome.isolated, std::memory_order_release);
+            outputOwned.store (outcome.isolated, std::memory_order_release);
             if (! outcome.isolated && oldFence)
                 command.finished.store (true, std::memory_order_release);
         });
@@ -236,5 +238,6 @@ public:
     }
 private:
     local_blind::RtPublicationSlot<NativeCommand> commands;
+    std::atomic<bool> outputOwned { false };
 };
 }

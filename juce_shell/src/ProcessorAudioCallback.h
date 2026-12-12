@@ -16,9 +16,11 @@ bool KirinHyphaProcessorBase::processSignalNative (juce::AudioBuffer<Sample>& bu
         : hypha::live_compare::callbackWallNanos();
     const auto prepareEpoch = liveCompare.formatGeneration.load (std::memory_order_acquire);
     const auto channels = getTotalNumInputChannels();
+    const auto foreignOutputStates = outputStatesRealtime (false)
+        & ~hypha::output_owner::bit (hypha::output_owner::State::signalMeasure);
     const auto signal = signalMeasureCallback.process (buffer, processClock, signalNanos, prepareEpoch, exactRate,
         wrapper, role == Role::Post, channels, transport,
-        isNonRealtime(), bypassParam != nullptr && bypassParam->get(), outputStatesRealtime (false) != 0);
+        isNonRealtime(), bypassParam != nullptr && bypassParam->get(), foreignOutputStates != 0);
     if (! signal.isolated) return false;
     // Explicit SIGNAL does not feed normal capture, Keep, Reference or Watch.
     kirin_hypha_set_signal_state (hyphaHandle, KIRIN_SIGNAL_STATE_INACTIVE);

@@ -142,9 +142,10 @@ void KirinHyphaProcessorBase::timerCallback()
     }
     if (measureDisplayOwner != nullptr)
         kirin_hypha_measure_display_owner_service (measureDisplayOwner);
+#endif
+    // PRE variants also observe the shared reclaim and retire their own slot.
     if (signalMeasureCallback.hasPrepared()) signalMeasureCallback.serviceOwner();
     signalMeasureCallback.collect();
-#endif
     // B-126 + Logic stopped-state fix: non-RT enable poll on the message thread.
     if (! writesEnabled.load (std::memory_order_acquire)
         && enablePending.load (std::memory_order_acquire))

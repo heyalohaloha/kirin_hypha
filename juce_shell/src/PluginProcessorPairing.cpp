@@ -137,6 +137,7 @@ hypha::local_blind::CaptureAdmission captureAdmissionFor (const hypha::output_ow
         case Reason::referenceReturning: return Admission::referenceReturning;
         case Reason::auditionRunning:    return Admission::referenceAudition;
         case Reason::restoring:
+        case Reason::signalMeasurement:
         case Reason::liveReturning:
         case Reason::liveComparison:
         case Reason::none:               break;
