@@ -9,7 +9,7 @@ pub(crate) use watch::{WatchSpectrumFrames, WatchSpectrumProof};
 
 use super::{SpectrumRuntime, NO_PRESENTATION_POSITION};
 use crate::perceptual::PerceptualFrame;
-use crate::spectrum::{AnalysisViewMode, SpectrumChannelMode, SpectrumFrame};
+use crate::spectrum::{AnalysisViewMode, SpectrumChannelMode};
 
 #[path = "spectrum_runtime_spectrum_history.rs"]
 mod spectrum_history;

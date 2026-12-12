@@ -1,4 +1,3 @@
-use super::state::SpectrumLapOrigin;
 use crate::absolute_timeline::{
     AbsoluteContinuousAnalyzer, AbsoluteFrame, ABSOLUTE_HISTORY_SECONDS,
 };
@@ -6,6 +5,7 @@ use crate::perceptual::{PerceptualFrame, SharpnessContinuousAnalyzer};
 use crate::spectrum::{
     SpectrumAnalyzer, SpectrumChannelMode, SpectrumFrame, SPECTRUM_PRESENTATION_HZ,
 };
+use crate::spectrum_runtime::SpectrumLapOrigin;
 use crate::MidSideSpectrumFrame;
 
 pub(super) struct SpectrumAssembler {
