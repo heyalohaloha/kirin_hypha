@@ -10,12 +10,15 @@ use kirin_measure::{
     measure_probe_post_mute::{PostMute, PostMuteStatus, PostOutputReceipt},
 };
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU8, Ordering},
     Arc,
 };
 
+const STOP_INTERRUPTED: u8 = 1;
+const STOP_AFTER_WAVEFORM: u8 = 2;
+
 struct StopSignals {
-    pre_stopped: AtomicBool,
+    pre_stop: AtomicU8,
     quiet_release: AtomicBool,
 }
 
@@ -27,17 +30,29 @@ pub struct SignalPostStopControl {
 impl SignalPostStopControl {
     /// Non-RT, only after the PRE callback acknowledged this same trial.
     pub fn note_pre_stopped(&self, stopped: SignalPreStopped) -> Result<(), SignalPreStopped> {
-        if !stopped.matches(self.binding) {
+        let Some(completed) = stopped.completion(self.binding) else {
+            return Err(stopped);
+        };
+        let state = if completed {
+            STOP_AFTER_WAVEFORM
+        } else {
+            STOP_INTERRUPTED
+        };
+        if self
+            .signals
+            .pre_stop
+            .compare_exchange(0, state, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
             return Err(stopped);
         }
-        self.signals.pre_stopped.store(true, Ordering::Release);
         Ok(())
     }
 
     /// The explicit user release is tentative: a new exact, still-muted
     /// POST callback must itself confirm that the tail is quiet.
     pub fn request_quiet_release(&self) -> bool {
-        if !self.signals.pre_stopped.load(Ordering::Acquire) {
+        if self.signals.pre_stop.load(Ordering::Acquire) == 0 {
             return false;
         }
         !self.signals.quiet_release.swap(true, Ordering::AcqRel)
@@ -66,7 +81,7 @@ impl PreparedSignalPost {
             return None;
         }
         let signals = Arc::new(StopSignals {
-            pre_stopped: AtomicBool::new(false),
+            pre_stop: AtomicU8::new(0),
             quiet_release: AtomicBool::new(false),
         });
         let control = SignalPostStopControl {
@@ -122,7 +137,24 @@ pub fn apply_post_block(
             .iter()
             .all(|channel| channel.len() == block.frames as usize)
         && block.input.len() == block.frames as usize * block.channels;
-    if command.signals.pre_stopped.load(Ordering::Acquire) {
+    let pre_stop = command.signals.pre_stop.load(Ordering::Acquire);
+    if pre_stop != 0 {
+        // Normal PRE completion is before the last delayed POST input.
+        // Keep collecting the original input until the expected capture seals;
+        // PRE must not receive a new permission to emit while waiting for it.
+        if pre_stop == STOP_AFTER_WAVEFORM
+            && command.begun
+            && live
+            && matching
+            && command.ingress.capture_open()
+        {
+            let (mut receipt, captured) =
+                command
+                    .ingress
+                    .observe_muted_callback(&mut command.mute, output, block);
+            receipt.ready = None;
+            return (receipt, captured);
+        }
         if !command.begun {
             port.finish_block();
             return (passive, false);

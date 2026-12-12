@@ -258,6 +258,10 @@ pub struct PostObservedBlock<'a> {
 }
 
 impl PostIngress {
+    pub(crate) fn capture_open(&self) -> bool {
+        self.state.phase.load(Ordering::Acquire) == OPEN
+    }
+
     pub(crate) fn belongs_to(&self, binding: ProbeRunBinding) -> bool {
         self.binding == binding
     }

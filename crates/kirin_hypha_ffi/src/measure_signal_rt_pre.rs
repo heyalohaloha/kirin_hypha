@@ -16,7 +16,7 @@ use std::sync::Arc;
 pub struct PreparedSignalPre {
     admission: Arc<ApprovedProbeRoute>,
     binding: ProbeRunBinding,
-    stopped: bool,
+    stopped: Option<bool>,
     gate: ProbeGate,
     stages: ProbeStages,
     writer: PreparedProbeWrite<'static>,
@@ -24,11 +24,14 @@ pub struct PreparedSignalPre {
 
 /// Created only when the callback actually removed this exact PRE command.
 /// It authorizes only safe tail handling, not publication or unmute.
-pub struct SignalPreStopped(ProbeRunBinding);
+pub struct SignalPreStopped {
+    binding: ProbeRunBinding,
+    waveform_completed: bool,
+}
 
 impl SignalPreStopped {
-    pub(crate) fn matches(&self, binding: ProbeRunBinding) -> bool {
-        self.0 == binding
+    pub(crate) fn completion(&self, binding: ProbeRunBinding) -> Option<bool> {
+        (self.binding == binding).then_some(self.waveform_completed)
     }
 }
 
@@ -58,7 +61,7 @@ impl PreparedSignalPre {
         Some(Self {
             admission,
             binding,
-            stopped: false,
+            stopped: None,
             gate,
             stages,
             writer,
@@ -71,7 +74,10 @@ impl PreparedSignalPre {
     }
 
     pub fn take_stop_receipt(&mut self) -> Option<SignalPreStopped> {
-        std::mem::take(&mut self.stopped).then_some(SignalPreStopped(self.binding))
+        Some(SignalPreStopped {
+            binding: self.binding,
+            waveform_completed: self.stopped.take()?,
+        })
     }
 
     /// Consume the returned writer, never an active audio callback, with the
@@ -101,7 +107,7 @@ pub fn apply_pre_block(
             command.stages.interrupt(trial);
             command.gate.stop();
         }
-        command.stopped = true;
+        command.stopped = Some(false);
         port.finish_block();
         return WriteResult::PassThrough(Withhold::RouteChanged);
     }
@@ -113,10 +119,9 @@ pub fn apply_pre_block(
         (&command.admission, observed),
         output,
     );
-    if matches!(result, WriteResult::Wrote { finished: true, .. })
-        || matches!(command.stages.state(), StageState::Stopped(_))
-    {
-        command.stopped = true;
+    let waveform_completed = matches!(result, WriteResult::Wrote { finished: true, .. });
+    if waveform_completed || matches!(command.stages.state(), StageState::Stopped(_)) {
+        command.stopped = Some(waveform_completed);
         port.finish_block();
     }
     result
