@@ -231,6 +231,7 @@ fn joined_spectrum_status(
     })
 }
 
+#[cfg(test)]
 pub(super) fn store_joined_spectrum(
     coordinator: &SpectrumCoordinator,
     session: &mut PostSession,
@@ -238,9 +239,17 @@ pub(super) fn store_joined_spectrum(
     local: Option<&SpectrumHistory>,
     remote: Option<&SpectrumHistory>,
 ) {
-    // The previous FULL aperture may be the only completed one in a short
-    // loop. Keep its displayed receipt only for the existing lease, never
-    // mistake equal cached PRE/POST endpoints for completion of the new lap.
+    store_joined_spectrum_at_boundary(coordinator, session, now, local, remote, false);
+}
+pub(super) fn store_joined_spectrum_at_boundary(
+    coordinator: &SpectrumCoordinator,
+    session: &mut PostSession,
+    now: Instant,
+    local: Option<&SpectrumHistory>,
+    remote: Option<&SpectrumHistory>,
+    fresh_boundary: bool,
+) {
+    // A previous FULL aperture is lease-bound, not proof of a completed new lap.
     let live_lap = coordinator.runtime.spectrum_transport_lap();
     let full_aperture_retired = local.is_some_and(|history| {
         let Some((frame, lap)) = history.newest().zip(history.transport_lap()) else {
@@ -368,7 +377,10 @@ pub(super) fn store_joined_spectrum(
             let both_sides_moved_backwards = admitted_end
                 .zip(latest_endpoints)
                 .is_some_and(|(previous, (post, pre))| post < previous && pre < previous);
-            if (new_lap && !moved_backwards) || (moved_backwards && both_sides_moved_backwards) {
+            if fresh_boundary
+                || (new_lap && !moved_backwards)
+                || (moved_backwards && both_sides_moved_backwards)
+            {
                 coordinator.store_spectrum_sequence(&differences, local, true);
             } else if !moved_backwards {
                 coordinator.store_spectrum_sequence(&differences, local, false);

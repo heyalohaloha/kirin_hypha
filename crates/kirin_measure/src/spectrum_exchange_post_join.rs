@@ -1,5 +1,5 @@
 //! POST local observation and exact PRE/POST join have separate clock authority.
-use super::*;
+use super::{joining::store_joined_spectrum_at_boundary, *};
 use crate::spectrum_runtime::SpectrumHistoryRead;
 
 impl SpectrumCoordinator {
@@ -199,6 +199,7 @@ impl SpectrumCoordinator {
             .and_then(|read| read.window)
             .zip(order_only.and_then(|read| read.window))
             .is_some_and(|(new, old)| new.clock_revision != old.clock_revision);
+        let mut fresh_boundary = false;
         if legacy_spectrum_peer {
             // 05 and 06 never renew the displayed pair. The last admitted
             // modern anchor is ordering/provenance only; an intervening old
@@ -274,6 +275,7 @@ impl SpectrumCoordinator {
                 ) {
                     SpectrumHandover::Keep => {}
                     SpectrumHandover::FreshPair => {
+                        fresh_boundary = true;
                         current.last_presented_at = None;
                         current.last_presented_end_samples = None;
                         current.spectrum_wrap = None;
@@ -315,12 +317,13 @@ impl SpectrumCoordinator {
             self.store_view(SpectrumViewStatus::WarmingUp, None, None);
         }
         match session.analysis_mode {
-            AnalysisViewMode::Spectrum => store_joined_spectrum(
+            AnalysisViewMode::Spectrum => store_joined_spectrum_at_boundary(
                 self,
                 current,
                 now,
                 spectrum_local.as_ref(),
                 spectrum_remote.as_ref(),
+                fresh_boundary,
             ),
             AnalysisViewMode::Perceptual => store_joined_perceptual(
                 self,
