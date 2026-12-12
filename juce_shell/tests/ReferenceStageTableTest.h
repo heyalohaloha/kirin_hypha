@@ -168,7 +168,7 @@ inline void verifyReferenceStageTable()
     for (const auto& size : observatory::sizePresets)
     {
         auto state = stageState (3, SourceStep::ready);
-        state.bSelected = true;
+        state.bSelected = state.audibleHeard = true;
         state.audibleComparisonSlot = 3;
         state.tracking = reference_audition::TrackingState::following;
         state.peakShortfallDb = 0.4;

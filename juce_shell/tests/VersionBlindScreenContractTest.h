@@ -70,6 +70,7 @@ inline void verifyVersionBlindScreen()
         require (reference_ui::versionBlindScreen (stopped).instruction == "Play within the song; A plays",
                  "the user knows where to restart to continue the same request");
         stopped.audibleComparisonSlot = 2;
+        stopped.audibleHeard = true;
         const auto outsideWhileC = reference_ui::versionBlindScreen (stopped).instruction;
         require (outsideWhileC == "PLAY WITHIN THE SONG",
                  "K1: while C plays, the outside guidance takes priority without claiming A plays");
@@ -82,6 +83,7 @@ inline void verifyVersionBlindScreen()
         stopped.versionStep = {};
         require (reference_ui::versionBlindScreen (stopped).instruction == "Preparing the sources",
                  "H1: an audible V is never described as A while waiting");
+        stopped.audibleHeard = false;
         // POST callbacks idle while the request waits. Only the host's last explicit report differs.
         for (const bool explicitStop : { true, false })
         {
@@ -157,6 +159,7 @@ inline void verifyVersionBlindScreen()
         require (juce::String (reference_ui::versionBlindExpiredCrossRoleNotice (held, 2)).startsWith ("C is active"),
                  "an expired START can still identify C when it really is sounding");
         held.transportPlaying = true;
+        held.audibleHeard = true;
         require (! reference_ui::versionBlindHeldByOtherRole (held), "a live press may take over an audible C");
     }
     {

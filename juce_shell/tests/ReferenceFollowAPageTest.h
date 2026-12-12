@@ -30,11 +30,12 @@ inline void verifyReferenceFollowAPages()
     // 鳴っている B・C の FOLLOW A。区間とループは言わない。
     auto playing = named ("ready");
     playing.separateComparisons = playing.libraryReceived = playing.transportPlaying = playing.bSelected = true;
+    playing.audibleHeard = true;
     playing.osAccess = os_access::State::ready;
     playing.comparisonSlot = playing.audibleComparisonSlot = 3;
     playing.tracking = reference_audition::TrackingState::fixed;  // FOLLOW A は押した時に曲全体で合わせて固定
     playing.followA = true;
-    playing.songs = { { "s1", "Song" } }; playing.songId = "s1"; playing.songFacts.resize (1);
+    playing.songs = { { "s1", "Song" } }; playing.songId = playing.audibleSongId = "s1"; playing.songFacts.resize (1);
     playing.songFacts[0].part = reference_audition::CuePart::chorus;
     playing.songFacts[0].partStartSeconds = 173.0; playing.songFacts[0].partEndSeconds = 187.0;
     auto line = reference_ui::referenceStatusLine (playing).text;
@@ -302,6 +303,7 @@ inline void verifyReferenceFollowAPages()
         bPage.setSize (888, 470);
         auto b = named ("ready");
         b.separateComparisons = b.libraryReceived = b.osOnline = b.transportPlaying = b.bSelected = true;
+        b.audibleHeard = true;
         b.osAccess = os_access::State::ready;
         b.comparisonSlot = b.audibleComparisonSlot = 3; b.followA = true; b.referenceWraps = true;
         b.tracking = reference_audition::TrackingState::following;

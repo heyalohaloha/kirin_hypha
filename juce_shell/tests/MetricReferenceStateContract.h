@@ -86,9 +86,11 @@ inline void run (Check check)
     browser.songSets.push_back ({ "empty", "Synthetic set" });
     browser.meterReferenceSong = juce::String::fromUTF8 (u8"基準曲");
     browser.audibleComparisonSlot = 3;
+    browser.audibleHeard = true;
     check (reference_ui::emptySongSetNotice (browser).contains (browser.meterReferenceSong)
            && browser.audibleComparisonSlot == 3, "empty B explains unchanged audible basis");
     browser.meterReferenceSong = {};
+    browser.audibleHeard = false;
     check (reference_ui::emptySongSetNotice (browser).isNotEmpty(), "empty confirmed B without a basis still explains");
     browser.songSetsIssue = "invalid";
     check (reference_ui::emptySongSetNotice (browser).isEmpty(), "unreadable is not empty");

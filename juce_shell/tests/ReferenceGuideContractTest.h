@@ -63,7 +63,7 @@ inline void verifyGuideStates()
     for (const auto* name : { "stopped", "no_check", "no_library" })
     {
         auto hidden = named (name);
-        hidden.bSelected = true;
+        hidden.bSelected = hidden.audibleHeard = true;
         require (! guide (hidden).shown, "an audible B or C is never covered");
         hidden = named (name);
         hidden.blindPhase = reference_ui::BlindPhase::active;

@@ -144,7 +144,7 @@ inline std::vector<Case> cases()
         state.aAvailable = true;
         state.versionReady = true;
         state.versionStep = Step::ready;
-        state.bSelected = true;
+        state.bSelected = state.audibleHeard = true;
         state.audibleComparisonSlot = 1;
         state.appliedGainDb = -2.5;
         state.viewBindings = { "spectrum_full", "spectrum_low" };
@@ -198,7 +198,7 @@ inline std::vector<Case> cases()
         state.blindPhase = reference_ui::BlindPhase::available;
         state.status = "READY / A REMAINS LIVE";
         result.push_back ({ "ready", state });
-        state.bSelected = true; state.audibleComparisonSlot = 2;
+        state.bSelected = state.audibleHeard = true; state.audibleComparisonSlot = 2;
         state.originalAudition = true; state.appliedGainDb = 0;
         result.push_back ({ "c_original", state });
     }

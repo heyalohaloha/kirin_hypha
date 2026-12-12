@@ -110,7 +110,7 @@ void verifyRolesFromKeys()
     rig.pressShift ('C'); spy.expect ("cue cue2", "Shift+C is the next Cue");
     rig.pressShift ('Q'); spy.expectNone ("the first CHECK SET stays");
     rig.press ('G'); spy.expect ("C", "G plays C matched");
-    state.bSelected = true; state.audibleComparisonSlot = 2;
+    state.bSelected = state.audibleHeard = true; state.audibleComparisonSlot = 2;
     reference.setState (state);
     rig.press ('G'); spy.expect ("match", "G matches a playing C again");
     state.comparisonSlot = 1;
