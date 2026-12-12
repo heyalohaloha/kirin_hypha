@@ -54,7 +54,7 @@ public:
                 return snapshot.aOutputConfirmed ? hypha::i18n::tr ("Returned to A.")
                                                  : hypha::i18n::tr ("Ending comparison.");
             if (snapshot.reason == Reason::permission)
-                return hypha::i18n::tr ("Capture permission was denied.");
+                return hypha::i18n::tr ("Audio capture is not allowed.");
             if (phase != Phase::idle) return hypha::i18n::tr ("Cannot compare.");
             return hypha::i18n::tr ("Choose an app to compare.");
         };

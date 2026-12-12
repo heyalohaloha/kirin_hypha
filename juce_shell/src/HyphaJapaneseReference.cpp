@@ -21,7 +21,7 @@ const Entry entries[] = {
     { "Playing comparison audio.", u8"比較音を再生しています。" },
     { "Returned to A.", u8"Aに戻りました。" },
     { "Ending comparison.", u8"比較を終了しています。" },
-    { "Capture permission was denied.", u8"収録が許可されていません。" },
+    { "Audio capture is not allowed.", u8"アプリの音の使用が許可されていません。" },
     { "Cannot compare.", u8"比較できません。" },
     { "Choose an app to compare.", u8"比較するアプリを選んでください。" },
     { "Nothing to choose yet", u8"選べる物はまだありません" },
