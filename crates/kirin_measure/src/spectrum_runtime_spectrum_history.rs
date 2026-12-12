@@ -1,0 +1,106 @@
+//! Owned frames for one published Spectrum history.
+use crate::spectrum::SpectrumFrame;
+use std::collections::VecDeque;
+
+pub const SPECTRUM_HISTORY_CAPACITY: usize = 8;
+
+#[derive(Clone, Debug, Default)]
+pub struct SpectrumHistory {
+    frames: VecDeque<SpectrumFrame>,
+    continuity: u64,
+    continuity_start: i64,
+    transport_lap: Option<u64>,
+}
+
+// Equality remains measurement equality: local presentation identity is not in the wire format.
+impl PartialEq for SpectrumHistory {
+    fn eq(&self, other: &Self) -> bool {
+        self.frames == other.frames
+    }
+}
+
+impl SpectrumHistory {
+    pub(crate) fn with_capacity() -> Self {
+        Self {
+            frames: VecDeque::with_capacity(SPECTRUM_HISTORY_CAPACITY),
+            continuity: 0,
+            continuity_start: 0,
+            transport_lap: Some(0),
+        }
+    }
+
+    pub(crate) fn push(&mut self, frame: SpectrumFrame) -> bool {
+        if !frame.has_valid_layout() {
+            return false;
+        }
+        if self
+            .frames
+            .back()
+            .is_some_and(|newest| frame.presentation_end_samples < newest.presentation_end_samples)
+        {
+            // Remains visible when the rollback point itself has already left the reader's view.
+            self.transport_lap = Some(crate::spectrum_mid_side::next_mid_side_continuity());
+        }
+        if self.frames.back().is_some_and(|newest| {
+            !newest.same_analysis_layout(&frame) || newest.generation != frame.generation
+        }) {
+            self.frames.clear();
+        }
+        if self.frames.back().is_none_or(|newest| {
+            frame
+                .presentation_end_samples
+                .checked_sub(newest.presentation_end_samples)
+                .is_none_or(|elapsed| !(0..=i64::from(frame.sample_rate / 20)).contains(&elapsed))
+        }) {
+            self.continuity = crate::spectrum_mid_side::next_mid_side_continuity();
+            self.continuity_start = frame.presentation_end_samples;
+        }
+        if self.frames.len() == SPECTRUM_HISTORY_CAPACITY {
+            self.frames.pop_front();
+        }
+        self.frames.push_back(frame);
+        true
+    }
+
+    pub(crate) fn transport_lap(&self) -> Option<u64> {
+        self.transport_lap
+    }
+    pub(crate) fn set_wire_transport_lap(&mut self, lap: Option<u64>) {
+        self.transport_lap = lap;
+    }
+
+    /// Presentation identity retained beyond the short recovery ring. Never a measurement value.
+    pub fn continuity(&self) -> u64 {
+        self.continuity
+    }
+
+    /// The local segment may be newer than an exact join waiting on PRE. A consumer must use
+    /// the identity only for an endpoint inside this span, never lend it to an older segment.
+    pub fn continuity_span(&self) -> Option<(i64, i64, u64)> {
+        self.newest().map(|frame| {
+            (
+                self.continuity_start,
+                frame.presentation_end_samples,
+                self.continuity,
+            )
+        })
+    }
+
+    pub fn newest(&self) -> Option<&SpectrumFrame> {
+        self.frames.back()
+    }
+
+    pub fn matching_presentation_end(
+        &self,
+        presentation_end_samples: i64,
+    ) -> Option<&SpectrumFrame> {
+        self.frames
+            .iter()
+            .rev()
+            .find(|frame| frame.presentation_end_samples == presentation_end_samples)
+    }
+
+    pub fn frames(&self) -> impl DoubleEndedIterator<Item = &SpectrumFrame> + ExactSizeIterator {
+        self.frames.iter()
+    }
+}
