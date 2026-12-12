@@ -10,12 +10,7 @@ fn content(position: i64) -> SpectrumInputClock {
 #[test]
 fn content_clock_freq_rejects_both_mixed_directions_and_recovers() {
     let fixture = Fixture::new();
-    for (index, (pre_content, post_content)) in
-        [(true, true), (false, true), (true, false), (true, true)]
-            .into_iter()
-            .enumerate()
-    {
-        let start = index as i64 * 10_240;
+    let feed_pair = |start, pre_content, post_content| {
         let clock = |is_content, p| {
             if is_content {
                 content(p)
@@ -37,7 +32,28 @@ fn content_clock_freq_rejects_both_mixed_directions_and_recovers() {
             |p| clock(post_content, p),
             1.0,
         );
-        assert!(fixture.serve_pre());
+    };
+    for (start, pre_content, post_content) in [
+        (0, true, true),
+        (10_240, false, true),
+        (30_720, true, false),
+        (40_960, true, true),
+    ] {
+        if start == 30_720 {
+            // Deliver the replacement request before feeding its independent
+            // observations. The previous request's PRE is not that input.
+            feed_pair(20_480, pre_content, post_content);
+            let _ = fixture.post.post_tick("post", Some(fixture.target.clone()));
+            fixture.renew_request();
+            let _ = fixture.pre.pre_tick("pre", &fixture.target.instance_dir);
+        }
+        feed_pair(start, pre_content, post_content);
+        let prepared = if start < 30_720 {
+            fixture.serve_pre()
+        } else {
+            fixture.pre.pre_tick("pre", &fixture.target.instance_dir)
+        };
+        assert!(prepared);
         assert!(fixture.post.post_tick("post", Some(fixture.target.clone())));
         let view = fixture.post.try_view().unwrap();
         if pre_content && post_content {
