@@ -6,6 +6,17 @@ extern "C" {
 #endif
 typedef struct KirinSignalPreRt KirinSignalPreRt;
 typedef struct KirinSignalPostRt KirinSignalPostRt;
+typedef struct KirinSignalTrialOwner KirinSignalTrialOwner;
+/* Non-RT. Only a pre-authorized Rust owner can supply these ports.
+   Keep that owner alive until every native callback borrower has quiesced. */
+void kirin_hypha_signal_trial_destroy(KirinSignalTrialOwner *owner);
+KirinSignalPreRt *kirin_hypha_signal_trial_pre(const KirinSignalTrialOwner *owner);
+KirinSignalPostRt *kirin_hypha_signal_trial_post(const KirinSignalTrialOwner *owner);
+void kirin_hypha_signal_trial_service(KirinSignalTrialOwner *owner);
+uint8_t kirin_hypha_signal_trial_ready(const KirinSignalTrialOwner *owner);
+uint8_t kirin_hypha_signal_trial_start(KirinSignalTrialOwner *owner, uint64_t sequence, uint32_t deadline_ms);
+void kirin_hypha_signal_trial_stop(KirinSignalTrialOwner *owner);
+uint8_t kirin_hypha_signal_trial_release_tail(const KirinSignalTrialOwner *owner);
 /* Wrapper AU=1,VST3=2,AAX=3. Precision 32/64.
    Transport: unknown=0, stopped=1, playing=2.
    recording/offline/bypassed: unknown=0, false=1, true=2.

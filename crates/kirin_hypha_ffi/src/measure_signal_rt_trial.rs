@@ -164,3 +164,7 @@ impl SignalTrialControl {
         (generation == self.generation).then_some(post)
     }
 }
+
+#[path = "measure_signal_rt_trial_ffi.rs"]
+mod native;
+pub use native::KirinSignalTrialOwner;
