@@ -145,23 +145,26 @@ fn acquire_comparison<T>(
             session.time_raw_tail(tail_capacity),
         )
     };
-    let after = authority(engine).ok_or(LevelBusy)?;
-    if after != before {
-        return Err(LevelBusy);
-    }
-    let Some(point) = view.point.as_ref() else {
-        return Ok(None);
+    let result = if let Some(point) = view.point.as_ref() {
+        if point.wire.observed > snapshot.observed_frames
+            || tail
+                .last()
+                .is_some_and(|latest| latest.wire.observed > snapshot.observed_frames)
+        {
+            // The pair or local proof advanced after this snapshot was read:
+            // contention, not a missing pair or permission to use a later point.
+            return Err(LevelBusy);
+        }
+        finish(&view, local_span, &tail)
+    } else {
+        None
     };
-    if point.wire.observed > snapshot.observed_frames
-        || tail
-            .last()
-            .is_some_and(|latest| latest.wire.observed > snapshot.observed_frames)
-    {
-        // The pair or local proof advanced after this snapshot was read:
-        // contention, not a missing pair or permission to use a later point.
+    // A projection over cloned rows still takes time. Validate the same pair
+    // and span at the return edge, not just before constructing its output.
+    if authority(engine).ok_or(LevelBusy)? != before {
         return Err(LevelBusy);
     }
-    Ok(finish(&view, local_span, &tail))
+    Ok(result)
 }
 
 pub(super) fn values_for_current(

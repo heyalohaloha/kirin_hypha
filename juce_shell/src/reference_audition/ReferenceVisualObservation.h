@@ -41,7 +41,7 @@ private:
     {
         std::array<float, 512> pcm {};
         std::int64_t position = 0;
-        std::uint64_t generation = 0, discontinuity = 0;
+        std::uint64_t generation = 0, discontinuity = 0, boardOverflowEpoch = 0;
         int frames = 0, channels = 0;
         float boardGain = 0.0f;
         BoardRenderStamp boardStamp {};
@@ -52,7 +52,8 @@ private:
     std::atomic<size_t> writeIndex { 0 }, readIndex { 0 };
     std::atomic<bool> accepting { false };
     std::atomic<bool> boardWanted { false }; // optional X metering, independent of ordinary A/Reference drawing
-    std::atomic<bool> boardOverflow { false };
+    std::atomic<std::uint64_t> boardOverflowEpoch { 0 };
+    std::uint64_t workerBoardOverflowEpoch = 0; // Observer only; queued pre-overflow blocks cannot renew C.
     size_t rtBoardBegin = 0, rtBoardEnd = 0;
     int rtBoardClock = 0; // Staging fields belong only to the existing producer.
     bool rtBoardBatchDropped = false;
