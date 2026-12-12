@@ -10,6 +10,7 @@ pub(super) struct RecordDeltaCache {
     generation: Option<u64>,
     span: Option<TimeSourceSpan>,
     pre_span: Option<TimeSourceSpan>,
+    pre_requalifying: bool,
     exact: Option<([Option<f64>; 4], Option<f64>)>,
 }
 
@@ -61,6 +62,7 @@ impl RecordDeltaCache {
             self.generation = Some(generation);
             self.span = None;
             self.pre_span = None;
+            self.pre_requalifying = false;
             self.exact = None;
         }
         // Keep the last exact point only within this admitted measurement span.
@@ -75,6 +77,7 @@ impl RecordDeltaCache {
         // Its default span (or a busy read with no snapshot) proves nothing.
         if let Some(pre_span) = pre_span {
             if self.pre_span != Some(pre_span) {
+                self.pre_requalifying = self.pre_span.is_some();
                 self.pre_span = Some(pre_span);
                 self.exact = None;
             }
@@ -83,6 +86,7 @@ impl RecordDeltaCache {
             point.filter(|point| boundary.is_some_and(|boundary| boundary.admits(point)))
         {
             self.exact = Some((point.wire.values[..4].try_into().unwrap(), point.wire.crest));
+            self.pre_requalifying = false;
         }
         if let Some(([m, s, tp, psr], crest)) = self.exact {
             legacy.lufs = m;
@@ -97,6 +101,21 @@ impl RecordDeltaCache {
                 snapshot.tp = tp;
                 snapshot.psr = psr;
                 snapshot.crest = crest;
+            }
+        } else if self.pre_requalifying {
+            // A still-Active legacy file does not prove an exact point in
+            // this newly admitted PRE span. Unrelated observations stay intact.
+            legacy.lufs = None;
+            legacy.lufs_s = None;
+            legacy.tp = None;
+            legacy.psr = None;
+            legacy.crest = None;
+            if let Some(snapshot) = legacy.last_active.as_mut() {
+                snapshot.lufs = None;
+                snapshot.lufs_s = None;
+                snapshot.tp = None;
+                snapshot.psr = None;
+                snapshot.crest = None;
             }
         }
         legacy
