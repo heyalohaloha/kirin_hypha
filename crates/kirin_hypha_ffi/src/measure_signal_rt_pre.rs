@@ -16,11 +16,25 @@ use std::sync::{
 
 struct StartSignals {
     ready: AtomicBool,
+    authorized: AtomicU64,
     press: AtomicU64,
 }
 
 pub struct SignalPreStartControl {
+    binding: ProbeRunBinding,
     signals: Arc<StartSignals>,
+}
+
+/// One UI press names both sides. This is not evidence that POST did mute.
+pub struct SignalExplicitPress {
+    binding: ProbeRunBinding,
+    sequence: u64,
+}
+
+impl SignalExplicitPress {
+    pub(crate) fn sequence_for(&self, binding: ProbeRunBinding) -> Option<u64> {
+        (self.binding == binding).then_some(self.sequence)
+    }
 }
 
 impl SignalPreStartControl {
@@ -28,16 +42,38 @@ impl SignalPreStartControl {
         self.signals.ready.load(Ordering::Acquire)
     }
 
-    /// Call once for an actual user press on this owner, after POST proved
-    /// its independent mute. A queued press cannot rearm another trial.
-    pub fn request_start(&self, explicit_press: u64) -> bool {
-        explicit_press != 0
-            && explicit_press != u64::MAX
-            && self.ready_to_press()
+    /// Call only for the actual user action once PRE has observed quiet.
+    /// An issued action cannot mint a second press for the same command.
+    pub fn authorize_user_press(&self, explicit_press: u64) -> Option<SignalExplicitPress> {
+        if explicit_press == 0
+            || explicit_press == u64::MAX
+            || !self.ready_to_press()
+            || self
+                .signals
+                .authorized
+                .compare_exchange(0, explicit_press, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+        {
+            return None;
+        }
+        Some(SignalExplicitPress {
+            binding: self.binding,
+            sequence: explicit_press,
+        })
+    }
+
+    /// Once the same POST has actually cleared output, deliver that one
+    /// press to PRE. The Audio Thread rechecks the real mute receipt.
+    pub fn request_start(&self, press: &SignalExplicitPress) -> bool {
+        let Some(sequence) = press.sequence_for(self.binding) else {
+            return false;
+        };
+        self.ready_to_press()
+            && self.signals.authorized.load(Ordering::Acquire) == sequence
             && self
                 .signals
                 .press
-                .compare_exchange(0, explicit_press, Ordering::AcqRel, Ordering::Acquire)
+                .compare_exchange(0, sequence, Ordering::AcqRel, Ordering::Acquire)
                 .is_ok()
     }
 }
@@ -91,9 +127,11 @@ impl PreparedSignalPre {
         let writer = PreparedProbeWrite::prepare_owned(trial, table)?;
         let signals = Arc::new(StartSignals {
             ready: AtomicBool::new(false),
+            authorized: AtomicU64::new(0),
             press: AtomicU64::new(0),
         });
         let control = SignalPreStartControl {
+            binding,
             signals: Arc::clone(&signals),
         };
         Some((

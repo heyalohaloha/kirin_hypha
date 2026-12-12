@@ -1,6 +1,9 @@
 //! Prepared SIGNAL POST callback kernel: acquire after exact admission, and
 //! never treat owner revocation as proof that test audio has drained.
-use super::{pre::SignalPreStopped, SignalAudioPort};
+use super::{
+    pre::{SignalExplicitPress, SignalPreStopped},
+    SignalAudioPort,
+};
 use crate::measure_display_ffi::post_capture::{PostIngress, PostObservedBlock};
 use kirin_measure::{
     measure_probe_gate::{
@@ -10,7 +13,7 @@ use kirin_measure::{
     measure_probe_post_mute::{PostMute, PostMuteStatus, PostOutputReceipt},
 };
 use std::sync::{
-    atomic::{AtomicBool, AtomicU8, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
     Arc,
 };
 
@@ -18,6 +21,7 @@ const STOP_INTERRUPTED: u8 = 1;
 const STOP_AFTER_WAVEFORM: u8 = 2;
 
 struct StopSignals {
+    start_requested: AtomicU64,
     pre_stop: AtomicU8,
     quiet_release: AtomicBool,
 }
@@ -28,6 +32,17 @@ pub struct SignalPostStopControl {
 }
 
 impl SignalPostStopControl {
+    /// Prepare alone and restoring a view do not authorize output suppression.
+    pub fn request_capture(&self, press: &SignalExplicitPress) -> bool {
+        let Some(sequence) = press.sequence_for(self.binding) else {
+            return false;
+        };
+        self.signals
+            .start_requested
+            .compare_exchange(0, sequence, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+
     /// Non-RT, only after the PRE callback acknowledged this same trial.
     pub fn note_pre_stopped(&self, stopped: SignalPreStopped) -> Result<(), SignalPreStopped> {
         let Some(completed) = stopped.completion(self.binding) else {
@@ -86,6 +101,7 @@ impl PreparedSignalPost {
             return None;
         }
         let signals = Arc::new(StopSignals {
+            start_requested: AtomicU64::new(0),
             pre_stop: AtomicU8::new(0),
             quiet_release: AtomicBool::new(false),
         });
@@ -206,6 +222,9 @@ pub fn apply_post_block(
         return (receipt, false);
     }
     if !command.begun {
+        if command.signals.start_requested.load(Ordering::Acquire) == 0 {
+            return (passive, false);
+        }
         if !command
             .mute
             .begin_qualified(&command.admission, route, observed)
