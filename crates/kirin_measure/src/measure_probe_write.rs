@@ -1,5 +1,6 @@
 //! U04 PRE single-block copy. The executable audio callback is not bound here.
 //! On the shipping host/format policy (empty) this always preserves output.
+use crate::measure_probe_gate::qualification::{ApprovedProbeRoute, ProbeCallbackFormat};
 use crate::measure_probe_gate::{BlockEvidence, Decision, ProbeGate, ProbeRenderClock, Withhold};
 use crate::measure_probe_signal::ProbeTable;
 use crate::measure_probe_stages::{ProbeStages, StageState, Trial, VerdictEvidence};
@@ -229,6 +230,17 @@ impl<'a> PreparedProbeWrite<'a> {
         facts: BlockEvidence,
         output: &mut [&mut [f32]],
     ) -> WriteResult {
+        self.block_using(stages, gate, facts, None, output)
+    }
+
+    fn block_using(
+        &mut self,
+        stages: &mut ProbeStages,
+        gate: &mut ProbeGate,
+        facts: BlockEvidence,
+        qualification: Option<(&ApprovedProbeRoute, ProbeCallbackFormat)>,
+        output: &mut [&mut [f32]],
+    ) -> WriteResult {
         self.last_emitted_peak = None;
         self.snapshot = None;
         self.snapshot_press = None;
@@ -259,7 +271,17 @@ impl<'a> PreparedProbeWrite<'a> {
             gate.stop_exact(self.trial.route);
             return WriteResult::PassThrough(Withhold::StateUnknown);
         }
-        let result = self.copy_authorized(gate.block(facts), output, facts.frames);
+        let decision = if let Some((admission, observed)) = qualification {
+            if output.len() != usize::from(observed.format.channels) {
+                stages.withhold_trial(self.trial, Withhold::StateUnknown);
+                gate.stop_exact(self.trial.route);
+                return WriteResult::PassThrough(Withhold::StateUnknown);
+            }
+            gate.qualified_block(facts, admission, observed)
+        } else {
+            gate.block(facts)
+        };
+        let result = self.copy_authorized(decision, output, facts.frames);
         match result {
             WriteResult::PassThrough(reason) => {
                 stages.withhold_trial(self.trial, reason);
@@ -283,6 +305,39 @@ impl<'a> PreparedProbeWrite<'a> {
         gate: &mut ProbeGate,
         facts: BlockEvidence,
         render_clock: Option<ProbeRenderClock>,
+        output: &mut [&mut [f32]],
+    ) -> WriteResult {
+        self.block_with_clock_using(stages, gate, facts, render_clock, None, output)
+    }
+
+    /// Product PRE uses the same stage/mute/render proof as the detached path,
+    /// and also requires this callback's exact admitted host configuration.
+    pub fn qualified_block_with_render_clock(
+        &mut self,
+        stages: &mut ProbeStages,
+        gate: &mut ProbeGate,
+        facts: BlockEvidence,
+        render_clock: Option<ProbeRenderClock>,
+        qualification: (&ApprovedProbeRoute, ProbeCallbackFormat),
+        output: &mut [&mut [f32]],
+    ) -> WriteResult {
+        self.block_with_clock_using(
+            stages,
+            gate,
+            facts,
+            render_clock,
+            Some(qualification),
+            output,
+        )
+    }
+
+    fn block_with_clock_using(
+        &mut self,
+        stages: &mut ProbeStages,
+        gate: &mut ProbeGate,
+        facts: BlockEvidence,
+        render_clock: Option<ProbeRenderClock>,
+        qualification: Option<(&ApprovedProbeRoute, ProbeCallbackFormat)>,
         output: &mut [&mut [f32]],
     ) -> WriteResult {
         let emitted_before = self.offset;
@@ -312,7 +367,7 @@ impl<'a> PreparedProbeWrite<'a> {
             }
             return WriteResult::PassThrough(Withhold::StateUnknown);
         }
-        let result = self.block(stages, gate, facts, output);
+        let result = self.block_using(stages, gate, facts, qualification, output);
         let WriteResult::Wrote { frames, .. } = result else {
             if stages.state() != StageState::Checking(self.trial) {
                 self.emitted_span = None;

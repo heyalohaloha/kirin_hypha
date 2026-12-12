@@ -186,6 +186,21 @@ impl ProbeGate {
         self.block_with_proof(facts, PROVEN_FORMATS.contains(&facts.host))
     }
 
+    pub(crate) fn qualified_block(
+        &mut self,
+        facts: BlockEvidence,
+        admission: &qualification::ApprovedProbeRoute,
+        observed: qualification::ProbeCallbackFormat,
+    ) -> Decision {
+        let qualified = observed.format.wrapper == facts.host.wrapper
+            && observed.format.rate_hz == facts.sample_rate
+            && observed.format.callback_frames == facts.frames
+            && facts
+                .route
+                .is_some_and(|route| admission.admits_pre(route, observed));
+        self.block_with_proof(facts, qualified)
+    }
+
     fn reset_observation(&mut self) {
         self.previous_position = None;
         self.previous_ns = None;
