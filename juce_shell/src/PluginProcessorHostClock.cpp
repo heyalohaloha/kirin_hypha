@@ -9,8 +9,13 @@ static_assert (std::atomic<bool>::is_always_lock_free
 hypha::HostProcessClock KirinHyphaProcessorBase::readHostProcessClock() const
 {
     // The chain timing ends where POST's callback begins, so this is the callback's first reading.
+   #if defined (KIRIN_HYPHA_U07Q)
+    const auto callbackNanos = hypha::u07q::callbackStartNanos();
+    bool playing = false;
+   #else
     const std::uint64_t callbackNanos = role == Role::Post ? hypha::live_compare::callbackWallNanos() : 0;
     bool playing = false;
+   #endif
     bool recording = false, transportReported = false;
     bool hasPosition = false;
     uint8_t clockSource = KIRIN_HYPHA_CLOCK_UNKNOWN;

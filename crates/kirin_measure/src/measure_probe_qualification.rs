@@ -77,13 +77,13 @@ pub struct ApprovedProbeRoute {
     post: ProbeCallbackFormat,
 }
 
-struct QualifiedRow {
-    host: ExactHost<'static>,
+struct QualifiedRow<'a> {
+    host: ExactHost<'a>,
     format: QualifiedProbeFormat,
 }
 
 // No shipped route is approved until both independent U07 observations exist.
-const PROVEN_EXACT_ROWS: &[QualifiedRow] = &[];
+const PROVEN_EXACT_ROWS: &[QualifiedRow<'static>] = &[];
 
 /// Non-RT only. A prior call, a same-name host, or one matching side is not evidence.
 pub fn approved_probe_pair(
@@ -93,8 +93,19 @@ pub fn approved_probe_pair(
     post_host: ExactHost<'_>,
     post: ProbeCallbackFormat,
 ) -> Option<ApprovedProbeRoute> {
+    approved_pair_in_rows(PROVEN_EXACT_ROWS, route, pre_host, pre, post_host, post)
+}
+
+fn approved_pair_in_rows(
+    rows: &[QualifiedRow<'_>],
+    route: Route,
+    pre_host: ExactHost<'_>,
+    pre: ProbeCallbackFormat,
+    post_host: ExactHost<'_>,
+    post: ProbeCallbackFormat,
+) -> Option<ApprovedProbeRoute> {
     if !route.valid()
-        || !PROVEN_EXACT_ROWS.iter().any(|row| {
+        || !rows.iter().any(|row| {
             row.host.matches(pre_host)
                 && row.host.matches(post_host)
                 && row.format.matches(pre.format)
@@ -105,6 +116,10 @@ pub fn approved_probe_pair(
     }
     Some(ApprovedProbeRoute { route, pre, post })
 }
+
+#[cfg(test)]
+#[path = "measure_probe_qualification_tests.rs"]
+mod tests;
 
 impl ApprovedProbeRoute {
     pub(crate) fn covers_route(&self, route: Route) -> bool {
@@ -118,4 +133,51 @@ impl ApprovedProbeRoute {
     pub fn admits_post(&self, route: Route, observed: ProbeCallbackFormat) -> bool {
         self.route == route && self.post.matches(observed)
     }
+}
+
+/// Non-distributable only. The operator pins one passive observation and
+/// independently supplies the DAW buffer setting. Never learn a product row.
+#[cfg(feature = "u07q")]
+pub fn qualification_pair(
+    pinned: (ExactHost<'_>, QualifiedProbeFormat),
+    route: Route,
+    pre: (ExactHost<'_>, ProbeCallbackFormat),
+    post: (ExactHost<'_>, ProbeCallbackFormat),
+) -> Option<ApprovedProbeRoute> {
+    let (host, format) = pinned;
+    let mac = host
+        .os_build
+        .strip_prefix("macOS ")
+        .is_some_and(|s| !s.trim().is_empty());
+    let win = host
+        .os_build
+        .strip_prefix("Windows ")
+        .is_some_and(|s| !s.trim().is_empty());
+    let candidate = match (format.wrapper, host.executable) {
+        (Wrapper::Au, "Logic Pro") => mac,
+        (Wrapper::Vst3, "REAPER" | "reaper") => mac || win,
+        // The Windows executable contains its major number. Membership
+        // never relaxes the complete name/version pin checked below.
+        (Wrapper::Vst3, name) if win => name.strip_prefix("Cubase").is_some_and(|suffix| {
+            let major = suffix.strip_prefix(' ').unwrap_or(suffix);
+            (1..=2).contains(&major.len()) && major.bytes().all(|b| b.is_ascii_digit())
+        }),
+        (Wrapper::Aax, "Pro Tools" | "Pro Tools Developer") => mac,
+        (Wrapper::Aax, "ProTools") => win,
+        _ => false,
+    };
+    if !candidate
+        || !(host.process_architecture == "x86_64" || mac && host.process_architecture == "arm64")
+        || format.buffer_frames > 4096
+    {
+        return None;
+    }
+    approved_pair_in_rows(
+        &[QualifiedRow { host, format }],
+        route,
+        pre.0,
+        pre.1,
+        post.0,
+        post.1,
+    )
 }

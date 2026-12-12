@@ -2,7 +2,9 @@ template <typename Sample>
 bool KirinHyphaProcessorBase::processSignalNative (juce::AudioBuffer<Sample>& buffer,
     const hypha::HostProcessClock& processClock) noexcept
 {
+   #if ! defined (KIRIN_HYPHA_U07Q)
     if (! signalMeasureCallback.hasPrepared()) return false;
+   #endif
     const auto hostTransport = hostTransportReport();
     const auto transport = static_cast<std::uint8_t> (hostTransport == HostTransportReport::stopped ? 1
         : hostTransport == HostTransportReport::playing ? 2 : 0);
@@ -18,10 +20,31 @@ bool KirinHyphaProcessorBase::processSignalNative (juce::AudioBuffer<Sample>& bu
     const auto channels = getTotalNumInputChannels();
     const auto foreignOutputStates = outputStatesRealtime (false)
         & ~hypha::output_owner::bit (hypha::output_owner::State::signalMeasure);
+   #if defined (KIRIN_HYPHA_U07Q)
+    qualification.reported.store (transport != 0);
+    qualification.recording.store (isHostRecording());
+    const auto frames = buffer.getNumSamples();
+    const hypha::u07q::Format actual { prepareEpoch, exactRate,
+        static_cast<std::uint32_t> (frames > 0 ? frames : 0), wrapper,
+        static_cast<std::uint8_t> (channels), static_cast<std::uint8_t> (sizeof (Sample) * 8) };
+    const unsigned fault = isHostRecording() ? 11u : isNonRealtime() ? 12u
+        : (bypassParam && bypassParam->get()) ? 13u : transport != 1 ? 14u : foreignOutputStates ? 15u
+        : ! processClock.hasPosition || processClock.clockSource != KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE ? 16u : 0u;
+    const bool isolated = qualification.observe (buffer, processClock, actual, signalNanos, fault, role == Role::Post);
+    if (qualification.failed() && (role == Role::Pre || ! signalMeasureCallback.ownsPostOutput()))
+        signalMeasureCallback.invalidateForNativeRelease();
+    if (! isolated && ! signalMeasureCallback.hasPrepared()) return false;
+   #endif
     const auto signal = signalMeasureCallback.process (buffer, processClock, signalNanos, prepareEpoch, exactRate,
         wrapper, role == Role::Post, channels, transport,
         isNonRealtime(), bypassParam != nullptr && bypassParam->get(), foreignOutputStates != 0);
+   #if defined (KIRIN_HYPHA_U07Q)
+    qualification.recordOutput (signal, signalNanos, hypha::u07q::nativeClock (processClock, actual)
+        ? static_cast<std::uint64_t> (processClock.auxiliary.samples) + actual.frames : 0);
+    if (! isolated && ! signal.isolated) return false;
+   #else
     if (! signal.isolated) return false;
+   #endif
     // Explicit SIGNAL does not feed normal capture, Keep, Reference or Watch.
     kirin_hypha_set_signal_state (hyphaHandle, KIRIN_SIGNAL_STATE_INACTIVE);
     feedNoMeasurement (static_cast<std::uint32_t> (channels > 0 ? channels : 0));

@@ -166,5 +166,14 @@ impl SignalTrialControl {
 }
 
 #[path = "measure_signal_rt_trial_ffi.rs"]
-mod native;
+pub(super) mod native;
 pub use native::KirinSignalTrialOwner;
+
+#[cfg(feature = "u07q")]
+#[path = "measure_u07q.rs"]
+pub(super) mod u07q;
+
+// Link-time contract for production JUCE modules, including external archives.
+#[cfg(not(feature = "u07q"))]
+#[no_mangle]
+pub extern "C" fn kirin_hypha_product_signal_boundary_v1() {}

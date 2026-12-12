@@ -42,6 +42,10 @@ impl KirinSignalTrialOwner {
         }
         if !self.post_reclaimed && self.control.reclaim_post().is_some() {
             self.post_reclaimed = true;
+            if !self.pre_reclaimed {
+                // An unusable POST before Start must also retire its PRE.
+                self.control.stop();
+            }
         }
     }
 }

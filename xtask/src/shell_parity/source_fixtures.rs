@@ -59,6 +59,7 @@
         env!("CARGO_MANIFEST_DIR"),
         "/../juce_shell/CMakeLists.txt"
     ));
+    const RUST_ARCHIVE_CMAKE: &str = include_str!("../../../juce_shell/cmake/RustArchive.cmake");
     const FFI_HEADER: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../crates/kirin_hypha_ffi/include/kirin_hypha_ffi.h"
