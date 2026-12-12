@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cmath>
 #include <memory>
+#include <type_traits>
 
 namespace hypha::signal_measure
 {
@@ -129,12 +130,15 @@ public:
         return isolated;
     }
 
-    BlockOutcome process (juce::AudioBuffer<float>& audio, const HostProcessClock& clock,
+    template <typename NativeSample>
+    BlockOutcome process (juce::AudioBuffer<NativeSample>& audio, const HostProcessClock& clock,
                   std::uint64_t callbackNanos, std::uint64_t prepareEpoch, std::uint32_t rate,
-                  std::uint8_t wrapper, bool post, std::uint8_t nativePrecision, int channels,
+                  std::uint8_t wrapper, bool post, int channels,
                   std::uint8_t hostTransport, bool offline, bool bypassed,
                   bool outputReserved) noexcept
     {
+        static_assert (std::is_same_v<NativeSample, float> || std::is_same_v<NativeSample, double>);
+        constexpr std::uint8_t nativePrecision = std::is_same_v<NativeSample, double> ? 64 : 32;
         BlockOutcome outcome;
         commands.withRealtime ([&] (NativeCommand& command) {
             const auto frames = audio.getNumSamples();
@@ -146,7 +150,7 @@ public:
             };
             if (command.finished.load (std::memory_order_acquire))
                 return;
-            if ((nativePrecision != 32 && nativePrecision != 64) || channels < 1 || channels > 2 || audio.getNumChannels() != channels
+            if (channels < 1 || channels > 2 || audio.getNumChannels() != channels
                 || frames < 1 || frames > 4096
                 || ((command.post != nullptr) != post))
             {
@@ -187,7 +191,7 @@ public:
             auto* second = channels == 2 ? audio.getWritePointer (1) : nullptr;
             if (! post)
             {
-                float peak = 0.0f;
+                NativeSample peak = 0;
                 bool finite = true;
                 for (int frame = 0; frame < frames; ++frame)
                 for (int ch = 0; ch < channels; ++ch)
@@ -196,18 +200,25 @@ public:
                     finite &= std::isfinite (value);
                     peak = juce::jmax (peak, std::abs (value));
                 }
-                facts.input_peak = peak;
+                facts.input_peak = static_cast<float> (peak);
                 facts.peak_valid = finite;
-                outcome.isolated = kirin_hypha_signal_pre_rt_block (
-                    command.pre, &facts, first, second, &outcome.preWrittenFrames)
-                    == KIRIN_SIGNAL_RT_WROTE_OR_MUTED;
+                if constexpr (std::is_same_v<NativeSample, double>)
+                    outcome.isolated = kirin_hypha_signal_pre_rt_block_f64 (
+                        command.pre, &facts, first, second, &outcome.preWrittenFrames) == KIRIN_SIGNAL_RT_WROTE_OR_MUTED;
+                else
+                    outcome.isolated = kirin_hypha_signal_pre_rt_block (
+                        command.pre, &facts, first, second, &outcome.preWrittenFrames) == KIRIN_SIGNAL_RT_WROTE_OR_MUTED;
                 return;
             }
             for (int frame = 0; frame < frames; ++frame)
             for (int ch = 0; ch < channels; ++ch)
-                command.original[static_cast<std::size_t> (frame * channels + ch)] = ch == 0 ? first[frame] : second[frame];
-            const auto result = kirin_hypha_signal_post_rt_block (
-                command.post, &facts, command.original.data(), first, second);
+                command.original[static_cast<std::size_t> (frame * channels + ch)] =
+                    static_cast<float> (ch == 0 ? first[frame] : second[frame]);
+            std::uint8_t result = KIRIN_SIGNAL_RT_PASSIVE;
+            if constexpr (std::is_same_v<NativeSample, double>)
+                result = kirin_hypha_signal_post_rt_block_f64 (command.post, &facts, command.original.data(), first, second);
+            else
+                result = kirin_hypha_signal_post_rt_block (command.post, &facts, command.original.data(), first, second);
             if ((result & KIRIN_SIGNAL_RT_CAPTURED) != 0)
                 command.captureOffset += static_cast<std::uint64_t> (frames);
             const auto status = result & KIRIN_SIGNAL_RT_STATUS_MASK;

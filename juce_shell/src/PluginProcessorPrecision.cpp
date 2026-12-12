@@ -42,29 +42,23 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<double>& buffer, j
         }
         return;
     }
+    if (signalMeasureCallback.hasPrepared())
+    {
+        const auto clock = readHostProcessClock();
+        // The qualified path writes/clears these actual doubles before a
+        // POST receipt can move to PRE, not a temporary f32 projection.
+        if (processSignalNative (buffer, clock)) return;
+        signalDoubleClock = clock;
+    }
     for (int ch = 0; ch < channels; ++ch)
         for (int frame = 0; frame < frames; ++frame)
             precisionPointers[static_cast<size_t> (ch)][frame] = static_cast<float> (buffer.getSample (ch, frame));
     // Mono/stereo uses JUCE's embedded channel-pointer array, with no heap allocation.
     precisionView.setDataToReferTo (precisionPointers.data(), channels, frames);
-    signalNativeDoubleOutcome = {};
     signalFromNativeDouble = true;
     processBlock (precisionView, midi);
     signalFromNativeDouble = false;
-    if (signalNativeDoubleOutcome.isolated)
-    {
-        // The float work view is not proof of physical silence: tiny
-        // original double values can round to zero without being cleared.
-        if (signalNativeDoubleOutcome.postCleared) buffer.clear();
-        else
-        {
-            const auto written = juce::jmin (frames, static_cast<int> (signalNativeDoubleOutcome.preWrittenFrames));
-            for (int ch = 0; ch < channels; ++ch)
-                for (int frame = 0; frame < written; ++frame)
-                    buffer.setSample (ch, frame, static_cast<double> (precisionView.getSample (ch, frame)));
-        }
-        return;
-    }
+    signalDoubleClock.reset();
     for (int ch = 0; ch < channels; ++ch)
         for (int frame = 0; frame < frames; ++frame)
         {
