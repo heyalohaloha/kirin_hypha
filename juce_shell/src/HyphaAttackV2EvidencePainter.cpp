@@ -32,8 +32,8 @@ void paintEvidence (juce::Graphics& g, const Presentation& p, juce::Rectangle<in
     g.setColour (COL_NORMAL);
     if (capture) g.setFont (monoFont (c, typography::TextRole::axis, typography::Composition::visualization));
     else g.setFont (minimumLabelFont (monoFont (c, typography::TextRole::axis, typography::Composition::visualization), 12.0f));
-    text_style::drawText (g, capture ? juce::String::fromUTF8 (u8"Facts — frozen / ESC close / End LIVE")
-        : i18n::tr ("Facts (frozen) / Esc / End: LIVE"),
+    text_style::drawText (g, capture ? juce::String::fromUTF8 (u8"PAUSED / ESC CLOSE / END: LIVE")
+        : i18n::tr ("PAUSED / ESC CLOSE / END: LIVE"),
         header, juce::Justification::centredLeft, false);
     juce::Graphics::ScopedSaveState save (g); g.reduceClipRegion (inner);
     int y = inner.getY() - scroll;
@@ -121,9 +121,9 @@ void paintEvidence (juce::Graphics& g, const Presentation& p, juce::Rectangle<in
     }
     if (capture)
     {
-        line ("Source generation " + juce::String (p.header.source.generation)
+        line ("Source update " + juce::String (p.header.source.generation)
             + " / " + juce::String (p.header.source.sample_rate) + " Hz / " + juce::String (p.header.source.channels) + " ch");
-        line ("Pair authority " + juce::String (p.header.authority_revision));
+        line ("PRE/POST link " + juce::String (p.header.authority_revision));
     }
     if (p.summary && p.header.band != 0)
         line (words ("Mean in dB; identical participants for PRE and POST. Set changes break lines and fill.",
