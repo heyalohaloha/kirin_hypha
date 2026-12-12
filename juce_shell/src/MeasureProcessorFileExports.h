@@ -2,4 +2,5 @@
     std::uint64_t measureFilePresentation() noexcept;
     std::uint8_t prepareMeasureFile (std::uint64_t presentation, std::uint64_t& request);
     void cancelMeasureFile (std::uint64_t request) noexcept;
-    std::uint8_t writeMeasureFile (std::uint64_t request, const juce::File& destination);
+    std::uint8_t writeMeasureFile (std::uint64_t request, std::uint64_t presentation,
+                                   const juce::File& destination);

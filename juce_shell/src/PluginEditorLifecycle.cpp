@@ -90,6 +90,11 @@ void KirinHyphaEditor::timerCallback()
     if (measureShown) observatoryView.restoreMeasureMode (processorRef.measureModePreference());
     const bool measureMayDisclose = measureShown && ! informationBlockedByBlind();
     observatoryView.setMeasureDisclosureBlocked (measureShown && ! measureMayDisclose);
+    const auto filePresentation = measureMayDisclose ? processorRef.measureFilePresentation() : 0;
+    observatoryView.setMeasureFilePresentation (filePresentation);
+    const auto currentResult = observatoryView.acceptsMeasureFilePresentation (filePresentation);
+    if (measureFileRequest != 0 && (! currentResult || measureFileChosenPresentation != filePresentation))
+        cancelMeasureResultFile();
     if (measureMayDisclose)
     {
         const char* status = "STATE UNKNOWN";
@@ -101,7 +106,8 @@ void KirinHyphaEditor::timerCallback()
             case KIRIN_MEASURE_VIEW_CANCELLED: status = "CANCELLED"; break;
             case KIRIN_MEASURE_VIEW_FAILED:    status = "RESULT UNAVAILABLE"; break;
             case KIRIN_MEASURE_VIEW_PARTIAL:   status = "PARTIAL RESULT NOT DISPLAYED"; break;
-            case KIRIN_MEASURE_VIEW_READY:     status = "RESULT NOT DISPLAYED"; break;
+            case KIRIN_MEASURE_VIEW_READY:
+                status = currentResult ? "MEASUREMENT COMPLETE" : "RESULT NOT DISPLAYED"; break;
             default: break;
         }
         observatoryView.setMeasureStatusCaption (status);
@@ -119,11 +125,6 @@ void KirinHyphaEditor::timerCallback()
     }
     else
         observatoryView.setMeasureSound ({}, {});
-    const auto measureFileVisible = measureMayDisclose && observatoryView.measureFilePresented();
-    const auto filePresentation = measureFileVisible ? processorRef.measureFilePresentation() : 0;
-    if (measureFileRequest != 0 && measureFileChosenPresentation != filePresentation)
-        cancelMeasureResultFile();
-    observatoryView.setMeasureFilePresentation (filePresentation);
     if (measureMayDisclose && observatoryView.measureResponsePresented())
     {
         const auto token = processorRef.measureAbResponseToken();

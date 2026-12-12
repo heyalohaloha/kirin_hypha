@@ -129,7 +129,8 @@ public:
     std::uint64_t measureFileModeGeneration() const noexcept { return measureFileModeRevision; }
     bool acceptsMeasureFilePresentation (std::uint64_t presented) const noexcept
     {
-        return presented != 0 && measureFilePresented() && measureFileToken == presented;
+        return presented != 0 && measureFilePresented() && measureFileToken == presented
+            && measureFileBoundMode == displayedMeasureMode;
     }
     void setMeasureFilePresentation (std::uint64_t presented)
     {

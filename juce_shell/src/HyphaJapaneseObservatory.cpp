@@ -86,6 +86,7 @@ const Entry entries[] = {
     { "RESULT UNAVAILABLE", u8"測定結果を取得できません" },
     { "PARTIAL RESULT NOT DISPLAYED", u8"一部の測定結果を表示できません" },
     { "RESULT NOT DISPLAYED", u8"測定結果を表示できません" },
+    { "MEASUREMENT COMPLETE", u8"測定完了" },
     { "Save result", u8"結果を保存" },
     { "Start SIGNAL measurement", u8"SIGNAL測定を開始" },
     { "SIGNAL measurement is not ready", u8"SIGNAL測定は現在開始できません" },
