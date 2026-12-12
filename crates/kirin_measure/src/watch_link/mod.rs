@@ -83,7 +83,6 @@ use serde::Serialize;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-#[cfg(test)]
 use std::time::Instant;
 #[cfg(all(test, target_os = "macos"))]
 use std::time::SystemTime;
