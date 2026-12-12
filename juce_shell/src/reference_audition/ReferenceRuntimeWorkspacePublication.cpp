@@ -382,7 +382,10 @@ void RuntimeV2Controller::finishWorkspaceSelection (WorkspaceSelection prepared,
     if (!configuration.identity.library && prepared.adoptionKey != activePresetAdoptionKey
         && presetAdoptionTransport.write (configuration.identity, prepared.event.manifestRevision,
             prepared.sourceTemplateArtifact, prepared.event.presetArtifact, prepared.preparedAtMs))
+    {
         activePresetAdoptionKey = prepared.adoptionKey;
+        KIRIN_REFERENCE_COMMIT_FOR_TEST(); // The receipt is now visible, independently of publishReady.
+    }
     // The new publication can already be selected while the old reader retires.
     if (prepared.staged && audible == nullptr) nextPages().close();
     if (selectionReady && announcedSelectionGeneration != selection.generation)

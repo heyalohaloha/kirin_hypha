@@ -5,10 +5,13 @@
 
 namespace hypha::reference_audition::revision_detail
 {
+#if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER) || defined(KIRIN_HYPHA_TEST_WALL_CLOCK)
+inline std::atomic<juce::int64> snapshotFreeBytesForTest { -1 };
+#endif
 #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
 inline std::atomic<void (*)()> snapshotCopyHookForTest { nullptr };
 inline std::atomic<std::uint64_t> snapshotCopiesForTest { 0 };
-inline std::atomic<juce::int64> snapshotFreeBytesForTest { -1 }, snapshotWriteLimitForTest { -1 };
+inline std::atomic<juce::int64> snapshotWriteLimitForTest { -1 };
 inline std::atomic<juce::int64> snapshotReadBytesForTest { 0 };
 inline std::atomic<void (*)()> snapshotCacheDestroyedHookForTest { nullptr };
 #endif
@@ -52,7 +55,7 @@ public:
 private:
     static juce::int64 freeBytes (const juce::File& file)
     {
-#if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
+#if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER) || defined(KIRIN_HYPHA_TEST_WALL_CLOCK)
         if (const auto free = snapshotFreeBytesForTest.load(); free >= 0) return free - committed;
 #endif
         return file.getParentDirectory().getBytesFreeOnVolume();
