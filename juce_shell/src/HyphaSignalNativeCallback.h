@@ -80,6 +80,34 @@ public:
             commands.retire();
     }
 
+    enum class UserAction { start, stop, releaseQuietTail };
+
+    bool controlReady() noexcept
+    {
+        auto trial = commands.borrowControl();
+        return trial != nullptr && trial->postSide
+            && trial->lifetime->publishedTogether.load (std::memory_order_acquire)
+            && kirin_hypha_signal_trial_ready (trial->lifetime->owner.get()) != 0;
+    }
+
+    // Called only on the POST message thread for an explicit UI action.
+    // Changing the view, preparing the plug-in, or polling do not call this.
+    bool userAction (UserAction action, std::uint64_t sequence) noexcept
+    {
+        auto trial = commands.borrowControl();
+        if (trial == nullptr || ! trial->postSide
+            || ! trial->lifetime->publishedTogether.load (std::memory_order_acquire))
+            return false;
+        auto* owner = trial->lifetime->owner.get();
+        switch (action)
+        {
+            case UserAction::start: return kirin_hypha_signal_trial_start (owner, sequence, 1500) != 0;
+            case UserAction::stop:  kirin_hypha_signal_trial_stop (owner); return true;
+            case UserAction::releaseQuietTail: return kirin_hypha_signal_trial_release_tail (owner) != 0;
+        }
+        return false;
+    }
+
     bool hasPrepared() const noexcept { return commands.hasPublishedRealtime(); }
     bool ownsPostOutput() const noexcept { return outputOwned.load (std::memory_order_acquire); }
 

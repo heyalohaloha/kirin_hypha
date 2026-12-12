@@ -174,6 +174,26 @@ bool KirinHyphaProcessorBase::publishPreparedSignalPair (
     return true;
 }
 
+bool KirinHyphaProcessorBase::signalUserCanStart() noexcept
+{
+    return role == Role::Post && outputStates() == 0 && signalMeasureCallback.controlReady();
+}
+
+bool KirinHyphaProcessorBase::handleSignalUserAction (
+    hypha::signal_measure::NativeCallback::UserAction action) noexcept
+{
+    using Action = hypha::signal_measure::NativeCallback::UserAction;
+    if (role != Role::Post) return false;
+    if (action == Action::start)
+    {
+        if (! signalUserCanStart() || signalUserPressSequence == UINT64_MAX)
+            return false;
+        return signalMeasureCallback.userAction (action, ++signalUserPressSequence);
+    }
+    // Stop/release requests are allowed even while our output is held.
+    return signalMeasureCallback.userAction (action, 0);
+}
+
 void KirinHyphaProcessorBase::timerCallback()
 {
 #if ! KIRIN_HYPHA_PRE_DISPLAY

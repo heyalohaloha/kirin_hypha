@@ -300,6 +300,8 @@ public:
     static bool publishPreparedSignalPair (KirinHyphaProcessorBase& pre, KirinHyphaProcessorBase& post,
         std::unique_ptr<hypha::signal_measure::NativeCommand>,
         std::unique_ptr<hypha::signal_measure::NativeCommand>);
+    bool signalUserCanStart() noexcept;
+    bool handleSignalUserAction (hypha::signal_measure::NativeCallback::UserAction) noexcept;
 
     std::uint64_t hostProcessHeartbeatValue() const noexcept
     {
@@ -391,6 +393,7 @@ private:
     bool processSignalNative (juce::AudioBuffer<Sample>&, const hypha::HostProcessClock&) noexcept;
     std::optional<hypha::HostProcessClock> signalDoubleClock; // serial Audio Thread
     bool signalFromNativeDouble = false;
+    std::uint64_t signalUserPressSequence = 0;
     bool acceptsSignalPublication (const hypha::signal_measure::NativeCommand&) const;
     const Role role;                                   // Pre or Post (selects enable + display name)
     hypha::local_blind::VST3HostContext nativeHostContext;
