@@ -117,6 +117,10 @@ impl QualifiedSweepObservation {
         })
     }
 
+    pub(crate) fn basis(&self) -> PhaseBasis {
+        self.basis
+    }
+
     pub fn bins(&self) -> &[ResponseBin] {
         &self.bins
     }

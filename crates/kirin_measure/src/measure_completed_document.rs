@@ -8,6 +8,10 @@ use std::{
 use crate::measure_export::{validate, ExportError, MeasureDocument, Metric, SCHEMA_VERSION};
 use crate::measure_result_owner::MeasureRunContext;
 
+#[path = "measure_completed_response.rs"]
+mod response;
+pub use response::completed_response_metric;
+
 pub struct CompletedRepeat {
     pub capture_id: NonZeroU64,
     pub frames: u64,
