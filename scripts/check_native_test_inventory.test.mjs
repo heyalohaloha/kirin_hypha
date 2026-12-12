@@ -179,7 +179,7 @@ test('initial source phase wait has release selection, build target and updated 
   for (const scenario of ['manual_retry', 'badge_expired', 'badge_refresh', 'badge_focus'])
     assert.ok(selection.test(`kirin_automatic_pair_${scenario}`), scenario);
   assert.equal(targets.filter(name => name === 'KirinAutomaticPairContentionTests').length, 1);
-  assert.match(source, /^JUCE_TEST_COUNT=497$/m);
+  assert.match(source, /^JUCE_TEST_COUNT=498$/m);
 });
 
 
@@ -191,7 +191,7 @@ test('Version reattachment has portable policy coverage and Mac runtime cases', 
   assert.ok(source.includes(policy) && ci.includes(policy) && cmake.includes(policy));
   for (const name of ['blind-callback-gap-past-end', 'blind-manifest-omission', 'blind-reattach-same', 'blind-reattach-other', 'blind-reattach-expired', 'blind-reattach-retained', 'blind-reattach-closed', 'blind-reattach-read-retry', 'reattach-normal-resume', 'reattach-normal-late', 'reattach-normal-repeat', 'reattach-normal-retained', 'reattach-first-expired', 'reattach-first-closed', 'reattach-next-publication', 'reattach-new-path', 'reattach-copy-blocked', 'reattach-failure-lifetime', 'reattach-stale-proof', 'reattach-reuse-copy', 'reattach-copy-required', 'blind-reattach-end', 'reattach-blocked-reader'])
     assert.ok(source.includes(name) && cmake.includes(name), name);
-  assert.match(source, /^  JUCE_TEST_COUNT=542$/m);
+  assert.match(source, /^  JUCE_TEST_COUNT=543$/m);
 });
 
 test('all LISTEN layout shards use fixed CTest count, arguments, timeout and release selectors', () => {
@@ -213,7 +213,7 @@ test('all LISTEN layout shards use fixed CTest count, arguments, timeout and rel
   ]);
   const releaseArgs = source.match(/JUCE_TEST_TARGETS=\(([\s\S]*?)\n\)/)[1].trim().split(/\s+/);
   assert.equal(releaseArgs.filter(target => target === 'KirinListenTextLayoutTests').length, 1);
-  assert.match(source, /^JUCE_TEST_COUNT=497$/m);
+  assert.match(source, /^JUCE_TEST_COUNT=498$/m);
 
   const parent = path.join(process.cwd(), 'target', 'native-inventory-fixtures');
   mkdirSync(parent, { recursive: true });
@@ -314,7 +314,7 @@ test('Darwin selects and builds the one registered APP helper smoke body', () =>
   assert.equal(selected.test(smoke + '_invented'), false);
   assert.equal(source.match(/JUCE_TEST_TARGETS\+=\(hypha_app_helper\)/g)?.length, 1);
   assert.match(darwin, /^  JUCE_TEST_TARGETS\+=\(hypha_app_helper\)$/m);
-  assert.match(darwin, /^  JUCE_TEST_COUNT=542$/m);
+  assert.match(darwin, /^  JUCE_TEST_COUNT=543$/m);
   assert.match(target, /^if\(APPLE AND NOT TARGET hypha_app_helper\)$/m);
   assert.match(target, /add_test\(NAME hypha_app_helper_synthetic_smoke\s+COMMAND \$<TARGET_FILE:hypha_app_helper> --synthetic-smoke\)/);
 });
