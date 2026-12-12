@@ -163,13 +163,28 @@ impl SpectrumCoordinator {
             current.last_presented_at = None;
             current.last_presented_end_samples = None;
             current.spectrum_wrap = None;
-            current.post_spectrum_receipt = receipt;
-            self.store_spectrum_view(
-                SpectrumViewStatus::Unavailable,
-                None,
-                spectrum_local.as_ref(),
-            );
-            return true;
+            let live_lap = self.runtime.spectrum_transport_lap();
+            let local = spectrum_local.as_ref().filter(|history| {
+                self.runtime.analysis_clock_token() == stateful_token
+                    && self.runtime.low_history_is_current(history)
+                    && history.newest().is_some_and(|frame| {
+                        frame.scope != SpectrumScope::Full
+                            || (receipt.is_some_and(|receipt| {
+                                now.saturating_duration_since(receipt.written_at)
+                                    < PRESENTATION_HOLD
+                            }) && (live_lap == 0
+                                || history.transport_lap().is_some_and(|lap| {
+                                    lap == live_lap || lap.checked_add(1) == Some(live_lap)
+                                })))
+                    })
+            });
+            current.post_spectrum_receipt = receipt.filter(|_| local.is_some());
+            return if let Some(history) = local {
+                self.store_unpaired_spectrum_view(history, stateful_token)
+            } else {
+                self.store_spectrum_view(SpectrumViewStatus::Unavailable, None, None);
+                true
+            };
         }
         if session.analysis_mode == AnalysisViewMode::Spectrum {
             if let Some(identity) = busy {
