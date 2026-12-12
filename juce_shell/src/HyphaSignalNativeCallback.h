@@ -53,6 +53,7 @@ struct NativeCommand final
     std::atomic<bool> postFence { false };
     std::atomic<bool> finished { false };
     bool detachObserved = false; // serial callback only
+    std::uint64_t uiGeneration = 0; // published before handing to the message thread
 };
 
 struct BlockOutcome
@@ -87,7 +88,9 @@ public:
 
     bool publishPrepared (std::unique_ptr<NativeCommand> next) noexcept
     {
-        return next && canPrepare (*next) && commands.publish (std::move (next));
+        if (! next || ! canPrepare (*next) || publicationSequence == UINT64_MAX) return false;
+        next->uiGeneration = ++publicationSequence;
+        return commands.publish (std::move (next));
     }
 
     void discardUnpublished() noexcept
@@ -98,6 +101,13 @@ public:
     }
 
     enum class UserAction { start, stop, releaseQuietTail };
+
+    std::uint64_t currentUserGeneration() noexcept
+    {
+        auto trial = commands.borrowControl();
+        return trial != nullptr && trial->postSide
+            && trial->lifetime->publishedTogether.load (std::memory_order_acquire) ? trial->uiGeneration : 0;
+    }
 
     bool controlReady() noexcept
     {
@@ -331,5 +341,6 @@ public:
 private:
     local_blind::RtPublicationSlot<NativeCommand> commands;
     std::atomic<bool> outputOwned { false };
+    std::uint64_t publicationSequence = 0; // sole non-RT publisher
 };
 }

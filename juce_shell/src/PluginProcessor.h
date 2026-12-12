@@ -301,7 +301,8 @@ public:
         std::unique_ptr<hypha::signal_measure::NativeCommand>,
         std::unique_ptr<hypha::signal_measure::NativeCommand>);
     bool signalUserCanStart() noexcept;
-    bool handleSignalUserAction (hypha::signal_measure::NativeCallback::UserAction) noexcept;
+    std::uint64_t signalUserGeneration() noexcept { return signalMeasureCallback.currentUserGeneration(); }
+    bool handleSignalUserAction (hypha::signal_measure::NativeCallback::UserAction, std::uint64_t) noexcept;
 
     std::uint64_t hostProcessHeartbeatValue() const noexcept
     {

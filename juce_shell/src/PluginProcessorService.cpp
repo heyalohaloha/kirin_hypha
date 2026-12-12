@@ -181,10 +181,10 @@ bool KirinHyphaProcessorBase::signalUserCanStart() noexcept
 }
 
 bool KirinHyphaProcessorBase::handleSignalUserAction (
-    hypha::signal_measure::NativeCallback::UserAction action) noexcept
+    hypha::signal_measure::NativeCallback::UserAction action, std::uint64_t expectedGeneration) noexcept
 {
     using Action = hypha::signal_measure::NativeCallback::UserAction;
-    if (role != Role::Post) return false;
+    if (role != Role::Post || expectedGeneration == 0 || expectedGeneration != signalUserGeneration()) return false;
     if (action == Action::start)
     {
         if (! signalUserCanStart() || signalUserPressSequence == UINT64_MAX)
