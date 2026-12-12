@@ -63,7 +63,7 @@ int main (int argc, char** argv)
     hypha::tests::verifyMissingCheckNavigation();
     hypha::tests::verifyMissingCheckText();
     repairs::verifyVersionStopText();
-    repairs::verifyApprovalPreview(); repairs::verifyLegends (true); repairs::verifyLegends (false);
+    repairs::verifyApprovalPreview(); repairs::verifyAudibleGainReadout(); repairs::verifyLegends (true); repairs::verifyLegends (false);
     repairs::verifyCMatchFit(); repairs::verifyOnsetMeaning(); repairs::verifyCueLabels();
     repairs::verifyCLimitNoticeFits();
     hypha::tests::reference_a_window::verify();
