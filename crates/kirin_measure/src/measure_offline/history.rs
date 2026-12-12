@@ -1,4 +1,6 @@
 //! U28: distinguish input history from repeat-to-repeat variability.
+use crate::measure_presentation::repeats::subtraction_roundoff;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Observation {
     /// Same recipe, band, alignment basis, routing and calibration.
@@ -84,7 +86,8 @@ pub fn classify_history(quiet: [Observation; 3], loud: [Observation; 3]) -> Hist
     let (q, q_gain, q_phase) = stats(quiet, complete);
     let (l, l_gain, l_phase) = stats(loud, complete);
     let vague = |s: Spread| {
-        s.gain_max_db - s.gain_min_db > GAIN_LIMIT_DB
+        s.gain_max_db - s.gain_min_db
+            > GAIN_LIMIT_DB + subtraction_roundoff(s.gain_max_db, s.gain_min_db, GAIN_LIMIT_DB)
             || s.phase_width_deg.is_some_and(|p| p > PHASE_LIMIT_DEG)
     };
     if vague(q) || vague(l) {
@@ -92,7 +95,8 @@ pub fn classify_history(quiet: [Observation; 3], loud: [Observation; 3]) -> Hist
     }
     let phase_delta_deg = q_phase.zip(l_phase).map(|(a, b)| wrapped(b - a));
     let loud_minus_quiet_db = l_gain - q_gain;
-    if loud_minus_quiet_db.abs() > GAIN_LIMIT_DB
+    if loud_minus_quiet_db.abs()
+        > GAIN_LIMIT_DB + subtraction_roundoff(l_gain, q_gain, GAIN_LIMIT_DB)
         || phase_delta_deg.is_some_and(|p| p.abs() > PHASE_LIMIT_DEG)
     {
         HistoryVerdict::History {
