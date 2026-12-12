@@ -126,5 +126,24 @@ template <class Predicate> void await (Predicate predicate, const char* message 
     if (! waitUntil (std::chrono::steady_clock::now() + std::chrono::minutes (5), predicate))
         throw std::runtime_error (message);
 }
+struct SourcePageTag {};
+reference_audition::VisualObservation& sourceVisual (Comparison&, SourcePageTag);
+template <auto Visual> struct SourceVisualAccess
+{
+    friend reference_audition::VisualObservation& sourceVisual (Comparison& c, SourcePageTag)
+    { return c.*Visual; }
+};
+template struct SourceVisualAccess<&Comparison::visual>;
+
+// With no paired source the display omits the empty timeline until A has
+// supplied data. Wait for the observer's own publication before the first input.
+inline void awaitAInput (Comparison& controller)
+{
+    auto& visual = sourceVisual (controller, {});
+    await ([&] {
+        const auto timeline = visual.snapshot();
+        return timeline && timeline->observing && visual.inputGeneration() != 0;
+    }, "the A observer did not accept input");
+}
 void verifyCommitWaitContract();
 }
