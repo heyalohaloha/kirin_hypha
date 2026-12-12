@@ -138,14 +138,17 @@ std::uint8_t KirinHyphaProcessorBase::writeMeasureFile (std::uint64_t request, c
 
 bool KirinHyphaProcessorBase::signalUserCanStart() noexcept
 {
-    return role == Role::Post && outputStates() == 0 && signalMeasureCallback.controlReady();
+    return role == Role::Post && measureModePreference() == 2u
+        && outputStates() == 0 && signalMeasureCallback.controlReady();
 }
 
 bool KirinHyphaProcessorBase::handleSignalUserAction (
     hypha::signal_measure::NativeCallback::UserAction action, std::uint64_t expectedGeneration) noexcept
 {
     using Action = hypha::signal_measure::NativeCallback::UserAction;
-    if (role != Role::Post || expectedGeneration == 0 || expectedGeneration != signalUserGeneration()) return false;
+    auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+    if (manager == nullptr || ! manager->isThisTheMessageThread() || role != Role::Post
+        || expectedGeneration == 0 || expectedGeneration != signalUserGeneration()) return false;
     if (action == Action::start)
     {
         if (! signalUserCanStart() || signalUserPressSequence == UINT64_MAX)

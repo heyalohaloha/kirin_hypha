@@ -1,5 +1,4 @@
 #pragma once
-
 // Fixture shared by the automatic pairing guard scenarios in this test unit.
 #include "../src/PluginProcessor.h"
 #include "../src/AutomaticPairNotice.h"
@@ -147,11 +146,12 @@ private:
                 stage = 1; return;
             }
             post = make (Processor::Role::Post, nullptr, mode == "playing" || mode == "listen" || mode == "stale");
+            if (mode == "manual_retry" && post->setPairCandidate ("missing-pre", {})) return finish (false, "missing PRE accepted");
             if (mode == "playing") post->setPlayHead (&playingClock);
             if (mode == "blind" && ! (post.get()->*fixtureBlind (hypha::tests::BlindField {})).beginCapture (
                     1, 1, hypha::local_blind::GainMatchPolicy::alignedActiveBlocksV1))
                 return finish (false, "could not enter blind capture");
-            if (mode == "disconnect")
+            if (mode == "disconnect" || mode.rfind ("badge_", 0) == 0)
             {
                 post->clearPairCandidate();
                 post->getStateInformation (saved);
@@ -175,6 +175,31 @@ private:
             post = make (Processor::Role::Post); openEditor (*post); stage = 2;
         }
         if (! post || ! hypha::tests::fixtureStorageReady (*post)) return;
+        if (mode == "manual_retry" && stage == 2)
+        { if (post->pairedPreInstanceId().isNotEmpty()) return finish (false, "failed choice switched to another PRE");
+          if (now - started > std::chrono::seconds (10)) return finish (true, "failed choice kept its exact identity"); return; }
+        if (mode.rfind ("badge_", 0) == 0 && stage == 2)
+        { auto* view = dynamic_cast<KirinHyphaEditor*> (editor.get());
+            if (! (view->*fixturePreview (hypha::tests::PreviewField {})).has_single) return;
+          observedAt = now; stage = 11; return; }
+        if (mode.rfind ("badge_", 0) == 0 && stage == 11)
+        {
+            if (mode == "badge_expired" && now - observedAt < std::chrono::seconds (3)) return;
+            auto* view = dynamic_cast<KirinHyphaEditor*> (editor.get());
+            auto& name = view->*fixtureName (hypha::tests::NameField {});
+            juce::Image image (juce::Image::ARGB, name.getWidth(), name.getHeight(), true);
+            juce::Graphics graphics (image); name.paint (graphics);
+            if (! name.paintedSelectionGeneration()) return finish (false, "badge was not painted");
+            if (mode != "badge_expired" && name.onPreviewDemand) name.onPreviewDemand();
+            if (mode == "badge_focus") name.focusGained (juce::Component::focusChangedDirectly);
+            (view->*fixtureSelect (hypha::tests::SelectField {}))();
+            observedAt = now; stage = 12; return;
+        }
+        if (mode.rfind ("badge_", 0) == 0 && stage == 12) {
+            if (post->pairedPreInstanceId() == first->instanceId()) return finish (true, "badge selected exact PRE");
+            if (now - observedAt > std::chrono::seconds (10)) return finish (false, "badge did not pair");
+            return;
+        }
         if (stage == 2 && mode == "playing" && ! manualChecked)
         {
             if (post->enumeratePreCandidates().isEmpty()) return;

@@ -430,12 +430,12 @@ juce::String KirinHyphaProcessorBase::pairDisplayName() const
 bool KirinHyphaProcessorBase::setPairCandidate (const juce::String& instanceId,
                                                 const juce::String& name)
 {
-    automaticPair.inhibited.store (true, std::memory_order_release);
     bool selected = false;
     {
         const juce::ScopedLock lock (automaticPair.lock);
         selected = applyPairCandidate (instanceId, name, false) == KIRIN_PAIR_CANDIDATE_SELECTED;
-        if (selected) automaticPair.disconnected.store (false, std::memory_order_release);
+        automaticPair.failedManualId = selected ? juce::String() : instanceId;
+        if (selected) { automaticPair.inhibited.store (true, std::memory_order_release); automaticPair.disconnected.store (false, std::memory_order_release); }
     }
     if (selected) updateHostDisplay (ChangeDetails {}.withNonParameterStateChanged (true));
     return selected;

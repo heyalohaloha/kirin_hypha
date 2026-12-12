@@ -197,9 +197,13 @@ void verifyBlindTrialLayout (Require check, ListenLayoutShard shard = {})
                 must (h.accepted == static_cast<unsigned> (rounds) && h.view.screen().votingComplete
                     && h.view.screen().revealEnabled && voteQuestion && !voteQuestion->isVisible()
                     && progress && !progress->isVisible(), "after the last vote only the pending REVEAL action remains");
-                must (instruction && instruction->isVisible() && instruction->getFont().getHeight() >= 12.0f
-                    && instruction->getText() == "All rounds answered; reveal when ready", "mandatory final instruction replaces vote");
-                if (instruction)
+                if (actual.guidanceShown)
+                    must (instruction && !instruction->isVisible() && actual.instruction.isEmpty()
+                        && guide.isNotEmpty(), "recovery guidance takes priority over the final instruction");
+                else
+                    must (instruction && instruction->isVisible() && instruction->getFont().getHeight() >= 12.0f
+                        && instruction->getText() == "All rounds answered; reveal when ready", "mandatory final instruction replaces vote");
+                if (instruction && instruction->isVisible())
                 {
                     const auto body = instruction->getBorderSize().subtractedFrom (instruction->getLocalBounds());
                     must (text_style::shownWrappedHeight (instruction->getText(), instruction->getFont(), body.getWidth())

@@ -10,5 +10,6 @@ struct State
     mutable juce::CriticalSection lock;
     std::atomic<bool> inhibited { false };
     std::atomic<bool> disconnected { false };
+    juce::String failedManualId; // Restrict retries to the PRE explicitly requested by the user.
 };
 }
