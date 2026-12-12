@@ -29,6 +29,12 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<double>& buffer, j
     if (channels < 1 || channels > 2 || channels != precisionScratchChannels
         || buffer.getNumChannels() < channels || frames > precisionScratchFrames)
     {
+        if (signalMeasureCallback.hasPrepared() && signalMeasureCallback.withoutFloatPath (buffer, role == Role::Post))
+        {
+            kirin_hypha_set_signal_state (hyphaHandle, KIRIN_SIGNAL_STATE_INACTIVE);
+            feedNoMeasurement (static_cast<std::uint32_t> (channels > 0 ? channels : 0));
+            return;
+        }
         if (channels > 0)
         {
             kirin_hypha_note_oversized_drop (hyphaHandle, static_cast<uint64_t> (frames) * static_cast<uint64_t> (channels));
@@ -41,7 +47,24 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<double>& buffer, j
             precisionPointers[static_cast<size_t> (ch)][frame] = static_cast<float> (buffer.getSample (ch, frame));
     // Mono/stereo uses JUCE's embedded channel-pointer array, with no heap allocation.
     precisionView.setDataToReferTo (precisionPointers.data(), channels, frames);
+    signalNativeDoubleOutcome = {};
+    signalFromNativeDouble = true;
     processBlock (precisionView, midi);
+    signalFromNativeDouble = false;
+    if (signalNativeDoubleOutcome.isolated)
+    {
+        // The float work view is not proof of physical silence: tiny
+        // original double values can round to zero without being cleared.
+        if (signalNativeDoubleOutcome.postCleared) buffer.clear();
+        else
+        {
+            const auto written = juce::jmin (frames, static_cast<int> (signalNativeDoubleOutcome.preWrittenFrames));
+            for (int ch = 0; ch < channels; ++ch)
+                for (int frame = 0; frame < written; ++frame)
+                    buffer.setSample (ch, frame, static_cast<double> (precisionView.getSample (ch, frame)));
+        }
+        return;
+    }
     for (int ch = 0; ch < channels; ++ch)
         for (int frame = 0; frame < frames; ++frame)
         {

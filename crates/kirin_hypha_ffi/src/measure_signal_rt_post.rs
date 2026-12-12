@@ -7,8 +7,8 @@ use super::{
 use crate::measure_display_ffi::post_capture::{PostIngress, PostObservedBlock};
 use kirin_measure::{
     measure_probe_gate::{
-        qualification::{ApprovedProbeRoute, ProbeCallbackFormat, ProbePrecision},
-        ProbeMuteRelay, ProbeRunBinding,
+        qualification::{ApprovedProbeRoute, ProbeCallbackFormat},
+        ProbeMuteRelay, ProbeOutputSample, ProbeRunBinding,
     },
     measure_probe_post_mute::{PostMute, PostMuteStatus, PostOutputReceipt},
 };
@@ -125,14 +125,30 @@ impl PreparedSignalPost {
     }
 }
 
+/// Even if the native block cannot be mapped to safe slices, the old mute
+/// receipt must not authorize any more PRE samples.
+pub(super) fn invalidate_post_block(port: &mut SignalAudioPort<PreparedSignalPost>) {
+    if let Some((command, _)) = port.current_for_post_drain() {
+        command.mute_relay.record_post(command.binding, None);
+        command.ingress.cancel();
+        if command.begun {
+            command
+                .mute
+                .hold_without_release(command.binding.trial().route);
+        } else {
+            port.finish_block();
+        }
+    }
+}
+
 /// POST takes original input only after physically clearing the same output.
 /// It does not run if no command exists and rejects a wrong representation.
-pub fn apply_post_block(
+pub fn apply_post_block<Sample: ProbeOutputSample>(
     port: &mut SignalAudioPort<PreparedSignalPost>,
     observed: ProbeCallbackFormat,
     block: PostObservedBlock<'_>,
     output_reserved_elsewhere: bool,
-    output: &mut [&mut [f32]],
+    output: &mut [&mut [Sample]],
 ) -> (PostOutputReceipt, bool) {
     let passive = PostOutputReceipt {
         status: PostMuteStatus::PassThrough,
@@ -149,7 +165,6 @@ pub fn apply_post_block(
         && block.sample_rate_hz == Some(observed.format.rate_hz)
         && block.frames == observed.format.callback_frames
         && block.channels == usize::from(observed.format.channels)
-        && observed.format.precision == ProbePrecision::Float
         && block.callback_ns.is_some_and(|ns| ns != 0)
         && block
             .clock
@@ -174,7 +189,7 @@ pub fn apply_post_block(
             let (mut receipt, captured) =
                 command
                     .ingress
-                    .observe_muted_callback(&mut command.mute, output, block);
+                    .observe_native_muted_callback(&mut command.mute, output, block);
             receipt.ready = None;
             return (receipt, captured);
         }
@@ -189,7 +204,7 @@ pub fn apply_post_block(
         if command.signals.quiet_release.swap(false, Ordering::AcqRel) && matching {
             command.mute.request_quiet_tail_release(route);
         }
-        let receipt = command.mute.clear_output(
+        let receipt = command.mute.clear_native_output(
             output,
             block.frames,
             matching.then_some(observed.format.rate_hz),
@@ -209,7 +224,7 @@ pub fn apply_post_block(
         }
         command.ingress.cancel();
         command.mute.hold_without_release(route);
-        let receipt = command.mute.clear_output(
+        let receipt = command.mute.clear_native_output(
             output,
             block.frames,
             block.sample_rate_hz,
@@ -237,7 +252,7 @@ pub fn apply_post_block(
     let (receipt, captured) =
         command
             .ingress
-            .observe_muted_callback(&mut command.mute, output, block);
+            .observe_native_muted_callback(&mut command.mute, output, block);
     command
         .mute_relay
         .record_post(command.binding, receipt.ready);

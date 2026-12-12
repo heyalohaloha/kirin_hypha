@@ -1,14 +1,15 @@
 //! Narrow C ABI. Raw callback values cannot create a port or host admission.
 use super::{
-    post::{apply_post_block, PreparedSignalPost},
-    pre::{apply_pre_block, PreparedSignalPre},
+    post::{apply_post_block, invalidate_post_block, PreparedSignalPost},
+    pre::{apply_pre_block, invalidate_pre_block, PreparedSignalPre},
     SignalAudioPort,
 };
 use crate::measure_display_ffi::post_capture::PostObservedBlock;
 use kirin_measure::{
     measure_probe_gate::{
         qualification::{ProbeCallbackFormat, ProbePrecision, QualifiedProbeFormat},
-        BlockEvidence, HostFormat, ProbeRenderClock, ProbeRunBinding, Route, Transport, Wrapper,
+        BlockEvidence, HostFormat, ProbeOutputSample, ProbeRenderClock, ProbeRunBinding, Route,
+        Transport, Wrapper,
     },
     measure_probe_post_mute::PostMuteStatus,
     measure_probe_write::WriteResult,
@@ -17,11 +18,15 @@ use kirin_measure::{
 use std::{mem::size_of, num::NonZeroU64, slice};
 
 pub struct KirinSignalPreRt(pub SignalAudioPort<PreparedSignalPre>);
-pub struct KirinSignalPostRt(pub SignalAudioPort<PreparedSignalPost>);
+pub struct KirinSignalPostRt {
+    pub(crate) port: SignalAudioPort<PreparedSignalPost>,
+    pub(crate) binding: ProbeRunBinding,
+}
 const PASSIVE: u8 = 0;
 const WROTE_OR_MUTED: u8 = 1;
 const TAIL_ACTIVE: u8 = 2;
 const INVALID_BUFFER: u8 = 3;
+const CAPTURED: u8 = 4;
 
 #[repr(C)]
 pub struct KirinSignalRtFacts {
@@ -108,14 +113,14 @@ fn tri(value: u8) -> Option<bool> {
     }
 }
 
-fn addresses(ptr: *const f32, count: usize) -> Option<(usize, usize)> {
+fn addresses<Sample>(ptr: *const Sample, count: usize) -> Option<(usize, usize)> {
     if ptr.is_null() || !ptr.is_aligned() || !(1..=8192).contains(&count) {
         return None;
     }
     let start = ptr as usize;
     Some((
         start,
-        start.checked_add(count.checked_mul(size_of::<f32>())?)?,
+        start.checked_add(count.checked_mul(size_of::<Sample>())?)?,
     ))
 }
 
@@ -124,13 +129,13 @@ fn overlaps(a: (usize, usize), b: (usize, usize)) -> bool {
 }
 
 // Safety: the caller owns initialized, writable, live buffers for the block.
-unsafe fn outputs<'a>(
-    first: *mut f32,
-    second: *mut f32,
+unsafe fn outputs<'a, Sample: ProbeOutputSample>(
+    first: *mut Sample,
+    second: *mut Sample,
     frames: usize,
     channels: usize,
     independent_input: Option<(usize, usize)>,
-) -> Option<[&'a mut [f32]; 2]> {
+) -> Option<[&'a mut [Sample]; 2]> {
     if !(1..=4096).contains(&frames) || !(1..=2).contains(&channels) {
         return None;
     }
@@ -154,27 +159,97 @@ unsafe fn outputs<'a>(
 }
 
 /// # Safety
+/// One serial callback owns the live native port.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_invalidate(port: *mut KirinSignalPreRt) {
+    if let Some(port) = unsafe { port.as_mut() } {
+        invalidate_pre_block(&mut port.0);
+    }
+}
+
+/// # Safety
+/// One serial callback owns the live native port. This never grants unmute.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_signal_post_rt_invalidate(port: *mut KirinSignalPostRt) {
+    if let Some(port) = unsafe { port.as_mut() } {
+        invalidate_post_block(&mut port.port);
+    }
+}
+
+/// # Safety
 /// The port and facts are live on the serial callback; output buffers are
-/// valid and writable for the frame count. Null port is passive.
+/// valid and writable for the frame count. Frame receipt is null or live. Null port is passive.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_block(
     port: *mut KirinSignalPreRt,
     facts: *const KirinSignalRtFacts,
     first: *mut f32,
     second: *mut f32,
+    written_frames: *mut u32,
 ) -> u8 {
+    unsafe {
+        native_pre_block(
+            port,
+            facts,
+            first,
+            second,
+            written_frames,
+            ProbePrecision::Float,
+        )
+    }
+}
+
+/// # Safety
+/// The serial native double callback owns its actual outputs and live port.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_block_f64(
+    port: *mut KirinSignalPreRt,
+    facts: *const KirinSignalRtFacts,
+    first: *mut f64,
+    second: *mut f64,
+    written_frames: *mut u32,
+) -> u8 {
+    unsafe {
+        native_pre_block(
+            port,
+            facts,
+            first,
+            second,
+            written_frames,
+            ProbePrecision::Double,
+        )
+    }
+}
+
+unsafe fn native_pre_block<Sample: ProbeOutputSample>(
+    port: *mut KirinSignalPreRt,
+    facts: *const KirinSignalRtFacts,
+    first: *mut Sample,
+    second: *mut Sample,
+    written_frames: *mut u32,
+    expected_precision: ProbePrecision,
+) -> u8 {
+    if let Some(output) = unsafe { written_frames.as_mut() } {
+        *output = 0;
+    }
     let Some(port) = (unsafe { port.as_mut() }) else {
         return PASSIVE;
     };
     let Some(facts) = (unsafe { facts.as_ref() }) else {
+        invalidate_pre_block(&mut port.0);
         return INVALID_BUFFER;
     };
-    let Some(observed) = facts.observed() else {
+    let Some(observed) = facts
+        .observed()
+        .filter(|observed| observed.format.precision == expected_precision)
+    else {
+        invalidate_pre_block(&mut port.0);
         return INVALID_BUFFER;
     };
     let channels = usize::from(facts.channels);
     let Some(mut out) = (unsafe { outputs(first, second, facts.frames as usize, channels, None) })
     else {
+        invalidate_pre_block(&mut port.0);
         return INVALID_BUFFER;
     };
     let evidence = BlockEvidence {
@@ -209,50 +284,81 @@ pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_block(
         &mut out[..channels],
     ) {
         WriteResult::PassThrough(_) => PASSIVE,
-        WriteResult::Wrote { .. } => WROTE_OR_MUTED,
+        WriteResult::Wrote { frames, .. } => {
+            if let Some(output) = unsafe { written_frames.as_mut() } {
+                *output = frames;
+            }
+            WROTE_OR_MUTED
+        }
     }
 }
 
 /// # Safety
-/// The port has one callback owner. Binding is a live owner-issued Rust token.
+/// The port has one callback owner.
 /// Original input and native outputs are valid, distinct actual buffers.
 /// A malformed shape is a fault, never permission to release existing mute.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_signal_post_rt_block(
     port: *mut KirinSignalPostRt,
-    binding: *const ProbeRunBinding,
     facts: *const KirinSignalRtFacts,
     original: *const f32,
     first: *mut f32,
     second: *mut f32,
 ) -> u8 {
+    unsafe { native_post_block(port, facts, original, first, second, ProbePrecision::Float) }
+}
+
+/// # Safety
+/// The serial native double callback owns its actual outputs and live port.
+/// The original is a separate f32 representation for analysis, not an
+/// output buffer or an independent physical silence witness.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_signal_post_rt_block_f64(
+    port: *mut KirinSignalPostRt,
+    facts: *const KirinSignalRtFacts,
+    original: *const f32,
+    first: *mut f64,
+    second: *mut f64,
+) -> u8 {
+    unsafe { native_post_block(port, facts, original, first, second, ProbePrecision::Double) }
+}
+
+unsafe fn native_post_block<Sample: ProbeOutputSample>(
+    port: *mut KirinSignalPostRt,
+    facts: *const KirinSignalRtFacts,
+    original: *const f32,
+    first: *mut Sample,
+    second: *mut Sample,
+    expected_precision: ProbePrecision,
+) -> u8 {
     let Some(port) = (unsafe { port.as_mut() }) else {
         return PASSIVE;
     };
-    let Some(binding) = (unsafe { binding.as_ref() }).copied() else {
-        return INVALID_BUFFER;
-    };
+    let binding = port.binding;
     let Some(facts) = (unsafe { facts.as_ref() }) else {
-        return INVALID_BUFFER;
+        return reject_post(port);
     };
-    let Some(observed) = facts.observed() else {
-        return INVALID_BUFFER;
+    let Some(observed) = facts
+        .observed()
+        .filter(|observed| observed.format.precision == expected_precision)
+    else {
+        return reject_post(port);
     };
     let channels = usize::from(facts.channels);
     let frames = facts.frames as usize;
     let Some(samples) = frames.checked_mul(channels) else {
-        return INVALID_BUFFER;
+        return reject_post(port);
     };
     let Some(original_range) = addresses(original, samples) else {
-        return INVALID_BUFFER;
+        return reject_post(port);
     };
     let Some(mut out) = (unsafe { outputs(first, second, frames, channels, Some(original_range)) })
     else {
-        return INVALID_BUFFER;
+        return reject_post(port);
     };
     let original = unsafe { slice::from_raw_parts(original, samples) };
-    let (receipt, _) = apply_post_block(
-        &mut port.0,
+    let (receipt, captured) = apply_post_block(
+        &mut port.port,
         observed,
         PostObservedBlock {
             binding,
@@ -268,9 +374,15 @@ pub unsafe extern "C" fn kirin_hypha_signal_post_rt_block(
         facts.output_reserved != 0,
         &mut out[..channels],
     );
-    match receipt.status {
+    let status = match receipt.status {
         PostMuteStatus::PassThrough => PASSIVE,
         PostMuteStatus::Muted => WROTE_OR_MUTED,
         PostMuteStatus::TailActive => TAIL_ACTIVE,
-    }
+    };
+    status | if captured { CAPTURED } else { 0 }
+}
+
+fn reject_post(port: &mut KirinSignalPostRt) -> u8 {
+    invalidate_post_block(&mut port.port);
+    INVALID_BUFFER
 }

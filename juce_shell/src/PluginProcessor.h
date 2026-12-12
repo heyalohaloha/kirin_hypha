@@ -12,6 +12,7 @@
 #include "AutomaticPairState.h"
 #include "HyphaCaptureStateNotification.h"
 #include "HostProcessClock.h"
+#include "HyphaSignalNativeCallback.h"
 #include "HyphaPlaybackIngressOwner.h"
 #include "local_blind/LocalBlindCaptureService.h"
 #include "local_blind/LocalBlindProductSession.h"
@@ -376,9 +377,13 @@ private:
     void processComparisonPaths (juce::AudioBuffer<float>&, const hypha::HostProcessClock&,
                                  bool timelineActive,
                                  bool bypassed, bool nonRealtimeMode);
+    hypha::output_owner::States outputStatesRealtime (bool appCallback) noexcept;
    #if defined (KIRIN_HYPHA_APP_REF_TRIAL)
-    hypha::output_owner::States appOutputStatesRealtime() noexcept;
+    hypha::output_owner::States appOutputStatesRealtime() noexcept { return outputStatesRealtime (true); }
    #endif
+    hypha::signal_measure::NativeCallback signalMeasureCallback;
+    hypha::signal_measure::BlockOutcome signalNativeDoubleOutcome; // serial Audio Thread
+    bool signalFromNativeDouble = false;
     const Role role;                                   // Pre or Post (selects enable + display name)
     hypha::local_blind::VST3HostContext nativeHostContext;
     mutable hypha::local_blind::HostClockProbe hostClockProbe;

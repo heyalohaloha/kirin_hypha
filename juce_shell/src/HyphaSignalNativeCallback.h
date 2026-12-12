@@ -1,0 +1,229 @@
+#pragma once
+
+#include "HostProcessClock.h"
+#include "kirin_hypha_measure_signal_ffi.h"
+#include "kirin_hypha_capture_clock.h"
+#include "local_blind/RtPublicationSlot.h"
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <cmath>
+#include <memory>
+
+namespace hypha::signal_measure
+{
+struct NativeTrialLifetime final
+{
+    std::shared_ptr<KirinSignalTrialOwner> owner;
+    std::atomic<bool> reclaimed { false };
+};
+
+// Created by the non-RT safety controller, not by an editor view or this adapter.
+struct NativeCommand final
+{
+    struct RenderFacts
+    {
+        std::uint64_t clockId = 0, epoch = 0;
+        std::int64_t position = 0;
+        std::uint8_t source = 0, recording = 0;
+    };
+    using RenderAuthority = bool (*) (const HostProcessClock&, RenderFacts&) noexcept;
+    std::shared_ptr<NativeTrialLifetime> lifetime;
+    bool postSide = false;
+    KirinSignalPreRt* pre = nullptr;
+    KirinSignalPostRt* post = nullptr;
+    RenderAuthority observeExactRender = nullptr;
+    std::uint64_t plan = 0, preparation = 0, exactPair = 0;
+    std::uint32_t confirmedBufferFrames = 0;
+    std::uint64_t captureOffset = 0; // serial callback only
+    std::array<float, 8192> original {};
+    std::atomic<bool> postFence { false };
+    std::atomic<bool> finished { false };
+};
+
+struct BlockOutcome
+{
+    bool isolated = false, postCleared = false;
+    std::uint32_t preWrittenFrames = 0;
+};
+
+class NativeCallback
+{
+public:
+    bool publishPrepared (std::unique_ptr<NativeCommand> next) noexcept
+    {
+        if (! next || ! next->lifetime || ! next->lifetime->owner || ! next->observeExactRender
+            || next->plan == 0 || next->preparation == 0 || next->exactPair == 0
+            || next->confirmedBufferFrames == 0)
+            return false;
+        // A caller cannot attach a port from a different trial.
+        next->pre = next->postSide ? nullptr : kirin_hypha_signal_trial_pre (next->lifetime->owner.get());
+        next->post = next->postSide ? kirin_hypha_signal_trial_post (next->lifetime->owner.get()) : nullptr;
+        if (next->pre == nullptr && next->post == nullptr)
+            return false;
+        return commands.publish (std::move (next));
+    }
+
+    bool hasPrepared() const noexcept { return commands.hasPublishedRealtime(); }
+
+    // An active POST command is never withdrawn just to stop its work.
+    // The control owner must revoke PRE and let the real POST tail complete.
+    bool retireCompleted() noexcept
+    {
+        const auto* current = commands.control();
+        if (current == nullptr || ! current->finished.load (std::memory_order_acquire)
+            || current->postFence.load (std::memory_order_acquire))
+            return false;
+        return commands.retire();
+    }
+
+    void collect() noexcept { commands.collect(); }
+
+    // The POST message thread is the only Rust control owner. PRE only
+    // observes the shared, same-trial reclaim and can then retire its slot.
+    void serviceOwner() noexcept
+    {
+        auto current = commands.borrowControl();
+        if (current == nullptr) return;
+        auto& lifetime = *current->lifetime;
+        if (current->postSide && ! lifetime.reclaimed.load (std::memory_order_acquire))
+        {
+            kirin_hypha_signal_trial_service (lifetime.owner.get());
+            if (kirin_hypha_signal_trial_reclaimed (lifetime.owner.get()) != 0)
+                lifetime.reclaimed.store (true, std::memory_order_release);
+        }
+        if (! lifetime.reclaimed.load (std::memory_order_acquire)
+            || current->postFence.load (std::memory_order_acquire))
+            return;
+        current.reset();
+        retireAfterReclaim();
+    }
+
+    // Only after a real Rust reclaim for this command, never on a UI stop request.
+    bool retireAfterReclaim() noexcept
+    {
+        const auto* current = commands.control();
+        if (current == nullptr || ! current->lifetime->reclaimed.load (std::memory_order_acquire)
+            || current->postFence.load (std::memory_order_acquire))
+            return false;
+        return commands.retire();
+    }
+
+    bool withoutFloatPath (juce::AudioBuffer<double>& audio, bool post) noexcept
+    {
+        bool isolated = false;
+        commands.withRealtime ([&] (NativeCommand& command) {
+            if (post && command.post != nullptr)
+            {
+                kirin_hypha_signal_post_rt_invalidate (command.post);
+                if (command.postFence.load (std::memory_order_relaxed))
+                {
+                    audio.clear(); // Do not round tiny original doubles through float first.
+                    isolated = true;
+                }
+            }
+            else if (! post && command.pre != nullptr)
+                kirin_hypha_signal_pre_rt_invalidate (command.pre);
+        });
+        return isolated;
+    }
+
+    BlockOutcome process (juce::AudioBuffer<float>& audio, const HostProcessClock& clock,
+                  std::uint64_t callbackNanos, std::uint64_t prepareEpoch, std::uint32_t rate,
+                  std::uint8_t wrapper, bool post, std::uint8_t nativePrecision, int channels,
+                  std::uint8_t hostTransport, bool offline, bool bypassed,
+                  bool outputReserved) noexcept
+    {
+        BlockOutcome outcome;
+        commands.withRealtime ([&] (NativeCommand& command) {
+            const auto frames = audio.getNumSamples();
+            const auto oldFence = command.postFence.load (std::memory_order_relaxed);
+            const auto preserveFence = [&] {
+                if (! post || ! oldFence) return;
+                audio.clear();
+                outcome.isolated = outcome.postCleared = true;
+            };
+            if (command.finished.load (std::memory_order_acquire))
+                return;
+            if ((nativePrecision != 32 && nativePrecision != 64) || channels < 1 || channels > 2 || audio.getNumChannels() != channels
+                || frames < 1 || frames > 4096
+                || ((command.post != nullptr) != post))
+            {
+                if (post && command.post != nullptr) kirin_hypha_signal_post_rt_invalidate (command.post);
+                else if (! post && command.pre != nullptr) kirin_hypha_signal_pre_rt_invalidate (command.pre);
+                preserveFence();
+                return;
+            }
+            KirinSignalRtFacts facts {};
+            facts.prepare_epoch = prepareEpoch;
+            facts.route_plan = command.plan;
+            facts.route_prepare_epoch = command.preparation;
+            facts.exact_pair = command.exactPair;
+            facts.callback_ns = callbackNanos;
+            facts.capture_offset = command.captureOffset;
+            facts.project_position = clock.positionSamples;
+            facts.position_valid = clock.hasPosition && clock.clockSource == KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE;
+            facts.rate_hz = rate;
+            facts.buffer_frames = command.confirmedBufferFrames;
+            facts.frames = static_cast<std::uint32_t> (frames);
+            facts.wrapper = wrapper;
+            facts.precision = nativePrecision;
+            facts.channels = static_cast<std::uint8_t> (channels);
+            facts.transport = hostTransport;
+            facts.offline = offline ? 2 : 1;
+            facts.bypassed = bypassed ? 2 : 1;
+            facts.output_reserved = outputReserved ? 1 : 0;
+            NativeCommand::RenderFacts render;
+            if (command.observeExactRender (clock, render))
+            {
+                facts.render_source = render.source;
+                facts.clock_id = render.clockId;
+                facts.clock_epoch = render.epoch;
+                facts.render_position = render.position;
+                facts.recording = render.recording;
+            }
+            auto* first = audio.getWritePointer (0);
+            auto* second = channels == 2 ? audio.getWritePointer (1) : nullptr;
+            if (! post)
+            {
+                float peak = 0.0f;
+                bool finite = true;
+                for (int frame = 0; frame < frames; ++frame)
+                for (int ch = 0; ch < channels; ++ch)
+                {
+                    const auto value = ch == 0 ? first[frame] : second[frame];
+                    finite &= std::isfinite (value);
+                    peak = juce::jmax (peak, std::abs (value));
+                }
+                facts.input_peak = peak;
+                facts.peak_valid = finite;
+                outcome.isolated = kirin_hypha_signal_pre_rt_block (
+                    command.pre, &facts, first, second, &outcome.preWrittenFrames)
+                    == KIRIN_SIGNAL_RT_WROTE_OR_MUTED;
+                return;
+            }
+            for (int frame = 0; frame < frames; ++frame)
+            for (int ch = 0; ch < channels; ++ch)
+                command.original[static_cast<std::size_t> (frame * channels + ch)] = ch == 0 ? first[frame] : second[frame];
+            const auto result = kirin_hypha_signal_post_rt_block (
+                command.post, &facts, command.original.data(), first, second);
+            if ((result & KIRIN_SIGNAL_RT_CAPTURED) != 0)
+                command.captureOffset += static_cast<std::uint64_t> (frames);
+            const auto status = result & KIRIN_SIGNAL_RT_STATUS_MASK;
+            if (status == KIRIN_SIGNAL_RT_INVALID_BUFFER)
+            {
+                preserveFence();
+                return;
+            }
+            outcome.isolated = outcome.postCleared = status != KIRIN_SIGNAL_RT_PASSIVE;
+            command.postFence.store (outcome.isolated, std::memory_order_release);
+            if (! outcome.isolated && oldFence)
+                command.finished.store (true, std::memory_order_release);
+        });
+        return outcome;
+    }
+private:
+    local_blind::RtPublicationSlot<NativeCommand> commands;
+};
+}
