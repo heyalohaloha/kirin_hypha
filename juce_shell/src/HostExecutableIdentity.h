@@ -14,4 +14,16 @@ struct Identity { juce::String name, version, fileVersion; };
 // build number: keep the complete FileVersion text separate from that fact.
 Identity read (const juce::File& executable);
 Identity current();
+
+// Qualification inputs only; none of these observations grant measurement.
+struct MeasureIdentity
+{
+    juce::String osBuild, processArchitecture, name, exactVersion;
+    bool complete() const noexcept
+    {
+        return osBuild.isNotEmpty() && processArchitecture.isNotEmpty()
+            && name.isNotEmpty() && exactVersion.isNotEmpty();
+    }
+};
+MeasureIdentity currentForMeasure (bool aax);
 }

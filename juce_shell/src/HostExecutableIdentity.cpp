@@ -9,7 +9,11 @@
  #endif
  #include <windows.h>
  #include <winver.h>
+#elif JUCE_MAC
+ #include <sys/sysctl.h>
 #endif
+
+#include <array>
 
 namespace hypha::host_identity
 {
@@ -82,5 +86,57 @@ Identity read (const juce::File& executable)
 Identity current()
 {
     return read (juce::File::getSpecialLocation (juce::File::hostApplicationPath));
+}
+
+namespace
+{
+juce::String measureOsBuild()
+{
+   #if JUCE_MAC
+    std::array<char, 128> build {};
+    auto size = build.size();
+    if (sysctlbyname ("kern.osversion", build.data(), &size, nullptr, 0) != 0
+        || size < 2 || size > build.size() || build[size - 1] != '\0') return {};
+    return "macOS " + juce::String::fromUTF8 (build.data(), static_cast<int> (size - 1));
+   #elif JUCE_WINDOWS
+    const auto ntdll = GetModuleHandleW (L"ntdll.dll");
+    using GetNativeVersion = LONG (WINAPI*) (OSVERSIONINFOW*);
+    const auto getVersion = ntdll == nullptr ? nullptr
+        : reinterpret_cast<GetNativeVersion> (GetProcAddress (ntdll, "RtlGetVersion"));
+    OSVERSIONINFOW version {};
+    version.dwOSVersionInfoSize = sizeof (version);
+    DWORD update = 0, size = sizeof (update);
+    if (getVersion == nullptr || getVersion (&version) != 0 || version.dwBuildNumber == 0
+        || RegGetValueW (HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
+                         L"UBR", RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY, nullptr, &update, &size)
+            != ERROR_SUCCESS
+        || size != sizeof (update)) return {};
+    return "Windows " + juce::String (static_cast<int> (version.dwMajorVersion))
+        + "." + juce::String (static_cast<int> (version.dwMinorVersion))
+        + "." + juce::String (static_cast<int> (version.dwBuildNumber))
+        + "." + juce::String (static_cast<int> (update));
+   #else
+    return {};
+   #endif
+}
+
+juce::String measureProcessArchitecture()
+{
+   #if defined(_M_ARM64EC)
+    return "arm64ec";
+   #elif defined(__arm64__) || defined(__aarch64__) || defined(_M_ARM64)
+    return "arm64";
+   #elif defined(__x86_64__) || defined(_M_X64)
+    return "x86_64";
+   #else
+    return {};
+   #endif
+}
+}
+
+MeasureIdentity currentForMeasure (bool aax)
+{
+    const auto native = current();
+    return { measureOsBuild(), measureProcessArchitecture(), native.name, aax ? native.fileVersion : native.version };
 }
 }
