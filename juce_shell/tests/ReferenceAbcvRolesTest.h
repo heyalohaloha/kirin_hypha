@@ -270,7 +270,7 @@ inline void verifyReferenceAbcvRoles()
                 switching.songFacts[1].loaded = true;
                 switching.songId = "e2/e2/song-2";
                 switching.audibleSongId = "e1/e1/song-1";
-                switching.bSelected = true;
+                switching.bSelected = switching.audibleHeard = true;
                 switching.audibleComparisonSlot = 3;
                 panel.setState (switching);
                 require (list->rows()[0].playing && ! list->rows()[0].selected && list->rows()[1].selected

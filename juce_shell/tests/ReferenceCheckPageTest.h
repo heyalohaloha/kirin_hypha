@@ -103,7 +103,7 @@ inline void verifyReferenceCheckPage()
         auto waiting = state;
         waiting.aWindowLoudness = std::numeric_limits<double>::quiet_NaN(); waiting.aWindowBlocks = 120; waiting.aWindowNeededBlocks = 300;
         require (reference_ui::matchReadout (waiting).isEmpty(), "before C plays, nothing counts up");
-        waiting.bSelected = waiting.matchProvisional = true; waiting.audibleComparisonSlot = waiting.comparisonSlot = 2;
+        waiting.bSelected = waiting.audibleHeard = waiting.matchProvisional = true; waiting.audibleComparisonSlot = waiting.comparisonSlot = 2;
         waiting.tracking = reference_audition::TrackingState::fixed;
         const auto text = reference_ui::referenceStatusLine (waiting).text, line = text.fromFirstOccurrenceOf ("LOOP  /  ", false, false).upToFirstOccurrenceOf ("  /  ", false, false);
         require (text.contains ("1:02-1:32 LOOP  /  ") && line == "LEVEL MATCHING A 12 OF 30 s" && i18n::translate (line, i18n::Language::japanese) != line,
@@ -227,7 +227,7 @@ inline void verifyReferenceCheckPage()
     };
     write (panel, "abcv_c_900.png");
 
-    state.bSelected = true;
+    state.bSelected = state.audibleHeard = true;
     state.audibleComparisonSlot = 2;
     state.appliedGainDb = -2.5;
     state.cuePlayheadSeconds = 70.0;
@@ -365,7 +365,7 @@ inline void verifyReferenceCheckPage()
              "a Check at its original level explains why MATCH is unavailable and compares as heard");
 
     state.comparisonMode = "loudness_match";
-    state.bSelected = false;
+    state.bSelected = state.audibleHeard = false;
     panel.setPresentationContext (presentation::forEditor (600, 400));
     panel.setSize (588, 300);
     panel.setState (state);
@@ -379,7 +379,7 @@ inline void verifyReferenceCheckPage()
     // V は主の比較と、音や C の選択を変えずに開く詳細を持つ。
     auto vState = state;
     vState.comparisonSlot = 1;
-    vState.bSelected = true;
+    vState.bSelected = vState.audibleHeard = true;
     vState.audibleComparisonSlot = 1;
     vState.appliedGainDb = -0.9;
     vState.versions = { { "v1", "Mix v7" }, { "v2", "Mix v6" } };
