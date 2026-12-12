@@ -241,7 +241,7 @@ inline void verifyReferenceLoweredAReadings()
         state.referenceReady = state.referenceArmable = true;
         state.referenceStep = reference_ui::SourceStep::ready;
         state.comparisonSlot = 3;
-        state.bSelected = true;
+        state.bSelected = state.audibleHeard = true;
         state.audibleComparisonSlot = 3;
         state.audibleSongId = state.songId;
         state.appliedGainDb = 6.0;  // 下げる前の A の基準
@@ -266,10 +266,10 @@ inline void verifyReferenceLoweredAReadings()
         check.comparisonSlot = 2;
         check.comparisonMode = "loudness_match";
         check.cueLoudness = -14.0;
-        check.bSelected = false;
+        check.bSelected = check.audibleHeard = false;
         check.audibleComparisonSlot = 0;
         require (reference_ui::matchReadout (check) == "ON PLAY: C " + expected + " dB", "C reads the same gain before it plays" + where);
-        check.bSelected = true;
+        check.bSelected = check.audibleHeard = true;
         check.audibleComparisonSlot = 2;
         require (reference_ui::matchReadout (check) == "C " + expected + " dB" && reference_ui::gainReadout (check) == "C " + expected + " dB",
                  "C and the status row read the same gain while C plays" + where);
@@ -426,7 +426,7 @@ inline void verifyReferenceADirection()
     {
         auto state = checkState();
         state.comparisonSlot = 1;
-        state.bSelected = true;
+        state.bSelected = state.audibleHeard = true;
         state.audibleComparisonSlot = 1;
         state.appliedGainDb = -0.9;
         state.versions = { { "v1", "Mix v7" } };

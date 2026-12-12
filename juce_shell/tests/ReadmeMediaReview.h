@@ -282,7 +282,7 @@ inline reference_ui::State checkPage()
     state.cueKirin = cueWindow (2.5, { -18.6, -13.5, -17.1, -27.8 }, -0.5);
     state.cueLoudness = -9.1;
     state.cueStartSeconds = 62.0; state.cueEndSeconds = 92.0; state.sourceDurationSeconds = 236.0; state.cueLoops = true;
-    state.bSelected = true; state.audibleComparisonSlot = 2;
+    state.bSelected = state.audibleHeard = true; state.audibleComparisonSlot = 2;
     state.appliedGainDb = -2.5; state.cuePlayheadSeconds = 74.0;
     state.status = "C AUDITION / PRE " + juce::String (juce::CharPointer_UTF8 ("\xce\x94")) + " PAUSED";
     return state;
@@ -326,7 +326,7 @@ inline reference_ui::State versionPage()
     state.comparisonSlot = 1;
     state.visualTimeline = versionTimeline();
     state.visualPositionSeconds = 126.0;
-    state.bSelected = true; state.audibleComparisonSlot = 1; state.appliedGainDb = -0.6;
+    state.bSelected = state.audibleHeard = true; state.audibleComparisonSlot = 1; state.appliedGainDb = -0.6;
     state.status = "V AUDITION / PRE " + juce::String (juce::CharPointer_UTF8 ("\xce\x94")) + " PAUSED";
     return state;
 }
