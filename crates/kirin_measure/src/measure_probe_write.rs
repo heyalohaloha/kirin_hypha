@@ -1,7 +1,9 @@
 //! U04 PRE single-block copy. The executable audio callback is not bound here.
 //! On the shipping host/format policy (empty) this always preserves output.
 use crate::measure_probe_gate::qualification::{ApprovedProbeRoute, ProbeCallbackFormat};
-use crate::measure_probe_gate::{BlockEvidence, Decision, ProbeGate, ProbeRenderClock, Withhold};
+use crate::measure_probe_gate::{
+    BlockEvidence, Decision, ProbeGate, ProbeOutputSample, ProbeRenderClock, Withhold,
+};
 use crate::measure_probe_signal::ProbeTable;
 use crate::measure_probe_stages::{ProbeStages, StageState, Trial, VerdictEvidence};
 use std::sync::Arc;
@@ -262,13 +264,13 @@ impl<'a> PreparedProbeWrite<'a> {
         self.block_using(stages, gate, facts, None, output)
     }
 
-    fn block_using(
+    fn block_using<Sample: ProbeOutputSample>(
         &mut self,
         stages: &mut ProbeStages,
         gate: &mut ProbeGate,
         facts: BlockEvidence,
         qualification: Option<(&ApprovedProbeRoute, ProbeCallbackFormat)>,
-        output: &mut [&mut [f32]],
+        output: &mut [&mut [Sample]],
     ) -> WriteResult {
         self.last_emitted_peak = None;
         self.snapshot = None;
@@ -343,14 +345,14 @@ impl<'a> PreparedProbeWrite<'a> {
 
     /// Product PRE uses the same stage/mute/render proof as the detached path,
     /// and also requires this callback's exact admitted host configuration.
-    pub fn qualified_block_with_render_clock(
+    pub fn qualified_block_with_render_clock<Sample: ProbeOutputSample>(
         &mut self,
         stages: &mut ProbeStages,
         gate: &mut ProbeGate,
         facts: BlockEvidence,
         render_clock: Option<ProbeRenderClock>,
         qualification: (&ApprovedProbeRoute, ProbeCallbackFormat),
-        output: &mut [&mut [f32]],
+        output: &mut [&mut [Sample]],
     ) -> WriteResult {
         self.block_with_clock_using(
             stages,
@@ -362,14 +364,14 @@ impl<'a> PreparedProbeWrite<'a> {
         )
     }
 
-    fn block_with_clock_using(
+    fn block_with_clock_using<Sample: ProbeOutputSample>(
         &mut self,
         stages: &mut ProbeStages,
         gate: &mut ProbeGate,
         facts: BlockEvidence,
         render_clock: Option<ProbeRenderClock>,
         qualification: Option<(&ApprovedProbeRoute, ProbeCallbackFormat)>,
-        output: &mut [&mut [f32]],
+        output: &mut [&mut [Sample]],
     ) -> WriteResult {
         let emitted_before = self.offset;
         if self.offset < self.table.as_ref().samples().len()
@@ -458,10 +460,10 @@ impl<'a> PreparedProbeWrite<'a> {
         })
     }
 
-    fn copy_authorized(
+    fn copy_authorized<Sample: ProbeOutputSample>(
         &mut self,
         decision: Decision,
-        output: &mut [&mut [f32]],
+        output: &mut [&mut [Sample]],
         frames: u32,
     ) -> WriteResult {
         if let Decision::PassThrough(reason) = decision {
@@ -470,7 +472,9 @@ impl<'a> PreparedProbeWrite<'a> {
         let end = (self.offset + frames as usize).min(self.table.as_ref().samples().len());
         let slice = &self.table.as_ref().samples()[self.offset..end];
         for channel in output {
-            channel[..slice.len()].copy_from_slice(slice);
+            for (output, &sample) in channel.iter_mut().zip(slice) {
+                *output = Sample::from_probe(sample);
+            }
         }
         self.emitted_this_trial |= !slice.is_empty();
         self.offset = end;

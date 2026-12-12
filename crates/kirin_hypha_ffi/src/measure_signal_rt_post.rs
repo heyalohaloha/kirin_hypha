@@ -8,7 +8,7 @@ use crate::measure_display_ffi::post_capture::{PostIngress, PostObservedBlock};
 use kirin_measure::{
     measure_probe_gate::{
         qualification::{ApprovedProbeRoute, ProbeCallbackFormat},
-        ProbeMuteRelay, ProbeRunBinding,
+        ProbeMuteRelay, ProbeOutputSample, ProbeRunBinding,
     },
     measure_probe_post_mute::{PostMute, PostMuteStatus, PostOutputReceipt},
 };
@@ -143,12 +143,12 @@ pub(super) fn invalidate_post_block(port: &mut SignalAudioPort<PreparedSignalPos
 
 /// POST takes original input only after physically clearing the same output.
 /// It does not run if no command exists and rejects a wrong representation.
-pub fn apply_post_block(
+pub fn apply_post_block<Sample: ProbeOutputSample>(
     port: &mut SignalAudioPort<PreparedSignalPost>,
     observed: ProbeCallbackFormat,
     block: PostObservedBlock<'_>,
     output_reserved_elsewhere: bool,
-    output: &mut [&mut [f32]],
+    output: &mut [&mut [Sample]],
 ) -> (PostOutputReceipt, bool) {
     let passive = PostOutputReceipt {
         status: PostMuteStatus::PassThrough,
@@ -189,7 +189,7 @@ pub fn apply_post_block(
             let (mut receipt, captured) =
                 command
                     .ingress
-                    .observe_muted_callback(&mut command.mute, output, block);
+                    .observe_native_muted_callback(&mut command.mute, output, block);
             receipt.ready = None;
             return (receipt, captured);
         }
@@ -204,7 +204,7 @@ pub fn apply_post_block(
         if command.signals.quiet_release.swap(false, Ordering::AcqRel) && matching {
             command.mute.request_quiet_tail_release(route);
         }
-        let receipt = command.mute.clear_output(
+        let receipt = command.mute.clear_native_output(
             output,
             block.frames,
             matching.then_some(observed.format.rate_hz),
@@ -224,7 +224,7 @@ pub fn apply_post_block(
         }
         command.ingress.cancel();
         command.mute.hold_without_release(route);
-        let receipt = command.mute.clear_output(
+        let receipt = command.mute.clear_native_output(
             output,
             block.frames,
             block.sample_rate_hz,
@@ -252,7 +252,7 @@ pub fn apply_post_block(
     let (receipt, captured) =
         command
             .ingress
-            .observe_muted_callback(&mut command.mute, output, block);
+            .observe_native_muted_callback(&mut command.mute, output, block);
     command
         .mute_relay
         .record_post(command.binding, receipt.ready);

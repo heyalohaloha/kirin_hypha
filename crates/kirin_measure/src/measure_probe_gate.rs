@@ -12,6 +12,31 @@ pub mod qualification;
 mod mute_relay;
 pub use mute_relay::ProbeMuteRelay;
 
+/// Supported native output types; a probe never fabricates a double from
+/// another callback. Conversion is only of its own generated f32 waveform.
+pub trait ProbeOutputSample: Copy {
+    fn from_probe(sample: f32) -> Self;
+    fn below_quiet(self, limit: f32) -> bool;
+}
+
+impl ProbeOutputSample for f32 {
+    fn from_probe(sample: f32) -> Self {
+        sample
+    }
+    fn below_quiet(self, limit: f32) -> bool {
+        self.is_finite() && self.abs() < limit
+    }
+}
+
+impl ProbeOutputSample for f64 {
+    fn from_probe(sample: f32) -> Self {
+        f64::from(sample)
+    }
+    fn below_quiet(self, limit: f32) -> bool {
+        self.is_finite() && self.abs() < f64::from(limit)
+    }
+}
+
 const SILENCE_PEAK: f32 = 1.0e-6; // strictly below -120 dBFS
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

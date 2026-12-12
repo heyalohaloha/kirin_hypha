@@ -12,7 +12,7 @@ use std::{
 
 use kirin_measure::measure_probe_gate::ProbeRunBinding;
 use kirin_measure::{
-    measure_probe_gate::{ProbeRenderClock, Route},
+    measure_probe_gate::{ProbeOutputSample, ProbeRenderClock, Route},
     measure_probe_post_mute::{PostCaptureClear, PostMute, PostOutputReceipt},
     measure_probe_signal::max_capture_frames,
     CaptureClockSource,
@@ -275,9 +275,18 @@ impl PostIngress {
         output: &mut [&mut [f32]],
         block: PostObservedBlock<'_>,
     ) -> (PostOutputReceipt, bool) {
+        self.observe_native_muted_callback(mute, output, block)
+    }
+
+    pub fn observe_native_muted_callback<Sample: ProbeOutputSample>(
+        &mut self,
+        mute: &mut PostMute,
+        output: &mut [&mut [Sample]],
+        block: PostObservedBlock<'_>,
+    ) -> (PostOutputReceipt, bool) {
         // Do not let stale/incomplete observation skip the active safety
         // fence. Only the exact valid block may be recorded after the clear.
-        let (receipt, clear) = mute.clear_output_for_capture(
+        let (receipt, clear) = mute.clear_native_output_for_capture(
             output,
             block.frames,
             block.sample_rate_hz,

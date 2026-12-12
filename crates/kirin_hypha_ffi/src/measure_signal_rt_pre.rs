@@ -3,7 +3,8 @@ use super::SignalAudioPort;
 use kirin_measure::{
     measure_probe_gate::{
         qualification::{ApprovedProbeRoute, ProbeCallbackFormat},
-        BlockEvidence, ProbeGate, ProbeMuteRelay, ProbeRenderClock, ProbeRunBinding, Withhold,
+        BlockEvidence, ProbeGate, ProbeMuteRelay, ProbeOutputSample, ProbeRenderClock,
+        ProbeRunBinding, Withhold,
     },
     measure_probe_signal::ProbeTable,
     measure_probe_stages::{ProbeStages, StageState, VerdictEvidence},
@@ -184,13 +185,13 @@ pub(super) fn invalidate_pre_block(port: &mut SignalAudioPort<PreparedSignalPre>
 
 /// Called with the prepared native callback facts. An output takeover or
 /// lost physical clock is not equivalent to the last accepted observation.
-pub fn apply_pre_block(
+pub fn apply_pre_block<Sample: ProbeOutputSample>(
     port: &mut SignalAudioPort<PreparedSignalPre>,
     observed: ProbeCallbackFormat,
     mut facts: BlockEvidence,
     render_clock: Option<ProbeRenderClock>,
     output_reserved_elsewhere: bool,
-    output: &mut [&mut [f32]],
+    output: &mut [&mut [Sample]],
 ) -> WriteResult {
     let Some((command, live)) = port.current_for_post_drain() else {
         return WriteResult::PassThrough(Withhold::NotRequested);
