@@ -101,6 +101,9 @@ inline void addRuntimeStatuses (std::set<juce::String>& texts)
         auto runtime = base;
         runtime.bSelected = true; runtime.audibleComparisonSlot = slot; runtime.comparisonSlot = slot;
         add (reference_ui::runtimeStatus (runtime, facts));
+        auto heard = facts;
+        heard.audibleHeard = true;
+        add (reference_ui::runtimeStatus (runtime, heard));
         for (const bool buffered : { true, false })
             for (const bool outside : { true, false })
                 for (const bool aAvailable : { true, false })
@@ -225,7 +228,7 @@ inline void addStatusLines (std::set<juce::String>& texts, const std::set<juce::
             state.cueSubstitute = reference_ui::CueSubstitute::none;
         }
         auto playing = base;
-        playing.bSelected = true; playing.audibleComparisonSlot = playing.comparisonSlot = slot;
+        playing.bSelected = playing.audibleHeard = true; playing.audibleComparisonSlot = playing.comparisonSlot = slot;
         playing.appliedGainDb = 1.5;
         for (const auto tracking : { Tracking::following, Tracking::fixed })
             for (const bool original : { false, true })
@@ -248,7 +251,7 @@ inline void addStatusLines (std::set<juce::String>& texts, const std::set<juce::
                 }
         auto offered = base;
         offered.comparisonSlot = offered.audibleComparisonSlot = slot;
-        offered.bSelected = true; offered.peakShortfallDb = 2.5;
+        offered.bSelected = offered.audibleHeard = true; offered.peakShortfallDb = 2.5;
         texts.insert (reference_ui::notice::lowerAOfferAction (-2.5));
         offered.action = { reference_ui::ActionKind::lowerAAndPlay, { slot, -2.5, "id", 1, 1 } };
         add (offered);

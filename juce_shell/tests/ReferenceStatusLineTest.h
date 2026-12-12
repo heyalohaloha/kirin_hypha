@@ -40,7 +40,7 @@ inline void verifyReferenceStatusLine()
     // 聴いているとき：どの役を、どう合わせて聴いているか。
     using Tracking = reference_audition::TrackingState;
     auto playing = named ("ready");
-    playing.bSelected = true;
+    playing.bSelected = playing.audibleHeard = true;
     playing.separateComparisons = true;
     const auto pre = juce::String (juce::CharPointer_UTF8 ("  /  PRE \xce\x94 PAUSED"));
     for (const auto& [slot, tracking, original, expected] : {
@@ -116,7 +116,7 @@ inline void verifyReferenceStatusLine()
                  "C names its looped section, then how its level is held, in both languages: " + line + " / " + japanese);
         auto b = playing;
         b.comparisonSlot = b.audibleComparisonSlot = 3; b.tracking = Tracking::following; b.originalAudition = false; b.rangeShortfallDb = 2.0;
-        b.songs = { { "s1", "Song" } }; b.songId = "s1"; b.referenceWraps = true;
+        b.songs = { { "s1", "Song" } }; b.songId = b.audibleSongId = "s1"; b.referenceWraps = true;
         b.songFacts.resize (1); b.songFacts[0].part = reference_audition::CuePart::cue;
         b.songFacts[0].partStartSeconds = 10.0; b.songFacts[0].partEndSeconds = 25.0;
         const auto bLine = reference_ui::referenceStatusLine (b).text;
@@ -256,7 +256,7 @@ inline void verifyReferenceStatusLine()
     auto offered = named ("ready");
     offered.separateComparisons = true;
     offered.comparisonSlot = offered.audibleComparisonSlot = 3;
-    offered.bSelected = true;
+    offered.bSelected = offered.audibleHeard = true;
     offered.tracking = Tracking::following;
     offered.peakShortfallDb = 7.0;
     offered.action = { reference_ui::ActionKind::lowerAAndPlay, { 3, -8.0, "b-song", 1, 1 } };
