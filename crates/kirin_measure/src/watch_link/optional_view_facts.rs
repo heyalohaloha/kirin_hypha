@@ -81,6 +81,7 @@ pub(super) fn append(
             reference_lu_detail::append(
                 wire,
                 row,
+                selected_mix_revision,
                 now,
                 MAX_WATCH_BYTES,
                 live_signal && live_meter && ordinary_pair,

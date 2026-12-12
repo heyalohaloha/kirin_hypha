@@ -216,6 +216,7 @@ impl WatchMetadata {
 pub(super) fn append(
     wire: &mut String,
     row: &Metadata,
+    selected_mix_revision: Option<u64>,
     now: Instant,
     max: usize,
     live_signal: bool,
@@ -223,10 +224,13 @@ pub(super) fn append(
     let Some(p) = row.reference_lu_detail.as_ref() else {
         return;
     };
-    if !row
-        .reference_lu
-        .as_ref()
-        .is_some_and(|lu| lu.revision() == p.revision)
+    // L3 is an extension of the Reference actually selected for this packet,
+    // not an independent fallback if MIX was omitted or carries another revision.
+    if selected_mix_revision != Some(p.revision)
+        || !row
+            .reference_lu
+            .as_ref()
+            .is_some_and(|lu| lu.revision() == p.revision)
         || !now
             .checked_duration_since(p.at)
             .is_some_and(|age| age < Duration::from_millis(700))
