@@ -132,49 +132,6 @@ std::uint8_t KirinHyphaProcessorBase::writeMeasureFile (std::uint64_t request, c
     return KIRIN_MEASURE_FILE_STALE;
 }
 
-bool KirinHyphaProcessorBase::acceptsSignalPublication (
-    const hypha::signal_measure::NativeCommand& command) const
-{
-    if (! command.expectedHost.complete() || outputStates() != 0)
-        return false;
-    const auto actual = hypha::host_identity::currentForMeasure (wrapperType == wrapperType_AAX);
-    const auto& expected = command.expectedHost;
-    return actual.complete() && actual.osBuild == expected.osBuild
-        && actual.processArchitecture == expected.processArchitecture
-        && actual.name == expected.name && actual.exactVersion == expected.exactVersion;
-}
-
-bool KirinHyphaProcessorBase::publishPreparedSignalPair (
-    KirinHyphaProcessorBase& pre, KirinHyphaProcessorBase& post,
-    std::unique_ptr<hypha::signal_measure::NativeCommand> preCommand,
-    std::unique_ptr<hypha::signal_measure::NativeCommand> postCommand)
-{
-    if (! preCommand || ! postCommand || pre.role != Role::Pre || post.role != Role::Post
-        || ! preCommand->lifetime || preCommand->lifetime != postCommand->lifetime
-        || ! preCommand->renderAuthority || preCommand->renderAuthority != postCommand->renderAuthority
-        || preCommand->plan != postCommand->plan || preCommand->preparation != postCommand->preparation
-        || preCommand->exactPair != postCommand->exactPair
-        || preCommand->confirmedBufferFrames != postCommand->confirmedBufferFrames
-        || ! pre.acceptsSignalPublication (*preCommand) || ! post.acceptsSignalPublication (*postCommand))
-        return false;
-    preCommand->postSide = false;
-    postCommand->postSide = true;
-    if (! pre.signalMeasureCallback.canPrepare (*preCommand) || ! post.signalMeasureCallback.canPrepare (*postCommand))
-        return false;
-    const auto lifetime = preCommand->lifetime;
-    if (! pre.signalMeasureCallback.publishPrepared (std::move (preCommand))
-        || ! post.signalMeasureCallback.publishPrepared (std::move (postCommand)))
-    {
-        pre.signalMeasureCallback.discardUnpublished();
-        post.signalMeasureCallback.discardUnpublished();
-        return false;
-    }
-    lifetime->publishedTogether.store (true, std::memory_order_release);
-    pre.requestServiceTimer();
-    post.requestServiceTimer();
-    return true;
-}
-
 bool KirinHyphaProcessorBase::signalUserCanStart() noexcept
 {
     return role == Role::Post && outputStates() == 0 && signalMeasureCallback.controlReady();
