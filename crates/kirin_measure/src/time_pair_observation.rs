@@ -67,6 +67,13 @@ pub struct TimeComparisonView {
     pub history: Vec<MeterHistoryEntry>,
 }
 
+struct PreProgress {
+    span: TimeSourceSpan,
+    run: u64,
+    observed: u64,
+    post_token: u64,
+}
+
 #[derive(Default)]
 pub(super) struct TimeComparisonState {
     sound: sound::SoundPairHistory,
@@ -88,12 +95,17 @@ pub(super) struct TimeComparisonState {
     passes: seek::PassAlignment,
     auxiliary: auxiliary::Alignment,
     /// The latest PRE publication's meter progress, for the UI's wait qualification only.
-    pre_progress: Option<(TimeSourceSpan, u64, u64)>,
+    pre_progress: Option<PreProgress>,
 }
 
 impl TimeComparisonState {
-    pub(super) fn pre_progress(&self) -> Option<(TimeSourceSpan, u64, u64)> {
-        self.pre_progress
+    pub(super) fn pre_progress(&self, post_token: u64) -> Option<(TimeSourceSpan, u64, u64)> {
+        let progress = self.pre_progress.as_ref()?;
+        (progress.post_token == post_token).then_some((
+            progress.span,
+            progress.run,
+            progress.observed,
+        ))
     }
 
     pub(super) fn fail(&mut self, reason: TimeComparisonReason) {
@@ -136,7 +148,12 @@ impl TimeComparisonState {
             self.fail_without_pre(TimeComparisonReason::Waiting);
             return;
         };
-        let pre_progress = Some((pre_latest.span, pre_latest.run, pre_latest.observed));
+        let pre_progress = Some(PreProgress {
+            span: pre_latest.span,
+            run: pre_latest.run,
+            observed: pre_latest.observed,
+            post_token: latest.wire.span.token,
+        });
         if post.iter().any(|p| !p.wire.valid(latest.wire.span))
             || !latest.wire.span.valid()
             || latest.wire.span.sample_rate != pre.span.sample_rate

@@ -27,7 +27,13 @@ impl MeterDeltaHistoryExchange {
         if binding.generation != self.time_authority_revision() {
             return None;
         }
-        delta.time.pre_progress()
+        // Even the wait hint must describe the live POST span. A reset can
+        // precede the next IO update while leaving the old PRE progress cached.
+        let post_token = self.time_post_span_token();
+        let progress = delta.time.pre_progress(post_token)?;
+        (binding.generation == self.time_authority_revision()
+            && post_token == self.time_post_span_token())
+        .then_some(progress)
     }
 
     /// Non-RT read of paired momentary loudness, or no frame while the shared cache is busy.
