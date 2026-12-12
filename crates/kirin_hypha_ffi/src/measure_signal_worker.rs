@@ -87,6 +87,10 @@ impl SignalMeasureWorker {
             || context.plan.signal != Some(SignalKind::Sweep)
             || context.plan.repeats != 3
             || context.sample_rate_hz != reference.rate_hz()
+            || context
+                .plan
+                .build_recorded_probe_reference(context.sample_rate_hz)
+                .map_or(true, |planned| planned.program_digest() != expected_digest)
             || context.plan.recorded_capture_frames()
                 != u64::try_from(reference.samples().len()).ok()
             || reference.sync_frames() == 0
@@ -226,6 +230,13 @@ impl SignalMeasureWorker {
             max_lag,
         )
         .ok()?;
+        // A late response needs actually observed trailing samples. A window
+        // clipped to the PRE write extent is not a failed/missing tail we can pad.
+        let lag = pilot.lag_samples();
+        let tail = observed_clock.end.checked_sub(emitted.range().1)?;
+        if !lag.is_finite() || lag < 0.0 || (tail as f64) < lag.ceil() {
+            return None;
+        }
         let response = QualifiedSweepObservation::from_capture(
             self.binding.ticket(),
             capture_id,

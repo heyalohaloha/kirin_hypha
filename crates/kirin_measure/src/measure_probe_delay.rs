@@ -167,6 +167,11 @@ pub struct PilotTake {
 }
 
 impl PilotTake {
+    /// Measured lag for checking whether the acquired interval contains the response tail.
+    pub fn lag_samples(self) -> f64 {
+        self.delay.lag_samples
+    }
+
     pub(crate) fn sample_rate_hz(&self) -> u32 {
         self.rate_hz
     }
