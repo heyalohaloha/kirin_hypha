@@ -21,10 +21,13 @@ fn displayed_ticket(owner: &KirinMeasureDisplayOwner) -> Option<MeasureTicket> {
 pub unsafe extern "C" fn kirin_hypha_measure_file_presentation(
     owner: *mut KirinMeasureDisplayOwner,
 ) -> u64 {
-    let Some(owner) = (unsafe { owner.as_mut() }) else {
-        return 0;
-    };
-    displayed_ticket(owner).map_or(0, |ticket| owner.files.presentation(ticket))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(owner) = (unsafe { owner.as_mut() }) else {
+            return 0;
+        };
+        displayed_ticket(owner).map_or(0, |ticket| owner.files.presentation(ticket))
+    }))
+    .unwrap_or(0)
 }
 
 /// # Safety
@@ -35,23 +38,26 @@ pub unsafe extern "C" fn kirin_hypha_measure_file_presentation_for_mode(
     owner: *mut KirinMeasureDisplayOwner,
     mode: u8,
 ) -> u64 {
-    let Some(owner) = (unsafe { owner.as_mut() }) else {
-        return 0;
-    };
-    let source = owner
-        .adapter
-        .current_result()
-        .map(|result| result.document().source);
-    use kirin_measure::measure_export::Source;
-    // AUTO is not yet presenting its own accepted recipe output. Its pane
-    // must not adopt whichever individual SOUND / SIGNAL result was last saved.
-    if !matches!(
-        (mode, source),
-        (1, Some(Source::Sound { .. })) | (2, Some(Source::Signal))
-    ) {
-        return 0;
-    }
-    displayed_ticket(owner).map_or(0, |ticket| owner.files.presentation(ticket))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(owner) = (unsafe { owner.as_mut() }) else {
+            return 0;
+        };
+        let source = owner
+            .adapter
+            .current_result()
+            .map(|result| result.document().source);
+        use kirin_measure::measure_export::Source;
+        // AUTO is not yet presenting its own accepted recipe output. Its pane
+        // must not adopt whichever individual SOUND / SIGNAL result was last saved.
+        if !matches!(
+            (mode, source),
+            (1, Some(Source::Sound { .. })) | (2, Some(Source::Signal))
+        ) {
+            return 0;
+        }
+        displayed_ticket(owner).map_or(0, |ticket| owner.files.presentation(ticket))
+    }))
+    .unwrap_or(0)
 }
 
 /// # Safety
@@ -62,9 +68,12 @@ pub unsafe extern "C" fn kirin_hypha_measure_file_prepare(
     owner: *mut KirinMeasureDisplayOwner,
     presentation: u64,
 ) -> u64 {
-    let mut request = 0;
-    unsafe { kirin_hypha_measure_file_prepare_checked(owner, presentation, &mut request) };
-    request
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut request = 0;
+        unsafe { kirin_hypha_measure_file_prepare_checked(owner, presentation, &mut request) };
+        request
+    }))
+    .unwrap_or(0)
 }
 
 /// # Safety
@@ -75,28 +84,31 @@ pub unsafe extern "C" fn kirin_hypha_measure_file_prepare_checked(
     presentation: u64,
     request_out: *mut u64,
 ) -> u8 {
-    let Some(request_out) = (unsafe { request_out.as_mut() }) else {
-        return 3;
-    };
-    *request_out = 0;
-    let Some(owner) = (unsafe { owner.as_mut() }) else {
-        return 0;
-    };
-    let Some(ticket) = displayed_ticket(owner) else {
-        return 0;
-    };
-    match owner
-        .files
-        .prepare_bridge(&mut owner.adapter, ticket, presentation)
-    {
-        Ok(id) => {
-            *request_out = id;
-            1
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(request_out) = (unsafe { request_out.as_mut() }) else {
+            return 3;
+        };
+        *request_out = 0;
+        let Some(owner) = (unsafe { owner.as_mut() }) else {
+            return 0;
+        };
+        let Some(ticket) = displayed_ticket(owner) else {
+            return 0;
+        };
+        match owner
+            .files
+            .prepare_bridge(&mut owner.adapter, ticket, presentation)
+        {
+            Ok(id) => {
+                *request_out = id;
+                1
+            }
+            Err(PrepareExportError::NoCurrentResult) => 0,
+            Err(PrepareExportError::Encode(ExportError::TooLarge)) => 2,
+            Err(_) => 3,
         }
-        Err(PrepareExportError::NoCurrentResult) => 0,
-        Err(PrepareExportError::Encode(ExportError::TooLarge)) => 2,
-        Err(_) => 3,
-    }
+    }))
+    .unwrap_or(3)
 }
 
 /// # Safety
@@ -106,14 +118,17 @@ pub unsafe extern "C" fn kirin_hypha_measure_file_cancel(
     owner: *mut KirinMeasureDisplayOwner,
     request_id: u64,
 ) -> u8 {
-    let Some(owner) = (unsafe { owner.as_mut() }) else {
-        return 0;
-    };
-    owner
-        .files
-        .take_bridge(request_id)
-        .is_some_and(|request| owner.cancel_selected_export(&request))
-        .into()
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(owner) = (unsafe { owner.as_mut() }) else {
+            return 0;
+        };
+        owner
+            .files
+            .take_bridge(request_id)
+            .is_some_and(|request| owner.cancel_selected_export(&request))
+            .into()
+    }))
+    .unwrap_or(0)
 }
 
 /// # Safety
@@ -127,21 +142,24 @@ pub unsafe extern "C" fn kirin_hypha_measure_file_write(
     writer: Option<LocalWriter>,
     destination: *mut c_void,
 ) -> u8 {
-    let (Some(owner), Some(writer)) = (unsafe { owner.as_mut() }, writer) else {
-        return 0;
-    };
-    let Some(request) = owner.files.take_bridge(request_id) else {
-        return 0;
-    };
-    match owner.write_selected_export(&request, |bytes| {
-        if unsafe { writer(destination, bytes.as_ptr(), bytes.len()) } == 1 {
-            Ok(())
-        } else {
-            Err(io::Error::other("local save rejected"))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let (Some(owner), Some(writer)) = (unsafe { owner.as_mut() }, writer) else {
+            return 0;
+        };
+        let Some(request) = owner.files.take_bridge(request_id) else {
+            return 0;
+        };
+        match owner.write_selected_export(&request, |bytes| {
+            if unsafe { writer(destination, bytes.as_ptr(), bytes.len()) } == 1 {
+                Ok(())
+            } else {
+                Err(io::Error::other("local save rejected"))
+            }
+        }) {
+            Ok(()) => 1,
+            Err(SelectedExportError::StaleIntent) => 0,
+            Err(SelectedExportError::LocalWrite(_)) => 2,
         }
-    }) {
-        Ok(()) => 1,
-        Err(SelectedExportError::StaleIntent) => 0,
-        Err(SelectedExportError::LocalWrite(_)) => 2,
-    }
+    }))
+    .unwrap_or(0)
 }

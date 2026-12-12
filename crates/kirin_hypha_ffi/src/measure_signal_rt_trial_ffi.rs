@@ -61,9 +61,11 @@ impl Drop for KirinSignalTrialOwner {
 /// The published C++ PRE/POST borrowers have been quiesced. One non-RT owner.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_signal_trial_destroy(owner: *mut KirinSignalTrialOwner) {
-    if !owner.is_null() {
-        drop(unsafe { Box::from_raw(owner) });
-    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if !owner.is_null() {
+            drop(unsafe { Box::from_raw(owner) });
+        }
+    }));
 }
 
 /// # Safety
@@ -72,7 +74,10 @@ pub unsafe extern "C" fn kirin_hypha_signal_trial_destroy(owner: *mut KirinSigna
 pub unsafe extern "C" fn kirin_hypha_signal_trial_pre(
     owner: *const KirinSignalTrialOwner,
 ) -> *mut KirinSignalPreRt {
-    unsafe { owner.as_ref() }.map_or(ptr::null_mut(), |owner| owner.pre.as_ptr())
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        unsafe { owner.as_ref() }.map_or(ptr::null_mut(), |owner| owner.pre.as_ptr())
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// # Safety
@@ -81,16 +86,21 @@ pub unsafe extern "C" fn kirin_hypha_signal_trial_pre(
 pub unsafe extern "C" fn kirin_hypha_signal_trial_post(
     owner: *const KirinSignalTrialOwner,
 ) -> *mut KirinSignalPostRt {
-    unsafe { owner.as_ref() }.map_or(ptr::null_mut(), |owner| owner.post.as_ptr())
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        unsafe { owner.as_ref() }.map_or(ptr::null_mut(), |owner| owner.post.as_ptr())
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// # Safety
 /// One native control thread accesses this live owner (not the Audio Thread).
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_signal_trial_service(owner: *mut KirinSignalTrialOwner) {
-    if let Some(owner) = unsafe { owner.as_mut() } {
-        owner.service();
-    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let Some(owner) = unsafe { owner.as_mut() } {
+            owner.service();
+        }
+    }));
 }
 
 /// # Safety
@@ -99,16 +109,23 @@ pub unsafe extern "C" fn kirin_hypha_signal_trial_service(owner: *mut KirinSigna
 pub unsafe extern "C" fn kirin_hypha_signal_trial_reclaimed(
     owner: *const KirinSignalTrialOwner,
 ) -> u8 {
-    u8::from(
-        unsafe { owner.as_ref() }.is_some_and(|owner| owner.pre_reclaimed && owner.post_reclaimed),
-    )
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        u8::from(
+            unsafe { owner.as_ref() }
+                .is_some_and(|owner| owner.pre_reclaimed && owner.post_reclaimed),
+        )
+    }))
+    .unwrap_or(0)
 }
 
 /// # Safety
 /// One native control thread accesses this live owner.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_signal_trial_ready(owner: *const KirinSignalTrialOwner) -> u8 {
-    u8::from(unsafe { owner.as_ref() }.is_some_and(|owner| owner.control.ready_to_press()))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        u8::from(unsafe { owner.as_ref() }.is_some_and(|owner| owner.control.ready_to_press()))
+    }))
+    .unwrap_or(0)
 }
 
 /// # Safety
@@ -119,24 +136,29 @@ pub unsafe extern "C" fn kirin_hypha_signal_trial_start(
     sequence: u64,
     deadline_ms: u32,
 ) -> u8 {
-    if !(1..=2000).contains(&deadline_ms) {
-        return 0;
-    }
-    u8::from(unsafe { owner.as_mut() }.is_some_and(|owner| {
-        owner.control.on_user_start(
-            sequence,
-            Instant::now() + Duration::from_millis(u64::from(deadline_ms)),
-        )
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if !(1..=2000).contains(&deadline_ms) {
+            return 0;
+        }
+        u8::from(unsafe { owner.as_mut() }.is_some_and(|owner| {
+            owner.control.on_user_start(
+                sequence,
+                Instant::now() + Duration::from_millis(u64::from(deadline_ms)),
+            )
+        }))
     }))
+    .unwrap_or(0)
 }
 
 /// # Safety
 /// One native control thread, passes a live owner. Does not unmute.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_signal_trial_stop(owner: *mut KirinSignalTrialOwner) {
-    if let Some(owner) = unsafe { owner.as_mut() } {
-        owner.control.stop();
-    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let Some(owner) = unsafe { owner.as_mut() } {
+            owner.control.stop();
+        }
+    }));
 }
 
 /// # Safety
@@ -145,8 +167,11 @@ pub unsafe extern "C" fn kirin_hypha_signal_trial_stop(owner: *mut KirinSignalTr
 pub unsafe extern "C" fn kirin_hypha_signal_trial_release_tail(
     owner: *const KirinSignalTrialOwner,
 ) -> u8 {
-    u8::from(
-        unsafe { owner.as_ref() }
-            .is_some_and(|owner| owner.control.request_explicit_quiet_release()),
-    )
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        u8::from(
+            unsafe { owner.as_ref() }
+                .is_some_and(|owner| owner.control.request_explicit_quiet_release()),
+        )
+    }))
+    .unwrap_or(0)
 }

@@ -163,18 +163,22 @@ unsafe fn outputs<'a, Sample: ProbeOutputSample>(
 /// One serial callback owns the live native port.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_invalidate(port: *mut KirinSignalPreRt) {
-    if let Some(port) = unsafe { port.as_mut() } {
-        invalidate_pre_block(&mut port.0);
-    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let Some(port) = unsafe { port.as_mut() } {
+            invalidate_pre_block(&mut port.0);
+        }
+    }));
 }
 
 /// # Safety
 /// One serial callback owns the live native port. This never grants unmute.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_signal_post_rt_invalidate(port: *mut KirinSignalPostRt) {
-    if let Some(port) = unsafe { port.as_mut() } {
-        invalidate_post_block(&mut port.port);
-    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let Some(port) = unsafe { port.as_mut() } {
+            invalidate_post_block(&mut port.port);
+        }
+    }));
 }
 
 /// # Safety
@@ -188,7 +192,7 @@ pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_block(
     second: *mut f32,
     written_frames: *mut u32,
 ) -> u8 {
-    unsafe {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         native_pre_block(
             port,
             facts,
@@ -197,7 +201,8 @@ pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_block(
             written_frames,
             ProbePrecision::Float,
         )
-    }
+    }))
+    .unwrap_or(3)
 }
 
 /// # Safety
@@ -210,7 +215,7 @@ pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_block_f64(
     second: *mut f64,
     written_frames: *mut u32,
 ) -> u8 {
-    unsafe {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         native_pre_block(
             port,
             facts,
@@ -219,7 +224,8 @@ pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_block_f64(
             written_frames,
             ProbePrecision::Double,
         )
-    }
+    }))
+    .unwrap_or(3)
 }
 
 unsafe fn native_pre_block<Sample: ProbeOutputSample>(
@@ -306,7 +312,10 @@ pub unsafe extern "C" fn kirin_hypha_signal_post_rt_block(
     first: *mut f32,
     second: *mut f32,
 ) -> u8 {
-    unsafe { native_post_block(port, facts, original, first, second, ProbePrecision::Float) }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        native_post_block(port, facts, original, first, second, ProbePrecision::Float)
+    }))
+    .unwrap_or(3)
 }
 
 /// # Safety
@@ -321,7 +330,10 @@ pub unsafe extern "C" fn kirin_hypha_signal_post_rt_block_f64(
     first: *mut f64,
     second: *mut f64,
 ) -> u8 {
-    unsafe { native_post_block(port, facts, original, first, second, ProbePrecision::Double) }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        native_post_block(port, facts, original, first, second, ProbePrecision::Double)
+    }))
+    .unwrap_or(3)
 }
 
 unsafe fn native_post_block<Sample: ProbeOutputSample>(

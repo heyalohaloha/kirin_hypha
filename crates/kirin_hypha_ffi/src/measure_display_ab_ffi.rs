@@ -232,7 +232,10 @@ fn write_label(text: &str, out: &mut [u8; LABEL_BYTES]) -> u32 {
 pub unsafe extern "C" fn kirin_hypha_measure_ab_response_token(
     owner: *mut KirinMeasureDisplayOwner,
 ) -> u64 {
-    unsafe { owner.as_mut() }.map_or(0, KirinMeasureDisplayOwner::current_response_token)
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        unsafe { owner.as_mut() }.map_or(0, KirinMeasureDisplayOwner::current_response_token)
+    }))
+    .unwrap_or(0)
 }
 
 /// # Safety
@@ -244,15 +247,18 @@ pub unsafe extern "C" fn kirin_hypha_measure_ab_pin_response(
     token: u64,
     slot: u8,
 ) -> u8 {
-    let slot = match slot {
-        1 => Slot::A,
-        2 => Slot::B,
-        _ => return NONE,
-    };
-    let Some(owner) = (unsafe { owner.as_mut() }) else {
-        return NONE;
-    };
-    u8::from(owner.set_presented_response(slot, token))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let slot = match slot {
+            1 => Slot::A,
+            2 => Slot::B,
+            _ => return NONE,
+        };
+        let Some(owner) = (unsafe { owner.as_mut() }) else {
+            return NONE;
+        };
+        u8::from(owner.set_presented_response(slot, token))
+    }))
+    .unwrap_or(0)
 }
 
 /// # Safety
@@ -264,19 +270,22 @@ pub unsafe extern "C" fn kirin_hypha_measure_ab_response_view(
     out_size: usize,
     out: *mut KirinMeasureAbView,
 ) -> u8 {
-    if out_size != std::mem::size_of::<KirinMeasureAbView>() {
-        return NONE;
-    }
-    let Some(out) = (unsafe { out.as_mut() }) else {
-        return NONE;
-    };
-    out.a_count = 0;
-    out.b_count = 0;
-    out.current_count = 0;
-    out.a_label_len = 0;
-    out.b_label_len = 0;
-    out.current_harmonics = KirinMeasureHarmonicSeries::default();
-    out.a_harmonics = KirinMeasureHarmonicSeries::default();
-    out.b_harmonics = KirinMeasureHarmonicSeries::default();
-    unsafe { owner.as_ref() }.map_or(NONE, |p| p.response_overlay(out))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if out_size != std::mem::size_of::<KirinMeasureAbView>() {
+            return NONE;
+        }
+        let Some(out) = (unsafe { out.as_mut() }) else {
+            return NONE;
+        };
+        out.a_count = 0;
+        out.b_count = 0;
+        out.current_count = 0;
+        out.a_label_len = 0;
+        out.b_label_len = 0;
+        out.current_harmonics = KirinMeasureHarmonicSeries::default();
+        out.a_harmonics = KirinMeasureHarmonicSeries::default();
+        out.b_harmonics = KirinMeasureHarmonicSeries::default();
+        unsafe { owner.as_ref() }.map_or(NONE, |p| p.response_overlay(out))
+    }))
+    .unwrap_or(0)
 }

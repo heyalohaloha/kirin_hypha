@@ -272,31 +272,34 @@ pub unsafe extern "C" fn kirin_hypha_watch_set_reference_balance(
     payload: *const KirinWatchReferenceBalanceV1,
     payload_bytes: usize,
 ) -> u8 {
-    if !aligned(handle) {
-        return 0;
-    }
-    let engine = unsafe { &*handle };
-    catch_unwind(AssertUnwindSafe(|| {
-        if revision == 0 && payload.is_null() && payload_bytes == 0 {
-            return if engine.watch_share.set_reference_balance(None) {
-                2
-            } else {
-                0
-            };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if !aligned(handle) {
+            return 0;
         }
-        let value =
-            if aligned(payload) && payload_bytes == size_of::<KirinWatchReferenceBalanceV1>() {
-                unsafe { (&*payload).decode(revision) }
-            } else {
-                None
-            };
-        let valid = value.is_some();
-        u8::from(engine.watch_share.set_reference_balance(value) && valid)
+        let engine = unsafe { &*handle };
+        catch_unwind(AssertUnwindSafe(|| {
+            if revision == 0 && payload.is_null() && payload_bytes == 0 {
+                return if engine.watch_share.set_reference_balance(None) {
+                    2
+                } else {
+                    0
+                };
+            }
+            let value =
+                if aligned(payload) && payload_bytes == size_of::<KirinWatchReferenceBalanceV1>() {
+                    unsafe { (&*payload).decode(revision) }
+                } else {
+                    None
+                };
+            let valid = value.is_some();
+            u8::from(engine.watch_share.set_reference_balance(value) && valid)
+        }))
+        .unwrap_or_else(|_| {
+            engine.watch_share.set_reference_balance(None);
+            0
+        })
     }))
-    .unwrap_or_else(|_| {
-        engine.watch_share.set_reference_balance(None);
-        0
-    })
+    .unwrap_or(0)
 }
 
 /// # Safety
@@ -309,29 +312,32 @@ pub unsafe extern "C" fn kirin_hypha_watch_set_reference_version(
     payload: *const KirinWatchReferenceVersionV1,
     payload_bytes: usize,
 ) -> u8 {
-    if !aligned(handle) {
-        return 0;
-    }
-    let engine = unsafe { &*handle };
-    catch_unwind(AssertUnwindSafe(|| {
-        if revision == 0 && payload.is_null() && payload_bytes == 0 {
-            return if engine.watch_share.set_reference_version(None) {
-                2
-            } else {
-                0
-            };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if !aligned(handle) {
+            return 0;
         }
-        let value =
-            if aligned(payload) && payload_bytes == size_of::<KirinWatchReferenceVersionV1>() {
-                unsafe { (&*payload).decode(revision) }
-            } else {
-                None
-            };
-        let valid = value.is_some();
-        u8::from(engine.watch_share.set_reference_version(value) && valid)
+        let engine = unsafe { &*handle };
+        catch_unwind(AssertUnwindSafe(|| {
+            if revision == 0 && payload.is_null() && payload_bytes == 0 {
+                return if engine.watch_share.set_reference_version(None) {
+                    2
+                } else {
+                    0
+                };
+            }
+            let value =
+                if aligned(payload) && payload_bytes == size_of::<KirinWatchReferenceVersionV1>() {
+                    unsafe { (&*payload).decode(revision) }
+                } else {
+                    None
+                };
+            let valid = value.is_some();
+            u8::from(engine.watch_share.set_reference_version(value) && valid)
+        }))
+        .unwrap_or_else(|_| {
+            engine.watch_share.set_reference_version(None);
+            0
+        })
     }))
-    .unwrap_or_else(|_| {
-        engine.watch_share.set_reference_version(None);
-        0
-    })
+    .unwrap_or(0)
 }

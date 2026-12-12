@@ -156,108 +156,111 @@ pub unsafe extern "C" fn kirin_hypha_ref_board_v1_read(
     request: *const ReadRequest,
     out: *mut c_void,
 ) -> i32 {
-    if !valid(handle) {
-        return INVALID;
-    }
-    let h = &*handle;
-    if !h.on_owner() {
-        return WRONG_THREAD;
-    }
-    let req = match read_versioned(request) {
-        Ok(req) => req,
-        Err(code) => return code,
-    };
-    // Initialize correctly shaped outputs even when missing; consumers still
-    // must honor the return value and never reuse a previous receipt.
-    macro_rules! output {
-        ($ty:ty, $initial:expr) => {{
-            let p = out.cast::<$ty>();
-            if !valid(p) || req.out_bytes as usize != size_of::<$ty>() {
-                return INVALID;
-            }
-            p.write($initial);
-            p
-        }};
-    }
-    let result = || -> Result<ReferenceBoardReceipt, i32> {
-        if req.generation == 0 || (req.kind != 0 && req.sequence == 0) {
-            return Err(INVALID);
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if !valid(handle) {
+            return INVALID;
         }
-        if req.generation != h.config.generation {
-            return Err(STALE);
+        let h = &*handle;
+        if !h.on_owner() {
+            return WRONG_THREAD;
         }
-        let receipt = h.chain.read().ok_or(UNREADY)?;
-        if req.sequence != 0 && req.sequence != receipt.sequence {
-            return Err(STALE);
-        }
-        Ok(receipt)
-    };
-    macro_rules! receipt {
-        () => {
-            match result() {
-                Ok(receipt) => receipt,
-                Err(code) => return code,
-            }
+        let req = match read_versioned(request) {
+            Ok(req) => req,
+            Err(code) => return code,
         };
-    }
-    match req.kind {
-        0 => {
-            let p = output!(Summary, Summary::default());
-            p.write(summary(&receipt!(), h.config));
-        }
-        1 => {
-            let p = output!(
-                Spectrum,
-                Spectrum {
-                    bins: [0.0; SPECTRUM_BAND_COUNT],
-                    min_hz: 0.0,
-                    max_hz: 0.0,
-                    aperture: 0,
-                    fft_size: 0
+        // Initialize correctly shaped outputs even when missing; consumers still
+        // must honor the return value and never reuse a previous receipt.
+        macro_rules! output {
+            ($ty:ty, $initial:expr) => {{
+                let p = out.cast::<$ty>();
+                if !valid(p) || req.out_bytes as usize != size_of::<$ty>() {
+                    return INVALID;
                 }
-            );
-            let Some(f) = receipt!().frequency else {
-                return UNREADY;
-            };
-            let v = f.value;
-            p.write(Spectrum {
-                bins: v.dbfs,
-                min_hz: v.min_hz,
-                max_hz: v.max_hz,
-                aperture: v.aperture_samples,
-                fft_size: v.fft_size,
-            });
+                p.write($initial);
+                p
+            }};
         }
-        2 => {
-            let mut v = Space {
-                mono_mask: 0,
-                density_valid: 0,
-                mono: [0.0; 32],
-                density: [0; STEREO_FIELD_BINS],
-                reserved: [0; 3],
-            };
-            let p = output!(Space, v);
-            let Some(f) = receipt!().space else {
-                return UNREADY;
-            };
-            if let Some(density) = f.value.density {
-                v.density = density;
-                v.density_valid = 1;
+        let result = || -> Result<ReferenceBoardReceipt, i32> {
+            if req.generation == 0 || (req.kind != 0 && req.sequence == 0) {
+                return Err(INVALID);
             }
-            if let Some(mono) = f.value.mono_sum {
-                for (i, value) in mono.value.iter().enumerate() {
-                    if let Some(value) = value.filter(|v| v.is_finite()) {
-                        v.mono[i] = value;
-                        v.mono_mask |= 1 << i;
+            if req.generation != h.config.generation {
+                return Err(STALE);
+            }
+            let receipt = h.chain.read().ok_or(UNREADY)?;
+            if req.sequence != 0 && req.sequence != receipt.sequence {
+                return Err(STALE);
+            }
+            Ok(receipt)
+        };
+        macro_rules! receipt {
+            () => {
+                match result() {
+                    Ok(receipt) => receipt,
+                    Err(code) => return code,
+                }
+            };
+        }
+        match req.kind {
+            0 => {
+                let p = output!(Summary, Summary::default());
+                p.write(summary(&receipt!(), h.config));
+            }
+            1 => {
+                let p = output!(
+                    Spectrum,
+                    Spectrum {
+                        bins: [0.0; SPECTRUM_BAND_COUNT],
+                        min_hz: 0.0,
+                        max_hz: 0.0,
+                        aperture: 0,
+                        fft_size: 0
+                    }
+                );
+                let Some(f) = receipt!().frequency else {
+                    return UNREADY;
+                };
+                let v = f.value;
+                p.write(Spectrum {
+                    bins: v.dbfs,
+                    min_hz: v.min_hz,
+                    max_hz: v.max_hz,
+                    aperture: v.aperture_samples,
+                    fft_size: v.fft_size,
+                });
+            }
+            2 => {
+                let mut v = Space {
+                    mono_mask: 0,
+                    density_valid: 0,
+                    mono: [0.0; 32],
+                    density: [0; STEREO_FIELD_BINS],
+                    reserved: [0; 3],
+                };
+                let p = output!(Space, v);
+                let Some(f) = receipt!().space else {
+                    return UNREADY;
+                };
+                if let Some(density) = f.value.density {
+                    v.density = density;
+                    v.density_valid = 1;
+                }
+                if let Some(mono) = f.value.mono_sum {
+                    for (i, value) in mono.value.iter().enumerate() {
+                        if let Some(value) = value.filter(|v| v.is_finite()) {
+                            v.mono[i] = value;
+                            v.mono_mask |= 1 << i;
+                        }
                     }
                 }
+                if v.density_valid == 0 && v.mono_mask == 0 {
+                    return UNREADY;
+                }
+                p.write(v);
             }
-            if v.density_valid == 0 && v.mono_mask == 0 {
-                return UNREADY;
-            }
-            p.write(v);
+            _ => return INVALID,
         }
-        _ => return INVALID,
-    }
-    OK
+        OK
+    }))
+    .unwrap_or(-1)
 }

@@ -219,7 +219,10 @@ pub unsafe extern "C" fn kirin_hypha_poll_spectrum_batch_continuous(
     post_continuity: *mut u64,
     delta_continuity: *mut u64,
 ) -> bool {
-    unsafe { poll_spectrum_batch(handle, out, post_continuity, delta_continuity, None) }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        poll_spectrum_batch(handle, out, post_continuity, delta_continuity, None)
+    }))
+    .unwrap_or(false)
 }
 
 /// Same UI poll with an explicit current Watch observation. A false flag
@@ -235,7 +238,7 @@ pub unsafe extern "C" fn kirin_hypha_poll_spectrum_batch_watch(
     delta_continuity: *mut u64,
     watch_current: bool,
 ) -> bool {
-    unsafe {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         poll_spectrum_batch(
             handle,
             out,
@@ -243,7 +246,8 @@ pub unsafe extern "C" fn kirin_hypha_poll_spectrum_batch_watch(
             delta_continuity,
             Some(watch_current),
         )
-    }
+    }))
+    .unwrap_or(false)
 }
 
 unsafe fn poll_spectrum_batch(
@@ -325,41 +329,47 @@ pub unsafe extern "C" fn kirin_hypha_watch_spectrum_marks(
     payload: *const KirinWatchSpectrumMarksV1,
     size: usize,
 ) {
-    use kirin_measure::watch_link::SpectrumMarksInput;
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let Some(engine) = (unsafe { handle.as_ref() }) else {
-            return;
-        };
-        let row = if size == std::mem::size_of::<KirinWatchSpectrumMarksV1>() {
-            unsafe { payload.as_ref() }
-        } else {
-            None
-        };
-        let Some(row) = row.filter(|r| {
-            r.shape <= 1
-                && r.have_mark <= 1
-                && r.reserved == [0; 2]
-                && r.trail_count as usize <= FOCUS_TRAIL_CAPACITY
-        }) else {
-            engine.watch_share.observe_spectrum_marks(None);
-            // PSB/MID-SIDE and lost visible ownership also close the F1 view.
-            engine.watch_share.observe_spectrum_compare(None, 0);
-            return;
-        };
-        let trail = std::array::from_fn::<_, FOCUS_TRAIL_CAPACITY, _>(|i| {
-            (row.trail_end[i], row.trail_db[i])
-        });
-        engine
-            .watch_share
-            .observe_spectrum_marks(Some(SpectrumMarksInput {
-                rate: row.sample_rate,
-                min_hz: row.min_hz,
-                max_hz: row.max_hz,
-                shape: row.shape != 0,
-                focus_hz: row.focus_hz.is_finite().then_some(row.focus_hz),
-                trail: &trail[..row.trail_count as usize],
-                mark: (row.have_mark == 1).then_some((row.mark_end, &row.mark_db, &row.mark_valid)),
-            }));
+        use kirin_measure::watch_link::SpectrumMarksInput;
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let Some(engine) = (unsafe { handle.as_ref() }) else {
+                return;
+            };
+            let row = if size == std::mem::size_of::<KirinWatchSpectrumMarksV1>() {
+                unsafe { payload.as_ref() }
+            } else {
+                None
+            };
+            let Some(row) = row.filter(|r| {
+                r.shape <= 1
+                    && r.have_mark <= 1
+                    && r.reserved == [0; 2]
+                    && r.trail_count as usize <= FOCUS_TRAIL_CAPACITY
+            }) else {
+                engine.watch_share.observe_spectrum_marks(None);
+                // PSB/MID-SIDE and lost visible ownership also close the F1 view.
+                engine.watch_share.observe_spectrum_compare(None, 0);
+                return;
+            };
+            let trail = std::array::from_fn::<_, FOCUS_TRAIL_CAPACITY, _>(|i| {
+                (row.trail_end[i], row.trail_db[i])
+            });
+            engine
+                .watch_share
+                .observe_spectrum_marks(Some(SpectrumMarksInput {
+                    rate: row.sample_rate,
+                    min_hz: row.min_hz,
+                    max_hz: row.max_hz,
+                    shape: row.shape != 0,
+                    focus_hz: row.focus_hz.is_finite().then_some(row.focus_hz),
+                    trail: &trail[..row.trail_count as usize],
+                    mark: (row.have_mark == 1).then_some((
+                        row.mark_end,
+                        &row.mark_db,
+                        &row.mark_valid,
+                    )),
+                }));
+        }));
     }));
 }
 
