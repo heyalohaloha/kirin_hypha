@@ -402,7 +402,19 @@ impl MeterDeltaHistoryExchange {
         limit: usize,
     ) -> Option<chain::Snapshot> {
         let mut delta = self.delta.try_lock().ok()?;
-        delta.chain.progress(snapshot);
+        let bound = delta
+            .pair_key()
+            .and_then(|pair| pair.post_binding.as_ref())
+            .map_or(0, |binding| binding.generation);
+        if self.time_authority_revision() == bound {
+            delta.chain.progress(snapshot);
+            let next = delta.chain.history.snapshot_limit(known_revision, limit);
+            if self.time_authority_revision() == bound {
+                return next;
+            }
+        }
+        // A missing packet would leave the editor's previous CHAIN points drawn.
+        delta.chain.retire_pair();
         delta.chain.history.snapshot_limit(known_revision, limit)
     }
 }

@@ -28,14 +28,10 @@ pub unsafe extern "C" fn kirin_hypha_poll_meter_display(
 
 impl KirinHyphaEngine {
     pub fn poll_watch_display(&self, playing: bool) -> Option<(MeasureResult, MeasureResult)> {
+        let mut watch_max = self.watch_max.try_lock().ok()?;
         let raw = self.poll_result()?;
         let pass_id = self.watch_playback_pass_id.load(Ordering::Acquire);
-        let maximum = self.watch_max.try_lock().ok()?.update(
-            &raw,
-            playing,
-            pass_id,
-            self.record_sm.is_recording(),
-        );
+        let maximum = watch_max.update(&raw, playing, pass_id, self.record_sm.is_recording());
         Some((raw, maximum))
     }
 }

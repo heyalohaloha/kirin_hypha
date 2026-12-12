@@ -1,12 +1,14 @@
 //! Last exact LEVEL delta observed during one Keep, independent of current/HOLD presentation.
 use crate::delta::DeltaResult;
 use crate::meter_delta_history::TimeComparisonReason;
+use crate::meter_session::TimeSourceSpan;
 use crate::record::delta_boundary::RecordDeltaBoundary;
 use crate::{MeterDeltaHistoryExchange, MeterHistoryResolution};
 
 #[derive(Default)]
 pub(super) struct RecordDeltaCache {
     generation: Option<u64>,
+    span: Option<TimeSourceSpan>,
     exact: Option<([Option<f64>; 4], Option<f64>)>,
 }
 
@@ -40,7 +42,16 @@ impl RecordDeltaCache {
     ) -> DeltaResult {
         if self.generation != Some(generation) {
             self.generation = Some(generation);
+            self.span = None;
             self.exact = None;
+        }
+        // Keep the last exact point only within this admitted measurement span.
+        // A busy boundary read is not evidence of a reset.
+        if let Some(boundary) = boundary {
+            if self.span != Some(boundary.span) {
+                self.span = Some(boundary.span);
+                self.exact = None;
+            }
         }
         if let Some(point) =
             point.filter(|point| boundary.is_some_and(|boundary| boundary.admits(point)))

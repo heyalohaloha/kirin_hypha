@@ -187,8 +187,9 @@ fn same_lap_since_presented(
     )
 }
 
-/// A complete side with lap zero after a proved wrap has rebuilt its
-/// producer stream. Aging out a read or a normal positive wrap is not a reset.
+/// A completed observation whose sender-local lap decreased has left the
+/// old stream. Its first rebuilt FFT can already be on a positive lap.
+/// Missing reads and normal advances are not resets.
 pub(super) fn spectrum_pair_stream_rebuilt(
     session: &PostSession,
     local: Option<&SpectrumHistory>,
@@ -203,8 +204,9 @@ pub(super) fn spectrum_pair_stream_rebuilt(
     if post.newest().is_none() || pre.newest().is_none() {
         return false;
     }
-    let reset =
-        |prior: Option<u64>, next: Option<u64>| prior.is_some_and(|lap| lap > 0) && next == Some(0);
+    let reset = |prior: Option<u64>, next: Option<u64>| {
+        prior.zip(next).is_some_and(|(prior, next)| next < prior)
+    };
     reset(previous.presented_laps.0, post.transport_lap())
         || reset(previous.presented_laps.1, pre.transport_lap())
 }
@@ -231,6 +233,36 @@ pub(super) fn store_joined_spectrum(
     local: Option<&SpectrumHistory>,
     remote: Option<&SpectrumHistory>,
 ) {
+    // The previous FULL aperture may be the only completed one in a short
+    // loop. Keep its displayed receipt only for the existing lease, never
+    // mistake equal cached PRE/POST endpoints for completion of the new lap.
+    let live_lap = coordinator.runtime.spectrum_transport_lap();
+    let full_aperture_retired = local.is_some_and(|history| {
+        let Some((frame, lap)) = history.newest().zip(history.transport_lap()) else {
+            return false;
+        };
+        let immediate_completion = lap.checked_add(1) == Some(live_lap)
+            && session.post_spectrum_receipt.is_some_and(|receipt| {
+                receipt.end_samples == frame.presentation_end_samples
+                    && now.saturating_duration_since(receipt.written_at) < PRESENTATION_HOLD
+            });
+        frame.scope == SpectrumScope::Full
+            && live_lap > 0
+            && lap != live_lap
+            && !immediate_completion
+    });
+    if full_aperture_retired {
+        if session
+            .last_presented_at
+            .is_some_and(|presented| now.saturating_duration_since(presented) < PRESENTATION_HOLD)
+        {
+            return;
+        }
+        session.last_presented_at = None;
+        coordinator.store_spectrum_view(SpectrumViewStatus::Unavailable, None, None);
+        return;
+    }
+
     let latest = local
         .and_then(SpectrumHistory::newest)
         .zip(remote.and_then(SpectrumHistory::newest));

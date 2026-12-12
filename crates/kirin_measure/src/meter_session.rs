@@ -459,7 +459,7 @@ impl MeterSession {
             sample_rate: self.sample_rate,
             active_frames: self.active_frames,
             observed_frames: self.observed_frames,
-            run_max_lufs_s: self.run_max_lufs_s,
+            run_max_lufs_s: self.active_run_max_lufs_s(),
             continuous_observed_frames: self.current_contiguous_observed_frames(),
             current: self.current.clone(),
             maximum: self.maximum.clone(),

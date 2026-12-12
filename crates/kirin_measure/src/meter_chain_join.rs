@@ -274,6 +274,12 @@ impl Admission {
         }
     }
 
+    pub fn retire_pair(&mut self) {
+        if self.identity.is_some() {
+            self.clear(self.history.binding.wrapping_add(1).max(1));
+        }
+    }
+
     pub fn progress(&mut self, snapshot: &crate::MeterSessionSnapshot) {
         if self.identity.is_some_and(|id| {
             id.post_epoch != snapshot.measurement_epoch || id.post_generation != snapshot.generation

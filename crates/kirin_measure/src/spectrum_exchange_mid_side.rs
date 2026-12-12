@@ -189,11 +189,14 @@ impl SpectrumCoordinator {
         if !enabled {
             return false;
         }
-        let frame = self.runtime.try_mid_side_frame();
         self.with_visible_post_session(generation, |_| {
             if !self.runtime.mid_side_enabled() {
                 return false;
             }
+            // The dedicated worker and its fallback may both reach this path.
+            // Read under the same nonwaiting POST guard that orders publication:
+            // a frame cloned earlier must not replace a newer frame or renew its lease.
+            let frame = self.runtime.try_mid_side_frame();
             let now = self.clock_now();
             if let Some(frame) = frame {
                 self.store_mid_side_runtime_frame(frame, now);
