@@ -113,16 +113,17 @@ void VisualObservation::enqueue(const float* pcm,int frames,int channels,std::in
     if(next==readIndex.load(std::memory_order_acquire))
     {
         ++rtDiscontinuity;
-        if (boardRecordOpen())
+        if (boardRecordOpen() && !rtBoardBatchDropped)
         {
             rtBoardBatchDropped = true;
-            boardOverflow.store (true, std::memory_order_release);
+            boardOverflowEpoch.fetch_add (1, std::memory_order_release);
         }
         return;
     }
     auto& block=(*queue)[write]; block.position=position; block.frames=frames; block.channels=channels;
     block.discontinuity=discontinuity+rtDiscontinuity; block.generation=epoch;
     block.boardGain = 0.0f; // Unstamped blocks do not ask the second meter to do work.
+    block.boardOverflowEpoch = boardOverflowEpoch.load (std::memory_order_relaxed);
     std::copy_n(pcm,size_t(frames*channels),block.pcm.data());
     if (boardRecordOpen()) rtBoardEnd = next;
     else writeIndex.store(next,std::memory_order_release);
@@ -132,7 +133,7 @@ std::shared_ptr<const VisualTimeline> VisualObservation::snapshot() const
 std::shared_ptr<const ReferenceWatchMeterReceipt> VisualObservation::watchMeters(const VisualTimeline& view) const noexcept
 {
     const auto& receipt = view.watchMeters;
-    return receipt && boardWanted.load (std::memory_order_acquire) && !boardOverflow.load (std::memory_order_acquire)
+    return receipt && boardWanted.load (std::memory_order_acquire) && receipt->overflowEpoch == boardOverflowEpoch.load (std::memory_order_acquire)
         && receipt->summary.identity[4] == inputGeneration() ? receipt : nullptr;
 }
 
@@ -147,7 +148,7 @@ void VisualObservation::refreshWatchMeters(const ReferenceBoardObservation& boar
     // A missing report can retire the display, but it cannot cause the same
     // underlying board sequence to acquire a new observation time after recovery.
     if (lastWatchMeters && candidate.sameObservation (*lastWatchMeters)) return;
-    candidate.observedAtMs = now;
+    candidate.observedAtMs = now; candidate.overflowEpoch = workerBoardOverflowEpoch;
     lastWatchMeters = std::make_shared<const ReferenceWatchMeterReceipt> (std::move (candidate));
     timeline.watchMeters = lastWatchMeters;
     dirty = true;
@@ -271,6 +272,7 @@ void VisualObservation::consumePair (const Block& block, ReferenceBoardObservati
             {
                 const auto& stamp = block.boardStamp;
                 if (block.boardGain > 0.0f && map.boardGainQualified && boardOwner != 0
+                    && block.boardOverflowEpoch == workerBoardOverflowEpoch
                     && stamp.role == map.boardRole && stamp.mapping == map.boardMapping && stamp.sourceStart == position
                     && analysis->current (lease) && boardWanted.load (std::memory_order_acquire)
                     && block.generation == generation.load (std::memory_order_acquire))
@@ -424,9 +426,9 @@ void VisualObservation::run()
         auto demand = requestBoard ? ReferenceBoardObservation::Demand { workerGeneration, timeline.binding.boardRole, 0, 0 }
                                    : ReferenceBoardObservation::Demand {};
         if (demand.role != timeline.binding.boardRole || !timeline.pairedObserving) demand = {};
-        const auto overflow = requestBoard && boardOverflow.exchange (false, std::memory_order_acq_rel);
-        if (bindingChanged || boardLease.owner_before (job) || job.owner_before (boardLease) || overflow) board.retire();
-        if (requestBoard) boardLease = job; else boardLease.reset();
+        const auto overflow = boardOverflowEpoch.load (std::memory_order_acquire);
+        if (bindingChanged || boardLease.owner_before (job) || job.owner_before (boardLease) || overflow != workerBoardOverflowEpoch) board.retire();
+        workerBoardOverflowEpoch = overflow; if (requestBoard) boardLease = job; else boardLease.reset();
         board.configure (demand, requestBoard ? job->revision : 0, workerGeneration, rate, channels);
         const auto read = readIndex.load (std::memory_order_relaxed);
         if (read != writeIndex.load (std::memory_order_acquire))

@@ -15,6 +15,7 @@ struct ReferenceWatchMeterReceipt
     KirinRefBoardSpectrum spectrum {};
     KirinRefBoardSpace space {};
     double observedAtMs = 0.0;
+    uint64_t overflowEpoch = 0; // Local queue identity; never serialized into Watch.
     bool hasSpectrum = false, hasSpace = false;
 
     // The worker is also used by read-only native targets without the
