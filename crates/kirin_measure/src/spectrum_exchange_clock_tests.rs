@@ -119,9 +119,10 @@ fn feed_positioned(
     let history = runtime.try_history();
     assert!(
         history.is_some_and(|history| {
-            history
-                .newest()
-                .is_some_and(|frame| frame.presentation_end_samples >= end / 2_400 * 2_400)
+            history.newest().is_some_and(|frame| {
+                let hop = i64::from(frame.sample_rate / crate::spectrum::SPECTRUM_PRESENTATION_HZ);
+                frame.presentation_end_samples >= end.div_euclid(hop) * hop
+            })
         }),
         "actual Spectrum worker failed to publish after completing every input"
     );
