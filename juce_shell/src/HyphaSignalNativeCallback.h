@@ -45,7 +45,8 @@ struct NativeCommand final
     std::shared_ptr<const NativeRenderAuthority> renderAuthority;
     host_identity::MeasureIdentity expectedHost;
     // Local owner pins a mapped receipt queue; the mapping does not hold this pointer.
-    std::shared_ptr<native_receipts::Queue> nativeReceipts;
+    std::shared_ptr<native_receipts::Exchange> nativeReceipts;
+    std::uint64_t receiptWriter = 0;
     native_receipts::Binding receiptBinding;
     bool postSide = false;
     KirinSignalPreRt* pre = nullptr;
@@ -73,6 +74,9 @@ public:
     {
         commands.withRealtime ([] (NativeCommand& command) {
             command.lifetime->detached.store (true, std::memory_order_seq_cst);
+            if (auto* exchange = command.nativeReceipts.get())
+                exchange->revoke (command.postSide ? native_receipts::Producer::post : native_receipts::Producer::pre,
+                                  command.receiptWriter);
         });
     }
 
@@ -84,7 +88,8 @@ public:
             || next.confirmedBufferFrames == 0 || next.lifetime->detached.load (std::memory_order_acquire)
             || next.lifetime->publishedTogether.load (std::memory_order_acquire))
             return false;
-        if (next.nativeReceipts && (next.nativeReceipts->isClosed()
+        if (next.nativeReceipts && (! next.nativeReceipts->current (
+            next.postSide ? native_receipts::Producer::post : native_receipts::Producer::pre, next.receiptWriter)
             || next.receiptBinding.plan != next.plan || next.receiptBinding.preparation != next.preparation
             || next.receiptBinding.pair != next.exactPair || next.receiptBinding.run == 0
             || next.receiptBinding.clock == 0 || next.receiptBinding.epoch == 0))
@@ -292,13 +297,13 @@ public:
                 facts.recording = render.recording;
             }
             const auto publishNativeReceipt = [&] (native_receipts::Event event, std::uint32_t written) {
-                if (auto* queue = command.nativeReceipts.get())
+                if (auto* exchange = command.nativeReceipts.get())
                 {
                     const native_receipts::Receipt receipt { command.plan, command.preparation, command.exactPair,
                         command.receiptBinding.run, facts.clock_id, facts.clock_epoch, facts.callback_ns,
                         facts.render_position, facts.frames, written, event };
-                    queue->put (receipt, command.receiptBinding,
-                        post ? native_receipts::Producer::post : native_receipts::Producer::pre);
+                    exchange->publish (post ? native_receipts::Producer::post : native_receipts::Producer::pre,
+                                       command.receiptWriter, receipt);
                 }
             };
             auto* first = audio.getWritePointer (0);

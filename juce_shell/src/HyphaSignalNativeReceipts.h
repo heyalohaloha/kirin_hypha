@@ -82,6 +82,77 @@ public:
     void close() noexcept { closed.store (1, std::memory_order_release); }
 };
 
+// The non-RT paired preparation allocates this envelope once, then maps
+// the same bytes locally into each module. Nonces identify roles, not apps
+// or physical clocks. A second writer or a different run cannot join it.
+class Exchange final
+{
+public:
+    Exchange (std::uint32_t process, Binding exact) noexcept
+        : version(1), bytes(sizeof(Exchange)), processId(process), binding(exact) {}
+
+    bool matches (std::uint32_t process, const Binding& exact) const noexcept
+    {
+        return version == 1 && bytes == sizeof(Exchange) && process != 0 && processId == process
+            && binding.plan == exact.plan && binding.preparation == exact.preparation
+            && binding.pair == exact.pair && binding.run == exact.run
+            && binding.clock == exact.clock && binding.epoch == exact.epoch
+            && binding.plan != 0 && binding.preparation != 0 && binding.pair != 0
+            && binding.run != 0 && binding.clock != 0 && binding.epoch != 0;
+    }
+
+    bool claim (Producer side, std::uint64_t nonce, std::uint32_t process, const Binding& exact) noexcept
+    {
+        auto* stamp = writerStamp (side);
+        if (stamp == nullptr || nonce == 0 || ! matches (process, exact) || closed()) return false;
+        std::uint64_t vacant = 0;
+        return stamp->compare_exchange_strong (vacant, nonce, std::memory_order_acq_rel) && ! closed();
+    }
+
+    bool current (Producer side, std::uint64_t nonce) noexcept
+    {
+        const auto* stamp = writerStamp (side);
+        return stamp != nullptr && nonce != 0 && ! closed()
+            && stamp->load (std::memory_order_acquire) == nonce
+            && preWriter.load (std::memory_order_acquire) != 0
+            && postWriter.load (std::memory_order_acquire) != 0;
+    }
+
+    bool publish (Producer side, std::uint64_t nonce, const Receipt& receipt) noexcept
+    {
+        if (! current (side, nonce)) return false;
+        return queue (side).put (receipt, binding, side);
+    }
+
+    bool receivePeer (Producer self, std::uint64_t nonce, Receipt& receipt) noexcept
+    {
+        if (! current (self, nonce)) return false;
+        const auto peer = self == Producer::pre ? Producer::post : Producer::pre;
+        return queue (peer).take (receipt, binding, peer);
+    }
+
+    void revoke (Producer side, std::uint64_t nonce) noexcept
+    {
+        const auto* stamp = writerStamp (side);
+        if (stamp != nullptr && nonce != 0 && stamp->load (std::memory_order_acquire) == nonce)
+        { pre.close(); post.close(); }
+    }
+
+private:
+    std::uint32_t version, bytes, processId;
+    Binding binding;
+    std::atomic<std::uint64_t> preWriter { 0 }, postWriter { 0 };
+    Queue pre, post;
+
+    bool closed() const noexcept { return pre.isClosed() || post.isClosed(); }
+    Queue& queue (Producer side) noexcept { return side == Producer::pre ? pre : post; }
+    std::atomic<std::uint64_t>* writerStamp (Producer side) noexcept
+    {
+        return side == Producer::pre ? &preWriter : side == Producer::post ? &postWriter : nullptr;
+    }
+};
+
+static_assert (std::is_standard_layout_v<Exchange> && std::atomic<std::uint64_t>::is_always_lock_free);
 static_assert (std::is_trivially_copyable_v<Receipt> && std::is_standard_layout_v<Receipt>);
 static_assert (std::is_standard_layout_v<Queue> && std::atomic<std::uint32_t>::is_always_lock_free);
 }
