@@ -319,6 +319,21 @@ test('Darwin selects and builds the one registered APP helper smoke body', () =>
   assert.match(target, /add_test\(NAME hypha_app_helper_synthetic_smoke\s+COMMAND \$<TARGET_FILE:hypha_app_helper> --synthetic-smoke\)/);
 });
 
+test('Darwin APP helper keeps the JUCE shell on its CXX visibility settings', () => {
+  const read = file => readFileSync(new URL('../juce_shell/' + file, import.meta.url), 'utf8')
+    .replace(/#[^\n]*/g, '');
+  const shell = read('CMakeLists.txt');
+  const helper = read('tools/app_compare_mac/HelperTarget.cmake');
+  // A late enable_language also changes the compiler flags for existing .mm sources.
+  const enableObjCxx = /\b(?:project|enable_language)\s*\([^)]*\bOBJCXX\b/i;
+  assert.doesNotMatch(shell, enableObjCxx);
+  assert.doesNotMatch(helper, enableObjCxx);
+  assert.match(read('tools/app_compare_mac/CMakeLists.txt'), enableObjCxx);
+  for (const language of ['CXX', 'OBJCXX']) {
+    assert.match(helper, new RegExp(String.raw`\b${language}_STANDARD\s+17\s+${language}_STANDARD_REQUIRED\s+YES\b`));
+  }
+});
+
 test('the native aggregate builds late storage and APP executables, including EXCLUDE_FROM_ALL', () => {
   const shell = readFileSync(new URL('../juce_shell/CMakeLists.txt', import.meta.url), 'utf8');
   const aggregateMarker = 'include(cmake/NativeTestTargets.cmake)';

@@ -50,9 +50,20 @@ struct Probe
 };
 }
 
+RECEIPT_PROBE_EXPORT void checkReceiptProbeStrings (void (*) (const void*, const void*));
 RECEIPT_PROBE_EXPORT void* startReceiptControllerProbe (const char*, bool (*) (void*, const char*, const char*), void*);
 RECEIPT_PROBE_EXPORT bool destroyReceiptControllerProbe (void*);
 RECEIPT_PROBE_EXPORT bool finishReceiptControllerProbe (void*);
+
+// Reproduce retarget's missing key without any file IO. Compare borrowed addresses
+// while both strings are alive, before ~String could free a foreign empty holder.
+RECEIPT_PROBE_EXPORT void checkReceiptProbeStrings (void (*check) (const void*, const void*))
+{
+    const juce::String localEmpty;
+    const juce::DynamicObject object;
+    const auto missing = object.getProperty ("sha256").toString();
+    check (localEmpty.getCharPointer().getAddress(), missing.getCharPointer().getAddress());
+}
 
 RECEIPT_PROBE_EXPORT void* startReceiptControllerProbe (
     const char* sandbox, bool (*store) (void*, const char*, const char*), void* context)

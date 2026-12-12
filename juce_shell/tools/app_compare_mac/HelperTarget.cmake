@@ -1,5 +1,9 @@
 if(APPLE AND NOT TARGET hypha_app_helper)
-    enable_language(OBJCXX)
+    # In the shell, Clang recognises .mm as Objective-C++ via the CXX driver.
+    # Enabling OBJCXX here also reclassifies JUCE's juce_core.mm in PRE/POST,
+    # losing JUCE 7's CXX_VISIBILITY_PRESET and exposing var's dispatch tables
+    # to other images with their own String empty storage. Only the standalone
+    # helper project enables OBJCXX. Keep both builds on C++17.
     add_executable(hypha_app_helper MACOSX_BUNDLE EXCLUDE_FROM_ALL
         "${CMAKE_CURRENT_LIST_DIR}/HelperMain.mm"
         "${CMAKE_CURRENT_LIST_DIR}/SelectedProcessTap.mm")
@@ -7,6 +11,7 @@ if(APPLE AND NOT TARGET hypha_app_helper)
     target_link_libraries(hypha_app_helper PRIVATE "-framework AppKit" "-framework CoreAudio")
     set_target_properties(hypha_app_helper PROPERTIES
         OUTPUT_NAME HyphaAppHelper
+        CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES
         OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED YES
         MACOSX_BUNDLE_GUI_IDENTIFIER com.kirinmastering.hypha.apphelper
         MACOSX_BUNDLE_SHORT_VERSION_STRING 1.1.60
