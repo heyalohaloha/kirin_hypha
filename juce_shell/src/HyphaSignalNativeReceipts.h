@@ -127,14 +127,17 @@ public:
     bool publish (Producer side, std::uint64_t nonce, const Receipt& receipt) noexcept
     {
         if (! current (side, nonce)) return false;
-        return queue (side).put (receipt, binding, side);
+        return queue (side).put (receipt, binding, side) && current (side, nonce);
     }
 
     bool receivePeer (Producer self, std::uint64_t nonce, Receipt& receipt) noexcept
     {
         if (! current (self, nonce)) return false;
         const auto peer = self == Producer::pre ? Producer::post : Producer::pre;
-        return queue (peer).take (receipt, binding, peer);
+        Receipt value;
+        if (! queue (peer).take (value, binding, peer) || ! current (self, nonce)) return false;
+        receipt = value;
+        return true;
     }
 
     void revoke (Producer side, std::uint64_t nonce) noexcept
