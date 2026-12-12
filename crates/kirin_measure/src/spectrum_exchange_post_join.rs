@@ -200,6 +200,7 @@ impl SpectrumCoordinator {
             .zip(order_only.and_then(|read| read.window))
             .is_some_and(|(new, old)| new.clock_revision != old.clock_revision);
         if session.analysis_mode == AnalysisViewMode::Spectrum
+            && spectrum_clock_kind.is_some()
             && !legacy_spectrum_peer
             && current.spectrum_wrap.is_some()
             && post_clock_rebuilt
