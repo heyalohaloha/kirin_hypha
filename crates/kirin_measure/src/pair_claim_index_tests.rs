@@ -1,4 +1,5 @@
 use super::*;
+use std::fs::File;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 fn isolated_root() -> PathBuf {
