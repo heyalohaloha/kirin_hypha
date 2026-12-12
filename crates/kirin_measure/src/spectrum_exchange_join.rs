@@ -163,20 +163,12 @@ fn same_lap_since_presented(
     latest: Option<(i64, i64)>,
     laps: (Option<u64>, Option<u64>),
 ) -> (bool, bool) {
-    let Some(presented) = session.last_presented_end_samples else {
-        session.spectrum_wrap = None;
+    // The last admitted pair is a transport anchor, not a drawing lease.
+    // Losing the displayed endpoint does not mint a fresh first occurrence.
+    let Some(mut sides) = session.spectrum_wrap else {
         return (true, true);
     };
-    let mut sides = session
-        .spectrum_wrap
-        .filter(|sides| sides.presented_end_samples == presented)
-        .unwrap_or(SidesSincePresented {
-            presented_end_samples: presented,
-            post_moved: false,
-            pre_moved: false,
-            presented_laps: laps,
-            observed: None,
-        });
+    let presented = sides.presented_end_samples;
     if let Some((post, pre)) = latest {
         sides.post_moved |= post != presented || laps.0 != sides.presented_laps.0;
         sides.pre_moved |= pre != presented || laps.1 != sides.presented_laps.1;
@@ -365,17 +357,15 @@ pub(super) fn store_joined_spectrum(
         let exact_endpoint_is_current =
             latest_endpoints.is_some_and(|(post, pre)| post == endpoint && pre == endpoint);
         if new_lap || session.last_presented_end_samples != Some(endpoint) {
-            let moved_backwards = session
-                .last_presented_end_samples
-                .is_some_and(|previous| endpoint < previous);
+            let admitted_end = session.spectrum_wrap.map(|pair| pair.presented_end_samples);
+            let moved_backwards = admitted_end.is_some_and(|previous| endpoint < previous);
             // PRE and POST workers do not have to publish the first frame of a new transport run
             // in the same 30 Hz exchange tick. Confirm the backwards boundary from each side's
             // newest verified endpoint, then restart at their newest exact intersection. Requiring
             // both newest endpoints to be identical can reject every valid lower frame forever
             // when the two workers remain one frame apart. A one-sided late result still cannot
             // cross this gate.
-            let both_sides_moved_backwards = session
-                .last_presented_end_samples
+            let both_sides_moved_backwards = admitted_end
                 .zip(latest_endpoints)
                 .is_some_and(|(previous, (post, pre))| post < previous && pre < previous);
             if (new_lap && !moved_backwards) || (moved_backwards && both_sides_moved_backwards) {
