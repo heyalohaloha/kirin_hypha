@@ -14,7 +14,7 @@ use kirin_measure::{
     measure_probe_delay::{consistent_pilot_takes, PilotTake},
     measure_probe_gate::{ProbeRenderClock, ProbeRunBinding, ProbeSpanExpectation},
     measure_probe_response::{QualifiedSweepObservation, SweepNoiseFloor},
-    measure_probe_signal::ProbeTable,
+    measure_probe_signal::{ProbeTable, RESPONSE_FRAMES},
     measure_probe_stages::ProbeStages,
     measure_probe_write::WrittenProbeSpan,
     measure_result_owner::adapter::RunFailure,
@@ -74,6 +74,27 @@ pub struct SignalMeasureWorker {
     prior: Option<(ProbeRenderClock, i64)>,
     expected_digest: [u8; 32],
     comparison_epoch: NonZeroU64,
+}
+
+// Fixed RESPONSE FFT axis: validate the exact bins/count before reserving
+// the three recordings, so a bad plan cannot consume three valid takes.
+fn permits_response_grid(rate_hz: u32, frequencies: &[f64], expected: NonZeroU32) -> bool {
+    let last = RESPONSE_FRAMES / 2;
+    if frequencies.is_empty() {
+        return expected.get() == last + 1;
+    }
+    if frequencies.len() != expected.get() as usize || rate_hz == 0 {
+        return false;
+    }
+    let step = f64::from(rate_hz) / f64::from(RESPONSE_FRAMES);
+    let mut seen = std::collections::HashSet::with_capacity(frequencies.len());
+    frequencies.iter().copied().all(|hz| {
+        if !hz.is_finite() || hz <= 0.0 {
+            return false;
+        }
+        let bin = (hz / step).round();
+        bin <= f64::from(last) && (bin * step).total_cmp(&hz).is_eq() && seen.insert(bin as u32)
+    })
 }
 
 fn select_requested_points(
@@ -140,6 +161,11 @@ impl SignalMeasureWorker {
             || context.source != Source::Signal
             || context.plan.signal != Some(SignalKind::Sweep)
             || context.plan.repeats != 3
+            || !permits_response_grid(
+                context.sample_rate_hz,
+                &context.plan.frequencies_hz,
+                completion.planned_points,
+            )
             || context.sample_rate_hz != reference.rate_hz()
             || !context
                 .plan
