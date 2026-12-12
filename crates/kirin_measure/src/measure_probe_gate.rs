@@ -3,6 +3,9 @@
 mod capture_proof;
 pub use capture_proof::{ProbeRunBinding, ProbeSpanExpectation};
 
+#[path = "measure_probe_qualification.rs"]
+pub mod qualification;
+
 const SILENCE_PEAK: f32 = 1.0e-6; // strictly below -120 dBFS
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
