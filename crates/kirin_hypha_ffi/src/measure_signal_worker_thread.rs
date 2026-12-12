@@ -140,20 +140,32 @@ impl SignalWorkerHandle {
     /// Teardown only, off the audio thread. A dropped result receiver does
     /// not permit the pump to send a second terminal result.
     pub fn stop_and_join(mut self) -> thread::Result<()> {
-        self.stop();
+        self.request_service_stop();
         self.joined.take().map_or(Ok(()), JoinHandle::join)
     }
-    fn stop(&mut self) {
+
+    /// Revoke the non-RT service work without waiting for a running FFT.
+    /// The controller still owns output stop and exact result cancellation.
+    pub fn request_service_stop(&mut self) {
         // Set before dropping the sender: a disconnected queue can still
         // deliver buffered commands, which are not new stop authority.
         self.stopping.store(true, Ordering::Release);
         drop(self.command.take());
     }
+
+    /// Reap only after the thread finished. Do not block a UI message tick
+    /// or interpret service completion as confirmation of stopped output.
+    pub fn try_reap_service(&mut self) -> Option<thread::Result<()>> {
+        if !self.joined.as_ref()?.is_finished() {
+            return None;
+        }
+        self.joined.take().map(JoinHandle::join)
+    }
 }
 
 impl Drop for SignalWorkerHandle {
     fn drop(&mut self) {
-        self.stop();
+        self.request_service_stop();
     }
 }
 
