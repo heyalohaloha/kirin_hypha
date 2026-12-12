@@ -52,10 +52,40 @@ pub(super) struct Stamp {
     at: Instant,
     revision: u64,
     role: u8,
-    json: String,
-    without_live: String,
+    wire: CachedWire,
     expired: Option<(u64, Instant)>,
+    without_handoff: Option<CachedWire>,
 }
+
+struct CachedWire {
+    live: String,
+    stopped: String,
+}
+
+impl CachedWire {
+    fn encode(wire: &mut Wire) -> Option<Self> {
+        let live = serde_json::to_string(wire)
+            .ok()
+            .filter(|v| v.len() <= 1536)?;
+        let applied = wire.status.applied_gain_db.take();
+        let range = wire.status.range_shortfall_db.take();
+        let peak = wire.status.peak_shortfall_db;
+        if wire.status.state != "ceiling_limit" {
+            wire.status.peak_shortfall_db = None;
+        }
+        let stopped = serde_json::to_string(wire).ok().filter(|v| v.len() <= 1536);
+        wire.status.applied_gain_db = applied;
+        wire.status.range_shortfall_db = range;
+        wire.status.peak_shortfall_db = peak;
+        Some(Self {
+            live,
+            stopped: stopped?,
+        })
+    }
+}
+
+const FAILED_HANDOFF_LIFETIME: Duration = Duration::from_millis(1500);
+
 impl ReferenceMatchInput {
     fn wire(self) -> Option<Wire> {
         let n = |v: f64, lo: f64, hi: f64| {
@@ -130,19 +160,24 @@ impl WatchMetadata {
         let allowed = !row.blind && !self.blind_barrier.load(super::Ordering::Acquire);
         let now = Instant::now();
         let next = input.filter(|_| allowed).and_then(|mut p| {
-            let expired = if p.handoff_phase == 3 && p.handoff_attempt != 0 {
-                let (id, since) = row
-                    .reference_match
-                    .as_ref()
-                    .and_then(|r| r.expired)
-                    .filter(|(id, _)| *id == p.handoff_attempt)
-                    .unwrap_or((p.handoff_attempt, now));
-                if now.saturating_duration_since(since) >= Duration::from_millis(1500) {
-                    p.handoff_phase = 0;
+            let expired = match (p.handoff_phase, p.handoff_attempt) {
+                (3, 0) => {
+                    p.handoff_phase = 0; // No source attempt means no failed-handoff evidence.
+                    None
                 }
-                Some((id, since))
-            } else {
-                None
+                (3, attempt) => {
+                    let (id, since) = row
+                        .reference_match
+                        .as_ref()
+                        .and_then(|r| r.expired)
+                        .filter(|(id, _)| *id == attempt)
+                        .unwrap_or((attempt, now));
+                    if now.saturating_duration_since(since) >= FAILED_HANDOFF_LIFETIME {
+                        p.handoff_phase = 0;
+                    }
+                    Some((id, since))
+                }
+                _ => None,
             };
             let revision = p.revision;
             let role = p.role;
@@ -150,24 +185,19 @@ impl WatchMetadata {
                 .as_ref()
                 .filter(|r| r.revision() == revision)?;
             let mut data = p.wire()?;
-            let json = serde_json::to_string(&data)
-                .ok()
-                .filter(|v| v.len() <= 1536)?;
-            data.status.applied_gain_db = None;
-            data.status.range_shortfall_db = None;
-            if data.status.state != "ceiling_limit" {
-                data.status.peak_shortfall_db = None;
-            }
-            let without_live = serde_json::to_string(&data)
-                .ok()
-                .filter(|v| v.len() <= 1536)?;
+            let wire = CachedWire::encode(&mut data)?;
+            let without_handoff = if expired.is_some() && data.blind_handoff.take().is_some() {
+                Some(CachedWire::encode(&mut data)?)
+            } else {
+                None
+            };
             Some(Arc::new(Stamp {
                 at: now,
                 revision,
                 role,
-                json,
-                without_live,
+                wire,
                 expired,
+                without_handoff,
             }))
         });
         if next.is_some() || row.reference_match.is_some() {
@@ -191,10 +221,21 @@ pub(super) fn append(
         return;
     };
     const KEY: &str = ",\"reference_match\":";
+    // A new status observation may refresh the whole facet shortly before a
+    // failed handoff expires. Check that narrower lifetime again on send.
+    let cached = p
+        .without_handoff
+        .as_ref()
+        .filter(|_| {
+            p.expired.is_some_and(|(_, since)| {
+                now.saturating_duration_since(since) >= FAILED_HANDOFF_LIFETIME
+            })
+        })
+        .unwrap_or(&p.wire);
     let json = if live_signal {
-        &p.json
+        &cached.live
     } else {
-        &p.without_live
+        &cached.stopped
     };
     if row
         .reference_lu
