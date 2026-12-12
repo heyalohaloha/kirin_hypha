@@ -13,6 +13,7 @@ void kirin_hypha_signal_trial_destroy(KirinSignalTrialOwner *owner);
 KirinSignalPreRt *kirin_hypha_signal_trial_pre(const KirinSignalTrialOwner *owner);
 KirinSignalPostRt *kirin_hypha_signal_trial_post(const KirinSignalTrialOwner *owner);
 void kirin_hypha_signal_trial_service(KirinSignalTrialOwner *owner);
+uint8_t kirin_hypha_signal_trial_reclaimed(const KirinSignalTrialOwner *owner);
 uint8_t kirin_hypha_signal_trial_ready(const KirinSignalTrialOwner *owner);
 uint8_t kirin_hypha_signal_trial_start(KirinSignalTrialOwner *owner, uint64_t sequence, uint32_t deadline_ms);
 void kirin_hypha_signal_trial_stop(KirinSignalTrialOwner *owner);

@@ -13,6 +13,12 @@
 
 namespace hypha::signal_measure
 {
+struct NativeTrialLifetime final
+{
+    std::shared_ptr<KirinSignalTrialOwner> owner;
+    std::atomic<bool> reclaimed { false };
+};
+
 // Created by the non-RT safety controller, not by an editor view or this adapter.
 struct NativeCommand final
 {
@@ -23,7 +29,8 @@ struct NativeCommand final
         std::uint8_t source = 0, recording = 0;
     };
     using RenderAuthority = bool (*) (const HostProcessClock&, RenderFacts&) noexcept;
-    std::shared_ptr<const void> lifetime;
+    std::shared_ptr<NativeTrialLifetime> lifetime;
+    bool postSide = false;
     KirinSignalPreRt* pre = nullptr;
     KirinSignalPostRt* post = nullptr;
     RenderAuthority observeExactRender = nullptr;
@@ -40,10 +47,14 @@ class NativeCallback
 public:
     bool publishPrepared (std::unique_ptr<NativeCommand> next) noexcept
     {
-        if (! next || ! next->lifetime || ! next->observeExactRender
+        if (! next || ! next->lifetime || ! next->lifetime->owner || ! next->observeExactRender
             || next->plan == 0 || next->preparation == 0 || next->exactPair == 0
-            || next->confirmedBufferFrames == 0
-            || ((next->pre != nullptr) == (next->post != nullptr)))
+            || next->confirmedBufferFrames == 0)
+            return false;
+        // A caller cannot attach a port from a different trial.
+        next->pre = next->postSide ? nullptr : kirin_hypha_signal_trial_pre (next->lifetime->owner.get());
+        next->post = next->postSide ? kirin_hypha_signal_trial_post (next->lifetime->owner.get()) : nullptr;
+        if (next->pre == nullptr && next->post == nullptr)
             return false;
         return commands.publish (std::move (next));
     }
@@ -63,11 +74,32 @@ public:
 
     void collect() noexcept { commands.collect(); }
 
+    // The POST message thread is the only Rust control owner. PRE only
+    // observes the shared, same-trial reclaim and can then retire its slot.
+    void serviceOwner() noexcept
+    {
+        auto current = commands.borrowControl();
+        if (current == nullptr) return;
+        auto& lifetime = *current->lifetime;
+        if (current->postSide && ! lifetime.reclaimed.load (std::memory_order_acquire))
+        {
+            kirin_hypha_signal_trial_service (lifetime.owner.get());
+            if (kirin_hypha_signal_trial_reclaimed (lifetime.owner.get()) != 0)
+                lifetime.reclaimed.store (true, std::memory_order_release);
+        }
+        if (! lifetime.reclaimed.load (std::memory_order_acquire)
+            || current->postFence.load (std::memory_order_acquire))
+            return;
+        current.reset();
+        retireAfterReclaim();
+    }
+
     // Only after a real Rust reclaim for this command, never on a UI stop request.
     bool retireAfterReclaim() noexcept
     {
         const auto* current = commands.control();
-        if (current == nullptr || current->postFence.load (std::memory_order_acquire))
+        if (current == nullptr || ! current->lifetime->reclaimed.load (std::memory_order_acquire)
+            || current->postFence.load (std::memory_order_acquire))
             return false;
         return commands.retire();
     }

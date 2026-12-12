@@ -12,6 +12,7 @@ pub struct KirinSignalTrialOwner {
     pre: NonNull<KirinSignalPreRt>,
     post: NonNull<KirinSignalPostRt>,
     returned_pre: Option<Box<PreparedSignalPre>>,
+    pre_reclaimed: bool,
     post_reclaimed: bool,
 }
 
@@ -24,6 +25,7 @@ impl KirinSignalTrialOwner {
             pre: NonNull::from(Box::leak(prepared.pre_audio)),
             post: NonNull::from(Box::leak(prepared.post_audio)),
             returned_pre: None,
+            pre_reclaimed: false,
             post_reclaimed: false,
         })
     }
@@ -34,8 +36,9 @@ impl KirinSignalTrialOwner {
 
     fn service(&mut self) {
         self.control.service_real_mute();
-        if self.returned_pre.is_none() {
+        if !self.pre_reclaimed {
             self.returned_pre = self.control.reclaim_pre();
+            self.pre_reclaimed = self.returned_pre.is_some();
         }
         if !self.post_reclaimed && self.control.reclaim_post().is_some() {
             self.post_reclaimed = true;
@@ -88,6 +91,17 @@ pub unsafe extern "C" fn kirin_hypha_signal_trial_service(owner: *mut KirinSigna
     if let Some(owner) = unsafe { owner.as_mut() } {
         owner.service();
     }
+}
+
+/// # Safety
+/// One native control thread accesses this live owner after callback returns.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_signal_trial_reclaimed(
+    owner: *const KirinSignalTrialOwner,
+) -> u8 {
+    u8::from(
+        unsafe { owner.as_ref() }.is_some_and(|owner| owner.pre_reclaimed && owner.post_reclaimed),
+    )
 }
 
 /// # Safety
