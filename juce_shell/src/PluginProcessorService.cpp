@@ -132,6 +132,24 @@ std::uint8_t KirinHyphaProcessorBase::writeMeasureFile (std::uint64_t request, c
     return KIRIN_MEASURE_FILE_STALE;
 }
 
+bool KirinHyphaProcessorBase::publishPreparedSignalTrial (
+    std::unique_ptr<hypha::signal_measure::NativeCommand> command)
+{
+    if (! command || ! command->expectedHost.complete() || outputStates() != 0)
+        return false;
+    const auto actual = hypha::host_identity::currentForMeasure (wrapperType == wrapperType_AAX);
+    const auto& expected = command->expectedHost;
+    if (! actual.complete() || actual.osBuild != expected.osBuild
+        || actual.processArchitecture != expected.processArchitecture
+        || actual.name != expected.name || actual.exactVersion != expected.exactVersion)
+        return false;
+    command->postSide = role == Role::Post;
+    if (! signalMeasureCallback.publishPrepared (std::move (command)))
+        return false;
+    requestServiceTimer();
+    return true;
+}
+
 void KirinHyphaProcessorBase::timerCallback()
 {
 #if ! KIRIN_HYPHA_PRE_DISPLAY

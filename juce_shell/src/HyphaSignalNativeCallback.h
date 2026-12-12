@@ -1,6 +1,7 @@
 #pragma once
 
 #include "HostProcessClock.h"
+#include "HostExecutableIdentity.h"
 #include "kirin_hypha_measure_signal_ffi.h"
 #include "kirin_hypha_capture_clock.h"
 #include "local_blind/RtPublicationSlot.h"
@@ -31,6 +32,7 @@ struct NativeCommand final
     };
     using RenderAuthority = bool (*) (const HostProcessClock&, RenderFacts&) noexcept;
     std::shared_ptr<NativeTrialLifetime> lifetime;
+    host_identity::MeasureIdentity expectedHost;
     bool postSide = false;
     KirinSignalPreRt* pre = nullptr;
     KirinSignalPostRt* post = nullptr;

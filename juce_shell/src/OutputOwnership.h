@@ -105,6 +105,7 @@ constexpr Rule table[activityCount][stateCount] {
 
 constexpr Rule rule (Activity activity, State state) noexcept
 {
+    if (state == State::signalMeasure) return detail::refuse (Reason::signalMeasurement);
     return detail::table[static_cast<int> (activity)][static_cast<int> (state)];
 }
 

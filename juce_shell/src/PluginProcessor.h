@@ -296,6 +296,9 @@ public:
     enum class HostTransportReport : uint8_t { absent, stopped, playing };
     HostTransportReport hostTransportReport() const noexcept { return lastHostTransport.load (std::memory_order_acquire); }
     bool isHostRecording() const noexcept { return lastHostRecording.load (std::memory_order_acquire); }
+    // Internal non-RT side of an already-issued owner; does not arm it.
+    bool publishPreparedSignalTrial (std::unique_ptr<hypha::signal_measure::NativeCommand>);
+
     std::uint64_t hostProcessHeartbeatValue() const noexcept
     {
         return hostProcessHeartbeat.load (std::memory_order_acquire);
