@@ -168,6 +168,18 @@ impl SpectrumCoordinator {
                 self.store_spectrum_view(self.spectrum_gap_status(), None, None);
                 return true;
             }
+            // The dedicated and fallback ticks read before taking the POST lock.
+            // A late read of an older publication is not a new transport lap.
+            if receipt
+                .zip(current.post_spectrum_receipt)
+                .is_some_and(|(read, latest)| {
+                    read.identity == latest.identity
+                        && read.clock_revision == latest.clock_revision
+                        && read.written_at < latest.written_at
+                })
+            {
+                return true;
+            }
             current.post_spectrum_receipt = receipt;
             if !clock_mismatch
                 && self.runtime.analysis_clock_token() == stateful_token
