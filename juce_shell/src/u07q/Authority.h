@@ -17,6 +17,9 @@ public:
 
     bool observe (bool post, const HostProcessClock& clock, Facts& out) const noexcept override
     {
+        // After quiet release POST no longer calls observe. A further PRE
+        // callback before control reclamation must not open a new interval.
+        if (run.releasedAt.load()) return false;
         if (post != isPost || ! reported.load (std::memory_order_acquire)
             || ! nativeClock (clock, expected)) { run.abort(); return false; }
         // A revoked run may only furnish fresh facts for POST quiet release.

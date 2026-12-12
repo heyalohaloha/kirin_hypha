@@ -33,6 +33,8 @@ pub struct Session {
     take: Option<Take>,
     tone: bool,
     sequence: u64,
+    watermark: Arc<AtomicU64>,
+    prior: Option<(ProbeRenderClock, i64)>,
 }
 
 struct Take {
@@ -89,6 +91,13 @@ fn create(v: &Value, route: Route, epochs: [u64; 2]) -> Option<Session> {
     )?;
     let f = pre.format;
     let tone = v["tone"].as_bool()?;
+    // A compressor experiment may explicitly select the next 6 dB step.
+    // Never raise a sweep or an unspecified level implicitly.
+    let limit = match v["peak_dbfs"].as_i64()? {
+        -20 => -2000,
+        -14 if tone => -1400,
+        _ => return None,
+    };
     let mut owner = MeasureResultOwner::new()?;
     let ticket = owner.begin(MeasureRunContext {
         project_hash: v["project"].as_str()?.into(),
@@ -110,12 +119,12 @@ fn create(v: &Value, route: Route, epochs: [u64; 2]) -> Option<Session> {
                 SignalKind::Sweep
             }),
             seed: None,
-            levels_dbfs: vec![-20.0],
+            levels_dbfs: vec![f64::from(limit) / 100.],
             frequencies_hz: if tone { vec![1000.] } else { vec![] },
             step_frames: vec![],
             sync_prefix: Some(SyncPrefix {
                 frames: SYNC_FRAMES,
-                peak_dbfs: -20.,
+                peak_dbfs: f64::from(limit) / 100.,
             }),
             duration_samples: u64::from(RESPONSE_FRAMES),
             repeats: 3,
@@ -129,12 +138,14 @@ fn create(v: &Value, route: Route, epochs: [u64; 2]) -> Option<Session> {
         _owner: owner,
         pre,
         post,
-        next: Some(ProbeStages::prepare(route, -2000)?),
+        next: Some(ProbeStages::prepare(route, limit)?),
         repeats: None,
         measured: 0,
         take: None,
         tone,
         sequence: 0,
+        watermark: Arc::new(AtomicU64::new(0)),
+        prior: None,
     })
 }
 
@@ -182,7 +193,7 @@ impl Session {
             channels: usize::from(self.pre.format.channels),
             expected_frames: table.samples().len() as u64 + u64::from(rate) * 2,
             rate,
-            callback_watermark_ns: Arc::new(AtomicU64::new(0)),
+            callback_watermark_ns: Arc::clone(&self.watermark),
             owner_live: Arc::new(AtomicBool::new(true)),
             deadline: Instant::now() + Duration::from_secs(180),
         })?;
@@ -223,7 +234,7 @@ impl Session {
         let reference = take.table.samples();
         let offset = ProbeSpanExpectation {
             binding: take.binding,
-            prior: None,
+            prior: self.prior,
             frame_count: reference.len(),
             program_digest: take.table.program_digest(),
         }
@@ -236,13 +247,15 @@ impl Session {
                 position: span.start,
             },
         )?;
+        self.prior = Some(written.range());
         let channels = capture.channels();
-        if first > span.start
+        if end <= first
+            || first > span.start
             || end < span.end
             || first < 0
             || usize::try_from(end - first).ok()?.checked_mul(channels)? != a.len()
             || a.len() != b.len()
-            || b.iter().any(|s| !s.is_finite() || s.abs() >= 1e-6)
+            || b.iter().any(|s| !s.is_finite() || s.abs() >= 1e-7)
         {
             return None;
         }
@@ -359,6 +372,9 @@ pub unsafe extern "C" fn kirin_u07q_poll(
     count: *mut usize,
     start: *mut i64,
 ) -> u8 {
+    if data.is_null() || count.is_null() || start.is_null() {
+        return 0;
+    }
     let Some(take) = unsafe { s.as_mut() }.and_then(|s| s.take.as_mut()) else {
         return 0;
     };

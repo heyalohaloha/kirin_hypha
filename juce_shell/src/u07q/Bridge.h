@@ -66,6 +66,29 @@ struct Tap
     std::vector<float> pcm;
     std::atomic<Word> committed { 0 };
     std::int64_t first = 0;
+    std::int64_t quietEnd = -1;
+    std::atomic<Word> quietFrames { 0 }, quietTick { 0 };
+    template<class Buffer>
+    void baseline (const Buffer& audio, Format f, std::int64_t position, Word tick) noexcept
+    {
+        bool quiet = true;
+        for (int i = 0; i < audio.getNumSamples(); ++i)
+            for (int ch = 0; ch < audio.getNumChannels(); ++ch)
+            {
+                const auto value = audio.getSample (ch, i);
+                quiet &= std::isfinite (value) && std::abs (value) < 1.0e-7;
+            }
+        const auto prior = position == quietEnd ? quietFrames.load() : 0;
+        quietEnd = position + f.frames;
+        quietFrames.store (quiet ? prior + f.frames : 0);
+        quietTick.store (tick);
+    }
+    bool witnessed (Word now, Word rate) const noexcept
+    {
+        const auto tick = quietTick.load();
+        return tick && tick <= now && now - tick <= 500000000 && quietFrames.load() * 2 >= rate;
+    }
+
     template<class Buffer>
     bool append (const Buffer& audio, const Format& f, std::int64_t position, bool downstream) noexcept
     {
@@ -79,7 +102,7 @@ struct Tap
             {
                 const auto sample = audio.getSample (ch, i);
                 pcm[offset++] = static_cast<float> (sample);
-                clean &= std::isfinite (sample) && (! downstream || std::abs (sample) < 1.0e-6);
+                clean &= std::isfinite (sample) && (! downstream || std::abs (sample) < 1.0e-7);
             }
         committed.store (offset, std::memory_order_release);
         return clean;
@@ -94,11 +117,21 @@ struct Run
     Format expected[count] {};
     std::uint32_t buffer = 0;
     PairedClock clock;
+    // Each serial callback writes only its own slot.
+    bool havePosition[count] {};
+    std::int64_t stoppedPosition[count] {};
     Tap a, b;
     std::atomic<bool> capture { false }, failed { false };
-    std::atomic<Word> lastWrite { 0 }, lastMute { 0 };
+    std::atomic<Word> releasedAt { 0 };
+    std::atomic<Word> lastWrite { 0 }, lastMute { 0 }, muteEnd { 0 };
+    std::atomic<Word> reason { 0 }, interruptedAt { 0 }, firstBlockedPre { UINT64_MAX };
     bool ready = false, finished = false; // control only
-    void abort() noexcept { failed.store (true); }
+    void abort (Word why = 1, Word when = 0) noexcept
+    {
+        Word empty = 0;
+        if (reason.compare_exchange_strong (empty, why)) interruptedAt.store (when);
+        failed.store (true);
+    }
 };
 
 struct Participant

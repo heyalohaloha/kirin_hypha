@@ -27,17 +27,20 @@ bool KirinHyphaProcessorBase::processSignalNative (juce::AudioBuffer<Sample>& bu
     const hypha::u07q::Format actual { prepareEpoch, exactRate,
         static_cast<std::uint32_t> (frames > 0 ? frames : 0), wrapper,
         static_cast<std::uint8_t> (channels), static_cast<std::uint8_t> (sizeof (Sample) * 8) };
-    const bool isolated = qualification.observe (buffer, processClock, actual, signalNanos,
-        transport == 1 && ! isHostRecording() && foreignOutputStates == 0 && processClock.hasPosition
-            && processClock.clockSource == KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE, role == Role::Post);
-    if (qualification.failed() && role == Role::Pre) signalMeasureCallback.invalidateForNativeRelease();
+    const unsigned fault = isHostRecording() ? 11u : isNonRealtime() ? 12u
+        : (bypassParam && bypassParam->get()) ? 13u : transport != 1 ? 14u : foreignOutputStates ? 15u
+        : ! processClock.hasPosition || processClock.clockSource != KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE ? 16u : 0u;
+    const bool isolated = qualification.observe (buffer, processClock, actual, signalNanos, fault, role == Role::Post);
+    if (qualification.failed() && (role == Role::Pre || ! signalMeasureCallback.ownsPostOutput()))
+        signalMeasureCallback.invalidateForNativeRelease();
     if (! isolated && ! signalMeasureCallback.hasPrepared()) return false;
    #endif
     const auto signal = signalMeasureCallback.process (buffer, processClock, signalNanos, prepareEpoch, exactRate,
         wrapper, role == Role::Post, channels, transport,
         isNonRealtime(), bypassParam != nullptr && bypassParam->get(), foreignOutputStates != 0);
    #if defined (KIRIN_HYPHA_U07Q)
-    qualification.recordOutput (signal, signalNanos);
+    qualification.recordOutput (signal, signalNanos, hypha::u07q::nativeClock (processClock, actual)
+        ? static_cast<std::uint64_t> (processClock.auxiliary.samples) + actual.frames : 0);
     if (! isolated && ! signal.isolated) return false;
    #else
     if (! signal.isolated) return false;

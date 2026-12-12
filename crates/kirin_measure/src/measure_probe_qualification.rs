@@ -150,7 +150,12 @@ pub fn qualification_pair(
     let candidate = match (format.wrapper, host.executable) {
         (Wrapper::Au, "Logic Pro") => mac,
         (Wrapper::Vst3, "REAPER" | "reaper") => mac || win,
-        (Wrapper::Vst3, "Cubase 16") => win,
+        // The Windows executable contains its major number. Membership
+        // never relaxes the complete name/version pin checked below.
+        (Wrapper::Vst3, name) if win => name.strip_prefix("Cubase").is_some_and(|suffix| {
+            let major = suffix.strip_prefix(' ').unwrap_or(suffix);
+            (1..=2).contains(&major.len()) && major.bytes().all(|b| b.is_ascii_digit())
+        }),
         (Wrapper::Aax, "Pro Tools" | "Pro Tools Developer") => mac,
         (Wrapper::Aax, "ProTools") => win,
         _ => false,

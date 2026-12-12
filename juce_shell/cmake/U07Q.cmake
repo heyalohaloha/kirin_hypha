@@ -28,7 +28,10 @@ foreach(plugin IN ITEMS KirinHyphaPRE KirinHyphaPOST)
     target_link_libraries(${plugin} PRIVATE KirinU07QBridge)
     if(WIN32)
         foreach(format IN LISTS KIRIN_PLUGIN_FORMATS)
-            add_custom_command(TARGET ${plugin}_${format} POST_BUILD
+            # JUCE may load the new VST3 for manifest generation in POST_BUILD.
+            add_dependencies(${plugin}_${format} KirinU07QBridge)
+            add_custom_command(TARGET ${plugin}_${format} PRE_LINK
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${plugin}_${format}>"
                 COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:KirinU07QBridge>"
                     "$<TARGET_FILE_DIR:${plugin}_${format}>"
                 VERBATIM)
@@ -37,8 +40,9 @@ foreach(plugin IN ITEMS KirinHyphaPRE KirinHyphaPOST)
 endforeach()
 
 enable_testing()
-foreach(case IN ITEMS clock taps)
+foreach(case IN ITEMS clock taps bridge)
     add_executable(kirin_u07q_${case} tests/u07q_${case}.cpp)
     target_include_directories(kirin_u07q_${case} PRIVATE src ../crates/kirin_hypha_ffi/include)
     add_test(NAME kirin_u07q_${case} COMMAND kirin_u07q_${case})
 endforeach()
+target_link_libraries(kirin_u07q_bridge PRIVATE KirinU07QBridge)

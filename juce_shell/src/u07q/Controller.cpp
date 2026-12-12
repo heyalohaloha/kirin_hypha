@@ -42,7 +42,7 @@ Controller::~Controller()
     if (! registered) return;
     auto& r = registry();
     std::lock_guard<std::mutex> guard (r.lock);
-    if (auto run = self.assigned)
+    if (auto run = self.assigned; run && ! run->finished)
     {
         run->abort();
         run->exchange->revoke (receipts::Producer::pre, 1);
@@ -55,7 +55,7 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
 {
     auto& r = registry();
     std::lock_guard<std::mutex> guard (r.lock);
-    if (! registered || self.assigned || reserved()) return "U07Q | Busy";
+    if (! registered || self.assigned || reserved() || pending.valid()) return "U07Q | Busy";
     if (! processor.isPostRole())
     {
         self.side.store (choice == 701 ? tapA : choice == 702 ? tapB : pre);
@@ -63,6 +63,7 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
         return message = choice == 701 ? "U07Q | Passive A" : choice == 702 ? "U07Q | Passive B" : "U07Q | PRE";
     }
     const auto time = now();
+    if (revision.load() != seen || self.version.empty()) return "U07Q | No current host identity";
     Format shapes[count] {};
     Word render[count] {};
     if (! self.passive.read (shapes[post], time, render[post])) return "U07Q | No fresh callback";
@@ -72,7 +73,10 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
         session.reset();
         stage = 0;
         auto data = row (self, shapes[post], 0);
+        confirmation = juce::Uuid().toString();
+        data.getDynamicObject()->setProperty ("confirmation", confirmation);
         data.getDynamicObject()->setProperty ("tone", false);
+        data.getDynamicObject()->setProperty ("peak_dbfs", -20);
         return writeJson (root().getChildFile ("observed.json"), data)
             ? "U07Q | observed.json saved" : "U07Q | Write failed";
     }
@@ -91,12 +95,15 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
     const auto pin = juce::JSON::parse (file);
     if (! pin.isObject() || ! pin["buffer_frames"].isInt() || ! pin["tone"].isBool())
         return "U07Q | Incomplete pin";
+    if (confirmation.isEmpty() || pin["confirmation"].toString() != confirmation)
+        return "U07Q | Save current settings and confirm DAW buffer";
     const int buffer = pin["buffer_frames"];
     if (buffer <= 0 || buffer > 4096) return "U07Q | Confirm DAW buffer";
     auto* data = new juce::DynamicObject();
     request = juce::var (data);
     data->setProperty ("pin", pin);
     data->setProperty ("tone", pin["tone"]);
+    data->setProperty ("peak_dbfs", pin["peak_dbfs"]);
     data->setProperty ("project", juce::String (pair.projectHash));
     data->setProperty ("pair_generation", juce::String (juce::uint64 (pair.generation)));
     data->setProperty ("commit", HYPHA_SOURCE_COMMIT);
@@ -107,14 +114,15 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
     {
         auto* p = roles[i];
         if (! p || ! p->idle || p->assigned || p->current.hasStorage() || p->id.empty()
-            || ! p->passive.read (shapes[i], time, render[i]) || render[i] == UINT64_MAX
+            || ! p->passive.read (shapes[i], now(), render[i]) || render[i] == UINT64_MAX
             || ! shapes[post].same (shapes[i]) || p->os != self.os || p->version != self.version
             || p->executable != self.executable || p->arch != self.arch)
             return "U07Q | Check all four paths and native clocks";
         for (unsigned k = 0; k < i; ++k)
             if (roles[k]->id == p->id) return "U07Q | Repeated identity";
         const auto positive = p->positive.load();
-        if (i >= tapA && (! positive || positive > time || time - positive > 600000000000ULL))
+        const auto checkedAt = now();
+        if (i >= tapA && (! positive || positive > checkedAt || checkedAt - positive > 600000000000ULL))
             return "U07Q | Check A/B positive controls";
         const juce::String name (names[i]);
         data->setProperty (name, row (*p, shapes[i], buffer));
@@ -139,6 +147,7 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
     const auto process = static_cast<std::uint32_t> (::getpid());
    #endif
     directory = root().getChildFile (juce::Uuid().toString());
+    data->setProperty ("prepared_utc", juce::Time::getCurrentTime().toISO8601 (true));
     data->setProperty ("trial", directory.getFileName());
     data->setProperty ("stage", int (stage + 1));
     data->setProperty ("process", juce::int64 (process));
@@ -147,7 +156,9 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
     data->setProperty ("status", "prepared");
     if (! directory.createDirectory().wasOk()
         || ! writeJson (directory.getChildFile ("evidence.json"), request)) return "U07Q | Write failed";
-    auto run = makeRun (session.get(), { plan, plan, pair.generation, id, plan, id }, process);
+    // One continuously prepared native timeline for all seven runs. Only
+    // the take ID changes. Reprepare discards the whole clock epoch.
+    auto run = makeRun (session.get(), { plan, plan, pair.generation, id, plan, plan }, process);
     if (! run) { session.reset(); return "U07Q | Unsupported trial"; }
     run->buffer = static_cast<std::uint32_t> (buffer);
     const auto capacity = std::size_t (shapes[post].rate) * 24 * shapes[post].channels;
@@ -165,8 +176,10 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
     measured = nullptr; samples = 0; measureStart = 0;
     issued = time;
     openedAt = 0;
-    started = false;
-    return message = "U07Q | Prepared " + juce::String (int (stage + 1)) + "/7";
+    savedInterruption = started = false;
+    const int level = stage == 0 ? -60 : stage == 1 ? -40 : stage == 2 ? -20 : int (pin["peak_dbfs"]);
+    return message = "U07Q | Prepared " + juce::String (int (stage + 1)) + "/7  "
+        + juce::String (level) + " dBFS";
 }
 
 bool Controller::attach (signal_measure::NativeCallback& callback, Run& run)
@@ -198,7 +211,9 @@ bool Controller::attach (signal_measure::NativeCallback& callback, Run& run)
 bool Controller::ready() const noexcept
 {
     auto* run = self.assigned.get();
-    return run && run->ready && ! started && ! run->failed.load() && run->clock.closed.load() != 0;
+    const auto tick = now();
+    return run && run->ready && ! started && ! run->failed.load() && run->clock.closed.load() != 0
+        && run->a.witnessed (tick, run->expected[post].rate) && run->b.witnessed (tick, run->expected[post].rate);
 }
 
 bool Controller::start (KirinHyphaProcessorBase& processor, signal_measure::NativeCallback& callback, Word seq)
@@ -207,6 +222,8 @@ bool Controller::start (KirinHyphaProcessorBase& processor, signal_measure::Nati
     local_blind::ExactPairBinding current;
     if (! ready() || ! processor.localBlindPairBinding (current) || ! (current == pair)) return false;
     auto& run = *self.assigned;
+    request.getDynamicObject()->setProperty ("a_quiet_frames", juce::int64 (run.a.quietFrames.load()));
+    request.getDynamicObject()->setProperty ("b_quiet_frames", juce::int64 (run.b.quietFrames.load()));
     openedAt = now();
     run.capture.store (true);
     started = callback.userAction (signal_measure::NativeCallback::UserAction::start, seq);
@@ -235,9 +252,9 @@ bool Controller::drain (Run& run)
 void Controller::monitor (KirinHyphaProcessorBase& processor, Run& run, Word time)
 {
     local_blind::ExactPairBinding current;
-    if (! processor.localBlindPairBinding (current) || ! (current == pair)
-        || time - issued > 170000000000ULL || (started && time - openedAt > 23000000000ULL)
-        || ! drain (run)) run.abort();
+    if (! processor.localBlindPairBinding (current) || ! (current == pair)) run.abort (3);
+    if (time - issued > 170000000000ULL || (started && time - openedAt > 23000000000ULL)) run.abort (4);
+    if (! drain (run)) run.abort (5);
     if (! run.ready)
     {
         Participant* roles[count] {};
@@ -256,8 +273,16 @@ void Controller::monitor (KirinHyphaProcessorBase& processor, Run& run, Word tim
         self.publish->store (true);
         roles[pre]->publish->store (true);
     }
+    if (started && run.failed.load() && ! savedInterruption)
+    {
+        snapshotInterruption (run);
+        savedInterruption = true;
+    }
     const auto capture = api.poll (session.get(), &measured, &samples, &measureStart);
-    if (capture == 0 || lifetime->detached.load()) run.abort();
+    if (capture == 0) { measured = nullptr; samples = 0; }
+    if (capture == 0 || lifetime->detached.load()) run.abort (6);
+    if (started && capture == 1 && time - openedAt > 500000000 && ! run.lastWrite.load())
+        run.abort (7);
     if (run.failed.load())
     {
         api.trial_stop (run.owner.get());
@@ -279,6 +304,7 @@ void Controller::service (KirinHyphaProcessorBase& processor, signal_measure::Na
         registered = true;
     }
     self.current.collect();
+    collectReport();
     const auto time = now();
     const auto generation = revision.load();
     if (generation != seen)
@@ -287,6 +313,7 @@ void Controller::service (KirinHyphaProcessorBase& processor, signal_measure::Na
         if (self.assigned) self.assigned->abort();
         else { session.reset(); stage = 0; }
         self.version.clear();
+        confirmation.clear();
     }
     if (! self.assigned)
     {
@@ -318,7 +345,7 @@ void Controller::service (KirinHyphaProcessorBase& processor, signal_measure::Na
             {
                 run.capture.store (false);
                 if (! drain (run)) run.abort();
-                finish (run);
+                finish();
                 run.finished = true;
             }
         }
