@@ -372,7 +372,12 @@ unsafe fn native_post_block<Sample: ProbeOutputSample>(
             channels,
             input: original,
         },
-        facts.output_reserved != 0,
+        facts.output_reserved != 0
+            || facts.transport != 1
+            || facts.position_valid != 1
+            || tri(facts.recording) != Some(false)
+            || tri(facts.offline) != Some(false)
+            || tri(facts.bypassed) != Some(false),
         &mut out[..channels],
     );
     let status = match receipt.status {
@@ -393,3 +398,7 @@ fn reject_post(port: &mut KirinSignalPostRt) -> u8 {
     invalidate_post_block(&mut port.port);
     INVALID_BUFFER
 }
+
+#[cfg(all(test, feature = "u07q"))]
+#[path = "measure_u07q_tests.rs"]
+mod u07q_tests;

@@ -166,5 +166,9 @@ impl SignalTrialControl {
 }
 
 #[path = "measure_signal_rt_trial_ffi.rs"]
-mod native;
+pub(super) mod native;
 pub use native::KirinSignalTrialOwner;
+
+#[cfg(feature = "u07q")]
+#[path = "measure_u07q.rs"]
+pub(super) mod u07q;
