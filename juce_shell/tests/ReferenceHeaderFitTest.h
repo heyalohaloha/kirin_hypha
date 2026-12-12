@@ -169,8 +169,14 @@ inline void verifyRegularHeaderSizes()
                          "150% Chart menu keeps a real centre hit target");
                 verifyPlaybackRail();
                 pickChartItem (2);
-                require (panel.state().checkChartIndex == 1 && panel.observationWindowBounds().getHeight() >= 96
-                         && playbackRequests == 0, "selecting the second chart keeps geometry and never requests playback");
+                const auto second = panel.observationWindowBounds();
+                std::cout << "REF_C_150_SECOND index=" << panel.state().checkChartIndex
+                          << " chart=" << second.toString() << " status=" << panel.footerStatusStrip().getBounds().toString()
+                          << " playbackRequests=" << playbackRequests << std::endl;
+                require (panel.state().checkChartIndex == 1, "the second menu item selects the LOW chart");
+                require (playbackRequests == 0, "selecting the second chart never requests playback");
+                require (second.getHeight() >= 96 && ! second.intersects (panel.footerStatusStrip().getBounds()),
+                         "the second chart keeps 96 px clear of the status row: " + second.toString());
                 pickChartItem (0);
                 require (panel.state().checkChartIndex == 1 && panel.state().checkDetailsOpen,
                          "cancel/Esc keeps the selected chart and Details open");
