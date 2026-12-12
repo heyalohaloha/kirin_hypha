@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const LIMIT: Duration = Duration::from_millis(100);
 #[derive(Default)]
@@ -109,6 +109,12 @@ pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
     if ACTIVE.with_borrow(|active| active.is_none()) {
         return fs::read(path);
     }
+    let file = open_counted(path)?;
+    let metadata = checked(file.metadata())?;
+    read_counted(file, &metadata)
+}
+
+fn open_counted(path: &Path) -> io::Result<fs::File> {
     if !consume(|n| {
         n.files += 1;
         n.files <= MAX_JSON_FILES
@@ -119,7 +125,27 @@ pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
     if !allowed() {
         return Err(stop());
     }
-    let len = checked(file.metadata())?.len();
+    Ok(file)
+}
+
+/// Freshness and body must describe the same opened inode. A live automatic
+/// scan charges that read against the same budget as an ordinary JSON lookup.
+pub(crate) fn read_with_modified(path: &Path) -> io::Result<(SystemTime, Vec<u8>)> {
+    let mut file = open_counted(path)?;
+    let metadata = checked(file.metadata())?;
+    let modified = checked(metadata.modified())?;
+    let bytes = if ACTIVE.with_borrow(|active| active.is_none()) {
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        bytes
+    } else {
+        read_counted(file, &metadata)?
+    };
+    Ok((modified, bytes))
+}
+
+fn read_counted(file: fs::File, metadata: &fs::Metadata) -> io::Result<Vec<u8>> {
+    let len = metadata.len();
     if !consume(|n| {
         // Refuse oversized individual or cumulative reads before allocating.
         if len > 65_536 || n.bytes.saturating_add(len as usize) > MAX_TOTAL_BYTES {

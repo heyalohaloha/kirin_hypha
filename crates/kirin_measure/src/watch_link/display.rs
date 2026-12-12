@@ -9,15 +9,6 @@ enum Output {
     Publish,
 }
 
-impl Output {
-    fn legacy(self, path: &Path, legacy: String) -> std::io::Result<String> {
-        if matches!(self, Self::Publish) {
-            crate::atomic_file::write_bytes_atomic(path, legacy.as_bytes())?;
-        }
-        Ok(legacy)
-    }
-}
-
 pub struct LocalWatchDisplay {
     publication: Option<Arc<MeterSessionPublication>>,
     spectrum: Option<Arc<crate::SpectrumRuntime>>,
@@ -119,7 +110,13 @@ impl LocalWatchDisplay {
         let legacy = bounded_watch_legacy(legacy)?;
         // This lock is private to one Watch writer, never to the capture or meter publication.
         let Ok(mut writer) = self.writer.try_lock() else {
-            return output.legacy(watch_path, legacy);
+            // Only the admitted writer may replace the file. A second tick
+            // must not erase a just-published exact view/ACK with legacy JSON.
+            return match output {
+                #[cfg(test)]
+                Output::Render => Ok(legacy),
+                Output::Publish => Err(std::io::ErrorKind::WouldBlock.into()),
+            };
         };
         let offline = self
             .tracker
