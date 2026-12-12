@@ -22,6 +22,12 @@ impl MeterSession {
         }
     }
 
+    /// New input and Stop can retire an old run before the next observation closes.
+    pub(super) fn active_run_max_lufs_s(&self) -> Option<(u64, f64)> {
+        let active = self.clock.current_input_run();
+        self.run_max_lufs_s.filter(|(run, _)| Some(*run) == active)
+    }
+
     pub(super) fn current_contiguous_observed_frames(&self) -> u64 {
         self.time
             .latest()
