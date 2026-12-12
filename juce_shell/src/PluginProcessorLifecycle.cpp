@@ -2,6 +2,7 @@
 
 KirinHyphaProcessorBase::~KirinHyphaProcessorBase()
 {
+    signalMeasureCallback.invalidateForNativeRelease();
     cancelPendingUpdate();
     stopTimer(); // Stop the non-RT enable poll before teardown.
     localBlindCapture.stop();

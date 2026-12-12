@@ -1,6 +1,7 @@
 #pragma once
 
 #include "HostProcessClock.h"
+#include "HostExecutableIdentity.h"
 #include "kirin_hypha_measure_signal_ffi.h"
 #include "kirin_hypha_capture_clock.h"
 #include "local_blind/RtPublicationSlot.h"
@@ -10,36 +11,49 @@
 #include <cstdint>
 #include <cmath>
 #include <memory>
+#include <type_traits>
 
 namespace hypha::signal_measure
 {
 struct NativeTrialLifetime final
 {
     std::shared_ptr<KirinSignalTrialOwner> owner;
-    std::atomic<bool> reclaimed { false };
+    std::atomic<bool> publishedTogether { false }, reclaimed { false }, detached { false };
+    static_assert (std::atomic<bool>::is_always_lock_free);
 };
 
-// Created by the non-RT safety controller, not by an editor view or this adapter.
-struct NativeCommand final
+// One actual paired render authority, owned off RT. An implementation
+// makes a bounded read of the role's proven native clock; no locks or I/O.
+class NativeRenderAuthority
 {
-    struct RenderFacts
+public:
+    struct Facts
     {
         std::uint64_t clockId = 0, epoch = 0;
         std::int64_t position = 0;
         std::uint8_t source = 0, recording = 0;
     };
-    using RenderAuthority = bool (*) (const HostProcessClock&, RenderFacts&) noexcept;
+    virtual ~NativeRenderAuthority() = default;
+    virtual bool observe (bool post, const HostProcessClock&, Facts&) const noexcept = 0;
+};
+
+// Created by the non-RT safety controller, not by an editor view or this adapter.
+struct NativeCommand final
+{
     std::shared_ptr<NativeTrialLifetime> lifetime;
+    std::shared_ptr<const NativeRenderAuthority> renderAuthority;
+    host_identity::MeasureIdentity expectedHost;
     bool postSide = false;
     KirinSignalPreRt* pre = nullptr;
     KirinSignalPostRt* post = nullptr;
-    RenderAuthority observeExactRender = nullptr;
     std::uint64_t plan = 0, preparation = 0, exactPair = 0;
     std::uint32_t confirmedBufferFrames = 0;
     std::uint64_t captureOffset = 0; // serial callback only
     std::array<float, 8192> original {};
     std::atomic<bool> postFence { false };
     std::atomic<bool> finished { false };
+    bool detachObserved = false; // serial callback only
+    std::uint64_t uiGeneration = 0; // published before handing to the message thread
 };
 
 struct BlockOutcome
@@ -51,21 +65,80 @@ struct BlockOutcome
 class NativeCallback
 {
 public:
-    bool publishPrepared (std::unique_ptr<NativeCommand> next) noexcept
+    void invalidateForNativeRelease() noexcept
     {
-        if (! next || ! next->lifetime || ! next->lifetime->owner || ! next->observeExactRender
-            || next->plan == 0 || next->preparation == 0 || next->exactPair == 0
-            || next->confirmedBufferFrames == 0)
+        commands.withRealtime ([] (NativeCommand& command) {
+            command.lifetime->detached.store (true, std::memory_order_seq_cst);
+        });
+    }
+
+    bool canPrepare (NativeCommand& next) noexcept
+    {
+        commands.collect();
+        if (commands.hasStorage() || ! next.lifetime || ! next.lifetime->owner || ! next.renderAuthority
+            || next.plan == 0 || next.preparation == 0 || next.exactPair == 0
+            || next.confirmedBufferFrames == 0 || next.lifetime->detached.load (std::memory_order_acquire)
+            || next.lifetime->publishedTogether.load (std::memory_order_acquire))
             return false;
         // A caller cannot attach a port from a different trial.
-        next->pre = next->postSide ? nullptr : kirin_hypha_signal_trial_pre (next->lifetime->owner.get());
-        next->post = next->postSide ? kirin_hypha_signal_trial_post (next->lifetime->owner.get()) : nullptr;
-        if (next->pre == nullptr && next->post == nullptr)
-            return false;
+        next.pre = next.postSide ? nullptr : kirin_hypha_signal_trial_pre (next.lifetime->owner.get());
+        next.post = next.postSide ? kirin_hypha_signal_trial_post (next.lifetime->owner.get()) : nullptr;
+        return next.pre != nullptr || next.post != nullptr;
+    }
+
+    bool publishPrepared (std::unique_ptr<NativeCommand> next) noexcept
+    {
+        if (! next || ! canPrepare (*next) || publicationSequence == UINT64_MAX) return false;
+        next->uiGeneration = ++publicationSequence;
         return commands.publish (std::move (next));
     }
 
+    void discardUnpublished() noexcept
+    {
+        const auto* current = commands.control();
+        if (current != nullptr && ! current->lifetime->publishedTogether.load (std::memory_order_acquire))
+            commands.retire();
+    }
+
+    enum class UserAction { start, stop, releaseQuietTail };
+
+    std::uint64_t currentUserGeneration() noexcept
+    {
+        auto trial = commands.borrowControl();
+        return trial != nullptr && trial->postSide
+            && trial->lifetime->publishedTogether.load (std::memory_order_acquire) ? trial->uiGeneration : 0;
+    }
+
+    bool controlReady() noexcept
+    {
+        auto trial = commands.borrowControl();
+        return trial != nullptr && trial->postSide
+            && trial->lifetime->publishedTogether.load (std::memory_order_acquire)
+            && ! trial->lifetime->detached.load (std::memory_order_acquire)
+            && kirin_hypha_signal_trial_ready (trial->lifetime->owner.get()) != 0;
+    }
+
+    // Called only on the POST message thread for an explicit UI action.
+    // Changing the view, preparing the plug-in, or polling do not call this.
+    bool userAction (UserAction action, std::uint64_t sequence) noexcept
+    {
+        auto trial = commands.borrowControl();
+        if (trial == nullptr || ! trial->postSide
+            || ! trial->lifetime->publishedTogether.load (std::memory_order_acquire))
+            return false;
+        auto* owner = trial->lifetime->owner.get();
+        switch (action)
+        {
+            case UserAction::start: return ! trial->lifetime->detached.load (std::memory_order_acquire)
+                                          && kirin_hypha_signal_trial_start (owner, sequence, 1500) != 0;
+            case UserAction::stop:  kirin_hypha_signal_trial_stop (owner); return true;
+            case UserAction::releaseQuietTail: return kirin_hypha_signal_trial_release_tail (owner) != 0;
+        }
+        return false;
+    }
+
     bool hasPrepared() const noexcept { return commands.hasPublishedRealtime(); }
+    bool ownsPostOutput() const noexcept { return outputOwned.load (std::memory_order_acquire); }
 
     // An active POST command is never withdrawn just to stop its work.
     // The control owner must revoke PRE and let the real POST tail complete.
@@ -87,8 +160,11 @@ public:
         auto current = commands.borrowControl();
         if (current == nullptr) return;
         auto& lifetime = *current->lifetime;
+        if (! lifetime.publishedTogether.load (std::memory_order_acquire)) return;
         if (current->postSide && ! lifetime.reclaimed.load (std::memory_order_acquire))
         {
+            if (lifetime.detached.load (std::memory_order_acquire))
+                kirin_hypha_signal_trial_stop (lifetime.owner.get());
             kirin_hypha_signal_trial_service (lifetime.owner.get());
             if (kirin_hypha_signal_trial_reclaimed (lifetime.owner.get()) != 0)
                 lifetime.reclaimed.store (true, std::memory_order_release);
@@ -110,10 +186,12 @@ public:
         return commands.retire();
     }
 
-    bool withoutFloatPath (juce::AudioBuffer<double>& audio, bool post) noexcept
+    template <typename Sample>
+    bool withoutUsableNativePath (juce::AudioBuffer<Sample>& audio, bool post) noexcept
     {
         bool isolated = false;
         commands.withRealtime ([&] (NativeCommand& command) {
+            if (! command.lifetime->publishedTogether.load (std::memory_order_acquire)) return;
             if (post && command.post != nullptr)
             {
                 kirin_hypha_signal_post_rt_invalidate (command.post);
@@ -129,12 +207,15 @@ public:
         return isolated;
     }
 
-    BlockOutcome process (juce::AudioBuffer<float>& audio, const HostProcessClock& clock,
+    template <typename NativeSample>
+    BlockOutcome process (juce::AudioBuffer<NativeSample>& audio, const HostProcessClock& clock,
                   std::uint64_t callbackNanos, std::uint64_t prepareEpoch, std::uint32_t rate,
-                  std::uint8_t wrapper, bool post, std::uint8_t nativePrecision, int channels,
+                  std::uint8_t wrapper, bool post, int channels,
                   std::uint8_t hostTransport, bool offline, bool bypassed,
                   bool outputReserved) noexcept
     {
+        static_assert (std::is_same_v<NativeSample, float> || std::is_same_v<NativeSample, double>);
+        constexpr std::uint8_t nativePrecision = std::is_same_v<NativeSample, double> ? 64 : 32;
         BlockOutcome outcome;
         commands.withRealtime ([&] (NativeCommand& command) {
             const auto frames = audio.getNumSamples();
@@ -144,9 +225,27 @@ public:
                 audio.clear();
                 outcome.isolated = outcome.postCleared = true;
             };
-            if (command.finished.load (std::memory_order_acquire))
+            if (! command.lifetime->publishedTogether.load (std::memory_order_acquire)
+                || command.finished.load (std::memory_order_acquire))
                 return;
-            if ((nativePrecision != 32 && nativePrecision != 64) || channels < 1 || channels > 2 || audio.getNumChannels() != channels
+            if (command.lifetime->detached.load (std::memory_order_seq_cst))
+            {
+                if (! post && command.pre != nullptr)
+                {
+                    kirin_hypha_signal_pre_rt_invalidate (command.pre);
+                    return;
+                }
+                if (post && command.post != nullptr && ! command.detachObserved)
+                {
+                    command.detachObserved = true;
+                    kirin_hypha_signal_post_rt_invalidate (command.post);
+                    preserveFence();
+                    return;
+                }
+                if (! oldFence) return; // No new output reservation after detach.
+                // A real surviving POST may still prove and release its existing quiet tail.
+            }
+            if (channels < 1 || channels > 2 || audio.getNumChannels() != channels
                 || frames < 1 || frames > 4096
                 || ((command.post != nullptr) != post))
             {
@@ -174,8 +273,8 @@ public:
             facts.offline = offline ? 2 : 1;
             facts.bypassed = bypassed ? 2 : 1;
             facts.output_reserved = outputReserved ? 1 : 0;
-            NativeCommand::RenderFacts render;
-            if (command.observeExactRender (clock, render))
+            NativeRenderAuthority::Facts render;
+            if (command.renderAuthority->observe (post, clock, render))
             {
                 facts.render_source = render.source;
                 facts.clock_id = render.clockId;
@@ -187,7 +286,7 @@ public:
             auto* second = channels == 2 ? audio.getWritePointer (1) : nullptr;
             if (! post)
             {
-                float peak = 0.0f;
+                NativeSample peak = 0;
                 bool finite = true;
                 for (int frame = 0; frame < frames; ++frame)
                 for (int ch = 0; ch < channels; ++ch)
@@ -196,18 +295,33 @@ public:
                     finite &= std::isfinite (value);
                     peak = juce::jmax (peak, std::abs (value));
                 }
-                facts.input_peak = peak;
+                facts.input_peak = static_cast<float> (peak);
                 facts.peak_valid = finite;
-                outcome.isolated = kirin_hypha_signal_pre_rt_block (
-                    command.pre, &facts, first, second, &outcome.preWrittenFrames)
-                    == KIRIN_SIGNAL_RT_WROTE_OR_MUTED;
+                if constexpr (std::is_same_v<NativeSample, double>)
+                    outcome.isolated = kirin_hypha_signal_pre_rt_block_f64 (
+                        command.pre, &facts, first, second, &outcome.preWrittenFrames) == KIRIN_SIGNAL_RT_WROTE_OR_MUTED;
+                else
+                    outcome.isolated = kirin_hypha_signal_pre_rt_block (
+                        command.pre, &facts, first, second, &outcome.preWrittenFrames) == KIRIN_SIGNAL_RT_WROTE_OR_MUTED;
+                if (outcome.preWrittenFrames != 0
+                    && command.lifetime->detached.load (std::memory_order_seq_cst))
+                {
+                    // Do not return generated PCM from a callback overlapping native removal.
+                    audio.clear();
+                    outcome.preWrittenFrames = 0;
+                    kirin_hypha_signal_pre_rt_invalidate (command.pre);
+                }
                 return;
             }
             for (int frame = 0; frame < frames; ++frame)
             for (int ch = 0; ch < channels; ++ch)
-                command.original[static_cast<std::size_t> (frame * channels + ch)] = ch == 0 ? first[frame] : second[frame];
-            const auto result = kirin_hypha_signal_post_rt_block (
-                command.post, &facts, command.original.data(), first, second);
+                command.original[static_cast<std::size_t> (frame * channels + ch)] =
+                    static_cast<float> (ch == 0 ? first[frame] : second[frame]);
+            std::uint8_t result = KIRIN_SIGNAL_RT_PASSIVE;
+            if constexpr (std::is_same_v<NativeSample, double>)
+                result = kirin_hypha_signal_post_rt_block_f64 (command.post, &facts, command.original.data(), first, second);
+            else
+                result = kirin_hypha_signal_post_rt_block (command.post, &facts, command.original.data(), first, second);
             if ((result & KIRIN_SIGNAL_RT_CAPTURED) != 0)
                 command.captureOffset += static_cast<std::uint64_t> (frames);
             const auto status = result & KIRIN_SIGNAL_RT_STATUS_MASK;
@@ -218,6 +332,7 @@ public:
             }
             outcome.isolated = outcome.postCleared = status != KIRIN_SIGNAL_RT_PASSIVE;
             command.postFence.store (outcome.isolated, std::memory_order_release);
+            outputOwned.store (outcome.isolated, std::memory_order_release);
             if (! outcome.isolated && oldFence)
                 command.finished.store (true, std::memory_order_release);
         });
@@ -225,5 +340,7 @@ public:
     }
 private:
     local_blind::RtPublicationSlot<NativeCommand> commands;
+    std::atomic<bool> outputOwned { false };
+    std::uint64_t publicationSequence = 0; // sole non-RT publisher
 };
 }

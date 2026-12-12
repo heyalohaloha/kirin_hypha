@@ -1,3 +1,36 @@
+template <typename Sample>
+bool KirinHyphaProcessorBase::processSignalNative (juce::AudioBuffer<Sample>& buffer,
+    const hypha::HostProcessClock& processClock) noexcept
+{
+    if (! signalMeasureCallback.hasPrepared()) return false;
+    const auto hostTransport = hostTransportReport();
+    const auto transport = static_cast<std::uint8_t> (hostTransport == HostTransportReport::stopped ? 1
+        : hostTransport == HostTransportReport::playing ? 2 : 0);
+    const auto wrapper = static_cast<std::uint8_t> (wrapperType == wrapperType_AudioUnit ? 1
+        : wrapperType == wrapperType_VST3 ? 2 : wrapperType == wrapperType_AAX ? 3 : 0);
+    const auto reportedRate = preparedFormat.sampleRate;
+    const auto exactRate = std::isfinite (reportedRate) && reportedRate >= 8000.0 && reportedRate <= 384000.0
+        && std::floor (reportedRate) == reportedRate ? static_cast<std::uint32_t> (reportedRate) : 0u;
+    // PRE's existing wall-time field may be zero; never recycle a prior block's time.
+    const auto signalNanos = processClock.callbackNanos != 0 ? processClock.callbackNanos
+        : hypha::live_compare::callbackWallNanos();
+    const auto prepareEpoch = liveCompare.formatGeneration.load (std::memory_order_acquire);
+    const auto channels = getTotalNumInputChannels();
+    const auto foreignOutputStates = outputStatesRealtime (false)
+        & ~hypha::output_owner::bit (hypha::output_owner::State::signalMeasure);
+    const auto signal = signalMeasureCallback.process (buffer, processClock, signalNanos, prepareEpoch, exactRate,
+        wrapper, role == Role::Post, channels, transport,
+        isNonRealtime(), bypassParam != nullptr && bypassParam->get(), foreignOutputStates != 0);
+    if (! signal.isolated) return false;
+    // Explicit SIGNAL does not feed normal capture, Keep, Reference or Watch.
+    kirin_hypha_set_signal_state (hyphaHandle, KIRIN_SIGNAL_STATE_INACTIVE);
+    feedNoMeasurement (static_cast<std::uint32_t> (channels > 0 ? channels : 0));
+    return true;
+}
+
+template bool KirinHyphaProcessorBase::processSignalNative<double> (
+    juce::AudioBuffer<double>&, const hypha::HostProcessClock&) noexcept;
+
 // Included once by PluginProcessor.cpp: the common float input transaction.
 void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
@@ -15,7 +48,10 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
     // Not locked on the audio thread: JUCE suspends processing around prepare/release,
     // so hyphaHandle is stable here. (The editor poll and create/destroy use handleLock.)
     if (hyphaHandle == nullptr)
+    {
+        signalMeasureCallback.withoutUsableNativePath (buffer, role == Role::Post);
         return;
+    }
 
     // Enable writes once, deferred to the message-thread Timer so any
     // setStateInformation (identity / pair name restore) can win before the io_thread snapshots
@@ -28,39 +64,15 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
     }
     // --- Signal state derivation (parity: hypha_pre.rs:397-403) -------------------
     const bool bypassed = (bypassParam != nullptr && bypassParam->get());
-    const auto processClock = readHostProcessClock();
+    const auto processClock = signalFromNativeDouble && signalDoubleClock
+        ? *signalDoubleClock : readHostProcessClock();
     const auto [playing, hasPosition, clockSource, positionSamples, hasClockEnd, clockStartSamples, clockEndSamples,
           presentationSource, inputPresentationValid, inputPresentationSamples, outputPresentationValid,
           outputPresentationSamples, looping, auxiliaryClock, callbackNanos] = processClock;
     juce::ignoreUnused (looping, callbackNanos); // Used by the comparison paths below.
     lastPlaying.store (playing, std::memory_order_release); // POST pair lock reads this
     const bool measurementIsolated = role == Role::Post && candidateMeasurementIsolated();
-    if (signalMeasureCallback.hasPrepared())
-    {
-        const auto hostTransport = hostTransportReport();
-        const auto transport = static_cast<std::uint8_t> (hostTransport == HostTransportReport::stopped ? 1
-            : hostTransport == HostTransportReport::playing ? 2 : 0);
-        const auto wrapper = static_cast<std::uint8_t> (wrapperType == wrapperType_AudioUnit ? 1
-            : wrapperType == wrapperType_VST3 ? 2 : wrapperType == wrapperType_AAX ? 3 : 0);
-        const auto reportedRate = preparedFormat.sampleRate;
-        const auto exactRate = std::isfinite (reportedRate) && reportedRate >= 8000.0 && reportedRate <= 384000.0
-            && std::floor (reportedRate) == reportedRate ? static_cast<std::uint32_t> (reportedRate) : 0u;
-        // PRE's existing wall-time field may be zero; never recycle a prior block's time.
-        const auto signalNanos = callbackNanos != 0 ? callbackNanos : hypha::live_compare::callbackWallNanos();
-        const auto prepareEpoch = liveCompare.formatGeneration.load (std::memory_order_acquire);
-        const auto nativePrecision = static_cast<std::uint8_t> (signalFromNativeDouble ? 64 : 32);
-        const auto signal = signalMeasureCallback.process (buffer, processClock, signalNanos, prepareEpoch, exactRate,
-            wrapper, role == Role::Post, nativePrecision, numCh, transport,
-            isNonRealtime(), bypassed, measurementIsolated || outputStatesRealtime (false) != 0);
-        if (signalFromNativeDouble) signalNativeDoubleOutcome = signal;
-        if (signal.isolated)
-        {
-            // Explicit SIGNAL does not feed normal capture, Keep, Reference or Watch.
-            kirin_hypha_set_signal_state (hyphaHandle, KIRIN_SIGNAL_STATE_INACTIVE);
-            feedNoMeasurement (static_cast<std::uint32_t> (numCh > 0 ? numCh : 0));
-            return;
-        }
-    }
+    if (! signalFromNativeDouble && processSignalNative (buffer, processClock)) return;
     if (role == Role::Post)
     {
         using Transport = hypha::PlaybackIngressOwner::Transport;
