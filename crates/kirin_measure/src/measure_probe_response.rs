@@ -53,6 +53,15 @@ pub struct SweepNoiseFloor {
     pub capture: f64,
 }
 
+impl SweepNoiseFloor {
+    /// A numeric guard only; the caller still needs independent measured floors.
+    pub fn is_usable(self) -> bool {
+        [self.source, self.capture]
+            .into_iter()
+            .all(|floor| floor > 0.0 && (10.0 * floor).is_finite())
+    }
+}
+
 /// The caller must establish the exact sweep body and corresponding capture
 /// interval on one clock. An included sync pilot is not accepted. Group delay
 /// is left to the qualified impulse method, not a wrapped phase derivative.
@@ -63,17 +72,12 @@ pub fn qualified_sweep_response(
     basis: PhaseBasis,
     floors: SweepNoiseFloor,
 ) -> Result<Vec<ResponseBin>, ResponseError> {
-    let usable = |floor: f64| floor > 0.0 && (10.0 * floor).is_finite();
     // A delay of a complete FFT grid or longer is indistinguishable from
     // a shorter wrapped position here. Full downstream coverage still has
     // to be established by the caller before choosing the analysis span.
     let wraps_aperture = matches!(basis, PhaseBasis::Aligned { delay_samples }
         if delay_samples >= source.len() as f64);
-    if source.len() != RESPONSE_FRAMES as usize
-        || !usable(floors.source)
-        || !usable(floors.capture)
-        || wraps_aperture
-    {
+    if source.len() != RESPONSE_FRAMES as usize || !floors.is_usable() || wraps_aperture {
         return Err(ResponseError::Invalid);
     }
     response_bins(source, capture, rate, basis, Some(floors))

@@ -19,6 +19,7 @@ inline const char* refusalText (Reason reason) noexcept
         case Reason::recordRunning:      return "Finish Keep / Record first";
         case Reason::referenceReturning: return "A is returning to normal level";
         case Reason::auditionRunning:    return "Press A in REF first";
+        case Reason::signalMeasurement: return "End the SIGNAL measurement first";
         case Reason::none:               break;
     }
     return "";

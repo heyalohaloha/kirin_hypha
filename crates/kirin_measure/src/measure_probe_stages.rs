@@ -47,6 +47,8 @@ pub struct ProbeStages {
     state: StageState,
     last_press: u64,
     completed_trial: Option<Trial>,
+    single_repeat: bool,
+    completed_repeat: Option<Trial>,
 }
 
 impl ProbeStages {
@@ -83,11 +85,34 @@ impl ProbeStages {
             }),
             last_press: 0,
             completed_trial: None,
+            single_repeat: false,
+            completed_repeat: None,
         })
+    }
+
+    // Allocate a distinct preparation off RT. A repeat retains the qualified
+    // level but cannot become a new host safety qualification.
+    pub(crate) fn prepare_single_repeat(safety: Trial) -> Option<(Self, Trial)> {
+        let mut stages = Self::prepare(safety.route, safety.peak_cdbfs)?;
+        let StageState::AwaitingPress(prepared) = stages.state else {
+            return None;
+        };
+        let trial = Trial {
+            peak_cdbfs: safety.peak_cdbfs,
+            ordinal: safety.ordinal,
+            ..prepared
+        };
+        stages.state = StageState::AwaitingPress(trial);
+        stages.single_repeat = true;
+        Some((stages, trial))
     }
 
     pub fn state(&self) -> StageState {
         self.state
+    }
+
+    pub(crate) fn completed_repeat(&self, trial: Trial) -> bool {
+        self.state == StageState::Complete && self.completed_repeat == Some(trial)
     }
 
     pub fn completed_trial(&self) -> Option<Trial> {
@@ -171,6 +196,9 @@ impl ProbeStages {
         };
         if let Some(reason) = trip {
             self.state = StageState::Stopped(reason);
+        } else if self.single_repeat {
+            self.state = StageState::Complete;
+            self.completed_repeat = Some(expected);
         } else if expected.ordinal >= 4 && expected.peak_cdbfs == self.limit_cdbfs {
             self.state = StageState::Complete;
             self.completed_trial = Some(expected);

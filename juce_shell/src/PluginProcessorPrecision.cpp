@@ -30,11 +30,18 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<double>& buffer, j
    #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
         noteHostBlockWithoutPostAppOutput();
    #endif
+        signalMeasureCallback.withoutUsableNativePath (buffer, role == Role::Post);
         return;
     }
     if (channels < 1 || channels > 2 || channels != precisionScratchChannels
         || buffer.getNumChannels() < channels || frames > precisionScratchFrames)
     {
+        if (signalMeasureCallback.hasPrepared() && signalMeasureCallback.withoutUsableNativePath (buffer, role == Role::Post))
+        {
+            kirin_hypha_set_signal_state (hyphaHandle, KIRIN_SIGNAL_STATE_INACTIVE);
+            feedNoMeasurement (static_cast<std::uint32_t> (channels > 0 ? channels : 0));
+            return;
+        }
         if (channels > 0)
         {
             kirin_hypha_note_oversized_drop (hyphaHandle, static_cast<uint64_t> (frames) * static_cast<uint64_t> (channels));
@@ -45,12 +52,23 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<double>& buffer, j
    #endif
         return;
     }
+    if (signalMeasureCallback.hasPrepared())
+    {
+        const auto clock = readHostProcessClock();
+        // The qualified path writes/clears these actual doubles before a
+        // POST receipt can move to PRE, not a temporary f32 projection.
+        if (processSignalNative (buffer, clock)) return;
+        signalDoubleClock = clock;
+    }
     for (int ch = 0; ch < channels; ++ch)
         for (int frame = 0; frame < frames; ++frame)
             precisionPointers[static_cast<size_t> (ch)][frame] = static_cast<float> (buffer.getSample (ch, frame));
     // Mono/stereo uses JUCE's embedded channel-pointer array, with no heap allocation.
     precisionView.setDataToReferTo (precisionPointers.data(), channels, frames);
+    signalFromNativeDouble = true;
     processBlock (precisionView, midi);
+    signalFromNativeDouble = false;
+    signalDoubleClock.reset();
     for (int ch = 0; ch < channels; ++ch)
         for (int frame = 0; frame < frames; ++frame)
         {

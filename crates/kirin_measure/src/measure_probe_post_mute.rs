@@ -1,5 +1,5 @@
 //! MEASURE U02: POST output fencing. No host-facing binding or audio capture.
-use crate::measure_probe_gate::{PostMuteProof, ProbeRenderClock, Route};
+use crate::measure_probe_gate::{PostMuteProof, ProbeOutputSample, ProbeRenderClock, Route};
 
 const QUIET_TAIL_PEAK: f32 = 1.0e-5; // strictly below -100 dBFS
 const TAIL_LIMIT_SECONDS: u32 = 30;
@@ -79,6 +79,17 @@ pub struct PostMute {
 }
 
 impl PostMute {
+    /// Production entry: POST cannot acquire mute from an unqualified
+    /// route, even when the raw route itself is well formed.
+    pub fn begin_qualified(
+        &mut self,
+        admission: &crate::measure_probe_gate::qualification::ApprovedProbeRoute,
+        route: Route,
+        observed: crate::measure_probe_gate::qualification::ProbeCallbackFormat,
+    ) -> bool {
+        admission.admits_post(route, observed) && self.begin_exact(route, observed.format.rate_hz)
+    }
+
     pub fn begin_exact(&mut self, route: Route, rate: u32) -> bool {
         if self.state != State::Idle
             || route.plan == 0
@@ -114,6 +125,17 @@ impl PostMute {
         true
     }
 
+    /// An uncertain or revoked route must not grant permission to unmute.
+    /// This transition makes no claim that PRE has actually stopped.
+    pub fn hold_without_release(&mut self, route: Route) {
+        if matches!(self.state, State::Muting(current) | State::Tail { route: current, .. } if current == route)
+        {
+            self.state = State::TailActive(route);
+            self.quiet_seen = false;
+            self.release_requested = false;
+        }
+    }
+
     /// Explicit release is only a request. It is consumed by the next
     /// still-muted block, and that block must independently prove silence.
     pub fn request_quiet_tail_release(&mut self, route: Route) -> bool {
@@ -135,8 +157,28 @@ impl PostMute {
         callback_ns: Option<u64>,
         observed_clock: Option<ProbeRenderClock>,
     ) -> (PostOutputReceipt, Option<PostCaptureClear>) {
+        self.clear_native_output_for_capture(
+            out,
+            frames,
+            observed_rate,
+            observed_route,
+            callback_ns,
+            observed_clock,
+        )
+    }
+
+    pub fn clear_native_output_for_capture<Sample: ProbeOutputSample>(
+        &mut self,
+        out: &mut [&mut [Sample]],
+        frames: u32,
+        observed_rate: Option<u32>,
+        observed_route: Option<Route>,
+        callback_ns: Option<u64>,
+        observed_clock: Option<ProbeRenderClock>,
+    ) -> (PostOutputReceipt, Option<PostCaptureClear>) {
         let channels = out.len();
-        let receipt = self.clear_output(out, frames, observed_rate, observed_route, callback_ns);
+        let receipt =
+            self.clear_native_output(out, frames, observed_rate, observed_route, callback_ns);
         let evidence = observed_clock
             .filter(|clock| {
                 clock.end(frames).is_some()
@@ -163,6 +205,17 @@ impl PostMute {
         observed_route: Option<Route>,
         callback_ns: Option<u64>,
     ) -> PostOutputReceipt {
+        self.clear_native_output(out, frames, observed_rate, observed_route, callback_ns)
+    }
+
+    pub fn clear_native_output<Sample: ProbeOutputSample>(
+        &mut self,
+        out: &mut [&mut [Sample]],
+        frames: u32,
+        observed_rate: Option<u32>,
+        observed_route: Option<Route>,
+        callback_ns: Option<u64>,
+    ) -> PostOutputReceipt {
         if self.state == State::Idle {
             return PostOutputReceipt {
                 status: PostMuteStatus::PassThrough,
@@ -181,8 +234,8 @@ impl PostMute {
         let mut quiet = complete && same_context;
         for channel in out {
             for sample in channel.iter_mut() {
-                quiet &= sample.is_finite() && sample.abs() < QUIET_TAIL_PEAK;
-                *sample = 0.0;
+                quiet &= sample.below_quiet(QUIET_TAIL_PEAK);
+                *sample = Sample::from_probe(0.0);
             }
         }
         self.quiet_seen = quiet;

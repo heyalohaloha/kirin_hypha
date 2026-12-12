@@ -1,9 +1,13 @@
 //! Same-run non-RT validation shared by development and production consumers.
 use super::ProbeRenderClock;
+
+#[path = "measure_probe_repeat_run.rs"]
+mod repeats;
 use crate::{
     measure_probe_stages::Trial, measure_probe_write::WrittenProbeSpan,
     measure_result_owner::MeasureTicket,
 };
+pub use repeats::{AcceptedProbeRepeat, ProbeRepeatMark, ProbeRepeatSeries};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProbeRunBinding {

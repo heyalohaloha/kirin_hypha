@@ -23,6 +23,7 @@ const offScreen = [
   /^juce_shell\/src\/HyphaUpdateContract\.h$/,
   /^juce_shell\/src\/PluginProcessorValidation\.cpp$/,
   /^juce_shell\/src\/CaptureWorkAttachment\.cpp$/,
+  /^juce_shell\/src\/HostExecutableIdentity\.(cpp|h)$/,
   /^juce_shell\/src\/appearance\//,
   /^juce_shell\/src\/update\//,
   /^juce_shell\/src\/local_blind\//,

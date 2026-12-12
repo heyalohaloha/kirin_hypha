@@ -2,6 +2,7 @@
 
 KirinHyphaProcessorBase::~KirinHyphaProcessorBase()
 {
+    signalMeasureCallback.invalidateForNativeRelease();
     cancelPendingUpdate();
     stopTimer(); // Stop the non-RT enable poll before teardown.
 #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) \

@@ -22,6 +22,7 @@ States KirinHyphaProcessorBase::externalOutputStates() const
         if (local != Phase::idle && local != Phase::returned && local != Phase::failed) states |= bit (State::localBlind);
     }
     if (candidateMeasurementIsolated()) states |= bit (State::candidateSession);
+    if (signalMeasureCallback.ownsPostOutput()) states |= bit (State::signalMeasure);
     if (isRecording() || keepPhase() != KIRIN_KEEP_PHASE_IDLE) states |= bit (State::recordKeep);
     return states;
 }
@@ -35,8 +36,7 @@ States KirinHyphaProcessorBase::outputStates() const
     return states;
 }
 
-#if defined (KIRIN_HYPHA_APP_REF_TRIAL)
-States KirinHyphaProcessorBase::appOutputStatesRealtime() noexcept
+States KirinHyphaProcessorBase::outputStatesRealtime ([[maybe_unused]] bool appCallback) noexcept
 {
     States states = 0;
     if (! stereoWorkflowsSupported()) states |= bit (State::layout);
@@ -49,15 +49,15 @@ States KirinHyphaProcessorBase::appOutputStatesRealtime() noexcept
                             liveCompare.postTarget.load (std::memory_order_acquire) });
     if (localBlindProductSession.ownsOutputRealtime()) states |= bit (State::localBlind);
     if (candidateMeasurementIsolated()) states |= bit (State::candidateSession);
+    if (signalMeasureCallback.ownsPostOutput()) states |= bit (State::signalMeasure);
     // The float callback already pins hyphaHandle for its entire duration.
     if (kirin_hypha_is_recording (hyphaHandle) || kirin_hypha_keep_active_realtime (hyphaHandle))
         states |= bit (State::recordKeep);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
-    if (referenceAuditionController != nullptr) states |= referenceAuditionController->ownOutputStatesRealtime (true);
+    if (referenceAuditionController != nullptr) states |= referenceAuditionController->ownOutputStatesRealtime (appCallback);
    #endif
     return states;
 }
-#endif
 
 Decision KirinHyphaProcessorBase::outputDecision (Activity activity) const
 {

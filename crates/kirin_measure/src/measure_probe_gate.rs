@@ -1,7 +1,41 @@
 //! MEASURE U01: a no-I/O, no-allocation gate. It never writes any audio.
 #[path = "measure_probe_capture_proof.rs"]
 mod capture_proof;
-pub use capture_proof::{ProbeRunBinding, ProbeSpanExpectation};
+pub use capture_proof::{
+    AcceptedProbeRepeat, ProbeRepeatMark, ProbeRepeatSeries, ProbeRunBinding, ProbeSpanExpectation,
+};
+
+#[path = "measure_probe_qualification.rs"]
+pub mod qualification;
+
+#[path = "measure_probe_mute_relay.rs"]
+mod mute_relay;
+pub use mute_relay::ProbeMuteRelay;
+
+/// Supported native output types; a probe never fabricates a double from
+/// another callback. Conversion is only of its own generated f32 waveform.
+pub trait ProbeOutputSample: Copy {
+    fn from_probe(sample: f32) -> Self;
+    fn below_quiet(self, limit: f32) -> bool;
+}
+
+impl ProbeOutputSample for f32 {
+    fn from_probe(sample: f32) -> Self {
+        sample
+    }
+    fn below_quiet(self, limit: f32) -> bool {
+        self.is_finite() && self.abs() < limit
+    }
+}
+
+impl ProbeOutputSample for f64 {
+    fn from_probe(sample: f32) -> Self {
+        f64::from(sample)
+    }
+    fn below_quiet(self, limit: f32) -> bool {
+        self.is_finite() && self.abs() < f64::from(limit)
+    }
+}
 
 const SILENCE_PEAK: f32 = 1.0e-6; // strictly below -120 dBFS
 
@@ -75,7 +109,8 @@ pub struct ProbeRenderClock {
 }
 
 impl ProbeRenderClock {
-    pub(crate) fn end(self, frames: u32) -> Option<i64> {
+    /// Reject a missing authority or overflow before using this render span.
+    pub fn end(self, frames: u32) -> Option<i64> {
         if self.source != crate::CaptureClockSource::AudioRenderTimeline
             || self.clock_id == 0
             || self.epoch == 0
@@ -181,6 +216,44 @@ impl ProbeGate {
 
     pub fn block(&mut self, facts: BlockEvidence) -> Decision {
         self.block_with_proof(facts, PROVEN_FORMATS.contains(&facts.host))
+    }
+
+    pub(crate) fn qualified_block(
+        &mut self,
+        facts: BlockEvidence,
+        admission: &qualification::ApprovedProbeRoute,
+        observed: qualification::ProbeCallbackFormat,
+    ) -> Decision {
+        let qualified = observed.format.wrapper == facts.host.wrapper
+            && observed.format.rate_hz == facts.sample_rate
+            && observed.format.callback_frames == facts.frames
+            && facts
+                .route
+                .is_some_and(|route| admission.admits_pre(route, observed));
+        self.block_with_proof(facts, qualified)
+    }
+
+    /// Collect the actual quiet/stopped history before any user press. A
+    /// ready observation is not a mute receipt or permission to write.
+    pub fn observe_qualified_before_press(
+        &mut self,
+        facts: BlockEvidence,
+        admission: &qualification::ApprovedProbeRoute,
+        observed: qualification::ProbeCallbackFormat,
+    ) -> bool {
+        if self.pressed.is_some()
+            || self.qualified_block(facts, admission, observed)
+                != Decision::PassThrough(Withhold::NotRequested)
+        {
+            return false;
+        }
+        let minimum = facts.sample_rate.div_ceil(2);
+        self.stopped_frames >= minimum
+            && self.silent_frames >= minimum
+            && facts
+                .callback_ns
+                .zip(self.stable_since_ns)
+                .is_some_and(|(now, since)| now.saturating_sub(since) >= 500_000_000)
     }
 
     fn reset_observation(&mut self) {

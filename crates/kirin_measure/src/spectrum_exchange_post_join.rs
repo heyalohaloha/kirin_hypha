@@ -1,5 +1,5 @@
 //! POST local observation and exact PRE/POST join have separate clock authority.
-use super::*;
+use super::{joining::store_joined_spectrum_at_boundary, *};
 use crate::spectrum_runtime::SpectrumHistoryRead;
 
 impl SpectrumCoordinator {
@@ -33,12 +33,14 @@ impl SpectrumCoordinator {
             }) => {
                 let receipt = history.newest().zip(written_at).map(|(frame, written_at)| {
                     PostSpectrumReceipt {
-                        identity,
-                        clock_revision,
-                        end_samples: frame.presentation_end_samples,
-                        written_at,
                         read_started_at,
-                        window_valid: true,
+                        window: Some(PostSpectrumWindow {
+                            identity,
+                            clock_revision,
+                            end_samples: frame.presentation_end_samples,
+                            written_at,
+                            valid: true,
+                        }),
                     }
                 });
                 (Some(history), clock, receipt, None)
@@ -125,11 +127,14 @@ impl SpectrumCoordinator {
         // indistinguishable one cannot change the view, even on busy/clock loss.
         if current.post_spectrum_receipt.is_some_and(|latest| {
             read_started_at <= latest.read_started_at
-                || receipt.is_some_and(|read| {
-                    read.identity == latest.identity
-                        && read.clock_revision == latest.clock_revision
-                        && read.written_at < latest.written_at
-                })
+                || receipt
+                    .and_then(|read| read.window)
+                    .zip(latest.window)
+                    .is_some_and(|(read, prior)| {
+                        read.identity == prior.identity
+                            && read.clock_revision == prior.clock_revision
+                            && read.written_at < prior.written_at
+                    })
         }) {
             return true;
         }
@@ -145,9 +150,17 @@ impl SpectrumCoordinator {
         }
         // Absolute display authority can expire without forgetting which
         // read this same request most recently admitted.
-        let order_only = current.post_spectrum_receipt.map(|mut latest| {
-            latest.window_valid = false;
-            latest
+        let order_only = Some(PostSpectrumReceipt {
+            // Even the first new invalidation excludes an older in-flight read;
+            // missing PCM is not a synthetic window or a valid lease.
+            read_started_at,
+            window: current
+                .post_spectrum_receipt
+                .and_then(|latest| latest.window)
+                .map(|mut window| {
+                    window.valid = false;
+                    window
+                }),
         });
         let uses_stateful_clock = matches!(
             spectrum_clock_kind.or(perceptual_clock_kind),
@@ -178,6 +191,15 @@ impl SpectrumCoordinator {
                 return false;
             }
         }
+        // A newly proved local clock revision can leave the still-published
+        // PRE waiting under the old request. Re-arm once from the newly
+        // observed window, instead of waiting for both old-request regions
+        // to happen to publish under the new clock.
+        let post_clock_rebuilt = receipt
+            .and_then(|read| read.window)
+            .zip(order_only.and_then(|read| read.window))
+            .is_some_and(|(new, old)| new.clock_revision != old.clock_revision);
+        let mut fresh_boundary = false;
         if legacy_spectrum_peer {
             // 05 and 06 never renew the displayed pair. The last admitted
             // modern anchor is ordering/provenance only; an intervening old
@@ -189,9 +211,8 @@ impl SpectrumCoordinator {
                     && self.runtime.low_history_is_current(history)
                     && history.newest().is_some_and(|frame| {
                         frame.scope != SpectrumScope::Full
-                            || (receipt.is_some_and(|receipt| {
-                                now.saturating_duration_since(receipt.written_at)
-                                    < PRESENTATION_HOLD
+                            || (receipt.and_then(|read| read.window).is_some_and(|window| {
+                                now.saturating_duration_since(window.written_at) < PRESENTATION_HOLD
                             }) && (live_lap == 0
                                 || history.transport_lap().is_some_and(|lap| {
                                     lap == live_lap || lap.checked_add(1) == Some(live_lap)
@@ -208,17 +229,26 @@ impl SpectrumCoordinator {
         }
         if session.analysis_mode == AnalysisViewMode::Spectrum {
             if let Some(identity) = busy {
-                if let Some(previous) = current.post_spectrum_receipt.filter(|previous| {
-                    previous.window_valid
-                        && previous.identity == identity
-                        && previous.clock_revision == clock_revision
-                        && now.saturating_duration_since(previous.written_at) < PRESENTATION_HOLD
-                        && self.runtime.analysis_clock_token() == stateful_token
-                }) {
+                if let Some(previous) = current
+                    .post_spectrum_receipt
+                    .and_then(|receipt| receipt.window)
+                    .filter(|window| {
+                        window.valid
+                            && window.identity == identity
+                            && window.clock_revision == clock_revision
+                            && now.saturating_duration_since(window.written_at) < PRESENTATION_HOLD
+                            && self.runtime.analysis_clock_token() == stateful_token
+                    })
+                {
                     // The cached POST is a local fact. A missed read cannot renew an exact
                     // comparison, or keep its Delta alive across an unproven transport tick.
                     if self.retain_post_spectrum_on_busy(previous) {
                         current.last_presented_at = None;
+                        current.post_spectrum_receipt = Some(PostSpectrumReceipt {
+                            // The view ordering advances, not the PCM/lease timestamp.
+                            read_started_at,
+                            window: Some(previous),
+                        });
                         return true;
                     }
                 }
@@ -230,29 +260,31 @@ impl SpectrumCoordinator {
             }
             current.post_spectrum_receipt = receipt.or(order_only);
             if !clock_mismatch
+                && spectrum_clock_kind.is_some()
                 && self.runtime.analysis_clock_token() == stateful_token
+                && self.runtime.spectrum_clock_is_current(clock_revision)
                 && self.pair_authority_revision.load(Ordering::Acquire)
                     == current.authority_revision
-                && crate::spectrum_exchange::joining::spectrum_pair_stream_rebuilt(
+            {
+                use crate::spectrum_exchange::joining::{spectrum_handover, SpectrumHandover};
+                match spectrum_handover(
                     current,
+                    post_clock_rebuilt,
                     spectrum_local.as_ref(),
                     spectrum_remote.as_ref(),
-                )
-            {
-                // New exact request: the PRE re-arms on its ID and the POST
-                // does not join either side's old completed windows. The next
-                // regular tick publishes the replacement outside this lock.
-                self.restart_session_runtimes(AnalysisViewMode::Spectrum);
-                current.request_id = Uuid::new_v4();
-                current.last_renewed = None;
-                current.last_renewal_attempt = None;
-                current.started_at = None;
-                current.last_presented_at = None;
-                current.last_presented_end_samples = None;
-                current.post_spectrum_receipt = None;
-                current.spectrum_wrap = None;
-                self.store_spectrum_view(SpectrumViewStatus::WarmingUp, None, None);
-                return true;
+                ) {
+                    SpectrumHandover::Keep => {}
+                    SpectrumHandover::FreshPair => {
+                        fresh_boundary = true;
+                        current.last_presented_at = None;
+                        current.last_presented_end_samples = None;
+                        current.spectrum_wrap = None;
+                    }
+                    SpectrumHandover::Rearm => {
+                        self.rearm_joined_spectrum_request(current);
+                        return true;
+                    }
+                }
             }
         }
         if session.analysis_mode == AnalysisViewMode::Spectrum
@@ -261,7 +293,14 @@ impl SpectrumCoordinator {
             // An old exact fact's lease cannot cross incompatible coordinate meanings.
             current.last_presented_at = None;
             current.last_presented_end_samples = None;
-            self.store_spectrum_view(self.spectrum_gap_status(), None, spectrum_local.as_ref());
+            let status = if clock_mismatch {
+                // Two known, different coordinate meanings cannot become
+                // comparable by waiting for another window of the same kinds.
+                SpectrumViewStatus::Unavailable
+            } else {
+                self.spectrum_gap_status()
+            };
+            self.store_spectrum_view(status, None, spectrum_local.as_ref());
             return true;
         }
         if session.analysis_mode == AnalysisViewMode::Perceptual && perceptual_clock_mismatch {
@@ -270,18 +309,29 @@ impl SpectrumCoordinator {
             self.store_perceptual_view(SpectrumViewStatus::Unavailable, &[]);
             return true;
         }
+        if uses_stateful_clock && self.runtime.analysis_clock_token() != stateful_token {
+            // A live change after the earlier admission check is different
+            // from a prior published view whose stamp needs to be replaced.
+            current.last_presented_at = None;
+            current.last_presented_end_samples = None;
+            current.post_spectrum_receipt = order_only;
+            self.store_view(SpectrumViewStatus::WarmingUp, None, None);
+            return false;
+        }
         if uses_stateful_clock && self.stateful_clock_token() != stateful_token {
             current.last_presented_at = None;
             current.last_presented_end_samples = None;
             self.store_view(SpectrumViewStatus::WarmingUp, None, None);
         }
         match session.analysis_mode {
-            AnalysisViewMode::Spectrum => store_joined_spectrum(
+            AnalysisViewMode::Spectrum => store_joined_spectrum_at_boundary(
                 self,
                 current,
                 now,
                 spectrum_local.as_ref(),
                 spectrum_remote.as_ref(),
+                fresh_boundary,
+                stateful_token,
             ),
             AnalysisViewMode::Perceptual => store_joined_perceptual(
                 self,
@@ -295,12 +345,24 @@ impl SpectrumCoordinator {
             }
             AnalysisViewMode::Absolute => {}
         }
-        if matches!(
-            session.analysis_mode,
-            AnalysisViewMode::Perceptual | AnalysisViewMode::Spectrum
-        ) {
+        if session.analysis_mode == AnalysisViewMode::Perceptual {
             self.stamp_stateful_clock(stateful_token);
         }
         true
+    }
+
+    // Caller holds the same live POST session lock. No old receipt crosses
+    // the new request ID, and no re-arm by itself produces a difference.
+    fn rearm_joined_spectrum_request(&self, current: &mut PostSession) {
+        self.restart_session_runtimes(AnalysisViewMode::Spectrum);
+        current.request_id = Uuid::new_v4();
+        current.last_renewed = None;
+        current.last_renewal_attempt = None;
+        current.started_at = None;
+        current.last_presented_at = None;
+        current.last_presented_end_samples = None;
+        current.post_spectrum_receipt = None;
+        current.spectrum_wrap = None;
+        self.store_spectrum_view(SpectrumViewStatus::WarmingUp, None, None);
     }
 }

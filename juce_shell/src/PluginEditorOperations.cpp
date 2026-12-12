@@ -9,6 +9,7 @@ namespace
 {
     constexpr int measureSaveOverflowAction = 25, measureAbPinAAction = 26,
                   measureAbPinBAction = 27, measureAbCompareAction = 28;
+    constexpr int signalStartAction = 29, signalStopAction = 30, signalReleaseAction = 31;
     juce::String allKeepMenuLabel (int nReady)
     {
         return juce::String ("All Keep: ") + juce::String (nReady) + " ready POST"
@@ -23,15 +24,35 @@ void KirinHyphaEditor::showOperationsMenu()
     const auto options = hypha::kirin_popup::options (observatoryView.operationsMenuAnchor(), *this, getWidth());
     juce::Component::SafePointer<KirinHyphaEditor> safe (this);
     const auto saveResult = observatoryView.measureFileOverflowToken();
+    const auto saveModeGeneration = observatoryView.measureFileModeGeneration();
     const auto abOffer = observatoryView.measureAbMenuOffer();
-    operationsMenu().showMenuAsync (options, [safe, saveResult, abOffer] (int result)
+    const auto signalGeneration = processorRef.signalUserGeneration();
+    operationsMenu().showMenuAsync (options, [safe, saveResult, saveModeGeneration, abOffer, signalGeneration] (int result)
     {
         if (safe == nullptr) return;
+        if (result == signalStartAction || result == signalStopAction || result == signalReleaseAction)
+        {
+            using Action = hypha::signal_measure::NativeCallback::UserAction;
+            if (result == signalStartAction && (! safe->observatoryView.measureResponsePresented()
+                || safe->observatoryView.measureFileModeGeneration() != saveModeGeneration
+                || safe->informationBlockedByBlind()))
+                return;
+            const auto action = result == signalStartAction ? Action::start
+                              : result == signalStopAction ? Action::stop : Action::releaseQuietTail;
+            if (! safe->processorRef.handleSignalUserAction (action, signalGeneration))
+                safe->showActionNotice (hypha::i18n::tr ("SIGNAL request not accepted"));
+            else if (action == Action::stop)
+                safe->showActionNotice (hypha::i18n::tr ("SIGNAL stop requested"));
+            else if (action == Action::releaseQuietTail)
+                safe->showActionNotice (hypha::i18n::tr ("Waiting for the quiet tail to clear"));
+            return;
+        }
         if (result == measureSaveOverflowAction)
         {
-            // Preserve the result offered when this menu opened, not whatever
-            // measurement might have completed before the click arrived.
-            if (saveResult != 0) safe->chooseMeasureResultFile (saveResult);
+            // The same result token can reappear after switching away and
+            // back. Do not let the old menu authorize a new save chooser.
+            if (saveResult != 0 && safe->observatoryView.measureFileModeGeneration() == saveModeGeneration)
+                safe->chooseMeasureResultFile (saveResult);
             return;
         }
         if (result == measureAbPinAAction || result == measureAbPinBAction || result == measureAbCompareAction)
@@ -89,6 +110,18 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
     }
     menu.addSectionHeader ("Measurement");
     menu.addItem (20, "Reset Meter Session");
+    if (isPost && observatoryView.measureResponsePresented() && ! informationBlockedByBlind())
+    {
+        const bool ready = processorRef.signalUserCanStart();
+        menu.addItem (signalStartAction, hypha::i18n::tr (ready ? "Start SIGNAL measurement"
+                                                              : "SIGNAL measurement is not ready"), ready);
+    }
+    if (isPost && processorRef.signalUserGeneration() != 0)
+    {
+        // Stop does not depend on the editor still displaying the measurement.
+        menu.addItem (signalStopAction, hypha::i18n::tr ("Stop SIGNAL measurement"));
+        menu.addItem (signalReleaseAction, hypha::i18n::tr ("Release SIGNAL output after quiet"));
+    }
     if (isPost)
     {
         if (recording && stereoWorkflows)

@@ -7,9 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
 use uuid::Uuid;
-
 #[path = "attack_exchange_codec.rs"]
 mod attack_codec;
 #[path = "attack_exchange_join.rs"]
@@ -36,7 +34,6 @@ mod post_tick;
 mod pre_tick;
 #[path = "spectrum_exchange_view.rs"]
 mod view_state;
-
 use crate::absolute_timeline::AbsoluteTimeline;
 #[cfg(test)]
 use crate::analysis_exchange_protocol::JSON_MAX_BYTES as REQUEST_MAX_BYTES;
@@ -68,17 +65,17 @@ use attack_joining::store_joined_attack;
 #[cfg(test)]
 use codec::{decode_snapshot, SNAPSHOT_MAX_BYTES};
 use codec::{encode_snapshot, read_snapshot, remove_snapshot, write_snapshot};
+use joining::store_joined_perceptual;
 #[cfg(test)]
 use joining::{
     exact_perceptual_differences, newest_exact_difference, newest_exact_perceptual_difference,
+    store_joined_spectrum,
 };
-use joining::{store_joined_perceptual, store_joined_spectrum};
 #[cfg(test)]
 use perceptual_codec::encode_perceptual_snapshot;
 use perceptual_codec::{
     encode_perceptual_snapshot_with_clock, read_perceptual_snapshot, write_perceptual_snapshot,
 };
-
 const REQUEST_RENEW_INTERVAL: Duration = Duration::from_millis(500);
 pub(crate) const REQUEST_LEASE_MS: i64 = 1_500;
 const WARMUP_LIMIT: Duration = Duration::from_secs(2);
@@ -150,12 +147,16 @@ pub struct AttackPairViewSnapshot {
 
 #[derive(Clone, Copy)]
 struct PostSpectrumReceipt {
+    read_started_at: Instant,
+    window: Option<PostSpectrumWindow>,
+}
+#[derive(Clone, Copy)]
+struct PostSpectrumWindow {
     identity: SnapshotIdentity,
     clock_revision: u64,
     end_samples: i64,
     written_at: Instant,
-    read_started_at: Instant,
-    window_valid: bool,
+    valid: bool,
 }
 #[derive(Clone)]
 struct PostSession {
@@ -175,7 +176,6 @@ struct PostSession {
     spectrum_scope: SpectrumScope,
     state_epoch_samples: Option<i64>,
 }
-
 #[derive(Clone)]
 struct PreSession {
     request_id: Uuid,

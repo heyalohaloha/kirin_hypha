@@ -12,6 +12,7 @@
 #include "AutomaticPairState.h"
 #include "HyphaCaptureStateNotification.h"
 #include "HostProcessClock.h"
+#include "HyphaSignalNativeCallback.h"
 #include "HyphaPlaybackIngressOwner.h"
 #include "local_blind/LocalBlindCaptureService.h"
 #include "local_blind/LocalBlindProductSession.h"
@@ -26,6 +27,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <optional>
 #include <vector>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "HyphaSignalStateContract.h"
@@ -299,6 +301,12 @@ public:
     enum class HostTransportReport : uint8_t { absent, stopped, playing };
     HostTransportReport hostTransportReport() const noexcept { return lastHostTransport.load (std::memory_order_acquire); }
     bool isHostRecording() const noexcept { return lastHostRecording.load (std::memory_order_acquire); }
+    // PRE and POST are compiled with different class layouts. The matched
+    // product pair must use a fixed native channel, not each other's objects.
+    bool signalUserCanStart() noexcept;
+    std::uint64_t signalUserGeneration() noexcept { return signalMeasureCallback.currentUserGeneration(); }
+    bool handleSignalUserAction (hypha::signal_measure::NativeCallback::UserAction, std::uint64_t) noexcept;
+
     std::uint64_t hostProcessHeartbeatValue() const noexcept
     {
         return hostProcessHeartbeat.load (std::memory_order_acquire);
@@ -381,9 +389,16 @@ private:
     void processComparisonPaths (juce::AudioBuffer<float>&, const hypha::HostProcessClock&,
                                  bool timelineActive,
                                  bool bypassed, bool nonRealtimeMode);
+    hypha::output_owner::States outputStatesRealtime (bool appCallback) noexcept;
    #if defined (KIRIN_HYPHA_APP_REF_TRIAL)
-    hypha::output_owner::States appOutputStatesRealtime() noexcept;
+    hypha::output_owner::States appOutputStatesRealtime() noexcept { return outputStatesRealtime (true); }
    #endif
+    hypha::signal_measure::NativeCallback signalMeasureCallback;
+    template <typename Sample>
+    bool processSignalNative (juce::AudioBuffer<Sample>&, const hypha::HostProcessClock&) noexcept;
+    std::optional<hypha::HostProcessClock> signalDoubleClock; // serial Audio Thread
+    bool signalFromNativeDouble = false;
+    std::uint64_t signalUserPressSequence = 0;
     const Role role;                                   // Pre or Post (selects enable + display name)
     hypha::local_blind::VST3HostContext nativeHostContext;
     mutable hypha::local_blind::HostClockProbe hostClockProbe;

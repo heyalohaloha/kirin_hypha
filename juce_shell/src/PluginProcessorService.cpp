@@ -136,6 +136,26 @@ std::uint8_t KirinHyphaProcessorBase::writeMeasureFile (std::uint64_t request, c
     return KIRIN_MEASURE_FILE_STALE;
 }
 
+bool KirinHyphaProcessorBase::signalUserCanStart() noexcept
+{
+    return role == Role::Post && outputStates() == 0 && signalMeasureCallback.controlReady();
+}
+
+bool KirinHyphaProcessorBase::handleSignalUserAction (
+    hypha::signal_measure::NativeCallback::UserAction action, std::uint64_t expectedGeneration) noexcept
+{
+    using Action = hypha::signal_measure::NativeCallback::UserAction;
+    if (role != Role::Post || expectedGeneration == 0 || expectedGeneration != signalUserGeneration()) return false;
+    if (action == Action::start)
+    {
+        if (! signalUserCanStart() || signalUserPressSequence == UINT64_MAX)
+            return false;
+        return signalMeasureCallback.userAction (action, ++signalUserPressSequence);
+    }
+    // Stop/release requests are allowed even while our output is held.
+    return signalMeasureCallback.userAction (action, 0);
+}
+
 void KirinHyphaProcessorBase::timerCallback()
 {
 #if ! KIRIN_HYPHA_PRE_DISPLAY
@@ -159,6 +179,9 @@ void KirinHyphaProcessorBase::timerCallback()
     if (role == Role::Post && postAppPort)
         postAppPort->observeHost (currentPostAppHostFacts());
    #endif
+    // PRE variants also observe the shared reclaim and retire their own slot.
+    if (signalMeasureCallback.hasPrepared()) signalMeasureCallback.serviceOwner();
+    signalMeasureCallback.collect();
     // B-126 + Logic stopped-state fix: non-RT enable poll on the message thread.
     if (! writesEnabled.load (std::memory_order_acquire)
         && enablePending.load (std::memory_order_acquire))
