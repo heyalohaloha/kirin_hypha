@@ -105,7 +105,10 @@ impl SpectrumCoordinator {
         if view.analysis_mode == AnalysisViewMode::Spectrum
             && view.status == SpectrumViewStatus::NoPair
             && view.post_spectrum.is_some()
-            && stateful_token != self.runtime.analysis_clock_token()
+            && (stateful_token != self.runtime.analysis_clock_token()
+                || !self
+                    .runtime
+                    .low_history_is_current(&view.post_spectrum_history))
         {
             view.status = SpectrumViewStatus::WarmingUp;
             view.post_spectrum = None;
@@ -270,7 +273,10 @@ impl SpectrumCoordinator {
             Ok(view) => view,
             Err(poisoned) => poisoned.into_inner(),
         };
-        if unpaired_token.is_some_and(|token| self.runtime.analysis_clock_token() != token) {
+        if unpaired_token.is_some_and(|token| {
+            self.runtime.analysis_clock_token() != token
+                || post_history.is_some_and(|history| !self.runtime.low_history_is_current(history))
+        }) {
             return false;
         }
         let continuing_spectrum = !reset_spectrum_timeline

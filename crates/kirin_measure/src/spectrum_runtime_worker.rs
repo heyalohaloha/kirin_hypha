@@ -171,9 +171,12 @@ impl SpectrumRuntime {
             self.applied_selection
                 .store(block.selection, Ordering::Release);
             let began = match mode {
-                AnalysisViewMode::Spectrum => {
-                    spectrum.begin_block(block.presentation_start_samples, generation)
-                }
+                AnalysisViewMode::Spectrum => self.begin_spectrum_ingress(
+                    spectrum,
+                    block.presentation_start_samples,
+                    generation,
+                    selection.scope,
+                ),
                 AnalysisViewMode::Perceptual => perceptual.as_mut().is_some_and(|analyzer| {
                     analyzer.begin_block(
                         block.presentation_start_samples,
@@ -217,8 +220,7 @@ impl SpectrumRuntime {
                     self.require_perceptual_rearm();
                 }
             }
-            self.spectrum_window_short
-                .store(spectrum.window_is_short(), Ordering::Release);
+            self.finish_spectrum_ingress(spectrum, selection.scope);
         }
     }
 
@@ -289,28 +291,6 @@ impl SpectrumRuntime {
             }
         }
         true
-    }
-
-    fn publish_spectrum(&self, frame: SpectrumFrame, stream_generation: u64, selection: u64) {
-        if !self.frame_is_current(&frame, stream_generation) {
-            return;
-        }
-        self.analyzed_frames.fetch_add(1, Ordering::Relaxed);
-        if let Ok(mut history) = self.history.lock() {
-            if self.frame_is_current(&frame, stream_generation) {
-                let identity = super::state::SnapshotIdentity {
-                    stream_generation,
-                    selection,
-                    clock_definition: self.clock_definition.load(Ordering::Acquire),
-                };
-                if history.identity != identity {
-                    history.value = super::SpectrumHistory::with_capacity();
-                }
-                let published = history.value.push(frame);
-                history.identity = identity;
-                history.spectrum_written_at = published.then(std::time::Instant::now);
-            }
-        }
     }
 
     fn publish_mid_side(

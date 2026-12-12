@@ -130,11 +130,10 @@ impl<'a> Budget<'a> {
         }
         // Count attempted JSON files too; repeated missing files cannot evade the work bound.
         self.stats.json_files += 1;
-        let Some(mut file) = self.open_existing(path, false)? else {
+        let Some((mut file, metadata)) = self.open_regular(path, false)? else {
             return Ok(None);
         };
-        let metadata = self.operation(|| file.metadata())?;
-        if !metadata.is_file() || metadata.len() > 65536 {
+        if metadata.len() > 65536 {
             return Err(Stop::Limit);
         }
         let length = metadata.len() as usize;
@@ -161,6 +160,14 @@ impl<'a> Budget<'a> {
         Ok(Some(bytes))
     }
     pub fn open_existing(&mut self, path: &Path, writable: bool) -> Result<Option<File>, Stop> {
+        self.open_regular(path, writable)
+            .map(|opened| opened.map(|(file, _)| file))
+    }
+    fn open_regular(
+        &mut self,
+        path: &Path,
+        writable: bool,
+    ) -> Result<Option<(File, fs::Metadata)>, Stop> {
         let before = self.operation(|| match fs::symlink_metadata(path) {
             Ok(value) => Ok(Some(value)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -172,7 +179,7 @@ impl<'a> Budget<'a> {
         if !before.is_file() {
             return Err(Stop::Uncertain);
         }
-        self.operation(|| {
+        let file = self.operation(|| {
             let mut options = OpenOptions::new();
             options.read(true).write(writable);
             #[cfg(unix)]
@@ -180,8 +187,29 @@ impl<'a> Budget<'a> {
                 use std::os::unix::fs::OpenOptionsExt;
                 options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
             }
-            options.open(path).map(Some)
-        })
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+                options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+            }
+            options.open(path)
+        })?;
+        // The menu and sole-candidate decision depend on the opened object,
+        // not just a prior check of its pathname. Charge this metadata read.
+        let metadata = self.operation(|| file.metadata())?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(Stop::Uncertain);
+            }
+        }
+        if !metadata.is_file() {
+            return Err(Stop::Uncertain);
+        }
+        Ok(Some((file, metadata)))
     }
     pub fn locked(&mut self, path: &Path) -> Result<bool, Stop> {
         let Some(file) = self.open_existing(path, true)? else {

@@ -45,6 +45,10 @@ impl SpectrumAssembler {
         }
     }
 
+    pub(super) fn segment(&self) -> u64 {
+        self.continuity
+    }
+
     pub(super) fn window_is_short(&self) -> bool {
         self.filled < self.window_size
     }

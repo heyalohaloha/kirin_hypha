@@ -42,6 +42,8 @@ mod worker;
 
 #[path = "spectrum_runtime_ingress.rs"]
 mod ingress;
+#[path = "spectrum_runtime_low_segment.rs"]
+mod low_segment;
 #[path = "spectrum_runtime_state.rs"]
 mod state;
 pub use ingress::{SpectrumClockKind, SpectrumInputClock};
@@ -86,6 +88,8 @@ pub struct SpectrumRuntime {
     selection_update: Mutex<()>,
     spectrum_scope_edge: AtomicU64,
     spectrum_window_short: AtomicBool,
+    low_segment: AtomicU64,
+    low_history_continuity: AtomicU64,
     analysis_commands: AnalysisCommands,
     requested_perceptual_state_epoch: AtomicI64,
     applied_selection: AtomicU64,
@@ -148,6 +152,8 @@ impl SpectrumRuntime {
             analysis_commands: AnalysisCommands::new(initial_selection.generation),
             spectrum_scope_edge: AtomicU64::new(0),
             spectrum_window_short: AtomicBool::new(false),
+            low_segment: AtomicU64::new(0),
+            low_history_continuity: AtomicU64::new(0),
             requested_perceptual_state_epoch: AtomicI64::new(NO_PRESENTATION_POSITION),
             applied_selection: AtomicU64::new(0),
             stream_generation: AtomicU64::new(1),
