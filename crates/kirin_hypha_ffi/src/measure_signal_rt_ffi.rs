@@ -8,7 +8,8 @@ use crate::measure_display_ffi::post_capture::PostObservedBlock;
 use kirin_measure::{
     measure_probe_gate::{
         qualification::{ProbeCallbackFormat, ProbePrecision, QualifiedProbeFormat},
-        BlockEvidence, HostFormat, ProbeRenderClock, ProbeRunBinding, Route, Transport, Wrapper,
+        BlockEvidence, HostFormat, ProbeOutputSample, ProbeRenderClock, ProbeRunBinding, Route,
+        Transport, Wrapper,
     },
     measure_probe_post_mute::PostMuteStatus,
     measure_probe_write::WriteResult,
@@ -112,14 +113,14 @@ fn tri(value: u8) -> Option<bool> {
     }
 }
 
-fn addresses(ptr: *const f32, count: usize) -> Option<(usize, usize)> {
+fn addresses<Sample>(ptr: *const Sample, count: usize) -> Option<(usize, usize)> {
     if ptr.is_null() || !ptr.is_aligned() || !(1..=8192).contains(&count) {
         return None;
     }
     let start = ptr as usize;
     Some((
         start,
-        start.checked_add(count.checked_mul(size_of::<f32>())?)?,
+        start.checked_add(count.checked_mul(size_of::<Sample>())?)?,
     ))
 }
 
@@ -128,13 +129,13 @@ fn overlaps(a: (usize, usize), b: (usize, usize)) -> bool {
 }
 
 // Safety: the caller owns initialized, writable, live buffers for the block.
-unsafe fn outputs<'a>(
-    first: *mut f32,
-    second: *mut f32,
+unsafe fn outputs<'a, Sample: ProbeOutputSample>(
+    first: *mut Sample,
+    second: *mut Sample,
     frames: usize,
     channels: usize,
     independent_input: Option<(usize, usize)>,
-) -> Option<[&'a mut [f32]; 2]> {
+) -> Option<[&'a mut [Sample]; 2]> {
     if !(1..=4096).contains(&frames) || !(1..=2).contains(&channels) {
         return None;
     }
@@ -186,6 +187,48 @@ pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_block(
     second: *mut f32,
     written_frames: *mut u32,
 ) -> u8 {
+    unsafe {
+        native_pre_block(
+            port,
+            facts,
+            first,
+            second,
+            written_frames,
+            ProbePrecision::Float,
+        )
+    }
+}
+
+/// # Safety
+/// The serial native double callback owns its actual outputs and live port.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_block_f64(
+    port: *mut KirinSignalPreRt,
+    facts: *const KirinSignalRtFacts,
+    first: *mut f64,
+    second: *mut f64,
+    written_frames: *mut u32,
+) -> u8 {
+    unsafe {
+        native_pre_block(
+            port,
+            facts,
+            first,
+            second,
+            written_frames,
+            ProbePrecision::Double,
+        )
+    }
+}
+
+unsafe fn native_pre_block<Sample: ProbeOutputSample>(
+    port: *mut KirinSignalPreRt,
+    facts: *const KirinSignalRtFacts,
+    first: *mut Sample,
+    second: *mut Sample,
+    written_frames: *mut u32,
+    expected_precision: ProbePrecision,
+) -> u8 {
     if let Some(output) = unsafe { written_frames.as_mut() } {
         *output = 0;
     }
@@ -196,7 +239,10 @@ pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_block(
         invalidate_pre_block(&mut port.0);
         return INVALID_BUFFER;
     };
-    let Some(observed) = facts.observed() else {
+    let Some(observed) = facts
+        .observed()
+        .filter(|observed| observed.format.precision == expected_precision)
+    else {
         invalidate_pre_block(&mut port.0);
         return INVALID_BUFFER;
     };
@@ -259,6 +305,32 @@ pub unsafe extern "C" fn kirin_hypha_signal_post_rt_block(
     first: *mut f32,
     second: *mut f32,
 ) -> u8 {
+    unsafe { native_post_block(port, facts, original, first, second, ProbePrecision::Float) }
+}
+
+/// # Safety
+/// The serial native double callback owns its actual outputs and live port.
+/// The original is a separate f32 representation for analysis, not an
+/// output buffer or an independent physical silence witness.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_signal_post_rt_block_f64(
+    port: *mut KirinSignalPostRt,
+    facts: *const KirinSignalRtFacts,
+    original: *const f32,
+    first: *mut f64,
+    second: *mut f64,
+) -> u8 {
+    unsafe { native_post_block(port, facts, original, first, second, ProbePrecision::Double) }
+}
+
+unsafe fn native_post_block<Sample: ProbeOutputSample>(
+    port: *mut KirinSignalPostRt,
+    facts: *const KirinSignalRtFacts,
+    original: *const f32,
+    first: *mut Sample,
+    second: *mut Sample,
+    expected_precision: ProbePrecision,
+) -> u8 {
     let Some(port) = (unsafe { port.as_mut() }) else {
         return PASSIVE;
     };
@@ -266,7 +338,10 @@ pub unsafe extern "C" fn kirin_hypha_signal_post_rt_block(
     let Some(facts) = (unsafe { facts.as_ref() }) else {
         return reject_post(port);
     };
-    let Some(observed) = facts.observed() else {
+    let Some(observed) = facts
+        .observed()
+        .filter(|observed| observed.format.precision == expected_precision)
+    else {
         return reject_post(port);
     };
     let channels = usize::from(facts.channels);

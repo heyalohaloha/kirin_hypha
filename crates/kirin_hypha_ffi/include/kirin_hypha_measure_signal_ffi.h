@@ -49,6 +49,13 @@ uint8_t kirin_hypha_signal_pre_rt_block(
 uint8_t kirin_hypha_signal_post_rt_block(
     KirinSignalPostRt *port, const KirinSignalRtFacts *facts,
     const float *original, float *first, float *second);
+/* Double path clears/writes the actual doubles before returning a receipt. */
+uint8_t kirin_hypha_signal_pre_rt_block_f64(
+    KirinSignalPreRt *port, const KirinSignalRtFacts *facts, double *first, double *second,
+    uint32_t *written_frames);
+uint8_t kirin_hypha_signal_post_rt_block_f64(
+    KirinSignalPostRt *port, const KirinSignalRtFacts *facts,
+    const float *original, double *first, double *second);
 #ifdef __cplusplus
 }
 #endif
