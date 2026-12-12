@@ -167,9 +167,7 @@ impl WatchMetadata {
                 }
                 (3, attempt) => {
                     let (id, since) = row
-                        .reference_match
-                        .as_ref()
-                        .and_then(|r| r.expired)
+                        .last_expired_reference_handoff
                         .filter(|(id, _)| *id == attempt)
                         .unwrap_or((attempt, now));
                     if now.saturating_duration_since(since) >= FAILED_HANDOFF_LIFETIME {
@@ -201,7 +199,13 @@ impl WatchMetadata {
             }))
         });
         if next.is_some() || row.reference_match.is_some() {
-            Arc::make_mut(&mut row).reference_match = next;
+            let row = Arc::make_mut(&mut row);
+            if let Some(expired) = next.as_ref().and_then(|value| value.expired) {
+                // Clearing a projection (hidden/Blind/source edit) must not renew
+                // the lifetime when the same controller attempt is visible again.
+                row.last_expired_reference_handoff = Some(expired);
+            }
+            row.reference_match = next;
         }
     }
 }
