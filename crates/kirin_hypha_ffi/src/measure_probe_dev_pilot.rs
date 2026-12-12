@@ -1,5 +1,6 @@
 //! Validate an actual PRE pilot against the independently recorded POST span.
 use super::*;
+use kirin_measure::measure_probe_gate::ProbeSpanExpectation;
 
 impl DevMeasureProbeReservation {
     /// Non-RT worker: inspect one actual initial safety pilot, independently
@@ -14,10 +15,7 @@ impl DevMeasureProbeReservation {
         max_lag: usize,
     ) -> Result<PilotTake, DelayError> {
         let trial = emitted.trial();
-        if !captured
-            .binding()
-            .accepts(self.binding.ticket, self.binding.trial)
-            || trial != self.binding.trial
+        if captured.binding() != self.binding
             || channel >= captured.channels()
             || captured.sample_rate_hz() != self.sample_rate_hz
             || max_lag > self.sample_rate_hz as usize * 2
@@ -26,36 +24,24 @@ impl DevMeasureProbeReservation {
             return Err(DelayError::NoProof);
         }
         let post_host = captured.host_span().ok_or(DelayError::NoProof)?;
-        let (pre_start, pre_end) = emitted.range();
-        // Different POST capture IDs are not independent PRE writes. Neither
-        // a duplicate span nor a transport seek may become a second repeat.
-        if self.last_observed_pre_span.is_some_and(|(prior, end)| {
-            pre_start.source != prior.source
-                || pre_start.clock_id != prior.clock_id
-                || pre_start.epoch != prior.epoch
-                || pre_start.position < end
-        }) {
-            return Err(DelayError::NoProof);
+        let offset = ProbeSpanExpectation {
+            binding: self.binding,
+            prior: self.last_observed_pre_span,
+            frame_count: self.reference.samples().len(),
+            program_digest: self.initial_program,
         }
-        if post_host.source != pre_start.source
-            || post_host.clock_id != pre_start.clock_id
-            || post_host.epoch != pre_start.epoch
-        {
-            return Err(DelayError::NoProof);
-        }
-        if pre_end.checked_sub(pre_start.position) != Some(self.reference.samples().len() as i64)
-            || !emitted.matches_program_digest(self.initial_program)
-        {
-            return Err(DelayError::NoProof);
-        }
+        .pre_offset(
+            emitted,
+            ProbeRenderClock {
+                source: post_host.source,
+                clock_id: post_host.clock_id,
+                epoch: post_host.epoch,
+                position: post_host.start,
+            },
+        )
+        .ok_or(DelayError::NoProof)?;
         let pilot = &self.initial_pilot;
-        // Align the search to where the PRE actually emitted, with a
-        // bounded lag budget. Never construct missing samples at an edge.
-        let offset = pre_start
-            .position
-            .checked_sub(post_host.start)
-            .and_then(|n| usize::try_from(n).ok())
-            .ok_or(DelayError::NoProof)?;
+        // Align the search to where the PRE actually emitted. Never pad missing samples.
         if offset > max_pre_roll {
             return Err(DelayError::NoProof);
         }

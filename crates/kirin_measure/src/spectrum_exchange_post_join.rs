@@ -71,6 +71,9 @@ impl SpectrumCoordinator {
         let clock_mismatch = spectrum_remote
             .as_ref()
             .is_some_and(|snapshot| Some(snapshot.clock_kind) != spectrum_clock_kind);
+        let legacy_spectrum_peer = spectrum_remote
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.history.lap_origin().is_none());
         let spectrum_remote = spectrum_remote
             .filter(|snapshot| Some(snapshot.clock_kind) == spectrum_clock_kind)
             .map(|snapshot| snapshot.history);
@@ -115,6 +118,13 @@ impl SpectrumCoordinator {
         }) else {
             return false;
         };
+        // The PRE file read and the session recheck can cross a FULL lease.
+        // A caller's earlier tick time is not evidence that the receipt is fresh.
+        let now = if session.analysis_mode == AnalysisViewMode::Spectrum {
+            now.max(self.clock_now())
+        } else {
+            now
+        };
         if current.started_at.is_none() {
             current.started_at = Some(now);
         }
@@ -146,6 +156,20 @@ impl SpectrumCoordinator {
             if !self.runtime.spectrum_clock_is_current(clock_revision) {
                 return false;
             }
+        }
+        if legacy_spectrum_peer {
+            // 05 and 06 do not prove a transport origin. Do not renew or retain
+            // a paired difference from their locally numbered windows.
+            current.last_presented_at = None;
+            current.last_presented_end_samples = None;
+            current.spectrum_wrap = None;
+            current.post_spectrum_receipt = receipt;
+            self.store_spectrum_view(
+                SpectrumViewStatus::Unavailable,
+                None,
+                spectrum_local.as_ref(),
+            );
+            return true;
         }
         if session.analysis_mode == AnalysisViewMode::Spectrum {
             if let Some(identity) = busy {

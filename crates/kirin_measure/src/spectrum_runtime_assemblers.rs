@@ -1,3 +1,4 @@
+use super::state::SpectrumLapOrigin;
 use crate::absolute_timeline::{
     AbsoluteContinuousAnalyzer, AbsoluteFrame, ABSOLUTE_HISTORY_SECONDS,
 };
@@ -22,6 +23,7 @@ pub(super) struct SpectrumAssembler {
     generation: u64,
     continuity: u64,
     transport_lap: u64,
+    lap_origin: uuid::Uuid,
 }
 
 impl SpectrumAssembler {
@@ -44,6 +46,7 @@ impl SpectrumAssembler {
             generation: 0,
             continuity: crate::spectrum_mid_side::next_mid_side_continuity(),
             transport_lap: 0,
+            lap_origin: uuid::Uuid::new_v4(),
         }
     }
 
@@ -53,6 +56,13 @@ impl SpectrumAssembler {
 
     pub(super) fn transport_lap(&self) -> u64 {
         self.transport_lap
+    }
+
+    pub(super) fn lap_origin(&self) -> SpectrumLapOrigin {
+        SpectrumLapOrigin {
+            origin: self.lap_origin,
+            lap: self.transport_lap,
+        }
     }
 
     pub(super) fn window_is_short(&self) -> bool {
@@ -68,12 +78,13 @@ impl SpectrumAssembler {
             self.reset();
             self.generation = generation;
         } else if let Some(previous) = self.next_position.filter(|&next| next != start) {
-            let lap = self
-                .transport_lap
-                .saturating_add(u64::from(start < previous));
-            self.reset();
+            if start < previous {
+                self.reset_window();
+                self.transport_lap = self.transport_lap.saturating_add(1);
+            } else {
+                self.reset();
+            }
             self.generation = generation;
-            self.transport_lap = lap;
         }
         self.next_position = Some(start);
         true
@@ -142,8 +153,13 @@ impl SpectrumAssembler {
     }
 
     pub(super) fn reset(&mut self) {
-        self.continuity = crate::spectrum_mid_side::next_mid_side_continuity();
+        self.reset_window();
         self.transport_lap = 0;
+        self.lap_origin = uuid::Uuid::new_v4();
+    }
+
+    fn reset_window(&mut self) {
+        self.continuity = crate::spectrum_mid_side::next_mid_side_continuity();
         self.write_index = 0;
         self.filled = 0;
         self.next_position = None;

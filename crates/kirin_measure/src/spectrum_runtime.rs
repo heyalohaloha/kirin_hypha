@@ -53,7 +53,8 @@ pub use state::{
     SPECTRUM_HISTORY_CAPACITY,
 };
 pub(crate) use state::{
-    SnapshotIdentity, SpectrumHistoryRead, WatchSpectrumFrames, WatchSpectrumProof,
+    SnapshotIdentity, SpectrumHistoryRead, SpectrumLapOrigin, WatchSpectrumFrames,
+    WatchSpectrumProof,
 };
 
 // Two time-normalized apertures cover worker scheduling jitter. The ring exists even while hidden,

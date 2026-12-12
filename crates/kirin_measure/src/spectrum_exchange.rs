@@ -56,7 +56,9 @@ use crate::spectrum::{AnalysisViewMode, SpectrumChannelMode, SpectrumDifference,
 use crate::spectrum_exchange_worker::SpectrumExchangeWorker;
 #[cfg(test)]
 use crate::spectrum_runtime::SpectrumClockKind;
-use crate::spectrum_runtime::{SnapshotIdentity, SpectrumHistory, SpectrumRuntime};
+use crate::spectrum_runtime::{
+    SnapshotIdentity, SpectrumHistory, SpectrumLapOrigin, SpectrumRuntime,
+};
 use crate::{AttackHistory, AttackPairEvent, AttackRuntime};
 use attack_codec::{
     encode_attack_observation_snapshot, read_attack_snapshot, remove_attack_snapshot,
@@ -204,7 +206,7 @@ pub struct SpectrumCoordinator {
     post_session: Mutex<Option<PostSession>>,
     pre_session: Mutex<Option<PreSession>>,
     pre_request_read_revision: AtomicU64,
-    pre_spectrum_publication: Mutex<Option<((u64, u64), u64)>>,
+    pre_spectrum_publication: Mutex<Option<((u64, u64), SpectrumLapOrigin)>>,
     post_spectrum_clock_revision: AtomicU64,
     post_stateful_clock_revision: AtomicU64,
     post_stateful_stream_generation: AtomicU64,

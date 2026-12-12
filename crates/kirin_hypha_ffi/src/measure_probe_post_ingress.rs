@@ -10,7 +10,7 @@ use std::{
     time::Instant,
 };
 
-use super::ProbeRunBinding;
+use kirin_measure::measure_probe_gate::ProbeRunBinding;
 use kirin_measure::{
     measure_probe_gate::{ProbeRenderClock, Route},
     measure_probe_post_mute::{PostCaptureClear, PostMute, PostOutputReceipt},
@@ -25,7 +25,7 @@ const RECEIVED: u8 = 3;
 const MAX_CALLBACK_FRAMES: usize = 4096;
 const BUFFERED_CALLBACKS: usize = 8;
 
-pub(super) struct PostRepeatLease {
+pub(crate) struct PostRepeatLease {
     phase: AtomicU8,
     owner_live: Arc<AtomicBool>,
     deadline: Instant,
@@ -37,7 +37,7 @@ pub(super) struct PostRepeatLease {
     clock_source: AtomicU8,
 }
 
-pub(super) enum RepeatProgress {
+pub(crate) enum RepeatProgress {
     Active,
     Ended { complete: bool },
 }
@@ -65,7 +65,7 @@ impl PostRepeatLease {
         }
     }
 
-    pub(super) fn progress(&self) -> RepeatProgress {
+    pub(crate) fn progress(&self) -> RepeatProgress {
         self.expire();
         let phase = self.phase.load(Ordering::Acquire);
         if matches!(phase, OPEN | SEALED) {
@@ -165,7 +165,7 @@ pub enum PostCapturePoll {
 
 /// Non-RT only, for one exact repeat and its POST processor. Read and write
 /// must never share a thread. Retire both halves off the audio thread.
-pub(super) fn prepare(
+pub(crate) fn prepare(
     binding: ProbeRunBinding,
     capture_id: NonZeroU64,
     channels: usize,
@@ -326,7 +326,7 @@ impl PostIngress {
             return false;
         }
         let Some(clock) = cleared_output.confirmed_clock(
-            self.binding.trial.route,
+            self.binding.trial().route,
             self.rate,
             callback_ns,
             frames as u32,
@@ -398,7 +398,17 @@ impl PostIngress {
     /// An explicit interruption poisons any unfinished delivery, including a
     /// producer-sealed packet the worker has not yet claimed.
     pub fn cancel(&mut self) {
-        self.state.invalidate_unreceived();
+        // This is the unique producer: only it can move OPEN to SEALED.
+        // A concurrent receiver or expiry can only reach a terminal phase.
+        let phase = self.state.phase.load(Ordering::Acquire);
+        if matches!(phase, OPEN | SEALED) {
+            let _ = self.state.phase.compare_exchange(
+                phase,
+                INVALID,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
     }
 }
 
@@ -414,7 +424,7 @@ impl Drop for PostIngress {
 }
 
 impl PostCaptureReader {
-    pub(super) fn lease_live(&self, lease: &Arc<PostRepeatLease>) -> Option<bool> {
+    pub(crate) fn lease_live(&self, lease: &Arc<PostRepeatLease>) -> Option<bool> {
         Arc::ptr_eq(&self.state, lease).then(|| Instant::now() < self.state.deadline)
     }
 }

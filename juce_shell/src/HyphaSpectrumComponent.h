@@ -250,6 +250,32 @@ private:
     std::unique_ptr<spectrum_focus::FocusTrailHistory> focusTrail;
     bool haveSnapshot = false;
     bool havePendingSnapshot = false;
+    // History authority is independent of zero/missing display receipts.
+    uint64_t acceptedPostHistory = 0, acceptedDeltaHistory = 0;
+    bool acceptHistoryContinuities (uint64_t post, uint64_t delta) noexcept
+    {
+        const bool postChanged = post != 0 && post != acceptedPostHistory;
+        const bool deltaChanged = delta != 0 && delta != acceptedDeltaHistory;
+        if (postChanged)
+        {
+            if (acceptedPostHistory != 0) { absoluteHistory.clear(); peakFall.clear(); }
+            acceptedPostHistory = post;
+        }
+        if (deltaChanged)
+        {
+            if (acceptedDeltaHistory != 0 && focusTrail != nullptr) focusTrail->clear();
+            acceptedDeltaHistory = delta;
+        }
+        return postChanged || deltaChanged;
+    }
+    static uint32_t latestHistorySegment (const KirinSpectrumBatch& batch, uint32_t lower) noexcept
+    {
+        auto head = batch.count - 1u;
+        while (head > lower && static_cast<uint64_t> (batch.frames[head].presentation_end_samples)
+            - static_cast<uint64_t> (batch.frames[head - 1u].presentation_end_samples) <= batch.latest.sample_rate / 20u)
+            --head;
+        return head;
+    }
     uint64_t spectrumContinuity = 0;
     bool haveInteractionDefinition = false;
     bool curveDirty = false;

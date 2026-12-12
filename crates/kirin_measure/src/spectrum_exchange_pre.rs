@@ -195,16 +195,16 @@ impl SpectrumCoordinator {
         };
         let clock = self.runtime.analysis_clock_token();
         let mut completed = None;
-        let spectrum_current = |completed: Option<(u64, bool, Option<Instant>)>| {
+        let spectrum_current = |completed: Option<(SpectrumLapOrigin, bool, Option<Instant>)>| {
             let Some((lap, full, written_at)) = completed else {
                 return false;
             };
             let live_lap = self.runtime.spectrum_transport_lap();
             self.runtime.spectrum_clock_is_current(clock.0)
                 && self.runtime.analysis_clock_token() == clock
-                && (live_lap == lap
+                && (live_lap == lap.lap
                     || (full
-                        && lap.checked_add(1) == Some(live_lap)
+                        && lap.lap.checked_add(1) == Some(live_lap)
                         && written_at.is_some_and(|at| {
                             self.clock_now().saturating_duration_since(at) < PRESENTATION_HOLD
                         })))
@@ -224,7 +224,7 @@ impl SpectrumCoordinator {
                     return true;
                 };
                 completed = history
-                    .transport_lap()
+                    .lap_origin()
                     .zip(history.newest())
                     .map(|(lap, frame)| {
                         (

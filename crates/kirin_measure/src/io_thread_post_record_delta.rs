@@ -9,6 +9,7 @@ use crate::{MeterDeltaHistoryExchange, MeterHistoryResolution};
 pub(super) struct RecordDeltaCache {
     generation: Option<u64>,
     span: Option<TimeSourceSpan>,
+    pre_span: Option<TimeSourceSpan>,
     exact: Option<([Option<f64>; 4], Option<f64>)>,
 }
 
@@ -30,19 +31,36 @@ impl RecordDeltaCache {
             .as_ref()
             .filter(|view| view.reason == TimeComparisonReason::Active)
             .and_then(|view| view.point.as_ref());
-        self.select(generation, legacy, point, boundary)
+        let pre_span = view
+            .as_ref()
+            .map(|view| view.pre_span)
+            .filter(|span| span.valid());
+        self.select_with_pre_span(generation, legacy, point, boundary, pre_span)
     }
 
+    #[cfg(test)]
     fn select(
+        &mut self,
+        generation: u64,
+        legacy: DeltaResult,
+        point: Option<&crate::meter_session::time_observation::TimeRawPoint>,
+        boundary: Option<RecordDeltaBoundary>,
+    ) -> DeltaResult {
+        self.select_with_pre_span(generation, legacy, point, boundary, None)
+    }
+
+    fn select_with_pre_span(
         &mut self,
         generation: u64,
         mut legacy: DeltaResult,
         point: Option<&crate::meter_session::time_observation::TimeRawPoint>,
         boundary: Option<RecordDeltaBoundary>,
+        pre_span: Option<TimeSourceSpan>,
     ) -> DeltaResult {
         if self.generation != Some(generation) {
             self.generation = Some(generation);
             self.span = None;
+            self.pre_span = None;
             self.exact = None;
         }
         // Keep the last exact point only within this admitted measurement span.
@@ -50,6 +68,14 @@ impl RecordDeltaCache {
         if let Some(boundary) = boundary {
             if self.span != Some(boundary.span) {
                 self.span = Some(boundary.span);
+                self.exact = None;
+            }
+        }
+        // A comparison snapshot can prove a new PRE span before a new exact pair.
+        // Its default span (or a busy read with no snapshot) proves nothing.
+        if let Some(pre_span) = pre_span {
+            if self.pre_span != Some(pre_span) {
+                self.pre_span = Some(pre_span);
                 self.exact = None;
             }
         }

@@ -226,6 +226,12 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
     // must replace a previously active delta instead of being rejected with the batch.
     if (! latestValid || batch.count == 0u)
     {
+        if ((latestValid || pairingLoopBlock == live_compare::LoopPairingBlock::auCycle)
+            && validSnapshot (batch.latest, true)
+            && acceptHistoryContinuities (postContinuity, latestValid && ! absoluteObservation ? deltaContinuity : 0u))
+        {
+            haveSnapshot = false; resumeCurve = false; markedContinuity = 0;
+        }
         setSnapshot (batch.latest);
         return;
     }
@@ -274,23 +280,18 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
     if (resumeCurve && pendingValid && ! continuityChanged && ! definitionChanged
         && batch.latest.presentation_end_samples <= pendingSnapshot.presentation_end_samples)
         return;
-    uint32_t first = firstInBatch;
-    if (continuityChanged || ! pendingValid || definitionChanged || presentationMovedBackwards)
+    const auto head = latestHistorySegment (batch, firstInBatch);
+    const bool historyChanged = acceptHistoryContinuities (postContinuity, absoluteObservation ? 0u : deltaContinuity);
+    uint32_t first = historyChanged ? head : firstInBatch;
+    if (historyChanged || continuityChanged || ! pendingValid || definitionChanged || presentationMovedBackwards)
     {
         peakReadout.clear();
-        if (continuityChanged) haveSnapshot = false;
+        if (historyChanged || continuityChanged) { haveSnapshot = false; resumeCurve = false; }
         KIRIN_FREQ_CADENCE(batchSeed);
-        setSnapshot (batch.frames[firstInBatch]);
+        setSnapshot (batch.frames[first++]);
         spectrumContinuity = continuity;
         markedContinuity = 0; // Keep local MARK, retire its Watch receipt on a new segment.
-        // The rolling display batch can include older measured segments.
-        // Watch's one continuity ID names only the newest segment.
-        auto head = batch.count - 1u;
-        while (head > firstInBatch && static_cast<uint64_t> (batch.frames[head].presentation_end_samples)
-            - static_cast<uint64_t> (batch.frames[head - 1u].presentation_end_samples) <= batch.latest.sample_rate / 20u)
-            --head;
         watchSegmentStart = batch.frames[head].presentation_end_samples;
-        first = firstInBatch + 1u;
     }
     for (uint32_t index = first; index < batch.count; ++index)
     {
@@ -302,9 +303,9 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
         }
         else { KIRIN_FREQ_CADENCE(batchOldSkip); }
     }
-    if (continuityChanged)
+    if (historyChanged || continuityChanged)
     {
-        // Recover all measured history first, then seed the drawing from the current segment.
+        // Recover this measured segment first, then seed the drawing from the current segment.
         // History rejects this duplicate endpoint; a new identity still resets identical curves.
         peakReadout.clear();
         haveSnapshot = false;
@@ -403,7 +404,7 @@ void SpectrumComponent::clearSnapshot()
     clearInteractionState();
     haveSnapshot = false;
     havePendingSnapshot = false;
-    spectrumContinuity = 0;
+    acceptedPostHistory = acceptedDeltaHistory = spectrumContinuity = 0;
     curveDirty = false;
     numericDirty = false;
     hoverNeedsRepaint = false;

@@ -8,6 +8,10 @@ use std::sync::{
 };
 use std::{io, num::NonZeroU32};
 
+#[path = "measure_probe_post_ingress.rs"]
+pub mod post_capture;
+#[path = "measure_signal_worker.rs"]
+mod signal_worker;
 use crate::measure_export_ffi::{MeasureFileRequest, MeasureFileRequests};
 use kirin_measure::measure_completed_document::{
     completed_local_document, CompletedDocumentError, CompletedLocalMeasurement,
@@ -19,6 +23,7 @@ use kirin_measure::measure_result_owner::adapter::{
     WorkerEvent,
 };
 use kirin_measure::measure_result_owner::{MeasureRunContext, MeasureTicket};
+pub use signal_worker::{SignalMeasureWorker, SignalRepeat, SignalWorkerTurn};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SoundViewUnavailable {
@@ -58,6 +63,7 @@ type PendingResult = (MeasureTicket, Receiver<TerminalResult>, Arc<AtomicBool>);
 /// Single-use completion endpoint for one specific local, non-RT worker.
 /// Its endpoint cannot provide or substitute a ticket.
 pub struct MeasureCompletion {
+    ticket: MeasureTicket,
     send: SyncSender<TerminalResult>,
     context: MeasureRunContext,
     planned_points: NonZeroU32,
@@ -126,6 +132,7 @@ impl KirinMeasureDisplayOwner {
         let active = Arc::new(AtomicBool::new(true));
         self.pending = Some((ticket, receive, Arc::clone(&active)));
         Some(MeasureCompletion {
+            ticket,
             send,
             context,
             planned_points,

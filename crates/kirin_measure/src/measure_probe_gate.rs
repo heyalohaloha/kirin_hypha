@@ -1,4 +1,8 @@
 //! MEASURE U01: a no-I/O, no-allocation gate. It never writes any audio.
+#[path = "measure_probe_capture_proof.rs"]
+mod capture_proof;
+pub use capture_proof::{ProbeRunBinding, ProbeSpanExpectation};
+
 const SILENCE_PEAK: f32 = 1.0e-6; // strictly below -120 dBFS
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

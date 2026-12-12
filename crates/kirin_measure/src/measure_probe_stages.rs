@@ -46,6 +46,7 @@ pub struct ProbeStages {
     limit_cdbfs: i16,
     state: StageState,
     last_press: u64,
+    completed_trial: Option<Trial>,
 }
 
 impl ProbeStages {
@@ -81,11 +82,18 @@ impl ProbeStages {
                 peak_cdbfs: (-6_000i16).min(limit_cdbfs),
             }),
             last_press: 0,
+            completed_trial: None,
         })
     }
 
     pub fn state(&self) -> StageState {
         self.state
+    }
+
+    pub fn completed_trial(&self) -> Option<Trial> {
+        (self.state == StageState::Complete)
+            .then_some(self.completed_trial)
+            .flatten()
     }
 
     /// An explicit, increasing user press, valid for only the expected stage.
@@ -165,6 +173,7 @@ impl ProbeStages {
             self.state = StageState::Stopped(reason);
         } else if expected.ordinal >= 4 && expected.peak_cdbfs == self.limit_cdbfs {
             self.state = StageState::Complete;
+            self.completed_trial = Some(expected);
         } else {
             let next_level = match expected.ordinal {
                 1 => -4_000,

@@ -11,10 +11,13 @@ use crate::spectrum::{
     SpectrumChannelMode, SpectrumFrame, SpectrumLayout, SPECTRUM_BAND_COUNT,
     SPECTRUM_SCHEMA_VERSION,
 };
-use crate::spectrum_runtime::{SpectrumClockKind, SpectrumHistory, SPECTRUM_HISTORY_CAPACITY};
+use crate::spectrum_runtime::{
+    SpectrumClockKind, SpectrumHistory, SpectrumLapOrigin, SPECTRUM_HISTORY_CAPACITY,
+};
 
 // Old readers must reject project-clock facts instead of assuming presentation coordinates.
-const SNAPSHOT_MAGIC: &[u8; 8] = b"KHSPEC06";
+const SNAPSHOT_MAGIC: &[u8; 8] = b"KHSPEC07";
+const LAP_ONLY_SNAPSHOT_MAGIC: &[u8; 8] = b"KHSPEC06";
 const LEGACY_SNAPSHOT_MAGIC: &[u8; 8] = b"KHSPEC05";
 pub(super) const SNAPSHOT_MAX_BYTES: u64 = 16_384;
 
@@ -63,8 +66,13 @@ pub(super) fn encode_snapshot(
     history: &SpectrumHistory,
 ) -> Vec<u8> {
     let frame_count = history.frames().len().min(u16::MAX as usize) as u16;
-    let mut bytes = Vec::with_capacity(52 + frame_count as usize * (36 + SPECTRUM_BAND_COUNT * 4));
-    bytes.extend_from_slice(SNAPSHOT_MAGIC);
+    let origin = history.lap_origin();
+    let mut bytes = Vec::with_capacity(68 + frame_count as usize * (36 + SPECTRUM_BAND_COUNT * 4));
+    bytes.extend_from_slice(if origin.is_some() {
+        SNAPSHOT_MAGIC
+    } else {
+        LAP_ONLY_SNAPSHOT_MAGIC
+    });
     bytes.extend_from_slice(&SPECTRUM_SCHEMA_VERSION.to_le_bytes());
     bytes.extend_from_slice(&(SPECTRUM_BAND_COUNT as u16).to_le_bytes());
     bytes.extend_from_slice(
@@ -106,13 +114,17 @@ pub(super) fn encode_snapshot(
         }
     }
     bytes.extend_from_slice(&history.transport_lap().unwrap_or(u64::MAX).to_le_bytes());
+    if let Some(origin) = origin {
+        bytes.extend_from_slice(origin.origin.as_bytes());
+    }
     bytes
 }
 
 pub(super) fn decode_snapshot(bytes: &[u8]) -> Option<DecodedSnapshot> {
     let mut cursor = Cursor::new(bytes);
     let magic = cursor.take(8)?;
-    let has_lap = magic == SNAPSHOT_MAGIC;
+    let has_origin = magic == SNAPSHOT_MAGIC;
+    let has_lap = has_origin || magic == LAP_ONLY_SNAPSHOT_MAGIC;
     (has_lap || magic == LEGACY_SNAPSHOT_MAGIC).then_some(())?;
     (cursor.u16()? == SPECTRUM_SCHEMA_VERSION).then_some(())?;
     (cursor.u16()? as usize == SPECTRUM_BAND_COUNT).then_some(())?;
@@ -187,7 +199,13 @@ pub(super) fn decode_snapshot(bytes: &[u8]) -> Option<DecodedSnapshot> {
     } else {
         None
     };
-    history.set_wire_transport_lap(lap);
+    if has_origin {
+        let origin = Uuid::from_slice(cursor.take(16)?).ok()?;
+        let lap = lap.filter(|_| !origin.is_nil())?;
+        history.set_lap_origin(SpectrumLapOrigin { origin, lap });
+    } else {
+        history.set_wire_transport_lap(lap);
+    }
     (cursor.remaining() == 0).then_some(DecodedSnapshot {
         request_id,
         clock_kind,
