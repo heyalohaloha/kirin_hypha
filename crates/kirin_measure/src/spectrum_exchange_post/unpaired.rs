@@ -1,5 +1,6 @@
 //! POST exchange for analyzers with no bound PRE.
 use super::*;
+use crate::spectrum_runtime::SpectrumHistoryRead;
 
 impl SpectrumCoordinator {
     pub(super) fn post_unpaired_spectrum_tick(&self, generation: u64) -> bool {
@@ -7,8 +8,14 @@ impl SpectrumCoordinator {
             return false;
         }
         let clock_token = self.runtime.analysis_clock_token();
-        let Some(history) = self.runtime.try_history() else {
-            return true;
+        let (history, written_at) = match self.runtime.read_history_for_exchange() {
+            SpectrumHistoryRead::Ready {
+                history,
+                written_at,
+                ..
+            } => (history, written_at),
+            SpectrumHistoryRead::Busy(_) => return true,
+            _ => (SpectrumHistory::default(), None),
         };
         self.with_visible_post_session(generation, |_| {
             if self.runtime.analysis_mode() != AnalysisViewMode::Spectrum
@@ -16,7 +23,26 @@ impl SpectrumCoordinator {
             {
                 return false;
             }
-            if history.newest().is_some() && self.runtime.low_history_is_current(&history) {
+            // Read and validate the same producer observation. Never clear a newer
+            // clock or selection using a stale read of its predecessor.
+            if self.runtime.analysis_clock_token() != clock_token {
+                return false;
+            }
+            let live_lap = self.runtime.spectrum_transport_lap();
+            let now = Instant::now();
+            let present = history.newest().is_some_and(|frame| {
+                if frame.scope != SpectrumScope::Full {
+                    return self.runtime.low_history_is_current(&history);
+                }
+                let fresh = written_at
+                    .is_some_and(|at| now.saturating_duration_since(at) < PRESENTATION_HOLD);
+                fresh
+                    && (live_lap == 0
+                        || history.transport_lap().is_some_and(|lap| {
+                            lap == live_lap || lap.checked_add(1) == Some(live_lap)
+                        }))
+            });
+            if present {
                 self.store_unpaired_spectrum_view(&history, clock_token)
             } else {
                 self.store_spectrum_view(SpectrumViewStatus::WarmingUp, None, None);
