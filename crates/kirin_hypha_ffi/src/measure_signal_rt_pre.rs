@@ -2,11 +2,11 @@
 use super::SignalAudioPort;
 use kirin_measure::{
     measure_probe_gate::{
-        qualification::{ApprovedProbeRoute, ProbeCallbackFormat},
-        BlockEvidence, ProbeGate, ProbeRenderClock, Withhold,
+        qualification::{ApprovedProbeRoute, ProbeCallbackFormat, ProbePrecision},
+        BlockEvidence, ProbeGate, ProbeRenderClock, ProbeRunBinding, Withhold,
     },
     measure_probe_signal::ProbeTable,
-    measure_probe_stages::{ProbeStages, StageState},
+    measure_probe_stages::{ProbeStages, StageState, VerdictEvidence},
     measure_probe_write::{PreparedProbeWrite, WriteResult, WrittenProbeSpan},
 };
 use std::sync::Arc;
@@ -15,9 +15,21 @@ use std::sync::Arc;
 /// admission before submitting this immutable waveform/one-trial command.
 pub struct PreparedSignalPre {
     admission: Arc<ApprovedProbeRoute>,
+    binding: ProbeRunBinding,
+    stopped: bool,
     gate: ProbeGate,
     stages: ProbeStages,
     writer: PreparedProbeWrite<'static>,
+}
+
+/// Created only when the callback actually removed this exact PRE command.
+/// It authorizes only safe tail handling, not publication or unmute.
+pub struct SignalPreStopped(ProbeRunBinding);
+
+impl SignalPreStopped {
+    pub(crate) fn matches(&self, binding: ProbeRunBinding) -> bool {
+        self.0 == binding
+    }
 }
 
 impl PreparedSignalPre {
@@ -25,13 +37,17 @@ impl PreparedSignalPre {
         admission: Arc<ApprovedProbeRoute>,
         observed: ProbeCallbackFormat,
         mut stages: ProbeStages,
+        binding: ProbeRunBinding,
         explicit_press: u64,
         table: Arc<ProbeTable>,
     ) -> Option<Self> {
         let StageState::AwaitingPress(trial) = stages.state() else {
             return None;
         };
-        if !admission.admits_pre(trial.route, observed) {
+        if trial != binding.trial()
+            || observed.format.precision != ProbePrecision::Float
+            || !admission.admits_pre(trial.route, observed)
+        {
             return None;
         }
         let writer = PreparedProbeWrite::prepare_owned(trial, table)?;
@@ -41,6 +57,8 @@ impl PreparedSignalPre {
         }
         Some(Self {
             admission,
+            binding,
+            stopped: false,
             gate,
             stages,
             writer,
@@ -50,6 +68,18 @@ impl PreparedSignalPre {
     /// The returned command may yield its actual written span off RT.
     pub fn take_written_span(&mut self) -> Option<WrittenProbeSpan> {
         self.writer.take_written_span(&self.stages)
+    }
+
+    pub fn take_stop_receipt(&mut self) -> Option<SignalPreStopped> {
+        std::mem::take(&mut self.stopped).then_some(SignalPreStopped(self.binding))
+    }
+
+    /// Consume the returned writer, never an active audio callback, with the
+    /// separately gathered safety verdict.
+    pub fn conclude(mut self, evidence: VerdictEvidence) -> Option<ProbeStages> {
+        self.writer
+            .conclude_observed_trial(&mut self.stages, &mut self.gate, evidence)
+            .then_some(self.stages)
     }
 }
 
@@ -63,14 +93,15 @@ pub fn apply_pre_block(
     output_reserved_elsewhere: bool,
     output: &mut [&mut [f32]],
 ) -> WriteResult {
-    let Some(command) = port.current_at_block() else {
+    let Some((command, live)) = port.current_for_post_drain() else {
         return WriteResult::PassThrough(Withhold::NotRequested);
     };
-    if output_reserved_elsewhere {
+    if !live || output_reserved_elsewhere {
         if let StageState::Checking(trial) = command.stages.state() {
             command.stages.interrupt(trial);
             command.gate.stop();
         }
+        command.stopped = true;
         port.finish_block();
         return WriteResult::PassThrough(Withhold::RouteChanged);
     }
@@ -85,6 +116,7 @@ pub fn apply_pre_block(
     if matches!(result, WriteResult::Wrote { finished: true, .. })
         || matches!(command.stages.state(), StageState::Stopped(_))
     {
+        command.stopped = true;
         port.finish_block();
     }
     result
