@@ -1,0 +1,133 @@
+#pragma once
+#include "Clock.h"
+#include "../HyphaSignalNativeReceipts.h"
+#include "../local_blind/RtPublicationSlot.h"
+#include "kirin_hypha_measure_signal_ffi.h"
+#include <algorithm>
+#include <cmath>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#if defined (_WIN32)
+ #ifdef U07Q_PROVIDER
+  #define U07Q_API __declspec(dllexport)
+ #else
+  #define U07Q_API __declspec(dllimport)
+ #endif
+#else
+ #define U07Q_API __attribute__((visibility("default")))
+#endif
+
+namespace hypha::u07q
+{
+namespace receipts = signal_measure::native_receipts;
+struct Session;
+extern "C" {
+Session* kirin_u07q_create (const std::uint8_t*, std::size_t, Word, Word, Word, Word, Word);
+KirinSignalTrialOwner* kirin_u07q_prepare (Session*, Word);
+std::uint8_t kirin_u07q_poll (Session*, const float**, std::size_t*, std::int64_t*);
+std::uint8_t kirin_u07q_conclude (Session*, KirinSignalTrialOwner*, const float*, const float*,
+                                 std::size_t, std::int64_t, std::int64_t);
+void kirin_u07q_destroy (Session*);
+}
+
+// Every opaque Rust object stays in one loaded image, including destruction.
+// The static products' separate Rust heaps never consume these pointers.
+struct Api
+{
+    decltype (&kirin_u07q_create) create;
+    decltype (&kirin_u07q_prepare) prepare;
+    decltype (&kirin_u07q_poll) poll;
+    decltype (&kirin_u07q_conclude) conclude;
+    decltype (&kirin_u07q_destroy) destroy;
+    decltype (&kirin_hypha_signal_post_rt_block) post_rt_block;
+    decltype (&kirin_hypha_signal_post_rt_block_f64) post_rt_block_f64;
+    decltype (&kirin_hypha_signal_post_rt_invalidate) post_rt_invalidate;
+    decltype (&kirin_hypha_signal_pre_rt_block) pre_rt_block;
+    decltype (&kirin_hypha_signal_pre_rt_block_f64) pre_rt_block_f64;
+    decltype (&kirin_hypha_signal_pre_rt_invalidate) pre_rt_invalidate;
+    decltype (&kirin_hypha_signal_trial_post) trial_post;
+    decltype (&kirin_hypha_signal_trial_pre) trial_pre;
+    decltype (&kirin_hypha_signal_trial_ready) trial_ready;
+    decltype (&kirin_hypha_signal_trial_reclaimed) trial_reclaimed;
+    decltype (&kirin_hypha_signal_trial_release_tail) trial_release_tail;
+    decltype (&kirin_hypha_signal_trial_service) trial_service;
+    decltype (&kirin_hypha_signal_trial_start) trial_start;
+    decltype (&kirin_hypha_signal_trial_stop) trial_stop;
+};
+extern U07Q_API const Api api;
+
+enum Side : unsigned { pre, post, tapA, tapB, count };
+
+// One writer per tap. The control thread may only read the published prefix.
+struct Tap
+{
+    std::vector<float> pcm;
+    std::atomic<Word> committed { 0 };
+    std::int64_t first = 0;
+    template<class Buffer>
+    bool append (const Buffer& audio, const Format& f, std::int64_t position, bool downstream) noexcept
+    {
+        auto offset = committed.load (std::memory_order_relaxed);
+        if (offset == 0) first = position;
+        if (position != first + static_cast<std::int64_t> (offset / f.channels)
+            || offset + f.frames * f.channels > pcm.size()) return false;
+        bool clean = true;
+        for (int i = 0; i < audio.getNumSamples(); ++i)
+            for (int ch = 0; ch < audio.getNumChannels(); ++ch)
+            {
+                const auto sample = audio.getSample (ch, i);
+                pcm[offset++] = static_cast<float> (sample);
+                clean &= std::isfinite (sample) && (! downstream || std::abs (sample) < 1.0e-6);
+            }
+        committed.store (offset, std::memory_order_release);
+        return clean;
+    }
+};
+
+struct Run
+{
+    receipts::Binding binding {};
+    std::shared_ptr<receipts::Exchange> exchange;
+    std::shared_ptr<KirinSignalTrialOwner> owner;
+    Format expected[count] {};
+    std::uint32_t buffer = 0;
+    PairedClock clock;
+    Tap a, b;
+    std::atomic<bool> capture { false }, failed { false };
+    std::atomic<Word> lastWrite { 0 }, lastMute { 0 };
+    bool ready = false, finished = false; // control only
+    void abort() noexcept { failed.store (true); }
+};
+
+struct Participant
+{
+    // Accessed by the local callback only through a pinned RT publication.
+    Passive passive;
+    std::atomic<Word> positive { 0 };
+    local_blind::RtPublicationSlot<std::shared_ptr<Run>> current;
+    // Shared control fields are protected by Registry::lock. No JUCE object
+    // or processor pointer is visible across PRE and POST modules.
+    std::atomic<Side> side { pre };
+    static_assert (std::atomic<Side>::is_always_lock_free);
+    std::string id, os, arch, executable, version;
+    std::atomic<bool>* publish = nullptr;
+    std::shared_ptr<Run> assigned;
+    bool idle = false;
+    void revoke() noexcept
+    {
+        current.withRealtime ([] (auto& run) { run->abort(); });
+        positive.store (0);
+    }
+};
+
+struct Registry
+{
+    std::mutex lock;
+    std::vector<Participant*> participants;
+    Word serial = 0;
+};
+U07Q_API Registry& registry();
+U07Q_API std::shared_ptr<Run> makeRun (Session*, const receipts::Binding&, std::uint32_t process);
+}

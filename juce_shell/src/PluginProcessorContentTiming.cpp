@@ -10,6 +10,9 @@ constexpr std::uint64_t keptReadNanos = 500'000'000; // INV-LC28: a kept correct
 void KirinHyphaProcessorBase::invalidateLiveComparePair() noexcept
 {
     if (role != Role::Post) return;
+   #if defined (KIRIN_HYPHA_U07Q)
+    qualification.invalidate();
+   #endif
     liveCompare.pairRevocationGeneration.store (liveCompare.authority.revoke(), std::memory_order_release);
     liveCompare.renderer.wholeMatch.suspend();
     liveCompare.selection.end (hypha::live_compare::RecoveryReason::pairChanged);

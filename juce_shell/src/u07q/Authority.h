@@ -1,5 +1,5 @@
 #pragma once
-#include "Clock.h"
+#include "Calls.h"
 #include "../HyphaSignalNativeCallback.h"
 
 namespace hypha::u07q
@@ -10,15 +10,18 @@ class Authority final : public signal_measure::NativeRenderAuthority
 {
 public:
     Authority (bool side, Word id, Word generation, Format observed,
-               PairedClock& shared, const std::atomic<bool>& record,
+               std::shared_ptr<Run> shared, const std::atomic<bool>& record,
                const std::atomic<bool>& transport)
         : isPost (side), clockId (id), epoch (generation), expected (observed),
-          pair (shared), recording (record), reported (transport) {}
+          pin (std::move (shared)), run (*pin), recording (record), reported (transport) {}
 
     bool observe (bool post, const HostProcessClock& clock, Facts& out) const noexcept override
     {
         if (post != isPost || ! reported.load (std::memory_order_acquire)
-            || ! pair.observe (post, clock, expected)) return false;
+            || ! nativeClock (clock, expected)) { run.abort(); return false; }
+        // A revoked run may only furnish fresh facts for POST quiet release.
+        if (run.failed.load() ? ! post : ! run.clock.observe (post, clock, expected))
+        { run.abort(); return false; }
         out.clockId = clockId;
         out.epoch = epoch;
         out.position = clock.auxiliary.samples;
@@ -30,7 +33,8 @@ private:
     bool isPost;
     Word clockId, epoch;
     Format expected;
-    PairedClock& pair;
+    std::shared_ptr<Run> pin;
+    Run& run;
     const std::atomic<bool>& recording;
     const std::atomic<bool>& reported;
 };

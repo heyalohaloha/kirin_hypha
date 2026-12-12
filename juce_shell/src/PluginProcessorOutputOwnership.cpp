@@ -22,6 +22,9 @@ States KirinHyphaProcessorBase::externalOutputStates() const
         if (local != Phase::idle && local != Phase::returned && local != Phase::failed) states |= bit (State::localBlind);
     }
     if (candidateMeasurementIsolated()) states |= bit (State::candidateSession);
+   #if defined (KIRIN_HYPHA_U07Q)
+    if (qualification.reserved()) states |= bit (State::signalMeasure);
+   #endif
     if (signalMeasureCallback.ownsPostOutput()) states |= bit (State::signalMeasure);
     if (isRecording() || keepPhase() != KIRIN_KEEP_PHASE_IDLE) states |= bit (State::recordKeep);
     return states;

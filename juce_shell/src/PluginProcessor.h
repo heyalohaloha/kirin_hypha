@@ -12,6 +12,9 @@
 #include "AutomaticPairState.h"
 #include "HyphaCaptureStateNotification.h"
 #include "HostProcessClock.h"
+#if defined (KIRIN_HYPHA_U07Q)
+ #include "u07q/Controller.h"
+#endif
 #include "HyphaSignalNativeCallback.h"
 #include "HyphaPlaybackIngressOwner.h"
 #include "local_blind/LocalBlindCaptureService.h"
@@ -388,12 +391,7 @@ private:
    #if defined (KIRIN_HYPHA_APP_REF_TRIAL)
     hypha::output_owner::States appOutputStatesRealtime() noexcept { return outputStatesRealtime (true); }
    #endif
-    hypha::signal_measure::NativeCallback signalMeasureCallback;
-    template <typename Sample>
-    bool processSignalNative (juce::AudioBuffer<Sample>&, const hypha::HostProcessClock&) noexcept;
-    std::optional<hypha::HostProcessClock> signalDoubleClock; // serial Audio Thread
-    bool signalFromNativeDouble = false;
-    std::uint64_t signalUserPressSequence = 0;
+    #include "SignalProcessorMembers.h"
     const Role role;                                   // Pre or Post (selects enable + display name)
     hypha::local_blind::VST3HostContext nativeHostContext;
     mutable hypha::local_blind::HostClockProbe hostClockProbe;

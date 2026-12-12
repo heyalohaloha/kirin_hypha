@@ -77,6 +77,9 @@ void KirinHyphaProcessorBase::releaseResources()
     // incompatible prepareToPlay rebuild.
     // Offline bounce end is not user intent either. Record stop authority stays with explicit
     // Stop/All Stop and the IO-thread idle timeout. Drain only the independent playback ingress.
+   #if defined (KIRIN_HYPHA_U07Q)
+    qualification.invalidate();
+   #endif
     signalMeasureCallback.invalidateForNativeRelease();
     playbackIngress.release();
 #if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
@@ -102,6 +105,9 @@ void KirinHyphaProcessorBase::hostComponentActivationChanged (bool active)
     // (sample-rate reconfigure / offline render / teardown). Rust applies the shared heartbeat
     // grace before publishing Bypassed, so transient host reconfiguration remains Inactive.
     const juce::ScopedLock sl (handleLock);
+   #if defined (KIRIN_HYPHA_U07Q)
+    if (! active) qualification.invalidate();
+   #endif
     hostComponentActivation.observe (active);
     liveCompare.candidate.hostActive.store (active, std::memory_order_release);
     if (role == Role::Pre)
