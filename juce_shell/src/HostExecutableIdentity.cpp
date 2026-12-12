@@ -11,6 +11,7 @@
  #include <winver.h>
 #elif JUCE_MAC
  #include <sys/sysctl.h>
+ #include <CoreFoundation/CoreFoundation.h>
 #endif
 
 #include <array>
@@ -120,6 +121,39 @@ juce::String measureOsBuild()
    #endif
 }
 
+#if JUCE_MAC
+juce::String exactMacBundleVersion (const juce::File& executable)
+{
+    const auto macos = executable.getParentDirectory();
+    const auto contents = macos.getParentDirectory();
+    const auto app = contents.getParentDirectory();
+    if (macos.getFileName() != "MacOS" || contents.getFileName() != "Contents"
+        || ! app.hasFileExtension ("app") || ! app.isDirectory()) return {};
+    const auto path = app.getFullPathName();
+    auto* url = CFURLCreateFromFileSystemRepresentation (kCFAllocatorDefault,
+        reinterpret_cast<const UInt8*> (path.toRawUTF8()),
+        static_cast<CFIndex> (path.getNumBytesAsUTF8()), true);
+    if (url == nullptr) return {};
+    auto* bundle = CFBundleCreate (kCFAllocatorDefault, url);
+    CFRelease (url);
+    if (bundle == nullptr) return {};
+    const auto valueFor = [bundle] (CFStringRef key) {
+        const auto value = CFBundleGetValueForInfoDictionaryKey (bundle, key);
+        std::array<char, 256> chars {};
+        if (value == nullptr || CFGetTypeID (value) != CFStringGetTypeID()
+            || ! CFStringGetCString (static_cast<CFStringRef> (value),
+                                      chars.data(), static_cast<CFIndex> (chars.size()), kCFStringEncodingUTF8))
+            return juce::String {};
+        return juce::String::fromUTF8 (chars.data());
+    };
+    const auto display = valueFor (CFSTR ("CFBundleShortVersionString"));
+    const auto build = valueFor (CFSTR ("CFBundleVersion"));
+    CFRelease (bundle);
+    if (display.isEmpty() || build.isEmpty()) return {};
+    return display + " / build " + build;
+}
+#endif
+
 juce::String measureProcessArchitecture()
 {
    #if defined(_M_ARM64EC)
@@ -136,7 +170,14 @@ juce::String measureProcessArchitecture()
 
 MeasureIdentity currentForMeasure (bool aax)
 {
-    const auto native = current();
-    return { measureOsBuild(), measureProcessArchitecture(), native.name, aax ? native.fileVersion : native.version };
+    const auto executable = juce::File::getSpecialLocation (juce::File::hostApplicationPath);
+    const auto native = read (executable);
+   #if JUCE_MAC
+    juce::ignoreUnused (aax);
+    const auto completeVersion = exactMacBundleVersion (executable);
+   #else
+    const auto completeVersion = aax ? native.fileVersion : native.version;
+   #endif
+    return { measureOsBuild(), measureProcessArchitecture(), native.name, completeVersion };
 }
 }
