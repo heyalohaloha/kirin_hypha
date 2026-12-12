@@ -14,7 +14,7 @@ namespace hypha::signal_measure::native_receipts
 // Fixed native receipt bridge for a previously prepared pair. Not a host
 // qualification, worker command, UI approval, or outside silence observation.
 enum class Producer : std::uint32_t { pre = 1, post = 2 };
-enum class Event : std::uint32_t { preWrote = 1, postClear = 2, postCaptured = 3 };
+enum class Event : std::uint32_t { preWrote = 1, postClear = 2, postCaptured = 4, postClearAndCaptured = 6 };
 
 struct Receipt final
 {
@@ -31,8 +31,9 @@ struct Receipt final
             || position > std::numeric_limits<std::int64_t>::max() - frames)
             return false;
         return side == Producer::pre ? event == Event::preWrote && written > 0 && written <= frames
-                                     : side == Producer::post && (event == Event::postClear || event == Event::postCaptured)
-                                         && written == 0;
+                                     : side == Producer::post && written == 0
+                                         && (event == Event::postClear || event == Event::postCaptured
+                                             || event == Event::postClearAndCaptured);
     }
 };
 

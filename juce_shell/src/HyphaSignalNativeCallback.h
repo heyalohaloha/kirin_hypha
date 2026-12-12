@@ -359,10 +359,11 @@ public:
             outcome.isolated = outcome.postCleared = status != KIRIN_SIGNAL_RT_PASSIVE;
             // Distinguish exact POST clear before PRE starts from captured input
             // after start. Neither is independent observation of the physical output.
-            if ((result & KIRIN_SIGNAL_RT_CAPTURED) != 0 && outcome.postCleared)
-                publishNativeReceipt (native_receipts::Event::postCaptured, 0);
-            else if ((result & KIRIN_SIGNAL_RT_CONFIRMED_CLEAR) != 0)
-                publishNativeReceipt (native_receipts::Event::postClear, 0);
+            const bool confirmedClear = (result & KIRIN_SIGNAL_RT_CONFIRMED_CLEAR) != 0;
+            const bool captured = (result & KIRIN_SIGNAL_RT_CAPTURED) != 0 && outcome.postCleared;
+            if (captured || confirmedClear)
+                publishNativeReceipt (confirmedClear && captured ? native_receipts::Event::postClearAndCaptured
+                    : captured ? native_receipts::Event::postCaptured : native_receipts::Event::postClear, 0);
             command.postFence.store (outcome.isolated, std::memory_order_release);
             outputOwned.store (outcome.isolated, std::memory_order_release);
             if (! outcome.isolated && oldFence)
