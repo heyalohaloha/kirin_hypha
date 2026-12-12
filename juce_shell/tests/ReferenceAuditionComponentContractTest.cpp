@@ -249,13 +249,14 @@ void verifyReferenceAuditionComponentContract()
     blindState.adjustedBIntegratedLoudness = -28.0;
     blindState.adjustedBMaximumTruePeakDbtp = -12.0;
     blindState.appliedGainDb = -14.0;
-    blindState.bSelected = true;
+    blindState.bSelected = blindState.audibleHeard = true;
     component.setState (blindState);
     const auto concealedB = render (component);
     KIRIN_REF_REQUIRE (differentPixels (concealedA, concealedB) == 0);
 
     auto invalidated = blindState;
     invalidated.blindPhase = reference_ui::BlindPhase::invalidated;
+    invalidated.audibleHeard = false;
     invalidated.blindRequiredAAttenuationDb = 4.2;
     invalidated.status = "BLIND STOPPED / A STAYS AT -4.2 dB / PRESS RETURN TO RESTORE A";
     component.setState (invalidated);
@@ -269,6 +270,7 @@ void verifyReferenceAuditionComponentContract()
                        && differentPixels (invalidatedA, invalidatedB) == 0);
 
     blindState.blindPhase = reference_ui::BlindPhase::revealed;
+    blindState.audibleHeard = false;
     blindState.blindReveal = "1 = B  /  2 = A";
     component.setState (blindState);
     const auto revealed = render (component);
@@ -278,7 +280,7 @@ void verifyReferenceAuditionComponentContract()
 
     auto selected = readyState();
     selected.blindLargeScreen = false;
-    selected.bSelected = true;
+    selected.bSelected = selected.audibleHeard = true;
     selected.status = "B AUDITION / PRE DELTA PAUSED";
     selected.adjustedBIntegratedLoudness = -14.0;
     selected.adjustedBMaximumTruePeakDbtp = -1.0;
@@ -314,7 +316,7 @@ void verifyReferenceAuditionComponentContract()
     KIRIN_REF_REQUIRE (requestedPreset == "preset-b" && requestedCheck == "check-b"
                        && requestedCandidate == "reference-b" && requestedCue == "cue-b");
     auto pendingCandidate = selected;
-    pendingCandidate.bSelected = false;
+    pendingCandidate.bSelected = pendingCandidate.audibleHeard = false;
     pendingCandidate.auditionBuffered = false;
     pendingCandidate.status = "KIRIN OS PREPARING REFERENCE / A REMAINS LIVE";
     pendingCandidate.candidateId = "reference-b";
@@ -408,6 +410,7 @@ void verifyReferenceAuditionComponentContract()
     abc.readiness = reference_ui::Readiness::waiting;
     abc.osAccess = os_access::State::connectedUnprepared;
     abc.checkReady = false;
+    abc.audibleHeard = false;
     component.setState (abc);
     // C cannot be heard yet: it stays clickable and says why instead of selecting (INV-S41).
     juce::String explained;

@@ -150,7 +150,7 @@ inline void verifyReferencePageWaitStatus()
             const auto step = reference_ui::runtime_view::slotStep (failed, true);
             for (const bool playing : { false, true })
             {
-                auto queued = ui; queued.bSelected = false; queued.transportPlaying = playing;
+                auto queued = ui; queued.bSelected = queued.audibleHeard = false; queued.transportPlaying = playing;
                 queued.versionArmable = queued.checkArmable = queued.referenceArmable = false;
                 queued.versionStep = queued.checkStep = queued.referenceStep = step;
                 panel.setState (queued); requested = explained = 0;
@@ -201,7 +201,7 @@ inline void verifyReferencePageWaitStatus()
             ? reference_ui::BlindPhase::starting : reference_ui::BlindPhase::active;
         runtime.transportPlaying = ui.transportPlaying = playing;
         runtime.comparisonSlot = ui.comparisonSlot = viewed;
-        runtime.bSelected = ui.bSelected = false;
+        runtime.bSelected = ui.bSelected = ui.audibleHeard = false;
         runtime.activeBlindStimulus = 0;
         runtime.auditionPages = reference_audition::AuditionPageState::ready;
         selected->auditionPages = reference_audition::AuditionPageState::sourceUnavailable;
