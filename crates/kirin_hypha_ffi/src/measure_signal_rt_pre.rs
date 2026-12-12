@@ -3,7 +3,7 @@ use super::SignalAudioPort;
 use kirin_measure::{
     measure_probe_gate::{
         qualification::{ApprovedProbeRoute, ProbeCallbackFormat, ProbePrecision},
-        BlockEvidence, ProbeGate, ProbeRenderClock, ProbeRunBinding, Withhold,
+        BlockEvidence, ProbeGate, ProbeMuteRelay, ProbeRenderClock, ProbeRunBinding, Withhold,
     },
     measure_probe_signal::ProbeTable,
     measure_probe_stages::{ProbeStages, StageState, VerdictEvidence},
@@ -47,6 +47,7 @@ impl SignalPreStartControl {
 pub struct PreparedSignalPre {
     admission: Arc<ApprovedProbeRoute>,
     binding: ProbeRunBinding,
+    mute_relay: Arc<ProbeMuteRelay>,
     stopped: Option<bool>,
     signals: Arc<StartSignals>,
     armed: bool,
@@ -74,12 +75,14 @@ impl PreparedSignalPre {
         observed: ProbeCallbackFormat,
         stages: ProbeStages,
         binding: ProbeRunBinding,
+        mute_relay: Arc<ProbeMuteRelay>,
         table: Arc<ProbeTable>,
     ) -> Option<(Self, SignalPreStartControl)> {
         let StageState::AwaitingPress(trial) = stages.state() else {
             return None;
         };
         if trial != binding.trial()
+            || !mute_relay.matches(binding, observed.format.rate_hz)
             || observed.format.precision != ProbePrecision::Float
             || !admission.admits_pre(trial.route, observed)
         {
@@ -97,6 +100,7 @@ impl PreparedSignalPre {
             Self {
                 admission,
                 binding,
+                mute_relay,
                 stopped: None,
                 signals,
                 armed: false,
@@ -134,7 +138,7 @@ impl PreparedSignalPre {
 pub fn apply_pre_block(
     port: &mut SignalAudioPort<PreparedSignalPre>,
     observed: ProbeCallbackFormat,
-    facts: BlockEvidence,
+    mut facts: BlockEvidence,
     render_clock: Option<ProbeRenderClock>,
     output_reserved_elsewhere: bool,
     output: &mut [&mut [f32]],
@@ -175,6 +179,8 @@ pub fn apply_pre_block(
         }
         command.armed = true;
     }
+    // The only authorization is a physically cleared receipt from the paired POST.
+    facts.post_muted = command.mute_relay.observed_by_pre(command.binding);
     let result = command.writer.qualified_block_with_render_clock(
         &mut command.stages,
         &mut command.gate,

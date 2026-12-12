@@ -5,7 +5,7 @@ use crate::measure_display_ffi::post_capture::{PostIngress, PostObservedBlock};
 use kirin_measure::{
     measure_probe_gate::{
         qualification::{ApprovedProbeRoute, ProbeCallbackFormat, ProbePrecision},
-        ProbeRunBinding,
+        ProbeMuteRelay, ProbeRunBinding,
     },
     measure_probe_post_mute::{PostMute, PostMuteStatus, PostOutputReceipt},
 };
@@ -62,6 +62,7 @@ impl SignalPostStopControl {
 pub struct PreparedSignalPost {
     admission: Arc<ApprovedProbeRoute>,
     binding: ProbeRunBinding,
+    mute_relay: Arc<ProbeMuteRelay>,
     ingress: PostIngress,
     mute: PostMute,
     signals: Arc<StopSignals>,
@@ -75,9 +76,13 @@ impl PreparedSignalPost {
         admission: Arc<ApprovedProbeRoute>,
         binding: ProbeRunBinding,
         observed: ProbeCallbackFormat,
+        mute_relay: Arc<ProbeMuteRelay>,
         ingress: PostIngress,
     ) -> Option<(Self, SignalPostStopControl)> {
-        if !admission.admits_post(binding.trial().route, observed) || !ingress.belongs_to(binding) {
+        if !admission.admits_post(binding.trial().route, observed)
+            || !mute_relay.matches(binding, observed.format.rate_hz)
+            || !ingress.belongs_to(binding)
+        {
             return None;
         }
         let signals = Arc::new(StopSignals {
@@ -92,6 +97,7 @@ impl PreparedSignalPost {
             Self {
                 admission,
                 binding,
+                mute_relay,
                 ingress,
                 mute: PostMute::default(),
                 signals,
@@ -139,6 +145,7 @@ pub fn apply_post_block(
         && block.input.len() == block.frames as usize * block.channels;
     let pre_stop = command.signals.pre_stop.load(Ordering::Acquire);
     if pre_stop != 0 {
+        command.mute_relay.record_post(command.binding, None);
         // Normal PRE completion is before the last delayed POST input.
         // Keep collecting the original input until the expected capture seals;
         // PRE must not receive a new permission to emit while waiting for it.
@@ -179,6 +186,7 @@ pub fn apply_post_block(
         return (receipt, false);
     }
     if !live || !matching {
+        command.mute_relay.record_post(command.binding, None);
         if !command.begun {
             port.finish_block();
             return (passive, false);
@@ -207,7 +215,12 @@ pub fn apply_post_block(
         }
         command.begun = true;
     }
+    let (receipt, captured) =
+        command
+            .ingress
+            .observe_muted_callback(&mut command.mute, output, block);
     command
-        .ingress
-        .observe_muted_callback(&mut command.mute, output, block)
+        .mute_relay
+        .record_post(command.binding, receipt.ready);
+    (receipt, captured)
 }
