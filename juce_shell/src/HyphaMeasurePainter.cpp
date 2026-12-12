@@ -154,7 +154,7 @@ void paintEmptySignal (juce::Graphics& g, juce::Rectangle<int> panel,
     }
     auto headers = room.removeFromTop (18).reduced (4, 0);
     auto difference = headers.removeFromRight (42);
-    drawLabel (g, context, TextRole::legend, juce::String::fromUTF8 (u8"RESPONSE · PRE / POST dBFS"), headers,
+    drawLabel (g, context, TextRole::legend, "RESPONSE", headers,
                juce::Justification::centredLeft);
     drawLabel (g, context, TextRole::axis, juce::String::fromUTF8 (u8"Δ dB"), difference,
                juce::Justification::centredRight);
