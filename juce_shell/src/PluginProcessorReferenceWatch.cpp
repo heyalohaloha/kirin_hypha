@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <utility>
 #if ! KIRIN_HYPHA_PRE_DISPLAY
 #include "reference_audition/ReferenceWatchMeters.h"
@@ -9,6 +10,18 @@
 #include "HyphaReferenceComponent.h"
 #include "HyphaReferenceStages.h"
 #include "HyphaWatchReferenceMatch.h"
+extern "C"
+{
+#if JUCE_MAC
+__attribute__((visibility("hidden")))
+#endif
+void kirin_hypha_private_watch_reference_match_deadline (
+    KirinHypha*, const KirinWatchReferenceMatchV1*, std::size_t, double, double (*)());
+static double referenceWatchSourceClockMs() noexcept
+{
+    return juce::Time::getMillisecondCounterHiRes();
+}
+}
 #endif
 
 void KirinHyphaProcessorBase::clearReferenceWatchMetersLocked() noexcept
@@ -211,7 +224,11 @@ void KirinHyphaProcessorBase::stageReferenceWatchOutputsLocked (const juce::Stri
         const auto state = hypha::watch_reference_state::capture (*runtime, roleName, revision);
         kirin_hypha_watch_reference_state (hyphaHandle, state.role ? &state : nullptr, state.role ? sizeof (state) : 0);
         const auto match = hypha::watch_reference_match::capture (*runtime, revision, heartbeatLive());
-        kirin_hypha_watch_reference_match (hyphaHandle, match.role ? &match : nullptr, match.role ? sizeof (match) : 0);
+        if (match.role && match.handoff_phase == 3u)
+            kirin_hypha_private_watch_reference_match_deadline (
+                hyphaHandle, &match, sizeof (match), runtime->expiredCrossRoleWatchAtMs, referenceWatchSourceClockMs);
+        else
+            kirin_hypha_watch_reference_match (hyphaHandle, match.role ? &match : nullptr, match.role ? sizeof (match) : 0);
     }
     const auto& stage = referenceWatchSeriesStage;
     auto& prior = referenceWatchSeriesSent;

@@ -585,7 +585,8 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
                 kirin_embed_device_reader(${TARGET}_${format})
             endif()
             target_link_options(${TARGET}_${format} PRIVATE
-                "LINKER:-unexported_symbol,_kirin_hypha_private_confirm_current_watch")
+                "LINKER:-unexported_symbol,_kirin_hypha_private_confirm_current_watch"
+                "LINKER:-unexported_symbol,_kirin_hypha_private_watch_reference_match_deadline")
         endforeach()
         hypha_au_resource_usage(${TARGET})
     endif()

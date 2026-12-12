@@ -152,8 +152,30 @@ impl ReferenceMatchInput {
         })
     }
 }
+enum HandoffDeadline {
+    FirstObserved,
+    Producer(Option<Instant>),
+}
+
 impl WatchMetadata {
     pub fn observe_reference_match(&self, input: Option<ReferenceMatchInput>) {
+        self.observe_reference_match_at(input, HandoffDeadline::FirstObserved);
+    }
+
+    #[doc(hidden)]
+    pub fn observe_reference_match_with_producer_deadline(
+        &self,
+        input: Option<ReferenceMatchInput>,
+        deadline: Option<Instant>,
+    ) {
+        self.observe_reference_match_at(input, HandoffDeadline::Producer(deadline));
+    }
+
+    fn observe_reference_match_at(
+        &self,
+        input: Option<ReferenceMatchInput>,
+        deadline: HandoffDeadline,
+    ) {
         let Ok(mut row) = self.inner.lock() else {
             return;
         };
@@ -166,14 +188,19 @@ impl WatchMetadata {
                     None
                 }
                 (3, attempt) => {
-                    let (id, since) = row
-                        .last_expired_reference_handoff
-                        .filter(|(id, _)| *id == attempt)
-                        .unwrap_or((attempt, now));
-                    if now.saturating_duration_since(since) >= FAILED_HANDOFF_LIFETIME {
+                    let proposed = match deadline {
+                        HandoffDeadline::FirstObserved => now.checked_add(FAILED_HANDOFF_LIFETIME),
+                        HandoffDeadline::Producer(until) => until,
+                    };
+                    let until = proposed.map(|until| {
+                        row.last_expired_reference_handoff
+                            .filter(|(id, _)| *id == attempt)
+                            .map_or(until, |(_, previous)| until.min(previous))
+                    });
+                    if until.is_none_or(|until| now >= until) {
                         p.handoff_phase = 0;
                     }
-                    Some((id, since))
+                    until.map(|until| (attempt, until))
                 }
                 _ => None,
             };
@@ -230,11 +257,7 @@ pub(super) fn append(
     let cached = p
         .without_handoff
         .as_ref()
-        .filter(|_| {
-            p.expired.is_some_and(|(_, since)| {
-                now.saturating_duration_since(since) >= FAILED_HANDOFF_LIFETIME
-            })
-        })
+        .filter(|_| p.expired.is_some_and(|(_, until)| now >= until))
         .unwrap_or(&p.wire);
     let json = if live_signal {
         &cached.live
