@@ -92,6 +92,9 @@ KirinPairCandidateResult KirinHyphaProcessorBase::tryAutomaticPair (const KirinP
     auto result = KIRIN_PAIR_CANDIDATE_REJECTED;
     {
         const juce::ScopedLock pairLock (automaticPair.lock);
+        if (automaticPair.failedManualId.isNotEmpty()
+            && automaticPair.failedManualId != juce::String::fromUTF8 (observed.candidate.instance_id))
+            return KIRIN_PAIR_CANDIDATE_REJECTED;
         const auto eligible = [this] { return automaticPairNeedsService(); };
         KirinPairPreviewValue current {};
         if (! eligible() || ! preview || ! pairPreviewMatches (preview)
@@ -143,6 +146,7 @@ void KirinHyphaProcessorBase::clearPairCandidate()
     automaticPair.inhibited.store (true, std::memory_order_release);
     {
         const juce::ScopedLock pairLock (automaticPair.lock);
+        automaticPair.failedManualId.clear();
         automaticPair.disconnected.store (true, std::memory_order_release);
         invalidateLiveComparePair();
         {
