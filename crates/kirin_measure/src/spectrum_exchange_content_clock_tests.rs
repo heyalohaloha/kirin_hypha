@@ -10,21 +10,33 @@ fn content(position: i64) -> SpectrumInputClock {
 #[test]
 fn content_clock_freq_rejects_both_mixed_directions_and_recovers() {
     let fixture = Fixture::new();
-    for (pre_content, post_content) in [(true, true), (false, true), (true, false), (true, true)] {
-        feed(&fixture.pre_runtime, |p| {
-            if pre_content {
+    for (index, (pre_content, post_content)) in
+        [(true, true), (false, true), (true, false), (true, true)]
+            .into_iter()
+            .enumerate()
+    {
+        let start = index as i64 * 10_240;
+        let clock = |is_content, p| {
+            if is_content {
                 content(p)
             } else {
                 SpectrumInputClock::LocalProject(p)
             }
-        });
-        feed(&fixture.post_runtime, |p| {
-            if post_content {
-                content(p)
-            } else {
-                SpectrumInputClock::LocalProject(p)
-            }
-        });
+        };
+        feed_positioned(
+            &fixture.pre_runtime,
+            start,
+            10_240,
+            |p| clock(pre_content, p),
+            1.0,
+        );
+        feed_positioned(
+            &fixture.post_runtime,
+            start,
+            10_240,
+            |p| clock(post_content, p),
+            1.0,
+        );
         assert!(fixture.serve_pre());
         assert!(fixture.post.post_tick("post", Some(fixture.target.clone())));
         let view = fixture.post.try_view().unwrap();
