@@ -58,6 +58,13 @@ struct QualifiedSignalTake {
     floors: SweepNoiseFloor,
 }
 
+/// Exact non-RT analysis selection, independent of the host admission.
+pub struct SignalAnalysisSelection {
+    pub comparison_epoch: NonZeroU64,
+    pub max_lag_frames: NonZeroU32,
+    pub channel: usize,
+}
+
 pub struct SignalMeasureWorker {
     completion: Option<MeasureCompletion>,
     reference: ProbeTable,
@@ -65,6 +72,7 @@ pub struct SignalMeasureWorker {
     next_repeat: Option<SignalRepeat>,
     observed: Vec<QualifiedSignalTake>,
     max_lag_frames: usize,
+    analysis_channel: usize,
     channels: Option<usize>,
     prior: Option<(ProbeRenderClock, i64)>,
     expected_digest: [u8; 32],
@@ -124,8 +132,7 @@ impl SignalMeasureWorker {
         safety_write: &WrittenProbeSpan,
         reference: ProbeTable,
         binding: ProbeRunBinding,
-        comparison_epoch: NonZeroU64,
-        max_lag_frames: NonZeroU32,
+        selection: SignalAnalysisSelection,
     ) -> Result<Self, RunFailure> {
         let context = &completion.context;
         let expected_digest = reference.program_digest();
@@ -144,7 +151,8 @@ impl SignalMeasureWorker {
             || context.plan.recorded_capture_frames()
                 != u64::try_from(reference.samples().len()).ok()
             || reference.sync_frames() == 0
-            || max_lag_frames.get() > context.sample_rate_hz.saturating_mul(2)
+            || selection.channel >= 2
+            || selection.max_lag_frames.get() > context.sample_rate_hz.saturating_mul(2)
             || !completion.active.load(Ordering::Acquire)
         {
             completion.fail(RunFailure::SourceUnavailable);
@@ -156,11 +164,12 @@ impl SignalMeasureWorker {
             binding,
             next_repeat: None,
             observed: Vec::with_capacity(3),
-            max_lag_frames: max_lag_frames.get() as usize,
+            max_lag_frames: selection.max_lag_frames.get() as usize,
+            analysis_channel: selection.channel,
             channels: None,
             prior: Some(safety_write.range()),
             expected_digest,
-            comparison_epoch,
+            comparison_epoch: selection.comparison_epoch,
         })
     }
 
@@ -177,6 +186,7 @@ impl SignalMeasureWorker {
         let owner = self.completion.as_ref()?;
         if self.next_repeat.is_some()
             || self.observed.len() >= 3
+            || self.analysis_channel >= channels
             || self.channels.is_some_and(|prior| prior != channels)
             || self
                 .observed
@@ -284,6 +294,7 @@ impl SignalMeasureWorker {
         if capture.binding() != self.binding
             || capture.sample_rate_hz() != rate
             || !matches!(channels, 1 | 2)
+            || self.analysis_channel >= channels
             || self.channels.is_some_and(|prior| prior != channels)
             || self
                 .observed
@@ -313,7 +324,7 @@ impl SignalMeasureWorker {
         let mono: Vec<f32> = pcm
             .get(start.checked_mul(channels)?..end.checked_mul(channels)?)?
             .chunks_exact(channels)
-            .map(|frame| frame[0])
+            .map(|frame| frame[self.analysis_channel])
             .collect();
         let source = self.reference.samples();
         let max_lag = self.max_lag_frames;
