@@ -23,6 +23,7 @@ pub struct TimingEvidence {
     /// Caller must derive these from the actual thread and monotonic timebase.
     pub thread_key: u64,
     pub timebase_key: u64,
+    /// Zero is the unobserved native stamp; it must not become a measured interval.
     pub monotonic_ns: u64,
     pub scheduling: HostScheduling,
 }
@@ -57,6 +58,8 @@ pub fn measure_interval(
         || pre_finished.timebase_key != post_started.timebase_key
         || pre_finished.scheduling != HostScheduling::RealtimeWithoutLookahead
         || post_started.scheduling != HostScheduling::RealtimeWithoutLookahead
+        || pre_finished.monotonic_ns == 0
+        || post_started.monotonic_ns == 0
     {
         return None;
     }

@@ -8,6 +8,30 @@ public:
         adoptMeasureMode (mode);
     }
     std::function<void (std::uint8_t)> onMeasureModeChanged;
+    std::function<void (std::uint64_t)> onStopPreTestSignal;
+    void setPreTestSignal (std::uint64_t generation, const juce::String& title, const juce::String& stop)
+    {
+        if (role != Role::pre || (generation == preTestSignalGeneration
+            && (generation == 0 || title == preTestSignal.getButtonText()))) return;
+        const auto wasActive = preTestSignalGeneration != 0;
+        preTestSignalGeneration = generation;
+        if (generation != 0)
+        {
+            if (preTestSignal.getParentComponent() == nullptr)
+            {
+                addChildComponent (preTestSignal);
+                preTestSignal.setComponentID ("measure-pre-test-signal-stop");
+                preTestSignal.onClick = [this] {
+                    if (preTestSignalGeneration != 0 && onStopPreTestSignal)
+                        onStopPreTestSignal (preTestSignalGeneration);
+                };
+            }
+            preTestSignal.setButtonText (title);
+            preTestSignal.setTitle (stop);
+            preTestSignal.setTooltip (stop);
+        }
+        if (wasActive != (generation != 0)) resized();
+    }
 
     void setMeasureStatusCaption (juce::String caption)
     {
@@ -59,7 +83,7 @@ public:
             measureAbA.onClick = [this] { pinMeasureAb (KIRIN_MEASURE_AB_SLOT_A); };
             measureAbB.onClick = [this] { pinMeasureAb (KIRIN_MEASURE_AB_SLOT_B); };
             measureAbViewButton.setClickingTogglesState (true);
-            measureAbViewButton.onClick = [this] { ++measureAbMenuRevision; resized(); repaint(); };
+            measureAbViewButton.onClick = [this] { measureAbSelectionChanged(); };
         }
         ++measureAbMenuRevision;
         measureAbPresented = true;
@@ -106,10 +130,8 @@ public:
         if (offered.revision != current.revision || offered.selected != current.selected) return;
         if (slot == 0 && offered.compare && current.compare)
         {
-            ++measureAbMenuRevision;
             measureAbViewButton.setToggleState (! current.selected, juce::dontSendNotification);
-            resized();
-            repaint();
+            measureAbSelectionChanged();
         }
         else if ((slot == KIRIN_MEASURE_AB_SLOT_A || slot == KIRIN_MEASURE_AB_SLOT_B)
                  && offered.pin && current.pin)
@@ -120,7 +142,7 @@ public:
 
     bool measureFilePresented() const noexcept
     {
-        return measurePanelVisible() && ! measureDisclosureBlocked;
+        return measurePanelVisible() && ! measureDisclosureBlocked && ! measureAbSelected();
     }
     std::uint64_t measureFileOverflowToken() const noexcept
     {
@@ -129,7 +151,8 @@ public:
     std::uint64_t measureFileModeGeneration() const noexcept { return measureFileModeRevision; }
     bool acceptsMeasureFilePresentation (std::uint64_t presented) const noexcept
     {
-        return presented != 0 && measureFilePresented() && measureFileToken == presented;
+        return presented != 0 && measureFilePresented() && measureFileToken == presented
+            && measureFileBoundMode == displayedMeasureMode;
     }
     void setMeasureFilePresentation (std::uint64_t presented)
     {
@@ -161,6 +184,7 @@ public:
         resized();
     }
     std::function<void (std::uint64_t)> onMeasureSaveFile;
+    std::function<void()> onMeasureAbViewChanged;
 
     void setMeasureSound (const KirinMeasureSoundView& sound, juce::String missing)
     {
@@ -185,6 +209,16 @@ private:
         clearMeasureTransientPresentation();
         setMeasureFilePresentation (0);
         measureStatusCaption = "STATE UNKNOWN";
+    }
+
+    void measureAbSelectionChanged()
+    {
+        ++measureAbMenuRevision;
+        ++measureFileModeRevision;
+        setMeasureFilePresentation (0);
+        if (onMeasureAbViewChanged) onMeasureAbViewChanged();
+        resized();
+        repaint();
     }
 
     void clearMeasureTransientPresentation()
@@ -247,6 +281,23 @@ private:
         if (measureResponsePresented() && ! measureDisclosureBlocked && canPinMeasureAb() && onMeasureAbPin)
             onMeasureAbPin (measureAbToken, slot);
     }
+    Button preTestSignal { "", true };
+    std::uint64_t preTestSignalGeneration = 0;
+    bool layoutPreTestSignal (juce::Rectangle<int> besideTitle, juce::Rectangle<int> fallback)
+    {
+        const bool active = preTestSignalGeneration != 0 && ! captureFrame;
+        const bool inHeader = active && besideTitle.getWidth() >= 146;
+        if (active)
+        {
+            auto where = inHeader ? besideTitle.reduced (1, 2) : fallback.reduced (4).removeFromTop (24);
+            preTestSignal.setBounds (where.removeFromLeft (juce::jmin (190, where.getWidth())));
+            preTestSignal.setPresentationContext (presentationContext());
+            preTestSignal.toFront (false);
+        }
+        preTestSignal.setVisible (active);
+        return inHeader;
+    }
+
     Button measureFileButton { "Save result", true };
     std::uint64_t measureFileToken {};
     bool measureFileControlReady {};

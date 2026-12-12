@@ -303,6 +303,8 @@ public:
     // PRE and POST are compiled with different class layouts. The matched
     // product pair must use a fixed native channel, not each other's objects.
     bool signalUserCanStart() noexcept;
+    hypha::signal_measure::NativeCallback::PreReadout signalPreReadout() noexcept;
+    void stopSignalFromPre (std::uint64_t generation) noexcept;
     std::uint64_t signalUserGeneration() noexcept { return signalMeasureCallback.currentUserGeneration(); }
     bool handleSignalUserAction (hypha::signal_measure::NativeCallback::UserAction, std::uint64_t) noexcept;
 

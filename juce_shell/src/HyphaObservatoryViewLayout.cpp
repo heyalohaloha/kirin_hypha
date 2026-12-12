@@ -62,6 +62,7 @@ void View::resized()
         bodyArea = getLocalBounds();
         layoutMeasureAb (bodyArea, false);
         layoutMeasureFile (bodyArea, false);
+        layoutPreTestSignal ({}, bodyArea);
         connectionArea = {};
         guideArea = {};
         sessionArea = {};
@@ -130,8 +131,6 @@ void View::resized()
     // Folded footer: every status line (feedback, a running capture, WAITING and the like) goes to
     // the strip over the body's bottom edge; the cycle keeps its whole row.
     const bool folded = footerFolds (preset.density) && ! captureFrame;
-    trackButton.setVisible (! captureFrame);
-    twoMixButton.setVisible (! captureFrame);
     auto headerSlot = layout.contextSelector;
     const auto actionFont = labelFont (context, typography::TextRole::action);
     const auto labelWidth = [&] (const char* text)
@@ -156,9 +155,12 @@ void View::resized()
     }
     const auto headerSelectors = surface_presentation::headerSelectors (
         headerSlot, preset.density, trackWidth, twoMixWidth, referenceWidth);
+    const auto preSignalInHeader = layoutPreTestSignal (toJuce (headerSlot), bodyArea);
+    trackButton.setVisible (! preSignalInHeader && ! captureFrame);
+    twoMixButton.setVisible (! preSignalInHeader && ! captureFrame);
     trackButton.setBounds (toJuce (headerSelectors[0]).reduced (1, 2));
     twoMixButton.setBounds (toJuce (headerSelectors[1]).reduced (1, 2));
-    referenceButton.setVisible (! captureFrame && ! measurementOnlySurround);
+    referenceButton.setVisible (! preSignalInHeader && ! captureFrame && ! measurementOnlySurround);
     referenceButton.setBounds (toJuce (headerSelectors[2]).reduced (1, 2));
     referenceButton.setButtonText (text_style::shownWidth (actionFont, "REFERENCE")
         <= referenceButton.getWidth() - 6 ? "REFERENCE" : "REF");
