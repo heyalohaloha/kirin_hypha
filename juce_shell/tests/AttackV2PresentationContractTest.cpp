@@ -115,7 +115,7 @@ bool evidenceLanguageContracts()
                 Q (i18n::current() == language);
                 Q (log.texts().contains (expected));
                 const auto joined = log.texts().joinIntoString ("\n");
-                const auto requested = juce::String::fromUTF8 (! capture && ja ? u8"調べた区間：21…87" : u8"Requested 21…87");
+                const auto requested = juce::String::fromUTF8 (! capture && ja ? u8"測定を指定した区間：21…87" : u8"Requested 21…87");
                 const auto measured = juce::String::fromUTF8 (! capture && ja ? u8"測れた区間：23…86" : u8"Measured 23…86");
                 Q (joined.contains (requested) && joined.contains (measured));
                 Q (joined.contains ("Snapshot ") == capture && joined.contains ("PRE/POST link ") == capture
