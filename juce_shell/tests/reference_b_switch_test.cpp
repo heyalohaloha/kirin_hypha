@@ -193,10 +193,19 @@ void verifyStopDuringPreparation (const juce::File& sandbox)
     rig.playing = false;
     rig.drive ([&] { return rig.blockIs ({}); }, "stopping returns the output to A");
     audition::release (audition::holdVerification);
-    rig.drive ([&] { return rig.controller.snapshot().referenceReady || rig.bRuntime().snapshot().state == hypha::reference_audition::RuntimeState::ready; },
-               "the chosen song finishes preparing while stopped");
+    const auto wanted = rig.bRuntime().requestedGeneration();
+    rig.drive ([&] {
+        const auto selected = rig.bRuntime().snapshot();
+        require (rig.blockIs ({}), "the stopped switch keeps every sample on A");
+        return selected.selectionGeneration == wanted && selected.state == audition::RuntimeState::ready
+            && selected.presetId + "/" + selected.checkId + "/" + selected.candidateId == rig.id (1);
+    }, "the chosen song finishes preparing while stopped");
     rig.playing = true;
     rig.drive ([&] { return rig.blockIs (songLevel (1)); }, "the chosen song plays at its own MATCH after the stop");
+    const auto heard = rig.controller.snapshot();
+    require (heard.renderedComparisonSlot == 3 && heard.audibleSongId == rig.id (1)
+                 && heard.referenceSelection && std::abs (heard.referenceSelection->appliedGainDb - 2.0) < 1.0e-6,
+             "PLAYING and the displayed gain agree with the resumed stereo samples");
 }
 
 // 新しい MATCH を作れない曲は渡さない。旧曲を保ち、理由を言い、別の曲を押せば替わる。

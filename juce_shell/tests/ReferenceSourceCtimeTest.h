@@ -17,20 +17,12 @@
 #endif
 namespace hypha::tests::reference_control
 {
-struct SourcePageTag {};
 std::int64_t& sourceRetryDeadline (Runtime&, SourcePageTag);
 template <auto Deadline> struct SourceRetryAccess
 {
     friend std::int64_t& sourceRetryDeadline (Runtime& r, SourcePageTag) { return r.*Deadline; }
 };
 template struct SourceRetryAccess<&Runtime::sourceRetryAtMs>;
-reference_audition::VisualObservation& sourceVisual (Comparison&, SourcePageTag);
-template <auto Visual> struct SourceVisualAccess
-{
-    friend reference_audition::VisualObservation& sourceVisual (Comparison& c, SourcePageTag)
-    { return c.*Visual; }
-};
-template struct SourceVisualAccess<&Comparison::visual>;
 bool cachedSourcePage (reference_audition::AudioPages&, std::int64_t, SourcePageTag);
 void suspendSourcePage (reference_audition::AudioPages&, SourcePageTag);
 juce::AudioFormatReader* sourcePageReader (reference_audition::AudioPages&, SourcePageTag);

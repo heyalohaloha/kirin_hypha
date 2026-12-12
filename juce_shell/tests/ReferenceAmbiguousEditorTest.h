@@ -128,6 +128,7 @@ inline void verifyInitialSourceRecoveryFromEditor (const juce::File& sandbox)
         auto* button = dynamic_cast<juce::Button*> (find (*r.editor, "reference-c"));
         require (button != nullptr, "the shipping editor exposes the real C button");
         const auto hostBounds = r.editor->getBounds();
+        const auto pressed = r.post->referenceAuditionSnapshot();
         button->onClick();
         if (verifyAt200)
         {
@@ -137,6 +138,11 @@ inline void verifyInitialSourceRecoveryFromEditor (const juce::File& sandbox)
         }
         feed();
         const auto queued = r.post->referenceAuditionSnapshot();
+        if (queued.switchingSlot != 2 && !queued.pendingAudition.waiting() && !queued.bSelected)
+            std::cerr << "C press lost: visible=" << button->isVisible() << " enabled=" << button->isEnabled()
+                      << " library=" << panel->state().libraryReceived << " step=" << int (panel->state().checkStep)
+                      << " generation=" << (pressed.checkSelection ? juce::String (pressed.checkSelection->selectionGeneration) : "-")
+                      << " pending=" << int (queued.pendingAudition.stage) << " reason=" << queued.pendingAudition.reasonCode << std::endl;
         require ((failure == 1 && !stopped && queued.bSelected)
                      || queued.switchingSlot == 2 || (queued.pendingAudition.waiting() && queued.pendingAudition.slot == 2),
                  "the stopped source button reaches the controller and retains its press during the read failure");

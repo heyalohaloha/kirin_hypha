@@ -72,6 +72,46 @@ inline void requireChartFirstFrequencyAxis (const juce::StringArray& drawn)
     require (! drawn.contains (text_style::shownText ("20 Hz - 20 kHz")), "chart-first B has a real frequency axis");
 }
 
+inline void verifyAudibleGainReadout()
+{
+    const i18n::ScopedLanguage scoped (i18n::Language::english);
+    for (const int audible : { 1, 3 })
+    for (const int viewed : { 1, 3 })
+    {
+        auto state = bState();
+        state.comparisonSlot = viewed; state.audibleComparisonSlot = audible;
+        state.bSelected = state.transportPlaying = true;
+        state.auditionBuffered = true; state.audibleHeard = false;
+        state.appliedGainDb = 2.7; state.action = {}; state.actionText.clear();
+        state.status = "READY";
+        reference_ui::Component panel; sizePanel (panel, 900, 600);
+        panel.setStatusInFooter (true);
+        const juce::Rectangle<int> strip (0, 0, 800, 40);
+        const auto read = [&] {
+            panel.setState (state);
+            panel.footerStatusStrip().setBounds (strip);
+            panel.footerStatusStrip().resized();
+            return panel.statusTextLayout (strip);
+        };
+        auto row = read();
+        require (row.gain.isEmpty() && row.line.text.contains ("LOADING"),
+                 "prefetched pages without audible output show loading and no applied gain");
+        state.audibleHeard = true;
+        row = read();
+        require (row.gain.isNotEmpty() && row.gain.contains ("2.7"),
+                 "audible reference output shows its applied gain");
+        state.auditionBuffered = false; state.audibleHeard = false;
+        row = read();
+        require (row.gain.isEmpty() && (viewed == audible ? row.line.text.contains ("LOADING")
+                                                       : row.line.text.contains ("A PLAYING")),
+                 "page starvation returns to A and hides the reference gain");
+        state.auditionBuffered = true; state.audibleHeard = true;
+        row = read();
+        require (row.gain.isNotEmpty() && row.gain.contains ("2.7"),
+                 "the applied gain returns when reference output is heard again");
+    }
+}
+
 inline void verifyApprovalPreview()
 {
     auto state = bState();
@@ -168,7 +208,8 @@ inline void verifyApprovalPreview()
         }
         auto other = offer;
         other.audibleHeard = false;
-        require (reference_ui::referenceStatusLine (other).text == amount, "no B playback claim while its pages are not heard");
+        require (reference_ui::referenceStatusLine (other).text == "LOADING B AT PLAYHEAD / KEEP PLAYING",
+                 "unheard B reports loading before the shortfall");
         other.audibleHeard = true;
         other.comparisonSlot = other.audibleComparisonSlot = 1;
         other.versionPlaying = "Synthetic v1"; other.versionPositioning = "Synthetic v2";

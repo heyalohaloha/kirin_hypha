@@ -23,20 +23,26 @@ ReferenceStartIntent::View ReferenceComparisonController::startView() const
     return startOwner.view();
 }
 
+// The reservation uses zero for "no source". B and C have a real default
+// selection at generation zero. Runtime publications keep their raw generation.
+static std::uint64_t intentSelection (int slot, std::uint64_t generation) noexcept
+{
+    return slot == 1 ? generation : generation + 1;
+}
+
 ReferenceStartIntent::Identity ReferenceComparisonController::startIdentity (int slot) const
 {
     const auto source = slotController (slot).requestedGeneration();
     const juce::ScopedLock lock (selectionLock);
     const auto editor = referenceEditorGeneration.load (std::memory_order_acquire);
-    // C/B may legitimately use the initial default selection (generation zero).
-    return { (editor & 1u) ? editor : 0, slot == 1 ? source : source + 1, restoreEpoch, blindSafetyEpoch.load (std::memory_order_acquire),
+    return { (editor & 1u) ? editor : 0, intentSelection (slot, source), restoreEpoch, blindSafetyEpoch.load (std::memory_order_acquire),
              offlineRenderEpoch.load (std::memory_order_acquire) };
 }
 
 bool ReferenceComparisonController::recordAuditionIntent (PendingIntent& next)
 {
     const auto identity = startIdentity (next.view.slot);
-    if (next.switching && identity.sourceSelection != next.pressSelection) return false;
+    if (next.switching && identity.sourceSelection != intentSelection (next.view.slot, next.pressSelection)) return false;
     next.intentId = startOwner.reserveAudition (next.view.slot, identity, true);
     return next.intentId != 0;
 }

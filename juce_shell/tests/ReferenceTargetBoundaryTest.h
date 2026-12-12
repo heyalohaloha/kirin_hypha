@@ -71,7 +71,7 @@ void testTargetLoudnessBoundaries (const juce::File& sandbox)
             ref::ReferenceComparisonController controller (sandbox.getChildFile (label));
             controller.configure ({ label, {}, 42, true }, rate, channels);
             controller.setPresented (true);
-            control::await ([&] { const auto s = controller.snapshot(); return s.visualTimeline && s.visualTimeline->observing; });
+            control::awaitAInput (controller);
             controller.selectVisualSlot (2);
             require (controller.selectAWindow (controller.snapshot().aWindowTarget, ref::AWindowChoice::seconds3), "real C three-second selection");
             juce::AudioBuffer<float> block (channels, tick);
@@ -190,7 +190,7 @@ void testMakeTargetRestoreCrossing (const juce::File& sandbox)
     ref::ReferenceComparisonController controller (sandbox.getChildFile ("target-restore"));
     controller.configure ({ "target-restore", {}, 42, true }, 48000, 2);
     controller.setPresented (true);
-    control::await ([&] { const auto state = controller.snapshot(); return state.visualTimeline && state.visualTimeline->observing; });
+    control::awaitAInput (controller);
     juce::AudioBuffer<float> block (2, 4800);
     block.clear();
     for (int tick = 0; tick < 30; ++tick)
@@ -233,14 +233,14 @@ void testMakeTargetAfterReset (const juce::File& sandbox)
         ref::ReferenceComparisonController controller (sandbox.getChildFile ("reset-make-" + juce::String (channels)));
         controller.configure ({ "reset-make", {}, 42, true }, 48000, channels);
         controller.setPresented (true); controller.selectVisualSlot (2);
-        control::await ([&] { const auto s = controller.snapshot(); return s.visualTimeline && s.visualTimeline->observing; });
+        control::awaitAInput (controller);
         require (controller.selectAWindow (controller.snapshot().aWindowTarget, ref::AWindowChoice::seconds3), "RESET/MAKE three-second window");
         juce::AudioBuffer<float> old (channels, 7200); // End halfway through the continuous range meter's tick.
         for (int c = 0; c < channels; ++c)
             for (int n = 0; n < old.getNumSamples(); ++n) old.setSample (c, n, 0.8f);
         controller.observeTransport (0, true, true);
         controller.observeAInput (old, 0, true, true, true);
-        control::await ([&] { const auto s = controller.snapshot(); return s.visualTimeline->aKirin && s.visualTimeline->aKirin->frames == 1; });
+        control::await ([&] { const auto s = controller.snapshot(); return s.visualTimeline && s.visualTimeline->aKirin && s.visualTimeline->aKirin->frames == 1; });
         require (controller.resetAWindow (controller.snapshot().aWindowTarget), "real RESET entrance");
         control::await ([&] { return ! controller.snapshot().visualTimeline->aKirin; });
         ref::KirinSpectrumMeter spectrum;
@@ -261,7 +261,7 @@ void testMakeTargetAfterReset (const juce::File& sandbox)
             const auto position = 7200 + tick * 4800;
             controller.observeTransport (position, true, true);
             controller.observeAInput (block, position, true, true, true);
-            control::await ([&] { const auto s = controller.snapshot(); return s.visualTimeline->aKirin && s.visualTimeline->aKirin->frames == tick + 1; });
+            control::await ([&] { const auto s = controller.snapshot(); return s.visualTimeline && s.visualTimeline->aKirin && s.visualTimeline->aKirin->frames == tick + 1; });
             if (tick == 28) require (! controller.makeTarget(), "real MAKE rejects 2.9 seconds after RESET");
         }
         require (controller.makeTarget(), "real MAKE accepts exactly three seconds after a half-tick RESET");
