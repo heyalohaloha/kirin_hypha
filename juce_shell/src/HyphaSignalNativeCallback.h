@@ -81,13 +81,21 @@ public:
         });
     }
 
-    bool canPrepare (NativeCommand& next) noexcept
+    bool canPrepare (NativeCommand& next, bool nativeAax) noexcept
     {
         commands.collect();
         if (commands.hasStorage() || ! next.lifetime || ! next.lifetime->owner || ! next.renderAuthority
             || next.plan == 0 || next.preparation == 0 || next.exactPair == 0
             || next.confirmedBufferFrames == 0 || next.lifetime->detached.load (std::memory_order_acquire)
             || next.lifetime->publishedTogether.load (std::memory_order_acquire))
+            return false;
+        // Non-RT host identity belongs to this running native module, not
+        // the request or the other plug-in's executable description.
+        if (! next.expectedHost.complete()) return false;
+        const auto ownHost = host_identity::currentForMeasure (nativeAax);
+        if (! ownHost.complete() || ownHost.osBuild != next.expectedHost.osBuild
+            || ownHost.processArchitecture != next.expectedHost.processArchitecture
+            || ownHost.name != next.expectedHost.name || ownHost.exactVersion != next.expectedHost.exactVersion)
             return false;
         // PRE and POST are separate native modules. A local Rust owner alone
         // cannot prove that the exact peer receives this trial's observations.
@@ -102,9 +110,10 @@ public:
         return next.pre != nullptr || next.post != nullptr;
     }
 
-    bool publishPrepared (std::unique_ptr<NativeCommand> next) noexcept
+    // Preparation publisher is off RT and supplies the actual processor wrapper.
+    bool publishPrepared (std::unique_ptr<NativeCommand> next, bool nativeAax) noexcept
     {
-        if (! next || ! canPrepare (*next) || publicationSequence == UINT64_MAX) return false;
+        if (! next || ! canPrepare (*next, nativeAax) || publicationSequence == UINT64_MAX) return false;
         next->uiGeneration = ++publicationSequence;
         return commands.publish (std::move (next));
     }
