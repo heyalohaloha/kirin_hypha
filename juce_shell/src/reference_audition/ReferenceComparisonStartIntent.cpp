@@ -143,6 +143,7 @@ ReferenceStartIntent::Id ReferenceComparisonController::requestBlind (ReferenceS
         : switchSlot.load() == 2 || check.hasCurrentOutputClaim() ? 2 : 3;
     expiredCrossRoleBlindId = 0;
     expiredCrossRoleSlot = 0;
+    expiredCrossRoleWatchAtMs = -1.0;
     blindCrossRolePressedMs = pressedMs;
     blindCrossRolePressedRun = pressedRun;
     crossRoleRequest.store (crossRole ? id : 0, std::memory_order_release);
@@ -250,6 +251,7 @@ bool ReferenceComparisonController::serviceBlindIntent (double loudness, double 
             const juce::ScopedLock lock (selectionLock);
             expiredCrossRoleBlindId = view.id;
             expiredCrossRoleSlot = blindCrossRoleSlot;
+            expiredCrossRoleWatchAtMs = juce::Time::getMillisecondCounterHiRes();
             crossRoleRequest.store (0, std::memory_order_release);
             startOwner.end (view.id);
             return true;

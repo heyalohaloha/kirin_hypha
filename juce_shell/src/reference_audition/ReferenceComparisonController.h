@@ -335,6 +335,13 @@ private:
     int blindCrossRoleSlot = 0; // targetChoiceLock
     ReferenceStartIntent::Id expiredCrossRoleBlindId = 0; // selectionLock
     int expiredCrossRoleSlot = 0; // selectionLock
+    double expiredCrossRoleWatchAtMs = -1.0; // selectionLock; non-RT monotonic time.
+    void copyExpiredCrossRole (Snapshot& result) const noexcept // caller holds selectionLock
+    {
+        result.expiredCrossRoleBlindId = expiredCrossRoleBlindId;
+        result.expiredCrossRoleSlot = expiredCrossRoleSlot;
+        result.expiredCrossRoleWatchAtMs = expiredCrossRoleWatchAtMs;
+    }
     std::uint64_t blindCrossRoleSafetyEpoch = 0;
     bool liveBlindTransfer = false, blindCrossRoleUnconfirmed = false;
     std::atomic<std::uint64_t> blindSafetyEpoch { 1 };

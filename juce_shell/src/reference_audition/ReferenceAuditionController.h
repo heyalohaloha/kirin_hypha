@@ -204,6 +204,7 @@ namespace hypha::reference_audition
         ReferenceStartIntent::View startIntent;
         ReferenceStartIntent::Id expiredCrossRoleBlindId = 0;
         int expiredCrossRoleSlot = 0;
+        double expiredCrossRoleWatchAtMs = -1.0;
         PendingAuditionView pendingAudition;
         std::shared_ptr<const RuntimeDetailedMeasurement> detailedMeasurement;
         std::shared_ptr<const VisualTimeline> visualTimeline;

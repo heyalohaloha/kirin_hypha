@@ -238,7 +238,7 @@ Snapshot ReferenceComparisonController::snapshot()
     result.referenceRestoreEpoch = restoreEpoch;
     result.startIntent = startOwner.view(); result.watchCrossRoleWaiting = result.startIntent.id != 0
         && crossRoleRequest.load (std::memory_order_acquire) == result.startIntent.id;
-    result.expiredCrossRoleBlindId = expiredCrossRoleBlindId; result.expiredCrossRoleSlot = expiredCrossRoleSlot;
+    copyExpiredCrossRole (result);
     result.referenceSafetyEpoch = blindSafetyEpoch.load (std::memory_order_acquire);
     result.offlineRenderEpoch = offlineRenderEpoch.load (std::memory_order_acquire);
     const auto editor = referenceEditorGeneration.load (std::memory_order_acquire);
