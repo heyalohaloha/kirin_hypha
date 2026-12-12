@@ -2,6 +2,7 @@
 
 #include "HostProcessClock.h"
 #include "HostExecutableIdentity.h"
+#include "HyphaSignalNativeReceipts.h"
 #include "kirin_hypha_measure_signal_ffi.h"
 #include "kirin_hypha_capture_clock.h"
 #include "local_blind/RtPublicationSlot.h"
@@ -43,6 +44,11 @@ struct NativeCommand final
     std::shared_ptr<NativeTrialLifetime> lifetime;
     std::shared_ptr<const NativeRenderAuthority> renderAuthority;
     host_identity::MeasureIdentity expectedHost;
+    // Local owner pins a mapped receipt queue; the mapping does not hold this pointer.
+    std::shared_ptr<native_receipts::Exchange> nativeReceipts;
+    std::uint64_t receiptWriter = 0;
+    native_receipts::Binding receiptBinding;
+    native_receipts::Cursor peerReceipts; // sole non-RT control reader
     bool postSide = false;
     KirinSignalPreRt* pre = nullptr;
     KirinSignalPostRt* post = nullptr;
@@ -69,6 +75,9 @@ public:
     {
         commands.withRealtime ([] (NativeCommand& command) {
             command.lifetime->detached.store (true, std::memory_order_seq_cst);
+            if (auto* exchange = command.nativeReceipts.get())
+                exchange->revoke (command.postSide ? native_receipts::Producer::post : native_receipts::Producer::pre,
+                                  command.receiptWriter);
         });
     }
 
@@ -79,6 +88,12 @@ public:
             || next.plan == 0 || next.preparation == 0 || next.exactPair == 0
             || next.confirmedBufferFrames == 0 || next.lifetime->detached.load (std::memory_order_acquire)
             || next.lifetime->publishedTogether.load (std::memory_order_acquire))
+            return false;
+        if (next.nativeReceipts && (! next.nativeReceipts->current (
+            next.postSide ? native_receipts::Producer::post : native_receipts::Producer::pre, next.receiptWriter)
+            || next.receiptBinding.plan != next.plan || next.receiptBinding.preparation != next.preparation
+            || next.receiptBinding.pair != next.exactPair || next.receiptBinding.run == 0
+            || next.receiptBinding.clock == 0 || next.receiptBinding.epoch == 0))
             return false;
         // A caller cannot attach a port from a different trial.
         next.pre = next.postSide ? nullptr : kirin_hypha_signal_trial_pre (next.lifetime->owner.get());
@@ -100,6 +115,20 @@ public:
             commands.retire();
     }
 
+    native_receipts::Cursor::Read nextPeerObservation (native_receipts::Receipt& out) noexcept
+    {
+        auto current = commands.borrowControl();
+        if (current == nullptr || ! current->nativeReceipts
+            || ! current->lifetime->publishedTogether.load (std::memory_order_acquire))
+            return native_receipts::Cursor::Read::unavailable;
+        const auto result = current->peerReceipts.next (*current->nativeReceipts,
+            current->postSide ? native_receipts::Producer::post : native_receipts::Producer::pre,
+            current->receiptWriter, out);
+        if (result == native_receipts::Cursor::Read::discontinuity)
+            current->lifetime->detached.store (true, std::memory_order_seq_cst);
+        return result;
+    }
+
     enum class UserAction { start, stop, releaseQuietTail };
 
     std::uint64_t currentUserGeneration() noexcept
@@ -115,6 +144,7 @@ public:
         return trial != nullptr && trial->postSide
             && trial->lifetime->publishedTogether.load (std::memory_order_acquire)
             && ! trial->lifetime->detached.load (std::memory_order_acquire)
+            && receiptRouteCurrent (*trial.operator->())
             && kirin_hypha_signal_trial_ready (trial->lifetime->owner.get()) != 0;
     }
 
@@ -130,6 +160,7 @@ public:
         switch (action)
         {
             case UserAction::start: return ! trial->lifetime->detached.load (std::memory_order_acquire)
+                                          && receiptRouteCurrent (*trial.operator->())
                                           && kirin_hypha_signal_trial_start (owner, sequence, 1500) != 0;
             case UserAction::stop:  kirin_hypha_signal_trial_stop (owner); return true;
             case UserAction::releaseQuietTail: return kirin_hypha_signal_trial_release_tail (owner) != 0;
@@ -161,6 +192,8 @@ public:
         if (current == nullptr) return;
         auto& lifetime = *current->lifetime;
         if (! lifetime.publishedTogether.load (std::memory_order_acquire)) return;
+        if (! receiptRouteCurrent (*current.operator->()))
+            lifetime.detached.store (true, std::memory_order_seq_cst);
         if (current->postSide && ! lifetime.reclaimed.load (std::memory_order_acquire))
         {
             if (lifetime.detached.load (std::memory_order_acquire))
@@ -228,6 +261,8 @@ public:
             if (! command.lifetime->publishedTogether.load (std::memory_order_acquire)
                 || command.finished.load (std::memory_order_acquire))
                 return;
+            if (! receiptRouteCurrent (command))
+                command.lifetime->detached.store (true, std::memory_order_seq_cst);
             if (command.lifetime->detached.load (std::memory_order_seq_cst))
             {
                 if (! post && command.pre != nullptr)
@@ -282,6 +317,17 @@ public:
                 facts.render_position = render.position;
                 facts.recording = render.recording;
             }
+            const auto publishNativeReceipt = [&] (native_receipts::Event event, std::uint32_t written) {
+                if (auto* exchange = command.nativeReceipts.get())
+                {
+                    const native_receipts::Receipt receipt { command.plan, command.preparation, command.exactPair,
+                        command.receiptBinding.run, facts.clock_id, facts.clock_epoch, facts.callback_ns,
+                        facts.render_position, facts.frames, written, event };
+                    return exchange->publish (post ? native_receipts::Producer::post : native_receipts::Producer::pre,
+                                              command.receiptWriter, receipt);
+                }
+                return true;
+            };
             auto* first = audio.getWritePointer (0);
             auto* second = channels == 2 ? audio.getWritePointer (1) : nullptr;
             if (! post)
@@ -304,13 +350,15 @@ public:
                     outcome.isolated = kirin_hypha_signal_pre_rt_block (
                         command.pre, &facts, first, second, &outcome.preWrittenFrames) == KIRIN_SIGNAL_RT_WROTE_OR_MUTED;
                 if (outcome.preWrittenFrames != 0
-                    && command.lifetime->detached.load (std::memory_order_seq_cst))
+                    && (! receiptRouteCurrent (command)
+                        || command.lifetime->detached.load (std::memory_order_seq_cst)))
                 {
                     // Do not return generated PCM from a callback overlapping native removal.
-                    audio.clear();
-                    outcome.preWrittenFrames = 0;
-                    kirin_hypha_signal_pre_rt_invalidate (command.pre);
+                    suppressPreOutput (audio, command, outcome);
                 }
+                if (outcome.preWrittenFrames != 0
+                    && ! publishNativeReceipt (native_receipts::Event::preWrote, outcome.preWrittenFrames))
+                    suppressPreOutput (audio, command, outcome);
                 return;
             }
             for (int frame = 0; frame < frames; ++frame)
@@ -331,6 +379,13 @@ public:
                 return;
             }
             outcome.isolated = outcome.postCleared = status != KIRIN_SIGNAL_RT_PASSIVE;
+            // Distinguish exact POST clear before PRE starts from captured input
+            // after start. Neither is independent observation of the physical output.
+            const bool confirmedClear = (result & KIRIN_SIGNAL_RT_CONFIRMED_CLEAR) != 0;
+            const bool captured = (result & KIRIN_SIGNAL_RT_CAPTURED) != 0 && outcome.postCleared;
+            if (captured || confirmedClear)
+                publishNativeReceipt (confirmedClear && captured ? native_receipts::Event::postClearAndCaptured
+                    : captured ? native_receipts::Event::postCaptured : native_receipts::Event::postClear, 0);
             command.postFence.store (outcome.isolated, std::memory_order_release);
             outputOwned.store (outcome.isolated, std::memory_order_release);
             if (! outcome.isolated && oldFence)
@@ -339,6 +394,26 @@ public:
         return outcome;
     }
 private:
+    template <typename Sample>
+    static void suppressPreOutput (juce::AudioBuffer<Sample>& audio, NativeCommand& command,
+                                   BlockOutcome& outcome) noexcept
+    {
+        // A failed cross-module receipt means the generated native block
+        // is not allowed out, even before the next callback observes the close.
+        command.lifetime->detached.store (true, std::memory_order_seq_cst);
+        audio.clear();
+        outcome.isolated = true;
+        outcome.preWrittenFrames = 0;
+        kirin_hypha_signal_pre_rt_invalidate (command.pre);
+    }
+
+    static bool receiptRouteCurrent (const NativeCommand& command) noexcept
+    {
+        auto* exchange = command.nativeReceipts.get();
+        return exchange == nullptr || exchange->current (
+            command.postSide ? native_receipts::Producer::post : native_receipts::Producer::pre,
+            command.receiptWriter);
+    }
     local_blind::RtPublicationSlot<NativeCommand> commands;
     std::atomic<bool> outputOwned { false };
     std::uint64_t publicationSequence = 0; // sole non-RT publisher

@@ -191,6 +191,26 @@ impl SpectrumCoordinator {
                 return false;
             }
         }
+        // A newly proved local clock revision can leave the still-published
+        // PRE waiting under the old request. Re-arm once from the newly
+        // observed window, instead of waiting for both old-request regions
+        // to happen to publish under the new clock.
+        let post_clock_rebuilt = receipt
+            .and_then(|read| read.window)
+            .zip(order_only.and_then(|read| read.window))
+            .is_some_and(|(new, old)| new.clock_revision != old.clock_revision);
+        if session.analysis_mode == AnalysisViewMode::Spectrum
+            && spectrum_clock_kind.is_some()
+            && !legacy_spectrum_peer
+            && current.spectrum_wrap.is_some()
+            && post_clock_rebuilt
+            && self.runtime.analysis_clock_token() == stateful_token
+            && self.runtime.spectrum_clock_is_current(clock_revision)
+            && self.pair_authority_revision.load(Ordering::Acquire) == current.authority_revision
+        {
+            self.rearm_joined_spectrum_request(current);
+            return true;
+        }
         if legacy_spectrum_peer {
             // 05 and 06 never renew the displayed pair. The last admitted
             // modern anchor is ordering/provenance only; an intervening old
@@ -263,16 +283,7 @@ impl SpectrumCoordinator {
                 // New exact request: the PRE re-arms on its ID and the POST
                 // does not join either side's old completed windows. The next
                 // regular tick publishes the replacement outside this lock.
-                self.restart_session_runtimes(AnalysisViewMode::Spectrum);
-                current.request_id = Uuid::new_v4();
-                current.last_renewed = None;
-                current.last_renewal_attempt = None;
-                current.started_at = None;
-                current.last_presented_at = None;
-                current.last_presented_end_samples = None;
-                current.post_spectrum_receipt = None;
-                current.spectrum_wrap = None;
-                self.store_spectrum_view(SpectrumViewStatus::WarmingUp, None, None);
+                self.rearm_joined_spectrum_request(current);
                 return true;
             }
         }
@@ -332,5 +343,20 @@ impl SpectrumCoordinator {
             self.stamp_stateful_clock(stateful_token);
         }
         true
+    }
+
+    // Caller holds the same live POST session lock. No old receipt crosses
+    // the new request ID, and no re-arm by itself produces a difference.
+    fn rearm_joined_spectrum_request(&self, current: &mut PostSession) {
+        self.restart_session_runtimes(AnalysisViewMode::Spectrum);
+        current.request_id = Uuid::new_v4();
+        current.last_renewed = None;
+        current.last_renewal_attempt = None;
+        current.started_at = None;
+        current.last_presented_at = None;
+        current.last_presented_end_samples = None;
+        current.post_spectrum_receipt = None;
+        current.spectrum_wrap = None;
+        self.store_spectrum_view(SpectrumViewStatus::WarmingUp, None, None);
     }
 }

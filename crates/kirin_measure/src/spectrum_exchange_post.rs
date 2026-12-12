@@ -240,6 +240,8 @@ impl SpectrumCoordinator {
             session.started_at = None;
             session.last_presented_at = None;
             session.last_presented_end_samples = None;
+            session.spectrum_wrap = None;
+            session.post_spectrum_receipt = None;
             session.analysis_mode = analysis_mode;
             session.channel_mode = channel_mode;
             session.spectrum_scope = spectrum_scope;

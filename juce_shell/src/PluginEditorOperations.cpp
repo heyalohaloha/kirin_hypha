@@ -111,7 +111,11 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
     menu.addSectionHeader ("Measurement");
     menu.addItem (20, "Reset Meter Session");
     if (isPost && observatoryView.measureResponsePresented() && ! informationBlockedByBlind())
-        menu.addItem (signalStartAction, hypha::i18n::tr ("Start SIGNAL measurement"), processorRef.signalUserCanStart());
+    {
+        const bool ready = processorRef.signalUserCanStart();
+        menu.addItem (signalStartAction, hypha::i18n::tr (ready ? "Start SIGNAL measurement"
+                                                              : "SIGNAL measurement is not ready"), ready);
+    }
     if (isPost && processorRef.signalUserGeneration() != 0)
     {
         // Stop does not depend on the editor still displaying the measurement.

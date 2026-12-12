@@ -88,6 +88,7 @@ const Entry entries[] = {
     { "RESULT NOT DISPLAYED", u8"測定結果を表示できません" },
     { "Save result", u8"結果を保存" },
     { "Start SIGNAL measurement", u8"SIGNAL測定を開始" },
+    { "SIGNAL measurement is not ready", u8"SIGNAL測定は現在開始できません" },
     { "Stop SIGNAL measurement", u8"SIGNAL測定を停止" },
     { "Release SIGNAL output after quiet", u8"静音の確認後に出力を再開" },
     { "SIGNAL request not accepted", u8"SIGNALの操作を受け付けられませんでした" },

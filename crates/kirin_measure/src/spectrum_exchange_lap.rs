@@ -33,6 +33,12 @@ impl LapPair {
         self.post.transport.lap != 0 || self.pre.transport.lap != 0
     }
 
+    /// A new sender-local origin marks a rebuild even when its ordinal is still zero.
+    pub(super) fn origin_changed_from(self, previous: Self) -> bool {
+        self.post.transport.origin != previous.post.transport.origin
+            || self.pre.transport.origin != previous.pre.transport.origin
+    }
+
     pub(super) fn advances_equally_from(self, previous: Self) -> bool {
         let advance = |newest: Side, prior: Side| {
             if newest.selection_generation != prior.selection_generation

@@ -209,6 +209,11 @@ pub(super) fn spectrum_pair_stream_rebuilt(
     if post.newest().is_none() || pre.newest().is_none() {
         return false;
     }
+    if previous.observed.is_some_and(|prior| {
+        LapPair::observe(post, pre).is_some_and(|current| current.origin_changed_from(prior))
+    }) {
+        return true;
+    }
     let reset = |prior: Option<u64>, next: Option<u64>| {
         prior.zip(next).is_some_and(|(prior, next)| next < prior)
     };
