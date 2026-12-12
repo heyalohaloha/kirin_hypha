@@ -84,7 +84,7 @@ inline void verify()
     // range member must neither label that trace unmatched nor draw a misleading range.
     auto followPlot = following;
     followPlot.overlay.all = false;
-    followPlot.bSelected = true;
+    followPlot.bSelected = followPlot.audibleHeard = true;
     followPlot.audibleComparisonSlot = 3;
     followPlot.appliedGainDb = -4.0;
     followPlot.audibleSongId = followPlot.songId;
@@ -105,7 +105,7 @@ inline void verify()
         panel.setState (missingSelected);
         reference_text_repairs::requireWhole (a_direction::drawnTexts (panel), "LEVEL NOT MATCHED");
     }
-    auto playing = ready; playing.bSelected = true; playing.audibleComparisonSlot = 3; playing.appliedGainDb = -2.25;
+    auto playing = ready; playing.bSelected = playing.audibleHeard = true; playing.audibleComparisonSlot = 3; playing.appliedGainDb = -2.25;
     playing.audibleSongId = playing.songId;
     require (overlayItems (playing)[0].drawGainDb == -2.25 && overlayItems (playing)[0].gainDb == -2.25
         && overlayItems (playing)[1].drawGainDb == shifted[1].drawGainDb,
