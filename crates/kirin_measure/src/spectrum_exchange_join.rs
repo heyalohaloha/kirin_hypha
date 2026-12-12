@@ -187,6 +187,28 @@ fn same_lap_since_presented(
     )
 }
 
+/// A complete side with lap zero after a proved wrap has rebuilt its
+/// producer stream. Aging out a read or a normal positive wrap is not a reset.
+pub(super) fn spectrum_pair_stream_rebuilt(
+    session: &PostSession,
+    local: Option<&SpectrumHistory>,
+    remote: Option<&SpectrumHistory>,
+) -> bool {
+    let Some(previous) = session.spectrum_wrap else {
+        return false;
+    };
+    let Some((post, pre)) = local.zip(remote) else {
+        return false;
+    };
+    if post.newest().is_none() || pre.newest().is_none() {
+        return false;
+    }
+    let reset =
+        |prior: Option<u64>, next: Option<u64>| prior.is_some_and(|lap| lap > 0) && next == Some(0);
+    reset(previous.presented_laps.0, post.transport_lap())
+        || reset(previous.presented_laps.1, pre.transport_lap())
+}
+
 fn joined_spectrum_status(
     coordinator: &SpectrumCoordinator,
     session: &PostSession,
