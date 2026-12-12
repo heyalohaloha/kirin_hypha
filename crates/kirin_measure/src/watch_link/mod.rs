@@ -133,6 +133,7 @@ struct Metadata {
     reference_version_state: Option<Arc<reference_version_state::Stamp>>,
     chain_ab: Option<Arc<chain_ab::Stamp>>,
     reference_match: Option<Arc<reference_match::Stamp>>,
+    last_expired_reference_handoff: Option<(u64, Instant)>,
     reference_state: Option<Arc<reference_state::Stamp>>,
     reference_lu_detail: Option<Arc<reference_lu_detail::Stamp>>,
     reference_compare: Option<ReferenceCompare>,
