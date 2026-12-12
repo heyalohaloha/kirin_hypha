@@ -8,6 +8,10 @@ pub use capture_proof::{
 #[path = "measure_probe_qualification.rs"]
 pub mod qualification;
 
+#[path = "measure_probe_mute_relay.rs"]
+mod mute_relay;
+pub use mute_relay::ProbeMuteRelay;
+
 const SILENCE_PEAK: f32 = 1.0e-6; // strictly below -120 dBFS
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

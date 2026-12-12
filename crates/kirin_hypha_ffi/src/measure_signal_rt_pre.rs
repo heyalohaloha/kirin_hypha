@@ -32,6 +32,7 @@ impl SignalPreStartControl {
     /// its independent mute. A queued press cannot rearm another trial.
     pub fn request_start(&self, explicit_press: u64) -> bool {
         explicit_press != 0
+            && explicit_press != u64::MAX
             && self.ready_to_press()
             && self
                 .signals
@@ -152,7 +153,7 @@ pub fn apply_pre_block(
         return WriteResult::PassThrough(Withhold::RouteChanged);
     }
     if !command.armed {
-        let press = command.signals.press.swap(0, Ordering::AcqRel);
+        let press = command.signals.press.load(Ordering::Acquire);
         if press == 0 {
             let ready =
                 command
@@ -161,6 +162,9 @@ pub fn apply_pre_block(
             command.signals.ready.store(ready, Ordering::Release);
             return WriteResult::PassThrough(Withhold::NotRequested);
         }
+        // An occupied press slot becomes permanently consumed, including
+        // while the callback is committing it and before the UI observes ready=false.
+        command.signals.press.store(u64::MAX, Ordering::Release);
         let ready = command.signals.ready.swap(false, Ordering::AcqRel);
         let trial = command.binding.trial();
         if !ready || !command.stages.press(press, trial) || !command.gate.press(press, trial.route)
