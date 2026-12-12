@@ -12,6 +12,8 @@ impl SpectrumRuntime {
         scope: SpectrumScope,
     ) -> bool {
         let began = assembler.begin_block(start, generation);
+        self.spectrum_transport_lap
+            .store(assembler.transport_lap(), Ordering::Release);
         self.observe_low_segment(assembler, scope);
         began
     }
@@ -21,6 +23,8 @@ impl SpectrumRuntime {
         assembler: &SpectrumAssembler,
         scope: SpectrumScope,
     ) {
+        self.spectrum_transport_lap
+            .store(assembler.transport_lap(), Ordering::Release);
         // A malformed or incomplete block can reset the assembler during consumption.
         self.observe_low_segment(assembler, scope);
         self.spectrum_window_short
@@ -60,11 +64,15 @@ impl SpectrumRuntime {
                     selection,
                     clock_definition: self.clock_definition.load(Ordering::Acquire),
                 };
-                if history.identity != identity {
-                    history.value = super::SpectrumHistory::with_capacity();
+                let lap = Some(self.spectrum_transport_lap());
+                if history.identity != identity || history.value.transport_lap() != lap {
+                    history.value = SpectrumHistory::with_capacity();
                 }
                 let scope = frame.scope;
                 let published = history.value.push(frame);
+                // The source saw the wrap even if neither side emitted a
+                // frame before the exact same endpoint was reached again.
+                history.value.set_wire_transport_lap(lap);
                 history.identity = identity;
                 self.mark_spectrum_publication(&mut history, published, scope);
             }
@@ -82,6 +90,10 @@ impl SpectrumRuntime {
             self.low_history_continuity
                 .store(history.value.continuity(), Ordering::Release);
         }
+    }
+
+    pub(crate) fn spectrum_transport_lap(&self) -> u64 {
+        self.spectrum_transport_lap.load(Ordering::Acquire)
     }
 
     pub(crate) fn low_history_is_current(&self, history: &SpectrumHistory) -> bool {

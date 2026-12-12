@@ -121,6 +121,13 @@ public:
     void setGuideFrequencyOverlay (const guide_frequency::Overlay& next);
     void setAbsoluteObservation (bool absolute);
     void setDisplaySelection (uint8_t selection);
+    void setInputLayoutChannels (int channels)
+    {
+        const auto next = juce::jlimit (0, 255, channels);
+        if (next == inputLayoutChannels) return;
+        inputLayoutChannels = next;
+        repaint();
+    }
     void setLowScope (bool low);
     bool isLowScope() const noexcept { return lowScope; }
     void setPsbSnapshot (const KirinPsbView&);
@@ -254,6 +261,11 @@ private:
     float focusFrequencyHz = -1.0f;
     uint8_t channelMode = KIRIN_SPECTRUM_CHANNEL_LR;
     uint8_t inputChannels = 0;
+    int inputLayoutChannels = -1; // detached views may still use the last observed layout
+    uint8_t controlInputChannels() const noexcept
+    {
+        return inputLayoutChannels < 0 ? inputChannels : static_cast<uint8_t> (inputLayoutChannels);
+    }
     juce::String modeActionNotice;
     juce::String analysisOwnerNames;
     juce::String comparisonStatus;

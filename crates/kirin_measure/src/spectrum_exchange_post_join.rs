@@ -169,6 +169,31 @@ impl SpectrumCoordinator {
                 return true;
             }
             current.post_spectrum_receipt = receipt;
+            if !clock_mismatch
+                && self.runtime.analysis_clock_token() == stateful_token
+                && self.pair_authority_revision.load(Ordering::Acquire)
+                    == current.authority_revision
+                && crate::spectrum_exchange::joining::spectrum_pair_stream_rebuilt(
+                    current,
+                    spectrum_local.as_ref(),
+                    spectrum_remote.as_ref(),
+                )
+            {
+                // New exact request: the PRE re-arms on its ID and the POST
+                // does not join either side's old completed windows. The next
+                // regular tick publishes the replacement outside this lock.
+                self.restart_session_runtimes(AnalysisViewMode::Spectrum);
+                current.request_id = Uuid::new_v4();
+                current.last_renewed = None;
+                current.last_renewal_attempt = None;
+                current.started_at = None;
+                current.last_presented_at = None;
+                current.last_presented_end_samples = None;
+                current.post_spectrum_receipt = None;
+                current.spectrum_wrap = None;
+                self.store_spectrum_view(SpectrumViewStatus::WarmingUp, None, None);
+                return true;
+            }
         }
         if session.analysis_mode == AnalysisViewMode::Spectrum
             && (spectrum_clock_kind.is_none() || clock_mismatch)

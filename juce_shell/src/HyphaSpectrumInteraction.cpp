@@ -110,7 +110,7 @@ void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
             return;
         const bool stereoOnly = requestedMode == KIRIN_SPECTRUM_CHANNEL_SIDE
                              || requestedMode == KIRIN_SPECTRUM_SELECTION_MID_SIDE;
-        const bool unavailable = (stereoOnly && inputChannels != 2u)
+        const bool unavailable = (stereoOnly && controlInputChannels() != 2u)
                               || (requestedMode == KIRIN_SPECTRUM_SELECTION_MID_SIDE
                                   && ! absoluteObservation);
         const bool accepted = ! unavailable && onChannelModeChange
@@ -120,33 +120,13 @@ void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
             // Says what is missing: M/S needs the POST target, M/S and SIDE need a stereo input.
             const bool midSide = requestedMode == KIRIN_SPECTRUM_SELECTION_MID_SIDE;
             modeActionNotice = ! unavailable ? "MODE --"
-                : inputChannels != 2u ? (midSide ? "M/S: stereo only" : "SIDE: stereo only")
+                : controlInputChannels() != 2u ? (midSide ? "M/S: stereo only" : "SIDE: stereo only")
                 : "M/S: select POST";
             modeActionNoticeUntilMs = juce::Time::getMillisecondCounterHiRes() + 1'500.0;
             requestInteractionRepaint();
             return;
         }
-        snapshot = {};
-        pendingSnapshot = {};
-        displayedPre.fill (0.0f);
-        displayedPost.fill (0.0f);
-        displayedDelta.fill (0.0f);
-        readoutPre.fill (0.0f);
-        readoutPost.fill (0.0f);
-        readoutDelta.fill (0.0f);
-        pendingPre.fill (0.0f);
-        pendingPost.fill (0.0f);
-        pendingDelta.fill (0.0f);
-        displayedDeltaValid.fill (0u);
-        readoutDeltaValid.fill (0u);
-        pendingDeltaValid.fill (0u);
-        clearInteractionState();
-        haveSnapshot = false;
-        havePendingSnapshot = false;
-        curveDirty = false;
-        numericDirty = false;
-        channelMode = requestedMode;
-        midSideObservation = requestedMode == KIRIN_SPECTRUM_SELECTION_MID_SIDE;
+        setDisplaySelection (requestedMode);
         requestInteractionRepaint();
         return;
     }
