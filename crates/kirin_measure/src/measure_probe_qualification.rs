@@ -93,8 +93,19 @@ pub fn approved_probe_pair(
     post_host: ExactHost<'_>,
     post: ProbeCallbackFormat,
 ) -> Option<ApprovedProbeRoute> {
+    approved_pair_in_rows(PROVEN_EXACT_ROWS, route, pre_host, pre, post_host, post)
+}
+
+fn approved_pair_in_rows(
+    rows: &[QualifiedRow],
+    route: Route,
+    pre_host: ExactHost<'_>,
+    pre: ProbeCallbackFormat,
+    post_host: ExactHost<'_>,
+    post: ProbeCallbackFormat,
+) -> Option<ApprovedProbeRoute> {
     if !route.valid()
-        || !PROVEN_EXACT_ROWS.iter().any(|row| {
+        || !rows.iter().any(|row| {
             row.host.matches(pre_host)
                 && row.host.matches(post_host)
                 && row.format.matches(pre.format)
@@ -105,6 +116,10 @@ pub fn approved_probe_pair(
     }
     Some(ApprovedProbeRoute { route, pre, post })
 }
+
+#[cfg(test)]
+#[path = "measure_probe_qualification_tests.rs"]
+mod tests;
 
 impl ApprovedProbeRoute {
     pub(crate) fn covers_route(&self, route: Route) -> bool {
