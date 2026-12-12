@@ -306,6 +306,16 @@ public:
     static hypha::live_compare::BlindCommand command (const KirinHyphaProcessorBase& processor) noexcept
     { return processor.liveCompare.blind.command(); }
 
+    // Message thread only. Inspect the queued result before a host reset invalidates delivery.
+    static bool appliedNamedMatchReady (const KirinHyphaProcessorBase& processor, std::uint64_t generation)
+    {
+        const auto& state = processor.liveCompare;
+        const auto& plan = state.namedMatchPlan;
+        return state.namedMatchReady && !state.namedMatchPending && state.namedMatchApplied
+            && plan.generationBound && plan.generation == generation && !plan.needsApproval
+            && plan.failure == hypha::live_compare::MatchFailure::none;
+    }
+
     // Only after real BLIND admission; exercise both random outcomes before its first callback.
     static void assignBlindForTest (KirinHyphaProcessorBase& processor, bool firstPre) noexcept
     { processor.liveCompare.blind.start (firstPre); }
