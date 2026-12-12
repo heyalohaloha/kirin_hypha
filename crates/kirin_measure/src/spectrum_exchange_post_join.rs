@@ -146,6 +146,9 @@ impl SpectrumCoordinator {
         // Absolute display authority can expire without forgetting which
         // read this same request most recently admitted.
         let order_only = current.post_spectrum_receipt.map(|mut latest| {
+            // Record this newer observation, not just the original PCM receipt.
+            // An older pending read must not undo this expiry or clock loss.
+            latest.read_started_at = read_started_at;
             latest.window_valid = false;
             latest
         });
@@ -219,6 +222,11 @@ impl SpectrumCoordinator {
                     // comparison, or keep its Delta alive across an unproven transport tick.
                     if self.retain_post_spectrum_on_busy(previous) {
                         current.last_presented_at = None;
+                        current.post_spectrum_receipt = Some(PostSpectrumReceipt {
+                            // The view ordering advances, not the PCM/lease timestamp.
+                            read_started_at,
+                            ..previous
+                        });
                         return true;
                     }
                 }
