@@ -329,6 +329,17 @@ inline void verifyCLimitNoticeFits()
             state.appliedGainDb = 3.3; state.peakShortfallDb = 5.8;
             state.action = { reference_ui::ActionKind::lowerAAndPlay, { 2, -9.1, "source", 1, 1 } };
             state.actionText = "LOWER A 9.1 dB";
+            if (size.width == 300)
+            {
+                // Keep the same selection, buffered pages and offer until C is actually heard.
+                auto loading = state;
+                loading.audibleHeard = false;
+                panel.setState (loading);
+                const auto pending = panel.statusTextLayout (panel.footerStatusStrip().getLocalBounds()).line;
+                require (pending.kind == reference_ui::StatusKind::waiting
+                         && pending.text == "LOADING C AT PLAYHEAD / KEEP PLAYING",
+                         "100% waits for C output before reporting its limit: " + pending.text);
+            }
             panel.setState (state);
             const auto log = a_direction::drawnTexts (panel);
             const auto full = text_style::shownText (reference_ui::referenceStatusLine (state).text);
@@ -338,8 +349,11 @@ inline void verifyCLimitNoticeFits()
             if (size.width == 300)
             {
                 const auto brief = text_style::shownText ("C LIMIT +3.3 dB / 5.8 dB BELOW A");
-                require (log.contains (brief) && panel.statusLineWhole().isNotEmpty(),
-                         "100% shows the limit and shortfall in one line with the full explanation on hover");
+                require (log.contains (brief),
+                         "100% shows the limit and shortfall in one line: " + log.joinIntoString (" | "));
+                const juce::String explanation ("C raised to its +3.3 dB limit. Level still 5.8 dB below A");
+                require (panel.statusLineWhole() == explanation && panel.footerStatusStrip().getTooltip() == explanation,
+                         "100% keeps the full C limit explanation on hover: " + panel.statusLineWhole());
             }
             else if (size.width == 600 || size.width == 900)
             {
