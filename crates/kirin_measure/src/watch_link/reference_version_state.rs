@@ -2,6 +2,7 @@
 use super::{Metadata, WatchMetadata};
 use serde::Serialize;
 use std::{
+    borrow::Cow,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -26,38 +27,38 @@ pub struct ReferenceVersionStateInput {
     pub media_state: u8,
     pub content_match: u8,
 }
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Selected {
     selected_version_state: &'static str,
     alignment: &'static str,
     version_key: Option<String>,
 }
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Auto {
     auto_phase: &'static str,
     candidate_key: Option<String>,
     rank: Option<u32>,
     confidence: Option<f64>,
 }
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Switch {
     switch_state: &'static str,
     active_version_key: Option<String>,
     selected_version_key: Option<String>,
 }
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Whole {
     whole_selection: &'static str,
     start_sample: Option<i64>,
     end_sample_exclusive: Option<i64>,
     source_rate_hz: Option<u32>,
 }
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Media {
     reattach_state: &'static str,
     remaining_ms: Option<u32>,
 }
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Wire {
     version: u8,
     reference_revision: u64,
@@ -73,6 +74,34 @@ pub(super) struct Stamp {
     revision: u64,
     json: String,
     without_live: String,
+    timed_media: Option<(Instant, Wire)>,
+}
+
+impl Stamp {
+    fn json_at(&self, now: Instant, live_signal: bool) -> Option<Cow<'_, str>> {
+        let Some((deadline, source)) = self.timed_media.as_ref() else {
+            let cached = if live_signal {
+                &self.json
+            } else {
+                &self.without_live
+            };
+            return Some(Cow::Borrowed(cached));
+        };
+        let remaining = deadline.checked_duration_since(now)?.as_millis();
+        if remaining == 0 {
+            // Do not replay a waiting/verified state after its actual authority expired.
+            return None;
+        }
+        let mut wire = source.clone();
+        wire.reattach.remaining_ms = u32::try_from(remaining).ok();
+        if !live_signal {
+            wire.switching.active_version_key = None;
+        }
+        serde_json::to_string(&wire)
+            .ok()
+            .filter(|json| json.len() <= 2048)
+            .map(Cow::Owned)
+    }
 }
 impl ReferenceVersionStateInput {
     fn wire(self, opened: u64) -> Wire {
@@ -180,20 +209,27 @@ impl WatchMetadata {
                         .is_some_and(|r| r.revision() == p.revision)
             })
             .and_then(|p| {
+                let at = Instant::now();
                 let revision = p.revision;
                 let mut data = p.wire(row.opened?);
                 let json = serde_json::to_string(&data)
                     .ok()
                     .filter(|v| v.len() <= 2048)?;
+                let timed_media = data
+                    .reattach
+                    .remaining_ms
+                    .and_then(|ms| at.checked_add(Duration::from_millis(u64::from(ms))))
+                    .map(|deadline| (deadline, data.clone()));
                 data.switching.active_version_key = None;
                 let without_live = serde_json::to_string(&data)
                     .ok()
                     .filter(|v| v.len() <= 2048)?;
                 Some(Arc::new(Stamp {
-                    at: Instant::now(),
+                    at,
                     revision,
                     json,
                     without_live,
+                    timed_media,
                 }))
             });
         if next.is_some() || row.reference_version_state.is_some() {
@@ -211,24 +247,24 @@ pub(super) fn append(
     let Some(p) = row.reference_version_state.as_ref() else {
         return;
     };
-    const KEY: &str = ",\"reference_version_state\":";
-    let json = if live_signal {
-        &p.json
-    } else {
-        &p.without_live
-    };
-    if row
+    if !row
         .reference_lu
         .as_ref()
         .is_some_and(|lu| lu.revision() == p.revision)
-        && now
+        || !now
             .checked_duration_since(p.at)
             .is_some_and(|age| age < Duration::from_millis(750))
-        && wire.len() + KEY.len() + json.len() <= max
     {
+        return;
+    }
+    let Some(json) = p.json_at(now, live_signal) else {
+        return;
+    };
+    const KEY: &str = ",\"reference_version_state\":";
+    if wire.len() + KEY.len() + json.len() <= max {
         wire.pop();
         wire.push_str(KEY);
-        wire.push_str(json);
+        wire.push_str(&json);
         wire.push('}');
     }
 }
