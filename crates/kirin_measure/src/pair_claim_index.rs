@@ -5,10 +5,9 @@
 //! Directory enumeration is deliberately absent.
 
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File};
-use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
+use std::{fs, io};
 
 use crate::post_candidates::{current_host_process_id, PostTmpJson};
 use crate::pre_discovery::DISCOVERY_STALE_SECS;
@@ -104,7 +103,7 @@ fn lock_path(
 }
 
 fn read_claim_path(path: &Path) -> Option<PairClaim> {
-    let bytes = fs::read(path).ok()?;
+    let bytes = crate::pair_commit_budget::read(path).ok()?;
     let claim: PairClaim = serde_json::from_slice(&bytes).ok()?;
     claim_is_well_formed(&claim).then_some(claim)
 }
@@ -163,7 +162,7 @@ fn try_observe_pair_claim_impl(
         claim.host_process_id == host_process_id && claim.pre_instance_id == pre_instance_id
     };
     let claim = if strict {
-        match fs::read(&path) {
+        match crate::pair_commit_budget::read(&path) {
             Ok(bytes) => {
                 let claim: PairClaim = serde_json::from_slice(&bytes)
                     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -199,10 +198,7 @@ fn post_path_for_claim(kirin_root: &Path, claim: &PairClaim) -> Option<PathBuf> 
 fn read_fresh_post_snapshot(path: &Path) -> Option<PostTmpJson> {
     // Read and stat one opened inode. POST publication uses atomic rename, so this prevents an old
     // claim body from being combined with a newer writer's path metadata during reselection.
-    let mut file = File::open(path).ok()?;
-    let modified = file.metadata().ok()?.modified().ok()?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
+    let (modified, bytes) = crate::pair_commit_budget::read_with_modified(path).ok()?;
     let fresh = SystemTime::now()
         .duration_since(modified)
         .map(|age| age <= Duration::from_secs(DISCOVERY_STALE_SECS))
