@@ -1,3 +1,6 @@
+#[path = "spectrum_exchange_lap.rs"]
+mod lap;
+use lap::LapPair;
 use std::time::Instant;
 
 use super::{
@@ -145,6 +148,7 @@ impl SpectrumCoordinator {
 /// one side alone may have wrapped a loop and come back while the other is still the lap before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SidesSincePresented {
+    observed: Option<LapPair>,
     presented_end_samples: i64,
     post_moved: bool,
     pre_moved: bool,
@@ -168,6 +172,7 @@ fn same_lap_since_presented(
             post_moved: false,
             pre_moved: false,
             presented_laps: laps,
+            observed: None,
         });
     if let Some((post, pre)) = latest {
         sides.post_moved |= post != presented || laps.0 != sides.presented_laps.0;
@@ -272,6 +277,18 @@ pub(super) fn store_joined_spectrum(
         local.and_then(SpectrumHistory::transport_lap),
         remote.and_then(SpectrumHistory::transport_lap),
     );
+    let observed = local
+        .zip(remote)
+        .and_then(|(post, pre)| LapPair::observe(post, pre));
+    if let Some(previous) = session.spectrum_wrap.and_then(|window| window.observed) {
+        if !observed.is_some_and(|current| current.advances_equally_from(previous)) {
+            // Keep the last proved anchor; advancing it would let alternating
+            // one-sided lag be counted as synchronized.
+            session.last_presented_at = None;
+            coordinator.store_spectrum_view(SpectrumViewStatus::Unavailable, None, local);
+            return;
+        }
+    }
     let new_lap = session.spectrum_wrap.is_some_and(|previous| {
         let advanced = |old: Option<u64>, next: Option<u64>| {
             next.zip(old).is_some_and(|(next, old)| next > old)
@@ -352,6 +369,7 @@ pub(super) fn store_joined_spectrum(
                 post_moved: false,
                 pre_moved: false,
                 presented_laps: laps,
+                observed,
             });
             return;
         }
@@ -368,6 +386,7 @@ pub(super) fn store_joined_spectrum(
                     post_moved: false,
                     pre_moved: false,
                     presented_laps: laps,
+                    observed,
                 });
             }
             return;
