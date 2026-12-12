@@ -178,8 +178,11 @@ inline void verifyCatalog()
             // This approved formula localises only the subtraction sign. Keep its exact pair
             // separate from translated prose and from Facts labels retained in English.
             const auto subtractionLabel = english == "A - %1";
+            // The graph legend is a formula and unit, identical in both languages.
+            const auto graphFormula = english == utf8 (u8"POST − PRE · LU");
             KIRIN_LANGUAGE_REQUIRE (subtractionLabel
                 ? translation == utf8 (u8"A − %1")
+                : graphFormula ? translation == english
                 : requiresJapaneseGlyphs (translation)
                     || (keptEnglishFactsLabel (english) && translation == english));
             KIRIN_LANGUAGE_REQUIRE (text_style::shownText (translation, text_style::LabelPolicy::fixed) == translation);
