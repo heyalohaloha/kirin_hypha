@@ -1,5 +1,5 @@
 //! Shared U07 identity/format checks. Matching alone never grants playback or mute.
-use super::Wrapper;
+use super::{Route, Wrapper};
 use std::num::NonZeroU64;
 
 /// Full, non-RT host identity from the loaded executable and running OS.
@@ -66,5 +66,52 @@ pub struct ProbeCallbackFormat {
 impl ProbeCallbackFormat {
     pub fn matches(self, observed: Self) -> bool {
         self.prepare_epoch == observed.prepare_epoch && self.format.matches(observed.format)
+    }
+}
+
+/// The exact host pair is checked once, off the Audio Thread. The immutable
+/// admission contains only Copy facts suitable for both callbacks.
+pub struct ApprovedProbeRoute {
+    route: Route,
+    pre: ProbeCallbackFormat,
+    post: ProbeCallbackFormat,
+}
+
+struct QualifiedRow {
+    host: ExactHost<'static>,
+    format: QualifiedProbeFormat,
+}
+
+// No shipped route is approved until both independent U07 observations exist.
+const PROVEN_EXACT_ROWS: &[QualifiedRow] = &[];
+
+/// Non-RT only. A prior call, a same-name host, or one matching side is not evidence.
+pub fn approved_probe_pair(
+    route: Route,
+    pre_host: ExactHost<'_>,
+    pre: ProbeCallbackFormat,
+    post_host: ExactHost<'_>,
+    post: ProbeCallbackFormat,
+) -> Option<ApprovedProbeRoute> {
+    if !route.valid()
+        || !PROVEN_EXACT_ROWS.iter().any(|row| {
+            row.host.matches(pre_host)
+                && row.host.matches(post_host)
+                && row.format.matches(pre.format)
+                && row.format.matches(post.format)
+        })
+    {
+        return None;
+    }
+    Some(ApprovedProbeRoute { route, pre, post })
+}
+
+impl ApprovedProbeRoute {
+    pub fn admits_pre(&self, route: Route, observed: ProbeCallbackFormat) -> bool {
+        self.route == route && self.pre.matches(observed)
+    }
+
+    pub fn admits_post(&self, route: Route, observed: ProbeCallbackFormat) -> bool {
+        self.route == route && self.post.matches(observed)
     }
 }

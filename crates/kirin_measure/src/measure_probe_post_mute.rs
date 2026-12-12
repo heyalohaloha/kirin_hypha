@@ -79,6 +79,17 @@ pub struct PostMute {
 }
 
 impl PostMute {
+    /// Production entry: POST cannot acquire mute from an unqualified
+    /// route, even when the raw route itself is well formed.
+    pub fn begin_qualified(
+        &mut self,
+        admission: &crate::measure_probe_gate::qualification::ApprovedProbeRoute,
+        route: Route,
+        observed: crate::measure_probe_gate::qualification::ProbeCallbackFormat,
+    ) -> bool {
+        admission.admits_post(route, observed) && self.begin_exact(route, observed.format.rate_hz)
+    }
+
     pub fn begin_exact(&mut self, route: Route, rate: u32) -> bool {
         if self.state != State::Idle
             || route.plan == 0
