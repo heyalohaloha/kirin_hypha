@@ -120,6 +120,18 @@ impl SpectrumCoordinator {
         }) else {
             return false;
         };
+        // Once this same request admitted a later read, an older or
+        // indistinguishable one cannot change the view, even on busy/clock loss.
+        if current.post_spectrum_receipt.is_some_and(|latest| {
+            read_started_at <= latest.read_started_at
+                || receipt.is_some_and(|read| {
+                    read.identity == latest.identity
+                        && read.clock_revision == latest.clock_revision
+                        && read.written_at < latest.written_at
+                })
+        }) {
+            return true;
+        }
         // The PRE file read and the session recheck can cross a FULL lease.
         // A caller's earlier tick time is not evidence that the receipt is fresh.
         let now = if session.analysis_mode == AnalysisViewMode::Spectrum {
@@ -158,20 +170,6 @@ impl SpectrumCoordinator {
             if !self.runtime.spectrum_clock_is_current(clock_revision) {
                 return false;
             }
-        }
-        // Check read order under the same request lock before either a
-        // legacy fallback or a PRE regression can retire the newer result.
-        // Equal timer readings are ambiguous: let a later tick resolve them.
-        if receipt
-            .zip(current.post_spectrum_receipt)
-            .is_some_and(|(read, latest)| {
-                read.read_started_at <= latest.read_started_at
-                    || (read.identity == latest.identity
-                        && read.clock_revision == latest.clock_revision
-                        && read.written_at < latest.written_at)
-            })
-        {
-            return true;
         }
         if legacy_spectrum_peer {
             // 05 and 06 do not prove a transport origin. Do not renew or retain
