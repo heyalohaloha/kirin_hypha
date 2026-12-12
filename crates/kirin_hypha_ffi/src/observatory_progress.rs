@@ -11,6 +11,7 @@ const JOIN_STALL_AFTER_SECONDS: u64 = 3;
 pub(crate) struct ComparisonWait {
     since: Option<WaitStart>,
     pre_lineage: Option<(kirin_measure::meter_session::TimeSourceSpan, u64)>,
+    post_lineage: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -93,9 +94,15 @@ pub(crate) fn qualify_wait(
     let Ok(mut wait) = engine.comparison_wait.try_lock() else {
         return; // Another poll owns the wait; this frame keeps the plain reason.
     };
-    let pre_frames = engine
-        .meter_delta_history
-        .as_ref()
+    let exchange = engine.meter_delta_history.as_ref();
+    let post_token = exchange.map(|exchange| exchange.time_post_span_token());
+    if wait.post_lineage != post_token {
+        // The same public counters may now describe a different POST
+        // range. Start a new three-second comparison wait in that range.
+        wait.post_lineage = post_token;
+        wait.since = None;
+    }
+    let pre_frames = exchange
         .and_then(|exchange| exchange.comparison_pre_progress())
         .map(|(span, run, frames)| {
             // A complete PRE restart may fall between two UI polls. Its new
@@ -110,6 +117,10 @@ pub(crate) fn qualify_wait(
             }
             frames
         });
+    if exchange.map(|exchange| exchange.time_post_span_token()) != post_token {
+        wait.since = None;
+        return;
+    }
     if wait.observe(
         waiting,
         key,
