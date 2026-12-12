@@ -47,6 +47,7 @@ void KirinHyphaEditor::configureMeterContext()
         observatoryView.setScaleMode (scale);
         processorRef.setScaleModePreference (scale);
     };
+    observatoryView.onMeasureAbViewChanged = [this] { cancelMeasureResultFile(); };
     observatoryView.onMeasureModeChanged = [this] (auto mode)
     {
         cancelMeasureResultFile();

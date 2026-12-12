@@ -59,7 +59,7 @@ public:
             measureAbA.onClick = [this] { pinMeasureAb (KIRIN_MEASURE_AB_SLOT_A); };
             measureAbB.onClick = [this] { pinMeasureAb (KIRIN_MEASURE_AB_SLOT_B); };
             measureAbViewButton.setClickingTogglesState (true);
-            measureAbViewButton.onClick = [this] { ++measureAbMenuRevision; resized(); repaint(); };
+            measureAbViewButton.onClick = [this] { measureAbSelectionChanged(); };
         }
         ++measureAbMenuRevision;
         measureAbPresented = true;
@@ -106,10 +106,8 @@ public:
         if (offered.revision != current.revision || offered.selected != current.selected) return;
         if (slot == 0 && offered.compare && current.compare)
         {
-            ++measureAbMenuRevision;
             measureAbViewButton.setToggleState (! current.selected, juce::dontSendNotification);
-            resized();
-            repaint();
+            measureAbSelectionChanged();
         }
         else if ((slot == KIRIN_MEASURE_AB_SLOT_A || slot == KIRIN_MEASURE_AB_SLOT_B)
                  && offered.pin && current.pin)
@@ -120,7 +118,7 @@ public:
 
     bool measureFilePresented() const noexcept
     {
-        return measurePanelVisible() && ! measureDisclosureBlocked;
+        return measurePanelVisible() && ! measureDisclosureBlocked && ! measureAbSelected();
     }
     std::uint64_t measureFileOverflowToken() const noexcept
     {
@@ -162,6 +160,7 @@ public:
         resized();
     }
     std::function<void (std::uint64_t)> onMeasureSaveFile;
+    std::function<void()> onMeasureAbViewChanged;
 
     void setMeasureSound (const KirinMeasureSoundView& sound, juce::String missing)
     {
@@ -186,6 +185,16 @@ private:
         clearMeasureTransientPresentation();
         setMeasureFilePresentation (0);
         measureStatusCaption = "STATE UNKNOWN";
+    }
+
+    void measureAbSelectionChanged()
+    {
+        ++measureAbMenuRevision;
+        ++measureFileModeRevision;
+        setMeasureFilePresentation (0);
+        if (onMeasureAbViewChanged) onMeasureAbViewChanged();
+        resized();
+        repaint();
     }
 
     void clearMeasureTransientPresentation()

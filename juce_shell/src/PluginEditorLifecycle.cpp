@@ -90,7 +90,8 @@ void KirinHyphaEditor::timerCallback()
     if (measureShown) observatoryView.restoreMeasureMode (processorRef.measureModePreference());
     const bool measureMayDisclose = measureShown && ! informationBlockedByBlind();
     observatoryView.setMeasureDisclosureBlocked (measureShown && ! measureMayDisclose);
-    const auto filePresentation = measureMayDisclose ? processorRef.measureFilePresentation() : 0;
+    const auto filePresentation = measureMayDisclose && observatoryView.measureFilePresented()
+        ? processorRef.measureFilePresentation() : 0;
     observatoryView.setMeasureFilePresentation (filePresentation);
     const auto currentResult = observatoryView.acceptsMeasureFilePresentation (filePresentation);
     if (measureFileRequest != 0 && (! currentResult || measureFileChosenPresentation != filePresentation))
