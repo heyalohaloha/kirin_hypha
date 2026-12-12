@@ -79,6 +79,17 @@ pub struct PostMute {
 }
 
 impl PostMute {
+    /// Production entry: POST cannot acquire mute from an unqualified
+    /// route, even when the raw route itself is well formed.
+    pub fn begin_qualified(
+        &mut self,
+        admission: &crate::measure_probe_gate::qualification::ApprovedProbeRoute,
+        route: Route,
+        observed: crate::measure_probe_gate::qualification::ProbeCallbackFormat,
+    ) -> bool {
+        admission.admits_post(route, observed) && self.begin_exact(route, observed.format.rate_hz)
+    }
+
     pub fn begin_exact(&mut self, route: Route, rate: u32) -> bool {
         if self.state != State::Idle
             || route.plan == 0
@@ -112,6 +123,17 @@ impl PostMute {
             None => State::TailActive(route),
         };
         true
+    }
+
+    /// An uncertain or revoked route must not grant permission to unmute.
+    /// This transition makes no claim that PRE has actually stopped.
+    pub fn hold_without_release(&mut self, route: Route) {
+        if matches!(self.state, State::Muting(current) | State::Tail { route: current, .. } if current == route)
+        {
+            self.state = State::TailActive(route);
+            self.quiet_seen = false;
+            self.release_requested = false;
+        }
     }
 
     /// Explicit release is only a request. It is consumed by the next

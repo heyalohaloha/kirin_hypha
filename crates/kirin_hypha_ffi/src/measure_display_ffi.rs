@@ -7,9 +7,10 @@ use std::sync::{
     Arc,
 };
 use std::{io, num::NonZeroU32};
-
 #[path = "measure_probe_post_ingress.rs"]
 pub mod post_capture;
+#[path = "measure_signal_rt_port.rs"]
+pub mod signal_rt_port;
 #[path = "measure_signal_worker.rs"]
 mod signal_worker;
 use crate::measure_export_ffi::{MeasureFileRequest, MeasureFileRequests};
@@ -59,7 +60,6 @@ mod file_ffi;
 pub use cancel::LocalMeasureCancellation;
 type TerminalResult = Result<Box<MeasureDocument>, RunFailure>;
 type PendingResult = (MeasureTicket, Receiver<TerminalResult>, Arc<AtomicBool>);
-
 /// Single-use completion endpoint for one specific local, non-RT worker.
 /// Its endpoint cannot provide or substitute a ticket.
 pub struct MeasureCompletion {

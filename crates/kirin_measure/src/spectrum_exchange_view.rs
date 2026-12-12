@@ -1,4 +1,4 @@
-use super::{PostSpectrumReceipt, SpectrumCoordinator, SpectrumViewSnapshot, SpectrumViewStatus};
+use super::{PostSpectrumWindow, SpectrumCoordinator, SpectrumViewSnapshot, SpectrumViewStatus};
 use crate::perceptual::PerceptualDifference;
 use crate::perceptual_difference_timeline::PerceptualDifferenceTimeline;
 use crate::spectrum::{AnalysisViewMode, SpectrumDifference};
@@ -213,7 +213,7 @@ impl SpectrumCoordinator {
         self.store_view_with_spectrum_boundary(status, difference, perceptual_difference, false);
     }
 
-    pub(super) fn retain_post_spectrum_on_busy(&self, receipt: PostSpectrumReceipt) -> bool {
+    pub(super) fn retain_post_spectrum_on_busy(&self, receipt: PostSpectrumWindow) -> bool {
         let mut view = self.view.lock().unwrap_or_else(|p| p.into_inner());
         if !self.runtime.spectrum_history_is_current(receipt.identity)
             || !self
