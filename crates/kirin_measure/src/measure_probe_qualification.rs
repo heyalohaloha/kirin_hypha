@@ -145,8 +145,14 @@ pub fn qualification_pair(
     post: (ExactHost<'_>, ProbeCallbackFormat),
 ) -> Option<ApprovedProbeRoute> {
     let (host, format) = pinned;
-    let mac = host.os_build.strip_prefix("macOS ").is_some_and(|s| !s.trim().is_empty());
-    let win = host.os_build.strip_prefix("Windows ").is_some_and(|s| !s.trim().is_empty());
+    let mac = host
+        .os_build
+        .strip_prefix("macOS ")
+        .is_some_and(|s| !s.trim().is_empty());
+    let win = host
+        .os_build
+        .strip_prefix("Windows ")
+        .is_some_and(|s| !s.trim().is_empty());
     let candidate = match (format.wrapper, host.executable) {
         (Wrapper::Au, "Logic Pro") => mac,
         (Wrapper::Vst3, "REAPER" | "reaper") => mac || win,

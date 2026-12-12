@@ -14,37 +14,80 @@ const FORMAT: QualifiedProbeFormat = QualifiedProbeFormat {
     channels: 2,
     precision: ProbePrecision::Float,
 };
-const ROUTE: Route = Route { plan: 1, prepare_epoch: 2, exact_pair: 3 };
+const ROUTE: Route = Route {
+    plan: 1,
+    prepare_epoch: 2,
+    exact_pair: 3,
+};
 
 fn callback(format: QualifiedProbeFormat, epoch: u64) -> ProbeCallbackFormat {
-    ProbeCallbackFormat { format, prepare_epoch: NonZeroU64::new(epoch).unwrap() }
+    ProbeCallbackFormat {
+        format,
+        prepare_epoch: NonZeroU64::new(epoch).unwrap(),
+    }
 }
 
 #[test]
 fn fixture_row_requires_exact_host_and_format_on_both_sides() {
-    let rows = [QualifiedRow { host: HOST, format: FORMAT }];
+    let rows = [QualifiedRow {
+        host: HOST,
+        format: FORMAT,
+    }];
     let good = callback(FORMAT, 2);
     let admit = |pre_host, pre, post_host, post| {
         approved_pair_in_rows(&rows, ROUTE, pre_host, pre, post_host, post).is_some()
     };
     assert!(admit(HOST, good, HOST, good));
     for host in [
-        ExactHost { os_build: "other", ..HOST },
-        ExactHost { process_architecture: "other", ..HOST },
-        ExactHost { executable: "other", ..HOST },
-        ExactHost { version: "other", ..HOST },
-        ExactHost { version: "", ..HOST },
+        ExactHost {
+            os_build: "other",
+            ..HOST
+        },
+        ExactHost {
+            process_architecture: "other",
+            ..HOST
+        },
+        ExactHost {
+            executable: "other",
+            ..HOST
+        },
+        ExactHost {
+            version: "other",
+            ..HOST
+        },
+        ExactHost {
+            version: "",
+            ..HOST
+        },
     ] {
         assert!(!admit(host, good, HOST, good));
         assert!(!admit(HOST, good, host, good));
     }
     for format in [
-        QualifiedProbeFormat { wrapper: Wrapper::Au, ..FORMAT },
-        QualifiedProbeFormat { rate_hz: 44_100, ..FORMAT },
-        QualifiedProbeFormat { buffer_frames: 512, ..FORMAT },
-        QualifiedProbeFormat { callback_frames: 512, ..FORMAT },
-        QualifiedProbeFormat { channels: 1, ..FORMAT },
-        QualifiedProbeFormat { precision: ProbePrecision::Double, ..FORMAT },
+        QualifiedProbeFormat {
+            wrapper: Wrapper::Au,
+            ..FORMAT
+        },
+        QualifiedProbeFormat {
+            rate_hz: 44_100,
+            ..FORMAT
+        },
+        QualifiedProbeFormat {
+            buffer_frames: 512,
+            ..FORMAT
+        },
+        QualifiedProbeFormat {
+            callback_frames: 512,
+            ..FORMAT
+        },
+        QualifiedProbeFormat {
+            channels: 1,
+            ..FORMAT
+        },
+        QualifiedProbeFormat {
+            precision: ProbePrecision::Double,
+            ..FORMAT
+        },
     ] {
         let changed = callback(format, 2);
         assert!(!admit(HOST, changed, HOST, good));
@@ -54,7 +97,10 @@ fn fixture_row_requires_exact_host_and_format_on_both_sides() {
 
 #[test]
 fn fixture_admission_expires_on_reprepare_or_pair_change() {
-    let rows = [QualifiedRow { host: HOST, format: FORMAT }];
+    let rows = [QualifiedRow {
+        host: HOST,
+        format: FORMAT,
+    }];
     let original = callback(FORMAT, 2);
     let admission = approved_pair_in_rows(&rows, ROUTE, HOST, original, HOST, original).unwrap();
     assert!(admission.admits_pre(ROUTE, original));
@@ -62,7 +108,10 @@ fn fixture_admission_expires_on_reprepare_or_pair_change() {
     let reprepare = callback(FORMAT, 3);
     assert!(!admission.admits_pre(ROUTE, reprepare));
     assert!(!admission.admits_post(ROUTE, reprepare));
-    let changed_pair = Route { exact_pair: 4, ..ROUTE };
+    let changed_pair = Route {
+        exact_pair: 4,
+        ..ROUTE
+    };
     assert!(!admission.admits_pre(changed_pair, original));
     assert!(!admission.admits_post(changed_pair, original));
 }
@@ -88,14 +137,29 @@ fn qualification_requires_a_pin_and_never_changes_shipped_admission() {
     let admission = qualification_pair(pin, ROUTE, pre, post).unwrap();
     assert!(!admission.admits_pre(ROUTE, post.1));
     assert!(approved_probe_pair(ROUTE, host, pre.1, host, post.1).is_none());
-    let wrong = ExactHost { version: "7.1", ..host };
+    let wrong = ExactHost {
+        version: "7.1",
+        ..host
+    };
     assert!(qualification_pair((wrong, FORMAT), ROUTE, pre, post).is_none());
-    let changed = QualifiedProbeFormat { buffer_frames: 128, ..FORMAT };
+    let changed = QualifiedProbeFormat {
+        buffer_frames: 128,
+        ..FORMAT
+    };
     assert!(qualification_pair((host, changed), ROUTE, pre, post).is_none());
     for bad in [
-        ExactHost { executable: "Logic Pro", ..host },
-        ExactHost { os_build: "macOS ", ..host },
-        ExactHost { executable: "Cubase 16", ..host },
+        ExactHost {
+            executable: "Logic Pro",
+            ..host
+        },
+        ExactHost {
+            os_build: "macOS ",
+            ..host
+        },
+        ExactHost {
+            executable: "Cubase 16",
+            ..host
+        },
     ] {
         assert!(qualification_pair((bad, FORMAT), ROUTE, (bad, pre.1), (bad, post.1)).is_none());
     }
