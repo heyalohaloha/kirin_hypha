@@ -17,7 +17,10 @@ use kirin_measure::{
 use std::{mem::size_of, num::NonZeroU64, slice};
 
 pub struct KirinSignalPreRt(pub SignalAudioPort<PreparedSignalPre>);
-pub struct KirinSignalPostRt(pub SignalAudioPort<PreparedSignalPost>);
+pub struct KirinSignalPostRt {
+    pub(crate) port: SignalAudioPort<PreparedSignalPost>,
+    pub(crate) binding: ProbeRunBinding,
+}
 const PASSIVE: u8 = 0;
 const WROTE_OR_MUTED: u8 = 1;
 const TAIL_ACTIVE: u8 = 2;
@@ -168,7 +171,7 @@ pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_invalidate(port: *mut KirinSi
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_signal_post_rt_invalidate(port: *mut KirinSignalPostRt) {
     if let Some(port) = unsafe { port.as_mut() } {
-        invalidate_post_block(&mut port.0);
+        invalidate_post_block(&mut port.port);
     }
 }
 
@@ -236,13 +239,12 @@ pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_block(
 }
 
 /// # Safety
-/// The port has one callback owner. Binding is a live owner-issued Rust token.
+/// The port has one callback owner.
 /// Original input and native outputs are valid, distinct actual buffers.
 /// A malformed shape is a fault, never permission to release existing mute.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_signal_post_rt_block(
     port: *mut KirinSignalPostRt,
-    binding: *const ProbeRunBinding,
     facts: *const KirinSignalRtFacts,
     original: *const f32,
     first: *mut f32,
@@ -251,9 +253,7 @@ pub unsafe extern "C" fn kirin_hypha_signal_post_rt_block(
     let Some(port) = (unsafe { port.as_mut() }) else {
         return PASSIVE;
     };
-    let Some(binding) = (unsafe { binding.as_ref() }).copied() else {
-        return reject_post(port);
-    };
+    let binding = port.binding;
     let Some(facts) = (unsafe { facts.as_ref() }) else {
         return reject_post(port);
     };
@@ -274,7 +274,7 @@ pub unsafe extern "C" fn kirin_hypha_signal_post_rt_block(
     };
     let original = unsafe { slice::from_raw_parts(original, samples) };
     let (receipt, captured) = apply_post_block(
-        &mut port.0,
+        &mut port.port,
         observed,
         PostObservedBlock {
             binding,
@@ -299,6 +299,6 @@ pub unsafe extern "C" fn kirin_hypha_signal_post_rt_block(
 }
 
 fn reject_post(port: &mut KirinSignalPostRt) -> u8 {
-    invalidate_post_block(&mut port.0);
+    invalidate_post_block(&mut port.port);
     INVALID_BUFFER
 }

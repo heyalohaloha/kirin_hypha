@@ -1,0 +1,166 @@
+//! Non-RT ownership of one real trial. The C++ processors use borrowed audio
+//! halves only and must return them before the control owner is destroyed.
+use super::{
+    native::{KirinSignalPostRt, KirinSignalPreRt},
+    post::{PreparedSignalPost, SignalPostStopControl},
+    pre::{PreparedSignalPre, SignalExplicitPress, SignalPreStartControl},
+    prepare, SignalControlPort,
+};
+use crate::measure_display_ffi::post_capture::PostIngress;
+use kirin_measure::{
+    measure_probe_gate::{
+        qualification::{ApprovedProbeRoute, ProbeCallbackFormat},
+        ProbeMuteRelay, ProbeRunBinding,
+    },
+    measure_probe_signal::ProbeTable,
+    measure_probe_stages::ProbeStages,
+};
+use std::{num::NonZeroU64, sync::Arc};
+
+pub struct SignalTrialParts {
+    pub control: SignalTrialControl,
+    pub pre_audio: Box<KirinSignalPreRt>,
+    pub post_audio: Box<KirinSignalPostRt>,
+}
+
+pub struct SignalTrialControl {
+    binding: ProbeRunBinding,
+    generation: NonZeroU64,
+    relay: Arc<ProbeMuteRelay>,
+    pre_port: SignalControlPort<PreparedSignalPre>,
+    post_port: SignalControlPort<PreparedSignalPost>,
+    pre_start: SignalPreStartControl,
+    post_control: SignalPostStopControl,
+    pending_press: Option<SignalExplicitPress>,
+    stopped: bool,
+}
+
+impl SignalTrialParts {
+    /// All allocations are off the Audio Thread. Both roles share the same
+    /// admission and one physical output receipt channel, not two callbacks'
+    /// guesses about the same host. Unknown/unproven hosts have no admission.
+    pub fn prepare(
+        admission: Arc<ApprovedProbeRoute>,
+        binding: ProbeRunBinding,
+        generation: NonZeroU64,
+        pre_format: ProbeCallbackFormat,
+        post_format: ProbeCallbackFormat,
+        stages: ProbeStages,
+        reference: Arc<ProbeTable>,
+        ingress: PostIngress,
+    ) -> Option<Self> {
+        if pre_format.format != post_format.format {
+            return None;
+        }
+        let relay = Arc::new(ProbeMuteRelay::new(
+            &admission,
+            binding,
+            pre_format.format.rate_hz,
+        )?);
+        let (pre_payload, pre_start) = PreparedSignalPre::prepare(
+            Arc::clone(&admission),
+            pre_format,
+            stages,
+            binding,
+            Arc::clone(&relay),
+            reference,
+        )?;
+        let (post_payload, post_control) = PreparedSignalPost::prepare(
+            admission,
+            binding,
+            post_format,
+            Arc::clone(&relay),
+            ingress,
+        )?;
+        let (mut pre_port, pre_audio) = prepare();
+        let (mut post_port, post_audio) = prepare();
+        pre_port.offer(generation, Box::new(pre_payload)).ok()?;
+        post_port.offer(generation, Box::new(post_payload)).ok()?;
+        Some(Self {
+            control: SignalTrialControl {
+                binding,
+                generation,
+                relay,
+                pre_port,
+                post_port,
+                pre_start,
+                post_control,
+                pending_press: None,
+                stopped: false,
+            },
+            pre_audio: Box::new(KirinSignalPreRt(pre_audio)),
+            post_audio: Box::new(KirinSignalPostRt {
+                port: post_audio,
+                binding,
+            }),
+        })
+    }
+}
+
+impl SignalTrialControl {
+    pub fn ready_to_press(&self) -> bool {
+        !self.stopped && self.pre_start.ready_to_press()
+    }
+
+    /// One explicit UI action arms POST first. A later render-phase report
+    /// cannot create an action of its own.
+    pub fn on_user_start(&mut self, sequence: u64) -> bool {
+        if !self.ready_to_press() || self.pending_press.is_some() {
+            return false;
+        }
+        let Some(press) = self.pre_start.authorize_user_press(sequence) else {
+            return false;
+        };
+        if !self.post_control.request_capture(&press) {
+            return false;
+        }
+        self.pending_press = Some(press);
+        true
+    }
+
+    pub fn service_real_mute(&mut self) {
+        if self.pending_press.is_none() || self.stopped {
+            return;
+        }
+        if !self.pre_start.ready_to_press() {
+            self.stop();
+            return;
+        }
+        if self.relay.observed_by_pre(self.binding).is_none() {
+            return;
+        }
+        if let Some(press) = self.pending_press.take() {
+            if !self.pre_start.request_start(&press) {
+                self.stop();
+            }
+        }
+    }
+
+    /// PRE revocation and cancelled capture do not release the POST tail.
+    pub fn stop(&mut self) {
+        self.pending_press = None;
+        self.stopped = true;
+        self.pre_port.revoke(self.generation);
+        self.post_port.revoke(self.generation);
+    }
+
+    pub fn reclaim_pre(&mut self) -> Option<Box<PreparedSignalPre>> {
+        let (generation, mut pre) = self.pre_port.reclaim()?;
+        if generation != self.generation {
+            return None;
+        }
+        if let Some(stopped) = pre.take_stop_receipt() {
+            let _ = self.post_control.note_pre_stopped(stopped);
+        }
+        Some(pre)
+    }
+
+    pub fn request_explicit_quiet_release(&self) -> bool {
+        self.post_control.request_quiet_release()
+    }
+
+    pub fn reclaim_post(&mut self) -> Option<Box<PreparedSignalPost>> {
+        let (generation, post) = self.post_port.reclaim()?;
+        (generation == self.generation).then_some(post)
+    }
+}

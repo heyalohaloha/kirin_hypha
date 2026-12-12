@@ -26,7 +26,6 @@ struct NativeCommand final
     std::shared_ptr<const void> lifetime;
     KirinSignalPreRt* pre = nullptr;
     KirinSignalPostRt* post = nullptr;
-    const KirinSignalRunBinding* binding = nullptr;
     RenderAuthority observeExactRender = nullptr;
     std::uint64_t plan = 0, preparation = 0, exactPair = 0;
     std::uint32_t confirmedBufferFrames = 0;
@@ -44,8 +43,7 @@ public:
         if (! next || ! next->lifetime || ! next->observeExactRender
             || next->plan == 0 || next->preparation == 0 || next->exactPair == 0
             || next->confirmedBufferFrames == 0
-            || ((next->pre != nullptr) == (next->post != nullptr))
-            || (next->post != nullptr && next->binding == nullptr))
+            || ((next->pre != nullptr) == (next->post != nullptr)))
             return false;
         return commands.publish (std::move (next));
     }
@@ -170,7 +168,7 @@ public:
             for (int ch = 0; ch < channels; ++ch)
                 command.original[static_cast<std::size_t> (frame * channels + ch)] = ch == 0 ? first[frame] : second[frame];
             const auto result = kirin_hypha_signal_post_rt_block (
-                command.post, command.binding, &facts, command.original.data(), first, second);
+                command.post, &facts, command.original.data(), first, second);
             if ((result & KIRIN_SIGNAL_RT_CAPTURED) != 0)
                 command.captureOffset += static_cast<std::uint64_t> (frames);
             const auto status = result & KIRIN_SIGNAL_RT_STATUS_MASK;

@@ -6,7 +6,6 @@ extern "C" {
 #endif
 typedef struct KirinSignalPreRt KirinSignalPreRt;
 typedef struct KirinSignalPostRt KirinSignalPostRt;
-typedef struct KirinSignalRunBinding KirinSignalRunBinding;
 /* Wrapper AU=1,VST3=2,AAX=3. Precision 32/64.
    Transport: unknown=0, stopped=1, playing=2.
    recording/offline/bypassed: unknown=0, false=1, true=2.
@@ -35,7 +34,7 @@ void kirin_hypha_signal_post_rt_invalidate(KirinSignalPostRt *port);
 uint8_t kirin_hypha_signal_pre_rt_block(
     KirinSignalPreRt *port, const KirinSignalRtFacts *facts, float *first, float *second);
 uint8_t kirin_hypha_signal_post_rt_block(
-    KirinSignalPostRt *port, const KirinSignalRunBinding *binding, const KirinSignalRtFacts *facts,
+    KirinSignalPostRt *port, const KirinSignalRtFacts *facts,
     const float *original, float *first, float *second);
 #ifdef __cplusplus
 }
