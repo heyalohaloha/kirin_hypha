@@ -5,7 +5,7 @@ use super::*;
 use std::{
     io,
     sync::{
-        atomic::AtomicU8,
+        atomic::{AtomicBool, AtomicU8},
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError},
     },
     thread::{self, JoinHandle},
@@ -44,6 +44,7 @@ pub struct SignalWorkerHandle {
     command: Option<SyncSender<Command>>,
     joined: Option<JoinHandle<()>>,
     observed: Arc<AtomicU8>,
+    stopping: Arc<AtomicBool>,
 }
 
 impl SignalMeasureWorker {
@@ -51,13 +52,16 @@ impl SignalMeasureWorker {
         let (command, receiver) = mpsc::sync_channel(COMMANDS);
         let observed = Arc::new(AtomicU8::new(0));
         let status = Arc::clone(&observed);
+        let stopping = Arc::new(AtomicBool::new(false));
+        let worker_stopping = Arc::clone(&stopping);
         let joined = thread::Builder::new()
             .name("hypha-measure-signal".into())
-            .spawn(move || run(self, receiver, status))?;
+            .spawn(move || run(self, receiver, status, worker_stopping))?;
         Ok(SignalWorkerHandle {
             command: Some(command),
             joined: Some(joined),
             observed,
+            stopping,
         })
     }
 }
@@ -129,20 +133,41 @@ impl SignalWorkerHandle {
     /// Teardown only, off the audio thread. A dropped result receiver does
     /// not permit the pump to send a second terminal result.
     pub fn stop_and_join(mut self) -> thread::Result<()> {
-        drop(self.command.take());
+        self.stop();
         self.joined.take().map_or(Ok(()), JoinHandle::join)
+    }
+    fn stop(&mut self) {
+        // Set before dropping the sender: a disconnected queue can still
+        // deliver buffered commands, which are not new stop authority.
+        self.stopping.store(true, Ordering::Release);
+        drop(self.command.take());
     }
 }
 
-fn run(mut worker: SignalMeasureWorker, commands: Receiver<Command>, observed: Arc<AtomicU8>) {
+impl Drop for SignalWorkerHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn run(
+    mut worker: SignalMeasureWorker,
+    commands: Receiver<Command>,
+    observed: Arc<AtomicU8>,
+    stopping: Arc<AtomicBool>,
+) {
     let mut written = None;
-    loop {
+    while !stopping.load(Ordering::Acquire) {
         let interval = if worker.next_repeat.is_some() {
             DRAIN_INTERVAL
         } else {
             IDLE_INTERVAL
         };
-        match commands.recv_timeout(interval) {
+        let command = commands.recv_timeout(interval);
+        if stopping.load(Ordering::Acquire) {
+            return;
+        }
+        match command {
             Ok(Command::Prepare {
                 capture_id,
                 channels,
