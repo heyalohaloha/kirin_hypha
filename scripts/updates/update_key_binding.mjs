@@ -34,6 +34,12 @@ export function assertUpdateBinding(actual, key = '') {
 
 export function inspectUpdateBinary(file, key = '', { universal = false } = {}) {
   const binding = updateBinding(key), bytes = fs.readFileSync(file);
+  // These exact executable bytes also cover expanded PKG/ZIP payloads
+  // and the Windows installer inputs, including both AAX roles.
+  if (bytes.includes('KIRIN_U07Q_ONLY_v1') || bytes.includes('KirinU07QBridge')
+      || bytes.includes('kirin_u07q_create')) {
+    throw new Error('U07Q qualification binary is never distributable');
+  }
   const slices = universalSlices(bytes, universal);
   const expected = binding.publicKeySha256 || 'disabled';
   for (const slice of slices || [{ bytes }]) {

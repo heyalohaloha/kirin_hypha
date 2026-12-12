@@ -4,6 +4,9 @@
 #include "HyphaPluginFormat.h"
 #include "ChannelRoles.h"
 #include <algorithm>
+#if defined (KIRIN_HYPHA_PRODUCT_SIGNAL_BOUNDARY)
+extern "C" void kirin_hypha_product_signal_boundary_v1();
+#endif
 #include <cmath> // B-107: std::abs(float) for the silence peak threshold
 namespace
 {
@@ -60,6 +63,9 @@ KirinHyphaProcessorBase::KirinHyphaProcessorBase (Role roleIn)
       localBlindProductSession ([this] (std::uint64_t epoch) { return releaseLocalBlindProductScope (epoch); }),
       localBlindCapture (localBlindCaptureSide (roleIn), localBlindCaptureHooks (*this))
 {
+   #if defined (KIRIN_HYPHA_PRODUCT_SIGNAL_BOUNDARY)
+    kirin_hypha_product_signal_boundary_v1();
+   #endif
     // Host bypass keeps audio unchanged while reporting the matching signal state.
     addParameter (bypassParam = new juce::AudioParameterBool ({ "bypass", 1 }, "Bypass", false));
     // Defer even on the message thread: construction must not synchronously start service.

@@ -83,3 +83,15 @@ test('Universal package provenance requires both unique architecture hashes for 
   value.binaries[0].architectures[1] = { architecture: 'x86_64', sha256: '' };
   assert.throws(verify, /architecture/);
 });
+
+test('a qualification module cannot ship even with valid update keys in both slices', t => {
+  const inspect = fixture(t);
+  for (const marker of ['KIRIN_U07Q_ONLY_v1', 'KirinU07QBridge', 'kirin_u07q_create']) {
+    for (const offset of [288, 800]) {
+      const bytes = universalFixture([digest, digest]);
+      bytes.write(marker, offset);
+      assert.throws(() => inspect(bytes), /U07Q/);
+    }
+    assert.throws(() => inspect(Buffer.from(`KirinHyphaUpdateKeySha256=disabled;\0${marker}`), '', false), /U07Q/);
+  }
+});
