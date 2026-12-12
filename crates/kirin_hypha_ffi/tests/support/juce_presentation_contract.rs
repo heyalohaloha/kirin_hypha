@@ -195,20 +195,66 @@ fn post_pair_surface_selects_an_exact_pre_without_free_text() {
         + &read_repo("juce_shell/src/PluginProcessorCandidates.cpp");
 
     assert!(editor.contains("nameField.onSelect = [this] { selectPairPreview(); }"));
-    // Direct connection requires the painted, fresh identity; all other paths keep the menu.
+    // A click latches the painted single candidate; a fresh complete poll must name that
+    let select = preview
+        .split_once("void KirinHyphaEditor::selectPairPreview()")
+        .unwrap()
+        .1
+        .split_once("void KirinHyphaEditor::unpairAutomaticNotice()")
+        .unwrap()
+        .0;
     for required in [
-        "paintedSelectionGeneration() != shown.generation",
-        "processorRef.pairPreviewMatches (pairPreview.get())",
-        "current.generation != shown.generation",
-        "std::strcmp (current.candidate.instance_id, shown.candidate.instance_id)",
+        "painted == pairPreviewShown.generation ? pairPreviewShown : pairPreviewPainted",
+        "if (! shown.has_single || nameField.paintedSelectionGeneration() != shown.generation)",
         "showCandidateMenu();",
+        "pairPreviewPressed = shown;",
+        "refreshPairPreview (true);",
+    ] {
+        assert!(select.contains(required), "click lost {required}");
+    }
+    let mismatch = select.find("if (! shown.has_single").unwrap();
+    let menu = select.find("showCandidateMenu();").unwrap();
+    let latch = select.find("pairPreviewPressed = shown;").unwrap();
+    assert!(mismatch < menu && menu < latch && select[menu..latch].contains("return;"));
+    let refresh = preview
+        .split_once("void KirinHyphaEditor::refreshPairPreview (bool demand)")
+        .unwrap()
+        .1
+        .split_once("void KirinHyphaEditor::selectPairPreview()")
+        .unwrap()
+        .0;
+    for required in [
+        "! processorRef.pairPreviewMatches (pairPreview.get())",
+        "pairPreviewPressed.has_single && now - pairPreviewPressedAt >= 5.0",
+        "pairPreviewPressed.has_single && value.generation != pairPreviewPressed.generation",
+        "value.complete && value.has_single",
+        "std::strcmp (value.candidate.instance_id, pressed.candidate.instance_id) == 0",
         "handleCandidateMenu (100, chosen);",
     ] {
-        assert!(
-            preview.contains(required),
-            "single PRE preview lost {required}"
-        );
+        assert!(refresh.contains(required), "refresh lost {required}");
     }
+    let timeout = refresh
+        .find("pairPreviewPressed.has_single && now - pairPreviewPressedAt >= 5.0")
+        .unwrap();
+    let poll = refresh.find("kirin_hypha_pair_preview_poll").unwrap();
+    assert!(refresh[timeout..poll].contains("showCandidateMenu();"));
+    let fresh = refresh
+        .find("pairPreviewPressed.has_single && value.generation != pairPreviewPressed.generation")
+        .unwrap();
+    let exact = refresh.find("value.complete && value.has_single").unwrap();
+    let same_id = refresh
+        .find("std::strcmp (value.candidate.instance_id, pressed.candidate.instance_id) == 0")
+        .unwrap();
+    let connect = refresh.find("handleCandidateMenu (100, chosen);").unwrap();
+    let fallback = refresh[connect..].find("showCandidateMenu();").unwrap() + connect;
+    assert!(fresh < exact && exact < same_id && same_id < connect && connect < fallback);
+    assert!(refresh[connect..fallback].contains("else"));
+    assert_eq!(
+        refresh
+            .matches("handleCandidateMenu (100, chosen);")
+            .count(),
+        1
+    );
     assert!(editor.contains("hypha::pair_labels::choose"));
     assert!(editor.contains("processorRef.setPairCandidate"));
     assert!(editor.contains("menu.addItem (11, \"Unpair\""));
