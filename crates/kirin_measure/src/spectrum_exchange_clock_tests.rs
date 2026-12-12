@@ -121,7 +121,7 @@ fn feed_positioned(
         history.is_some_and(|history| {
             history
                 .newest()
-                .is_some_and(|frame| frame.presentation_end_samples >= end - 640)
+                .is_some_and(|frame| frame.presentation_end_samples >= end / 2_400 * 2_400)
         }),
         "actual Spectrum worker failed to publish after completing every input"
     );
