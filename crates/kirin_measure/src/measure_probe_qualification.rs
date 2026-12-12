@@ -107,6 +107,10 @@ pub fn approved_probe_pair(
 }
 
 impl ApprovedProbeRoute {
+    pub(crate) fn covers_route(&self, route: Route) -> bool {
+        self.route == route
+    }
+
     pub fn admits_pre(&self, route: Route, observed: ProbeCallbackFormat) -> bool {
         self.route == route && self.pre.matches(observed)
     }

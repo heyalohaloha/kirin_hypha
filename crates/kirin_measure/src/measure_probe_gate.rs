@@ -1,7 +1,9 @@
 //! MEASURE U01: a no-I/O, no-allocation gate. It never writes any audio.
 #[path = "measure_probe_capture_proof.rs"]
 mod capture_proof;
-pub use capture_proof::{ProbeRunBinding, ProbeSpanExpectation};
+pub use capture_proof::{
+    ProbeRepeatMark, ProbeRepeatSeries, ProbeRunBinding, ProbeSpanExpectation,
+};
 
 #[path = "measure_probe_qualification.rs"]
 pub mod qualification;
