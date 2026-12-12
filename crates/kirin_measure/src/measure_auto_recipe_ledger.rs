@@ -28,6 +28,15 @@ pub struct AutoRecipe {
 }
 
 impl AutoRecipe {
+    /// Supplemental L02 evidence to request for this planned recipe, never a
+    /// claim that its capture contains the required window or a measured row.
+    /// Recipes with no qualified stimulus/control mapping stay unbound.
+    pub fn low_band_requirements(
+        &self,
+    ) -> impl Iterator<Item = super::low_band_plan::LowBandRequirement> {
+        super::low_band_plan::matched_requirements(self.item, self.context.plan.signal)
+    }
+
     fn covers(&self, item: AutoItem) -> bool {
         self.item == item
             || (self.item == AutoItem::FrequencyLevel
