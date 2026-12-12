@@ -193,7 +193,7 @@ fn spread(value: Option<f64>) -> bool {
     value.is_none_or(|n| n.is_finite() && n >= 0.0)
 }
 fn valid_value(state: MeasureState, value: Option<f64>) -> bool {
-    use MeasureState::*;
+    use self::MeasureState::*;
     match state {
         Measured => value.is_some_and(f64::is_finite),
         LowCoherence | BelowFloor | OutOfRange | Uncalibrated | DelayUnstable | NotMeasured => {

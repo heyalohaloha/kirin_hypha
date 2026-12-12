@@ -409,7 +409,7 @@ pub fn controlled_high_band_modulation(
     calibrated_floor: f32,
     control_depth_limit_db: f64,
 ) -> Result<ControlledModulation, ModulationRejection> {
-    use ModulationRejection::*;
+    use self::ModulationRejection::*;
     let same_grid = |other: &HighBandEnvelope<'_>| {
         high_only.stimulus_grid == other.stimulus_grid
             && high_only.relative_first_frame == other.relative_first_frame
