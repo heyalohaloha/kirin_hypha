@@ -84,7 +84,8 @@ pub struct ProbeRenderClock {
 }
 
 impl ProbeRenderClock {
-    pub(crate) fn end(self, frames: u32) -> Option<i64> {
+    /// Reject a missing authority or overflow before using this render span.
+    pub fn end(self, frames: u32) -> Option<i64> {
         if self.source != crate::CaptureClockSource::AudioRenderTimeline
             || self.clock_id == 0
             || self.epoch == 0

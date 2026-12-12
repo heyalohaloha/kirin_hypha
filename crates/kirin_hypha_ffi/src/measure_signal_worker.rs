@@ -317,7 +317,7 @@ impl SignalMeasureWorker {
         {
             return self.analysis_failed();
         }
-        self.prior = Some(emitted.range());
+        self.prior = Some(proof.span.range());
         self.channels = Some(capture.channels());
         self.observed.push(observed);
         SignalWorkerTurn::Observed
