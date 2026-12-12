@@ -83,7 +83,10 @@ fn permits_response_grid(rate_hz: u32, frequencies: &[f64], expected: NonZeroU32
     if frequencies.is_empty() {
         return expected.get() == last + 1;
     }
-    if frequencies.len() != expected.get() as usize || rate_hz == 0 {
+    if frequencies.len() > last as usize
+        || frequencies.len() != expected.get() as usize
+        || rate_hz == 0
+    {
         return false;
     }
     let step = f64::from(rate_hz) / f64::from(RESPONSE_FRAMES);
