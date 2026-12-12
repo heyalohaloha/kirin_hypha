@@ -77,6 +77,7 @@ void KirinHyphaProcessorBase::releaseResources()
     // incompatible prepareToPlay rebuild.
     // Offline bounce end is not user intent either. Record stop authority stays with explicit
     // Stop/All Stop and the IO-thread idle timeout. Drain only the independent playback ingress.
+    signalMeasureCallback.invalidateForNativeRelease();
     playbackIngress.release();
 #if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
     appRefOutput.stop();

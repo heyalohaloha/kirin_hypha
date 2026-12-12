@@ -18,7 +18,8 @@ namespace hypha::signal_measure
 struct NativeTrialLifetime final
 {
     std::shared_ptr<KirinSignalTrialOwner> owner;
-    std::atomic<bool> publishedTogether { false }, reclaimed { false };
+    std::atomic<bool> publishedTogether { false }, reclaimed { false }, detached { false };
+    static_assert (std::atomic<bool>::is_always_lock_free);
 };
 
 // One actual paired render authority, owned off RT. An implementation
@@ -51,6 +52,7 @@ struct NativeCommand final
     std::array<float, 8192> original {};
     std::atomic<bool> postFence { false };
     std::atomic<bool> finished { false };
+    bool detachObserved = false; // serial callback only
 };
 
 struct BlockOutcome
@@ -62,12 +64,19 @@ struct BlockOutcome
 class NativeCallback
 {
 public:
+    void invalidateForNativeRelease() noexcept
+    {
+        commands.withRealtime ([] (NativeCommand& command) {
+            command.lifetime->detached.store (true, std::memory_order_seq_cst);
+        });
+    }
+
     bool canPrepare (NativeCommand& next) noexcept
     {
         commands.collect();
         if (commands.hasStorage() || ! next.lifetime || ! next.lifetime->owner || ! next.renderAuthority
             || next.plan == 0 || next.preparation == 0 || next.exactPair == 0
-            || next.confirmedBufferFrames == 0
+            || next.confirmedBufferFrames == 0 || next.lifetime->detached.load (std::memory_order_acquire)
             || next.lifetime->publishedTogether.load (std::memory_order_acquire))
             return false;
         // A caller cannot attach a port from a different trial.
@@ -95,6 +104,7 @@ public:
         auto trial = commands.borrowControl();
         return trial != nullptr && trial->postSide
             && trial->lifetime->publishedTogether.load (std::memory_order_acquire)
+            && ! trial->lifetime->detached.load (std::memory_order_acquire)
             && kirin_hypha_signal_trial_ready (trial->lifetime->owner.get()) != 0;
     }
 
@@ -109,7 +119,8 @@ public:
         auto* owner = trial->lifetime->owner.get();
         switch (action)
         {
-            case UserAction::start: return kirin_hypha_signal_trial_start (owner, sequence, 1500) != 0;
+            case UserAction::start: return ! trial->lifetime->detached.load (std::memory_order_acquire)
+                                          && kirin_hypha_signal_trial_start (owner, sequence, 1500) != 0;
             case UserAction::stop:  kirin_hypha_signal_trial_stop (owner); return true;
             case UserAction::releaseQuietTail: return kirin_hypha_signal_trial_release_tail (owner) != 0;
         }
@@ -142,6 +153,8 @@ public:
         if (! lifetime.publishedTogether.load (std::memory_order_acquire)) return;
         if (current->postSide && ! lifetime.reclaimed.load (std::memory_order_acquire))
         {
+            if (lifetime.detached.load (std::memory_order_acquire))
+                kirin_hypha_signal_trial_stop (lifetime.owner.get());
             kirin_hypha_signal_trial_service (lifetime.owner.get());
             if (kirin_hypha_signal_trial_reclaimed (lifetime.owner.get()) != 0)
                 lifetime.reclaimed.store (true, std::memory_order_release);
@@ -204,6 +217,23 @@ public:
             if (! command.lifetime->publishedTogether.load (std::memory_order_acquire)
                 || command.finished.load (std::memory_order_acquire))
                 return;
+            if (command.lifetime->detached.load (std::memory_order_seq_cst))
+            {
+                if (! post && command.pre != nullptr)
+                {
+                    kirin_hypha_signal_pre_rt_invalidate (command.pre);
+                    return;
+                }
+                if (post && command.post != nullptr && ! command.detachObserved)
+                {
+                    command.detachObserved = true;
+                    kirin_hypha_signal_post_rt_invalidate (command.post);
+                    preserveFence();
+                    return;
+                }
+                if (! oldFence) return; // No new output reservation after detach.
+                // A real surviving POST may still prove and release its existing quiet tail.
+            }
             if (channels < 1 || channels > 2 || audio.getNumChannels() != channels
                 || frames < 1 || frames > 4096
                 || ((command.post != nullptr) != post))
@@ -262,6 +292,14 @@ public:
                 else
                     outcome.isolated = kirin_hypha_signal_pre_rt_block (
                         command.pre, &facts, first, second, &outcome.preWrittenFrames) == KIRIN_SIGNAL_RT_WROTE_OR_MUTED;
+                if (outcome.preWrittenFrames != 0
+                    && command.lifetime->detached.load (std::memory_order_seq_cst))
+                {
+                    // Do not return generated PCM from a callback overlapping native removal.
+                    audio.clear();
+                    outcome.preWrittenFrames = 0;
+                    kirin_hypha_signal_pre_rt_invalidate (command.pre);
+                }
                 return;
             }
             for (int frame = 0; frame < frames; ++frame)
