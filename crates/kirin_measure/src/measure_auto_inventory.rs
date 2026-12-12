@@ -3,6 +3,7 @@ use std::num::NonZeroU32;
 
 #[path = "measure_auto_recipe_ledger.rs"]
 pub mod recipe_ledger;
+pub use crate::measure_analysis::measure_low_band_auto_plan as low_band_plan;
 
 use crate::{
     measure_auto_grid::{AutoGainGrid, RefinementPoint},
