@@ -13,6 +13,7 @@ use crate::spectrum::{AnalysisViewMode, SpectrumChannelMode, SpectrumFrame};
 
 #[path = "spectrum_runtime_spectrum_history.rs"]
 mod spectrum_history;
+pub(crate) use spectrum_history::SpectrumLapOrigin;
 pub use spectrum_history::{SpectrumHistory, SPECTRUM_HISTORY_CAPACITY};
 pub const PERCEPTUAL_HISTORY_CAPACITY: usize = 16;
 

@@ -4,12 +4,19 @@ use std::collections::VecDeque;
 
 pub const SPECTRUM_HISTORY_CAPACITY: usize = 8;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SpectrumLapOrigin {
+    pub(crate) origin: uuid::Uuid,
+    pub(crate) lap: u64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SpectrumHistory {
     frames: VecDeque<SpectrumFrame>,
     continuity: u64,
     continuity_start: i64,
     transport_lap: Option<u64>,
+    lap_origin: Option<SpectrumLapOrigin>,
 }
 
 // Equality remains measurement equality: local presentation identity is not in the wire format.
@@ -26,6 +33,7 @@ impl SpectrumHistory {
             continuity: 0,
             continuity_start: 0,
             transport_lap: Some(0),
+            lap_origin: None,
         }
     }
 
@@ -67,6 +75,15 @@ impl SpectrumHistory {
     }
     pub(crate) fn set_wire_transport_lap(&mut self, lap: Option<u64>) {
         self.transport_lap = lap;
+    }
+
+    pub(crate) fn lap_origin(&self) -> Option<SpectrumLapOrigin> {
+        self.lap_origin
+    }
+
+    pub(crate) fn set_lap_origin(&mut self, lap: SpectrumLapOrigin) {
+        self.transport_lap = (lap.lap != u64::MAX).then_some(lap.lap);
+        self.lap_origin = self.transport_lap.map(|_| lap);
     }
 
     /// Presentation identity retained beyond the short recovery ring. Never a measurement value.

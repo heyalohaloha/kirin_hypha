@@ -260,7 +260,12 @@ impl SpectrumRuntime {
                         // ここだけで、view が変わると組立器は generation でリセットされるので、
                         // この窓はまるごとこの view のものである。
                         frame.view = frame_selection.view_code;
-                        self.publish_spectrum(frame, block.stream_generation, block.selection);
+                        self.publish_spectrum(
+                            frame,
+                            block.stream_generation,
+                            block.selection,
+                            spectrum.lap_origin(),
+                        );
                     }
                 }
                 AnalysisViewMode::Perceptual => {

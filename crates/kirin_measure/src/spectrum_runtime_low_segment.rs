@@ -1,5 +1,8 @@
 //! Current ordinary LOW analysis segment on the non-RT spectrum worker.
-use super::{assemblers::SpectrumAssembler, SpectrumHistory, SpectrumRuntime, StampedSnapshot};
+use super::{
+    assemblers::SpectrumAssembler, state::SpectrumLapOrigin, SpectrumHistory, SpectrumRuntime,
+    StampedSnapshot,
+};
 use crate::spectrum::{SpectrumFrame, SpectrumScope};
 use std::sync::atomic::Ordering;
 
@@ -52,6 +55,7 @@ impl SpectrumRuntime {
         frame: SpectrumFrame,
         stream_generation: u64,
         selection: u64,
+        lap: SpectrumLapOrigin,
     ) {
         if !self.frame_is_current(&frame, stream_generation) {
             return;
@@ -64,15 +68,14 @@ impl SpectrumRuntime {
                     selection,
                     clock_definition: self.clock_definition.load(Ordering::Acquire),
                 };
-                let lap = Some(self.spectrum_transport_lap());
-                if history.identity != identity || history.value.transport_lap() != lap {
+                if history.identity != identity || history.value.lap_origin() != Some(lap) {
                     history.value = SpectrumHistory::with_capacity();
                 }
                 let scope = frame.scope;
                 let published = history.value.push(frame);
                 // The source saw the wrap even if neither side emitted a
                 // frame before the exact same endpoint was reached again.
-                history.value.set_wire_transport_lap(lap);
+                history.value.set_lap_origin(lap);
                 history.identity = identity;
                 self.mark_spectrum_publication(&mut history, published, scope);
             }
