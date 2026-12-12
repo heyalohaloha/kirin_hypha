@@ -37,6 +37,8 @@ void KirinHyphaProcessorBase::prepareToPlay (double sampleRate, int samplesPerBl
 
 void KirinHyphaProcessorBase::prepareEngineForHost (double sampleRate, int samplesPerBlock)
 {
+    // A native re-prepare revokes SIGNAL even when Record keeps the same Rust engine.
+    signalMeasureCallback.invalidateForNativeRelease();
     const int numCh = getTotalNumInputChannels();
     // Pre-allocate the interleave scratch so processBlock never allocates (RT-safe).
     // B-125 (b): prealloc-max — size to max(declared block, kOversizeHeadroomFrames) frames
