@@ -216,14 +216,18 @@ impl SpectrumCoordinator {
                 if self.runtime.spectrum_clock_kind().is_none() {
                     return self.remove_local_spectrum_publication(request_id, instance_dir);
                 }
-                let SpectrumHistoryRead::Ready {
-                    history,
-                    clock: Some(clock_kind),
-                    written_at,
-                    ..
-                } = self.runtime.read_history_for_exchange()
-                else {
-                    return true;
+                let (history, clock_kind, written_at) = match self
+                    .runtime
+                    .read_history_for_exchange()
+                {
+                    SpectrumHistoryRead::Ready {
+                        history,
+                        clock: Some(clock),
+                        written_at,
+                        ..
+                    } => (history, clock, written_at),
+                    SpectrumHistoryRead::Busy(_) => return true,
+                    _ => return self.remove_local_spectrum_publication(request_id, instance_dir),
                 };
                 completed = history
                     .lap_origin()
@@ -238,7 +242,7 @@ impl SpectrumCoordinator {
                         )
                     });
                 if !spectrum_current(completed) {
-                    return true;
+                    return self.remove_local_spectrum_publication(request_id, instance_dir);
                 }
                 (
                     history.newest().map(|frame| frame.presentation_end_samples),
