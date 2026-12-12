@@ -20,7 +20,7 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
         && processorRef.pairStatus() == KIRIN_PAIR_STATUS_UNPAIRED;
     if (! available)
     {
-        pairPreview.reset(); pairPreviewShown = {}; pairPreviewWasFocused = false;
+        pairPreview.reset(); pairPreviewShown = {}; pairPreviewPainted = {}; pairPreviewPressed = {}; pairPreviewWasFocused = false;
         pairPreviewNextDemandAt = 0;
         pairPreviewRetrySeconds = firstRetrySeconds;
         pairPreviewObservedGeneration = 0;
@@ -35,6 +35,7 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
     {
         pairPreview = processorRef.createPairPreview();
         pairPreviewShown = {};
+        pairPreviewPainted = {};
         pairPreviewNextDemandAt = 0;
         pairPreviewRetrySeconds = firstRetrySeconds;
         pairPreviewObservedGeneration = 0;
@@ -52,11 +53,41 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
             ? resultWatchdogSeconds : firstRetrySeconds);
     }
 
+    if (pairPreviewPressed.has_single && now - pairPreviewPressedAt >= 5.0)
+    {
+        pairPreviewPressed = {};
+        showToast (hypha::pair_labels::changed);
+        showCandidateMenu();
+        return;
+    }
+
     KirinPairPreviewValue value {};
     if (pairPreview && kirin_hypha_pair_preview_poll (pairPreview.get(), &value))
     {
+        if (pairPreviewPressed.has_single && value.generation != pairPreviewPressed.generation)
+        {
+            const auto pressed = pairPreviewPressed;
+            pairPreviewPressed = {};
+            if (value.complete && value.has_single
+                && std::strcmp (value.candidate.instance_id, pressed.candidate.instance_id) == 0)
+            {
+                juce::Array<KirinHyphaProcessorBase::PreCandidate> chosen;
+                chosen.add ({ juce::String::fromUTF8 (value.candidate.instance_id),
+                              juce::String::fromUTF8 (value.candidate.name), value.candidate.has_name != 0 });
+                handleCandidateMenu (100, chosen);
+            }
+            else
+            {
+                showToast (hypha::pair_labels::changed);
+                showCandidateMenu();
+            }
+            return;
+        }
+        if (pairPreviewPressed.has_single) return;
         if (value.generation != pairPreviewObservedGeneration)
         {
+            if (nameField.paintedSelectionGeneration() == pairPreviewShown.generation)
+                pairPreviewPainted = pairPreviewShown;
             pairPreviewObservedGeneration = value.generation;
             if (value.complete && value.has_single)
             {
@@ -97,7 +128,8 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
                 {
                     pairPreviewShown = value;
                     pairPreviewRetrySeconds = firstRetrySeconds;
-                    pairPreviewNextDemandAt = now + exactCandidateRefreshSeconds;
+                    pairPreviewNextDemandAt = now + (processorRef.automaticPairNeedsService()
+                        ? firstRetrySeconds : exactCandidateRefreshSeconds);
                     nameField.setEnabledTooltip (
                         hypha::pair_labels::candidateTooltip (name, id));
                     return;
@@ -108,7 +140,8 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
                 {
                     pairPreviewShown = {};
                     pairPreviewRetrySeconds = firstRetrySeconds;
-                    pairPreviewNextDemandAt = now + exactCandidateRefreshSeconds;
+                    pairPreviewNextDemandAt = now + (processorRef.automaticPairNeedsService()
+                        ? firstRetrySeconds : exactCandidateRefreshSeconds);
                     nameField.setEnabledTooltip (hypha::pair_labels::choose);
                     return;
                 }
@@ -130,35 +163,17 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
 
 void KirinHyphaEditor::selectPairPreview()
 {
-    const auto shown = pairPreviewShown; // Latch the actual displayed identity before any new result.
+    const auto painted = nameField.paintedSelectionGeneration();
+    const auto shown = painted == pairPreviewShown.generation ? pairPreviewShown : pairPreviewPainted;
     if (! shown.has_single || nameField.paintedSelectionGeneration() != shown.generation)
     {
+        if (painted != 0) showToast (hypha::pair_labels::changed);
         showCandidateMenu();
         return;
     }
-    KirinPairPreviewValue current {};
-    if (pairPreview && processorRef.pairPreviewMatches (pairPreview.get())
-        && ! kirin_hypha_pair_preview_poll (pairPreview.get(), &current))
-    {
-        refreshPairPreview (true);
-        showCandidateMenu();
-        return;
-    }
-    if (! pairPreview || ! processorRef.pairPreviewMatches (pairPreview.get())
-        || ! current.complete || ! current.has_single || current.generation != shown.generation
-        || std::strcmp (current.candidate.instance_id, shown.candidate.instance_id) != 0)
-    {
-        refreshPairPreview (false);
-        showToast (hypha::pair_labels::changed);
-        showCandidateMenu();
-        return;
-    }
-    const auto& candidate = shown.candidate;
-    juce::Array<KirinHyphaProcessorBase::PreCandidate> chosen;
-    chosen.add ({ juce::String::fromUTF8 (candidate.instance_id),
-                  juce::String::fromUTF8 (candidate.name), candidate.has_name != 0 });
-    // Existing command rechecks live identity, concurrent ownership and host playback.
-    handleCandidateMenu (100, chosen);
+    pairPreviewPressed = shown;
+    pairPreviewPressedAt = nowSecs();
+    pairPreviewNextDemandAt = 0;
     refreshPairPreview (true);
 }
 

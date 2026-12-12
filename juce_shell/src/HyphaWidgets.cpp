@@ -278,7 +278,7 @@ namespace hypha
         const auto nextGeneration = fits ? generation : 0;
         if (selectionPreview != next || previewGeneration != nextGeneration)
         {
-            selectionPreview = next; previewGeneration = nextGeneration; paintedPreview = 0; repaint();
+            selectionPreview = next; previewGeneration = nextGeneration; repaint();
         }
         return fits;
     }

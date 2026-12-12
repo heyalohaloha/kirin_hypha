@@ -279,6 +279,9 @@ private:
     void unpairAutomaticNotice();
     hypha::pair_preview::Ticket pairPreview;
     KirinPairPreviewValue pairPreviewShown {};
+    KirinPairPreviewValue pairPreviewPainted {};
+    KirinPairPreviewValue pairPreviewPressed {};
+    double pairPreviewPressedAt = 0;
     bool pairPreviewWasFocused = false;
     double pairPreviewRefreshAt = 0;
     double pairPreviewNextDemandAt = 0;
