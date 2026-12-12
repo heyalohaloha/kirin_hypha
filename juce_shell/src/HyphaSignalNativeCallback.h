@@ -48,6 +48,7 @@ struct NativeCommand final
     std::shared_ptr<native_receipts::Exchange> nativeReceipts;
     std::uint64_t receiptWriter = 0;
     native_receipts::Binding receiptBinding;
+    native_receipts::Cursor peerReceipts; // sole non-RT control reader
     bool postSide = false;
     KirinSignalPreRt* pre = nullptr;
     KirinSignalPostRt* post = nullptr;
@@ -112,6 +113,20 @@ public:
         const auto* current = commands.control();
         if (current != nullptr && ! current->lifetime->publishedTogether.load (std::memory_order_acquire))
             commands.retire();
+    }
+
+    native_receipts::Cursor::Read nextPeerObservation (native_receipts::Receipt& out) noexcept
+    {
+        auto current = commands.borrowControl();
+        if (current == nullptr || ! current->nativeReceipts
+            || ! current->lifetime->publishedTogether.load (std::memory_order_acquire))
+            return native_receipts::Cursor::Read::unavailable;
+        const auto result = current->peerReceipts.next (*current->nativeReceipts,
+            current->postSide ? native_receipts::Producer::post : native_receipts::Producer::pre,
+            current->receiptWriter, out);
+        if (result == native_receipts::Cursor::Read::discontinuity)
+            current->lifetime->detached.store (true, std::memory_order_seq_cst);
+        return result;
     }
 
     enum class UserAction { start, stop, releaseQuietTail };

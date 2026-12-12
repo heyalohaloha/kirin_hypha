@@ -160,6 +160,34 @@ private:
     }
 };
 
+// Role-local consumer on its one control thread. A reordered callback or a
+// missing portion of the native render timeline cannot renew a prior receipt.
+class Cursor final
+{
+public:
+    enum class Read { unavailable, observation, discontinuity };
+    Read next (Exchange& exchange, Producer self, std::uint64_t nonce, Receipt& out) noexcept
+    {
+        Receipt value;
+        if (! exchange.receivePeer (self, nonce, value)) return Read::unavailable;
+        if (havePrevious && (value.tickNanos <= lastTick || value.position != expectedPosition))
+        {
+            exchange.revoke (self, nonce);
+            return Read::discontinuity;
+        }
+        havePrevious = true;
+        lastTick = value.tickNanos;
+        expectedPosition = value.position + value.frames; // already range-checked by the exchange
+        out = value;
+        return Read::observation;
+    }
+
+private:
+    bool havePrevious = false;
+    std::uint64_t lastTick = 0;
+    std::int64_t expectedPosition = 0;
+};
+
 // The platform coordinator owns the authenticated mapping. Only its creator
 // calls initialize on new, unpublished bytes. A peer uses attach only after
 // that same coordinator publishes the fully constructed region off RT.
