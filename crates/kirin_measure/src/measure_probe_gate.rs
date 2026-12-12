@@ -2,7 +2,7 @@
 #[path = "measure_probe_capture_proof.rs"]
 mod capture_proof;
 pub use capture_proof::{
-    ProbeRepeatMark, ProbeRepeatSeries, ProbeRunBinding, ProbeSpanExpectation,
+    AcceptedProbeRepeat, ProbeRepeatMark, ProbeRepeatSeries, ProbeRunBinding, ProbeSpanExpectation,
 };
 
 #[path = "measure_probe_qualification.rs"]

@@ -1,6 +1,7 @@
 //! Explicit non-RT SIGNAL driver. Merely constructing a worker never spawns
 //! this service, arms audio, or makes an uncertified host eligible.
 use super::*;
+use kirin_measure::measure_probe_gate::AcceptedProbeRepeat;
 
 use std::{
     io,
@@ -18,7 +19,7 @@ const IDLE_INTERVAL: Duration = Duration::from_millis(100);
 
 enum Command {
     Prepare {
-        capture_id: NonZeroU64,
+        mark: ProbeRepeatMark,
         channels: usize,
         expected_frames: u64,
         deadline: Instant,
@@ -36,6 +37,7 @@ enum Command {
 pub struct SignalWrittenProof {
     pub span: WrittenProbeSpan,
     pub floors: SweepNoiseFloor,
+    pub accepted: AcceptedProbeRepeat,
 }
 
 /// Owner/control-thread end. Commands carry only already available proofs.
@@ -70,7 +72,7 @@ impl SignalWorkerHandle {
     /// Control thread only. The returned receiver never waits on the audio thread.
     pub fn request_repeat(
         &self,
-        capture_id: NonZeroU64,
+        mark: ProbeRepeatMark,
         channels: usize,
         expected_frames: u64,
         deadline: Instant,
@@ -80,7 +82,7 @@ impl SignalWorkerHandle {
         self.command
             .as_ref()?
             .try_send(Command::Prepare {
-                capture_id,
+                mark,
                 channels,
                 expected_frames,
                 deadline,
@@ -188,7 +190,7 @@ fn run(
         }
         match command {
             Ok(Command::Prepare {
-                capture_id,
+                mark,
                 channels,
                 expected_frames,
                 deadline,
@@ -196,7 +198,7 @@ fn run(
                 reply,
             }) => {
                 let result = worker.prepare_repeat(
-                    capture_id,
+                    mark,
                     channels,
                     expected_frames,
                     deadline,
@@ -224,7 +226,7 @@ fn run(
         }
         // Poll independent of PRE proof and of UI or control tick. Waiting
         // for the write receipt must not fill the bounded POST ring.
-        match worker.poll(written.as_ref().map(|proof| (&proof.span, proof.floors))) {
+        match worker.poll(written.as_deref()) {
             SignalWorkerTurn::Pending | SignalWorkerTurn::PendingPreProof => {}
             SignalWorkerTurn::Observed => {
                 written = None;

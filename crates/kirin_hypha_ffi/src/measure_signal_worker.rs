@@ -12,7 +12,9 @@ use kirin_measure::{
     },
     measure_export::{Metric, PlotEvidence, SignalKind, Source},
     measure_probe_delay::{consistent_pilot_takes, PilotTake},
-    measure_probe_gate::{ProbeRenderClock, ProbeRunBinding, ProbeSpanExpectation},
+    measure_probe_gate::{
+        ProbeRenderClock, ProbeRepeatMark, ProbeRunBinding, ProbeSpanExpectation,
+    },
     measure_probe_response::{QualifiedSweepObservation, SweepNoiseFloor},
     measure_probe_signal::{ProbeTable, RESPONSE_FRAMES},
     measure_probe_stages::ProbeStages,
@@ -36,6 +38,7 @@ struct SignalRepeat {
     reader: PostCaptureReader,
     capture: Option<FinishedPostCapture>,
     deadline: Instant,
+    mark: ProbeRepeatMark,
 }
 
 pub enum SignalWorkerTurn {
@@ -205,13 +208,15 @@ impl SignalMeasureWorker {
     /// enabling native audio or changing the separate host/mute permission.
     pub fn prepare_repeat(
         &mut self,
-        capture_id: NonZeroU64,
+        mark: ProbeRepeatMark,
         channels: usize,
         expected_frames: u64,
         deadline: Instant,
         callback_watermark_ns: Arc<AtomicU64>,
     ) -> Option<PostIngress> {
         let owner = self.completion.as_ref()?;
+        let binding = mark.for_run(self.binding)?;
+        let capture_id = mark.capture_id();
         if self.next_repeat.is_some()
             || Instant::now() >= deadline
             || deadline > self.run_deadline
@@ -234,7 +239,7 @@ impl SignalMeasureWorker {
             return None;
         }
         let (ingress, reader, _) = post_capture::prepare(PostCaptureSpec {
-            binding: self.binding,
+            binding,
             capture_id,
             channels,
             expected_frames,
@@ -249,14 +254,12 @@ impl SignalMeasureWorker {
             reader,
             capture: None,
             deadline,
+            mark,
         });
         Some(ingress)
     }
 
-    pub fn poll(
-        &mut self,
-        proof: Option<(&WrittenProbeSpan, SweepNoiseFloor)>,
-    ) -> SignalWorkerTurn {
+    pub fn poll(&mut self, proof: Option<&SignalWrittenProof>) -> SignalWorkerTurn {
         let Some(owner) = &self.completion else {
             return SignalWorkerTurn::Retired;
         };
@@ -292,14 +295,20 @@ impl SignalMeasureWorker {
         {
             return self.analysis_failed();
         }
-        let Some((emitted, floors)) = proof else {
+        let Some(proof) = proof else {
             return SignalWorkerTurn::PendingPreProof;
         };
-        let Some(capture) = self.next_repeat.take().and_then(|repeat| repeat.capture) else {
+        let Some((binding, capture)) = self.next_repeat.take().and_then(|repeat| {
+            let binding = repeat.mark.for_run(self.binding)?;
+            if !proof.accepted.matches(repeat.mark) {
+                return None;
+            }
+            Some((binding, repeat.capture?))
+        }) else {
             return self.analysis_failed();
         };
         let (rate, frames) = (owner.context.sample_rate_hz, self.reference.samples().len());
-        let Some(observed) = self.qualify_capture(&capture, emitted, floors, rate, frames) else {
+        let Some(observed) = self.qualify_capture(&capture, binding, proof, rate, frames) else {
             return self.analysis_failed();
         };
         if capture.samples().is_none()
@@ -317,16 +326,18 @@ impl SignalMeasureWorker {
     fn qualify_capture(
         &self,
         capture: &FinishedPostCapture,
-        emitted: &WrittenProbeSpan,
-        floors: SweepNoiseFloor,
+        binding: ProbeRunBinding,
+        proof: &SignalWrittenProof,
         rate: u32,
         frames: usize,
     ) -> Option<QualifiedSignalTake> {
+        let floors = proof.floors;
+        let emitted = &proof.span;
         let observed_clock = capture.host_span()?;
         let capture_id = capture.capture_id();
         let channels = capture.channels();
         if !floors.is_usable()
-            || capture.binding() != self.binding
+            || capture.binding() != binding
             || capture.sample_rate_hz() != rate
             || !matches!(channels, 1 | 2)
             || self.analysis_channel >= channels
@@ -339,7 +350,7 @@ impl SignalMeasureWorker {
             return None;
         }
         let start = ProbeSpanExpectation {
-            binding: self.binding,
+            binding,
             prior: self.prior,
             frame_count: frames,
             program_digest: self.expected_digest,

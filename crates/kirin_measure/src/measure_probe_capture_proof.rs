@@ -7,7 +7,7 @@ use crate::{
     measure_probe_stages::Trial, measure_probe_write::WrittenProbeSpan,
     measure_result_owner::MeasureTicket,
 };
-pub use repeats::{ProbeRepeatMark, ProbeRepeatSeries};
+pub use repeats::{AcceptedProbeRepeat, ProbeRepeatMark, ProbeRepeatSeries};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProbeRunBinding {

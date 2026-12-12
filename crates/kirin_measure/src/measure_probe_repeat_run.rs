@@ -23,6 +23,15 @@ impl ProbeRepeatMark {
     }
 }
 
+/// A distinct repeat whose independent stage verdict and real PRE write match.
+pub struct AcceptedProbeRepeat(ProbeRepeatMark);
+
+impl AcceptedProbeRepeat {
+    pub fn matches(&self, mark: ProbeRepeatMark) -> bool {
+        self.0 == mark
+    }
+}
+
 pub struct ProbeRepeatSeries {
     safety: ProbeRunBinding,
     active: Option<ProbeRepeatMark>,
@@ -84,18 +93,18 @@ impl ProbeRepeatSeries {
         mark: ProbeRepeatMark,
         stages: &ProbeStages,
         written: &WrittenProbeSpan,
-    ) -> bool {
+    ) -> Option<AcceptedProbeRepeat> {
         if self.retired
             || self.active != Some(mark)
             || !stages.completed_repeat(mark.callback.trial())
             || stages.state() != StageState::Complete
             || written.trial() != mark.callback.trial()
         {
-            return false;
+            return None;
         }
         self.active = None;
         self.measured += 1;
-        true
+        Some(AcceptedProbeRepeat(mark))
     }
 
     pub fn retire(&mut self) {
