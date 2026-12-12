@@ -38,7 +38,12 @@ inline KirinWatchReferenceMatchV1 capture (const reference_audition::Snapshot& s
     if (state.watchAReturning) out.lower_state = 2u;
     else if (std::isfinite (state.heldAttenuationDb) && state.heldAttenuationDb < 0.0)
     { out.lower_state = 1u; out.attenuation = state.heldAttenuationDb; }
-    if (state.expiredCrossRoleBlindId && (state.expiredCrossRoleSlot == 2 || state.expiredCrossRoleSlot == 3))
+    // An old failure may first reach Watch after the view reopens. Admit it
+    // only during the original event's display window, not a new window at first projection.
+    const auto failedAgeMs = juce::Time::getMillisecondCounterHiRes() - state.expiredCrossRoleWatchAtMs;
+    if (state.expiredCrossRoleBlindId && state.expiredCrossRoleWatchAtMs >= 0.0
+        && failedAgeMs >= 0.0 && failedAgeMs < 1500.0
+        && (state.expiredCrossRoleSlot == 2 || state.expiredCrossRoleSlot == 3))
     { out.handoff_source = watch_reference_state::roleCode (state.expiredCrossRoleSlot); out.handoff_phase = 3u;
       out.handoff_attempt = state.expiredCrossRoleBlindId; }
     else if (state.watchCrossRoleWaiting && state.startIntent.kind == Start::Kind::versionBlind
