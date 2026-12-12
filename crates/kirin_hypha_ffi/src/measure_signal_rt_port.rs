@@ -101,23 +101,43 @@ impl<T: Send> Drop for SignalControlPort<T> {
 }
 
 impl<T: Send> SignalAudioPort<T> {
-    /// Borrow one command, only while its generation still has live authority.
-    /// A block makes at most one receive and one return attempt, no allocation.
+    /// PRE can retire immediately: it must never emit an additional sample
+    /// after observing revocation. This is not the POST mute release API.
     pub fn current_at_block(&mut self) -> Option<&mut T> {
+        if self.stage_one() && !self.current_is_allowed() {
+            self.finish_block();
+            return None;
+        }
+        self.current.as_mut().map(|entry| entry.payload.as_mut())
+    }
+
+    /// POST may only finish after the separate stop/tail policy. Revocation
+    /// cancels measurement but does not grant release of output suppression.
+    pub fn current_for_post_drain(&mut self) -> Option<(&mut T, bool)> {
+        if !self.stage_one() {
+            return None;
+        }
+        let allowed = self.current_is_allowed();
+        self.current
+            .as_mut()
+            .map(|entry| (entry.payload.as_mut(), allowed))
+    }
+
+    fn stage_one(&mut self) -> bool {
         if self.pending_return.is_some() {
             let _ = self.try_return();
-            return None;
+            return false;
         }
         if self.current.is_none() {
             self.current = self.pending.pop().ok();
         }
-        if let Some(entry) = self.current.as_ref() {
-            if self.allowed.load(Ordering::Acquire) != entry.generation.get() {
-                self.finish_block();
-                return None;
-            }
-        }
-        self.current.as_mut().map(|entry| entry.payload.as_mut())
+        self.current.is_some()
+    }
+
+    fn current_is_allowed(&self) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|entry| self.allowed.load(Ordering::Acquire) == entry.generation.get())
     }
 
     /// Never destroy the last owner on RT, even if the non-RT receiver lags.
