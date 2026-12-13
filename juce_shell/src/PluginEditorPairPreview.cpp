@@ -113,23 +113,28 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
                     updateFeedback (nowSecs(), false, {});
                     return;
                 }
-                if (pairing == KIRIN_PAIR_CANDIDATE_CONTENDED || manualTrackChoice)
+                if (pairing == KIRIN_PAIR_CANDIDATE_CONTENDED)
                 {
-                    // Ownership or track evidence invalidates the automatic receipt, not the manual menu.
+                    // Ownership evidence invalidates the automatic receipt, not the manual menu.
                     pairPreviewShown = {};
                     nameField.setSelectionPreview ({}, 0);
                     pairPreviewRetrySeconds = firstRetrySeconds;
-                    pairPreviewNextDemandAt = now + (manualTrackChoice ? exactCandidateRefreshSeconds : firstRetrySeconds);
+                    pairPreviewNextDemandAt = now + firstRetrySeconds;
                     nameField.setEnabledTooltip (hypha::pair_labels::choose);
                     return;
                 }
+                // A PRE that REAPER shows on another track is never paired automatically, but it is still
+                // offered as "+ name": one click is the user's own choice and the final pairing command
+                // rechecks identity and ownership (12-13: 1.1.59 paired this layout; the badge must not
+                // leave only NO PRE). The track scan is repeated slowly.
+                const auto refreshAfter = manualTrackChoice || ! processorRef.automaticPairNeedsService()
+                    ? exactCandidateRefreshSeconds : firstRetrySeconds;
                 const auto text = hypha::pair_labels::candidateLabel (name, id);
                 if (nameField.setSelectionPreview (text, value.generation))
                 {
                     pairPreviewShown = value;
                     pairPreviewRetrySeconds = firstRetrySeconds;
-                    pairPreviewNextDemandAt = now + (processorRef.automaticPairNeedsService()
-                        ? firstRetrySeconds : exactCandidateRefreshSeconds);
+                    pairPreviewNextDemandAt = now + refreshAfter;
                     nameField.setEnabledTooltip (
                         hypha::pair_labels::candidateTooltip (name, id));
                     return;
@@ -140,8 +145,7 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
                 {
                     pairPreviewShown = {};
                     pairPreviewRetrySeconds = firstRetrySeconds;
-                    pairPreviewNextDemandAt = now + (processorRef.automaticPairNeedsService()
-                        ? firstRetrySeconds : exactCandidateRefreshSeconds);
+                    pairPreviewNextDemandAt = now + refreshAfter;
                     nameField.setEnabledTooltip (hypha::pair_labels::choose);
                     return;
                 }

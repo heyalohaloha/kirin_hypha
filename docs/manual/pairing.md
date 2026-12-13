@@ -14,7 +14,8 @@ inferred from track position or matching names.
    POST pairs with it, shows **Paired with PRE** and the PRE's name, and offers **Unpair**. After you
    unpair, that POST is not paired automatically again. Opening a saved project never pairs
    automatically. POST also does not pair automatically while the host is recording, or in REAPER
-   when the PRE is on a different track from POST (for example, POST on the master track).
+   when the PRE is on a different track from POST (for example, POST on the master track). In REAPER
+   the badge then shows **+** and the PRE's name: click it once to pair.
 3. To choose a PRE yourself, stop playback, click the badge at POST's top right or its arrow, then
    select the intended PRE under **PRE connection**.
 4. POST keeps that exact PRE identity and begins displaying Δ values.
