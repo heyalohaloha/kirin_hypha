@@ -161,6 +161,8 @@ inline void verifyFreqDisplayContract()
             }
     // The first poll of a segment must recover its earlier facts even though its curve snaps
     // to the latest frame. A peak only in the first frame cannot be recovered by later polls.
+    // A changed history continuity starts a new segment (HISTFIX), so its recovered history
+    // replaces the previous segment's history instead of being appended to it.
     for (const bool low : { false, true })
         for (const bool absolute : { false, true })
             for (const auto mode : { KIRIN_SPECTRUM_CHANNEL_LR, KIRIN_SPECTRUM_CHANNEL_MID, KIRIN_SPECTRUM_CHANNEL_SIDE })
@@ -184,7 +186,7 @@ inline void verifyFreqDisplayContract()
                     batch.latest = frame;
                     const auto original = batch;
                     view.setBatch (batch, segment * 11, segment * 22);
-                    const auto count = static_cast<size_t> (segment * batch.count);
+                    const auto count = static_cast<size_t> (batch.count);
                     check (view.absoluteHistorySizeForTest() == count && view.absolutePeakHoldForTest (128) == -6,
                            "first and changed segment polls retain every recovered absolute frame and its brief peak");
                     if (! absolute)
