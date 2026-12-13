@@ -91,7 +91,8 @@ impl SpectrumCoordinator {
             } = &retry
             {
                 let age = now.max(self.clock_now()).saturating_duration_since(*at);
-                if identity == expected && *clock == spectrum_clock_kind && age < PRESENTATION_HOLD {
+                if identity == expected && *clock == spectrum_clock_kind && age < PRESENTATION_HOLD
+                {
                     spectrum_observation = Some(retry);
                 }
             }
