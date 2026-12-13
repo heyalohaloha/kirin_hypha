@@ -425,7 +425,7 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
                 drawLabel (g, context, TextRole::status, "400 ms   " + soundTime,
                            actions, juce::Justification::centredLeft);
         }
-        else if (actions.getWidth() >= 125)
+        else if (! actions.isEmpty()) // a narrow window still says why there is no Save result (Astra 12-13 C-1)
             drawLabel (g, context, TextRole::status, "Cannot save this reading",
                        actions, juce::Justification::centredLeft, 2);
     }
