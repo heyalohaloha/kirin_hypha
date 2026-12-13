@@ -112,7 +112,7 @@ pub unsafe extern "C" fn kirin_hypha_poll_measure_sound(
     out_size: usize,
     out: *mut KirinMeasureSoundView,
 ) -> u8 {
-    unsafe {
+    catch_unwind(AssertUnwindSafe(|| unsafe {
         kirin_hypha_poll_measure_sound_result(
             handle,
             out_size,
@@ -120,7 +120,8 @@ pub unsafe extern "C" fn kirin_hypha_poll_measure_sound(
             std::ptr::null_mut(),
             std::ptr::null_mut(),
         )
-    }
+    }))
+    .unwrap_or(UNAVAILABLE)
 }
 
 #[repr(C)]

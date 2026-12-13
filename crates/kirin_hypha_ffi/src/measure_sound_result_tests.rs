@@ -77,9 +77,12 @@ fn host() -> SoundHost<'static> {
 }
 
 unsafe extern "C" fn sink(dest: *mut c_void, bytes: *const u8, len: usize) -> u8 {
-    unsafe { &mut *dest.cast::<Vec<u8>>() }
-        .extend_from_slice(unsafe { std::slice::from_raw_parts(bytes, len) });
-    1
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        unsafe { &mut *dest.cast::<Vec<u8>>() }
+            .extend_from_slice(unsafe { std::slice::from_raw_parts(bytes, len) });
+        1
+    }))
+    .unwrap_or(0)
 }
 
 #[test]
