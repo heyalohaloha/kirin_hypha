@@ -221,6 +221,7 @@ public:
     bool hasLiveInput() const noexcept { return liveInputPresent.load (std::memory_order_relaxed); }
     bool pollDelta (KirinDelta& out) const;            // FFI kirin_hypha_poll_delta (mode + Δ values)
     std::uint64_t beginAnalysisUiSession() noexcept;
+    std::uint64_t analysisDisplayGeneration() const;
     bool setAnalysisDemand (std::uint64_t owner, hypha::analysis::Demand demand);
     void releaseAnalysisDemand (std::uint64_t owner);
     void endAnalysisUiSession (std::uint64_t owner);

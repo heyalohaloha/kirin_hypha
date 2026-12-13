@@ -52,8 +52,6 @@ void KirinHyphaProcessorBase::prepareEngineForHost (double sampleRate, int sampl
     // B-125: cache the prepared capacity so processBlock re-checks against it (the oversized
     // fallback fires only for blocks beyond this) without re-deriving from samplesPerBlock.
     scratchCapacitySamples = interleaveScratch.size();
-    vuLiveTap.prepare (sampleRate, maxFrames);
-    spaceLiveTap.prepare (sampleRate);
     preparePrecisionScratch (maxFrames, numCh);
     const auto roles = kirin::channelRoles (getChannelLayoutOfBus (true, 0));
     const auto liveClock = hypha::live_compare_clock_policy::current (wrapperType, sampleRate);
@@ -64,6 +62,16 @@ void KirinHyphaProcessorBase::prepareEngineForHost (double sampleRate, int sampl
     if (nativeHostContext.reaper.needsService()) requestServiceTimer();
     stopLocalBlindCaptureForFormatChange (sampleRate, roles);
     const juce::ScopedLock sl (handleLock);
+    // Neither display tap depends on the maximum block size. During AU playback
+    // let the next input block check the actual position, reset and gap evidence.
+    const bool continuingAu = wrapperType == wrapperType_AudioUnit && ! isNonRealtime()
+        && hyphaHandle != nullptr && ! heldFormat.held && preparedFormat.matches (sampleRate, roles)
+        && lastProcessHadPosition && lastMeasurementTimelineActive.load (std::memory_order_acquire);
+    if (! continuingAu)
+    {
+        vuLiveTap.prepare (sampleRate, maxFrames);
+        spaceLiveTap.prepare (sampleRate);
+    }
     if (hyphaHandle != nullptr) kirin_hypha_watch_retire_format_observations (hyphaHandle);
     // The estimate and its publication share this non-RT lock: a new epoch cannot expose old PCM.
     if (! preparedFormat.matches (sampleRate, roles))
