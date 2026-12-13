@@ -33,7 +33,7 @@ Section drumSnapshotSection() noexcept
         { "Not retained", u8"音を保持せず" },
         { "Max age ", u8"Max age " },
         { "Full-band 6s history", u8"全帯域6秒履歴" },
-        { u8"PAUSED / ESC CLOSE / END: LIVE", u8"一時停止中／ESCで閉じる／EndでLIVE" },
+        { u8"PAUSED / ESC CLOSE / END: LIVE", u8"一時停止／ESCで閉じる／EndでLIVE" },
         { " / presentation ", u8" / presentation " },
         { "Whole interval ", u8"Whole interval " },
         { "Exact median ", u8"Exact median " },
