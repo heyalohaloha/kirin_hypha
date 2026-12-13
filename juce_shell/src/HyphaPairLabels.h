@@ -16,6 +16,8 @@ inline juce::String candidateLabel (const juce::String& name, const juce::String
 { return juce::String (candidatePrefix) + (name.isNotEmpty() ? name : id.substring (0, 8)); }
 inline juce::String candidateTooltip (const juce::String& name, const juce::String& id)
 { return (name.isNotEmpty() ? name + " / " : juce::String()) + id + "\n" + juce::String::fromUTF8 (candidateHelp); }
+inline juce::String shortTooltip (const juce::String& name, const juce::String& id)
+{ return (name.isNotEmpty() ? name + " / " : juce::String()) + id + "\n" + choose; }
 template<class Candidates, class Candidate>
 juce::String menuLabel (const Candidates& candidates, const Candidate& candidate)
 {

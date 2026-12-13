@@ -1,12 +1,13 @@
 # Pairing PRE and POST
 
 POST pairs with one exact PRE instance. Opening POST's window pairs it automatically when exactly
-one PRE in the project has no POST; otherwise choose the PRE under PRE connection. Names are
+one PRE in the project has no POST (except while recording, and in REAPER when that PRE is on
+another track); otherwise choose the PRE under PRE connection. Names are
 optional labels and are never used to guess a pair.
 
 [Back to the README](../../README.md#the-full-manual)
 
-A new POST pairs with its PRE automatically. A pair is always one exact PRE instance; it is never
+A new POST pairs with its PRE automatically, with the exceptions in step 2. A pair is always one exact PRE instance; it is never
 inferred from track position or matching names.
 
 1. Insert PRE before the processors and POST after them.
@@ -15,14 +16,16 @@ inferred from track position or matching names.
    unpair, that POST is not paired automatically again. Opening a saved project never pairs
    automatically. POST also does not pair automatically while the host is recording, or in REAPER
    when the PRE is on a different track from POST (for example, POST on the master track). In REAPER
-   the badge then shows **+** and the PRE's name: click it once to pair.
-3. To choose a PRE yourself, stop playback, click the badge at POST's top right or its arrow, then
-   select the intended PRE under **PRE connection**.
+   the badge then shows **+** and the PRE's name: click it once to pair. If a PRE you clicked
+   disappears or changes, POST stays unpaired and opens **PRE connection** so you can choose again.
+3. To choose a PRE yourself, click the badge at POST's top right or its arrow, then select the
+   intended PRE under **PRE connection**. To change an existing connection, stop playback first.
 4. POST keeps that exact PRE identity and begins displaying Δ values.
 
 The badge shows the pair at a glance: **NO PRE** when unpaired, **+** and the PRE's name when one PRE
 is available (click it to pair), and **PRE** with its name when paired. When the name does not fit,
-the badge shows **+ PRE**; hover over it to read a long name.
+the badge shows **+ PRE**; hover over it to read the name, then click it and choose that PRE under
+**PRE connection**.
 
 Giving PRE a name such as `Mix`, `Drum`, or `Vocal` makes the menu easier to scan, but naming is
 optional. UTF-8 labels, including Japanese, are supported. An unnamed PRE can still be selected by

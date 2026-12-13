@@ -55,6 +55,7 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
 
     if (pairPreviewPressed.has_single && now - pairPreviewPressedAt >= 5.0)
     {
+        processorRef.noteFailedManualPair (juce::String::fromUTF8 (pairPreviewPressed.candidate.instance_id));
         pairPreviewPressed = {};
         showToast (hypha::pair_labels::changed);
         showCandidateMenu();
@@ -78,6 +79,9 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
             }
             else
             {
+                // The pressed PRE vanished or changed: stay unpaired so another PRE is never paired
+                // automatically after the user's explicit choice (coordinator audit 12-13 P1).
+                processorRef.noteFailedManualPair (juce::String::fromUTF8 (pressed.candidate.instance_id));
                 showToast (hypha::pair_labels::changed);
                 showCandidateMenu();
             }
@@ -146,7 +150,8 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
                     pairPreviewShown = {};
                     pairPreviewRetrySeconds = firstRetrySeconds;
                     pairPreviewNextDemandAt = now + refreshAfter;
-                    nameField.setEnabledTooltip (hypha::pair_labels::choose);
+                    // Hover names the exact PRE; the click opens PRE connection, never a blind pair.
+                    nameField.setEnabledTooltip (hypha::pair_labels::shortTooltip (name, id));
                     return;
                 }
             }

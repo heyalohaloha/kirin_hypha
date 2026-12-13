@@ -441,6 +441,13 @@ bool KirinHyphaProcessorBase::setPairCandidate (const juce::String& instanceId,
     return selected;
 }
 
+void KirinHyphaProcessorBase::noteFailedManualPair (const juce::String& instanceId)
+{
+    if (instanceId.isEmpty()) return;
+    const juce::ScopedLock lock (automaticPair.lock);
+    automaticPair.failedManualId = instanceId;
+}
+
 KirinPairCandidateResult KirinHyphaProcessorBase::applyPairCandidate (const juce::String& instanceId,
                                                                      const juce::String& name,
                                                                      bool automatic)

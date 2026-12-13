@@ -154,6 +154,8 @@ public:
     juce::String pairName() const { return persistPairName; }
     juce::String pairDisplayName() const;
     bool setPairCandidate (const juce::String& instanceId, const juce::String& name);
+    // A pressed "+ PRE" whose PRE vanished, changed or was taken: never pair another PRE automatically.
+    void noteFailedManualPair (const juce::String& instanceId);
     void clearPairCandidate();
     int pairStatus() const;                            // 0=Unpaired 1=Waiting 2=Paired
     juce::String pairedPreInstanceId() const;
