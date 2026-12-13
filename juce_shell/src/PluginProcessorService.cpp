@@ -31,18 +31,42 @@ std::uint8_t KirinHyphaProcessorBase::measureViewState() const noexcept
     return KIRIN_MEASURE_VIEW_UNKNOWN;
 }
 
-std::uint8_t KirinHyphaProcessorBase::pollMeasureSound (KirinMeasureSoundView& out) const noexcept
+std::uint8_t KirinHyphaProcessorBase::pollMeasureSound (
+    KirinMeasureSoundView& out, bool finish, bool& accepted) noexcept
 {
+    accepted = false;
 #if ! KIRIN_HYPHA_PRE_DISPLAY
     auto* manager = juce::MessageManager::getInstanceWithoutCreating();
     if (manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
     {
+        const auto ticket = restoreOrPairTicket();
+        const auto format = liveCompare.formatGeneration.load (std::memory_order_acquire);
+        const bool sound = finish && measureModePreference() == 1u && ! candidateMeasurementIsolated()
+            && ! liveCompare.authority.restoring() && ! measurementFormatHeld() && ! isNonRealtime();
+        static const juce::PluginHostType host;
+        const auto wrapper = wrapperType == wrapperType_AudioUnit ? 1u
+            : wrapperType == wrapperType_VST3 ? 2u : wrapperType == wrapperType_AAX ? 3u : 0u;
         const juce::ScopedTryLock lock (handleLock);
-        if (lock.isLocked() && hyphaHandle != nullptr)
+        if (! lock.isLocked() || hyphaHandle == nullptr) return KIRIN_MEASURE_SOUND_UNAVAILABLE;
+        if (! sound || measureSoundOwner == nullptr)
             return kirin_hypha_poll_measure_sound (hyphaHandle, sizeof (out), &out);
+
+        const auto rate = preparedFormat.sampleRate;
+        KirinMeasureSoundHost info { JucePlugin_VersionString, host.getHostDescription(), wrapper,
+            static_cast<std::uint32_t> (juce::jmax (0, getBlockSize())),
+            rate >= 8000 && rate <= 384000 ? static_cast<std::uint32_t> (rate) : 0u, 0u };
+        const auto state = kirin_hypha_poll_measure_sound_result (
+            hyphaHandle, sizeof (out), &out, measureSoundOwner, &info);
+        if (state == KIRIN_MEASURE_SOUND_READY && info.accepted)
+        {
+            soundPairTicket = ticket;
+            soundFormat = format;
+            accepted = true;
+        }
+        return state;
     }
 #else
-    juce::ignoreUnused (out);
+    juce::ignoreUnused (out, finish);
 #endif
     return KIRIN_MEASURE_SOUND_UNAVAILABLE;
 }
@@ -86,7 +110,14 @@ std::uint64_t KirinHyphaProcessorBase::measureFilePresentation() noexcept
 #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
         manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
-        return kirin_hypha_measure_file_presentation_for_mode (measureDisplayOwner, measureModePreference());
+    {
+        const auto mode = measureModePreference();
+        if (mode == 1u && (soundPairTicket != restoreOrPairTicket() || liveCompare.authority.restoring()
+            || soundFormat != liveCompare.formatGeneration.load (std::memory_order_acquire)
+            || candidateMeasurementIsolated() || measurementFormatHeld()))
+            return 0;
+        return kirin_hypha_measure_file_presentation_for_mode (measureFileOwner(), mode);
+    }
 #endif
     return 0;
 }
@@ -96,7 +127,7 @@ juce::String KirinHyphaProcessorBase::measureResultTime (std::uint64_t presentat
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (presentation != 0 && measureFilePresentation() == presentation)
     {
-        const auto ms = kirin_hypha_measure_result_time_ms (measureDisplayOwner, presentation);
+        const auto ms = kirin_hypha_measure_result_time_ms (measureFileOwner(), presentation);
         if (ms != 0 && ms <= 253402300799999ULL)
             return juce::Time (static_cast<juce::int64> (ms)).formatted ("%H:%M:%S");
     }
@@ -116,7 +147,7 @@ std::uint8_t KirinHyphaProcessorBase::prepareMeasureFile (std::uint64_t presenta
     {
         if (presentation == 0 || measureFilePresentation() != presentation)
             return KIRIN_MEASURE_FILE_STALE;
-        return kirin_hypha_measure_file_prepare_checked (measureDisplayOwner, presentation, &request);
+        return kirin_hypha_measure_file_prepare_checked (measureFileOwner(), presentation, &request);
     }
 #else
     juce::ignoreUnused (presentation);
@@ -129,7 +160,11 @@ void KirinHyphaProcessorBase::cancelMeasureFile (std::uint64_t request) noexcept
 #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
         manager != nullptr && manager->isThisTheMessageThread() && role == Role::Post)
+    {
+        // Request IDs are unique across owners. A mode switch may precede cancellation.
         kirin_hypha_measure_file_cancel (measureDisplayOwner, request);
+        kirin_hypha_measure_file_cancel (measureSoundOwner, request);
+    }
 #else
     juce::ignoreUnused (request);
 #endif
@@ -144,11 +179,11 @@ std::uint8_t KirinHyphaProcessorBase::writeMeasureFile (std::uint64_t request, s
     {
         if (presentation == 0 || measureFilePresentation() != presentation)
         {
-            kirin_hypha_measure_file_cancel (measureDisplayOwner, request);
+            cancelMeasureFile (request);
             return KIRIN_MEASURE_FILE_STALE;
         }
         auto local = destination;
-        return kirin_hypha_measure_file_write (measureDisplayOwner, request,
+        return kirin_hypha_measure_file_write (measureFileOwner(), request,
                                               hypha::measure_file::writeNewJson, &local);
     }
 #else
@@ -215,6 +250,7 @@ void KirinHyphaProcessorBase::timerCallback()
     {
         measureDisplayOwnerInitialised = true;
         measureDisplayOwner = kirin_hypha_measure_display_owner_create();
+        measureSoundOwner = kirin_hypha_measure_display_owner_create();
     }
     if (measureDisplayOwner != nullptr)
         kirin_hypha_measure_display_owner_service (measureDisplayOwner);

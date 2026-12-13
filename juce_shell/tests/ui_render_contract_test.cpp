@@ -1,5 +1,6 @@
 #include "PriorFreqFixture.h"
 #include "TestTemporaryDirectory.h"
+#include "../src/HyphaMeasureLocalFile.h"
 #include "SpectrumBenchmarkDispatch.h"
 #include "../src/HyphaWidgets.h"
 #include "../src/HyphaAnalysisNavigation.h"
@@ -84,15 +85,20 @@ namespace
                     ++count;
         return count;
     }
-#include "../src/AtomicFile.h"
     #include "UiRenderInspectionCases.h"
 }
 namespace hypha::tests { void verifyMetricFaceContract(); } using hypha::tests::renderSpectrumAtSize;
 using hypha::tests::renderMidSideSpectrumAtSize;
+#include "MeasurePanelCheck.h"
 int main (int argc, char** argv)
 {
     if (const auto child = hypha::tests::shell_repairs::preferenceWriter (argc, argv); child >= 0) return child;
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
+    if (argc == 1 || (argc == 2 && std::string_view (argv[1]) == "--measure-only"))
+    {
+        hypha::tests::verifyMeasurePanel();
+        if (argc == 2) return 0;
+    }
     if (argc == 2 && std::string_view (argv[1]) == "--reference-preparation-only")
     {
         verifyReferencePreparationStates();

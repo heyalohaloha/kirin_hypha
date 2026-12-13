@@ -1,6 +1,10 @@
 //! C05 POST-only SOUND snapshot, sharing the TIME authority boundary.
 use super::*;
-use crate::measure_display_ffi::{measure_sound_view, SoundViewUnavailable};
+use crate::measure_display_ffi::{
+    measure_sound_view, KirinMeasureDisplayOwner, SoundHost, SoundViewUnavailable,
+};
+use kirin_measure::{measure_export::Wrapper, meter_delta_history::SoundPairPoint};
+use std::ffi::{c_char, CStr};
 
 const MAX_POINTS: usize = 64;
 const UNAVAILABLE: u8 = 0;
@@ -22,7 +26,9 @@ pub struct KirinMeasureSoundView {
     points: [KirinMeasureSoundPoint; MAX_POINTS],
 }
 
-fn read(engine: &KirinHyphaEngine) -> Result<KirinMeasureSoundView, u8> {
+fn read(
+    engine: &KirinHyphaEngine,
+) -> Result<(KirinMeasureSoundView, TimeComparisonView, SoundPairPoint), u8> {
     let before = authority(engine).ok_or(UNAVAILABLE)?;
     if before.role != Some(PluginDataRole::Post) || before.signal != 1 || before.audition_active {
         return Err(UNAVAILABLE);
@@ -94,7 +100,7 @@ fn read(engine: &KirinHyphaEngine) -> Result<KirinMeasureSoundView, u8> {
     {
         return Err(UNAVAILABLE);
     }
-    Ok(frame)
+    Ok((frame, view, *paired.last().ok_or(NO_ALIGNED_LOUDNESS)?))
 }
 
 /// UI only. On any status other than READY the view is unchanged.
@@ -106,7 +112,45 @@ pub unsafe extern "C" fn kirin_hypha_poll_measure_sound(
     out_size: usize,
     out: *mut KirinMeasureSoundView,
 ) -> u8 {
+    unsafe {
+        kirin_hypha_poll_measure_sound_result(
+            handle,
+            out_size,
+            out,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    }
+}
+
+#[repr(C)]
+pub struct KirinMeasureSoundHost {
+    version: *const c_char,
+    daw: *const c_char,
+    wrapper: u32,
+    buffer_frames: u32,
+    sample_rate: u32,
+    accepted: u32,
+}
+
+/// # Safety
+/// Same as poll_measure_sound. Optional owner and host are exclusive message-thread
+/// borrows. Non-null strings must be terminated UTF-8 and live until return.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_poll_measure_sound_result(
+    handle: *const KirinHyphaEngine,
+    out_size: usize,
+    out: *mut KirinMeasureSoundView,
+    owner: *mut KirinMeasureDisplayOwner,
+    host: *mut KirinMeasureSoundHost,
+) -> u8 {
     catch_unwind(AssertUnwindSafe(|| {
+        let host = unsafe { host.as_mut() };
+        if let Some(info) = host.as_deref() {
+            if info.version.is_null() || info.daw.is_null() {
+                return UNAVAILABLE;
+            }
+        }
         if handle.is_null()
             || out.is_null()
             || out_size != std::mem::size_of::<KirinMeasureSoundView>()
@@ -115,8 +159,33 @@ pub unsafe extern "C" fn kirin_hypha_poll_measure_sound(
             return UNAVAILABLE;
         }
         match read(unsafe { &*handle }) {
-            Ok(view) => {
-                unsafe { out.write(view) };
+            Ok((frame, view, last)) => {
+                if let (Some(owner), Some(info)) = (unsafe { owner.as_mut() }, host) {
+                    info.accepted = 0;
+                    let wrapper = match info.wrapper {
+                        1 => Some(Wrapper::Au),
+                        2 => Some(Wrapper::Vst3),
+                        3 => Some(Wrapper::Aax),
+                        _ => None,
+                    };
+                    if let Some(wrapper) =
+                        wrapper.filter(|_| info.sample_rate == view.post_span.sample_rate)
+                    {
+                        let metadata = SoundHost {
+                            wrapper,
+                            buffer_frames: info.buffer_frames,
+                            version: unsafe { CStr::from_ptr(info.version) }
+                                .to_str()
+                                .unwrap_or_default(),
+                            daw: unsafe { CStr::from_ptr(info.daw) }
+                                .to_str()
+                                .unwrap_or_default(),
+                        };
+                        info.accepted =
+                            u32::from(owner.observe_sound(&view, last, metadata).is_some());
+                    }
+                }
+                unsafe { out.write(frame) };
                 READY
             }
             Err(status) => status,

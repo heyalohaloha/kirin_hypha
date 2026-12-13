@@ -3,6 +3,7 @@
 #include "HyphaMeterMaterialPreference.h"
 #include "HyphaLocalBlindUiContract.h"
 #include "HyphaLanguage.h"
+#include "HyphaMeasureLive.h"
 
 KirinHyphaEditor::~KirinHyphaEditor()
 {
@@ -47,6 +48,51 @@ KirinHyphaEditor::~KirinHyphaEditor()
     }
 }
 
+void KirinHyphaEditor::refreshMeasureSound (const KirinObservatoryFrame* frame, int pairStatus)
+{
+    KirinMeasureSoundView sound {};
+    bool accepted = false;
+    const auto isolated = processorRef.candidateMeasurementIsolated();
+    const bool finish = frame && frame->version == KIRIN_OBSERVATORY_FRAME_VERSION
+        && ! isolated && pairStatus == KIRIN_PAIR_STATUS_PAIRED
+        && frame->signal_state == KIRIN_SIGNAL_STATE_ACTIVE && ! frame->meter_stalled
+        && frame->meter.state == KIRIN_METER_SESSION_ACTIVE && frame->meter.channels == 2
+        && frame->comparison_reason != KIRIN_COMPARISON_REASON_LAYOUT_MISMATCH
+        && frame->comparison_reason != KIRIN_COMPARISON_REASON_AUDITION_ACTIVE;
+    const auto state = processorRef.pollMeasureSound (sound, finish, accepted);
+    const bool playing = processorRef.isPlaying() && processorRef.heartbeatLive();
+    const auto reading = hypha::measure_face::live (frame, isolated, pairStatus, state, sound, playing);
+    const auto token = processorRef.measureFilePresentation();
+    if (isolated || pairStatus != KIRIN_PAIR_STATUS_PAIRED || token == 0
+        || (frame && (frame->signal_state == KIRIN_SIGNAL_STATE_BYPASSED
+            || frame->comparison_reason == KIRIN_COMPARISON_REASON_AUDITION_ACTIVE)))
+        observatoryView.invalidateFinishedSound();
+    else if (playing)
+        observatoryView.resumeSound();
+    juce::String summary;
+    if (reading.paired)
+    {
+        const auto& point = sound.points[sound.count - 1];
+        summary = "PRE " + juce::String (point.pre_lufs_m, 1) + "   POST " + juce::String (point.post_lufs_m, 1)
+                + " LUFS-M    " + juce::String::fromUTF8 (u8"Δ ") + juce::String (point.delta_lu, 1) + " LU";
+        observatoryView.setMeasureFilePresentation (accepted ? token : 0);
+        if (frame && accepted && token != 0)
+            observatoryView.rememberSoundResult (token, summary, processorRef.measureResultTime (token), frame->meter);
+    }
+    else
+    {
+        const bool stopped = frame && frame->version == KIRIN_OBSERVATORY_FRAME_VERSION
+            && ! playing && frame->signal_state == KIRIN_SIGNAL_STATE_INACTIVE
+            && frame->comparison_reason != KIRIN_COMPARISON_REASON_AUDITION_ACTIVE
+            && ! isolated && pairStatus == KIRIN_PAIR_STATUS_PAIRED;
+        if (stopped && observatoryView.showFinishedSound (token, frame->meter)) return;
+        observatoryView.setMeasureFilePresentation (0);
+        sound = {};
+        if (reading.local) summary = "POST " + juce::String (frame->meter.lufs_m, 1) + " LUFS-M";
+    }
+    observatoryView.setMeasureSound (sound, reading.hint, summary);
+}
+
 void KirinHyphaEditor::timerCallback()
 {
     if (! isShowing()) hypha::owned_popup::registry().clearWindows (*this);
@@ -83,6 +129,7 @@ void KirinHyphaEditor::timerCallback()
        #endif
         observatoryView.setPreTestSignal (0, {}, {});
         observatoryView.setSignalControls (0, false);
+        observatoryView.invalidateFinishedSound();
         observatoryView.setMeasureSound ({}, {}, {});
         observatoryView.clearMeasureAbPresentation();
         observatoryView.setMeasureFilePresentation (0);
@@ -107,14 +154,16 @@ void KirinHyphaEditor::timerCallback()
     observatoryView.setMeasureDisclosureBlocked (measureShown && ! measureMayDisclose);
     const auto filePresentation = measureMayDisclose && observatoryView.measureFilePresented()
         ? processorRef.measureFilePresentation() : 0;
-    observatoryView.setMeasureFilePresentation (filePresentation);
+    // SOUND must present a token together with its matching numbers, never on its own.
+    if (! observatoryView.measureLiveSelected() || filePresentation == 0)
+        observatoryView.setMeasureFilePresentation (filePresentation);
     const auto currentResult = observatoryView.acceptsMeasureFilePresentation (filePresentation);
     if (measureFileRequest != 0 && (! currentResult || measureFileChosenPresentation != filePresentation))
         cancelMeasureResultFile();
     if (measureMayDisclose && observatoryView.measureResponsePresented())
     {
         const auto generation = processorRef.signalUserGeneration();
-        const bool ready = processorRef.signalUserCanStart();
+        const bool ready = generation != 0 && processorRef.signalUserCanStart();
         observatoryView.setSignalControls (generation, ready);
         juce::String status;
         switch (processorRef.measureViewState())

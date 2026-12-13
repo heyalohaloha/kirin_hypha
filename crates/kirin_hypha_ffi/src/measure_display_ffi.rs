@@ -55,6 +55,9 @@ mod geometry;
 pub use geometry::{MeasureEvidencePoint, MeasurePlotAxis, MeasurePlotGeometry};
 #[path = "measure_display_cancel.rs"]
 mod cancel;
+#[path = "measure_sound_result.rs"]
+mod sound_result;
+pub(crate) use sound_result::SoundHost;
 #[path = "measure_display_file_ffi.rs"]
 mod file_ffi;
 pub use cancel::LocalMeasureCancellation;
@@ -115,6 +118,7 @@ pub struct KirinMeasureDisplayOwner {
     files: MeasureFileRequests,
     ab_slots: ab::AbViewState,
     pending: Option<PendingResult>,
+    sound_key: Option<(std::time::Instant, u64, u64)>,
 }
 
 impl KirinMeasureDisplayOwner {
@@ -126,6 +130,7 @@ impl KirinMeasureDisplayOwner {
         planned_points: NonZeroU32,
     ) -> Option<MeasureCompletion> {
         let ticket = self.adapter.begin(context.clone())?;
+        self.sound_key = None;
         self.retire_pending();
         self.files.retire(&mut self.adapter);
         let (send, receive) = mpsc::sync_channel(1);

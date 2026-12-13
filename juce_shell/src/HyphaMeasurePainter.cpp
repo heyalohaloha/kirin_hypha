@@ -407,10 +407,28 @@ void layoutControls (juce::Rectangle<int> body, bool visible, juce::TextButton& 
 void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signal,
             const presentation::Context& context, const juce::String& caption,
             const KirinMeasureSoundView& soundView, const juce::String& soundMissing,
-            const KirinMeasureAbView* ab, std::uint8_t abStatus, bool compare, bool disclosureBlocked, bool resultCanBeSaved)
+            const KirinMeasureAbView* ab, std::uint8_t abStatus, bool compare, bool disclosureBlocked, bool resultCanBeSaved,
+            const juce::String& soundTime)
 {
     auto area = body.reduced (8);
-    area.removeFromTop (32);
+    auto actions = area.removeFromTop (32).removeFromTop (26);
+    actions.removeFromRight (modeControlWidth (actions.getWidth()));
+    if (! disclosureBlocked && ! signal && soundView.count != 0)
+    {
+        g.setColour (juce::Colour { 0xffe0bd7e });
+        if (! sound)
+            drawLabel (g, context, TextRole::status, "Save in SOUND", actions, juce::Justification::centredLeft);
+        else if (resultCanBeSaved)
+        {
+            actions.removeFromLeft (110);
+            if (actions.getWidth() >= 125)
+                drawLabel (g, context, TextRole::status, "400 ms   " + soundTime,
+                           actions, juce::Justification::centredLeft);
+        }
+        else if (actions.getWidth() >= 125)
+            drawLabel (g, context, TextRole::status, "Cannot save this reading",
+                       actions, juce::Justification::centredLeft, 2);
+    }
     if (area.isEmpty()) return;
     g.setColour (juce::Colour { 0xff201e1b });
     g.fillRoundedRectangle (area.toFloat(), 5.0f);
@@ -423,12 +441,24 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     const bool showSignalHint = mode == Mode::signal && ! compare && ! resultCanBeSaved
         && (ab == nullptr || (ab->current_count == 0 && ab->current_harmonics.measured_mask == 0));
     // At the smallest sizes the selected tab already names the mode.
-    if (heading.getWidth() >= 345 || disclosureBlocked || compare || showSignalHint || caption.isEmpty())
+    const auto font = labelFont (context, TextRole::status, typography::Composition::visualization);
+    auto readout = caption;
+    if (! signal && text_style::shownWidth (font, readout) > heading.getWidth())
+        readout = readout.replace ("   ", " ").replace ("  ", " ");
+    if (disclosureBlocked || compare || showSignalHint || readout.isEmpty()
+        || text_style::shownWidth (font, readout) + 85.0f <= heading.getWidth())
         drawLabel (g, context, TextRole::sectionTitle, name, heading.removeFromLeft (70),
                    juce::Justification::centredLeft);
-    if (! disclosureBlocked && ! compare && ! showSignalHint && caption.isNotEmpty())
-        drawLabel (g, context, TextRole::status, caption, heading,
-                   juce::Justification::centredRight);
+    if (! disclosureBlocked && ! compare && ! showSignalHint && readout.isNotEmpty())
+    {
+        const bool wrap = ! signal && text_style::shownWidth (font, readout) > heading.getWidth();
+        if (wrap)
+        {
+            const auto height = int (std::ceil (text_style::shownWrappedHeight (readout, font, heading.getWidth())));
+            heading.setBottom (area.removeFromTop (juce::jmax (0, height - heading.getHeight())).getBottom());
+        }
+        drawLabel (g, context, TextRole::status, readout, heading, juce::Justification::centredRight, wrap ? 2 : 1);
+    }
     if (disclosureBlocked)
     {
         drawLabel (g, context, TextRole::status, "Available after Blind Compare",

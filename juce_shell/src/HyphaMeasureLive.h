@@ -15,7 +15,7 @@ struct Live
 };
 
 inline Live live (const KirinObservatoryFrame* frame, bool isolated, int pairStatus,
-                  unsigned soundState, const KirinMeasureSoundView& sound)
+                  unsigned soundState, const KirinMeasureSoundView& sound, bool playing = false)
 {
     if (isolated) return { false, false, "End A/B and play the song" };
     if (frame == nullptr || frame->version != KIRIN_OBSERVATORY_FRAME_VERSION)
@@ -25,9 +25,9 @@ inline Live live (const KirinObservatoryFrame* frame, bool isolated, int pairSta
     if (frame->comparison_reason == KIRIN_COMPARISON_REASON_AUDITION_ACTIVE)
         return { false, false, "End the audition and play the song" };
     const auto& meter = frame->meter;
-    if (frame->signal_state != KIRIN_SIGNAL_STATE_ACTIVE || frame->meter_stalled
-        || meter.state != KIRIN_METER_SESSION_ACTIVE)
-        return { false, false, "PLAY TO MEASURE" };
+    if (frame->meter_stalled) return { false, false, "Check playback and turn POST on" };
+    if (frame->signal_state != KIRIN_SIGNAL_STATE_ACTIVE || meter.state != KIRIN_METER_SESSION_ACTIVE)
+        return { false, false, playing ? "Play a passage with sound" : "PLAY TO MEASURE" };
     const auto local = meter.observed_frames != 0 && std::isfinite (meter.lufs_m);
     if (meter.channels != 2 || frame->comparison_reason == KIRIN_COMPARISON_REASON_LAYOUT_MISMATCH)
         return { local, false, "Use stereo PRE and POST to compare" };
@@ -47,6 +47,8 @@ inline Live live (const KirinObservatoryFrame* frame, bool isolated, int pairSta
         return { local, false, "Turn off bypass on PRE" };
     if (frame->comparison_reason == KIRIN_COMPARISON_REASON_PRE_INACTIVE)
         return { local, false, "Play audio through PRE" };
+    if (frame->comparison_reason == KIRIN_COMPARISON_REASON_JOIN_STALLED)
+        return { local, false, "Check that PRE and POST are on the same path" };
     if (soundState == KIRIN_MEASURE_SOUND_UNAVAILABLE)
         return { local, false, "Check PRE playback and end any audition" };
     return { local, false, "Play through PRE and POST together" };

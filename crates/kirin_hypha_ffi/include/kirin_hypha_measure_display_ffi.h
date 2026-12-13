@@ -37,6 +37,14 @@ typedef struct KirinMeasureSoundView {
 typedef struct KirinHypha KirinHypha;
 uint8_t kirin_hypha_poll_measure_sound(const KirinHypha *handle,
                                       size_t out_size, KirinMeasureSoundView *out);
+/* Optional SOUND destination for the same proved observation. No file IO.
+   Host strings are borrowed for this call only. accepted is meaningful only on READY. */
+typedef struct KirinMeasureSoundHost {
+    const char *version, *daw;
+    uint32_t wrapper, buffer_frames, sample_rate, accepted;
+} KirinMeasureSoundHost;
+uint8_t kirin_hypha_poll_measure_sound_result(const KirinHypha *handle, size_t out_size,
+    KirinMeasureSoundView *out, KirinMeasureDisplayOwner *owner, KirinMeasureSoundHost *host);
 /* POST message thread only. No result becomes admitted by opening the overlay. */
 #define KIRIN_MEASURE_AB_UNAVAILABLE 0u
 #define KIRIN_MEASURE_AB_READY 1u

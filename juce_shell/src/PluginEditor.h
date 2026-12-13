@@ -365,7 +365,7 @@ private:
     void chooseMeasureResultFile (std::uint64_t presentation);
     void pinMeasureAbResult (std::uint64_t token, std::uint8_t slot);
     void cancelMeasureResultFile();
-
+    void refreshMeasureSound (const KirinObservatoryFrame*, int);
     std::unique_ptr<juce::AlertWindow> noteDialog, meterResetDialog;
     hypha::capture::PrivacyOptions capturePrivacy;         // editor-lifetime, private by default
     hypha::PairDropdownButton pairDropdown;                // POST: vector arrow / candidate / All Keep / All Stop

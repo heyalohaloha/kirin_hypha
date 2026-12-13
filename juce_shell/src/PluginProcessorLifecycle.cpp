@@ -13,6 +13,8 @@ KirinHyphaProcessorBase::~KirinHyphaProcessorBase()
 #if ! KIRIN_HYPHA_PRE_DISPLAY
     kirin_hypha_measure_display_owner_destroy (measureDisplayOwner);
     measureDisplayOwner = nullptr;
+    kirin_hypha_measure_display_owner_destroy (measureSoundOwner);
+    measureSoundOwner = nullptr;
     referenceAuditionController.reset();
 #endif
 #if KIRIN_HYPHA_GUIDE_TRANSPORT

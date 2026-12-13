@@ -29,6 +29,21 @@ even when the needle meter is not visible. The finish is shared by the open Hyph
 does not change readings, audio, the DAW project, or saved measurement images. If Hypha cannot
 save the preference, the change lasts only for this session.
 
+## MEASURE in POST
+
+Play the song and open **MEASURE**. **AUTO** and **SOUND** show the current POST loudness.
+To compare, put a stereo PRE on the track feeding the stereo POST and select that PRE at the top
+right if needed. Once both readings cover the same 400 ms, the screen also shows PRE and the
+difference in LU. If you need to change an existing connection, stop playback first.
+
+In **SOUND**, choose **Save result** while both readings are visible or stop playback and check
+the time shown with the last result. Choose a new JSON file. It contains the three values for
+that 400 ms window. The six-second graph and the audio stay out of the file. You can open the
+file in Kirin OS. Hypha waits for you to choose where to save each result.
+
+**SIGNAL** requires an approved test-signal path. When Start is unavailable, use **SOUND**
+to measure your music. A and B on the SIGNAL page hold completed test results for comparison.
+
 ## Keys
 
 Click the Hypha window and its keys work there. Hover a control to see its key, or press **F**

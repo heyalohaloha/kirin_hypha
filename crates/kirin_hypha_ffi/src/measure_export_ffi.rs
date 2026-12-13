@@ -42,6 +42,10 @@ fn next_presentation_id() -> Option<u64> {
 }
 
 impl MeasureFileRequests {
+    pub(crate) fn has_request(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub(crate) fn presentation(&mut self, ticket: MeasureTicket) -> u64 {
         if let Some((current, presented)) = self.presented {
             if current == ticket {

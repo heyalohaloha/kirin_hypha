@@ -759,7 +759,7 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
         ${KIRIN_HYPHA_ATTACK_V2_SOURCES}
         tests/TimeSnapshotContractTest.cpp
         tests/SessionCoverageContractTest.cpp
-        tests/ui_render_contract_test.cpp
+        tests/ui_render_contract_test.cpp src/HyphaMeasureLocalFileMove.cpp
         src/HostExecutableIdentity.cpp
         tests/SpectrumRenderTest.cpp
         tests/AbsoluteTimelineContractTest.cpp

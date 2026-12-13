@@ -11,6 +11,7 @@ pub extern "C" fn kirin_hypha_measure_display_owner_create() -> *mut KirinMeasur
                 files: MeasureFileRequests::default(),
                 ab_slots: Default::default(),
                 pending: None,
+                sound_key: None,
             }))
         })
     }))

@@ -177,7 +177,9 @@ public:
         // Closing/blocking the panel revokes the offered action even when
         // the same accepted result is visible again later.
         if (measureFileToken != 0) ++measureFileModeRevision;
+        const bool replacing = presented != 0 && measureFileToken != 0;
         measureFileToken = presented;
+        if (replacing) return; // A rolling SOUND value does not change the layout.
         if (! measureFileControlReady)
         {
             measureFileControlReady = true;
@@ -194,6 +196,36 @@ public:
     }
     std::function<void (std::uint64_t)> onMeasureSaveFile;
     std::function<void()> onMeasureAbViewChanged;
+
+    void invalidateFinishedSound() noexcept
+    {
+        lastSoundToken = 0;
+        showingFinishedSound = false;
+    }
+    void resumeSound() noexcept
+    {
+        if (showingFinishedSound) invalidateFinishedSound();
+    }
+    void rememberSoundResult (std::uint64_t token, const juce::String& numbers,
+                              const juce::String& time, const KirinMeterSession& meter)
+    {
+        if (lastSoundToken != token && lastSoundTime != time) repaint (bodyArea);
+        showingFinishedSound = false;
+        lastSoundToken = token;
+        lastSoundNumbers = numbers;
+        lastSoundTime = time;
+        lastSoundEpoch = meter.measurement_epoch;
+        lastSoundGeneration = meter.generation;
+    }
+    bool showFinishedSound (std::uint64_t token, const KirinMeterSession& meter)
+    {
+        if (token == 0 || lastSoundToken != token || lastSoundEpoch != meter.measurement_epoch
+            || lastSoundGeneration != meter.generation || displayedMeasureMode != 1u) return false;
+        showingFinishedSound = true;
+        setMeasureFilePresentation (token);
+        setMeasureSound ({}, "Measurement complete at " + lastSoundTime + ". Play to measure again", lastSoundNumbers);
+        return true;
+    }
 
     void setMeasureSound (const KirinMeasureSoundView& sound, juce::String missing, juce::String summary)
     {
@@ -235,6 +267,7 @@ private:
         measureSoundSnapshot = {};
         measureSoundMissing.clear();
         measureLiveSummary.clear();
+        invalidateFinishedSound();
         measureStatusCaption.clear();
         setSignalControls (0, false);
         clearMeasureAbPresentation();
@@ -273,6 +306,9 @@ private:
     KirinMeasureSoundView measureSoundSnapshot {};
     juce::String measureSoundMissing;
     juce::String measureStatusCaption, measureLiveSummary;
+    std::uint64_t lastSoundToken {}, lastSoundEpoch {}, lastSoundGeneration {};
+    bool showingFinishedSound {};
+    juce::String lastSoundNumbers, lastSoundTime;
     Button measureButton { "MEASURE", true }, measureAuto { "AUTO", true };
     Button measureSound { "SOUND", true }, measureSignal { "SIGNAL", true };
     Button measureAbA { "A", true }, measureAbB { "B", true }, measureAbViewButton { "A | B", true };
@@ -361,8 +397,11 @@ private:
         if (! measureFileControlReady) return;
         auto row = body.reduced (8).removeFromTop (26);
         if (measureResponsePresented()) row.removeFromLeft (measure_face::signalActionWidth (row.getWidth()));
-        const bool fits = row.getWidth() >= 442;
-        measureFileButton.setBounds (row.removeFromLeft (105).reduced (1, 0));
+        const auto spare = row.getWidth() - measure_face::modeControlWidth (row.getWidth());
+        const bool fits = displayedMeasureMode == 1u ? spare >= 84 : row.getWidth() >= 442;
+        measureFileButton.setBounds (row.removeFromLeft (juce::jmin (105, spare)).reduced (1, 0));
+        measureFileButton.setPresentationContext (presentationContext());
+        measureFileButton.setTooltip (displayedMeasureMode == 1u ? "Save the latest 400 ms as JSON" : "Save result");
         measureFileButton.setVisible (available && fits && measureFilePresented() && measureFileToken != 0);
     }
     void layoutMeasureAb (juce::Rectangle<int> body, bool available)
@@ -396,5 +435,6 @@ private:
                              measureSignal.getToggleState(), presentationContext(),
                              measureSignal.getToggleState() ? measureStatusCaption : measureLiveSummary,
                              measureSoundSnapshot, measureSoundMissing,
-                             &measureAbData, measureAbStatus, measureAbSelected(), measureDisclosureBlocked, measureFileToken != 0);
+                             &measureAbData, measureAbStatus, measureAbSelected(), measureDisclosureBlocked,
+                             measureFileToken != 0, lastSoundTime);
     }
