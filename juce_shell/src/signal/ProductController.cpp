@@ -96,7 +96,9 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             if (! guard.isLocked() || ! hyphaHandle || ! kirin_hypha_signal_identity (
                 hyphaHandle, e.project, e.instance)) return false;
         }
-        if (! e.post) return true;
+        // A separate master-track instance observes its input only.
+        // Its own mode and pairing state must not create another request.
+        if (! e.post || e.route == 2) return true;
         const auto mode = measureModePreference();
         if (mode != 0 && mode != 2) return false;
         hypha::local_blind::ExactPairBinding binding;
@@ -122,7 +124,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
     };
     const bool valid = observe();
     if (! valid) signalMeasureCallback.observedHostAt (0);
-    signalMeasureCallback.service (valid ? e : EndpointIdentity {}, valid && e.post ? &request : nullptr);
+    signalMeasureCallback.service (valid ? e : EndpointIdentity {}, valid && e.post && e.route != 2 ? &request : nullptr);
     if (role != Role::Post) return;
     using Stage = hypha::measure_face::SessionStage;
     auto& result = productSnapshot.automatic;

@@ -26,6 +26,7 @@ class ProductEndpoint final
     EndpointIdentity registered {};
     RunSpec requested {};
     Word serial {};
+    EndpointLease stopLease {}; // message-thread-only, never grants Start
     std::atomic<bool> output {};
     std::atomic<Word> invalidation {}, hostEvidenceAt {};
     Word lastInvalidation {};

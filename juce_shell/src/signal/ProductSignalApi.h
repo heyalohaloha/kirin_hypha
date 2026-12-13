@@ -17,7 +17,7 @@ struct NativeBlockFacts
     std::uint8_t channels {}, wrapper {}, precision {}, transport {}, recording {},
         offline {}, bypass {}, busy {}, positionValid {}, source {};
 };
-struct EndpointLease { Word serial {}, run {}; std::uint32_t slot {}; };
+struct EndpointLease { Word serial {}, run {}; std::uint32_t slot {}; Word action {}; };
 struct Status
 {
     Word generation {}, reportStamp {};

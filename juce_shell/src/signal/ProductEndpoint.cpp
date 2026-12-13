@@ -74,6 +74,7 @@ void ProductEndpoint::forgetEndpoint() noexcept
     if (serial && module) module->api->detach (serial);
     active.retire();
     serial = 0;
+    stopLease = {};
     registered = {};
     module.reset();
 }
@@ -86,7 +87,7 @@ void ProductEndpoint::service (const EndpointIdentity& id, const RunSpec* spec)
         || id.host.clockEpoch != registered.host.clockEpoch || std::strcmp (id.project, registered.project)
         || id.route != registered.route || id.topology != registered.topology
         || std::strcmp (id.instance, registered.instance) || id.post != registered.post
-        || (id.post && (! spec || requested.pair != spec->pair || requested.plan != spec->plan
+        || (id.post && id.route != 2 && (! spec || requested.pair != spec->pair || requested.plan != spec->plan
             || requested.revision != spec->revision || requested.automatic != spec->automatic
             || requested.program.id != spec->program.id || requested.program.seed != spec->program.seed
             || requested.program.hz != spec->program.hz || requested.program.peak != spec->program.peak
@@ -94,6 +95,7 @@ void ProductEndpoint::service (const EndpointIdentity& id, const RunSpec* spec)
             || requested.program.wave != spec->program.wave || requested.program.purpose != spec->program.purpose
             || requested.peakCentidB != spec->peakCentidB || std::strcmp (requested.preId, spec->preId)
             || std::strcmp (requested.project, spec->project)));
+    if (changed && stopLease.action && module) module->api->revoke (&stopLease);
     if (auto* current = active.control())
     {
         if (changed) current->module->api->revoke (&current->lease);
@@ -103,7 +105,7 @@ void ProductEndpoint::service (const EndpointIdentity& id, const RunSpec* spec)
     }
     if (changed && serial) forgetEndpoint();
     lastInvalidation = rev;
-    if (! observed (id.host) || (id.post && ! spec) || ! active.collect()) return;
+    if (! observed (id.host) || (id.post && id.route != 2 && ! spec) || ! active.collect()) return;
     if (! module) module = Module::findLoaded();
     if (! module) return;
     auto* api = module->api;
@@ -118,6 +120,7 @@ void ProductEndpoint::service (const EndpointIdentity& id, const RunSpec* spec)
         registered = id;
         if (spec) requested = *spec;
     }
+    if (id.route == 2) return; // register a witness, never arm the master
     EndpointLease l {};
     if (! api->acquireTrial (serial, &l))
     {
@@ -131,16 +134,24 @@ void ProductEndpoint::service (const EndpointIdentity& id, const RunSpec* spec)
         api->revoke (&l);
         active.retire();
     }
+    else stopLease = l;
 }
 bool ProductEndpoint::status (Status& state, std::uint32_t op, Word gen, Word seq) noexcept
 {
     auto p = active.borrowControl();
-    return p && p->module->api->control (&p->lease, op, gen, seq, &state);
+    if (p) return p->module->api->control (&p->lease, op, gen, seq, &state);
+    return op == stop && module && gen != 0 && stopLease.action == gen && serial == stopLease.serial
+        && module->api->control (&stopLease, stop, gen, 0, &state);
 }
 Word ProductEndpoint::currentUserGeneration() noexcept
 {
     Status s {};
-    return registered.post && status (s) && s.available ? s.generation : 0;
+    if (! registered.post) return 0;
+    if (status (s) && s.available) return s.generation;
+    // During handoff the old publication may be gone; keep Stop addressable.
+    // This fallback is not a start authorization (controlReady remains false).
+    auto p = active.borrowControl();
+    return p ? p->lease.action : stopLease.action;
 }
 bool ProductEndpoint::controlReady() noexcept
 {

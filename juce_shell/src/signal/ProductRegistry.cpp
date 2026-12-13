@@ -92,6 +92,11 @@ struct ProductSignalRegistry
                 for (auto& s : slots)
                     if (auto* pair = s.control(); pair && pair->owns (item.first)) pair->revoke();
         }
+        // A new observer changes the set on which a quiet verdict relies.
+        // Re-qualify instead of silently measuring against a stale topology.
+        for (auto& s : slots)
+            if (auto* pair = s.control(); pair && ! std::strcmp (pair->prepared.pair.pre.project, id.project))
+                pair->revoke();
         const auto cell = bank.install (serial);
         if (cell == WitnessBank::missing) return 0;
         try { members.emplace (serial, Participant { id, 0, cell }); }
@@ -136,10 +141,11 @@ struct ProductSignalRegistry
             witnesses.observed.emplace_back (member.witness, serial);
             // Only a different, live master-track input can provide the
             // required downstream assertion. An arbitrary quiet track cannot.
-            if (! w.post && w.route == 2 && a.route == 1 && z.route == 1 && w.topology
+            if (w.route == 2 && a.route == 1 && z.route == 1 && w.topology
                 && w.topology == a.topology && w.topology == z.topology)
                 witnesses.master = true;
         }
+        if (! witnesses.master) return 0;
         for (std::uint32_t i = 0; i < slots.size(); ++i)
         {
             auto& slot = slots[i];
@@ -189,7 +195,7 @@ std::uint32_t acquireTrial (Word token, EndpointLease* result) noexcept
         for (auto& slot : r.slots)
             if (auto* p = slot.control(); p && p->owns (token))
             {
-                *result = { token, p->prepared.pair.run, p->index };
+                *result = { token, p->prepared.pair.run, p->index, p->actionId() };
                 return 1;
             }
         return 0;
@@ -215,13 +221,28 @@ std::uint32_t process (const EndpointLease* l, const NativeBlockFacts* f, Sample
 void revoke (const EndpointLease* l) noexcept
 {
     auto& slots = registry().slots;
-    if (l && l->slot < slots.size())
-        slots[l->slot].withRealtime ([&] (ProductPair& p) { if (p.matches (*l)) p.revoke(); });
+    if (! l || l->slot >= slots.size() || ! l->action) return;
+    // Rare RT invalidation, fixed bound. The two-slot overlap shares a
+    // cancellation flag. A recycled slot or newer press cannot match.
+    const auto cancel = [&] (ProductPair& p) { if (p.sameAction (*l)) p.revoke(); };
+    slots[l->slot].withRealtime (cancel);
+    for (auto& s : slots) if (&s != &slots[l->slot]) s.withRealtime (cancel);
 }
 std::uint32_t control (const EndpointLease* l, std::uint32_t op, Word generation, Word seq, Status* out) noexcept
 {
     return locked ([&] (auto& r) -> Word {
         if (! l || ! out || l->slot >= r.slots.size()) return 0;
+        if (op == stop && generation && generation == l->action)
+        {
+            bool found = false;
+            for (auto& slot : r.slots)
+                if (auto* member = slot.control(); member && member->sameAction (*l))
+                {
+                    member->revoke();
+                    found = true;
+                }
+            return found ? 1 : 0;
+        }
         auto* p = r.slots[l->slot].control();
         return p && p->matches (*l) && p->control (l->serial, op, generation, seq, *out);
     }) != 0;
@@ -230,7 +251,11 @@ void detach (Word token) noexcept
 {
     locked ([&] (auto& r) {
         for (auto& s : r.slots)
-            if (auto* p = s.control(); p && p->owns (token)) p->detach (token);
+            if (auto* p = s.control())
+            {
+                if (p->owns (token)) p->detach (token);
+                else if (p->requiresWitness (token)) p->revoke();
+            }
         const auto it = r.members.find (token);
         if (it != r.members.end())
         {

@@ -32,6 +32,14 @@ class ProductPair final
     std::mutex ownerService; // never acquired by render
     bool postGone {}, preGone {}, forcedPreStop {};
     Word pressSequence {};
+    // An action can span several independent audio publications, never two
+    // genuine user presses. The revoke flag survives handoff/retirement.
+    struct ActionChain {
+        const Word id;
+        std::atomic<bool> closed {};
+        explicit ActionChain (Word run) : id (run) {}
+    };
+    std::shared_ptr<ActionChain> action;
     const WitnessBank& bank;
     const WitnessBank::Group witnesses;
 public:
@@ -49,13 +57,18 @@ public:
         drainExit.store (true);
         if (receiptReader.joinable()) receiptReader.join();
     }
-    bool prepareBoth (std::shared_ptr<KirinSignalTrialOwner> owner)
+    Word actionId() const noexcept { return action->id; }
+    bool sameAction (const EndpointLease& l) const noexcept
+    { return owns (l.serial) && l.action != 0 && l.action == actionId(); }
+    bool prepareBoth (std::shared_ptr<KirinSignalTrialOwner> owner, std::shared_ptr<ActionChain> previous = {})
     {
         if (! owner) return false;
         const auto& p = prepared.pair;
         lifetime = std::make_shared<signal_measure::NativeTrialLifetime>();
         lifetime->owner = std::move (owner);
         pressSequence = kirin_hypha_product_continuation (lifetime->owner.get());
+        action = pressSequence ? std::move (previous) : std::make_shared<ActionChain> (p.run);
+        if (! action || action->closed.load()) return false;
         clock = std::make_shared<ProductRenderClock> (prepared);
         const receipts::Binding b { p.plan, prepared.preparation, p.generation, p.run,
                                     p.clock, prepared.preparation };
@@ -105,21 +118,27 @@ public:
         });
         return true;
     }
+    bool requiresWitness (Word serial) const noexcept
+    {
+        for (const auto& observer : witnesses.observed)
+            if (observer.second == serial) return true;
+        return false;
+    }
     bool owns (Word serial) const noexcept { return serial == preToken || serial == postToken; }
     bool matches (const EndpointLease& l) const noexcept
     {
-        return owns (l.serial) && l.run == prepared.pair.run && l.slot == index;
+        return sameAction (l) && l.run == prepared.pair.run && l.slot == index;
     }
-    bool live() const noexcept { return lifetime->publishedTogether.load() && ! lifetime->detached.load(); }
+    bool live() const noexcept { return lifetime->publishedTogether.load() && ! lifetime->detached.load() && ! action->closed.load(); }
     bool publishBoth (Word serial) noexcept
     {
-        if (! owns (serial) || lifetime->detached.load() || retiring.load()) return false;
+        if (! owns (serial) || action->closed.load() || lifetime->detached.load() || retiring.load()) return false;
         acquired[serial == postToken].store (true);
         if (acquired[0].load() && acquired[1].load())
             lifetime->publishedTogether.store (true);
-        return ! lifetime->detached.load();
+        return ! action->closed.load() && ! lifetime->detached.load();
     }
-    void revoke() noexcept { lifetime->detached.store (true); }
+    void revoke() noexcept { action->closed.store (true); lifetime->detached.store (true); }
     void detach (Word serial) noexcept
     {
         if (serial == postToken) postGone = true;
@@ -130,6 +149,7 @@ public:
     {
         std::lock_guard<std::mutex> lock (ownerService);
         if (retiring.load()) return true;
+        if (action->closed.load()) revoke();
         if (lifetime->detached.load())
         {
             kirin_hypha_signal_trial_stop (lifetime->owner.get());
@@ -174,7 +194,7 @@ public:
             kirin_hypha_signal_trial_destroy);
         if (! node || ! live()) return {};
         auto successor = std::make_unique<ProductPair> (next, preToken, postToken, slot, bank, witnesses);
-        if (! successor->prepareBoth (std::move (node)) || ! live()) return {};
+        if (! successor->prepareBoth (std::move (node), action) || ! live()) return {};
         return successor;
     }
     bool control (Word token, std::uint32_t command, Word generation, Word seq, Status& out) noexcept
@@ -182,9 +202,9 @@ public:
         std::lock_guard<std::mutex> lock (ownerService);
         if (retiring.load() || ! owns (token)) return false;
         out = {};
-        out.generation = prepared.pair.run;
+        out.generation = actionId();
         out.available = lifetime->publishedTogether.load();
-        out.revoked = lifetime->detached.load();
+        out.revoked = lifetime->detached.load() || action->closed.load();
         if (! kirin_hypha_product_stage (lifetime->owner.get(), &out.stage, &out.level)) return false;
         out.owns = sides[1].ownsPostOutput();
         out.tail = sides[1].waitingForRelease();
@@ -218,7 +238,7 @@ public:
         if (! a || ! f.frames || f.frames > 4096 || f.precision != sizeof (Sample) * 8
             || ! f.channels || f.channels > 2 || (f.channels == 2 && (! b || b == a)))
         { revoke(); return post && sides[1].ownsPostOutput() ? muted : revoked; }
-        if (! clock->accept (post, f)) revoke();
+        if (action->closed.load() || ! clock->accept (post, f)) revoke();
         HostProcessClock observed;
         observed.positionSamples = f.position;
         observed.hasPosition = f.positionValid != 0;
