@@ -127,6 +127,7 @@ inline void verifyFreqDisplayContract()
             for (const auto mode : { KIRIN_SPECTRUM_CHANNEL_LR, KIRIN_SPECTRUM_CHANNEL_MID, KIRIN_SPECTRUM_CHANNEL_SIDE })
             {
                 SpectrumComponent view; view.setLowScope (low); view.setAbsoluteObservation (absolute);
+                view.setSignalActive (true);
                 view.setAverageChoice (spectrum_average::Choice::seconds10);
                 auto frame = lowFrame (48000, true); frame.channel_mode = mode;
                 if (! low) { frame.min_hz = 10; frame.max_hz = 22000; frame.aperture_samples = 4096;
@@ -165,6 +166,7 @@ inline void verifyFreqDisplayContract()
             for (const auto mode : { KIRIN_SPECTRUM_CHANNEL_LR, KIRIN_SPECTRUM_CHANNEL_MID, KIRIN_SPECTRUM_CHANNEL_SIDE })
             {
                 SpectrumComponent view; view.setLowScope (low); view.setAbsoluteObservation (absolute);
+                view.setSignalActive (true);
                 view.setAverageChoice (spectrum_average::Choice::seconds10);
                 auto frame = lowFrame (48000, true); frame.channel_mode = mode;
                 if (! low) { frame.min_hz = 10; frame.max_hz = 22000; frame.aperture_samples = 4096;
