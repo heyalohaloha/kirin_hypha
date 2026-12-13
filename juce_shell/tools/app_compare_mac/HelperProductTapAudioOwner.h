@@ -63,7 +63,7 @@ public:
         if (approved.epoch != offer.epoch || ! supported(approved.format)
             || ! approved.formatGeneration || ! approved.clockDomain
             || mach_timebase_info(&timebase) != KERN_SUCCESS || ! timebase.denom)
-            return false;
+            return refuse(endpoint, offer, NativeRefusal::captureUnavailable);
         expected = approved;
         fd = endpoint;
         parent = peer;
@@ -71,10 +71,14 @@ public:
         encoder.emplace(offer, approved.format, static_cast<std::uint32_t>(epoch),
             approved.formatGeneration, approved.clockDomain, timebase.numer, timebase.denom);
         callbackEpoch.store(epoch, std::memory_order_release);
-        if (tap.startProduct(std::move(choice), epoch, &capture, &invalidate, this) != StartResult::started)
+        const auto result = tap.startProduct(std::move(choice), epoch, &capture, &invalidate, this);
+        if (result != StartResult::started)
         {
             retire(epoch);
-            return false;
+            const auto reason = result == StartResult::permissionDenied ? NativeRefusal::permission
+                : result == StartResult::targetUnavailable ? NativeRefusal::captureUnavailable
+                                                          : NativeRefusal::startFailure;
+            return refuse(endpoint, offer, reason);
         }
         if (! writePostHelperNativeReady(nativeReady.data(), nativeReady.size(), offer,
                 {approved.format.rate, approved.formatGeneration, approved.clockDomain, approved.format.channels}))
@@ -155,6 +159,15 @@ public:
     }
 
 private:
+    static bool refuse(int endpoint, PostHelperHello offer, NativeRefusal reason) noexcept
+    {
+        NativeReceipt frame {};
+        if (writeNativeRefusal(frame, offer, reason))
+            (void) exchangePostHelperHelloBytes(endpoint, frame, false,
+                std::chrono::steady_clock::now() + std::chrono::milliseconds(250));
+        return false;
+    }
+
     bool currentPermissionMatches() const noexcept
     {
         if (! admission.available())

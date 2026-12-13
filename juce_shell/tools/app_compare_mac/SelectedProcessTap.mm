@@ -152,7 +152,11 @@ StartResult SelectedProcessTap::startImpl(ProcessIdentity selected, bool explici
                 &bytes, &process) != noErr || process == kAudioObjectUnknown || !sameProcess(selected, productHost))
             return StartResult::targetUnavailable;
 
-        const auto failed = [this] { stop(); return StartResult::captureUnavailable; };
+        const auto failed = [this](OSStatus status = noErr) {
+            stop();
+            return status == kAudioDevicePermissionsError ? StartResult::permissionDenied
+                                                          : StartResult::captureUnavailable;
+        };
         CATapDescription* description = [[CATapDescription alloc] initStereoMixdownOfProcesses:@[@(process)]];
         description.privateTap = YES;
         description.exclusive = NO;
@@ -161,8 +165,8 @@ StartResult SelectedProcessTap::startImpl(ProcessIdentity selected, bool explici
         // tap while running; it does not set any global or application mute setting.
         description.muteBehavior = CATapMutedWhenTapped;
         description.UUID = [NSUUID UUID];
-        if (AudioHardwareCreateProcessTap(description, &s.tap) != noErr)
-            return failed();
+        if (const auto status = AudioHardwareCreateProcessTap(description, &s.tap); status != noErr)
+            return failed(status);
 
         AudioStreamBasicDescription asbd{};
         bytes = sizeof(asbd);
@@ -187,9 +191,12 @@ StartResult SelectedProcessTap::startImpl(ProcessIdentity selected, bool explici
             @kAudioAggregateDeviceTapAutoStartKey: @YES,
             @kAudioAggregateDeviceTapListKey: @[@{@kAudioSubTapUIDKey: description.UUID.UUIDString}]
         };
-        if (AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)aggregate, &s.device) != noErr
-            || AudioDeviceCreateIOProcID(s.device, &Impl::read, &s, &s.proc) != noErr
-            || !sameProcess(selected, productHost))
+        const auto created = AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)aggregate, &s.device);
+        if (created != noErr)
+            return failed(created);
+        if (const auto status = AudioDeviceCreateIOProcID(s.device, &Impl::read, &s, &s.proc); status != noErr)
+            return failed(status);
+        if (!sameProcess(selected, productHost))
             return failed();
 
         s.selected = selected; s.generation = generation; s.productHost = productHost;
@@ -204,8 +211,8 @@ StartResult SelectedProcessTap::startImpl(ProcessIdentity selected, bool explici
 
         // HAL starts only for the explicit command above. A callback before start returns
         // is intentionally dropped rather than announcing a valid audition.
-        if (AudioDeviceStart(s.device, s.proc) != noErr)
-            return failed();
+        if (const auto status = AudioDeviceStart(s.device, s.proc); status != noErr)
+            return failed(status);
         s.running = true;
         s.valid.store(true, std::memory_order_release);
         if (s.environmentChanged.load(std::memory_order_acquire) || !sameProcess(selected, productHost))

@@ -108,47 +108,68 @@ public:
 
     // The owner's separate explicit start moved it into preparing. Do not
     // prime E or set a consent flag here; the first approved block is later.
-    bool sendOwnerStart(const PostHelperRefCommands& owner, RefOutput& route) noexcept
+    bool sendOwnerStart(PostHelperRefCommands& owner, RefOutput& route) noexcept
     {
-        if (! controlSessionAuthenticated(epoch) || ! owner.preparingCurrentSource(epoch)
-            || ! verifyPostHelperMacSource(channel, epoch, selectedSource)
+        if (! controlSessionAuthenticated(epoch) || ! owner.preparingCurrentSource(epoch))
+            return false;
+        if (! verifyPostHelperMacSource(channel, epoch, selectedSource)
             || ! sendVerifiedPostHelperStart(channel, epoch))
         {
+            // A failed one-shot write ends this choice, not the mailbox. Keep
+            // the entry available for a fresh explicit choice after reaping.
+            const auto event = postHelperSourceExited(selectedSource) ? Event::sourceClosed
+                : readPostHelperSpawnIdentity(channel.pid).pid <= 1 ? Event::helperClosed : Event::launchFailed;
+            (void) owner.observe(epoch, event);
             retire(route);
-            return false;
+            return true;
         }
         nativeStartDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         return true;
     }
 
+    using Event = PostHelperLifecycle::Event;
+    Event ending() const noexcept { return failure; }
+
     enum class NativeReadyState { pending, verified, unavailable };
 
     NativeReadyState pollNativeReady() noexcept
     {
+        if (! controlSessionAuthenticated(epoch) || ! channel.authorizedStart)
+            return unavailable(Event::ownerLost);
+        if (! verifyPostHelperMacSource(channel, epoch, selectedSource))
+            return unavailable(postHelperSourceExited(selectedSource) ? Event::sourceClosed : Event::captureUnavailable);
         if (nativeReadyReceipt)
             return NativeReadyState::verified;
         const auto now = std::chrono::steady_clock::now();
-        if (! controlSessionAuthenticated(epoch) || ! channel.authorizedStart
-            || now >= nativeStartDeadline || (nativeReadyFilled && now >= nativeReadyFrameDeadline)
-            || ! verifyPostHelperMacSource(channel, epoch, selectedSource))
-            return NativeReadyState::unavailable;
+        if (now >= nativeStartDeadline || (nativeReadyFilled && now >= nativeReadyFrameDeadline))
+            return unavailable(Event::timedOut);
         const auto got = ::recv(channel.fd, nativeReadyBytes.data() + nativeReadyFilled,
                                 nativeReadyBytes.size() - nativeReadyFilled, MSG_DONTWAIT);
         if (got < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
             return NativeReadyState::pending;
-        if (got <= 0) return NativeReadyState::unavailable;
+        if (got == 0) return unavailable(Event::helperClosed);
+        if (got < 0) return unavailable(Event::captureUnavailable);
         if (nativeReadyFilled == 0) nativeReadyFrameDeadline = now + std::chrono::milliseconds(250);
         nativeReadyFilled += static_cast<std::size_t>(got);
         const auto completedAt = std::chrono::steady_clock::now();
         if (completedAt >= nativeStartDeadline || completedAt >= nativeReadyFrameDeadline)
-            return NativeReadyState::unavailable;
+            return unavailable(Event::timedOut);
         if (nativeReadyFilled != nativeReadyBytes.size()) return NativeReadyState::pending;
+        // The verified child may already have exited after sending its last
+        // refusal. A refusal can only stop this exact session, never arm it.
+        switch (readNativeRefusal(nativeReadyBytes, channel.admittedHello))
+        {
+            case NativeRefusal::permission: return unavailable(Event::permissionDenied);
+            case NativeRefusal::startFailure: return unavailable(Event::launchFailed);
+            case NativeRefusal::captureUnavailable: return unavailable(Event::captureUnavailable);
+            case NativeRefusal::invalid: break;
+        }
         PostHelperNativeReady receipt {};
         if (! readPostHelperNativeReady(nativeReadyBytes.data(), nativeReadyBytes.size(),
                                        channel.admittedHello, receipt)
             || ! verifyRunningPostHelper(channel.admittedChild)
             || ! verifyPostHelperMacSource(channel, epoch, selectedSource))
-            return NativeReadyState::unavailable;
+            return unavailable(Event::captureUnavailable);
         nativeReadyReceipt = receipt;
         return NativeReadyState::verified;
     }
@@ -159,9 +180,11 @@ public:
         // retirement clears it. This fact can stop, never authorize capture.
         using Ending = PostHelperRefCommands::CaptureEnding;
         const auto& source = selectedSource;
+        if (failure != Event::captureUnavailable && failure != Event::permissionDenied)
+            return owner.observe(epoch, failure);
         return owner.observeCaptureEnded(epoch,
             {static_cast<int>(source.pid), source.birthSeconds, source.birthMicros, true, true},
-            Ending::stoppedOrUnknown);
+            failure == Event::permissionDenied ? Ending::permissionDenied : Ending::stoppedOrUnknown);
     }
 
     PostHelperAudioFormatOffer nativeAudioOffer() const noexcept
@@ -226,7 +249,10 @@ public:
         }
         const auto result = audio.service(channel, epoch, route, *approvedIngress, permission);
         if (result == Result::retired)
+        {
+            failure = postHelperSourceExited(selectedSource) ? Event::sourceClosed : audio.ending();
             retire(route);
+        }
         return result;
     }
 
@@ -362,7 +388,13 @@ public:
     }
 
 private:
-    std::array<std::uint8_t, postHelperNativeReadyBytes> nativeReadyBytes {};
+    NativeReadyState unavailable(Event event) noexcept
+    {
+        failure = event;
+        return NativeReadyState::unavailable;
+    }
+    Event failure = Event::captureUnavailable;
+    NativeReceipt nativeReadyBytes {};
     std::size_t nativeReadyFilled = 0;
     std::chrono::steady_clock::time_point nativeStartDeadline {}, nativeReadyFrameDeadline {};
     std::optional<PostHelperNativeReady> nativeReadyReceipt;

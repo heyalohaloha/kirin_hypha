@@ -53,9 +53,20 @@ public:
             if (phase == Phase::recovering)
                 return snapshot.aOutputConfirmed ? hypha::i18n::tr ("Returned to A.")
                                                  : hypha::i18n::tr ("Ending comparison.");
-            if (snapshot.reason == Reason::permission)
-                return hypha::i18n::tr ("Audio capture is not allowed.");
-            if (phase != Phase::idle) return hypha::i18n::tr ("Cannot compare.");
+            switch (snapshot.reason)
+            {
+                case Reason::permission: return hypha::i18n::tr ("Audio capture is not allowed.");
+                case Reason::protectedAudio: return hypha::i18n::tr ("Protected audio cannot be compared.");
+                case Reason::closed: return hypha::i18n::tr ("The selected app closed.");
+                case Reason::helperExited: return hypha::i18n::tr ("The helper app quit.");
+                case Reason::deadline: return hypha::i18n::tr ("Comparison timed out.");
+                case Reason::startFailure: return hypha::i18n::tr ("Comparison could not start.");
+                case Reason::captureUnavailable: return hypha::i18n::tr ("Cannot get audio from the app.");
+                case Reason::owner: return hypha::i18n::tr ("Comparison was interrupted.");
+                case Reason::none:
+                case Reason::returned:
+                case Reason::stopped: break;
+            }
             return hypha::i18n::tr ("Choose an app to compare.");
         };
         status.setText (message(), juce::dontSendNotification);

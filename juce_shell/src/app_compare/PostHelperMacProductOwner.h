@@ -203,7 +203,14 @@ private:
             if (! route.armedForIngress(lastEpoch) && commands.preparingCurrentSource(lastEpoch))
                 (void) child->armApprovedIngress(commands, route, facts.receiverQuiescent, native,
                                                   facts.expected, facts.maximumFrameAgeNs, nativePermission);
-            (void) child->readAudio(route, nativePermission, facts.expected, facts.maximumFrameAgeNs);
+            if (child->readAudio(route, nativePermission, facts.expected, facts.maximumFrameAgeNs)
+                == PostHelperMacAudioPump::Result::retired)
+            {
+                const auto ending = child->ending();
+                (void) commands.observe(lastEpoch, ending == C::Event::captureUnavailable
+                    ? C::Event::ownerLost : ending);
+                return;
+            }
             if (const auto admitted = child->admitObservedAudio(commands, route, nativePermission))
                 if (! dispatchPostHelperEffect(*this, lastEpoch, admitted->effect))
                     child->retire(route);

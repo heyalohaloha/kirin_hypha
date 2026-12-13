@@ -1,5 +1,6 @@
 #pragma once
 #include "PostHelperPrivateHello.h"
+#include <array>
 
 namespace hypha::app_compare
 {
@@ -11,6 +12,30 @@ struct PostHelperNativeReady
     std::uint32_t rateHz = 0, formatGeneration = 0, clockDomain = 0, channels = 0;
 };
 inline constexpr std::size_t postHelperNativeReadyBytes = 48;
+
+// A refusal replaces (never follows) the first receipt. Same size, distinct
+// magic, zero padding. Only the authenticated private start exchange reads it.
+enum class NativeRefusal : std::uint16_t { invalid, permission, startFailure, captureUnavailable };
+using NativeReceipt = std::array<std::uint8_t, postHelperNativeReadyBytes>;
+
+inline bool writeNativeRefusal(NativeReceipt& bytes, PostHelperHello offer, NativeRefusal reason) noexcept
+{
+    bytes.fill(0);
+    if (offer.kind != PostHelperHelloKind::offer || reason < NativeRefusal::permission
+        || reason > NativeRefusal::captureUnavailable
+        || ! writePostHelperHello(bytes.data(), postHelperHelloBytes, offer))
+        return false;
+    bytes[2] = 'N'; bytes[3] = 'F';
+    kirin::app_compare::wire::store16(bytes.data() + 32, static_cast<std::uint16_t>(reason));
+    return true;
+}
+
+inline NativeRefusal readNativeRefusal(const NativeReceipt& bytes, PostHelperHello offer) noexcept
+{
+    const auto reason = static_cast<NativeRefusal>(kirin::app_compare::wire::load16(bytes.data() + 32));
+    NativeReceipt expected {};
+    return writeNativeRefusal(expected, offer, reason) && expected == bytes ? reason : NativeRefusal::invalid;
+}
 
 constexpr bool validPostHelperNativeReady(PostHelperNativeReady ready) noexcept
 {

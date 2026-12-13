@@ -233,6 +233,18 @@ bool verifyPostHelperMacSource(const PostHelperMacLaunch& launched, std::uint64_
         && info.pbi_start_tvusec == source.birthMicros;
 }
 
+bool postHelperSourceExited(PostHelperSelection source) noexcept
+{
+    if (! validPostHelperSelection(source) || source.kind != PostHelperSelectionKind::selected)
+        return false;
+    struct proc_bsdinfo info {};
+    const auto count = ::proc_pidinfo(static_cast<int>(source.pid), PROC_PIDTBSDINFO, 0,
+                                     &info, static_cast<int>(sizeof(info)));
+    if (count <= 0) return errno == ESRCH;
+    return count == static_cast<int>(sizeof(info)) && info.pbi_pid == source.pid
+        && (info.pbi_start_tvsec != source.birthSeconds || info.pbi_start_tvusec != source.birthMicros);
+}
+
 bool requestVerifiedPostHelperClose(const PostHelperMacLaunch& launched,
                                     std::uint64_t currentEpoch) noexcept
 {

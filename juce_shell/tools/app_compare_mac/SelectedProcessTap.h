@@ -24,7 +24,7 @@ constexpr bool sameOwnedProcess (ProcessIdentity selected, ProcessIdentity curre
 }
 
 enum class StartResult { started, explicitStartRequired, targetUnavailable,
-                         unsupported, captureUnavailable };
+                         unsupported, permissionDenied, captureUnavailable };
 
 // Select from the application's explicit picker; a PID alone is not a selection.
 ProcessIdentity identifyProcess(int pid, int requiredParentPid = 0) noexcept;

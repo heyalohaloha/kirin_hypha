@@ -89,6 +89,9 @@ bool sendVerifiedPostHelperStart(PostHelperMacLaunch&, std::uint64_t currentEpoc
 bool verifyPostHelperMacSource(const PostHelperMacLaunch&, std::uint64_t currentEpoch,
                                PostHelperSelection) noexcept;
 
+// Only positive evidence of loss (including a recycled PID) means closed.
+bool postHelperSourceExited(PostHelperSelection) noexcept;
+
 // Optional nonblocking worker-only close notice after E is disarmed. Always
 // close the channel afterward, even on success; this is not a remote ACK.
 bool requestVerifiedPostHelperClose(const PostHelperMacLaunch&, std::uint64_t currentEpoch) noexcept;

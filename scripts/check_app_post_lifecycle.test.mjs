@@ -663,8 +663,8 @@ test('POST callbacks that skip comparisons cannot prolong output evidence', () =
   const normal = r('ProcessorAudioCallback.h');
   const double = r('PluginProcessorPrecision.cpp');
   for (const code of [normal, double]) {
-    const skip = code.slice(code.indexOf('if (hyphaHandle == nullptr)'));
-    assert.match(skip, /if \(hyphaHandle == nullptr\)\s*\{[^}]*noteHostBlockWithoutPostAppOutput\(\);[^}]*return;/);
+    const skip = code.slice(code.indexOf('if (hyphaHandle == nullptr || actual <'));
+    assert.match(skip, /^if \(hyphaHandle == nullptr \|\| actual < juce::jmax \([^)]+\)\)\s*\{[^}]*noteHostBlockWithoutPostAppOutput\(\);[^}]*return;/);
   }
   assert.match(normal, /pushPairedAnalysis \(0,[^\n]*\);[^}]*noteHostBlockWithoutPostAppOutput\(\);[^}]*return;/);
   assert.match(double, /feedNoMeasurement \(static_cast<uint32_t> \(channels\)\);\s*\}[^}]*noteHostBlockWithoutPostAppOutput\(\);[^}]*return;/);

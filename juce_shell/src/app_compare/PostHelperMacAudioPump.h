@@ -19,6 +19,8 @@ class PostHelperMacAudioPump final
 public:
     enum class Result { inactive, active, retired };
 
+    PostHelperLifecycle::Event ending() const noexcept { return failure; }
+
     Result service(const PostHelperMacLaunch& channel, std::uint64_t currentEpoch,
                    RefOutput& route, const RefOutput::Format& admitted,
                    PostHelperRefCommands::CaptureAdmission permission) noexcept
@@ -60,11 +62,12 @@ public:
             const auto now = Clock::now();
             if (! liveness.isLive(currentEpoch, now)
                 || (framing.pending() && now >= frameDeadline))
-                return retire(route, currentEpoch);
+                return retire(route, currentEpoch, PostHelperLifecycle::Event::timedOut);
             const auto count = ::recv(channel.fd, framing.writeAt(), framing.remaining(), MSG_DONTWAIT);
             if (count < 0 && errno == EINTR) continue;
             if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return Result::active;
-            if (count <= 0) return retire(route, currentEpoch);
+            if (count == 0) return retire(route, currentEpoch, PostHelperLifecycle::Event::helperClosed);
+            if (count < 0) return retire(route, currentEpoch);
             if (! framing.pending())
                 frameDeadline = now + frameTimeout;
             const auto stage = framing.commit(static_cast<std::size_t>(count));
@@ -74,7 +77,7 @@ public:
             {
                 const auto complete = Clock::now();
                 if (complete >= frameDeadline || ! liveness.isLive(currentEpoch, complete))
-                    return retire(route, currentEpoch);
+                    return retire(route, currentEpoch, PostHelperLifecycle::Event::timedOut);
                 const auto ingress = forwardVerifiedPostHelperMacAudio(channel, currentEpoch, route,
                     admitted, permission, framing.packet(), framing.size(), ::clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
                 framing.clear();
@@ -100,8 +103,11 @@ private:
     std::uint64_t epoch = 0;
     std::chrono::steady_clock::time_point frameDeadline {};
 
-    Result retire(RefOutput& route, std::uint64_t ownedEpoch) noexcept
+    PostHelperLifecycle::Event failure = PostHelperLifecycle::Event::ownerLost;
+    Result retire(RefOutput& route, std::uint64_t ownedEpoch,
+                  PostHelperLifecycle::Event event = PostHelperLifecycle::Event::ownerLost) noexcept
     {
+        failure = event;
         framing.clear();
         liveness.end(ownedEpoch);
         epoch = 0;

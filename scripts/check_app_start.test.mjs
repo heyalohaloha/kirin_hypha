@@ -13,3 +13,31 @@ test('only the verified private child with independent responsibility may launch
   assert.equal(launch.match(/::posix_spawn\(/g).length, 1);
   assert.match(helper('AudioCaptureInfo.plist'), /NSAudioCaptureUsageDescription<\/key>\s*<string>[^<]+/);
 });
+
+test('only a typed refusal reports permissions, never EOF, a timeout or silent PCM', () => {
+  const tap = helper('SelectedProcessTap.mm');
+  assert.match(tap, /status == kAudioDevicePermissionsError \? StartResult::permissionDenied/);
+  const worker = post('PostHelperMacWorkerSession.h');
+  assert.match(worker, /got == 0\) return unavailable\(Event::helperClosed\)/);
+  assert.match(worker, /completedAt >= nativeReadyFrameDeadline\)\s*return unavailable\(Event::timedOut\)/);
+  assert.match(worker, /case NativeRefusal::permission: return unavailable\(Event::permissionDenied\)/);
+  assert.match(worker, /readPostHelperNativeReady[\s\S]*verifyRunningPostHelper[\s\S]*verifyPostHelperMacSource[\s\S]*nativeReadyReceipt = receipt/);
+  assert.doesNotMatch(tap, /protectedAudio|protectedSource/);
+});
+
+test('each terminal APP error has its own short Japanese explanation', () => {
+  const entry = read('src/HyphaReferenceAppEntry.h');
+  const catalog = read('src/HyphaJapaneseReference.cpp');
+  const messages = new Set();
+  for (const reason of ['permission', 'closed', 'helperExited', 'deadline', 'protectedAudio',
+                        'captureUnavailable', 'owner', 'startFailure']) {
+    const key = entry.match(new RegExp('case Reason::' + reason + ': return hypha::i18n::tr \\("([^"]+)"\\)'))?.[1];
+    assert.ok(key, reason);
+    const row = catalog.split('\n').find(line => line.includes('"' + key + '"'));
+    const japanese = row?.match(/u8"([^"]+)"/)?.[1];
+    assert.ok(japanese && japanese.length <= 24, reason);
+    messages.add(japanese);
+  }
+  assert.equal(messages.size, 8);
+  assert.match(entry, /case Reason::none:[\s\S]*break;[\s\S]*tr \("Choose an app to compare."\)/);
+});
