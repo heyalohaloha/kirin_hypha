@@ -58,7 +58,7 @@ fn vu_calibration_controls_only_its_existing_legend_and_has_translated_failures(
     assert!(control.contains("typography::TextRole::legend"));
     assert!(control.contains("isEnabled() &&"));
     let choices = read_repo("juce_shell/src/HyphaVuCalibration.h");
-    assert!(choices.contains("{ -12, -14, -16, -18, -20 }"));
+    assert!(choices.contains("{ -10, -12, -14, -16, -18, -20 }"));
     assert!(choices.contains("defaultDbfs = -18"));
     let japanese = read_repo("juce_shell/src/HyphaJapaneseObservatory.cpp");
     assert!(japanese.contains("Chain unavailable; previous VU setting retained."));
