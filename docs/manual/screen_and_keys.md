@@ -72,4 +72,7 @@ the on-screen buttons to do the same thing instead.
 | V, Shift+F, Shift+V | Hybrid VU, TP / Clip CLEAR, RESET (asks first) |
 | Tab, Return, Esc | Next control, press it, close the list |
 
+While BLIND is on in POST, the letter and number keys work only for BLIND (1, 2, Shift+E, T) and
+**F** for the list; the others show "End Blind Compare first".
+
 Approving a level change and selecting the pair have no key of their own: Tab reaches them.
