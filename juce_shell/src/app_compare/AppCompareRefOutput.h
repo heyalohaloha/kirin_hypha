@@ -2,6 +2,8 @@
 #include "AppCompareRefBlockReader.h"
 #include "../OutputOwnership.h"
 #include "AppCompareMatch.h"
+#include "PostAppMatchQueue.h"
+#include <new>
 #include <memory>
 
 namespace hypha::app_compare
@@ -17,13 +19,15 @@ public:
     // Allocated by the owner off the audio thread, never during publication or rendering.
     explicit RefOutput (bool retainPartial = false)
         : receiver (std::make_unique<Capture>()), audioReader (retainPartial) {}
-    bool armQuiescent (const Format& format, std::uint64_t matchEpoch) noexcept
+    bool armQuiescent (const Format& format, std::uint64_t matchEpoch, bool measure = false) noexcept
     {
         const EndpointAccess access (endpointBusy);
         if (! access.owns) return false; // RT reader can finish; worker retries its existing turn.
         stop();
         state.store (State::idle, std::memory_order_relaxed);
         audioReader.reset(); // allowed only while both endpoints are quiescent
+        matchQueue.reset (measure ? new (std::nothrow) PostAppMatchQueue() : nullptr);
+        if (measure && ! matchQueue) return false;
         epoch = matchEpoch;
         rate = format.rateHz;
         const auto valid = epoch != 0 && receiver->armQuiescent (format);
@@ -74,6 +78,17 @@ public:
             && state.load (std::memory_order_acquire) == State::audioValid;
     }
 
+    PostAppMatchQueue* matchInput (std::uint64_t candidate) noexcept
+    {
+        return productFrameAccepted (candidate) ? matchQueue.get() : nullptr;
+    }
+
+    void releaseMatchInputQuiescent() noexcept
+    {
+        const EndpointAccess access (endpointBusy);
+        if (access.owns && ! armed()) matchQueue.reset();
+    }
+
     // One non-RT producer publishes the matching worker's epoch-validated plan.
     // The callback only applies a bounded scalar, never performs measurement.
     void publishMatch (const MatchPlan& plan) noexcept
@@ -82,6 +97,9 @@ public:
             ? static_cast<float> (std::pow (10.0, plan.targetDb * 0.05)) : -1.0f;
         gain.store (scalar, std::memory_order_release);
     }
+    bool frameExpired() const noexcept
+    { return receiver->invalidReason() == kirin::app_compare::Invalid::deadline; }
+
     bool armed() const noexcept { return active.load (std::memory_order_acquire); }
     // A missed host heartbeat does not prove its reader finished. An inactive
     // callback cannot enter the reader, and only a quiescent endpoint can rearm.
@@ -153,11 +171,17 @@ public:
         if (! selected.load (std::memory_order_acquire) || ! allowed (callback)
             || state.load (std::memory_order_acquire) != State::audioValid
             || ! out || channels < 1 || channels > 2 || frames < 1 || hostRate != rate
-            || ! (attenuation >= 0.0f && attenuation <= 1.0f))
+            || ! ((attenuation >= 0.0f && attenuation <= 1.0f) || (attenuation < 0.0f && matchQueue)))
         { audioReader.drain (*receiver, nowNs); return noOutput(); }
         for (int ch = 0; ch < channels; ++ch)
             if (! out[ch]) { audioReader.reset(); return noOutput(); }
-        if (! audioReader.assemble (*receiver, frames, channels, nowNs)) return noOutput();
+        const bool complete = audioReader.assemble (*receiver, frames, channels, nowNs);
+        if (! complete || attenuation < 0.0f)
+        {
+            if (complete && matchQueue && armed() && selectionRevision.load (std::memory_order_acquire) == revision)
+                matchQueue->copy (out, audioReader, frames, channels, static_cast<int> (rate));
+            return noOutput();
+        }
         beforeOutput(); // release the pre-audition observer before touching the buffer
         // Stop retires active first; the later selection/state changes are separate.
         if (! selected.load (std::memory_order_acquire)
@@ -198,6 +222,7 @@ private:
     bool noOutput() noexcept { noteOutput (0); return false; }
     const std::unique_ptr<Capture> receiver;
     RefBlockReader audioReader;
+    std::unique_ptr<PostAppMatchQueue> matchQueue;
     std::uint64_t epoch = 0;
     double rate = 0.0;
     std::atomic<State> state { State::idle };

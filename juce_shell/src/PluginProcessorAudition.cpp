@@ -1,5 +1,8 @@
 #include "PluginProcessor.h"
 #include "chain_trace/ChainTraceScope.h"
+#if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+ #include <time.h>
+#endif
 
 // Explicit comparison paths stay after the canonical input measurement transaction.
 void KirinHyphaProcessorBase::processComparisonPaths (
@@ -99,9 +102,16 @@ void KirinHyphaProcessorBase::processComparisonPaths (
             nonRealtimeMode, bypassed, isHostRecording(),
             referenceRendered || referenceAttenuated || liveCompare.trace != nullptr
                 || formatChangeHeld.load (std::memory_order_acquire), states };
+        // HAL capture ticks and the private receiver use uptime, including
+        // after system sleep. Keep the injectable trial clock in native tests.
+       #if defined (__APPLE__) && ! defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
+        const auto appNow = ::clock_gettime_nsec_np (CLOCK_UPTIME_RAW);
+       #else
+        const auto appNow = hypha::live_compare::callbackWallNanos();
+       #endif
         if (appRefOutput.render (buffer.getArrayOfWritePointers(), buffer.getNumChannels(),
                                 buffer.getNumSamples(), preparedFormat.sampleRate,
-                                hypha::live_compare::callbackWallNanos(), facts, liveCompare.w5Watch.beforeOutput()))
+                                appNow, facts, liveCompare.w5Watch.beforeOutput()))
             referenceRendered = true;
     }
    #endif

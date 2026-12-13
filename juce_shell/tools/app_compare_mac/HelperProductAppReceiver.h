@@ -56,17 +56,18 @@ public:
                 }
                 // Closing the picker cancels. After confirmation the control
                 // channel owns the lifetime even though the window is hidden.
-                bool hiddenAfterChoice = false;
+                bool hiddenAfterChoice = false, capturing = false;
                 while (hiddenAfterChoice || window.isVisible)
                 {
                     @autoreleasepool {
                         if (auto* event = [application nextEventMatchingMask:NSEventMaskAny
-                            untilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]
+                            untilDate:[NSDate dateWithTimeIntervalSinceNow:(capturing ? 0.001 : 0.01)]
                             inMode:NSDefaultRunLoopMode dequeue:YES])
                             [application sendEvent:event];
-                        if ((! hiddenAfterChoice && ! window.isVisible)
-                            || lifetime.service() == HelperProductControlLifetime::Phase::ended)
-                            break;
+                        if (! hiddenAfterChoice && ! window.isVisible) break;
+                        const auto phase = lifetime.service();
+                        if (phase == HelperProductControlLifetime::Phase::ended) break;
+                        capturing = phase == HelperProductControlLifetime::Phase::capturing;
                         if (! hiddenAfterChoice && lifetime.selectionReported())
                         {
                             hiddenAfterChoice = true;

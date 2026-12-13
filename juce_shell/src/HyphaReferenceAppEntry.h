@@ -62,6 +62,8 @@ public:
                 case Reason::deadline: return hypha::i18n::tr ("Comparison timed out.");
                 case Reason::startFailure: return hypha::i18n::tr ("Comparison could not start.");
                 case Reason::captureUnavailable: return hypha::i18n::tr ("Cannot get audio from the app.");
+                case Reason::level: return hypha::i18n::tr ("Cannot safely match the levels.");
+                case Reason::noSignal: return hypha::i18n::tr ("Play audio in both apps.");
                 case Reason::owner: return hypha::i18n::tr ("Comparison was interrupted.");
                 case Reason::none:
                 case Reason::returned:

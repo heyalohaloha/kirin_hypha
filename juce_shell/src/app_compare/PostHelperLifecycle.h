@@ -13,8 +13,8 @@ public:
     enum class Phase { idle, starting, choosing, ready, preparing, armed, listening, retiring };
     enum class Event { startVerified, helloVerified, sourceChosen, startChosen,
                        audioReady, outputObserved, returnRequested, stop, permissionDenied, captureUnavailable, sourceClosed, helperClosed, protectedSource, launchFailed,
-                       timedOut, ownerLost, quiescent };
-    enum class Reason { none, returned, stopped, permission, captureUnavailable, closed, helperExited, protectedAudio, startFailure, deadline, owner };
+                       timedOut, ownerLost, matchLimited, noSignal, quiescent };
+    enum class Reason { none, returned, stopped, permission, captureUnavailable, closed, helperExited, protectedAudio, startFailure, deadline, owner, level, noSignal };
     enum Action : unsigned { noAction = 0, launch = 1, choose = 2, prepare = 4,
                              allowE = 8, restoreA = 16, retire = 32 };
     struct Outcome
@@ -56,6 +56,8 @@ public:
                 case Event::launchFailed:      return finish(Reason::startFailure);
                 case Event::timedOut:          return finish(Reason::deadline);
                 case Event::ownerLost:         return finish(Reason::owner);
+                case Event::matchLimited:      return finish(Reason::level);
+                case Event::noSignal:          return finish(Reason::noSignal);
                 default: break;
             }
         }

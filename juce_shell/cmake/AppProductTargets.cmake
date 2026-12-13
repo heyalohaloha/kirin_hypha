@@ -6,6 +6,8 @@ if(APPLE AND KIRIN_HYPHA_APP_REF_TRIAL)
         "${CMAKE_CURRENT_LIST_DIR}/../src/app_compare/PostHelperMacService.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/../src/app_compare/PostAppDisplayName.mm")
     target_compile_features(hypha_mac_post_app_product_service PRIVATE cxx_std_17)
+    target_include_directories(hypha_mac_post_app_product_service PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/../../crates/kirin_hypha_ffi/include")
     target_link_libraries(hypha_mac_post_app_product_service PRIVATE "-framework CoreAudio" "-framework AppKit")
     target_compile_definitions(hypha_mac_post_app_product_service PRIVATE
         HYPHA_POST_APP_PRODUCT_SERVICE_TARGET=1

@@ -30,6 +30,8 @@ const Entry entries[] = {
     { "Comparison timed out.", u8"時間切れです。もう一度選んでください。" },
     { "Comparison could not start.", u8"比較を開始できませんでした。" },
     { "Cannot get audio from the app.", u8"アプリの音を取得できません。" },
+    { "Cannot safely match the levels.", u8"安全な音量で合わせられません。" },
+    { "Play audio in both apps.", u8"DAWとアプリの両方を再生してください。" },
     { "Comparison was interrupted.", u8"比較が中断されました。" },
     { "Choose an app to compare.", u8"比較するアプリを選んでください。" },
     { "Nothing to choose yet", u8"選べる物はまだありません" },

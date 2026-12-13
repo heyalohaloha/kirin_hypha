@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PostHelperMacWorkerSession.h"
+#include "PostAppMatch.h"
 #include "PostHelperWorkerDispatch.h"
 #include <string>
 #include <utility>
@@ -68,6 +69,8 @@ public:
             publish();
             if (child->pollOwnedQuiescence(facts.callbackFenced))
             {
+                match.reset();
+                route.releaseMatchInputQuiescent();
                 const auto finished = child->publishOwnedQuiescence(commands, facts.callbackFenced);
                 child.reset();
                 if (finished && finished->verifyForChange && candidate != 0)
@@ -201,8 +204,17 @@ private:
                 return;
             }
             if (! route.armedForIngress(lastEpoch) && commands.preparingCurrentSource(lastEpoch))
-                (void) child->armApprovedIngress(commands, route, facts.receiverQuiescent, native,
-                                                  facts.expected, facts.maximumFrameAgeNs, nativePermission);
+            {
+                if (! facts.receiverQuiescent) return;
+                if (! child->armApprovedIngress(commands, route, true, native, facts.expected,
+                                                 facts.maximumFrameAgeNs, nativePermission))
+                {
+                    const auto failed = commands.observe(lastEpoch, C::Event::launchFailed);
+                    if (! dispatchPostHelperEffect(*this, lastEpoch, failed.effect))
+                        child->retire(route);
+                    return;
+                }
+            }
             if (child->readAudio(route, nativePermission, facts.expected, facts.maximumFrameAgeNs)
                 == PostHelperMacAudioPump::Result::retired)
             {
@@ -214,11 +226,40 @@ private:
             if (const auto admitted = child->admitObservedAudio(commands, route, nativePermission))
                 if (! dispatchPostHelperEffect(*this, lastEpoch, admitted->effect))
                     child->retire(route);
+            if (commands.armedCurrentSource(lastEpoch) && controlSessionAuthenticated(lastEpoch)
+                && ! serviceMatch())
+                return;
             (void) child->observeAudibleCallback(commands, route, nativePermission, facts.hostLive);
         }
         if (child->state() != PostHelperMacWorkerSession::State::controlReady
             && commands.snapshot(true, false, 0).phase != Phase::recovering)
             (void) commands.observe(lastEpoch, C::Event::ownerLost);
+    }
+
+    bool serviceMatch() noexcept
+    {
+        using Event = PostHelperLifecycle::Event;
+        using Result = PostAppMatch::Result;
+        auto ending = Event::launchFailed;
+        try
+        {
+            const auto now = PostAppMatch::Clock::now();
+            if (! match) match.emplace(lastEpoch, now);
+            switch (match->service(route, now))
+            {
+                case Result::pending:
+                case Result::matched: return true;
+                case Result::expired: ending = Event::timedOut; break;
+                case Result::noSignal: ending = Event::noSignal; break;
+                case Result::insufficientHeadroom: ending = Event::matchLimited; break;
+                case Result::failed: break;
+            }
+        }
+        catch (...) {} // A worker allocation failure must also release the tap.
+        const auto rejected = commands.observe(lastEpoch, ending);
+        if (! dispatchPostHelperEffect(*this, lastEpoch, rejected.effect))
+            child->retire(route);
+        return false;
     }
 
     void publish() noexcept
@@ -235,6 +276,7 @@ private:
     const std::string version;
     PostHelperRefCommands commands;
     std::optional<PostHelperMacWorkerSession> child;
+    std::optional<PostAppMatch> match;
     Evidence facts {};
     Admission nativePermission = Admission::unknown;
     std::uint64_t lastEpoch = 0;

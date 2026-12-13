@@ -145,9 +145,12 @@ public:
             return unavailable(Event::ownerLost);
         if (! verifyPostHelperMacSource(channel, epoch, selectedSource))
             return unavailable(postHelperSourceExited(selectedSource) ? Event::sourceClosed : Event::captureUnavailable);
-        if (nativeReadyReceipt)
-            return NativeReadyState::verified;
         const auto now = std::chrono::steady_clock::now();
+        if (nativeReadyReceipt)
+        {
+            if (! approvedIngress && now >= nativeStartDeadline) return unavailable(Event::timedOut);
+            return NativeReadyState::verified;
+        }
         if (now >= nativeStartDeadline || (nativeReadyFilled && now >= nativeReadyFrameDeadline))
             return unavailable(Event::timedOut);
         const auto got = ::recv(channel.fd, nativeReadyBytes.data() + nativeReadyFilled,
@@ -224,7 +227,7 @@ public:
                                                         independentlyExpected, maximumAgeNs);
         const RefOutput::Format format {agreed.id, agreed.rateHz, agreed.clockDomain,
                                          agreed.layout, agreed.maximumAgeNs};
-        if (! format.rateHz || ! route.armQuiescent(format, epoch))
+        if (! format.rateHz || ! route.armQuiescent(format, epoch, true))
             return false;
         approvedIngress.emplace(format);
         return true;

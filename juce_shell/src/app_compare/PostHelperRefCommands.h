@@ -147,6 +147,8 @@ public:
             case Event::helperClosed:
             case Event::protectedSource:
             case Event::launchFailed:
+            case Event::matchLimited:
+            case Event::noSignal:
             case Event::timedOut:
             case Event::ownerLost: changePending = false; break;
             default: break;

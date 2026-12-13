@@ -1,6 +1,9 @@
 #include "../src/app_compare/AppCompareMatch.h"
 #include "../src/app_compare/AppCompareRefMeasurement.h"
 #include "../src/app_compare/AppCompareLatency.h"
+#include "../src/app_compare/PostAppMatch.h"
+#include "../src/app_compare/PostHelperAudioIngress.h"
+#include "../tools/app_compare_mac/TapWireAdapter.h"
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -106,6 +109,65 @@ static void measureSyntheticWindows()
            "format movement invalidates the previous window");
 }
 
+// Exercise the product preparation path without a hand-supplied gain plan.
+static void prepareProduct (float appLevel, PostAppMatch::Result expected)
+{
+    namespace wire = kirin::app_compare::wire;
+    using Result = PostAppMatch::Result;
+    constexpr PostHelperHello offer {PostHelperHelloKind::offer, 7, 11, 12};
+    constexpr unsigned frames = 2400;
+    constexpr auto permission = PostHelperRefCommands::CaptureAdmission::userPermitted;
+    constexpr RefOutput::Callback playback {true, false, false, false, false, 0};
+    mac::TapWireAdapter sender;
+    sender.identity = {11, 12, 7, 1};
+    sender.clockDomain = sender.tickNumerator = sender.tickDenominator = 1;
+    const RefOutput::Format format {sender.identity, 48000, 1, wire::Layout::stereoLR, 200000000};
+    RefOutput route (true);
+    check (route.armQuiescent (format, offer.epoch, true), "arm with measurement");
+    const PostAppMatch::Clock::time_point start {};
+    PostAppMatch worker (offer.epoch, start);
+    std::array<std::uint8_t, mac::TapWireAdapter::maxPacketBytes> bytes {};
+    float a[frames] {}, b[frames * 2] {}, left[frames] {}, right[frames] {};
+    float* output[] {left, right};
+    for (unsigned i = 0; i < frames; ++i)
+    {
+        const auto sine = static_cast<float> (std::sin (i * 2.0 * std::acos (-1.0) / 48));
+        a[i] = 0.1f * sine;
+        b[2 * i] = b[2 * i + 1] = -appLevel * sine;
+    }
+    for (int turn = 1; turn <= 201; ++turn)
+    {
+        const auto now = static_cast<std::uint64_t> (turn) * 50000000;
+        const auto size = sender.encode ({{48000, 2}, b, frames, now, offer.epoch}, bytes.data(), bytes.size());
+        check (forwardAdmittedPostHelperAudio (route, offer, format, permission, bytes.data(), size, now + 1)
+               == PostHelperAudioResult::forwarded, "fresh product PCM");
+        if (turn == 1)
+        {
+            PostAppMatch stale (offer.epoch + 1, start), expired (offer.epoch, start);
+            check (stale.service (route, start) == Result::failed, "wrong match epoch");
+            check (expired.service (route, start + std::chrono::seconds (30)) == Result::expired, "finite wait");
+            route.select (true);
+        }
+        std::memcpy (left, a, sizeof a);
+        std::memcpy (right, a, sizeof a);
+        bool claimed = false;
+        const bool rendered = route.render (output, 2, frames, 48000, now + 2, playback, [&] { claimed = true; });
+        if (turn <= 200 || expected != Result::matched)
+            check (! rendered && ! claimed && ! route.observedOutputEpoch()
+                   && ! std::memcmp (left, a, sizeof a) && ! std::memcmp (right, a, sizeof a),
+                   "measurement and refusal leave both A channels bit identical");
+        else
+            check (rendered && claimed && route.observedOutputEpoch() == offer.epoch
+                   && std::abs (left[12] + 0.1f) < 0.001f && right[12] == left[12],
+                   "only a measured plan can switch to the attenuated app");
+        check (worker.service (route, start + std::chrono::milliseconds (50 * turn))
+               == (turn < 200 ? Result::pending : expected), "ten-second result");
+    }
+    route.stop();
+    route.releaseMatchInputQuiescent();
+    check (worker.service (route, start) == Result::failed && ! route.observedOutputEpoch(), "retired match");
+}
+
 static LatencyPulse pulse (unsigned rate, std::uint64_t i, std::uint64_t epoch = 1, std::uint64_t clock = 2)
 {
     const auto ns = 1'000'000'000 + i * 1'000'000'000;
@@ -154,7 +216,13 @@ int main (int argc, char** argv)
     if (argc != 3) return 1;
     const auto id = std::atoi (argv[2]);
     if (std::string (argv[1]) == "match" && id >= 1 && id <= 5) match (id);
-    else if (std::string (argv[1]) == "match" && id == 6) measureSyntheticWindows();
+    else if (std::string (argv[1]) == "match" && id == 6)
+    {
+        measureSyntheticWindows();
+        prepareProduct (0.2f, PostAppMatch::Result::matched);
+        prepareProduct (0.05f, PostAppMatch::Result::insufficientHeadroom);
+        prepareProduct (0.0f, PostAppMatch::Result::noSignal);
+    }
     else if (std::string (argv[1]) == "latency" && id >= 1 && id <= 8) latency (id);
     else return 1;
 }

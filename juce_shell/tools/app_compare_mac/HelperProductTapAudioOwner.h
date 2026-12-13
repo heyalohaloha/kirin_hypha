@@ -120,6 +120,20 @@ public:
             if (nativeReadySent != nativeReady.size()) return true;
         }
 
+        // One AppKit turn can span multiple HAL periods. Bound catch-up
+        // and recheck authorization on every send, including partial frames.
+        for (unsigned turn = 0; turn < slots; ++turn)
+        {
+            if (! sendOne(authorized)) return false;
+            if (encoder->size() || consumed.load(std::memory_order_relaxed)
+                == produced.load(std::memory_order_acquire)) break;
+        }
+        return true;
+    }
+
+private:
+    bool sendOne(bool authorized) noexcept
+    {
         const auto r = consumed.load(std::memory_order_relaxed);
         if (! encoder->size() && r != produced.load(std::memory_order_acquire))
         {
@@ -144,6 +158,7 @@ public:
         return writer.send(fd, parent, *encoder, authorizedAtSend) != ProductAudioFrameWriter::Result::retired;
     }
 
+public:
     void retire(std::uint64_t generation) noexcept override
     {
         if (epoch == 0 || epoch != generation || retired)

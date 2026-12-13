@@ -83,7 +83,8 @@ public:
                 framing.clear();
                 if (ingress != PostHelperAudioResult::forwarded
                     || ! liveness.forwarded(currentEpoch, complete))
-                    return retire(route, currentEpoch);
+                    return retire(route, currentEpoch, route.frameExpired()
+                        ? PostHelperLifecycle::Event::timedOut : PostHelperLifecycle::Event::ownerLost);
             }
         }
         return Result::active;
