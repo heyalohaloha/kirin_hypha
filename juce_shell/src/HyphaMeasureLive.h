@@ -15,7 +15,8 @@ struct Live
 };
 
 inline Live live (const KirinObservatoryFrame* frame, bool isolated, int pairStatus,
-                  unsigned soundState, const KirinMeasureSoundView& sound, bool playing = false)
+                  unsigned soundState, const KirinMeasureSoundView& sound, bool playing = false,
+                  bool localFresh = true)
 {
     if (isolated) return { false, false, "End A/B and play the song" };
     if (frame == nullptr || frame->version != KIRIN_OBSERVATORY_FRAME_VERSION)
@@ -28,13 +29,18 @@ inline Live live (const KirinObservatoryFrame* frame, bool isolated, int pairSta
     if (frame->meter_stalled) return { false, false, "Check playback and turn POST on" };
     if (frame->signal_state != KIRIN_SIGNAL_STATE_ACTIVE || meter.state != KIRIN_METER_SESSION_ACTIVE)
         return { false, false, playing ? "Play a passage with sound" : "PLAY TO MEASURE" };
-    const auto local = meter.observed_frames != 0 && std::isfinite (meter.lufs_m);
+    const auto local = localFresh && meter.observed_frames != 0 && std::isfinite (meter.lufs_m);
     if (meter.channels != 2 || frame->comparison_reason == KIRIN_COMPARISON_REASON_LAYOUT_MISMATCH)
         return { local, false, "Use stereo PRE and POST to compare" };
     if (soundState == KIRIN_MEASURE_SOUND_NO_PAIR || pairStatus == KIRIN_PAIR_STATUS_UNPAIRED)
         return { local, false, "Add PRE to the track and select it at top right" };
     if (pairStatus != KIRIN_PAIR_STATUS_PAIRED)
         return { local, false, "Waiting for PRE. Check the connection at top right" };
+    // A stopped or bypassed PRE wins over the last READY pair (Astra 12-13 A-5).
+    if (frame->comparison_reason == KIRIN_COMPARISON_REASON_PRE_BYPASSED)
+        return { local, false, "Turn off bypass on PRE" };
+    if (frame->comparison_reason == KIRIN_COMPARISON_REASON_PRE_INACTIVE)
+        return { local, false, "Play audio through PRE" };
     if (soundState == KIRIN_MEASURE_SOUND_READY && sound.count > 0
         && sound.count <= KIRIN_MEASURE_SOUND_POINTS)
     {
@@ -43,10 +49,6 @@ inline Live live (const KirinObservatoryFrame* frame, bool isolated, int pairSta
             && std::isfinite (point.delta_lu))
             return { local, true, "" };
     }
-    if (frame->comparison_reason == KIRIN_COMPARISON_REASON_PRE_BYPASSED)
-        return { local, false, "Turn off bypass on PRE" };
-    if (frame->comparison_reason == KIRIN_COMPARISON_REASON_PRE_INACTIVE)
-        return { local, false, "Play audio through PRE" };
     if (frame->comparison_reason == KIRIN_COMPARISON_REASON_JOIN_STALLED)
         return { local, false, "Check that PRE and POST are on the same path" };
     if (soundState == KIRIN_MEASURE_SOUND_UNAVAILABLE)

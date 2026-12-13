@@ -58,10 +58,25 @@ void KirinHyphaEditor::refreshMeasureSound (const KirinObservatoryFrame* frame, 
         && frame->signal_state == KIRIN_SIGNAL_STATE_ACTIVE && ! frame->meter_stalled
         && frame->meter.state == KIRIN_METER_SESSION_ACTIVE && frame->meter.channels == 2
         && frame->comparison_reason != KIRIN_COMPARISON_REASON_LAYOUT_MISMATCH
-        && frame->comparison_reason != KIRIN_COMPARISON_REASON_AUDITION_ACTIVE;
+        && frame->comparison_reason != KIRIN_COMPARISON_REASON_AUDITION_ACTIVE
+        && frame->comparison_reason != KIRIN_COMPARISON_REASON_PRE_BYPASSED
+        && frame->comparison_reason != KIRIN_COMPARISON_REASON_PRE_INACTIVE;
     const auto state = processorRef.pollMeasureSound (sound, finish, accepted);
     const bool playing = processorRef.isPlaying() && processorRef.heartbeatLive();
-    const auto reading = hypha::measure_face::live (frame, isolated, pairStatus, state, sound, playing);
+    bool localFresh = true;
+    if (frame != nullptr && frame->version == KIRIN_OBSERVATORY_FRAME_VERSION)
+    {
+        const bool active = frame->signal_state == KIRIN_SIGNAL_STATE_ACTIVE
+            && frame->meter.state == KIRIN_METER_SESSION_ACTIVE;
+        if (frame->meter.observed_frames < measureLocalResumeObserved) measureLocalResumeObserved = 0;
+        if (active && ! measureLocalWasActive) measureLocalResumeObserved = frame->meter.observed_frames;
+        measureLocalWasActive = active;
+        localFresh = ! active || frame->meter.observed_frames > measureLocalResumeObserved;
+    }
+    else
+        measureLocalWasActive = false;
+    const auto reading = hypha::measure_face::live (frame, isolated, pairStatus, state, sound, playing,
+                                                    localFresh);
     const auto token = processorRef.measureFilePresentation();
     if (isolated || pairStatus != KIRIN_PAIR_STATUS_PAIRED || token == 0
         || (frame && (frame->signal_state == KIRIN_SIGNAL_STATE_BYPASSED

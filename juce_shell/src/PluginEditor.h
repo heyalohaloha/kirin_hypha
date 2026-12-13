@@ -362,6 +362,10 @@ private:
     hypha::FeedbackStrip      feedbackStrip;              // compact sizes: toast > persistent error > Keeping
     std::unique_ptr<juce::FileChooser> captureChooser, measureFileChooser;
     std::uint64_t measureFileRequest {}, measureFileChosenPresentation {};
+    // POST keeps its last LUFS-M through a pause; after a resume the local reading is shown only once
+    // a new observation has completed (Astra 12-13 A-3).
+    std::uint64_t measureLocalResumeObserved {};
+    bool measureLocalWasActive = false;
     void chooseMeasureResultFile (std::uint64_t presentation);
     void pinMeasureAbResult (std::uint64_t token, std::uint8_t slot);
     void cancelMeasureResultFile();

@@ -36,13 +36,13 @@ To compare, put a stereo PRE on the track feeding the stereo POST and select tha
 right if needed. Once both readings cover the same 400 ms, the screen also shows PRE and the
 difference in LU. If you need to change an existing connection, stop playback first.
 
-In **SOUND**, choose **Save result** while both readings are visible or stop playback and check
-the time shown with the last result. Choose a new JSON file. It contains the three values for
+In **SOUND**, wait for **Save result** to appear. To check the measurement time first, stop playback
+and keep SOUND open with the same PRE selected. Choose **Save result** and select a new JSON file.
+It contains the three values for
 that 400 ms window. The six-second graph and the audio stay out of the file. You can open the
 file in Kirin OS. Hypha waits for you to choose where to save each result.
 
-**SIGNAL** requires an approved test-signal path. When Start is unavailable, use **SOUND**
-to measure your music. A and B on the SIGNAL page hold completed test results for comparison.
+**SIGNAL** is not available in this version. Use **SOUND** to measure your music.
 
 ## Keys
 

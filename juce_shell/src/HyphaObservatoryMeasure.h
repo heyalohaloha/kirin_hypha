@@ -37,8 +37,10 @@ public:
     void setSignalControls (std::uint64_t generation, bool ready)
     {
         signalGeneration = generation;
-        signalStart.setEnabled (ready && generation != 0);
-        signalStop.setEnabled (generation != 0);
+        ::hypha::unavailable::set (signalStart, ready && generation != 0,
+                                   generation == 0 ? "No approved test path. Use SOUND"
+                                                   : "End other playback and wait for silence");
+        ::hypha::unavailable::set (signalStop, generation != 0, "No approved test path. Use SOUND");
     }
 
     void setMeasureStatusCaption (juce::String caption)
@@ -360,7 +362,7 @@ private:
         addChildComponent (button);
         button.setComponentID (start ? "measure-signal-start" : "measure-signal-stop");
         button.setTooltip (start ? "Start SIGNAL measurement" : "Stop SIGNAL measurement");
-        button.setEnabled (false);
+        ::hypha::unavailable::set (button, false, "SIGNAL measurement is not ready");
         button.onStateChange = [this, &button, start]
         {
             if (button.isDown())

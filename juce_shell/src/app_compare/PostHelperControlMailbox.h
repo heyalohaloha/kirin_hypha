@@ -30,12 +30,16 @@ public:
         const auto current = owner.load(std::memory_order_acquire);
         if (! current)
             return PostAppRequestResult::unavailable;
-        const std::unique_lock<std::mutex> lock(gate, std::try_to_lock);
-        if (! lock)
+        const bool stopping = action == PostAppAction::stop || action == PostAppAction::returnToA;
+        // A stop is never lost to a moment of contention (Astra 12-13 A-2): the worker holds the
+        // gate only for a few field copies with no I/O, so the message thread may wait for it.
+        std::unique_lock<std::mutex> lock(gate, std::defer_lock);
+        if (stopping)
+            lock.lock();
+        else if (! lock.try_lock())
             return PostAppRequestResult::busy;
         if (owner.load(std::memory_order_acquire) != current)
             return PostAppRequestResult::unavailable;
-        const bool stopping = action == PostAppAction::stop || action == PostAppAction::returnToA;
         if (queued && ! stopping)
             return PostAppRequestResult::busy;
         queued = Request {action, current}; // a safety stop supersedes an unconsumed start

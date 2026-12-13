@@ -378,7 +378,7 @@ void KirinHyphaEditor::refreshObservatory()
     observatoryView.setShortTermLoudness (processorRef.useShortTermLoudness());
     const auto pairStatus = processorRef.pairStatus();
     if (observatoryView.measureLiveSelected() && ! comparisonHidden && measureFileRequest == 0)
-        refreshMeasureSound (frameAvailable && ! retainPacket ? &frame : nullptr, pairStatus);
+        refreshMeasureSound (frameAvailable ? &frame : nullptr, pairStatus);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (isPost)
         refreshReferenceAudition (frame, frameAvailable, pairStatus);
