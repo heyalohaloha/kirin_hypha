@@ -438,6 +438,8 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     if (! disclosureBlocked && mode == Mode::automatic)
         return paintAuto (g, context, view, MeasureLayout (area));
     if (! disclosureBlocked && mode == Mode::signal && ! compare
+        && paintSeries (g, context, view.signal, MeasureLayout (area))) return;
+    if (! disclosureBlocked && mode == Mode::signal && ! compare
         && ((view.signal.viewingPlan && view.signal.selection.usable())
             || (ab == nullptr || (ab->current_count == 0 && ab->current_harmonics.measured_mask == 0))))
         return paintSignal (g, context, view.signal, MeasureLayout (area), caption);
@@ -498,3 +500,4 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
 #include "measure/AutoTerrainPainter.cpp"
 #include "measure/AutoInventoryPainter.cpp"
 #include "measure/SignalPlanPainter.cpp"
+#include "measure/SignalResultPainter.cpp"
