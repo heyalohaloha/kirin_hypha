@@ -136,6 +136,7 @@ void KirinHyphaEditor::timerCallback()
         dropWaitingRequests();
         syncAnalysisDemand();
        #endif
+        observatoryView.syncProductPanel (false);
         observatoryView.setPreTestSignal (0, {}, {});
         observatoryView.setSignalControls (0, false);
         observatoryView.invalidateFinishedSound();
@@ -161,6 +162,7 @@ void KirinHyphaEditor::timerCallback()
     if (measureShown) observatoryView.restoreMeasureMode (processorRef.measureModePreference());
     const bool measureMayDisclose = measureShown && ! informationBlockedByBlind();
     observatoryView.setMeasureDisclosureBlocked (measureShown && ! measureMayDisclose);
+    observatoryView.syncProductPanel (measureMayDisclose);
     const auto filePresentation = measureMayDisclose && observatoryView.measureFilePresented()
         ? processorRef.measureFilePresentation() : 0;
     // SOUND must present a token together with its matching numbers, never on its own.
@@ -205,9 +207,11 @@ void KirinHyphaEditor::timerCallback()
         }
         observatoryView.setMeasureStatusCaption (status);
     }
+    else if (measureMayDisclose && observatoryView.autoPresented())
+        observatoryView.setSignalControls (processorRef.signalUserGeneration(), processorRef.signalUserCanStart());
     else
         observatoryView.setSignalControls (0, false);
-    if (! measureMayDisclose || observatoryView.measureResponsePresented())
+    if (! measureMayDisclose || ! observatoryView.measureLiveSelected())
         observatoryView.setMeasureSound ({}, {}, {});
     if (measureMayDisclose && observatoryView.measureResponsePresented())
     {

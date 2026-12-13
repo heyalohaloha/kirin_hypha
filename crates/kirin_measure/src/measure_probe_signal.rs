@@ -69,6 +69,7 @@ pub enum ProbeError {
 #[derive(Debug)]
 pub struct ProbeTable {
     samples: Box<[f32]>,
+    right: Option<Box<[f32]>>,
     sync_frames: usize,
     rate_hz: u32,
 }
@@ -91,11 +92,21 @@ impl ProbeTable {
         let high = f64::from(rate_hz) * RESPONSE_SWEEP_RATE_FRACTION;
         chirp(&mut samples, rate_hz, 100.0, high, 0.005);
         set_peak(&mut samples, f64::from(peak_cdbfs) / 100.0)?;
-        Ok(Self { samples, sync_frames, rate_hz })
+        Ok(Self {
+            samples,
+            right: None,
+            sync_frames,
+            rate_hz,
+        })
     }
 
     pub fn samples(&self) -> &[f32] {
         &self.samples
+    }
+
+    /// None denotes a legacy mono table copied to each admitted lane.
+    pub fn right_samples(&self) -> Option<&[f32]> {
+        self.right.as_deref()
     }
 
     /// Non-RT proof of the exact f32 program and its clock/layout parameters.
@@ -107,6 +118,12 @@ impl ProbeTable {
         hash.update((self.samples.len() as u64).to_le_bytes());
         for sample in self.samples.as_ref() {
             hash.update(sample.to_le_bytes());
+        }
+        if let Some(right) = self.right_samples() {
+            hash.update(b"hypha:stereo:v1");
+            for sample in right {
+                hash.update(sample.to_le_bytes());
+            }
         }
         hash.finalize().into()
     }
@@ -125,6 +142,11 @@ impl ProbeTable {
                 .iter()
                 .map(|sample| ((f64::from(*sample) * gain) as f32).clamp(-cap, cap))
                 .collect(),
+            right: self.right_samples().map(|lane| {
+                lane.iter()
+                    .map(|sample| ((f64::from(*sample) * gain) as f32).clamp(-cap, cap))
+                    .collect()
+            }),
             sync_frames: self.sync_frames,
             rate_hz: self.rate_hz,
         })
@@ -232,6 +254,7 @@ impl ProbePlan<'_> {
         }
         Ok(ProbeTable {
             samples: samples.into_boxed_slice(),
+            right: None,
             sync_frames: sync_frames as usize,
             rate_hz: self.rate_hz,
         })
@@ -304,3 +327,6 @@ fn pink(samples: &mut [f32], mut seed: u64) {
 
 #[cfg(test)]
 mod tests;
+
+#[path = "measure_stimulus_program.rs"]
+pub mod program;

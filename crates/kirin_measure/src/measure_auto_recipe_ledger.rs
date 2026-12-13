@@ -13,7 +13,7 @@ use crate::measure_result_owner::{
 };
 use std::num::NonZeroU32;
 
-const MAX_RECIPES: usize = 64;
+pub(super) const MAX_RECIPES: usize = 64;
 // Keep the full single-sweep grids for PRE, POST, difference, phase, and
 // delay in addition to the original budget for independent small recipes.
 // These are raw measurements, not the smaller display-grid approximation.

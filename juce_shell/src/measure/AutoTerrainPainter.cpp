@@ -1,0 +1,230 @@
+// Included once by HyphaMeasurePainter.cpp (shared product and headless renderer).
+#include "MeasureLayout.h"
+#include "../HyphaTextStyle.h"
+#include "../HyphaLanguage.h"
+#include <array>
+#include <cmath>
+namespace hypha::measure_face
+{
+namespace plot
+{
+const juce::Colour gold { 0xffedcf96 }, muted { 0xffb1a590 }, cyan { 0xff69d9de };
+const juce::Colour pre { 0xff968c80 }, blueGrey { 0xff8a94a6 };
+const juce::Colour grid { 0xff453c30 }, paper { 0xff100e0b };
+juce::String localStatus (const juce::String& text)
+{
+    for (const juce::String key : { "TAIL ACTIVE", "STOP", "POST MUTE", "CHECKING", "PRESS", "STANDBY" })
+        if (text == key || text.startsWith (key + " "))
+            return i18n::tr (key) + text.substring (key.length());
+    return text;
+}
+void label (juce::Graphics& g, const presentation::Context& c, const juce::String& text,
+            Box bounds, juce::Colour ink, float size, juce::Justification align = juce::Justification::centredLeft)
+{
+    if (bounds.isEmpty()) return;
+    g.setColour (ink);
+    g.setFont (labelFont (c, typography::TextRole::readout, typography::Composition::visualization)
+               .withHeight (juce::jmax (12.0f, size)));
+    text_style::drawEllipsized (g, text, bounds, align);
+}
+void surface (juce::Graphics& g, Box r)
+{
+    g.setGradientFill (juce::ColourGradient (juce::Colour { 0xff211b13 }, r.getCentre().toFloat(),
+                                             paper, r.getTopLeft().toFloat(), true));
+    g.fillRoundedRectangle (r.toFloat(), 5.0f);
+}
+juce::String number (double value, int decimals = 1)
+{
+    if (! std::isfinite (value)) return juce::String::fromUTF8 (u8"—");
+    if (std::abs (value) < 0.5 * std::pow (10.0, -decimals)) value = 0.0;
+    return juce::String (value, decimals);
+}
+void line (juce::Graphics& g, Dot a, Dot b, juce::Colour colour, float width = 1.0f)
+{
+    g.setColour (colour);
+    g.drawLine (juce::Line<float> { a, b }, width);
+}
+
+struct Terrain
+{
+    Box box;
+    int rangeDb = 3;
+    Terrain (Box b, const AutoSnapshot& snapshot) : box (b)
+    {
+        for (const auto& p : snapshot.points)
+            if (visible (p, snapshot))
+                rangeDb = juce::jmax (rangeDb, int (3.0 * std::ceil (juce::jmin (300.0, std::abs (p.delta)) / 3.0)));
+    }
+    static bool visible (const ObservedPoint& p, const AutoSnapshot& a)
+    {
+        if (! p.selectable() || p.selection.origin.run != a.run || p.selection.family != "LEVEL x FREQ") return false;
+        const auto& step = p.selection.segments[p.selection.focus];
+        return step.hz >= 20 && step.hz <= 22000 && step.peakDbfs >= -60 && step.peakDbfs <= 0;
+    }
+    Dot project (double hz, double level, double change) const noexcept
+    {
+        const auto u = float (std::log10 (hz / 20.0) / 3.0);
+        const auto v = float ((60.0 + level) / 60.0);
+        const auto z = float (juce::jlimit (0.0, 1.0, std::abs (change) / rangeDb));
+        return { float (box.getX()) + float (box.getWidth()) * (0.81f * u + 0.16f * v),
+                 float (box.getY()) + float (box.getHeight()) * (0.39f - 0.135f * u + 0.60f * v - 0.245f * z) };
+    }
+    Dot project (const ObservedPoint& p) const noexcept
+    {
+        const auto& step = p.selection.segments[p.selection.focus];
+        return project (step.hz, step.peakDbfs, p.delta);
+    }
+};
+void terrain (juce::Graphics& g, const presentation::Context& c, const AutoSnapshot& a, Box chart)
+{
+    const Terrain plane (chart, a);
+    const auto axis = [&] (double hz, double level) { return plane.project (hz, level, 0.0); };
+    for (int level = -60; level <= 0; level += 6)
+    {
+        const auto left = axis (20, level);
+        line (g, left, axis (20000, level), grid.withAlpha (0.7f));
+        if (level % 12 == 0)
+            label (g, c, juce::String (level), { int (left.x) - 41, int (left.y) - 9, 35, 18 },
+                   muted, 13, juce::Justification::centredRight);
+    }
+    for (const int hz : { 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 })
+    {
+        const auto bottom = axis (hz, 0);
+        line (g, axis (hz, -60), bottom, grid.withAlpha (0.65f));
+        if (hz == 20 || hz == 100 || hz == 1000 || hz == 10000 || hz == 20000)
+            label (g, c, hz < 1000 ? juce::String (hz) : juce::String (hz / 1000) + "k",
+                   { int (bottom.x) - 16, int (bottom.y) + 2, 32, 18 }, muted, 13, juce::Justification::centred);
+    }
+    label (g, c, "dBFS", { chart.getX() - 34, chart.getY(), 55, 20 }, muted, 13);
+    label (g, c, "Hz", { chart.getRight() + 8, chart.getBottom() - 38, 30, 20 }, muted, 13);
+    label (g, c, juce::String::fromUTF8 (u8"|Δ|  ") + juce::String (plane.rangeDb) + " dB",
+           { chart.getRight() - 70, chart.getY(), 102, 20 }, cyan, 13, juce::Justification::centredRight);
+    if (chart.getHeight() >= 240 && chart.getWidth() >= 300)
+    {
+        const auto x = chart.getRight() + 4;
+        const auto top = chart.getY() + 24;
+        for (int j = 0; j < 30; ++j)
+        {
+            g.setColour (cyan.withAlpha (0.11f + 0.55f * (1.0f - float (j) / 29.0f)));
+            g.fillRect (x, top + j * 3, 6, 3);
+        }
+        label (g, c, juce::String (plane.rangeDb), { x + 9, top - 5, 26, 14 }, cyan, 12);
+        label (g, c, "0", { x + 9, top + 80, 26, 14 }, muted, 12);
+    }
+    // Only observed adjacent corners form surfaces. A sparse or missing observation
+    // leaves an actual break; no interpolated location is a result identity.
+    std::array<std::array<const ObservedPoint*, 61>, 41> lattice {};
+    std::array<std::array<bool, 61>, 41> holes {};
+    for (const auto& p : a.points)
+    {
+        if (p.selection.origin.run != a.run || p.selection.family != "LEVEL x FREQ"
+            || p.selection.focus >= p.selection.segments.size()) continue;
+        const auto& step = p.selection.segments[p.selection.focus];
+        if (! (step.hz >= 20 && step.hz <= 22000 && step.peakDbfs >= -60 && step.peakDbfs <= 0)) continue;
+        const auto x = std::size_t (std::lround (std::log2 (step.hz / 20.0) * 6.0));
+        const auto y = std::size_t (std::lround ((step.peakDbfs + 60.0) / 1.5));
+        if (x > 60 || y > 40) continue;
+        if (lattice[y][x] || ! Terrain::visible (p, a)) holes[y][x] = true;
+        lattice[y][x] = holes[y][x] ? nullptr : &p;
+    }
+    for (std::size_t y = 0; y < lattice.size(); ++y)
+        for (std::size_t x = 0; x < lattice[y].size(); ++x)
+        {
+            const auto* p = lattice[y][x];
+            if (p == nullptr) continue;
+            const auto pos = plane.project (*p);
+            if (p->varying)
+            {
+                const auto& step = p->selection.segments[p->selection.focus];
+                line (g, plane.project (step.hz, step.peakDbfs, p->low),
+                         plane.project (step.hz, step.peakDbfs, p->high), cyan.withAlpha (0.42f), 3.0f);
+                continue;
+            }
+            const auto nearest = [&] (std::size_t dx, std::size_t dy) -> std::size_t {
+                for (std::size_t k = 1; k <= 4 && dx * k <= x && dy * k <= y; ++k)
+                {
+                    if (holes[y - k * dy][x - k * dx]) break;
+                    const auto* q = lattice[y - k * dy][x - k * dx];
+                    if (q != nullptr) return q->varying ? 0 : k;
+                    if ((dx && (x - k) % 2 == 0) || (dy && (y - k) % 4 == 0)) break;
+                }
+                return 0;
+            };
+            auto dx = nearest (1, 0), dy = nearest (0, 1);
+            const float strength = float (juce::jmin (1.0, std::abs (p->delta) / plane.rangeDb));
+            bool blocked = false;
+            if (dx && dy)
+                for (auto v = y - dy; v <= y; ++v)
+                    for (auto u = x - dx; u <= x; ++u)
+                        blocked |= holes[v][u] || (lattice[v][u] && lattice[v][u]->varying);
+            if (dx && dy && ! blocked && lattice[y - dy][x - dx] && ! lattice[y - dy][x - dx]->varying)
+            {
+                juce::Path cell;
+                cell.startNewSubPath (pos);
+                cell.lineTo (plane.project (*lattice[y][x - dx]));
+                cell.lineTo (plane.project (*lattice[y - dy][x - dx]));
+                cell.lineTo (plane.project (*lattice[y - dy][x]));
+                cell.closeSubPath();
+                g.setColour (cyan.withAlpha (0.11f + strength * 0.55f));
+                g.fillPath (cell);
+                // Isolines are decoration only, never part of the selection map.
+                const ObservedPoint* corners[] { p, lattice[y][x - dx], lattice[y - dy][x - dx], lattice[y - dy][x] };
+                for (int band = 1; band < 8; ++band)
+                {
+                    const double height = plane.rangeDb * band / 8.0;
+                    std::array<Dot, 4> crossing {};
+                    int count = 0;
+                    for (int k = 0; k < 4; ++k)
+                    {
+                        const auto& from = *corners[k];
+                        const auto& to = *corners[(k + 1) % 4];
+                        const auto a0 = std::abs (from.delta), a1 = std::abs (to.delta);
+                        if ((a0 < height) == (a1 < height)) continue;
+                        const auto start = plane.project (from);
+                        crossing[std::size_t (count++)] = start + (plane.project (to) - start)
+                            * float ((height - a0) / (a1 - a0));
+                    }
+                    if (count == 2) line (g, crossing[0], crossing[1], gold.withAlpha (0.65f), 1.0f);
+                }
+            }
+            if (dx) line (g, pos, plane.project (*lattice[y][x - dx]),
+                          cyan.withAlpha (p->refined ? 0.92f : 0.55f), p->refined ? 1.35f : 0.9f);
+            if (dy) line (g, pos, plane.project (*lattice[y - dy][x]), gold.withAlpha (0.25f), 0.85f);
+            const auto radius = p->refined ? 2.1f : 1.1f;
+            g.setColour (p->refined ? gold : cyan);
+            g.fillEllipse (pos.x - radius, pos.y - radius, 2 * radius, 2 * radius);
+        }
+}
+}
+std::optional<PointId> MeasurePresentation::hitTestResult (Dot pos, const MeasureLayout& layout) const
+{
+    if (layout.rail.toFloat().contains (pos))
+    {
+        const auto first = juce::jmax (0, page) * layout.pageSize();
+        const auto count = juce::jmin (layout.pageSize(), int (automatic.rows.size()) - first);
+        for (int i = 0; i < count; ++i)
+            if (layout.row (i, count).toFloat().contains (pos))
+            {
+                const auto id = automatic.rows[std::size_t (first + i)].origin;
+                if (automatic.lookup (id)) return id;
+                return {};
+            }
+    }
+    if (! layout.main.toFloat().contains (pos)) return {};
+    const plot::Terrain plane (layout.chart, automatic);
+    float best = 4.0f;
+    std::optional<PointId> hit;
+    for (const auto& p : automatic.points)
+    {
+        if (! plot::Terrain::visible (p, automatic)) continue;
+        const auto d = plane.project (p).getDistanceFrom (pos);
+        if (d < best)
+        {
+            best = d;
+            hit = p.selection.origin;
+        }
+        else if (std::abs (d - best) < 0.001f) hit.reset();
+    }
+    return hit && automatic.lookup (*hit) ? hit : std::nullopt;
+}
+}

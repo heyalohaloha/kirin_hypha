@@ -1,0 +1,88 @@
+#include "MeasureLayout.h"
+namespace hypha::measure_face
+{
+namespace plot
+{
+const char* waveName (Wave w)
+{
+    switch (w)
+    {
+        case Wave::sine:      return "SINE";
+        case Wave::sweep:     return "SWEEP";
+        case Wave::twoTone:   return "2-TONE";
+        case Wave::pink:      return "PINK";
+        case Wave::chirp:     return "CHIRP";
+        case Wave::step:      return "STEP";
+        case Wave::burst:     return "BURST";
+        case Wave::silence:   return "SILENCE";
+        case Wave::impulse:   return "IMPULSE";
+        case Wave::multi:     return "MULTI";
+    }
+    return "";
+}
+}
+void paintSignal (juce::Graphics& g, const presentation::Context& c, const SignalSnapshot& snapshot,
+                  const MeasureLayout& layout, const juce::String& fallback)
+{
+    using namespace plot;
+    const auto& s = snapshot.selection;
+    const auto caption = snapshot.status.isNotEmpty() ? localStatus (snapshot.status) : fallback;
+    auto top = layout.header;
+    if (! s.usable())
+    {
+        label (g, c, "SIGNAL PLAN", top, gold, 15);
+        text_style::draw (g, caption.isEmpty() ? juce::String ("SIGNAL measurement is not ready") : caption,
+                          layout.main.getUnion (layout.rail), c, typography::TextRole::status,
+                          juce::Justification::centred, 2);
+        return;
+    }
+    label (g, c, i18n::tr ("SIGNAL PLAN") + "    dBFS / s", top.removeFromLeft (198), gold, 16);
+    label (g, c, s.family, top.removeFromRight (layout.rail.getWidth()), gold, 14);
+    label (g, c, caption, top, muted, 13, juce::Justification::centred);
+    if (layout.chart.getWidth() < 150 || layout.chart.getHeight() < 52) return;
+    surface (g, layout.main);
+    auto chart = layout.chart.withTrimmedBottom (14);
+    const auto x = [&] (double f) { return float (chart.getX()) + float (chart.getWidth()) * float (f); };
+    int floorDb = -60;
+    for (const auto& step : s.segments)
+        if (step.wave != Wave::silence && step.peakDbfs < floorDb)
+            floorDb = int (12.0 * std::floor (juce::jmax (-120.0, step.peakDbfs) / 12.0));
+    const auto y = [&] (double db) {
+        return float (chart.getY()) + float (chart.getHeight()) * float (juce::jlimit (0.0, 1.0, db / floorDb));
+    };
+    for (int db = 0; db >= floorDb; db -= 12)
+    {
+        line (g, { x (0), y (db) }, { x (1), y (db) }, grid);
+        label (g, c, juce::String (db), { chart.getX() - 41, int (y (db)) - 9, 34, 18 },
+               muted, 13, juce::Justification::centredRight);
+    }
+    double total = 0, elapsed = 0;
+    for (const auto& step : s.segments) total += double (step.frames) / s.sampleRate;
+    for (std::size_t i = 0; i < s.segments.size(); ++i)
+    {
+        const auto& step = s.segments[i];
+        const auto start = elapsed;
+        elapsed += double (step.frames) / s.sampleRate;
+        const auto l = x (start / total), r = x (elapsed / total);
+        const auto ink = i == s.focus ? cyan : gold;
+        line (g, { l, y (0) }, { l, y (floorDb) }, grid);
+        if (step.wave != Wave::silence)
+        {
+            const auto h = y (step.peakDbfs);
+            g.setGradientFill (juce::ColourGradient (ink.withAlpha (0.3f), l, h, ink.withAlpha (0.04f), l, y (floorDb), false));
+            g.fillRect (juce::Rectangle<float> (l, h, r - l, y (floorDb) - h));
+            line (g, { l, h }, { r, h }, ink, 2);
+        }
+        const Box name { int (l), chart.getBottom() + 1, int (r - l), 18 };
+        if (r - l >= 46) label (g, c, waveName (step.wave), name, ink, 13, juce::Justification::centred);
+        if (r - l >= 95)
+            label (g, c, number (start, 2) + " - " + number (elapsed, 2) + " s", name.translated (0, 16),
+                   muted, 12, juce::Justification::centred);
+    }
+    const auto& focus = s.segments[s.focus];
+    card (g, c, layout.row (0, 3), "TOTAL", number (total, 2) + " s");
+    card (g, c, layout.row (1, 3), "CURRENT", waveName (focus.wave));
+    card (g, c, layout.row (2, 3), "LEVEL", focus.wave == Wave::silence ? juce::String::fromUTF8 (u8"—")
+                                                                          : number (focus.peakDbfs) + " dBFS");
+}
+}
