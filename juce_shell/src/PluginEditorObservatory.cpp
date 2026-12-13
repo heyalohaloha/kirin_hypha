@@ -8,6 +8,34 @@
 #include "PluginEditorObservatoryW5.h"
 
 #include <algorithm>
+#include <utility>
+namespace hypha::measure_face
+{
+template<class Processor, class Panel, class Allowed>
+auto bindProductUi (Processor& p, Panel& panel, Allowed allowed, int)
+ -> decltype (p.requestProductMeasurement (std::declval<const ProductRequest&>()),
+              p.prepareProductPlan (std::declval<const SignalSelection&>()),
+              p.readProductSnapshots (std::declval<AutoSnapshot&>(), std::declval<SignalSnapshot&>()), void())
+{
+    panel.onMeasureRequest = [&p, &panel, allowed] (const ProductRequest& r) {
+        if (! allowed() || ! r.generation || r.generation != p.signalUserGeneration()
+            || ! p.signalUserCanStart() || panel.measureFileModeGeneration() != r.revision) return false;
+        if (r.automatic ? (! panel.autoPresented() || r.signal.has_value())
+                        : (! panel.measureResponsePresented() || ! r.signal || ! r.signal->usable()))
+            return false;
+        return p.requestProductMeasurement (r);
+    };
+    panel.onPlanChange = [&p, allowed] (const SignalSelection& plan) {
+        if (allowed() && plan.usable()) p.prepareProductPlan (plan);
+    };
+    panel.readProductSnapshots = [&p] (AutoSnapshot& a, SignalSnapshot& s) {
+        return p.readProductSnapshots (a, s);
+    };
+}
+template<class Processor, class Panel, class Allowed>
+void bindProductUi (Processor&, Panel&, Allowed, long) {} // UI branch before sig integration
+}
+
 #include <cstddef>
 
 using hypha::COL_LED_BLUE;
@@ -46,6 +74,16 @@ void KirinHyphaEditor::configureMeterContext()
     {
         observatoryView.setScaleMode (scale);
         processorRef.setScaleModePreference (scale);
+    };
+    // Never forward an AUTO / exact plan request to the older unparameterised Start.
+    // All three ports must exist together before the editor can enable product actions.
+    if (isPost)
+        hypha::measure_face::bindProductUi (processorRef, observatoryView, [this] {
+            return isVisible() && (getPeer() == nullptr || isShowing()) && ! informationBlockedByBlind();
+        }, 0);
+    observatoryView.onExpandMeasure = [this] {
+        if (getWidth() < 900 && sizeConstrainer.getMaximumWidth() >= 900)
+            setSize (900, 600);
     };
     observatoryView.onSignalRequest = [this] (bool start, auto generation, auto revision)
     {

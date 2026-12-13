@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "kirin_hypha_measure_display_ffi.h"
 #include "HyphaPresentationContext.h"
+#include "measure/MeasureLayout.h"
 
 namespace hypha::measure_face
 {
@@ -29,5 +30,5 @@ void paint (juce::Graphics&, juce::Rectangle<int>, bool sound, bool signal,
             const KirinMeasureSoundView&, const juce::String& soundMissing,
             const KirinMeasureAbView* = nullptr, std::uint8_t abStatus = KIRIN_MEASURE_AB_UNAVAILABLE,
             bool compare = false, bool disclosureBlocked = false, bool resultCanBeSaved = false,
-            const juce::String& soundTime = {});
+            const juce::String& soundTime = {}, const MeasurePresentation* = nullptr);
 }

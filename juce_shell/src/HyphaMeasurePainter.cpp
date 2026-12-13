@@ -408,17 +408,15 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
             const presentation::Context& context, const juce::String& caption,
             const KirinMeasureSoundView& soundView, const juce::String& soundMissing,
             const KirinMeasureAbView* ab, std::uint8_t abStatus, bool compare, bool disclosureBlocked, bool resultCanBeSaved,
-            const juce::String& soundTime)
+            const juce::String& soundTime, const MeasurePresentation* session)
 {
     auto area = body.reduced (8);
     auto actions = area.removeFromTop (32).removeFromTop (26);
     actions.removeFromRight (modeControlWidth (actions.getWidth()));
-    if (! disclosureBlocked && ! signal && soundView.count != 0)
+    if (! disclosureBlocked && sound && soundView.count != 0)
     {
         g.setColour (juce::Colour { 0xffe0bd7e });
-        if (! sound)
-            drawLabel (g, context, TextRole::status, "Save in SOUND", actions, juce::Justification::centredLeft);
-        else if (resultCanBeSaved)
+        if (resultCanBeSaved)
         {
             actions.removeFromLeft (110);
             if (actions.getWidth() >= 125)
@@ -435,21 +433,27 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     g.setColour (juce::Colour { 0xff756c5c });
     g.drawRoundedRectangle (area.toFloat().reduced (0.5f), 5.0f, 1.0f);
     const auto mode = selectedMode (sound, signal);
-    const auto* name = mode == Mode::sound ? "SOUND" : mode == Mode::signal ? "SIGNAL" : "AUTO";
+    static const MeasurePresentation empty;
+    const auto& view = session != nullptr ? *session : empty;
+    if (! disclosureBlocked && mode == Mode::automatic)
+        return paintAuto (g, context, view, MeasureLayout (area));
+    if (! disclosureBlocked && mode == Mode::signal && ! compare
+        && ((view.signal.viewingPlan && view.signal.selection.usable())
+            || (ab == nullptr || (ab->current_count == 0 && ab->current_harmonics.measured_mask == 0))))
+        return paintSignal (g, context, view.signal, MeasureLayout (area), caption);
+    const auto* name = mode == Mode::sound ? "SOUND" : "SIGNAL";
     g.setColour (juce::Colour { 0xffeee5d6 });
     auto heading = area.removeFromTop (24).reduced (8, 0);
-    const bool showSignalHint = mode == Mode::signal && ! compare && ! resultCanBeSaved
-        && (ab == nullptr || (ab->current_count == 0 && ab->current_harmonics.measured_mask == 0));
     // At the smallest sizes the selected tab already names the mode.
     const auto font = labelFont (context, TextRole::status, typography::Composition::visualization);
     auto readout = caption;
     if (! signal && text_style::shownWidth (font, readout) > heading.getWidth())
         readout = readout.replace ("   ", " ").replace ("  ", " ");
-    if (disclosureBlocked || compare || showSignalHint || readout.isEmpty()
+    if (disclosureBlocked || compare || readout.isEmpty()
         || text_style::shownWidth (font, readout) + 85.0f <= heading.getWidth())
         drawLabel (g, context, TextRole::sectionTitle, name, heading.removeFromLeft (70),
                    juce::Justification::centredLeft);
-    if (! disclosureBlocked && ! compare && ! showSignalHint && readout.isNotEmpty())
+    if (! disclosureBlocked && ! compare && readout.isNotEmpty())
     {
         const bool wrap = ! signal && text_style::shownWidth (font, readout) > heading.getWidth();
         if (wrap)
@@ -463,13 +467,6 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     {
         drawLabel (g, context, TextRole::status, "Available after Blind Compare",
                    area, juce::Justification::centred, 2);
-        return;
-    }
-    if (showSignalHint)
-    {
-        drawLabel (g, context, TextRole::status,
-                   caption.isEmpty() ? juce::String ("SIGNAL measurement is not ready") : caption,
-                   area.reduced (6, 0), juce::Justification::centred, 2);
         return;
     }
     if (mode == Mode::signal)
@@ -493,7 +490,11 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
         else
             paintEmptySignal (g, area, context, !haveHarmonics, resultCanBeSaved);
     }
-    else paintSound (g, area, context, soundView,
+    else if (mode == Mode::sound) paintSound (g, area, context, soundView,
                      soundMissing.isEmpty() ? juce::String ("Waiting for POST. Check playback") : soundMissing);
 }
 }
+// Keep one translation unit across all four existing renderer targets.
+#include "measure/AutoTerrainPainter.cpp"
+#include "measure/AutoInventoryPainter.cpp"
+#include "measure/SignalPlanPainter.cpp"
