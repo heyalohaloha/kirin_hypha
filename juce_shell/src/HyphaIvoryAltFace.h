@@ -144,14 +144,25 @@ inline void paintBand (juce::Graphics& g, ivory::Plate plate, float from, float 
                   juce::PathStrokeType (4.4f), plate.transform());
 }
 
-inline void paintCompanion (juce::Graphics& g, ivory::Plate plate, float normalized, juce::Colour colour)
+inline void paintCompanion (juce::Graphics& g, ivory::Plate plate, float normalized, juce::Colour colour,
+                            bool withShadow = false)
 {
     if (plate.area.isEmpty()) return;
     const auto angle = ivory::angleDegrees (normalized);
     const juce::Graphics::ScopedSaveState saved (g);
     g.reduceClipRegion (plate.map (ivory::window).getSmallestIntegerContainer());
+    const auto from = ivory::radial (angle, 44.0f), to = ivory::radial (angle, 149.0f);
+    if (withShadow)
+    {
+        const juce::Point<float> offset (4.0f, 3.0f);
+        const juce::Line<float> shadow (plate.map (from + offset), plate.map (to + offset));
+        g.setColour (juce::Colour (40, 26, 6).withAlpha (0.08f));
+        g.drawLine (shadow, 3.0f * plate.scale());
+        g.setColour (juce::Colour (40, 26, 6).withAlpha (0.16f));
+        g.drawLine (shadow, 1.5f * plate.scale());
+    }
     g.setColour (colour);
-    g.drawLine ({ plate.map (ivory::radial (angle, 44.0f)), plate.map (ivory::radial (angle, 149.0f)) },
+    g.drawLine ({ plate.map (from), plate.map (to) },
                  juce::jmax (0.75f, 1.25f * plate.scale()));
 }
 

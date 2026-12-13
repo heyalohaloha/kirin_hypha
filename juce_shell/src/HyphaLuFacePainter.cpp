@@ -266,9 +266,9 @@ static void paintIvoryLuLive (juce::Graphics& g, juce::Rectangle<int> bounds, co
     }
     if (!isPre)
     {
-        if (std::isfinite (view.reading.pre)) ivory_alt::paintCompanion (g, left, view.pre, juce::Colour (ivory_alt::companionPre));
+        if (std::isfinite (view.reading.pre)) ivory_alt::paintCompanion (g, left, view.pre, juce::Colour (ivory_alt::companionPre), true);
         if (std::isfinite (view.reading.samePlace))
-            ivory_alt::paintCompanion (g, left, view.samePlace, juce::Colour (ivory_alt::companionRef));
+            ivory_alt::paintCompanion (g, left, view.samePlace, juce::Colour (ivory_alt::companionRef), true);
         hybrid_vu::ivory::paintNeedle (g, right, view.integrated, std::isfinite (view.integratedLu));
     }
     hybrid_vu::ivory::paintNeedle (g, left, view.own, std::isfinite (view.reading.own));
@@ -360,11 +360,15 @@ static void paintIvoryLuLive (juce::Graphics& g, juce::Rectangle<int> bounds, co
                 if (std::isfinite (view.reading.pre)) entries.push_back ({ "PRE", Needle::pre });
                 if (std::isfinite (view.reading.samePlace)) entries.push_back ({ "REF", Needle::samePlace });
                 const auto wanted = legendWidth (font, entries);
-                const auto legend = ivory_alt::footerCell (footer, layout.plates[1], wanted);
+                const auto legend = ivory_alt::footerCell (footer, layout.plates[0], wanted);
                 if (! legend.isEmpty())
                 {
-                    footer.setRight (legend.getX());
                     paintLegend (g, legend, entries, context, trace, true);
+                    const auto before = footer.withRight (juce::jmax (footer.getX(), legend.getX() - 4.0f));
+                    const auto after = footer.withLeft (juce::jmin (footer.getRight(), legend.getRight() + 4.0f));
+                    const auto songWidth = ivory_alt::songNameFont (font, song).getStringWidthFloat (song) + 2.0f;
+                    footer = before.getWidth() >= songWidth || before.getWidth() >= after.getWidth()
+                        ? before : after;
                 }
                 row (song, footer, juce::Justification::centredLeft, true);
             }

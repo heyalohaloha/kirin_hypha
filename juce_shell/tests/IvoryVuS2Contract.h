@@ -9,7 +9,8 @@ namespace hypha::tests::ivory_vu_s2
 namespace vu = hybrid_vu;
 
 inline juce::Image paintSample (const vu::State& state, juce::Rectangle<int> bounds,
-                                metric_needle::Face face, bool valid)
+                                metric_needle::Face face, bool valid,
+                                std::vector<vu::lu_face::TextBox>* trace = nullptr)
 {
     juce::Image image (juce::Image::ARGB, bounds.getWidth(), bounds.getHeight(), true);
     juce::Graphics g (image);
@@ -28,7 +29,7 @@ inline juce::Image paintSample (const vu::State& state, juce::Rectangle<int> bou
         auto data = lu_needle::reading (facts, window, valid ? -15.0 : lu_needle::nan, pre ? lu_needle::nan : 3.5);
         vu::lu_face::Frame view { state, facts, window, data, lu_needle::normalized (data.own),
             lu_needle::normalized (data.pre), lu_needle::normalized (data.samePlace), -2.0, lu_needle::normalized (-2.0) };
-        vu::lu_face::paint (g, bounds, view);
+        vu::lu_face::paint (g, bounds, view, trace);
     }
     else
     {
@@ -42,7 +43,9 @@ inline juce::Image paintSample (const vu::State& state, juce::Rectangle<int> bou
         frame.median = 13.0;
         frame.band = { 9.0, 16.0 };
         frame.song = i18n::current() == i18n::Language::japanese ? u8"テスト曲" : "Synthetic song";
-        metric_face::paintIvoryMetric (g, bounds, state, frame);
+        metric_needle::FrameUpdate admission;
+        admission.replace (frame);
+        metric_face::paintIvoryMetric (g, bounds, state, admission.current());
     }
     return image;
 }
@@ -105,6 +108,24 @@ void verify (const vu::State& original, Require&& require)
         const vu::State state { role, meter, original.watch, true, true, original.watchAvailable,
             false, false, {}, original.connectionColour, false,
             presentation::forEditor (preset.width, preset.height), -18, true, meter_material::Material::ivory };
+        if (!pre)
+        {
+            std::vector<vu::lu_face::TextBox> labels;
+            paintSample (state, bounds, metric_needle::Face::lu, true, &labels);
+            const auto findLabel = [&] (auto predicate) {
+                return std::find_if (labels.begin(), labels.end(),
+                                     [&] (const auto& box) { return predicate (box.text); });
+            };
+            const auto preLabel = findLabel ([] (const auto& label) { return label == "PRE"; });
+            const auto refLabel = findLabel ([] (const auto& label) { return label == "REF"; });
+            const auto song = findLabel ([] (const auto& label) { return label.startsWith ("0 = "); });
+            require (preLabel != labels.end() && refLabel != labels.end() && song != labels.end()
+                     && preLabel->area.getUnion (refLabel->area).contains (
+                         layout.plates[0].area.getCentreX(), preLabel->area.getCentreY())
+                     && preLabel->area.getY() >= layout.plates[0].area.getBottom()
+                     && !preLabel->area.intersects (song->area) && !refLabel->area.intersects (song->area),
+                     "Ivory LU companion labels identify the left dial without overlapping the reference song");
+        }
         for (const auto face : { metric_needle::Face::lu, metric_needle::Face::psr,
                                  metric_needle::Face::crest, metric_needle::Face::sharp })
         {
