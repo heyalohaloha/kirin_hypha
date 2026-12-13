@@ -221,6 +221,9 @@ void KirinHyphaProcessorBase::serviceProductSignal()
     EndpointIdentity e {};
     RunSpec request {};
     auto& h = e.host;
+    // Report only the first directly observed obstruction. This does not
+    // grant permission, and cannot replace a stop or an outstanding tail.
+    const char* reason = "BLOCKED HOST";
     const auto observe = [&]() -> bool {
         if (! writesEnabled.load() || ! signalMeasureCallback.passiveBlocks.read (
             h, hypha::live_compare::callbackWallNanos())) return false;
@@ -234,12 +237,14 @@ void KirinHyphaProcessorBase::serviceProductSignal()
         if (! put (h.os, productHost.osBuild) || ! put (h.arch, productHost.processArchitecture)
             || ! put (h.executable, productHost.name) || ! put (h.version, productHost.exactVersion)
             || ! put (e.build, HYPHA_SOURCE_COMMIT ":" HYPHA_SOURCE_STATE ":" JucePlugin_VersionString)) return false;
+        reason = "BLOCKED BUFFER";
         const auto buffer = readHostBuffer (h, nativeHostContext.reaper);
         if (! buffer.valid || ! buffer.frames || buffer.generation != h.prepare) return false;
         signalMeasureCallback.observedHostAt (buffer.observedAtNs);
         h.buffer = buffer.frames;
         h.deviceIdentity = buffer.deviceIdentity;
         e.route = buffer.route; e.topology = buffer.topology;
+        reason = "BLOCKED IDENTITY";
         {
             const juce::ScopedTryLock guard (handleLock);
             if (! guard.isLocked() || ! hyphaHandle || ! kirin_hypha_signal_identity (
@@ -250,6 +255,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
         if (! e.post || e.route == 2) return true;
         const auto mode = measureModePreference();
         if (mode != 0 && mode != 2) return false;
+        reason = "BLOCKED PAIR";
         hypha::local_blind::ExactPairBinding binding;
         if (! localBlindPairBinding (binding) || ! put (request.project, juce::String (binding.projectHash))
             || ! put (request.preId, juce::String (binding.preInstanceId))) return false;
@@ -271,6 +277,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             signalPlan.results.clear();
             productSnapshot.automatic.revision = ++productSnapshotRevision;
         }
+        reason = "BLOCKED PLAN";
         if (mode == 2 && (! productPlan || ! describe (*productPlan, h, request))) return false;
         return true;
     };
@@ -342,6 +349,13 @@ void KirinHyphaProcessorBase::serviceProductSignal()
     {
         stage = Stage::stopped;
         label = "STOP";
+    }
+    const auto mode = measureModePreference();
+    if (stage == Stage::idle && (mode == 0 || mode == 2) && (! valid || e.route != 2))
+    {
+        if (! valid) label = reason;
+        else if (outputStates() != 0) label = "BLOCKED OUTPUT";
+        else if (! present) label = "BLOCKED ADMISSION";
     }
     if (result.stage == stage && result.status == label && signal.status == label) return;
     result.status = label;
