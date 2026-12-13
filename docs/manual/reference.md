@@ -87,7 +87,8 @@ with the minus button.
 Targets saved by an earlier version while C was selected remain available in B's list when the project is reopened.
 
 Only one role sounds at a time. The A/B/C/V buttons change the sound; pages within Reference change only the
-display. Leaving Reference returns to A with a short fade and cancels pending playback. The selections remain,
+display. Switching from REFERENCE to another meter page, such as LEVEL, returns to A with a short
+fade and cancels pending playback. The selections remain,
 and reopening Reference does not start playback. Blind keeps its existing exit behavior. Choosing a different
 Check, Cue or Version changes only that role: if it was playing, it fades to A and plays the new choice with a new
 MATCH as soon as it is ready; the other roles keep playing. Choosing a different B song keeps the current song
@@ -96,6 +97,14 @@ The pressed row is selected at once and PLAYING moves when the new song is actua
 open, Hypha checks the listed songs ahead of a press, up to 8 songs and 1 GB. If a song cannot be prepared or
 matched, the current song keeps playing and the status line says why; the choice completes by itself when it can.
 Receiving or restoring settings never starts a role.
+
+**Compare your mix with another app.** If POST shows **Choose app** in REFERENCE, click it and
+choose the app you want to hear in the window that opens. Choosing an app doesn't start the comparison.
+Play your mix in the DAW and audio in the other app, then click **Start**. Wait for
+**Playing comparison audio.** Click **Stop** to return to your mix (A).
+
+If you can't select the app or start the comparison, read the message next to the controls.
+Check that the app is still open and that audio capture is allowed. Protected audio cannot be compared.
 
 **Level matching.** B and V follow A: every second Hypha measures A's gated loudness over the last
 10 seconds (BS.1770 gating of the 100 ms momentary history) and moves the audition copy toward
