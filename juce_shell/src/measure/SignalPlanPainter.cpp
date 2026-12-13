@@ -26,14 +26,17 @@ void paintSignal (juce::Graphics& g, const presentation::Context& c, const Signa
 {
     using namespace plot;
     const auto& s = snapshot.selection;
-    const auto caption = snapshot.status.isNotEmpty() ? localStatus (snapshot.status) : fallback;
+    const auto caption = snapshot.status.startsWith ("BLOCKED ") ? i18n::tr (MeasureLayout::blockText (snapshot.status))
+                       : snapshot.status.isNotEmpty() ? localStatus (snapshot.status) : fallback;
     auto top = layout.header;
     if (! s.usable())
     {
         label (g, c, "SIGNAL PLAN", top, gold, 15);
+        g.setColour (juce::Colour (0xffc9bba8));
+        g.setFont (labelFont (c, typography::TextRole::action).withHeight (14.f));
         for (int i = 0; i < 8; ++i)
-            label (g, c, MeasureLayout::displayFamily (MeasureLayout::familyAt (i)), layout.familyRow (i),
-                   muted, 13, juce::Justification::centred);
+            g.drawText (MeasureLayout::displayFamily (MeasureLayout::familyAt (i)), layout.familyRow (i),
+                        juce::Justification::centred, false);
         text_style::draw (g, caption.isEmpty() ? juce::String ("SIGNAL measurement is not ready") : caption,
                           layout.main.getUnion (layout.rail).withTrimmedLeft (layout.familyStrip().getWidth()), c, typography::TextRole::status,
                           juce::Justification::centred, 2);

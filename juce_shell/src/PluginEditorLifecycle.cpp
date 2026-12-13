@@ -174,11 +174,26 @@ void KirinHyphaEditor::timerCallback()
     const auto currentResult = observatoryView.acceptsMeasureFilePresentation (filePresentation);
     if (measureFileRequest != 0 && (! currentResult || measureFileChosenPresentation != filePresentation))
         cancelMeasureResultFile();
+    // Explanation only. The processor remains the sole admission authority.
+    const auto signalBlock = [&] () -> juce::String {
+        if (! isPost) return "BLOCKED POST";
+        const auto mode = processorRef.measureModePreference();
+        if (mode != 0u && mode != 2u) return "BLOCKED MODE";
+        if (! processorRef.signalUserGeneration()) return "BLOCKED ADMISSION";
+       #if defined (KIRIN_HYPHA_U07Q)
+        if (! processorRef.qualification.ready()) return "BLOCKED ADMISSION";
+        if ((processorRef.outputStates() & ~hypha::output_owner::bit (hypha::output_owner::State::signalMeasure)) != 0)
+            return "BLOCKED OUTPUT";
+       #else
+        if (processorRef.outputStates() != 0) return "BLOCKED OUTPUT";
+       #endif
+        return "BLOCKED CONTROL";
+    };
     if (measureMayDisclose && observatoryView.measureResponsePresented())
     {
         const auto generation = processorRef.signalUserGeneration();
         const bool ready = generation != 0 && processorRef.signalUserCanStart();
-        observatoryView.setSignalControls (generation, ready);
+        observatoryView.setSignalControls (generation, ready, ready ? juce::String() : signalBlock());
         juce::String status;
         switch (processorRef.measureViewState())
         {
@@ -203,7 +218,7 @@ void KirinHyphaEditor::timerCallback()
             status = generation == 0 ? juce::String ("Prepare SIGNAL in the menu")
                                      : processorRef.qualification.status();
            #else
-            status = generation == 0 ? "No approved test path. Use SOUND"
+            status = generation == 0 ? "This DAW setup is not yet verified"
                                      : ready ? "Press Start to send a test signal"
                                              : "End other playback and wait for silence";
            #endif
@@ -211,7 +226,10 @@ void KirinHyphaEditor::timerCallback()
         observatoryView.setMeasureStatusCaption (status);
     }
     else if (measureMayDisclose && observatoryView.autoPresented())
-        observatoryView.setSignalControls (processorRef.signalUserGeneration(), processorRef.signalUserCanStart());
+    {
+        const bool ready = processorRef.signalUserCanStart();
+        observatoryView.setSignalControls (processorRef.signalUserGeneration(), ready, ready ? juce::String() : signalBlock());
+    }
     else
         observatoryView.setSignalControls (0, false);
     if (! measureMayDisclose || ! observatoryView.measureLiveSelected())

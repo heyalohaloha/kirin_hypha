@@ -20,8 +20,11 @@ public:
     }
     std::function<bool (const measure_face::ProductRequest&)> onMeasureRequest;
     std::function<void (const measure_face::SignalSelection&)> onPlanChange;
+    juce::String pathBlock, controlBlock;
     void setMeasurePath (bool live, bool playing, bool paired)
     {
+        pathBlock = ! paired ? "BLOCKED PAIR" : ! live ? "BLOCKED CLOCK"
+                  : playing ? "BLOCKED PLAYING" : "BLOCKED ADMISSION";
         const auto state = i18n::tr (! live ? "DAW: NO CLOCK" : playing ? "DAW: PLAYING" : "DAW: STOPPED")
                           + "    " + i18n::tr (paired ? "PRE: PAIRED" : "PRE: NOT PAIRED");
         if (state == measurement.pathState) return;
@@ -145,7 +148,30 @@ private:
                 owner.selectResult (*point);
         }
     } resultSurface { *this };
-    std::array<std::unique_ptr<Button>, 8> familyButtons;
+    // Product families are fixed technical identifiers in both languages.
+    struct FamilyTab final : juce::TextButton
+    {
+        explicit FamilyTab (const juce::String& text) : juce::TextButton (text) {}
+        void paintButton (juce::Graphics& g, bool over, bool down) override
+        {
+            const auto box = getLocalBounds();
+            if (isEnabled() && (over || down || hasKeyboardFocus (true)))
+            {
+                g.setColour (juce::Colour (0xff69d9de).withAlpha (0.13f));
+                g.fillRoundedRectangle (box.toFloat(), 3.f);
+            }
+            g.setColour (juce::Colour (0xffc9bba8));
+            g.setFont (labelFont (context, typography::TextRole::action).withHeight (14.f));
+            g.drawText (getButtonText(), box, juce::Justification::centred, false);
+            if (getToggleState())
+            {
+                g.setColour (juce::Colour (0xffedcf96));
+                g.fillRect (box.getCentreX() - 17, box.getBottom() - 2, 34, 1);
+            }
+        }
+        presentation::Context context = presentation::defaultContext();
+    };
+    std::array<std::unique_ptr<FamilyTab>, 8> familyButtons;
     Button resultMode { "RESULT", false };
     bool hasResultSeries() const
     {
@@ -167,7 +193,7 @@ private:
     void attachPlanControls()
     {
         addChildComponent (resultSurface);
-        const auto attach = [this] (Button& b, const char* id) {
+        const auto attach = [this] (juce::Button& b, const char* id) {
             b.setComponentID (id);
             b.setMouseCursor (juce::MouseCursor::PointingHandCursor);
             addChildComponent (b);
@@ -175,8 +201,8 @@ private:
         for (int i = 0; i < 8; ++i)
         {
             auto& button = familyButtons[std::size_t (i)];
-            button = std::make_unique<Button> (measure_face::MeasureLayout::displayFamily (
-                measure_face::MeasureLayout::familyAt (i)), true);
+            button = std::make_unique<FamilyTab> (measure_face::MeasureLayout::displayFamily (
+                measure_face::MeasureLayout::familyAt (i)));
             attach (*button, ("measure-family-" + juce::String (i)).toRawUTF8());
             button->onClick = [this, i] {
                 if (! measureResponsePresented() || measureDisclosureBlocked || measureAbSelected()
@@ -354,19 +380,23 @@ private:
         const bool ready = signalReady && signalGeneration != 0 && bool (onMeasureRequest) && bool (onSignalRequest)
             && ! measureBusy();
         const bool stopReady = signalGeneration != 0 && bool (onSignalRequest);
-        const auto* why = ! stopReady || ! onMeasureRequest ? "No approved test path. Use SOUND"
-                                                                    : "End other playback and wait for silence";
+        const auto& status = autoPresented() ? measurement.automatic.status : measurement.signal.status;
+        const bool noControl = controlBlock == "BLOCKED POST" || controlBlock == "BLOCKED MODE";
+        const auto why = measure_face::MeasureLayout::blockText (
+            noControl ? controlBlock : status.startsWith ("BLOCKED ") ? status : ! stopReady ? pathBlock
+            : ! onMeasureRequest ? juce::String ("BLOCKED CONTROL")
+            : measureBusy() ? juce::String ("BLOCKED PENDING") : controlBlock);
         unavailable::set (runAuto, ready, why);
-        unavailable::set (stopAuto, stopReady, "No approved test path. Use SOUND");
-        const auto reason = ! stopReady ? juce::String ("No approved test path. Use SOUND")
+        unavailable::set (stopAuto, stopReady, why);
+        const auto reason = ! stopReady ? why
             : measureBusy() ? measure_face::plot::stageLabel (measurement.automatic.stage)
-            : ready ? juce::String() : juce::String (why);
+            : ready ? juce::String() : why;
         if (measurement.disabledReason != reason)
         {
             measurement.disabledReason = reason;
             repaint (bodyArea);
         }
-        unavailable::set (repeatPlan, ready && hasSelectedPlan(), why);
+        unavailable::set (repeatPlan, ready && hasSelectedPlan(), hasSelectedPlan() ? why : juce::String ("Select the measurement plan again"));
     }
     void layoutPlanControls (juce::Rectangle<int> body, bool available)
     {
@@ -388,7 +418,7 @@ private:
         }
         auto row = body.reduced (8).removeFromTop (26);
         row.removeFromRight (measure_face::modeControlWidth (row.getWidth()));
-        const auto show = [] (Button& b, juce::Rectangle<int> box) {
+        const auto show = [] (juce::Button& b, juce::Rectangle<int> box) {
             if (box.getWidth() <= 0) return;
             b.setBounds (box.reduced (2, 1));
             b.setVisible (true);
@@ -418,7 +448,7 @@ private:
             const auto& plans = measurement.signal.plans;
             const bool offered = std::any_of (plans.begin(), plans.end(),
                 [name] (const auto& item) { return item.usable() && item.family == name; });
-            button->setPresentationContext (presentationContext());
+            button->context = presentationContext();
             button->setToggleState (selectedSignal().family == name, juce::dontSendNotification);
             unavailable::set (*button, offered && ! selectedSignal().locked,
                               selectedSignal().locked ? "Unlock the plan to edit" : "No other plan");

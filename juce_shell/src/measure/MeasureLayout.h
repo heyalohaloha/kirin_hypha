@@ -27,6 +27,23 @@ struct MeasureLayout
         return strip.withY (strip.getY() + strip.getHeight() * i / 8)
                     .withHeight (strip.getHeight() / 8);
     }
+    static juce::String blockText (const juce::String& code)
+    {
+        if (code == "BLOCKED HOST") return "Check the DAW connection";
+        if (code == "BLOCKED BUFFER") return "Check the DAW buffer size";
+        if (code == "BLOCKED IDENTITY") return "Check the PRE and POST versions";
+        if (code == "BLOCKED PAIR") return "Select a PRE to pair with POST";
+        if (code == "BLOCKED PLAN") return "Select the measurement plan again";
+        if (code == "BLOCKED OUTPUT") return "End the current audition first";
+        if (code == "BLOCKED ADMISSION") return "This DAW setup is not yet verified";
+        if (code == "BLOCKED POST") return "Open MEASURE in POST";
+        if (code == "BLOCKED MODE") return "Select AUTO or SIGNAL";
+        if (code == "BLOCKED CLOCK") return "Check the DAW audio engine";
+        if (code == "BLOCKED PLAYING") return "Stop DAW playback first";
+        if (code == "BLOCKED CONTROL") return "Check the test signal path";
+        if (code == "BLOCKED PENDING") return "Wait for the current measurement";
+        return "Check the test signal path";
+    }
     static const char* familyAt (int i)
     {
         static const char* names[] = { "RESPONSE", "TIME", "DYNAMICS", "LEVEL x FREQ",

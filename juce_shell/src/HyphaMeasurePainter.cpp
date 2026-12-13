@@ -438,7 +438,7 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     if (! disclosureBlocked && mode == Mode::automatic)
     {
         actions.removeFromLeft (228);
-        if (view.disabledReason.isNotEmpty() && (! view.active() || view.disabledReason == "No approved test path. Use SOUND"))
+        if (view.disabledReason.isNotEmpty() && ! view.active())
             drawLabel (g, context, TextRole::status, i18n::tr (view.disabledReason),
                        actions, juce::Justification::centredLeft, 2);
         return paintAuto (g, context, view, MeasureLayout (area).inventory (view.automatic.rows.size()));
@@ -449,7 +449,10 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
         && ((view.signal.viewingPlan && view.signal.selection.usable())
             || (ab == nullptr || (ab->current_count == 0 && ab->current_harmonics.measured_mask == 0))))
         return paintSignal (g, context, view.signal, MeasureLayout (area),
-                            view.disabledReason.isNotEmpty() ? i18n::tr (view.disabledReason) : caption);
+                            // Before the first path observation a supplied status is the only evidence.
+                            view.pathState.isEmpty() && caption.isNotEmpty()
+                                ? i18n::tr (caption.upToFirstOccurrenceOf (". Use SOUND", false, false))
+                                : view.disabledReason.isNotEmpty() ? i18n::tr (view.disabledReason) : caption);
     const auto* name = mode == Mode::sound ? "SOUND" : "SIGNAL";
     g.setColour (juce::Colour { 0xffeee5d6 });
     auto heading = area.removeFromTop (24).reduced (8, 0);

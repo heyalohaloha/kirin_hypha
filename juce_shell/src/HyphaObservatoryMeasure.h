@@ -35,15 +35,16 @@ public:
     }
 
     std::function<void (bool, std::uint64_t, std::uint64_t)> onSignalRequest;
-    void setSignalControls (std::uint64_t generation, bool ready)
+    void setSignalControls (std::uint64_t generation, bool ready, juce::String blocker = {})
     {
+        controlBlock = std::move (blocker);
         signalGeneration = generation;
         signalReady = ready;
         refreshPlanControls();
-        ::hypha::unavailable::set (signalStart, ready && generation != 0 && ! hasSelectedPlan(),
-                                   generation == 0 ? "No approved test path. Use SOUND"
-                                                   : "End other playback and wait for silence");
-        ::hypha::unavailable::set (signalStop, generation != 0, "No approved test path. Use SOUND");
+        const auto why = measure_face::MeasureLayout::blockText (
+            generation == 0 ? pathBlock : controlBlock);
+        ::hypha::unavailable::set (signalStart, ready && generation != 0 && ! hasSelectedPlan(), why);
+        ::hypha::unavailable::set (signalStop, generation != 0, why);
     }
 
     void setMeasureStatusCaption (juce::String caption)
