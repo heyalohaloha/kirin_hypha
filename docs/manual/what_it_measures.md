@@ -172,8 +172,8 @@ cached between observations. Default settings retain the established range, smoo
 and peak line. At compact sizes FREQ leaves the bottom axis clear of the status strip.
 The unpaired badge keeps its copper frame with neutral text.
 
-**MENU → Display → LEVEL / NUM RATE** selects **LIVE** (the established cadence), **0.2 S**, **0.5 S**
-or **1 S** for numerical readings. Slower choices hold one measured reading rather than average it,
+**MENU → Display → LEVEL / NUM RATE** selects **LIVE** (the established cadence), **0.2 s**, **0.5 s**
+or **1 s** for numerical readings. Slower choices hold one measured reading rather than average it,
 including the MAX TP lower-bound number while its Session summary is pending.
 State and availability boundaries appear immediately. Measurement, history, meter movement,
 Capture, Record, Keep and Kirin OS output retain their raw values. Like FREQ AVG, these display
@@ -249,9 +249,10 @@ LUFS-M and recent True Peak reuse Watch's measurement definitions; recent True P
 arithmetic-mean definition. Switching **ATTACK**, **FREQ**, **SHARP**, and **LIVE** replaces only the
 analyzer in the owned slot. A non-analysis domain or editor close releases it and discards history.
 
-At most two of ATTACK, FREQ, SHARP, and LIVE run per DAW process. This supports a mix bus plus one
-working track without starting 12 costly analyzers. A third view names the two owners and waits.
-PRE/POST pairs, Watch, Record, and audio pass-through have no such two-slot limit. Switching optional
+At most eight of ATTACK, FREQ, SHARP, and LIVE run at once, so a large session does not start dozens
+of costly analyzers. A further view shows ANALYSIS IN USE, with the owners' names when Hypha knows them,
+and starts by itself once a slot frees: switch another analysis view to LEVEL or close it.
+PRE/POST pairs, Watch, Record, and audio pass-through have no such slot limit. Switching optional
 views keeps ownership; only a non-analysis domain or editor close releases it.
 
 ## Record mode (Kirin OS required)

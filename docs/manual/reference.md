@@ -257,8 +257,9 @@ above 100% and below 300%, FOLLOW A sits beside the song. At 300% LOOP and FOLLO
   SONG comparison returns on the next spectrum Check. A Check meant only for listening has no CUE / SONG
   switch because it has no measurement chart.
   An older record also shows whole-song values when it contains a real whole-song range. Without that range,
-  C keeps the Cue and the status line says WHOLE-SONG VALUES
-  COME WITH KIRIN OS 1.7.0, also while C plays, as it does when A plays past 30 minutes. CUE or SONG is
+  C keeps the Cue and the status line says C WHOLE-SONG SPECTRUM
+  UNAVAILABLE / USING CUE, also while C plays. When A plays past 30 minutes it says A FROM START HOLDS
+  THE DAW'S FIRST 30 MIN. CUE or SONG is
   saved with the project. A Check
   that looks at dynamics, loudness, stereo, waveform or transient compares range strips: for each
   fact, A (gold) and C (cyan) bars from p10 to p90 of the window with a mark at the median, and the
@@ -342,7 +343,7 @@ peaks of A with frequency and level. Its bands are too wide to name a note at a 
 spectrum charts
 (B's Balance, C, and V's TONE) also shade Blauert's directional bands — 300–400 Hz, around 1 kHz
 (891–1122 Hz) and 3–4 kHz — and read how A's 1 kHz sits against the mean of the other two compared
-with the other role: at the top right on C and V's TONE (1k vs 300-400·3-4k / A 1.2 dB LOWER;
+with the other role: at the top right on C and V's TONE when the chart has room (1k vs 300-400·3-4k / A 1.2 dB LOWER;
 300-400·3-4kに対する1k / Aが1.2 dB低い), and on B's Balance on a row under the chart when ONE is chosen
 (1 kHz level vs 300-400 Hz and 3-4 kHz: A 1.2 dB below B; with ALL it is not shown). In loudspeaker
 stereo, more at 300–400 Hz and 3–4 kHz tends to sound present and near, more around 1 kHz diffuse and
