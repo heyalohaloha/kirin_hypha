@@ -91,6 +91,21 @@ std::uint64_t KirinHyphaProcessorBase::measureFilePresentation() noexcept
     return 0;
 }
 
+juce::String KirinHyphaProcessorBase::measureResultTime (std::uint64_t presentation) noexcept
+{
+   #if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (presentation != 0 && measureFilePresentation() == presentation)
+    {
+        const auto ms = kirin_hypha_measure_result_time_ms (measureDisplayOwner, presentation);
+        if (ms != 0 && ms <= 253402300799999ULL)
+            return juce::Time (static_cast<juce::int64> (ms)).formatted ("%H:%M:%S");
+    }
+   #else
+    juce::ignoreUnused (presentation);
+   #endif
+    return {};
+}
+
 std::uint8_t KirinHyphaProcessorBase::prepareMeasureFile (std::uint64_t presentation,
                                                         std::uint64_t& request)
 {

@@ -48,6 +48,11 @@ void KirinHyphaEditor::configureMeterContext()
         observatoryView.setScaleMode (scale);
         processorRef.setScaleModePreference (scale);
     };
+    observatoryView.onSignalRequest = [this] (bool start, auto generation, auto revision)
+    {
+        using Action = hypha::signal_measure::NativeCallback::UserAction;
+        requestSignal (start ? Action::start : Action::stop, generation, revision);
+    };
     observatoryView.onStopPreTestSignal = [this] (auto generation) {
         processorRef.stopSignalFromPre (generation);
     };

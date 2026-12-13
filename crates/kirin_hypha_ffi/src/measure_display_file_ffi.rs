@@ -60,6 +60,32 @@ pub unsafe extern "C" fn kirin_hypha_measure_file_presentation_for_mode(
     .unwrap_or(0)
 }
 
+/// Measurement time from the accepted document, never the time the pane was opened.
+///
+/// # Safety
+/// Same ownership and thread contract as file_presentation.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_measure_result_time_ms(
+    owner: *mut KirinMeasureDisplayOwner,
+    presentation: u64,
+) -> u64 {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(owner) = (unsafe { owner.as_mut() }) else {
+            return 0;
+        };
+        if presentation == 0
+            || displayed_ticket(owner).map(|t| owner.files.presentation(t)) != Some(presentation)
+        {
+            return 0;
+        }
+        owner
+            .adapter
+            .current_result()
+            .map_or(0, |result| result.document().measured_at_unix_ms)
+    }))
+    .unwrap_or(0)
+}
+
 /// # Safety
 /// Live, exclusively accessed POST owner on the message thread, following an
 /// explicit user's Export action. The token must come from the visible result.

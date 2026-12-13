@@ -17,6 +17,11 @@ inline int modeControlWidth (int available) noexcept
     return juce::jmin (available, available < 326 ? 144 : 210);
 }
 
+inline int signalActionWidth (int available) noexcept
+{
+    return juce::jmin (124, available - modeControlWidth (available));
+}
+
 void attachControls (juce::Component&, juce::TextButton&, juce::TextButton&, juce::TextButton&);
 void layoutControls (juce::Rectangle<int>, bool, juce::TextButton&, juce::TextButton&, juce::TextButton&);
 void paint (juce::Graphics&, juce::Rectangle<int>, bool sound, bool signal,

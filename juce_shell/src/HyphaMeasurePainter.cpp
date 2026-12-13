@@ -420,17 +420,26 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     const auto* name = mode == Mode::sound ? "SOUND" : mode == Mode::signal ? "SIGNAL" : "AUTO";
     g.setColour (juce::Colour { 0xffeee5d6 });
     auto heading = area.removeFromTop (24).reduced (8, 0);
+    const bool showSignalHint = mode == Mode::signal && ! compare && ! resultCanBeSaved
+        && (ab == nullptr || (ab->current_count == 0 && ab->current_harmonics.measured_mask == 0));
     // At the smallest sizes the selected tab already names the mode.
-    if (heading.getWidth() >= 345 || disclosureBlocked || compare || caption.isEmpty())
+    if (heading.getWidth() >= 345 || disclosureBlocked || compare || showSignalHint || caption.isEmpty())
         drawLabel (g, context, TextRole::sectionTitle, name, heading.removeFromLeft (70),
                    juce::Justification::centredLeft);
-    if (! disclosureBlocked && ! compare && caption.isNotEmpty())
+    if (! disclosureBlocked && ! compare && ! showSignalHint && caption.isNotEmpty())
         drawLabel (g, context, TextRole::status, caption, heading,
                    juce::Justification::centredRight);
     if (disclosureBlocked)
     {
         drawLabel (g, context, TextRole::status, "Available after Blind Compare",
                    area, juce::Justification::centred, 2);
+        return;
+    }
+    if (showSignalHint)
+    {
+        drawLabel (g, context, TextRole::status,
+                   caption.isEmpty() ? juce::String ("SIGNAL measurement is not ready") : caption,
+                   area.reduced (6, 0), juce::Justification::centred, 2);
         return;
     }
     if (mode == Mode::signal)

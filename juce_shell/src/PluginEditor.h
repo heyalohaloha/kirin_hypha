@@ -286,6 +286,7 @@ private:
     double pairPreviewRetrySeconds = 1.05;
     std::uint64_t pairPreviewObservedGeneration = 0;
     void showOperationsMenu();
+    void requestSignal (hypha::signal_measure::NativeCallback::UserAction, std::uint64_t, std::uint64_t);
     juce::PopupMenu operationsMenu();
     void showTimeRangeMenu();
     void applyMeterContextChoice (hypha::meter_context::MeterContext);

@@ -18,6 +18,23 @@ namespace
 
 }
 
+void KirinHyphaEditor::requestSignal (hypha::signal_measure::NativeCallback::UserAction action,
+                                      std::uint64_t generation, std::uint64_t modeRevision)
+{
+    using Action = hypha::signal_measure::NativeCallback::UserAction;
+    if (action == Action::start
+        && (! isVisible() || (getPeer() != nullptr && ! isShowing())
+            || ! observatoryView.measureResponsePresented()
+            || observatoryView.measureFileModeGeneration() != modeRevision || informationBlockedByBlind()))
+        return;
+    if (! processorRef.handleSignalUserAction (action, generation))
+        showActionNotice (hypha::i18n::tr ("SIGNAL request not accepted"));
+    else if (action == Action::stop)
+        showActionNotice (hypha::i18n::tr ("SIGNAL stop requested"));
+    else if (action == Action::releaseQuietTail)
+        showActionNotice (hypha::i18n::tr ("Waiting for the quiet tail to clear"));
+}
+
 void KirinHyphaEditor::showOperationsMenu()
 {
     processorRef.refreshLicenseForUserAction();
@@ -40,22 +57,9 @@ void KirinHyphaEditor::showOperationsMenu()
         if (result == signalStartAction || result == signalStopAction || result == signalReleaseAction)
         {
             using Action = hypha::signal_measure::NativeCallback::UserAction;
-            if (result == signalStartAction)
-            {
-                const auto showing = safe->isVisible() && (safe->getPeer() == nullptr || safe->isShowing());
-                if (! showing || ! safe->observatoryView.measureResponsePresented()
-                    || safe->observatoryView.measureFileModeGeneration() != saveModeGeneration
-                    || safe->informationBlockedByBlind())
-                    return;
-            }
             const auto action = result == signalStartAction ? Action::start
                               : result == signalStopAction ? Action::stop : Action::releaseQuietTail;
-            if (! safe->processorRef.handleSignalUserAction (action, signalGeneration))
-                safe->showActionNotice (hypha::i18n::tr ("SIGNAL request not accepted"));
-            else if (action == Action::stop)
-                safe->showActionNotice (hypha::i18n::tr ("SIGNAL stop requested"));
-            else if (action == Action::releaseQuietTail)
-                safe->showActionNotice (hypha::i18n::tr ("Waiting for the quiet tail to clear"));
+            safe->requestSignal (action, signalGeneration, saveModeGeneration);
             return;
         }
         if (result == measureSaveOverflowAction)

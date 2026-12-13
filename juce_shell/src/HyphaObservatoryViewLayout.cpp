@@ -60,6 +60,7 @@ void View::resized()
     if (hybridVuVisible())
     {
         bodyArea = getLocalBounds();
+        layoutSignalActions (bodyArea, false);
         layoutMeasureAb (bodyArea, false);
         layoutMeasureFile (bodyArea, false);
         layoutPreTestSignal ({}, bodyArea);
@@ -174,6 +175,7 @@ void View::resized()
     measureButton.setVisible (measureAvailable && ! singleDomainControl);
     measure_face::layoutControls (bodyArea, measureAvailable && selectedDomain == Domain::measure && ! recordDisplayShowing(),
                                   measureAuto, measureSound, measureSignal);
+    layoutSignalActions (bodyArea, measureAvailable);
     layoutMeasureAb (bodyArea, measureAvailable && ! recordDisplayShowing());
     layoutMeasureFile (bodyArea, measureAvailable);
     if (singleDomainControl)

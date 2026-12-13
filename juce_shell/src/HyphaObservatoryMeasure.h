@@ -33,6 +33,14 @@ public:
         if (wasActive != (generation != 0)) resized();
     }
 
+    std::function<void (bool, std::uint64_t, std::uint64_t)> onSignalRequest;
+    void setSignalControls (std::uint64_t generation, bool ready)
+    {
+        signalGeneration = generation;
+        signalStart.setEnabled (ready && generation != 0);
+        signalStop.setEnabled (generation != 0);
+    }
+
     void setMeasureStatusCaption (juce::String caption)
     {
         if (caption == measureStatusCaption) return;
@@ -48,6 +56,7 @@ public:
             clearMeasureTransientPresentation();
             setMeasureFilePresentation (0);
         }
+        layoutSignalActions (bodyArea, ! blocked);
         repaint();
     }
     bool measurePanelVisible() const noexcept
@@ -227,10 +236,16 @@ private:
         measureSoundMissing.clear();
         measureLiveSummary.clear();
         measureStatusCaption.clear();
+        setSignalControls (0, false);
         clearMeasureAbPresentation();
     }
     void attachMeasureControls()
     {
+        if (role == Role::post)
+        {
+            attachSignalAction (signalStart, true);
+            attachSignalAction (signalStop, false);
+        }
         measure_face::attachControls (*this, measureAuto, measureSound, measureSignal);
         for (auto* button : { &measureAuto, &measureSound, &measureSignal })
             button->onClick = [this]
@@ -300,6 +315,44 @@ private:
         return inHeader;
     }
 
+    Button signalStart { "Start", false }, signalStop { "Stop", false };
+    std::uint64_t signalGeneration {};
+    struct SignalPress { std::uint64_t generation {}, revision {}; };
+    SignalPress startPress, stopPress;
+    void attachSignalAction (Button& button, bool start)
+    {
+        addChildComponent (button);
+        button.setComponentID (start ? "measure-signal-start" : "measure-signal-stop");
+        button.setTooltip (start ? "Start SIGNAL measurement" : "Stop SIGNAL measurement");
+        button.setEnabled (false);
+        button.onStateChange = [this, &button, start]
+        {
+            if (button.isDown())
+                (start ? startPress : stopPress) = { signalGeneration, measureFileModeRevision };
+        };
+        button.onClick = [this, start]
+        {
+            auto& press = start ? startPress : stopPress;
+            // Keyboard and accessibility activation can arrive without a mouse-down.
+            const auto offered = press.generation != 0 ? press : SignalPress { signalGeneration, measureFileModeRevision };
+            press = {};
+            if ((start ? signalStart : signalStop).isEnabled() && onSignalRequest
+                && measureResponsePresented() && ! measureDisclosureBlocked)
+                onSignalRequest (start, offered.generation, offered.revision);
+        };
+    }
+    void layoutSignalActions (juce::Rectangle<int> body, bool available)
+    {
+        auto row = body.reduced (8).removeFromTop (26);
+        const auto width = measure_face::signalActionWidth (row.getWidth()) / 2;
+        for (auto* button : { &signalStart, &signalStop })
+        {
+            button->setPresentationContext (presentationContext());
+            button->setBounds (row.removeFromLeft (width).reduced (1, 0));
+            button->setVisible (available && measureResponsePresented() && ! measureDisclosureBlocked);
+        }
+    }
+
     Button measureFileButton { "Save result", true };
     std::uint64_t measureFileToken {};
     bool measureFileControlReady {};
@@ -307,6 +360,7 @@ private:
     {
         if (! measureFileControlReady) return;
         auto row = body.reduced (8).removeFromTop (26);
+        if (measureResponsePresented()) row.removeFromLeft (measure_face::signalActionWidth (row.getWidth()));
         const bool fits = row.getWidth() >= 442;
         measureFileButton.setBounds (row.removeFromLeft (105).reduced (1, 0));
         measureFileButton.setVisible (available && fits && measureFilePresented() && measureFileToken != 0);
@@ -316,7 +370,9 @@ private:
         if (! measureAbControlsReady) return;
         const bool visible = available && measureResponsePresented() && measureAbPresented;
         auto row = body.reduced (8).removeFromTop (26);
-        row.removeFromRight (measure_face::modeControlWidth (row.getWidth()));
+        const auto modes = measure_face::modeControlWidth (row.getWidth());
+        row.removeFromLeft (measure_face::signalActionWidth (row.getWidth()));
+        row.removeFromRight (modes);
         const bool compact = row.getWidth() < 116;
         const int compareWidth = compact ? 44 : 50;
         const int pinWidth = compact ? 27 : 32;

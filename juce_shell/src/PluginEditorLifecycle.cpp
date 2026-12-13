@@ -82,6 +82,7 @@ void KirinHyphaEditor::timerCallback()
         syncAnalysisDemand();
        #endif
         observatoryView.setPreTestSignal (0, {}, {});
+        observatoryView.setSignalControls (0, false);
         observatoryView.setMeasureSound ({}, {}, {});
         observatoryView.clearMeasureAbPresentation();
         observatoryView.setMeasureFilePresentation (0);
@@ -112,21 +113,42 @@ void KirinHyphaEditor::timerCallback()
         cancelMeasureResultFile();
     if (measureMayDisclose && observatoryView.measureResponsePresented())
     {
-        const char* status = "SIGNAL measurement is not ready";
+        const auto generation = processorRef.signalUserGeneration();
+        const bool ready = processorRef.signalUserCanStart();
+        observatoryView.setSignalControls (generation, ready);
+        juce::String status;
         switch (processorRef.measureViewState())
         {
-            case KIRIN_MEASURE_VIEW_IDLE:      status = "NOT MEASURED"; break;
             case KIRIN_MEASURE_VIEW_PENDING:   status = "RESULT PENDING"; break;
             case KIRIN_MEASURE_VIEW_STOPPING:  status = "STOP PENDING"; break;
             case KIRIN_MEASURE_VIEW_CANCELLED: status = "CANCELLED"; break;
-            case KIRIN_MEASURE_VIEW_FAILED:    status = "RESULT UNAVAILABLE"; break;
-            case KIRIN_MEASURE_VIEW_PARTIAL:   status = "PARTIAL RESULT NOT DISPLAYED"; break;
+            case KIRIN_MEASURE_VIEW_FAILED:    status = "Check the signal path and try again"; break;
+            case KIRIN_MEASURE_VIEW_PARTIAL:
             case KIRIN_MEASURE_VIEW_READY:
-                status = currentResult ? "MEASUREMENT COMPLETE" : "RESULT NOT DISPLAYED"; break;
+                if (currentResult)
+                {
+                    status = hypha::i18n::tr (processorRef.measureViewState() == KIRIN_MEASURE_VIEW_READY
+                        ? "MEASUREMENT COMPLETE" : "Partial result");
+                    status += "  " + processorRef.measureResultTime (filePresentation);
+                }
+                break;
             default: break;
+        }
+        if (status.isEmpty())
+        {
+           #if defined (KIRIN_HYPHA_U07Q)
+            status = generation == 0 ? juce::String ("Prepare SIGNAL in the menu")
+                                     : processorRef.qualification.status();
+           #else
+            status = generation == 0 ? "No approved test path. Use SOUND"
+                                     : ready ? "Press Start to send a test signal"
+                                             : "End other playback and wait for silence";
+           #endif
         }
         observatoryView.setMeasureStatusCaption (status);
     }
+    else
+        observatoryView.setSignalControls (0, false);
     if (! measureMayDisclose || observatoryView.measureResponsePresented())
         observatoryView.setMeasureSound ({}, {}, {});
     if (measureMayDisclose && observatoryView.measureResponsePresented())

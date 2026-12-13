@@ -52,6 +52,12 @@ int main()
     if (read (ready).paired) return 9;
     frame.meter.lufs_m = std::numeric_limits<double>::quiet_NaN();
     if (read (ready).local) return 10;
+    for (int available = 240; available <= 884; ++available)
+    {
+        const auto actions = hypha::measure_face::signalActionWidth (available);
+        const auto modes = hypha::measure_face::modeControlWidth (available);
+        if (actions < 96 || actions + modes > available) return 11;
+    }
     using namespace hypha::shortcuts;
     for (const auto& binding : table::bindings)
         if (binding.command == Command::showMeasure)
