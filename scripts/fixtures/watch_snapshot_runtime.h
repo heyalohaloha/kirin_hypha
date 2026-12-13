@@ -44,6 +44,7 @@ struct View {
     void setSurroundMeasurementOnly(bool) {} void setMeasurementFormatHeld(bool) {}
     bool candidateIsolated = false;
     void setCandidateMeasurementIsolated(bool value) { candidateIsolated = value; }
+    bool measureLiveSelected() const { return false; } // MEASURE AUTO/SOUND (B-10926) is not under test here
     bool setHybridVuOnRecordEnabled(bool) { return false; } bool setHostRecording(bool) { return false; }
     void setVuCalibration(int, bool) {} bool hybridVuVisible() const { return false; } void toFront(bool) {}
     bool isReferenceOwned() const { return false; } void setReferenceOwned(bool) {}
@@ -148,6 +149,7 @@ struct KirinHyphaEditor {
     int observedReferencePairState = -1;
     void refreshReferenceAudition(const KirinObservatoryFrame&, bool, int pairState) { observedReferencePairState = pairState; }
     void refreshTimeSnapshot() {}
+    std::uint64_t measureFileRequest {}; void refreshMeasureSound(const KirinObservatoryFrame*, int) {}
 };
 
 namespace hypha::observatory { using View = ::View; }
