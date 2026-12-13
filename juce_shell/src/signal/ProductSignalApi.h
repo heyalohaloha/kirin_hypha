@@ -31,14 +31,20 @@ struct ProgramSpec
     Word id {}, seed {};
     double hz {}, peak {};
     std::uint32_t frames {}, repeats {}, wave {}, purpose {};
+    std::array<std::uint8_t, 32> digest {};
 };
 struct NativeResult
 {
     Word run {}, plan {}, receipt {}, generation {};
     double value {}, low {}, high {}, hz {};
     std::uint32_t kind {}, count {};
+    Word session {}, seed {}, frames {};
+    double peak {};
+    std::uint32_t ordinal {}, measured {}, total {}, missing {}, finished {}, qualifier {};
+    std::array<std::uint8_t, 32> digest {};
+    double measuredInput {};
 };
-static_assert (sizeof (ProgramSpec) == 48 && sizeof (NativeResult) == 72);
+static_assert (sizeof (ProgramSpec) == 80 && sizeof (NativeResult) == 168);
 struct RunSpec
 {
     Word plan {}, revision {}, pair {};

@@ -4,14 +4,11 @@ use super::{Arc, NonZeroU64 as Id, Prepared, ProbeRunBinding, ProbeStages, Probe
 use crate::measure_display_ffi::{
     post_capture::FinishedPostCapture,
     recipes::{
-        self, AnalysisRecipe, ControlEvidence, MetricPlan, NativeReceipt, ObservedMetrics, PlannedTake,
-        VerifiedTake,
+        self, AnalysisRecipe, ControlEvidence, MetricPlan, NativeReceipt, ObservedMetrics, PlannedTake, VerifiedTake,
     },
 };
 use kirin_measure::{
-    measure_probe_gate::{
-        qualification::ApprovedProbeRoute, ProbeRenderClock, ProbeRepeatMark, ProbeRepeatSeries,
-    },
+    measure_probe_gate::{qualification::ApprovedProbeRoute, ProbeRenderClock, ProbeRepeatMark, ProbeRepeatSeries},
     measure_probe_write::WrittenProbeSpan,
     measure_run_types::{ArmedRun, PairKey, PointId, PreparedRun, RecipeTicket, RunPermit},
 };
@@ -37,9 +34,12 @@ impl FixedProgram {
                 || spec.interval.is_empty()
                 || spec.interval.end > table.samples().len()
                 || spec.channel >= usize::from(host.channels)
-                || if matches!(self.metric,MetricPlan::Sync) {
-                    table.sync_frames()!=4096 || table.samples().len()!=4096 || spec.interval!=(0..4096)
-                } else { spec.interval.start<table.sync_frames() }
+                || table.right_samples().is_some_and(|r| host.channels != 2 || r.len() != table.samples().len())
+                || if matches!(self.metric, MetricPlan::Sync) {
+                    table.sync_frames() != 4096 || table.samples().len() != 4096 || spec.interval != (0..4096)
+                } else {
+                    spec.interval.start < table.sync_frames()
+                }
                 || !(32..=4096).contains(&table.sync_frames())
                 || table.samples().len() + host.rate as usize * 2
                     > kirin_measure::measure_probe_signal::max_capture_frames(host.rate)? as usize
@@ -139,23 +139,7 @@ impl Series {
             },
             publication: Id::new(p.preparation)?,
         };
-        let tickets = program
-            .schedule
-            .iter()
-            .enumerate()
-            .map(|(i, t)| {
-                Some(RecipeTicket {
-                    origin: PointId {
-                        run: armed.prepared.run,
-                        ordinal: Id::new(i as u64 + 1)?,
-                    },
-                    plan: armed.prepared.plan,
-                    program_digest: t.digest,
-                    repeats: 1,
-                })
-            })
-            .collect::<Option<Box<[_]>>>()?;
-        let permit = RunPermit::bounded(armed.clone(), press, tickets)?;
+        let permit = Self::bound(&program, &armed, press)?;
         Some(Self {
             prior: safety_span.range(),
             issued: None,
@@ -172,6 +156,44 @@ impl Series {
         })
     }
 
+    fn bound(program: &FixedProgram, armed: &ArmedRun, press: Id) -> Option<RunPermit> {
+        let tickets = program
+            .schedule
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                Some(RecipeTicket {
+                    origin: PointId {
+                        run: armed.prepared.run,
+                        ordinal: Id::new(i as u64 + 1)?,
+                    },
+                    plan: armed.prepared.plan,
+                    program_digest: t.digest,
+                    repeats: 1,
+                })
+            })
+            .collect::<Option<Box<[_]>>>()?;
+        RunPermit::bounded(armed.clone(), press, tickets)
+    }
+
+    // Only the next immutable program of the same bounded AUTO session.
+    // Do not rebind the pair, press, clock, initial safety, or prior end.
+    pub(super) fn advance(&mut self, program: FixedProgram, route: &ApprovedProbeRoute) -> Option<()> {
+        if self.issued.is_some()
+            || !self.takes.is_empty()
+            || Instant::now() >= self.deadline
+            || admitted(&self.last)? != self.armed.prepared.pair
+            || program.id != self.armed.prepared.plan
+        {
+            return None;
+        }
+        program.validate(&self.last)?;
+        self.repeat = ProbeRepeatSeries::after_safety(self.safety, &self.stages, route)?;
+        self.permit = Self::bound(&program, &self.armed, self.press)?;
+        self.program = program;
+        self.deadline = Instant::now() + Duration::from_secs(180);
+        Some(())
+    }
     pub(super) fn issue(
         &mut self,
         next: Prepared,
@@ -263,7 +285,7 @@ impl Series {
     pub(super) fn complete(&self) -> bool {
         self.issued.is_none() && self.takes.len() == self.program.tables.len()
     }
-    pub(super) fn finish(mut self) -> Option<ObservedMetrics> {
+    pub(super) fn finish(&mut self) -> Option<ObservedMetrics> {
         self.permit.revoke();
         self.repeat.retire();
         if !self.complete() || Instant::now() >= self.deadline {
@@ -271,7 +293,7 @@ impl Series {
         }
         recipes::analyse_recipe(
             &self.program.recipe(self.safety),
-            self.takes,
+            std::mem::take(&mut self.takes),
             &self.program.controls,
         )
         .ok()

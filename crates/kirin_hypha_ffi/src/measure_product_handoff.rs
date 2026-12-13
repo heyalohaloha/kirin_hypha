@@ -4,8 +4,8 @@
 use super::{
     body::{FixedProgram, Series},
     post_capture, read, Arc, AtomicBool, AtomicU64, Duration, Instant, KirinSignalTrialOwner, MeasureResultOwner,
-    NonZeroU64 as Id, PostCaptureSpec, Prepared, ProbeRunBinding, ProbeStages, ProbeTable, ProductCapture,
-    SignalTrialParts, StageState,
+    NonZeroU64 as Id, PostCaptureSpec, Prepared, ProbeRunBinding, ProbeStages, ProbeTable, ProductCapture, SignalTrialParts,
+    StageState,
 };
 use crate::measure_display_ffi::recipes::ObservedMetrics;
 use kirin_measure::{
@@ -25,6 +25,8 @@ pub(super) struct Phase {
     pub(super) press: Option<Id>,
     pub(super) armed: bool,
     pub(super) span: Option<WrittenProbeSpan>,
+    pub(super) journey: Option<Box<super::auto::Journey>>,
+    pub(super) report: Option<super::program::ResultPoint>,
 }
 impl Phase {
     pub(super) fn new(schedule: Schedule) -> Self {
@@ -33,17 +35,15 @@ impl Phase {
             press: None,
             armed: false,
             span: None,
+            journey: None,
+            report: None,
         }
     }
 }
 
 impl ProductCapture {
     pub(in super::super) fn bind_explicit(&mut self, seq: u64) -> bool {
-        if self.phase.press.is_some()
-            || !matches!(self.phase.schedule, Schedule::Safety(_))
-            || seq == u64::MAX
-            || seq == 0
-        {
+        if self.phase.press.is_some() || !matches!(self.phase.schedule, Schedule::Safety(_)) || seq == u64::MAX || seq == 0 {
             return false;
         }
         self.phase.press = Id::new(seq);
@@ -67,8 +67,7 @@ impl ProductCapture {
         }
         // Different fresh PRE command, same bounded action. No route or
         // transport invalidation may carry authorization beyond this pair.
-        if self.phase.press != Some(seq) || !control.arm_from_permit(seq, Instant::now() + Duration::from_secs(2))
-        {
+        if self.phase.press != Some(seq) || !control.arm_from_permit(seq, Instant::now() + Duration::from_secs(2)) {
             control.stop();
             return;
         }
@@ -88,20 +87,47 @@ impl ProductCapture {
         if !self.phase.armed || stages.state() != StageState::Complete {
             return None;
         }
+        let mut journey = self.phase.journey.take();
+        if self.automatic == 1 {
+            if !journey.as_ref()?.matches(self) {
+                return None;
+            }
+        } else if journey.is_some() {
+            return None;
+        }
         let span = self.phase.span.take()?;
         let route = self.binding.trial().route;
         let (pre, a) = next.pair.pre.host.observed()?;
         let (post, z) = next.pair.post.host.observed()?;
         let admission = approved_probe_pair(route, pre, a, post, z)?;
         let mut series = match std::mem::replace(&mut self.phase.schedule, Schedule::Revoked) {
-            Schedule::Safety(Some(program)) => {
+            Schedule::Safety(program) => {
+                let program = match (&mut journey, program) {
+                    (Some(action), None) => action.next()??,
+                    (None, Some(program)) => program,
+                    _ => return None,
+                };
                 Series::begin(program, self.spec, &admission, self.binding, stages, span, press)?
             }
             Schedule::Body(mut series) => {
                 series.consume(span, stages, self.capture.take()?, &self.table, &self.spec)?;
                 if series.complete() {
-                    self.phase.schedule = Schedule::Finished(series.finish()?);
-                    return None;
+                    let metrics = series.finish()?;
+                    if let Some(action) = &mut journey {
+                        let mut report = action.accept(self, metrics)?;
+                        let following = action.next()?;
+                        action.progress(&mut report)?;
+                        self.phase.report = Some(report);
+                        if let Some(program) = following {
+                            series.advance(program, &admission)?;
+                        } else {
+                            self.phase.journey = journey;
+                            return None;
+                        }
+                    } else {
+                        self.phase.schedule = Schedule::Finished(metrics);
+                        return None;
+                    }
                 }
                 series
             }
@@ -110,6 +136,7 @@ impl ProductCapture {
         let (stages, binding, table) = series.issue(*next, &admission)?;
         let mut phase = Phase::new(Schedule::Body(series));
         phase.press = Some(press);
+        phase.journey = journey;
         build_capture(
             *next,
             admission,
@@ -140,10 +167,7 @@ pub(super) fn build_capture(
     let (_, z) = p.post.host.observed()?;
     let id = Id::new(p.take)?;
     let rate = a.format.rate_hz;
-    if table.rate_hz() != rate
-        || binding.trial().route.plan != p.plan
-        || read(&p.pre.project)? != read(&p.post.project)?
-    {
+    if table.rate_hz() != rate || binding.trial().route.plan != p.plan || read(&p.pre.project)? != read(&p.post.project)? {
         return None;
     }
     let frames = u64::try_from(table.samples().len()).ok()?;
@@ -157,16 +181,7 @@ pub(super) fn build_capture(
         owner_live: Arc::new(AtomicBool::new(true)),
         deadline: Instant::now() + Duration::from_secs(180),
     })?;
-    let parts = SignalTrialParts::prepare(
-        Arc::new(admission),
-        binding,
-        id,
-        a,
-        z,
-        stages,
-        Arc::clone(&table),
-        ingress,
-    )?;
+    let parts = SignalTrialParts::prepare(Arc::new(admission), binding, id, a, z, stages, Arc::clone(&table), ingress)?;
     let mut pair = KirinSignalTrialOwner::from_prepared(parts);
     pair.control.post_control.await_product_delay();
     pair.product = Some(ProductCapture {
@@ -179,7 +194,7 @@ pub(super) fn build_capture(
         spec,
         limit,
         automatic,
-        delay_frames: None,
+        observed_delay: None,
         phase,
     });
     Some(pair)

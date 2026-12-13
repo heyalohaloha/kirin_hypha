@@ -8,9 +8,7 @@ use kirin_measure::{
     measure_export::{self, Plan, SignalKind, Source},
     measure_probe_delay::estimate_pilot_delay,
     measure_probe_gate::{
-        qualification::{
-            approved_probe_pair, ExactHost, ProbeCallbackFormat, ProbePrecision, QualifiedProbeFormat,
-        },
+        qualification::{approved_probe_pair, ExactHost, ProbeCallbackFormat, ProbePrecision, QualifiedProbeFormat},
         ProbeRenderClock, ProbeRunBinding, ProbeSpanExpectation, Route, Wrapper,
     },
     measure_probe_signal::ProbeTable,
@@ -29,6 +27,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "measure_product_auto.rs"]
+mod auto;
 #[path = "measure_product_body.rs"]
 mod body;
 #[path = "measure_product_handoff.rs"]
@@ -140,7 +140,8 @@ pub(super) struct ProductCapture {
     spec: Prepared,
     limit: i16,
     automatic: u8,
-    delay_frames: Option<u32>,
+    // Keep the measured primary-channel lag separate from the conservative stereo release limit.
+    observed_delay: Option<f64>,
 }
 
 impl ProductCapture {
@@ -150,11 +151,11 @@ impl ProductCapture {
         }
         self.delivered = true;
         let lag = catch_unwind(AssertUnwindSafe(|| self.delay(pre))).ok().flatten();
-        self.delay_frames = lag;
-        post.finish_product_delay(lag);
+        self.observed_delay = lag.map(|(measured, _)| measured);
+        post.finish_product_delay(lag.map(|(_, ceiling)| ceiling));
     }
 
-    fn delay(&mut self, pre: &mut super::PreparedSignalPre) -> Option<u32> {
+    fn delay(&mut self, pre: &mut super::PreparedSignalPre) -> Option<(f64, u32)> {
         let capture = self.capture.as_ref()?;
         let span = capture.host_span()?;
         let pcm = capture.samples()?;
@@ -187,6 +188,7 @@ impl ProductCapture {
             return None;
         }
         let mut largest = 0_u32;
+        let mut primary = None;
         for channel in 0..count {
             let input: Vec<_> = pcm
                 .chunks_exact(count)
@@ -194,17 +196,18 @@ impl ProductCapture {
                 .take(max_lag + length)
                 .map(|frame| frame[channel])
                 .collect();
-            let lag = estimate_pilot_delay(reference, &input, rate, max_lag)
-                .ok()?
-                .lag_samples;
+            let lag = estimate_pilot_delay(reference, &input, rate, max_lag).ok()?.lag_samples;
             // A peak on the upper edge is not bounded by this observation.
             if !lag.is_finite() || lag < 0. || lag.ceil() >= max_lag as f64 {
                 return None;
             }
+            if channel == 0 {
+                primary = Some(lag);
+            }
             largest = largest.max(lag.ceil() as u32);
         }
         self.phase.span = Some(written);
-        Some(largest)
+        Some((primary?, largest))
     }
 
     pub(super) fn poll(&mut self) -> bool {
@@ -223,7 +226,7 @@ fn prepare(
     spec: &Prepared,
     limit: i16,
     automatic: u8,
-    next: Option<ProbeStages>,
+    next: Option<(ProbeStages, &mut ProductCapture)>,
     program: Option<body::FixedProgram>,
 ) -> Option<Box<KirinSignalTrialOwner>> {
     let p = &spec.pair;
@@ -255,9 +258,9 @@ fn prepare(
     let (pre_host, a) = pre.host.observed()?;
     let (post_host, z) = post.host.observed()?;
     let admission = approved_probe_pair(route, pre_host, a, post_host, z)?;
-    let stages = match next {
-        Some(value) => value,
-        None => ProbeStages::prepare(route, limit)?,
+    let (stages, prior) = match next {
+        Some((value, old)) => (value, Some(old)),
+        None => (ProbeStages::prepare(route, limit)?, None),
     };
     let StageState::AwaitingPress(trial) = stages.state() else {
         return None;
@@ -269,48 +272,48 @@ fn prepare(
     if frames * 5 != u64::from(rate) || table.samples().len() != table.sync_frames() {
         return None;
     }
-    let mut owner = MeasureResultOwner::new()?;
-    let ticket = owner.begin(MeasureRunContext {
-        project_hash: read(&pre.project)?.to_owned(),
-        pre_instance_id: read(&pre.instance)?.to_owned(),
-        post_instance_id: read(&post.instance)?.to_owned(),
-        wrapper: match format.wrapper {
-            Wrapper::Au => measure_export::Wrapper::Au,
-            Wrapper::Vst3 => measure_export::Wrapper::Vst3,
-            Wrapper::Aax => measure_export::Wrapper::Aax,
-        },
-        sample_rate_hz: rate,
-        buffer_frames: format.buffer_frames,
-        source: Source::Signal,
-        plan: Plan {
-            id: format!("safety-{}-{}-{}", p.plan, p.run, p.take),
-            signal: Some(SignalKind::Sweep),
-            seed: None,
-            levels_dbfs: vec![f64::from(trial.peak_cdbfs) / 100.0],
-            frequencies_hz: vec![],
-            step_frames: vec![],
-            sync_prefix: None,
-            duration_samples: frames,
-            repeats: 1,
-            delay_samples: None,
-            calibration_id: None,
-        },
-    })?;
+    let mut phase = Phase::new(Schedule::Safety(program));
+    let (owner, ticket) = if let Some(previous) = prior {
+        if previous.binding.trial().route != route || previous.limit != limit || previous.automatic != automatic {
+            return None;
+        }
+        phase.journey = previous.phase.journey.take();
+        (Arc::clone(&previous._owner), previous.binding.ticket())
+    } else {
+        let mut owner = MeasureResultOwner::new()?;
+        let ticket = owner.begin(MeasureRunContext {
+            project_hash: read(&pre.project)?.to_owned(),
+            pre_instance_id: read(&pre.instance)?.to_owned(),
+            post_instance_id: read(&post.instance)?.to_owned(),
+            wrapper: match format.wrapper {
+                Wrapper::Au => measure_export::Wrapper::Au,
+                Wrapper::Vst3 => measure_export::Wrapper::Vst3,
+                Wrapper::Aax => measure_export::Wrapper::Aax,
+            },
+            sample_rate_hz: rate,
+            buffer_frames: format.buffer_frames,
+            source: Source::Signal,
+            plan: Plan {
+                id: format!("safety-{}-{}-{}", p.plan, p.run, p.take),
+                signal: Some(SignalKind::Sweep),
+                seed: None,
+                levels_dbfs: vec![f64::from(trial.peak_cdbfs) / 100.0],
+                frequencies_hz: vec![],
+                step_frames: vec![],
+                sync_prefix: None,
+                duration_samples: frames,
+                repeats: 1,
+                delay_samples: None,
+                calibration_id: None,
+            },
+        })?;
+        (Arc::new(owner), ticket)
+    };
     let binding = ProbeRunBinding::new(ticket, trial);
-    if let Some(q) = &program {
+    if let Schedule::Safety(Some(q)) = &phase.schedule {
         q.validate(spec)?;
     }
-    build_capture(
-        *spec,
-        admission,
-        binding,
-        stages,
-        table,
-        Phase::new(Schedule::Safety(program)),
-        Arc::new(owner),
-        limit,
-        automatic,
-    )
+    build_capture(*spec, admission, binding, stages, table, phase, owner, limit, automatic)
 }
 
 /// # Safety
@@ -331,10 +334,7 @@ pub unsafe extern "C" fn kirin_hypha_product_prepare(
     catch_unwind(AssertUnwindSafe(|| {
         let spec = unsafe { &*spec };
         let plan = match automatic {
-            0 if request_size as usize == size_of::<program::Descriptor>()
-                && !request.is_null()
-                && request.is_aligned() =>
-            {
+            0 if request_size as usize == size_of::<program::Descriptor>() && !request.is_null() && request.is_aligned() => {
                 let Some(plan) = (unsafe { &*request }).resolve(spec, limit) else {
                     return ptr::null_mut();
                 };
@@ -377,11 +377,7 @@ pub unsafe extern "C" fn kirin_hypha_product_window(
     .unwrap_or(false)
 }
 
-fn next_stage(
-    owner: &mut KirinSignalTrialOwner,
-    next: &Prepared,
-    witnessed: bool,
-) -> Option<Box<KirinSignalTrialOwner>> {
+fn next_stage(owner: &mut KirinSignalTrialOwner, next: &Prepared, witnessed: bool) -> Option<Box<KirinSignalTrialOwner>> {
     if owner.control.stopped {
         return None;
     }
@@ -399,16 +395,13 @@ fn next_stage(
     if capture.binding() != p.binding || capture.capture_id().get() != p.spec.pair.take {
         return None;
     }
-    let peak = |pcm: &[f32]| {
-        pcm.iter()
-            .try_fold(0_f32, |m, s| s.is_finite().then_some(m.max(s.abs())))
-    };
+    let peak = |pcm: &[f32]| pcm.iter().try_fold(0_f32, |m, s| s.is_finite().then_some(m.max(s.abs())));
     let source = peak(p.table.samples())?;
     let observed = peak(capture.samples()?)?;
     let gain = 20.0 * (observed / source).log10();
     let proof = VerdictEvidence {
         trial: p.binding.trial(),
-        reached_exact_post: p.delay_frames.map(|_| true),
+        reached_exact_post: p.observed_delay.map(|_| true),
         // Quiet requires independent, uninterrupted, current coverage.
         // A missing or non-quiet witness is not authorization to advance.
         heard_by_other_instance: witnessed.then_some(false),
@@ -420,6 +413,9 @@ fn next_stage(
         return None;
     }
     let current = owner.product.as_mut()?;
+    if automatic == 1 && matches!(current.phase.schedule, Schedule::Safety(_)) && current.phase.journey.is_none() {
+        current.phase.journey = Some(auto::Journey::begin(current, gain)?);
+    }
     if stages.state() == StageState::Complete {
         return current.handoff(stages, next);
     }
@@ -434,7 +430,7 @@ fn next_stage(
     }
     // Prepared only. A new safety step is not armed on a first-time route
     // until another explicit action is bound to this new generation.
-    prepare(next, limit, automatic, Some(stages), program)
+    prepare(next, limit, automatic, Some((stages, current)), program)
 }
 
 /// # Safety
@@ -447,20 +443,14 @@ pub unsafe extern "C" fn kirin_hypha_product_next(
     bytes: u32,
     witnessed: u8,
 ) -> *mut KirinSignalTrialOwner {
-    if bytes as usize != size_of::<Prepared>()
-        || spec.is_null()
-        || !spec.is_aligned()
-        || owner.is_null()
-        || witnessed > 1
-    {
+    if bytes as usize != size_of::<Prepared>() || spec.is_null() || !spec.is_aligned() || owner.is_null() || witnessed > 1 {
         return ptr::null_mut();
     }
     catch_unwind(AssertUnwindSafe(|| {
         if unsafe { super::native::kirin_hypha_signal_trial_reclaimed(owner) } == 0 {
             return ptr::null_mut();
         }
-        next_stage(unsafe { &mut *owner }, unsafe { &*spec }, witnessed == 1)
-            .map_or(ptr::null_mut(), Box::into_raw)
+        next_stage(unsafe { &mut *owner }, unsafe { &*spec }, witnessed == 1).map_or(ptr::null_mut(), Box::into_raw)
     }))
     .unwrap_or(ptr::null_mut())
 }

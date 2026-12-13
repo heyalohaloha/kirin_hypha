@@ -18,9 +18,58 @@ pub struct Descriptor {
     repeats: u32,
     wave: u32,
     purpose: u32,
+    digest: [u8; 32],
 }
 impl Descriptor {
+    fn replay(&self, spec: &Prepared, limit: i16) -> Option<FixedProgram> {
+        use kirin_measure::measure_auto_inventory::session::{Cell, Family};
+        let fs = spec.pair.pre.host.rate;
+        let peak = self.peak * 100.;
+        if !self.peak.is_finite()
+            || !self.hz.is_finite()
+            || !(-12000.0..=0.0).contains(&peak)
+            || self.digest == [0; 32]
+            || self.id != spec.pair.plan
+            || self.repeats != 3
+        {
+            return None;
+        }
+        let peak = peak.round() as i16;
+        let cell = match self.purpose {
+            11 if (20.0..=20000.0).contains(&self.hz) => {
+                let x = (6. * (self.hz / 20.).log2()).round() as u8;
+                if x > 60 {
+                    return None;
+                }
+                Cell::Gain(x, peak)
+            }
+            12 => Cell::Static(peak),
+            13 => Cell::Single(Family::Pink),
+            14 => Cell::Single(Family::TruePeak),
+            16 => Cell::Single(Family::Loudness),
+            17 => Cell::Single(Family::TruePeakPair),
+            _ => return None,
+        };
+        let (q, r) =
+            super::auto::Journey::compile(spec, f64::from(limit) / 100., self.seed, Id::new(self.id)?, fs, cell, true)
+                .ok()?;
+        if r.program_digest != self.digest
+            || r.frames.get() != u64::from(self.frames)
+            || r.level_cdbfs != peak
+            || r.actual_hz != self.hz
+            || r.plan.get() != self.id
+        {
+            return None;
+        }
+        Some(q)
+    }
     pub(super) fn resolve(&self, p: &Prepared, limit: i16) -> Option<FixedProgram> {
+        if self.purpose >= 10 {
+            return self.replay(p, limit);
+        }
+        if self.digest != [0; 32] {
+            return None;
+        }
         let rate = p.pair.pre.host.rate;
         let peak_dbfs = self.peak;
         let hz = self.hz;
@@ -48,11 +97,7 @@ impl Descriptor {
                     return None;
                 }
                 (
-                    Probe::Sine {
-                        hz,
-                        frames,
-                        peak_dbfs,
-                    },
+                    Probe::Sine { hz, frames, peak_dbfs },
                     MetricPlan::Grid(GridKey {
                         bin: cycles.round() as usize,
                         input_mdbfs: scaled.round() as i32,
@@ -65,11 +110,7 @@ impl Descriptor {
                     return None;
                 }
                 let probe = match wave {
-                    1 => Probe::Sine {
-                        hz,
-                        frames,
-                        peak_dbfs,
-                    },
+                    1 => Probe::Sine { hz, frames, peak_dbfs },
                     2 if hz == 0. => Probe::Pink { frames, peak_dbfs },
                     _ => return None,
                 };
@@ -111,7 +152,7 @@ impl Descriptor {
 /// Copied out once under the same registry lock before the owner is released.
 /// Receipt rather than an editable label binds the point to its native trial.
 #[repr(C)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub struct ResultPoint {
     pub run: u64,
     pub plan: u64,
@@ -123,12 +164,35 @@ pub struct ResultPoint {
     pub hz: f64,
     pub kind: u32,
     pub count: u32,
+    pub session: u64,
+    pub seed: u64,
+    pub frames: u64,
+    pub peak: f64,
+    pub ordinal: u32,
+    pub measured: u32,
+    pub total: u32,
+    pub missing: u32,
+    pub finished: u32,
+    pub qualifier: u32,
+    pub digest: [u8; 32],
+    pub measured_input: f64,
 }
 
 fn read_result(owner: &KirinSignalTrialOwner) -> Option<ResultPoint> {
     let p = owner.product.as_ref()?;
     if owner.control.stopped {
         return None;
+    }
+    if p.automatic == 1 {
+        return p.phase.report.filter(|r| {
+            r.receipt == p.spec.pair.take
+                && r.plan == p.spec.pair.plan
+                && r.session != 0
+                && r.ordinal != 0
+                && r.run == p.spec.pair.run
+                && r.generation == p.spec.pair.generation
+                && [r.value, r.low, r.high, r.hz, r.peak].into_iter().all(f64::is_finite)
+        });
     }
     let Schedule::Finished(metrics) = &p.phase.schedule else {
         return None;
@@ -150,6 +214,27 @@ fn read_result(owner: &KirinSignalTrialOwner) -> Option<ResultPoint> {
         ..Default::default()
     };
     match &metrics.reading {
+        Reading::Sync { lag_samples } if out.count == 3 => {
+            out.kind = 4;
+            out.value = *lag_samples;
+        }
+        Reading::Levels { trials, true_peak } if out.count == 3 => {
+            let mut values = [0.; 3];
+            for (i, (a, b)) in trials.iter().enumerate() {
+                let (pre, post) = match if *true_peak {
+                    (a.capture_true_peak_dbtp, b.capture_true_peak_dbtp)
+                } else {
+                    (a.final_lufs_m, b.final_lufs_m)
+                } {
+                    (Some(x), Some(y)) => (x, y),
+                    _ => return None,
+                };
+                values[i] = post - pre;
+            }
+            values.sort_by(f64::total_cmp);
+            [out.low, out.value, out.high] = values;
+            out.kind = if *true_peak { 6 } else { 5 };
+        }
         Reading::Grid(g) if out.count == 3 => {
             out.hz = g.hz;
             match g.gain {
@@ -199,11 +284,10 @@ pub unsafe extern "C" fn kirin_hypha_product_result(
     if point.is_null() || !point.is_aligned() || bytes as usize != std::mem::size_of::<ResultPoint>() {
         return 0;
     }
-    let Some(p) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        read_result(unsafe { owner.as_ref() }?)
-    }))
-    .ok()
-    .flatten() else {
+    let Some(p) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_result(unsafe { owner.as_ref() }?)))
+        .ok()
+        .flatten()
+    else {
         return 0;
     };
     unsafe { point.write(p) };

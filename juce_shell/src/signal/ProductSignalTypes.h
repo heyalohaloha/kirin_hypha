@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <cmath>
+#include <array>
 #include <optional>
 #include <vector>
 #include <juce_core/juce_core.h>
@@ -33,6 +34,8 @@ struct SignalSelection
     std::vector<Segment> segments;
     std::size_t focus {};
     bool locked { true }, edited {};
+    std::array<std::uint8_t, 32> programDigest {};
+    std::uint32_t recipeCode {};
     bool usable() const noexcept
     {
         if (focus >= segments.size() || sampleRate == 0 || repeats == 0 || buffer == 0 || ! plan)
@@ -49,6 +52,8 @@ struct ObservedPoint
     SignalSelection selection;
     double delta {}, low {}, high {};
     bool measured {}, coherent {}, refined {}, varying {};
+    std::optional<double> measuredInput;
+    std::uint64_t trial {};
     bool selectable() const noexcept
     {
         return measured && coherent && std::isfinite (delta) && selection.origin.valid()

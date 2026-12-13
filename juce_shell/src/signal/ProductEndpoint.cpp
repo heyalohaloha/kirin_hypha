@@ -92,6 +92,7 @@ void ProductEndpoint::service (const EndpointIdentity& id, const RunSpec* spec)
             || requested.program.id != spec->program.id || requested.program.seed != spec->program.seed
             || requested.program.hz != spec->program.hz || requested.program.peak != spec->program.peak
             || requested.program.frames != spec->program.frames || requested.program.repeats != spec->program.repeats
+            || requested.program.digest != spec->program.digest
             || requested.program.wave != spec->program.wave || requested.program.purpose != spec->program.purpose
             || requested.peakCentidB != spec->peakCentidB || std::strcmp (requested.preId, spec->preId)
             || std::strcmp (requested.project, spec->project)));

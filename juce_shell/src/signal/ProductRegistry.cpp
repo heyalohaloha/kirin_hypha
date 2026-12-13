@@ -41,6 +41,11 @@ struct ProductSignalRegistry
         {
             if (auto* pair = s.control(); pair && pair->service())
             {
+                // A retired owner is already mute-released. Hold that owner
+                // until POST has consumed the previous point: bounded storage,
+                // no overlapping transitions, and no dropping earlier points.
+                const auto receiver = members.find (pair->postToken);
+                if (pair->live() && receiver != members.end() && receiver->second.recent.receipt) continue;
                 Word nextRun {};
                 if (pair->live() && members.count (pair->preToken) && members.count (pair->postToken))
                     for (std::uint32_t i = 0; i < slots.size(); ++i)
@@ -51,7 +56,7 @@ struct ProductSignalRegistry
                         if (nextPair && slots[i].publish (std::move (nextPair))) nextRun = run;
                         break;
                     }
-                if (! nextRun && pair->live())
+                if (pair->live())
                 {
                     const auto post = members.find (pair->postToken);
                     NativeResult result {};
@@ -73,7 +78,7 @@ struct ProductSignalRegistry
     {
         if (id.post > 1 || ! observed (id.host) || ! complete (id.build)
             || ! complete (id.instance) || ! complete (id.project)
-            || std::strcmp (id.build, HYPHA_SOURCE_COMMIT ":" HYPHA_SOURCE_STATE)
+            || std::strcmp (id.build, HYPHA_SOURCE_COMMIT ":" HYPHA_SOURCE_STATE ":" JucePlugin_VersionString)
             || std::strlen (HYPHA_SOURCE_COMMIT) != 40
             || id.process != static_cast<std::uint32_t> (
                #if JUCE_WINDOWS
@@ -125,7 +130,7 @@ struct ProductSignalRegistry
             if (pre != members.end()) return 0; // ambiguous PRE, even if one is busy
             pre = it;
         }
-        if (pre == members.end() || pre->second.assignment || post->second.assignment) return 0;
+        if (pre == members.end() || pre->second.assignment || post->second.assignment || post->second.recent.receipt) return 0;
         const auto& a = pre->second.identity;
         if (! sameHost (a.host, z.host) || std::strcmp (a.project, z.project)
             || ! std::strcmp (a.instance, z.instance)
