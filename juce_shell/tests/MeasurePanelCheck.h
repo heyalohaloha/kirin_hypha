@@ -27,9 +27,85 @@ inline void verifyMeasureLocalWriter()
     KIRIN_REQUIRE (removeFixtureDirectory (dir));
 }
 
+// Explicit, headless painter export. Never present fixtures in a product editor.
+inline void renderMeasurePanels (observatory::View& view)
+{
+    using ::require;
+    const auto output = juce::SystemStats::getEnvironmentVariable ("KIRIN_MEASURE_PANELS", {});
+    if (output.isEmpty()) return;
+    const juce::File root (output);
+    KIRIN_REQUIRE (root.createDirectory().wasOk());
+    view.setSize (900, 600);
+    for (const auto lang : { i18n::Language::english, i18n::Language::japanese })
+    {
+        i18n::ScopedLanguage scoped (lang);
+        const auto save = [&] (const juce::String& name) {
+            view.setSize (899, 600); view.setSize (900, 600);
+            for (const auto scale : { 1, 2 })
+            {
+                const auto pixels = view.createComponentSnapshot (view.getLocalBounds(), true, float (scale));
+                const auto file = name + (lang == i18n::Language::english ? "-en-" : "-jp-")
+                                  + juce::String (scale) + "x.png";
+                juce::FileOutputStream stream (root.getChildFile (file));
+                KIRIN_REQUIRE (stream.openedOk() && stream.setPosition (0) && stream.truncate().wasOk()
+                    && juce::PNGImageFormat().writeImageToStream (pixels, stream));
+            }
+        };
+        using namespace measure_face;
+        view.setAutoSnapshot ({});
+        view.setSignalSnapshot ({});
+        view.restoreMeasureMode (0);
+        save ("01-empty");
+        // Synthetic geometry is confined to this renderer. No sound or processor involved.
+        AutoSnapshot example;
+        example.run = 1;
+        example.revision = 1;
+        example.stage = SessionStage::refining;
+        for (int j = 0; j <= 20; ++j)
+            for (int i = 0; i <= 30; ++i)
+            {
+                ObservedPoint p;
+                auto& s = p.selection;
+                s.origin = { 1, std::uint64_t (1 + i + j * 31) };
+                s.plan = s.origin.ordinal; s.sampleRate = 48000; s.buffer = 512;
+                s.repeats = 3; s.family = "LEVEL x FREQ";
+                const auto hz = juce::jmin (20000., 20. * std::exp2 (i / 3.));
+                s.segments = { { Wave::silence, 0., 0., -60., 4800, 0, "L/R" },
+                               { Wave::sine, hz, hz, -60. + 3. * j, 24000, 1, "L/R" },
+                               { Wave::silence, 0., 0., -60., 14400, 0, "L/R" } };
+                s.focus = 1;
+                p.measured = p.coherent = i != 7;
+                p.refined = i >= 16 && i <= 19;
+                p.delta = std::exp (-0.04 * (i - 17) * (i - 17)) * (0.5 + j * 0.11);
+                if (p.measured) ++example.measured;
+                if (p.measured && p.refined) ++example.extra;
+                if (i == 17 && j % 4 == 0)
+                    example.rows.push_back ({ juce::String (-60 + 3 * j) + " dBFS",
+                        juce::String (p.delta, 2) + " dB", {}, s.origin, {} });
+                example.points.push_back (std::move (p));
+            }
+        example.decided = int (example.points.size());
+        view.setAutoSnapshot (std::move (example));
+        save ("01-progress");
+        KIRIN_REQUIRE (! view.selectResult ({ 1, 8 }));
+        KIRIN_REQUIRE (! view.selectResult ({ 2, 18 }));
+        KIRIN_REQUIRE (view.selectResult ({ 1, 452 }));
+        KIRIN_REQUIRE (view.measureResponsePresented() && view.selectedSignal().locked
+            && view.selectedSignal().plan == 452 && view.selectedSignal().segments[1].peakDbfs == -18.);
+        save ("02-plan");
+    }
+}
+
 inline void verifyMeasurePanel()
 {
     using ::require;
+    if (juce::SystemStats::getEnvironmentVariable ("KIRIN_MEASURE_PANELS", {}).isNotEmpty())
+    {
+        auto preview = std::make_unique<observatory::View> (observatory::Role::post);
+        preview->setVisible (true);
+        preview->setDomain (observatory::Domain::measure);
+        renderMeasurePanels (*preview);
+    }
     verifyMeasureLocalWriter();
     i18n::ScopedLanguage language (i18n::Language::japanese);
     auto editor = std::make_unique<observatory::View> (observatory::Role::post);
@@ -49,6 +125,10 @@ inline void verifyMeasurePanel()
     };
     auto* start = find ("measure-signal-start");
     auto* stop = find ("measure-signal-stop");
+    KIRIN_REQUIRE (view.autoPresented() && ! view.measureLiveSelected());
+    view.setMeasureSound ({}, {}, "POST -16.0 LUFS-M");
+    KIRIN_REQUIRE (! read().contains ("POST -16.0"));
+    view.restoreMeasureMode (1); // The following existing assertions describe SOUND, not AUTO.
     KIRIN_REQUIRE (view.measureLiveSelected() && ! start->isVisible() && ! stop->isVisible());
     view.setMeasureSound ({}, "Select PRE at top right, or add PRE to the track", "POST -16.0 LUFS-M");
     const auto solo = read();

@@ -1,3 +1,4 @@
+#include "measure/MeasureActions.h"
 // Included inside HyphaObservatoryView; used by the editor's message thread.
 public:
     void restoreMeasureMode (std::uint8_t mode)
@@ -37,7 +38,9 @@ public:
     void setSignalControls (std::uint64_t generation, bool ready)
     {
         signalGeneration = generation;
-        ::hypha::unavailable::set (signalStart, ready && generation != 0,
+        signalReady = ready;
+        refreshPlanControls();
+        ::hypha::unavailable::set (signalStart, ready && generation != 0 && ! hasSelectedPlan(),
                                    generation == 0 ? "No approved test path. Use SOUND"
                                                    : "End other playback and wait for silence");
         ::hypha::unavailable::set (signalStop, generation != 0, "No approved test path. Use SOUND");
@@ -68,7 +71,7 @@ public:
     }
     bool measureLiveSelected() const noexcept
     {
-        return measurePanelVisible() && ! measureSignal.getToggleState() && ! measureDisclosureBlocked;
+        return measurePanelVisible() && measureSound.getToggleState() && ! measureDisclosureBlocked;
     }
     bool measureResponsePresented() const noexcept
     {
@@ -153,7 +156,8 @@ public:
 
     bool measureFilePresented() const noexcept
     {
-        return measurePanelVisible() && ! measureDisclosureBlocked && ! measureAbSelected();
+        return measurePanelVisible() && displayedMeasureMode != 0 && ! measureDisclosureBlocked && ! measureAbSelected()
+            && (displayedMeasureMode != 2 || ! hasSelectedPlan() || ! measurement.signal.viewingPlan);
     }
     std::uint64_t measureFileOverflowToken() const noexcept
     {
@@ -278,6 +282,7 @@ private:
     {
         if (role == Role::post)
         {
+            attachPlanControls();
             attachSignalAction (signalStart, true);
             attachSignalAction (signalStop, false);
         }
@@ -381,13 +386,15 @@ private:
     }
     void layoutSignalActions (juce::Rectangle<int> body, bool available)
     {
+        layoutPlanControls (body, available);
         auto row = body.reduced (8).removeFromTop (26);
         const auto width = measure_face::signalActionWidth (row.getWidth()) / 2;
         for (auto* button : { &signalStart, &signalStop })
         {
             button->setPresentationContext (presentationContext());
             button->setBounds (row.removeFromLeft (width).reduced (1, 0));
-            button->setVisible (available && measureResponsePresented() && ! measureDisclosureBlocked);
+            button->setVisible (available && measureResponsePresented() && ! measureDisclosureBlocked
+                && (button == &signalStop || ! hasSelectedPlan()));
         }
     }
 
@@ -435,8 +442,8 @@ private:
     {
         measure_face::paint (g, area, measureSound.getToggleState(),
                              measureSignal.getToggleState(), presentationContext(),
-                             measureSignal.getToggleState() ? measureStatusCaption : measureLiveSummary,
+                             measureSound.getToggleState() ? measureLiveSummary : measureStatusCaption,
                              measureSoundSnapshot, measureSoundMissing,
                              &measureAbData, measureAbStatus, measureAbSelected(), measureDisclosureBlocked,
-                             measureFileToken != 0, lastSoundTime);
+                             measureFileToken != 0, lastSoundTime, &measurement);
     }
