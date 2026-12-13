@@ -147,6 +147,7 @@ impl<'a> PreparedProbeWrite<'a> {
             || table
                 .samples()
                 .iter()
+                .chain(table.right_samples().into_iter().flatten())
                 .any(|value| !value.is_finite() || value.abs() > cap)
         {
             return None;
@@ -296,6 +297,7 @@ impl<'a> PreparedProbeWrite<'a> {
         }
         if !(1..=4096).contains(&facts.frames)
             || !(1..=2).contains(&output.len())
+            || (self.table.as_ref().right_samples().is_some() && output.len() != 2)
             || output
                 .iter()
                 .any(|channel| channel.len() != facts.frames as usize)
@@ -470,21 +472,25 @@ impl<'a> PreparedProbeWrite<'a> {
             return WriteResult::PassThrough(reason);
         }
         let end = (self.offset + frames as usize).min(self.table.as_ref().samples().len());
-        let slice = &self.table.as_ref().samples()[self.offset..end];
-        for channel in output {
-            for (output, &sample) in channel.iter_mut().zip(slice) {
-                *output = Sample::from_probe(sample);
+        let table = self.table.as_ref();
+        let count = end - self.offset;
+        let mut peak = 0.0_f32;
+        for (index, channel) in output.iter_mut().enumerate() {
+            let source = if index == 1 {
+                table.right_samples().unwrap_or(table.samples())
+            } else {
+                table.samples()
+            };
+            for (out, &sample) in channel.iter_mut().zip(&source[self.offset..end]) {
+                *out = Sample::from_probe(sample);
+                peak = peak.max(sample.abs());
             }
         }
-        self.emitted_this_trial |= !slice.is_empty();
+        self.emitted_this_trial |= count > 0;
         self.offset = end;
-        self.last_emitted_peak = (end < self.table.as_ref().samples().len()).then(|| {
-            slice
-                .iter()
-                .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
-        });
+        self.last_emitted_peak = (end < table.samples().len()).then_some(peak);
         WriteResult::Wrote {
-            frames: slice.len() as u32,
+            frames: count as u32,
             finished: end == self.table.as_ref().samples().len(),
         }
     }
