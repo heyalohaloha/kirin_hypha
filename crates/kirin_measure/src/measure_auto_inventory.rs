@@ -356,3 +356,6 @@ impl AutoInventory {
         )
     }
 }
+
+#[path = "measure_auto_session.rs"]
+pub mod session;
