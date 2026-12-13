@@ -273,10 +273,11 @@ bool KirinHyphaEditor::refreshAnalysisViews (
         const auto sameSource = [&] {
             return authority == processorRef.restoreOrPairTicket() && format == processorRef.watchViewEngineGeneration();
         };
-        if (spectrumAuthorityTicket != authority || spectrumFormatGeneration != format)
+        const auto engine = processorRef.analysisDisplayGeneration();
+        if (spectrumAuthorityTicket != authority || spectrumEngineGeneration != engine)
         {
             spectrumView.clearSnapshot();
-            spectrumAuthorityTicket = authority; spectrumFormatGeneration = format;
+            spectrumAuthorityTicket = authority; spectrumEngineGeneration = engine;
         }
         spectrumView.setSignalActive (liveInput);
         spectrumView.setPairingLoopBlock (processorRef.analysisPairingLoopBlock());
@@ -331,12 +332,13 @@ bool KirinHyphaEditor::refreshAnalysisViews (
     {
         const auto authority = processorRef.restoreOrPairTicket();
         const auto format = processorRef.watchViewEngineGeneration();
-        if (sharpAuthorityTicket != authority || sharpFormatGeneration != format)
+        const auto engine = processorRef.analysisDisplayGeneration();
+        if (sharpAuthorityTicket != authority || sharpEngineGeneration != engine)
         {
             perceptualView.clearSnapshot();
             absoluteView.clearSnapshot();
             sharpAuthorityTicket = authority;
-            sharpFormatGeneration = format;
+            sharpEngineGeneration = engine;
         }
         const auto sameSource = [&] {
             return format == processorRef.watchViewEngineGeneration()

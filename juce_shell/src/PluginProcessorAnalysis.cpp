@@ -2,6 +2,14 @@
 #include "HyphaAnalysisUiText.h"
 #include "HyphaAnalysisFfiAdapter.h"
 
+// Local curves belong to the measurement engine. Watch requests and in-flight
+// polls still use the stricter per-prepare stamp, including block-size changes.
+std::uint64_t KirinHyphaProcessorBase::analysisDisplayGeneration() const
+{
+    const juce::ScopedLock lock (handleLock);
+    return hyphaHandle != nullptr && ! measurementFormatHeld() ? analysisApplication.generation() : 0;
+}
+
 void KirinHyphaProcessorBase::normalizeSpectrumSelectionForInputChannels (int channels) noexcept
 {
     if (role != Role::Post || channels == 2)

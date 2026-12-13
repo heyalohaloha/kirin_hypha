@@ -164,8 +164,17 @@ void verifySpaceAuRenderClock (Processor::Role role)
         }
         host.position += 64; clock.advanceBlock (64, 48'000);
     };
+    processor.vuLive().setEnabled (true);
     process (64); process (128);
     auto span = screen.frame().span;
+    const auto engine = processor.analysisDisplayGeneration();
+    const auto needle = processor.vuLive().level (0);
+    processor.prepareToPlay (48'000, 1024);
+    require (engine != 0 && engine == processor.analysisDisplayGeneration()
+             && std::isfinite (needle) && processor.vuLive().level (0) == needle,
+             "AU block-size reprepare keeps the analysis engine and the live VU");
+    process (192);
+    require (screen.frame().span == span, "AU block-size reprepare keeps the continuous SPACE window");
     host.position = 4096; process (64);
     require (screen.frame().span != span, "forward render seek without transport cannot mix old points");
     process (128); span = screen.frame().span;
@@ -184,6 +193,9 @@ void verifySpaceAuRenderClock (Processor::Role role)
         process (128);
     }
     require (processor.getLatencySamples() == 0, "AU render-only SPACE adds zero latency");
+    processor.prepareToPlay (96'000, 1024);
+    require (processor.analysisDisplayGeneration() != 0 && processor.analysisDisplayGeneration() != engine,
+             "a real AU rate change retires the old display generation");
     view.setSpaceLiveTap (nullptr); processor.setPlayHead (nullptr); processor.releaseResources();
 }
 
