@@ -166,7 +166,7 @@ narrower than all of them it shows the parts that fit whole instead of cutting o
 shortened line shows it whole across the footer row. At 150% and above, B can use the bottom left of
 the footer, where the other pages show LIVE or HOLD; C and V keep their status inside the page.
 At 100% and 125% the line is at the bottom of each Reference page. At 100% on B, C and V,
-the continuing “measurements saved; waiting for Kirin OS audio” notice is hidden; short feedback for a
+the continuing “Measurements saved; waiting for Kirin OS audio (auto link)” notice is hidden; short feedback for a
 pressed action is shown on one line. The OS connection badge is hidden at 100%; the status line reports
 when Kirin OS is needed, and the badge is visible again at larger sizes. A notice in the footer takes
 its place while it shows; when the line carries an approval or VERSION BLIND, the line moves back to
