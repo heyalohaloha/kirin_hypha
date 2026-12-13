@@ -31,7 +31,7 @@ save the preference, the change lasts only for this session.
 
 ## MEASURE in POST
 
-Play the song and open **MEASURE**. **AUTO** and **SOUND** show the current POST loudness.
+Play the song and open **MEASURE**. **SOUND** shows the current POST loudness.
 To compare, put a stereo PRE on the track feeding the stereo POST and select that PRE at the top
 right if needed. Once both readings cover the same 400 ms, the screen also shows PRE and the
 difference in LU. After resuming playback, wait for a fresh POST reading before comparing. If you
@@ -45,7 +45,6 @@ It contains the three values for
 that 400 ms window. The six-second graph and the audio stay out of the file. You can open the
 file in Kirin OS. Hypha waits for you to choose where to save each result.
 
-**SIGNAL** is not available in this version. Use **SOUND** to measure your music.
 
 ## Keys
 
