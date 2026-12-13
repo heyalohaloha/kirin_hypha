@@ -227,6 +227,6 @@ the TIME history or to Record.
 MONO is measured on both PRE and POST, so the two can be compared by switching between the
 plug-ins. It adds no analyzer, consumes no analysis slot, and runs whether or not SPACE is open.
 
-Two POST optional analyzers may stay active: one can remain on the 2MIX while the other follows the
-working track. A third identifies the owners and waits until one of them leaves FREQ, SHARP or LIVE for
-another view, or closes.
+Up to eight optional analyzers may stay active, for example one on the 2MIX and others on working
+tracks. When all slots are busy, the next one shows ANALYSIS IN USE and starts by itself once another
+view switches to LEVEL or closes. Switching between analysis views does not free a slot.

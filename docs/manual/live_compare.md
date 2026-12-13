@@ -7,7 +7,7 @@ One / Studio Pro and REAPER.
 
 [Back to the README](../../README.md#the-full-manual)
 
-The user decision of 2026-10-13 makes ordinary experimentation continuous: adjust intervening
+Ordinary experimentation is continuous: adjust intervening
 plug-ins, track faders, mute/solo or automation, edit loop ranges, and open or close windows while
 comparing. Unrelated project edits do not change the chain proof. Unverified PRE is never played;
 LISTEN and BLIND retain your choice and return automatically when fresh proof is available.

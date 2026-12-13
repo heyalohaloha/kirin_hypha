@@ -82,7 +82,7 @@ aperture, FFT size, band count, and presentation rate — read from the frame it
 
 In the POST target, **M/S** is a fourth display choice beside LR / MID / SIDE. It overlays solid
 cyan Mid and violet Side curves calculated from the same aperture, with a shared
-0 to −96 dBFS scale and a two-value probe at every editor size. M/S is an absolute POST observation:
+scale (0 to −96 dBFS by default; MENU → Display → FREQ → RANGE sets 60, 90 or 120 dB) and a two-value probe at every editor size. M/S is an absolute POST observation:
 the Δ target is disabled until LR, MID, or SIDE is selected, and M/S is disabled while Δ is active.
 M/S retains AVG and a locked frequency when the UI skips continuous observations; a new analysis
 aperture segment resets the curve without interpolating across the gap.

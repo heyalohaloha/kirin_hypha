@@ -32,11 +32,11 @@ the PRE is itself named PRE, the badge shows **+ PRE**; hover over it to read th
 arrow beside it to open **PRE connection** and check the PRE before pairing.
 
 Giving PRE a name such as `Mix`, `Drum`, or `Vocal` makes the menu easier to scan, but naming is
-optional. UTF-8 labels, including Japanese, are supported. An unnamed PRE can still be selected by
+optional. Type up to 16 printable ASCII characters, including spaces. An unnamed PRE can still be selected by
 its exact instance identity. POST never accepts a typed pair name or retargets another PRE by name.
 
 When an active PRE or POST is duplicated, the copy receives a different instance identity. Select
 the intended PRE again in a copied POST. Saved identities are retained when reopening a session if
 no running instance already owns them.
 
-Multiple PRE / POST pairs can run simultaneously (up to 12 active pairs per project).
+You can use multiple PRE / POST pairs in one project; choose a separate PRE for each POST.

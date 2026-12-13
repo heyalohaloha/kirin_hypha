@@ -293,7 +293,7 @@ above 100% and below 300%, FOLLOW A sits beside the song. At 300% LOOP and FOLLO
   The footer entry **LIVE BLIND** starts the PRE/POST comparison; it is separate from VERSION BLIND.
   VERSION BLIND opens from this page and runs on the same screen as the PRE/POST **BLIND**, over the
   whole window: switch **SOURCE 1 / SOURCE 2** while the DAW plays, **REVEAL** once both
-  have sounded, and BLIND RESULT names them (1: A / 2: V) while you keep switching. **END** returns
+  have sounded, and BLIND RESULT names them (1: A / 2: V or 1: V / 2: A, drawn at random each time) while you keep switching. **END** returns
   to A, and says by how much A rises when Blind started with A lowered. The graphs and their
   accessibility content stay hidden until END; they are on the V page afterwards.
   **AUTO** finds the Version you are working on: while Reference is open, Hypha measures A's Kirin

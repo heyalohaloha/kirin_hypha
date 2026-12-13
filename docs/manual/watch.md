@@ -11,8 +11,8 @@ LUFS-M and LUFS-S keep independent playback-pass maximums. POST displays the
 difference between its own measurements and the paired PRE.
 Top-level **FREQ** shows signed POST − PRE spectrum. Under **TIME**, TRACK and 2MIX each offer
 **HISTORY / RUN / SHARP / LIVE**. SHARP and LIVE provide on-demand time observations.
-Only the visible optional analyzer runs; two POST instances may
-own slots, while a third identifies the owners and waits.
+Only the visible optional analyzer runs; up to eight can run at once.
+When all eight slots are busy, the next view shows ANALYSIS IN USE and starts by itself once a slot frees.
 
 Closing the GUI does not stop measurement. The audio thread continues running as long as the plugin is loaded in the DAW.
 
@@ -20,10 +20,10 @@ The header's **REFERENCE** button opens the Reference page and retains the exist
 license and connection help. Its label shortens to **REF** only when the available width requires it.
 Only one of TRACK, 2MIX and REFERENCE lights: REFERENCE while its page is open, otherwise the
 selected measurement context. From Reference, TRACK or 2MIX selects that context and returns to
-the last LEVEL, TIME, FREQ or SPACE page (LEVEL if none was visited), using the normal return to A.
+the last LEVEL, TIME, FREQ, SPACE or MEASURE page (LEVEL if none was visited), using the normal return to A.
 Pressing the lit button does nothing.
 PRE shows the same header action disabled. The measurement row and its view menu contain
-**LEVEL / TIME / FREQ / SPACE**; PRE keeps unavailable FREQ disabled. POST and Δ have equal-width
+**LEVEL / TIME / FREQ / SPACE**, and on POST also **MEASURE**; PRE keeps unavailable FREQ and MEASURE disabled. POST and Δ have equal-width
 buttons wherever both are shown. Reference shortcuts and saved page selection are unchanged.
 
 At 100% and 125% the footer folds into the header's second row: the domain cycle, VU, MENU, the size
