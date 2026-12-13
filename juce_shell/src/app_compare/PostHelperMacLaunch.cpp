@@ -15,6 +15,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+// Darwin exports this SPI from libSystem, without a public spawn.h declaration.
+// Weak import so an absent symbol cannot prevent the DAW loading POST.
+extern "C" int responsibility_spawnattrs_setdisclaim(posix_spawnattr_t*, int)
+    __attribute__((weak_import));
+
 namespace hypha::app_compare
 {
 namespace
@@ -87,7 +92,11 @@ PostHelperMacLaunch launchPostHelperMac(PostHelperLifecycle::Outcome ownerDecisi
     // the helper. Only the private control descriptor is inherited.
     if (files.error || attributes.error
         || posix_spawn_file_actions_adddup2(&files.actions, child.fd, childControlFd) != 0
-        || posix_spawnattr_setflags(&attributes.attrs, POSIX_SPAWN_CLOEXEC_DEFAULT) != 0)
+        || posix_spawnattr_setflags(&attributes.attrs, POSIX_SPAWN_CLOEXEC_DEFAULT) != 0
+        // Attribute the system audio prompt to the signed helper's own usage
+        // description. Keep the DAW as parent and retain the private fd checks.
+        || responsibility_spawnattrs_setdisclaim == nullptr
+        || responsibility_spawnattrs_setdisclaim(&attributes.attrs, 1) != 0)
         return {Result::State::spawnFailed, admitted};
 
     char argv0[] = "HyphaAppHelper";
