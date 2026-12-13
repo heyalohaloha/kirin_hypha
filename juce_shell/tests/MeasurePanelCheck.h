@@ -55,6 +55,8 @@ inline void renderMeasurePanels (observatory::View& view)
         view.setAutoSnapshot ({});
         view.setSignalSnapshot ({});
         view.restoreMeasureMode (0);
+        view.setMeasurePath (false, false, false);
+        view.setSignalControls (0, false);
         save ("01-empty");
         // Synthetic geometry is confined to this renderer. No sound or processor involved.
         AutoSnapshot example;
@@ -79,22 +81,60 @@ inline void renderMeasurePanels (observatory::View& view)
                 p.delta = std::exp (-0.04 * (i - 17) * (i - 17)) * (0.5 + j * 0.11);
                 if (p.measured) ++example.measured;
                 if (p.measured && p.refined) ++example.extra;
+                if (i == 17 && j == 12)
+                    example.rows.push_back ({ "AMPLITUDE", juce::String (p.delta, 2) + " dB", {}, s.origin, {} });
                 if (i == 17 && j % 4 == 0)
                     example.rows.push_back ({ juce::String (-60 + 3 * j) + " dBFS",
                         juce::String (p.delta, 2) + " dB", {}, s.origin, {} });
                 example.points.push_back (std::move (p));
             }
         example.decided = int (example.points.size());
+        view.setMeasurePath (true, false, true);
+        std::uint64_t stopGeneration = 0;
+        view.onSignalRequest = [&] (bool start, auto generation, auto) {
+            KIRIN_REQUIRE (! start); stopGeneration = generation;
+        };
+        view.onMeasureRequest = [] (const auto&) { return false; };
+        view.setSignalControls (71, false);
         view.setAutoSnapshot (std::move (example));
         save ("01-progress");
+        auto* stop = dynamic_cast<juce::Button*> (view.findChildWithID ("measure-auto-stop"));
+        KIRIN_REQUIRE (stop && stop->isVisible() && stop->isEnabled());
+        stop->onClick();
+        KIRIN_REQUIRE (stopGeneration == 71);
+        view.onSignalRequest = {};
+        view.onMeasureRequest = {};
         KIRIN_REQUIRE (! view.selectResult ({ 1, 8 }));
         KIRIN_REQUIRE (! view.selectResult ({ 2, 18 }));
         KIRIN_REQUIRE (view.selectResult ({ 1, 452 }));
         KIRIN_REQUIRE (view.measureResponsePresented() && view.selectedSignal().locked
             && view.selectedSignal().plan == 452 && view.selectedSignal().segments[1].peakDbfs == -18.);
+        view.setSignalControls (0, false);
         save ("02-plan");
+        for (int i = 0; i < 8; ++i)
+        {
+            auto* family = view.findChildWithID ("measure-family-" + juce::String (i));
+            KIRIN_REQUIRE (family && family->isVisible() && ! family->isEnabled());
+        }
         SignalSnapshot result;
         result.selection = view.selectedSignal();
+        auto choice = result;
+        choice.selection.locked = false;
+        auto alternative = choice.selection;
+        alternative.family = "TIME";
+        alternative.plan = 781;
+        choice.plans.push_back (alternative);
+        view.setSignalSnapshot (choice);
+        auto* timeFamily = dynamic_cast<juce::Button*> (view.findChildWithID ("measure-family-1"));
+        KIRIN_REQUIRE (timeFamily && timeFamily->isVisible() && timeFamily->isEnabled());
+        std::uint64_t prepared = 0;
+        int emitted = 0;
+        view.onPlanChange = [&] (const SignalSelection& planned) { prepared = planned.plan; };
+        view.onMeasureRequest = [&] (const auto&) { ++emitted; return false; };
+        timeFamily->onClick();
+        KIRIN_REQUIRE (prepared == 781 && emitted == 0 && view.selectedSignal().family == "TIME");
+        view.onPlanChange = {};
+        view.onMeasureRequest = {};
         result.viewingPlan = false;
         ResultSeries series;
         series.origin = result.selection.origin;

@@ -31,17 +31,21 @@ void paintSignal (juce::Graphics& g, const presentation::Context& c, const Signa
     if (! s.usable())
     {
         label (g, c, "SIGNAL PLAN", top, gold, 15);
+        for (int i = 0; i < 8; ++i)
+            label (g, c, MeasureLayout::displayFamily (MeasureLayout::familyAt (i)), layout.familyRow (i),
+                   muted, 13, juce::Justification::centred);
         text_style::draw (g, caption.isEmpty() ? juce::String ("SIGNAL measurement is not ready") : caption,
-                          layout.main.getUnion (layout.rail), c, typography::TextRole::status,
+                          layout.main.getUnion (layout.rail).withTrimmedLeft (layout.familyStrip().getWidth()), c, typography::TextRole::status,
                           juce::Justification::centred, 2);
         return;
     }
     label (g, c, i18n::tr ("SIGNAL PLAN") + "    dBFS / s", top.removeFromLeft (198), gold, 16);
-    label (g, c, s.family, top.removeFromRight (layout.rail.getWidth()), gold, 14);
+    label (g, c, MeasureLayout::displayFamily (s.family), top.removeFromRight (layout.rail.getWidth()), gold, 14);
     label (g, c, caption, top, muted, 13, juce::Justification::centred);
     if (layout.chart.getWidth() < 150 || layout.chart.getHeight() < 52) return;
     surface (g, layout.main);
-    auto chart = layout.chart.withTrimmedBottom (14);
+    auto chart = layout.main.withTrimmedLeft (layout.familyStrip().getWidth() + 44)
+                   .withTrimmedRight (9).withTrimmedTop (12).withTrimmedBottom (35);
     const auto x = [&] (double f) { return float (chart.getX()) + float (chart.getWidth()) * float (f); };
     int floorDb = -60;
     for (const auto& step : s.segments)

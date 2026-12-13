@@ -163,6 +163,9 @@ void KirinHyphaEditor::timerCallback()
     const bool measureMayDisclose = measureShown && ! informationBlockedByBlind();
     observatoryView.setMeasureDisclosureBlocked (measureShown && ! measureMayDisclose);
     observatoryView.syncProductPanel (measureMayDisclose);
+    if (measureMayDisclose && isPost)
+        observatoryView.setMeasurePath (processorRef.heartbeatLive(), processorRef.isPlaying(),
+                                       processorRef.pairStatus() == KIRIN_PAIR_STATUS_PAIRED);
     const auto filePresentation = measureMayDisclose && observatoryView.measureFilePresented()
         ? processorRef.measureFilePresentation() : 0;
     // SOUND must present a token together with its matching numbers, never on its own.

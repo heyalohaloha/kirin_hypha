@@ -20,6 +20,14 @@ public:
     }
     std::function<bool (const measure_face::ProductRequest&)> onMeasureRequest;
     std::function<void (const measure_face::SignalSelection&)> onPlanChange;
+    void setMeasurePath (bool live, bool playing, bool paired)
+    {
+        const auto state = i18n::tr (! live ? "DAW: NO CLOCK" : playing ? "DAW: PLAYING" : "DAW: STOPPED")
+                          + "    " + i18n::tr (paired ? "PRE: PAIRED" : "PRE: NOT PAIRED");
+        if (state == measurement.pathState) return;
+        measurement.pathState = state;
+        repaint (bodyArea);
+    }
     bool autoPresented() const noexcept
     {
         return measurePanelVisible() && ! measureDisclosureBlocked && displayedMeasureMode == 0;
@@ -42,8 +50,26 @@ public:
                 resized();
             }
         }
+        // Keep the six summary slots stable even when only one family has arrived.
+        // Retain drill-down entries behind them; never reuse a measurement for another family.
+        if (! next.rows.empty())
+        {
+            std::vector<measure_face::InventoryEntry> rows;
+            rows.reserve (next.rows.size() + 6);
+            for (int i = 0; i < 6; ++i)
+            {
+                const auto key = measure_face::MeasureLayout::inventoryTitle (i);
+                auto found = std::find_if (next.rows.begin(), next.rows.end(),
+                                           [key] (const auto& row) { return row.title == key; });
+                if (found == next.rows.end()) rows.push_back ({ key, {}, {}, {}, {} });
+                else { rows.push_back (std::move (*found)); next.rows.erase (found); }
+            }
+            for (auto& row : next.rows) rows.push_back (std::move (row));
+            next.rows = std::move (rows);
+        }
         measurement.automatic = std::move (next);
-        if (autoPresented()) { layoutPlanControls (bodyArea, true); repaint (bodyArea); }
+        refreshPlanControls();
+        if (autoPresented()) { layoutPlanControls (bodyArea, true); repaint (bodyArea); repaint (footerArea); }
     }
     void setSignalSnapshot (measure_face::SignalSnapshot next)
     {
@@ -104,7 +130,7 @@ private:
         std::optional<measure_face::PointId> locate (const juce::MouseEvent& e)
         {
             return owner.measurement.hitTestResult (e.getEventRelativeTo (&owner).position,
-                                                   measure_face::MeasureLayout (getBounds()));
+                                                   measure_face::MeasureLayout (getBounds()).inventory (owner.measurement.automatic.rows.size()));
         }
         void mouseDown (const juce::MouseEvent& e) override
         {
@@ -119,6 +145,7 @@ private:
                 owner.selectResult (*point);
         }
     } resultSurface { *this };
+    std::array<std::unique_ptr<Button>, 8> familyButtons;
     Button resultMode { "RESULT", false };
     bool hasResultSeries() const
     {
@@ -145,6 +172,24 @@ private:
             b.setMouseCursor (juce::MouseCursor::PointingHandCursor);
             addChildComponent (b);
         };
+        for (int i = 0; i < 8; ++i)
+        {
+            auto& button = familyButtons[std::size_t (i)];
+            button = std::make_unique<Button> (measure_face::MeasureLayout::displayFamily (
+                measure_face::MeasureLayout::familyAt (i)), true);
+            attach (*button, ("measure-family-" + juce::String (i)).toRawUTF8());
+            button->onClick = [this, i] {
+                if (! measureResponsePresented() || measureDisclosureBlocked || measureAbSelected()
+                    || ! measurement.signal.viewingPlan || selectedSignal().locked) return;
+                for (const auto& plan : measurement.signal.plans)
+                    if (plan.usable() && plan.family == measure_face::MeasureLayout::familyAt (i))
+                    {
+                        measurement.signal.selection = plan;
+                        updateSelectedPlan();
+                        return;
+                    }
+            };
+        }
         attach (resultMode, "measure-series");
         resultMode.onClick = [this] {
             if (! measureResponsePresented() || measureDisclosureBlocked || measureAbSelected() || ! hasResultSeries()) return;
@@ -155,6 +200,7 @@ private:
         };
         attach (runAuto, "measure-auto-run");
         attach (stopAuto, "measure-auto-stop");
+        stopAuto.setColour (juce::TextButton::textColourOffId, juce::Colour { 0xffedcf96 });
         attach (nextResultPage, "measure-results-next");
         attach (changePlan, "measure-plan");
         attach (changeWave, "measure-wave");
@@ -177,7 +223,7 @@ private:
                     if (onSignalRequest) onSignalRequest (false, offered.generation, offered.revision);
                     return;
                 }
-                if (! onMeasureRequest || measureDisclosureBlocked || ! signalReady
+                if (! onMeasureRequest || measureDisclosureBlocked || ! signalReady || measureBusy() || ! onSignalRequest
                     || offered.revision != measureFileModeRevision
                     || (automatic ? ! autoPresented() : ! measureResponsePresented() || ! hasSelectedPlan())) return;
                 measure_face::ProductRequest request { offered.generation, offered.revision, automatic, std::nullopt };
@@ -235,7 +281,7 @@ private:
             for (const auto& plan : data.plans)
             {
                 ++i;
-                if (plan.usable()) menu.addItem (i, plan.family, true, plan.plan == data.selection.plan);
+                if (plan.usable()) menu.addItem (i, measure_face::MeasureLayout::displayFamily (plan.family), true, plan.plan == data.selection.plan);
             }
         }
         else if (field == 3)
@@ -294,13 +340,32 @@ private:
         const measure_face::MeasureLayout layout (measure_face::MeasureLayout::content (body));
         return juce::jmax (1, (int (measurement.automatic.rows.size()) + layout.pageSize() - 1) / layout.pageSize());
     }
+    bool measureBusy() const
+    {
+        // A fresh, authorised stage may require a second explicit press.
+        // Never turn a snapshot change into an implicit request.
+        const auto& state = measurement.automatic;
+        return measurement.active()
+            && ! (state.stage == measure_face::SessionStage::preparing
+                  && (state.status == "PRESS" || state.status.startsWith ("PRESS ")));
+    }
     void refreshPlanControls()
     {
-        const bool ready = signalReady && signalGeneration != 0 && bool (onMeasureRequest);
-        const auto* why = signalGeneration == 0 || ! onMeasureRequest ? "No approved test path. Use SOUND"
+        const bool ready = signalReady && signalGeneration != 0 && bool (onMeasureRequest) && bool (onSignalRequest)
+            && ! measureBusy();
+        const bool stopReady = signalGeneration != 0 && bool (onSignalRequest);
+        const auto* why = ! stopReady || ! onMeasureRequest ? "No approved test path. Use SOUND"
                                                                     : "End other playback and wait for silence";
         unavailable::set (runAuto, ready, why);
-        unavailable::set (stopAuto, signalGeneration != 0, "No approved test path. Use SOUND");
+        unavailable::set (stopAuto, stopReady, "No approved test path. Use SOUND");
+        const auto reason = ! stopReady ? juce::String ("No approved test path. Use SOUND")
+            : measureBusy() ? measure_face::plot::stageLabel (measurement.automatic.stage)
+            : ready ? juce::String() : juce::String (why);
+        if (measurement.disabledReason != reason)
+        {
+            measurement.disabledReason = reason;
+            repaint (bodyArea);
+        }
         unavailable::set (repeatPlan, ready && hasSelectedPlan(), why);
     }
     void layoutPlanControls (juce::Rectangle<int> body, bool available)
@@ -342,6 +407,22 @@ private:
         {
             resultMode.setButtonText (signalVisible ? "RESULT" : "PLAN");
             show (resultMode, layout.controls.withLeft (layout.controls.getRight() - 106));
+        }
+        for (int i = 0; i < 8; ++i)
+        {
+            auto& button = familyButtons[std::size_t (i)];
+            if (! button) continue;
+            button->setVisible (false);
+            if (! signalVisible) continue;
+            const auto name = measure_face::MeasureLayout::familyAt (i);
+            const auto& plans = measurement.signal.plans;
+            const bool offered = std::any_of (plans.begin(), plans.end(),
+                [name] (const auto& item) { return item.usable() && item.family == name; });
+            button->setPresentationContext (presentationContext());
+            button->setToggleState (selectedSignal().family == name, juce::dontSendNotification);
+            unavailable::set (*button, offered && ! selectedSignal().locked,
+                              selectedSignal().locked ? "Unlock the plan to edit" : "No other plan");
+            show (*button, layout.familyRow (i));
         }
         if (! signalVisible) return;
         const auto& s = selectedSignal();

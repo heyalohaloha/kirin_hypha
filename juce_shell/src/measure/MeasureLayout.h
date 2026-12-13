@@ -1,4 +1,5 @@
 #pragma once
+#include "../HyphaLanguage.h"
 #include "../signal/ProductSignalTypes.h"
 #include "../HyphaPresentationContext.h"
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -19,7 +20,37 @@ struct MeasureLayout
         main = inside.withTrimmedRight (6);
         chart = main.reduced (42, 23);
     }
-    int pageSize() const noexcept { return juce::jmax (1, rail.getHeight() / 56); }
+    Box familyStrip() const { return main.withWidth (juce::jmin (126, main.getWidth() / 4)); }
+    Box familyRow (int i) const
+    {
+        const auto strip = familyStrip();
+        return strip.withY (strip.getY() + strip.getHeight() * i / 8)
+                    .withHeight (strip.getHeight() / 8);
+    }
+    static const char* familyAt (int i)
+    {
+        static const char* names[] = { "RESPONSE", "TIME", "DYNAMICS", "LEVEL x FREQ",
+                                      "HARMONICS", "STEREO", "LOUDNESS", "HARDWARE" };
+        return names[i];
+    }
+    static juce::String displayFamily (juce::String name)
+    {
+        return name.replace ("LEVEL x FREQ", juce::String::fromUTF8 (u8"LEVEL × FREQ"));
+    }
+    MeasureLayout inventory (std::size_t rows) const
+    {
+        auto result = *this;
+        if (rows <= std::size_t (pageSize())) result.rail = rail.withBottom (controls.getBottom());
+        result.main = main.withBottom (controls.getBottom());
+        result.chart = result.main.reduced (42, 21);
+        return result;
+    }
+    static const char* inventoryTitle (int i)
+    {
+        static const char* names[] = { "DELAY", "AMPLITUDE", "DYNAMICS", "DISTORTION", "STEREO", "LOUDNESS" };
+        return names[i];
+    }
+    int pageSize() const noexcept { return juce::jlimit (1, 6, rail.getHeight() / 56); }
     Box row (int index, int count) const noexcept
     {
         if (count <= 0 || index < 0 || index >= count) return {};
@@ -34,6 +65,13 @@ struct MeasurePresentation
     AutoSnapshot automatic;
     SignalSnapshot signal;
     int page {};
+    juce::String pathState, disabledReason;
+    bool active() const noexcept
+    {
+        const auto stage = automatic.stage;
+        return stage == SessionStage::measuring || stage == SessionStage::refining
+            || stage == SessionStage::history || stage == SessionStage::preparing;
+    }
     std::optional<PointId> hitTestResult (Dot, const MeasureLayout&) const;
     bool selectResult (PointId id)
     {
@@ -48,6 +86,7 @@ struct MeasurePresentation
     }
 };
 
+namespace plot { juce::String stageLabel (SessionStage); }
 void paintAuto (juce::Graphics&, const presentation::Context&, const MeasurePresentation&, const MeasureLayout&);
 bool paintSeries (juce::Graphics&, const presentation::Context&, const SignalSnapshot&, const MeasureLayout&);
 void paintSignal (juce::Graphics&, const presentation::Context&, const SignalSnapshot&, const MeasureLayout&, const juce::String&);

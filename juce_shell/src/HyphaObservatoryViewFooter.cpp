@@ -144,6 +144,8 @@ juce::String View::footerStatusText() const
         if (recordDisplay.phase == KIRIN_RECORD_DISPLAY_UNAVAILABLE) return "Final measurement unavailable";
         if (recordDisplay.phase == KIRIN_RECORD_DISPLAY_RESULT_HOLD) return "RECORD RESULT";
     }
+    if (autoPresented() && measurement.active())
+        return measure_face::plot::stageLabel (measurement.automatic.stage);
     if (! frameAvailable || observatoryFrame.meter.state == KIRIN_METER_SESSION_EMPTY)
         return "WAITING";
     if (observatoryFrame.signal_state == KIRIN_SIGNAL_STATE_BYPASSED)

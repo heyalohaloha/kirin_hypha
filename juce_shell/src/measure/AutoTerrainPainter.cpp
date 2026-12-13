@@ -79,6 +79,16 @@ void terrain (juce::Graphics& g, const presentation::Context& c, const AutoSnaps
 {
     const Terrain plane (chart, a);
     const auto axis = [&] (double hz, double level) { return plane.project (hz, level, 0.0); };
+    // A low contrast base plane remains visible behind holes. It carries no
+    // observation, selection target, or contour across missing measurements.
+    juce::Path base;
+    base.startNewSubPath (axis (20, -60));
+    base.lineTo (axis (20000, -60));
+    base.lineTo (axis (20000, 0));
+    base.lineTo (axis (20, 0));
+    base.closeSubPath();
+    g.setColour (blueGrey.withAlpha (0.17f));
+    g.fillPath (base);
     for (int level = -60; level <= 0; level += 6)
     {
         const auto left = axis (20, level);
@@ -126,6 +136,20 @@ void terrain (juce::Graphics& g, const presentation::Context& c, const AutoSnaps
         if (x > 60 || y > 40) continue;
         if (lattice[y][x] || ! Terrain::visible (p, a)) holes[y][x] = true;
         lattice[y][x] = holes[y][x] ? nullptr : &p;
+        if (holes[y][x])
+        {
+            // Open diamonds are unmeasured positions on the grey reference
+            // plane. They never become a vertex of the measured surface.
+            const auto unknown = axis (step.hz, step.peakDbfs);
+            juce::Path marker;
+            marker.startNewSubPath (unknown.translated (0.f, -2.2f));
+            marker.lineTo (unknown.translated (2.2f, 0.f));
+            marker.lineTo (unknown.translated (0.f, 2.2f));
+            marker.lineTo (unknown.translated (-2.2f, 0.f));
+            marker.closeSubPath();
+            g.setColour (blueGrey.withAlpha (0.84f));
+            g.strokePath (marker, juce::PathStrokeType (0.85f));
+        }
     }
     for (std::size_t y = 0; y < lattice.size(); ++y)
         for (std::size_t x = 0; x < lattice[y].size(); ++x)

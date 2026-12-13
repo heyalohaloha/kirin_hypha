@@ -436,13 +436,20 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     static const MeasurePresentation empty;
     const auto& view = session != nullptr ? *session : empty;
     if (! disclosureBlocked && mode == Mode::automatic)
-        return paintAuto (g, context, view, MeasureLayout (area));
+    {
+        actions.removeFromLeft (228);
+        if (view.disabledReason.isNotEmpty() && (! view.active() || view.disabledReason == "No approved test path. Use SOUND"))
+            drawLabel (g, context, TextRole::status, i18n::tr (view.disabledReason),
+                       actions, juce::Justification::centredLeft, 2);
+        return paintAuto (g, context, view, MeasureLayout (area).inventory (view.automatic.rows.size()));
+    }
     if (! disclosureBlocked && mode == Mode::signal && ! compare
         && paintSeries (g, context, view.signal, MeasureLayout (area))) return;
     if (! disclosureBlocked && mode == Mode::signal && ! compare
         && ((view.signal.viewingPlan && view.signal.selection.usable())
             || (ab == nullptr || (ab->current_count == 0 && ab->current_harmonics.measured_mask == 0))))
-        return paintSignal (g, context, view.signal, MeasureLayout (area), caption);
+        return paintSignal (g, context, view.signal, MeasureLayout (area),
+                            view.disabledReason.isNotEmpty() ? i18n::tr (view.disabledReason) : caption);
     const auto* name = mode == Mode::sound ? "SOUND" : "SIGNAL";
     g.setColour (juce::Colour { 0xffeee5d6 });
     auto heading = area.removeFromTop (24).reduced (8, 0);

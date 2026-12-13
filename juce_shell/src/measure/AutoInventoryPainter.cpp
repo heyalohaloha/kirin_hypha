@@ -18,6 +18,16 @@ juce::String stageLabel (SessionStage s)
     }
     return {};
 }
+juce::String inventoryLabel (const juce::String& name)
+{
+    if (i18n::current() == i18n::Language::japanese)
+    {
+        const char* jp[] = { u8"遅延", u8"振幅", u8"ダイナミクス", u8"歪み", u8"ステレオ", u8"ラウドネス" };
+        for (int i = 0; i < 6; ++i)
+            if (name == MeasureLayout::inventoryTitle (i)) return juce::String::fromUTF8 (jp[i]);
+    }
+    return name;
+}
 void card (juce::Graphics& g, const presentation::Context& c, Box area,
            const juce::String& name, const juce::String& reading,
            const std::vector<float>& trend = {})
@@ -60,7 +70,9 @@ void paintAuto (juce::Graphics& g, const presentation::Context& c, const Measure
           + (a.extra > 0 ? "    +" + juce::String (a.extra) : juce::String()) : juce::String();
     label (g, c, stageLabel (a.stage), top.removeFromRight (layout.rail.getWidth()), gold, 14);
     label (g, c, progress, top.removeFromRight (172).reduced (12, 0), cyan, 14, juce::Justification::centredRight);
-    label (g, c, localStatus (a.status), top, muted, 14, juce::Justification::centred);
+    const auto path = view.pathState.isEmpty() ? i18n::tr ("DAW: UNKNOWN / PRE: UNKNOWN") : view.pathState;
+    label (g, c, view.active() && a.status.isNotEmpty() ? localStatus (a.status) : path,
+           top, muted, 14, juce::Justification::centred);
     if (layout.chart.getWidth() < 150 || layout.chart.getHeight() < 52) return;
     surface (g, layout.main);
     terrain (g, c, a, layout.chart);
@@ -68,9 +80,8 @@ void paintAuto (juce::Graphics& g, const presentation::Context& c, const Measure
     const auto count = juce::jmin (layout.pageSize(), int (a.rows.size()) - first);
     if (count <= 0)
     {
-        const char* families[] = { "RESPONSE", "DYNAMICS", "HARMONICS", "STEREO", "LOUDNESS" };
-        for (int i = 0; i < juce::jmin (5, layout.pageSize()); ++i)
-            card (g, c, layout.row (i, juce::jmin (5, layout.pageSize())), families[i], juce::String::fromUTF8 (u8"—"));
+        for (int i = 0; i < juce::jmin (6, layout.pageSize()); ++i)
+            card (g, c, layout.row (i, juce::jmin (6, layout.pageSize())), inventoryLabel (MeasureLayout::inventoryTitle (i)), juce::String::fromUTF8 (u8"—"));
     }
     for (int i = 0; i < count; ++i)
     {
@@ -78,9 +89,9 @@ void paintAuto (juce::Graphics& g, const presentation::Context& c, const Measure
         const auto* measured = a.lookup (entry.origin);
         const auto box = layout.row (i, count);
         if (measured != nullptr)
-            card (g, c, box, entry.title + (entry.state.isEmpty() ? juce::String() : "   " + entry.state),
+            card (g, c, box, inventoryLabel (entry.title) + (entry.state.isEmpty() ? juce::String() : "   " + entry.state),
                   entry.reading, entry.trend);
-        else card (g, c, box, entry.title, juce::String::fromUTF8 (u8"—  ") + entry.state);
+        else card (g, c, box, inventoryLabel (entry.title), juce::String::fromUTF8 (u8"—  ") + entry.state);
     }
 }
 }
