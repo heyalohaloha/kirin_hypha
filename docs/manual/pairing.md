@@ -17,7 +17,8 @@ inferred from track position or matching names.
    automatically. POST also does not pair automatically while the host is recording, or in REAPER
    when POST can confirm that the PRE is on another track (for example, POST on the master track).
    In REAPER the badge then shows **+** and the PRE's name (or a short ID when it has none): check that it is the PRE you mean, then
-   click the named badge once to pair. If it shows only **+ PRE**, choose the PRE from the menu. If
+   click the named badge once to pair. If it shows only **+ PRE**, use the arrow beside it to open
+   **PRE connection** and check the PRE before pairing. If
    a PRE you clicked disappears or changes, POST stays unpaired and shows a notice. If
    **PRE connection** does not open, use the arrow beside the badge to choose the PRE again.
 3. To choose a PRE yourself, click the badge at POST's top right or its arrow, then select the
@@ -26,9 +27,9 @@ inferred from track position or matching names.
 4. POST keeps that exact PRE identity and begins displaying Δ values.
 
 The badge shows the pair at a glance: **NO PRE** when unpaired, **+** and the PRE's name when one PRE
-is available (click it to pair), and **PRE** with its name when paired. When the name does not fit,
-the badge shows **+ PRE**; hover over it to read the name, then click it and choose that PRE under
-**PRE connection**.
+is available (click it to pair), and **PRE** with its name when paired. When the name does not fit, or
+the PRE is itself named PRE, the badge shows **+ PRE**; hover over it to read the name, then use the
+arrow beside it to open **PRE connection** and check the PRE before pairing.
 
 Giving PRE a name such as `Mix`, `Drum`, or `Vocal` makes the menu easier to scan, but naming is
 optional. UTF-8 labels, including Japanese, are supported. An unnamed PRE can still be selected by
