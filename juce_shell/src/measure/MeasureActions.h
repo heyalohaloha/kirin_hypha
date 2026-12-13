@@ -63,7 +63,12 @@ public:
                     });
         };
         const auto& old = measurement.signal;
-        if (old.viewingPlan == next.viewingPlan && same (old.selection, next.selection)
+        const auto sameResult = [] (const auto& a, const auto& b) {
+            return a.origin == b.origin && a.plan == b.plan && a.revision == b.revision && a.trial == b.trial
+                && a.qualified == b.qualified && a.metric == b.metric && a.focus == b.focus;
+        };
+        if (std::equal (old.results.begin(), old.results.end(), next.results.begin(), next.results.end(), sameResult)
+            && old.viewingPlan == next.viewingPlan && same (old.selection, next.selection)
             && std::equal (old.plans.begin(), old.plans.end(), next.plans.begin(), next.plans.end(), same))
         {
             if (measurement.signal.status != next.status)
@@ -114,6 +119,13 @@ private:
                 owner.selectResult (*point);
         }
     } resultSurface { *this };
+    Button resultMode { "RESULT", false };
+    bool hasResultSeries() const
+    {
+        const auto& s = measurement.signal;
+        return ! s.results.empty() && s.results.front().matches (s.selection)
+            && s.results.front().metric == measure_face::Metric::phaseRad && s.results.front().unit == "rad";
+    }
     Button runAuto { "AUTO MEASURE", false }, stopAuto { "Stop", false };
     Button nextResultPage { "More", true }, changePlan { "PLAN", false };
     Button lockPlan { "LOCK", false }, repeatPlan { "REMEASURE", false };
@@ -132,6 +144,14 @@ private:
             b.setComponentID (id);
             b.setMouseCursor (juce::MouseCursor::PointingHandCursor);
             addChildComponent (b);
+        };
+        attach (resultMode, "measure-series");
+        resultMode.onClick = [this] {
+            if (! measureResponsePresented() || measureDisclosureBlocked || measureAbSelected() || ! hasResultSeries()) return;
+            ++measureFileModeRevision;
+            measurement.signal.viewingPlan = ! measurement.signal.viewingPlan;
+            layoutPlanControls (bodyArea, true);
+            repaint (bodyArea);
         };
         attach (runAuto, "measure-auto-run");
         attach (stopAuto, "measure-auto-stop");
@@ -295,7 +315,7 @@ private:
         measurement.page = juce::jlimit (0, pages - 1, measurement.page);
         resultSurface.setBounds (content);
         resultSurface.setVisible (autoVisible);
-        for (auto* b : { &runAuto, &stopAuto, &nextResultPage, &lockPlan, &repeatPlan, &changePlan,
+        for (auto* b : { &runAuto, &stopAuto, &resultMode, &nextResultPage, &lockPlan, &repeatPlan, &changePlan,
                          &changeWave, &changeFrequency, &changeLevel })
         {
             b->setPresentationContext (presentationContext());
@@ -318,10 +338,16 @@ private:
                 show (nextResultPage, layout.controls.withRight (layout.rail.getRight()).withLeft (layout.rail.getX()));
             }
         }
+        if (available && measureResponsePresented() && ! measureDisclosureBlocked && ! measureAbSelected() && hasResultSeries())
+        {
+            resultMode.setButtonText (signalVisible ? "RESULT" : "PLAN");
+            show (resultMode, layout.controls.withLeft (layout.controls.getRight() - 106));
+        }
         if (! signalVisible) return;
         const auto& s = selectedSignal();
         const auto& step = s.segments[s.focus];
         auto bottom = layout.controls;
+        if (resultMode.isVisible()) bottom.removeFromRight (106);
         show (repeatPlan, bottom.removeFromRight (128));
         show (lockPlan, bottom.removeFromRight (74));
         lockPlan.setToggleState (s.locked, juce::dontSendNotification);

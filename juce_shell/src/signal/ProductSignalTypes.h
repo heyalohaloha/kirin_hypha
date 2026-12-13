@@ -83,12 +83,39 @@ struct AutoSnapshot
         return match;
     }
 };
+// Non-RT measured series, immutable at a given run/revision. Missing data is not zero.
+enum class Metric { phaseRad, delayMs, impulse, staticDb, envelopeDb, imdDbc, aliasDbc,
+                    stereo, loudness, loopback, decay, load };
+struct SampleBin
+{
+    double x {};
+    std::optional<double> pre, post, delta, low, high;
+    bool coherent {};
+    juce::String missingReason;
+};
+struct ResultSeries
+{
+    PointId origin;
+    std::uint64_t plan {}, revision {};
+    Metric metric {};
+    std::vector<SampleBin> bins;
+    std::size_t focus {};
+    juce::String unit, reference, band;
+    std::uint64_t trial {};
+    bool qualified {};
+    bool matches (const SignalSelection& s) const noexcept
+    {
+        return qualified && trial && unit.isNotEmpty() && reference.isNotEmpty() && band.isNotEmpty() && s.usable() && ! s.edited && origin.valid() && origin == s.origin
+            && plan == s.plan && revision != 0 && focus < bins.size();
+    }
+};
 struct SignalSnapshot
 {
     SignalSelection selection;
     std::vector<SignalSelection> plans;
     bool viewingPlan { true };
     juce::String status;
+    std::vector<ResultSeries> results;
 };
 struct ProductRequest
 {

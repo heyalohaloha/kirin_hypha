@@ -93,6 +93,40 @@ inline void renderMeasurePanels (observatory::View& view)
         KIRIN_REQUIRE (view.measureResponsePresented() && view.selectedSignal().locked
             && view.selectedSignal().plan == 452 && view.selectedSignal().segments[1].peakDbfs == -18.);
         save ("02-plan");
+        SignalSnapshot result;
+        result.selection = view.selectedSignal();
+        result.viewingPlan = false;
+        ResultSeries series;
+        series.origin = result.selection.origin;
+        series.plan = result.selection.plan;
+        series.revision = series.trial = 1;
+        series.qualified = true;
+        series.metric = Metric::phaseRad;
+        series.unit = "rad"; series.reference = "RAW"; series.band = "L/R";
+        series.focus = 96;
+        // Phase of a deterministic one-pole pair at known frequencies, only for headless layout.
+        for (int i = 0; i <= 192; ++i)
+        {
+            SampleBin bin;
+            bin.x = 20. * std::pow (1000., double (i) / 192.);
+            const auto transfer = [&] (double pole) { return std::atan (bin.x / 1100.) - std::atan (bin.x / pole); };
+            bin.coherent = i < 116 || i > 121;
+            if (bin.coherent)
+            {
+                bin.pre = transfer (1200.); bin.post = transfer (1820.);
+                bin.delta = *bin.post - *bin.pre;
+                bin.low = *bin.delta - 0.005; bin.high = *bin.delta + 0.005;
+            }
+            else bin.missingReason = "LOW COHERENCE";
+            series.bins.push_back (bin);
+        }
+        result.results.push_back (series);
+        KIRIN_REQUIRE (series.matches (result.selection));
+        auto stale = series;
+        ++stale.origin.run;
+        KIRIN_REQUIRE (! stale.matches (result.selection));
+        view.setSignalSnapshot (result);
+        save ("03-phase");
     }
 }
 
