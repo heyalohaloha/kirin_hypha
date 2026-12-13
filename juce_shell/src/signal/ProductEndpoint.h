@@ -46,6 +46,11 @@ public:
         invalidation.fetch_add (1);
         active.withRealtime ([] (Publication& p) { p.module->api->revoke (&p.lease); });
     }
+    bool takeResult (NativeResult& out) noexcept
+    {
+        return registered.post && serial && module && module->api->readResult (serial, &out, sizeof (out))
+            && out.plan == requested.plan && out.generation == requested.pair && out.receipt && out.run;
+    }
     bool inspectCurrent (Status& state) noexcept { return registered.post && status (state); }
     Word currentUserGeneration() noexcept;
     bool controlReady() noexcept;

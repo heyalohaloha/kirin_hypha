@@ -88,6 +88,10 @@ void ProductEndpoint::service (const EndpointIdentity& id, const RunSpec* spec)
         || std::strcmp (id.instance, registered.instance) || id.post != registered.post
         || (id.post && (! spec || requested.pair != spec->pair || requested.plan != spec->plan
             || requested.revision != spec->revision || requested.automatic != spec->automatic
+            || requested.program.id != spec->program.id || requested.program.seed != spec->program.seed
+            || requested.program.hz != spec->program.hz || requested.program.peak != spec->program.peak
+            || requested.program.frames != spec->program.frames || requested.program.repeats != spec->program.repeats
+            || requested.program.wave != spec->program.wave || requested.program.purpose != spec->program.purpose
             || requested.peakCentidB != spec->peakCentidB || std::strcmp (requested.preId, spec->preId)
             || std::strcmp (requested.project, spec->project)));
     if (auto* current = active.control())

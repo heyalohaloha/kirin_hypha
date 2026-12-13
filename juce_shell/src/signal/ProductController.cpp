@@ -15,6 +15,41 @@ bool messageThread() noexcept
     auto* manager = juce::MessageManager::getInstanceWithoutCreating();
     return manager && manager->isThisTheMessageThread();
 }
+using Selection = hypha::measure_face::SignalSelection;
+using Wave = hypha::measure_face::Wave;
+Selection offeredPlan (const hypha::signal_product::HostEvidence& host, bool level)
+{
+    Selection out;
+    out.host = juce::String::fromUTF8 (host.executable);
+    out.format = host.wrapper == 1 ? "AU" : (host.wrapper == 2 ? "VST3" : "AAX");
+    out.plan = level ? 2 : 1;
+    out.locked = false;
+    out.buffer = host.buffer;
+    out.sampleRate = host.rate;
+    out.repeats = level ? 1 : 3;
+    out.family = level ? "LEVEL" : "LEVEL x FREQ";
+    out.segments.push_back ({ Wave::sine, 1000., 0., -18., host.rate, 1, "L/R" });
+    return out;
+}
+bool describe (const Selection& plan, const hypha::signal_product::HostEvidence& host,
+               hypha::signal_product::RunSpec& request)
+{
+    if (! plan.usable() || plan.sampleRate != host.rate || plan.buffer != host.buffer
+        || plan.segments.size() != 1 || plan.focus || plan.calibration
+        || plan.host != juce::String::fromUTF8 (host.executable)
+        || plan.format != (host.wrapper == 1 ? "AU" : (host.wrapper == 2 ? "VST3" : "AAX"))) return false;
+    const auto& part = plan.segments.front();
+    if (part.channel != "L/R" || part.frames > UINT32_MAX || part.endHz != 0.
+        || (part.wave != Wave::sine && part.wave != Wave::pink)
+        || part.peakDbfs < -60. || part.peakDbfs > 0. || ! std::isfinite (part.peakDbfs)) return false;
+    const auto purpose = plan.family == "LEVEL x FREQ" ? 1u : (plan.family == "LEVEL" ? 2u : 0u);
+    if (! purpose) return false;
+    request.plan = plan.plan;
+    request.program = { plan.plan, part.seed, part.hz, part.peakDbfs, static_cast<std::uint32_t> (part.frames),
+                        plan.repeats, part.wave == Wave::sine ? 1u : 2u, purpose };
+    request.peakCentidB = static_cast<std::int16_t> (std::ceil (part.peakDbfs * 100.));
+    return true;
+}
 bool sameSelection (const hypha::measure_face::SignalSelection& a, const hypha::measure_face::SignalSelection& b)
 {
     if (! a.usable() || ! b.usable() || a.plan != b.plan || a.focus != b.focus || a.locked != b.locked
@@ -72,17 +107,17 @@ void KirinHyphaProcessorBase::serviceProductSignal()
         request.automatic = mode == 0;
         request.plan = productRevision;
         request.peakCentidB = -1800;
-        if (mode == 2 && productPlan)
+        auto& signalPlan = productSnapshot.signal;
+        if (signalPlan.plans.empty() || signalPlan.plans.front().sampleRate != h.rate
+            || signalPlan.plans.front().buffer != h.buffer
+            || signalPlan.plans.front().host != juce::String::fromUTF8 (h.executable))
         {
-            if (! productPlan->usable() || productPlan->sampleRate != h.rate || productPlan->buffer != h.buffer)
-                return false;
-            request.plan = productPlan->plan;
-            double peak = -120.;
-            for (const auto& s : productPlan->segments)
-                if (s.wave != hypha::measure_face::Wave::silence) peak = std::max (peak, s.peakDbfs);
-            if (! std::isfinite (peak) || peak > 0 || peak < -60) return false;
-            request.peakCentidB = static_cast<std::int16_t> (std::floor (peak * 100.));
+            signalPlan.plans = { offeredPlan (h, false), offeredPlan (h, true) };
+            productPlan = signalPlan.plans.front();
+            signalPlan.selection = *productPlan;
+            productSnapshot.automatic.revision = ++productSnapshotRevision;
         }
+        if (mode == 2 && (! productPlan || ! describe (*productPlan, h, request))) return false;
         return true;
     };
     const bool valid = observe();
@@ -95,6 +130,28 @@ void KirinHyphaProcessorBase::serviceProductSignal()
     Status state {};
     const bool present = signalMeasureCallback.inspectCurrent (state) && state.available;
     if (! present || state.generation != productRequested) productRequested = 0;
+    NativeResult point {};
+    if (valid && ! request.automatic && productPlan && signalMeasureCallback.takeResult (point))
+    {
+        const bool varying = point.kind == 2;
+        if (point.kind && point.kind <= 3 && std::isfinite (point.value)
+            && point.count == productPlan->repeats && point.plan == productPlan->plan)
+        {
+            auto observed = *productPlan;
+            observed.origin = { point.run, point.receipt };
+            observed.locked = true;
+            result.run = point.run;
+            result.stage = Stage::complete;
+            result.points = { { observed, point.value, point.low, point.high, true, true, false, varying } };
+            result.measured = 1;
+            result.status = signal.status = varying
+                ? juce::String (point.low, 2) + " ... " + juce::String (point.high, 2) + " dB"
+                : juce::String (point.value, 2) + (point.kind == 3 ? " LU" : " dB");
+            result.revision = ++productSnapshotRevision;
+            return;
+        }
+    }
+    if (valid && result.stage == Stage::complete && (! present || (! state.started && ! state.revoked))) return;
     Stage stage = Stage::idle;
     juce::String label;
     if (present)
@@ -124,6 +181,7 @@ void KirinHyphaProcessorBase::prepareProductPlan (const hypha::measure_face::Sig
     if (! messageThread() || role != Role::Post || ! plan.usable() || productRevision == UINT64_MAX) return;
     if (productPlan && sameSelection (plan, *productPlan)) return;
     signalMeasureCallback.invalidateForNativeRelease();
+    productSnapshot.automatic = {};
     productPlan = plan;
     productSnapshot.signal.selection = plan;
     ++productRevision;
@@ -140,6 +198,7 @@ bool KirinHyphaProcessorBase::requestProductMeasurement (const hypha::measure_fa
         return false;
     productRequested = request.generation;
     auto& result = productSnapshot.automatic;
+    result = {};
     result.run = productRequested;
     result.status = productSnapshot.signal.status = "CHECKING";
     result.stage = hypha::measure_face::SessionStage::preparing;

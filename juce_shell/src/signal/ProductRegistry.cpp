@@ -15,7 +15,7 @@ namespace hypha::signal_product
 // Implemented by POST's Rust static library. The factory, owner and both
 // native ports remain inside POST, including during revoke and retirement.
 extern "C" KirinSignalTrialOwner* kirin_hypha_product_prepare (
-    const PreparedRun*, std::uint32_t, std::int16_t, std::uint8_t) noexcept;
+    const PreparedRun*, std::uint32_t, std::int16_t, std::uint8_t, const ProgramSpec*, std::uint32_t) noexcept;
 
 namespace
 {
@@ -25,6 +25,7 @@ struct Participant
     EndpointIdentity identity;
     Word assignment {};
     std::uint32_t witness {};
+    NativeResult recent {};
 };
 struct ProductSignalRegistry
 {
@@ -50,6 +51,16 @@ struct ProductSignalRegistry
                         if (nextPair && slots[i].publish (std::move (nextPair))) nextRun = run;
                         break;
                     }
+                if (! nextRun && pair->live())
+                {
+                    const auto post = members.find (pair->postToken);
+                    NativeResult result {};
+                    if (post != members.end() && post->second.assignment == pair->prepared.pair.run
+                        && pair->readResult (result) && result.run == post->second.assignment
+                        && result.receipt == pair->prepared.pair.take && result.plan == pair->prepared.pair.plan
+                        && result.generation == pair->prepared.pair.generation && pair->live())
+                        post->second.recent = result;
+                }
                 for (auto& member : members)
                     if (member.second.assignment == pair->prepared.pair.run)
                         member.second.assignment = nextRun;
@@ -137,7 +148,8 @@ struct ProductSignalRegistry
             if (! prepared.preparation) return 0;
             auto trial = std::make_unique<ProductPair> (prepared, pre->first, token, i, bank, witnesses);
             std::shared_ptr<KirinSignalTrialOwner> owner (
-                kirin_hypha_product_prepare (&prepared, sizeof (PreparedRun), spec.peakCentidB, spec.automatic),
+                kirin_hypha_product_prepare (&prepared, sizeof (PreparedRun), spec.peakCentidB, spec.automatic,
+                    &spec.program, sizeof (ProgramSpec)),
                 kirin_hypha_signal_trial_destroy);
             if (! owner || ! trial->prepareBoth (std::move (owner)) || ! slot.publish (std::move (trial)))
                 return 0;
@@ -240,6 +252,17 @@ std::uint32_t witnessIndex (Word token) noexcept
         return it == r.members.end() ? WitnessBank::missing : it->second.witness;
     }));
 }
+std::uint32_t readResult (Word token, NativeResult* out, std::uint32_t size) noexcept
+{
+    if (! out || size != sizeof (NativeResult)) return 0;
+    return static_cast<std::uint32_t> (locked ([&] (auto& r) -> Word {
+        auto it = r.members.find (token);
+        if (it == r.members.end() || ! it->second.identity.post || ! it->second.recent.receipt) return 0;
+        *out = it->second.recent;
+        it->second.recent = {};
+        return 1;
+    }));
+}
 void observeInput (Word token, std::uint32_t index, const NativeBlockFacts* f, std::uint8_t quiet) noexcept
 {
     if (f) registry().bank.observe ({ index, token }, *f, quiet == 1);
@@ -248,7 +271,7 @@ const SignalBridgeV1 api {
     bridgeVersion, sizeof (SignalBridgeV1), sizeof (EndpointIdentity), sizeof (NativeBlockFacts),
     sizeof (RunSpec), sizeof (EndpointLease), sizeof (Status),
     registerEndpoint, preparePair, acquireTrial, publish, process<float>, process<double>,
-    control, revoke, detach, collectRetired, witnessIndex, observeInput
+    control, revoke, detach, collectRetired, witnessIndex, readResult, observeInput
 };
 }
 }

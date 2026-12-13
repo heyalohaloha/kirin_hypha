@@ -29,6 +29,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "measure_product_body.rs"]
+mod body;
+#[path = "measure_product_handoff.rs"]
+mod handoff;
+#[path = "measure_product_program.rs"]
+mod program;
+use handoff::{build_capture, Phase, Schedule};
+
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Host {
@@ -111,17 +119,21 @@ impl Host {
             },
         };
         NonZeroU64::new(self.clock_epoch)?;
-        Some((host, ProbeCallbackFormat {
-            format,
-            prepare_epoch: NonZeroU64::new(self.prepare)?,
-        }))
+        Some((
+            host,
+            ProbeCallbackFormat {
+                format,
+                prepare_epoch: NonZeroU64::new(self.prepare)?,
+            },
+        ))
     }
 }
 
 pub(super) struct ProductCapture {
     reader: PostCaptureReader,
     capture: Option<FinishedPostCapture>,
-    _owner: MeasureResultOwner,
+    _owner: Arc<MeasureResultOwner>,
+    phase: Phase,
     table: Arc<ProbeTable>,
     binding: ProbeRunBinding,
     delivered: bool,
@@ -132,11 +144,7 @@ pub(super) struct ProductCapture {
 }
 
 impl ProductCapture {
-    pub(super) fn resolve(
-        &mut self,
-        pre: &mut super::PreparedSignalPre,
-        post: &super::SignalPostStopControl,
-    ) {
+    pub(super) fn resolve(&mut self, pre: &mut super::PreparedSignalPre, post: &super::SignalPostStopControl) {
         if self.delivered || self.capture.is_none() {
             return;
         }
@@ -146,7 +154,7 @@ impl ProductCapture {
         post.finish_product_delay(lag);
     }
 
-    fn delay(&self, pre: &mut super::PreparedSignalPre) -> Option<u32> {
+    fn delay(&mut self, pre: &mut super::PreparedSignalPre) -> Option<u32> {
         let capture = self.capture.as_ref()?;
         let span = capture.host_span()?;
         let pcm = capture.samples()?;
@@ -157,12 +165,16 @@ impl ProductCapture {
             prior: None,
             frame_count: full.len(),
             program_digest: self.table.program_digest(),
-        }.pre_offset(&written, ProbeRenderClock {
-            source: span.source,
-            clock_id: span.clock_id,
-            epoch: span.epoch,
-            position: span.start,
-        })?;
+        }
+        .pre_offset(
+            &written,
+            ProbeRenderClock {
+                source: span.source,
+                clock_id: span.clock_id,
+                epoch: span.epoch,
+                position: span.start,
+            },
+        )?;
         let rate = capture.sample_rate_hz();
         let count = capture.channels();
         let mark = full.get(..self.table.sync_frames())?;
@@ -171,21 +183,29 @@ impl ProductCapture {
         let reference = &mark[start..start + length];
         let available = pcm.len().checked_div(count)?.checked_sub(offset + full.len())?;
         let max_lag = available.min(rate as usize * 2);
-        if max_lag == 0 { return None; }
+        if max_lag == 0 {
+            return None;
+        }
         let mut largest = 0_u32;
         for channel in 0..count {
-            let input: Vec<_> = pcm.chunks_exact(count).skip(offset + start)
-                .take(max_lag + length).map(|frame| frame[channel]).collect();
-            let lag = estimate_pilot_delay(reference, &input, rate, max_lag).ok()?.lag_samples;
+            let input: Vec<_> = pcm
+                .chunks_exact(count)
+                .skip(offset + start)
+                .take(max_lag + length)
+                .map(|frame| frame[channel])
+                .collect();
+            let lag = estimate_pilot_delay(reference, &input, rate, max_lag)
+                .ok()?
+                .lag_samples;
             // A peak on the upper edge is not bounded by this observation.
             if !lag.is_finite() || lag < 0. || lag.ceil() >= max_lag as f64 {
                 return None;
             }
             largest = largest.max(lag.ceil() as u32);
         }
+        self.phase.span = Some(written);
         Some(largest)
     }
-
 
     pub(super) fn poll(&mut self) -> bool {
         match self.reader.poll() {
@@ -204,14 +224,19 @@ fn prepare(
     limit: i16,
     automatic: u8,
     next: Option<ProbeStages>,
+    program: Option<body::FixedProgram>,
 ) -> Option<Box<KirinSignalTrialOwner>> {
     let p = &spec.pair;
     let pre = &p.pre;
     let post = &p.post;
-    if pre.host.device_identity == 0 || pre.host.device_identity != post.host.device_identity
-        || automatic > 1 || pre.post != 0 || post.post != 1
+    if pre.host.device_identity == 0
+        || pre.host.device_identity != post.host.device_identity
+        || automatic > 1
+        || pre.post != 0
+        || post.post != 1
         || !(-6000..=0).contains(&limit)
-        || pre.process != std::process::id() || pre.process != post.process
+        || pre.process != std::process::id()
+        || pre.process != post.process
         || read(&pre.build)? != read(&post.build)?
         || read(&pre.instance)? == read(&post.instance)?
         || read(&pre.project)? != read(&post.project)?
@@ -219,7 +244,7 @@ fn prepare(
     {
         return None;
     }
-    let id = NonZeroU64::new(p.take)?;
+    NonZeroU64::new(p.take)?;
     NonZeroU64::new(p.clock)?;
     NonZeroU64::new(p.run)?;
     let route = Route {
@@ -272,34 +297,20 @@ fn prepare(
         },
     })?;
     let binding = ProbeRunBinding::new(ticket, trial);
-    let (ingress, reader, _) = post_capture::prepare(PostCaptureSpec {
+    if let Some(q) = &program {
+        q.validate(spec)?;
+    }
+    build_capture(
+        *spec,
+        admission,
         binding,
-        capture_id: id,
-        channels: usize::from(format.channels),
-        expected_frames: frames + u64::from(rate) * 2,
-        rate,
-        callback_watermark_ns: Arc::new(AtomicU64::new(0)),
-        owner_live: Arc::new(AtomicBool::new(true)),
-        deadline: Instant::now() + Duration::from_secs(180),
-    })?;
-    let parts = SignalTrialParts::prepare(
-        Arc::new(admission), binding, id, a, z, stages, Arc::clone(&table), ingress,
-    )?;
-    let mut pair = KirinSignalTrialOwner::from_prepared(parts);
-    pair.control.post_control.await_product_delay();
-    pair.product = Some(ProductCapture {
-        reader,
-        capture: None,
-        _owner: owner,
+        stages,
         table,
-        binding,
-        delivered: false,
-        spec: *spec,
+        Phase::new(Schedule::Safety(program)),
+        Arc::new(owner),
         limit,
         automatic,
-        delay_frames: None,
-    });
-    Some(pair)
+    )
 }
 
 /// # Safety
@@ -311,12 +322,28 @@ pub unsafe extern "C" fn kirin_hypha_product_prepare(
     bytes: u32,
     limit: i16,
     automatic: u8,
+    request: *const program::Descriptor,
+    request_size: u32,
 ) -> *mut KirinSignalTrialOwner {
     if bytes as usize != size_of::<Prepared>() || spec.is_null() || !spec.is_aligned() {
         return ptr::null_mut();
     }
     catch_unwind(AssertUnwindSafe(|| {
-        prepare(unsafe { &*spec }, limit, automatic, None).map_or(ptr::null_mut(), Box::into_raw)
+        let spec = unsafe { &*spec };
+        let plan = match automatic {
+            0 if request_size as usize == size_of::<program::Descriptor>()
+                && !request.is_null()
+                && request.is_aligned() =>
+            {
+                let Some(plan) = (unsafe { &*request }).resolve(spec, limit) else {
+                    return ptr::null_mut();
+                };
+                Some(plan)
+            }
+            1 => None,
+            _ => return ptr::null_mut(),
+        };
+        prepare(spec, limit, automatic, None, plan).map_or(ptr::null_mut(), Box::into_raw)
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -331,16 +358,23 @@ pub unsafe extern "C" fn kirin_hypha_product_window(
     end: *mut i64,
 ) -> bool {
     catch_unwind(AssertUnwindSafe(|| {
-        let Some(data) = (unsafe { owner.as_ref() }).and_then(|o| o.product.as_ref())
-            .and_then(|p| p.capture.as_ref()).and_then(|c| c.host_span()) else {
+        let Some(data) = (unsafe { owner.as_ref() })
+            .and_then(|o| o.product.as_ref())
+            .and_then(|p| p.capture.as_ref())
+            .and_then(|c| c.host_span())
+        else {
             return false;
         };
         if begin.is_null() || end.is_null() || begin == end || data.start < 0 || data.end <= data.start {
             return false;
         }
-        unsafe { begin.write(data.start); end.write(data.end); }
+        unsafe {
+            begin.write(data.start);
+            end.write(data.end);
+        }
         true
-    })).unwrap_or(false)
+    }))
+    .unwrap_or(false)
 }
 
 fn next_stage(
@@ -348,7 +382,9 @@ fn next_stage(
     next: &Prepared,
     witnessed: bool,
 ) -> Option<Box<KirinSignalTrialOwner>> {
-    if owner.control.stopped { return None; }
+    if owner.control.stopped {
+        return None;
+    }
     let p = owner.product.as_ref()?;
     let mut compare = p.spec;
     if compare.pair.run >= next.pair.run || compare.pair.take >= next.pair.take {
@@ -356,14 +392,17 @@ fn next_stage(
     }
     compare.pair.run = next.pair.run;
     compare.pair.take = next.pair.take;
-    if &compare != next { return None; }
+    if &compare != next {
+        return None;
+    }
     let capture = p.capture.as_ref()?;
     if capture.binding() != p.binding || capture.capture_id().get() != p.spec.pair.take {
         return None;
     }
-    let peak = |pcm: &[f32]| pcm.iter().try_fold(0_f32, |m, s| {
-        s.is_finite().then_some(m.max(s.abs()))
-    });
+    let peak = |pcm: &[f32]| {
+        pcm.iter()
+            .try_fold(0_f32, |m, s| s.is_finite().then_some(m.max(s.abs())))
+    };
     let source = peak(p.table.samples())?;
     let observed = peak(capture.samples()?)?;
     let gain = 20.0 * (observed / source).log10();
@@ -380,13 +419,22 @@ fn next_stage(
     if !witnessed || !gain.is_finite() || gain >= 20.0 || proof.reached_exact_post != Some(true) {
         return None;
     }
-    let StageState::AwaitingPress(trial) = stages.state() else { return None; };
+    let current = owner.product.as_mut()?;
+    if stages.state() == StageState::Complete {
+        return current.handoff(stages, next);
+    }
+    let StageState::AwaitingPress(trial) = stages.state() else {
+        return None;
+    };
+    let Schedule::Safety(program) = std::mem::replace(&mut current.phase.schedule, Schedule::Revoked) else {
+        return None;
+    };
     if trial.route != proof.trial.route || trial.ordinal != proof.trial.ordinal.checked_add(1)? {
         return None;
     }
     // Prepared only. A new safety step is not armed on a first-time route
     // until another explicit action is bound to this new generation.
-    prepare(next, limit, automatic, Some(stages))
+    prepare(next, limit, automatic, Some(stages), program)
 }
 
 /// # Safety
@@ -399,8 +447,11 @@ pub unsafe extern "C" fn kirin_hypha_product_next(
     bytes: u32,
     witnessed: u8,
 ) -> *mut KirinSignalTrialOwner {
-    if bytes as usize != size_of::<Prepared>() || spec.is_null() || !spec.is_aligned()
-        || owner.is_null() || witnessed > 1
+    if bytes as usize != size_of::<Prepared>()
+        || spec.is_null()
+        || !spec.is_aligned()
+        || owner.is_null()
+        || witnessed > 1
     {
         return ptr::null_mut();
     }
@@ -410,7 +461,8 @@ pub unsafe extern "C" fn kirin_hypha_product_next(
         }
         next_stage(unsafe { &mut *owner }, unsafe { &*spec }, witnessed == 1)
             .map_or(ptr::null_mut(), Box::into_raw)
-    })).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 /// # Safety

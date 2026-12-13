@@ -11,6 +11,8 @@
 namespace hypha::signal_product
 {
 namespace receipts = signal_measure::native_receipts;
+extern "C" std::uint8_t kirin_hypha_product_result (const KirinSignalTrialOwner*, NativeResult*, std::uint32_t) noexcept;
+extern "C" Word kirin_hypha_product_continuation (const KirinSignalTrialOwner*) noexcept;
 extern "C" bool kirin_hypha_product_stage (const KirinSignalTrialOwner*, std::uint8_t*, std::int16_t*) noexcept;
 extern "C" bool kirin_hypha_product_window (
     const KirinSignalTrialOwner*, std::int64_t*, std::int64_t*) noexcept;
@@ -53,6 +55,7 @@ public:
         const auto& p = prepared.pair;
         lifetime = std::make_shared<signal_measure::NativeTrialLifetime>();
         lifetime->owner = std::move (owner);
+        pressSequence = kirin_hypha_product_continuation (lifetime->owner.get());
         clock = std::make_shared<ProductRenderClock> (prepared);
         const receipts::Binding b { p.plan, prepared.preparation, p.generation, p.run,
                                     p.clock, prepared.preparation };
@@ -147,6 +150,12 @@ public:
             if (lifetime->reclaimed.load() && ! sides[1].ownsPostOutput()) retiring.store (true);
         }
         return retiring.load();
+    }
+    bool readResult (NativeResult& out)
+    {
+        std::lock_guard<std::mutex> lock (ownerService);
+        return retiring.load() && live() && lifetime->reclaimed.load() && ! preGone && ! postGone
+            && ! sides[1].ownsPostOutput() && kirin_hypha_product_result (lifetime->owner.get(), &out, sizeof (out));
     }
     std::unique_ptr<ProductPair> nextStage (Word run, Word take, std::uint32_t slot)
     {

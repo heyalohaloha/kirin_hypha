@@ -26,12 +26,26 @@ struct Status
     std::uint8_t stage {}, tail {}, started {};
     std::uint8_t available {}, ready {}, owns {}, revoked {};
 };
+struct ProgramSpec
+{
+    Word id {}, seed {};
+    double hz {}, peak {};
+    std::uint32_t frames {}, repeats {}, wave {}, purpose {};
+};
+struct NativeResult
+{
+    Word run {}, plan {}, receipt {}, generation {};
+    double value {}, low {}, high {}, hz {};
+    std::uint32_t kind {}, count {};
+};
+static_assert (sizeof (ProgramSpec) == 48 && sizeof (NativeResult) == 72);
 struct RunSpec
 {
     Word plan {}, revision {}, pair {};
     char preId[65] {}, project[65] {};
     std::int16_t peakCentidB {};
     std::uint8_t automatic {};
+    ProgramSpec program {};
 };
 enum Command : std::uint32_t { inspect = 0, press = 1, stop = 2, releaseTail = 3 };
 enum RenderResult : std::uint32_t { passive = 0, isolated = 1, muted = 2, revoked = 4 };
@@ -49,6 +63,7 @@ struct SignalBridgeV1
     void (*detach) (Word) noexcept;
     void (*collectRetired) () noexcept;
     std::uint32_t (*witnessIndex) (Word) noexcept;
+    std::uint32_t (*readResult) (Word, NativeResult*, std::uint32_t) noexcept;
     void (*observeInput) (Word, std::uint32_t, const NativeBlockFacts*, std::uint8_t) noexcept;
 };
 using GetBridge = const SignalBridgeV1* (*) () noexcept;
@@ -63,7 +78,7 @@ inline bool valid (const SignalBridgeV1* api) noexcept
         && api->statusSize == sizeof (Status) && api->registerEndpoint && api->preparePair
         && api->acquireTrial && api->publish && api->process32 && api->process64 && api->control
         && api->revoke && api->detach && api->collectRetired
-        && api->witnessIndex && api->observeInput;
+        && api->witnessIndex && api->readResult && api->observeInput;
 }
 template <size_t N> bool complete (const char (&text)[N]) noexcept
 {
