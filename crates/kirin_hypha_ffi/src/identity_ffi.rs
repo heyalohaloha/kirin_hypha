@@ -127,6 +127,36 @@ pub unsafe extern "C" fn kirin_hypha_get_identity_v2(
     .unwrap_or(false)
 }
 
+/// Snapshot the claimed locator atomically; never derive the project from a display name.
+///
+/// # Safety
+/// A live handle and two distinct writable 65-byte arrays are required.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_signal_identity(
+    handle: *mut KirinHyphaEngine,
+    project: *mut [u8; 65],
+    instance: *mut [u8; 65],
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(h) = (unsafe { handle.as_ref() }) else { return false };
+        let Ok(id) = h.identity.try_lock() else { return false };
+        if project.is_null() || instance.is_null() || project == instance
+            || id.claim_failed || id.runtime_claim.is_none()
+            || id.project_hash.len() > 64 || id.instance_id.len() > 64
+            || !kirin_measure::is_path_safe_component(&id.project_hash)
+            || !kirin_measure::is_path_safe_component(&id.instance_id)
+        {
+            return false;
+        }
+        for (target, source) in [(project, &id.project_hash), (instance, &id.instance_id)] {
+            let mut raw = [0u8; 65];
+            raw[..source.len()].copy_from_slice(source.as_bytes());
+            unsafe { target.write(raw) };
+        }
+        true
+    })).unwrap_or(false)
+}
+
 impl KirinHyphaEngine {
     /// Restore host state before enabling PRE or POST writes.
     ///

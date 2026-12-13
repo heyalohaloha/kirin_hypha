@@ -456,6 +456,7 @@ KirinPairCandidateResult KirinHyphaProcessorBase::applyPairCandidate (const juce
     {
         const juce::ScopedLock lock (handleLock);
         if (hyphaHandle == nullptr) return KIRIN_PAIR_CANDIDATE_REJECTED;
+        signalMeasureCallback.invalidateForNativeRelease();
         const auto result = kirin_hypha_select_pair_candidate_with_intent (hyphaHandle, instanceId.toRawUTF8(), automatic);
         if (result != KIRIN_PAIR_CANDIDATE_SELECTED)
             return result == KIRIN_PAIR_CANDIDATE_CONTENDED ? KIRIN_PAIR_CANDIDATE_CONTENDED : KIRIN_PAIR_CANDIDATE_REJECTED;

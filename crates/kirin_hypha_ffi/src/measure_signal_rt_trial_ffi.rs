@@ -8,12 +8,13 @@ use std::{
 };
 
 pub struct KirinSignalTrialOwner {
-    control: SignalTrialControl,
+    pub(super) control: SignalTrialControl,
     pre: NonNull<KirinSignalPreRt>,
     post: NonNull<KirinSignalPostRt>,
     returned_pre: Option<Box<PreparedSignalPre>>,
     pre_reclaimed: bool,
     post_reclaimed: bool,
+    pub(super) product: Option<super::product::ProductCapture>,
 }
 
 impl KirinSignalTrialOwner {
@@ -27,6 +28,7 @@ impl KirinSignalTrialOwner {
             returned_pre: None,
             pre_reclaimed: false,
             post_reclaimed: false,
+            product: None,
         })
     }
 
@@ -35,10 +37,18 @@ impl KirinSignalTrialOwner {
     }
 
     fn service(&mut self) {
+        if let Some(capture) = &mut self.product {
+            if !capture.poll() {
+                self.control.stop();
+            }
+        }
         self.control.service_real_mute();
         if !self.pre_reclaimed {
             self.returned_pre = self.control.reclaim_pre();
             self.pre_reclaimed = self.returned_pre.is_some();
+        }
+        if let (Some(capture), Some(pre)) = (&mut self.product, &mut self.returned_pre) {
+            capture.resolve(pre, &self.control.post_control);
         }
         if !self.post_reclaimed && self.control.reclaim_post().is_some() {
             self.post_reclaimed = true;

@@ -24,6 +24,9 @@ struct StopSignals {
     start_requested: AtomicU64,
     pre_stop: AtomicU8,
     quiet_release: AtomicBool,
+    // Zero is unknown (explicit quiet release only). MAX means that the
+    // product worker is still proving a lag. N+1 encodes a proven N samples.
+    measured_delay: AtomicU64,
 }
 
 pub struct SignalPostStopControl {
@@ -32,6 +35,17 @@ pub struct SignalPostStopControl {
 }
 
 impl SignalPostStopControl {
+    pub(super) fn await_product_delay(&self) {
+        self.signals.measured_delay.store(u64::MAX, Ordering::Release);
+    }
+
+    pub(super) fn finish_product_delay(&self, measured: Option<u32>) {
+        let _ = self.signals.measured_delay.compare_exchange(
+            u64::MAX, measured.map_or(0, |n| u64::from(n) + 1),
+            Ordering::AcqRel, Ordering::Acquire,
+        );
+    }
+
     /// Prepare alone and restoring a view do not authorize output suppression.
     pub fn request_capture(&self, press: &SignalExplicitPress) -> bool {
         let Some(sequence) = press.sequence_for(self.binding) else {
@@ -104,6 +118,7 @@ impl PreparedSignalPost {
             start_requested: AtomicU64::new(0),
             pre_stop: AtomicU8::new(0),
             quiet_release: AtomicBool::new(false),
+            measured_delay: AtomicU64::new(0),
         });
         let control = SignalPostStopControl {
             binding,
@@ -158,8 +173,7 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
         return (passive, false);
     };
     let route = command.binding.trial().route;
-    let matching = !output_reserved_elsewhere
-        && command.admission.admits_post(route, observed)
+    let valid_block = !output_reserved_elsewhere
         && block.binding == command.binding
         && block.route == Some(route)
         && block.sample_rate_hz == Some(observed.format.rate_hz)
@@ -174,6 +188,7 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
             .iter()
             .all(|channel| channel.len() == block.frames as usize)
         && block.input.len() == block.frames as usize * block.channels;
+    let matching = valid_block && command.admission.admits_post(route, observed);
     let pre_stop = command.signals.pre_stop.load(Ordering::Acquire);
     if pre_stop != 0 {
         command.mute_relay.record_post(command.binding, None);
@@ -198,17 +213,39 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
             return (passive, false);
         }
         if !command.stopping {
+            let proven = pre_stop == STOP_AFTER_WAVEFORM && live && matching;
+            let estimate = command.signals.measured_delay.load(Ordering::Acquire);
+            if proven && estimate == u64::MAX {
+                // No new proof for PRE while waiting. Never expose any tail
+                // during the non-RT correlation of the sealed capture.
+                let receipt = command.mute.clear_native_output(
+                    output, block.frames, Some(observed.format.rate_hz), Some(route), None,
+                );
+                return (receipt, false);
+            }
+            let delay = if proven {
+                estimate.checked_sub(1).and_then(|n| u32::try_from(n).ok())
+            } else {
+                None
+            };
             command.stopping = true;
-            command.mute.pre_stopped(route, None);
+            command.mute.pre_stopped(route, delay);
         }
-        if command.signals.quiet_release.swap(false, Ordering::AcqRel) && matching {
+        // An invalidated POST may only consume an explicit release and
+        // returned audio, never issue another proof to PRE or start ingress.
+        let drain = matching || (!live && valid_block
+            && command.admission.same_tail_format(route, observed));
+        if !live || !matching {
+            command.mute.hold_without_release(route);
+        }
+        if command.signals.quiet_release.swap(false, Ordering::AcqRel) && drain {
             command.mute.request_quiet_tail_release(route);
         }
         let receipt = command.mute.clear_native_output(
             output,
             block.frames,
-            matching.then_some(observed.format.rate_hz),
-            matching.then_some(route),
+            drain.then_some(observed.format.rate_hz),
+            drain.then_some(route),
             None,
         );
         if receipt.status == PostMuteStatus::PassThrough {
