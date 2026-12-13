@@ -99,6 +99,16 @@ pub fn seal_take<'a>(
     if at.position != expected {
         return None;
     }
+    // Only trim a marker after verifying the entire write and return. Safety and
+    // Synchronize are standalone markers and have no separate body.
+    let mut first = first;
+    let mut frames = frames;
+    let prefix = p.table.sync_frames();
+    if prefix > 0 && prefix < frames as usize {
+        first.position = first.end(prefix as u32)?;
+        frames -= prefix as u32;
+        samples.drain(..prefix * lanes);
+    }
     Some(CapturedTake {
         binding,
         first,

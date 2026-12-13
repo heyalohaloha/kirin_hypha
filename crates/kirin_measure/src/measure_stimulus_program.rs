@@ -239,6 +239,64 @@ pub fn compile_stimulus(plan: &ResolvedRecipe<'_>) -> Result<StimulusProgram, Pr
     })
 }
 
+impl ResolvedCell {
+    /// Non-RT. Measure each body with its own timing reference, never promote permission.
+    pub fn with_sync(mut self, rate: u32, ceiling_dbfs: f64) -> Result<Self, ProbeError> {
+        use ProbeError::*;
+        let cap = amplitude(ceiling_dbfs)? as f32;
+        let level = ceiling_dbfs.min(-60.);
+        let prefix = compile_stimulus(&ResolvedRecipe {
+            id: self.recipe.plan,
+            rate_hz: rate,
+            peak_dbfs: level,
+            ceiling_dbfs,
+            sync_dbfs: Some(level),
+            body: Body::Synchronize,
+        })?;
+        let marker = prefix.table.samples();
+        let n = marker.len();
+        let frames = self.recipe.frames.get();
+        let prepend = |p: &mut StimulusProgram| -> Result<(), ProbeError> {
+            let t = &mut p.table;
+            if t.rate_hz != rate
+                || t.sync_frames != 0
+                || n != SYNC_FRAMES as usize
+                || t.samples.len() as u64 != frames
+            {
+                return Err(InvalidFrames);
+            }
+            for lane in std::iter::once(&mut t.samples).chain(t.right.iter_mut()) {
+                if lane.len() as u64 != frames
+                    || lane.iter().any(|v| !v.is_finite() || v.abs() > cap)
+                {
+                    return Err(InvalidLevel);
+                }
+                *lane = [marker, &lane[..]].concat().into_boxed_slice();
+            }
+            t.sync_frames = n;
+            p.parts = std::iter::once(0..n)
+                .chain(p.parts.iter().map(|r| r.start + n..r.end + n))
+                .collect();
+            p.digest = t.program_digest();
+            Ok(())
+        };
+        prepend(&mut self.program)?;
+        if let Some(pink) = &mut self.pink {
+            prepend(pink)?;
+        }
+        self.recipe.program_digest = self.program.digest();
+        self.recipe.pink_history_digest = self.pink.as_ref().map(StimulusProgram::digest);
+        let body = std::str::from_utf8(&self.recipe.definition).map_err(|_| InvalidFrames)?;
+        let definition =
+            serde_json::to_vec(&("hypha.sync.v1", level, n, self.program.segments(), body))
+                .map_err(|_| InvalidFrames)?;
+        if definition.len() > 4096 {
+            return Err(InvalidFrames);
+        }
+        self.recipe.definition = definition.into_boxed_slice();
+        Ok(self)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,10 +435,28 @@ mod dispatch_tests {
                 resolved.program.segments().last().unwrap().end,
                 resolved.program.table().samples().len()
             );
-            if let Some(other) = resolved.pink {
+            if let Some(other) = &resolved.pink {
                 assert_ne!(other.digest(), resolved.program.digest());
                 assert_eq!(other.segments(), resolved.program.segments());
             }
+            let old = resolved.program.digest();
+            let frames = resolved.recipe.frames;
+            let synced = resolved.with_sync(48000, 0.);
+            if matches!(cell, Cell::Single(Safety | Sync)) {
+                assert!(synced.is_err());
+                continue;
+            }
+            let synced = synced.unwrap();
+            let t = synced.program.table();
+            assert_ne!(old, synced.program.digest());
+            assert_eq!(synced.recipe.frames, frames);
+            assert_eq!(synced.recipe.program_digest, t.program_digest());
+            assert_eq!(t.sync_frames(), 4096);
+            assert_eq!(t.samples().len(), 4096 + frames.get() as usize);
+            if let Some(r) = t.right_samples() {
+                assert_eq!(r[..4096], t.samples()[..4096]);
+            }
+            assert!(synced.with_sync(48000, 0.).is_err());
         }
         assert!(resolve_cell(Cell::Single(Cpu), 48000, id, 123, 0.).is_err());
         assert!(resolve_cell(Cell::Single(Sweep), 48000, id, 123, -60.).is_err());
