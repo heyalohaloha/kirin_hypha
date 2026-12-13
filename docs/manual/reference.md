@@ -297,14 +297,17 @@ above 100% and below 300%, FOLLOW A sits beside the song. At 300% LOOP and FOLLO
   accessibility content stay hidden until END; they are on the V page afterwards.
   **AUTO** finds the Version you are working on: while Reference is open, Hypha measures A's Kirin
   fingerprint (the definition Kirin OS uses) and compares the last 30 seconds with each Version's
-  fingerprint, first within ±30 s of the DAW position, then anywhere in the song, so a song that
-  starts later on the timeline (an album session) is found too. The best Version that Kirin OS would
-  call the same song is marked AUTO — another mix of your song counts. The mark moves as the choice
-  does, so close Versions do not trade it every few seconds. The list shows the Versions of that song
+  fingerprint, first within ±30 s of the DAW position and, only when nothing there qualifies, anywhere in
+  the song, so a song that starts later on the timeline (an album session) is found too. The best Version that Kirin OS would
+  call the same song is marked AUTO — another mix of your song counts. The mark follows the same rule as
+  the choice, so close Versions do not trade it every few seconds, but it is updated on its own: after you
+  choose a Version by hand, AUTO may mark another one. The mark is a suggestion, not necessarily the
+  Version you hear. The list shows the Versions of that song
   and of the chosen Version, with the Version adopted in Kirin OS marked ADOPTED; other songs sit under
   OTHER SONGS, and until a song is known every Version shows, song by song. Because 30
   seconds can resemble another song by chance, a match also needs A's loudness contour to follow the
-  Version (correlation 0.3 or more), and away from the DAW position only a strong match (agreement 0.70
+  Version: correlation 0.3 or more at agreement 0.70 or more, or, near the DAW position only, correlation
+  0.5 or more at agreement 0.62 to 0.70. Away from the DAW position only a strong match (agreement 0.70
   or more) counts. When no Version is chosen,
   the AUTO one is chosen once it is the best twice in a row; AUTO changes only V's choice and never
   stops B or C, and never changes V while V plays or waits to play. A Version chosen by hand is never
@@ -338,9 +341,10 @@ gain included, and on B and C the low and high of the target range (TARGET -26.1
 peaks of A with frequency and level. Its bands are too wide to name a note at a peak. Full-range
 spectrum charts
 (B's Balance, C, and V's TONE) also shade Blauert's directional bands — 300–400 Hz, around 1 kHz
-(891–1122 Hz) and 3–4 kHz — and read at the top right how A's 1 kHz sits against the mean of the
-other two compared with the other role (1k vs 300-400·3-4k / A 1.2 dB LOWER;
-300-400·3-4kに対する1k / Aが1.2 dB低い). In loudspeaker
+(891–1122 Hz) and 3–4 kHz — and read how A's 1 kHz sits against the mean of the other two compared
+with the other role: at the top right on C and V's TONE (1k vs 300-400·3-4k / A 1.2 dB LOWER;
+300-400·3-4kに対する1k / Aが1.2 dB低い), and on B's Balance on a row under the chart when ONE is chosen
+(1 kHz level vs 300-400 Hz and 3-4 kHz: A 1.2 dB below B; with ALL it is not shown). In loudspeaker
 stereo, more at 300–400 Hz and 3–4 kHz tends to sound present and near, more around 1 kHz diffuse and
 far, mostly on familiar sounds; Hypha shows the decibels only, never near or far. It is a difference
 within each song, so it needs no level matching; it reads the 64-band medians of both sides, and is not

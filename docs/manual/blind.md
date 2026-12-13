@@ -58,7 +58,8 @@ On the RESULT, **SAVE IMAGE** saves a 1080 × 1080 PNG where you choose. Name ea
 The image shows the source assignment, the preference count and random-choice proportion when
 available, and the RESULT's existing notes, in the screen language. Saving the image is an explicit
 export of that summary, not an automatic record of individual answers. It ends with **One blind listen
-at matched level.** for one round, or **N blind rounds at matched level.** for two or more, and the
+at matched level.** for one answer, or **N blind rounds at matched level.** for two or more answers
+(it counts answers, not the planned rounds, so REVEAL after one answer gives the first), and the
 Hypha address. Song and track names are not collected automatically. When saving fails, the reason
 stays on the screen.
 
