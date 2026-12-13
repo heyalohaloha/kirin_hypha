@@ -104,7 +104,8 @@ choose the app you want to hear in the window that opens. Choosing an app doesn'
 Play your mix in the DAW and audio in the other app, then click **Start**. Wait for
 **Playing comparison audio.** Click **Stop** to return to your mix (A).
 
-If you can't select the app or start the comparison, read the message next to the controls.
+If you can't select the app or start the comparison, read the message next to the controls. If you
+see "APP request not accepted. Try again.", check the current state and try the action again.
 Check that the app is still open and that audio capture is allowed. Protected audio cannot be compared.
 
 **Level matching.** B and V follow A: every second Hypha measures A's gated loudness over the last

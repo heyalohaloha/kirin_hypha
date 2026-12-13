@@ -34,10 +34,13 @@ save the preference, the change lasts only for this session.
 Play the song and open **MEASURE**. **AUTO** and **SOUND** show the current POST loudness.
 To compare, put a stereo PRE on the track feeding the stereo POST and select that PRE at the top
 right if needed. Once both readings cover the same 400 ms, the screen also shows PRE and the
-difference in LU. If you need to change an existing connection, stop playback first.
+difference in LU. After resuming playback, wait for a fresh POST reading before comparing. If you
+need to change an existing connection, stop playback first.
 
 In **SOUND**, wait for **Save result** to appear. To check the measurement time first, stop playback
 and keep SOUND open with the same PRE selected. Choose **Save result** and select a new JSON file.
+If SOUND says "Cannot save this reading", wait for a valid comparison before saving. The time
+appears beside the button only when there is room.
 It contains the three values for
 that 400 ms window. The six-second graph and the audio stay out of the file. You can open the
 file in Kirin OS. Hypha waits for you to choose where to save each result.

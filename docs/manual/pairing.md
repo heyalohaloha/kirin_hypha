@@ -2,7 +2,7 @@
 
 POST pairs with one exact PRE instance. Opening POST's window pairs it automatically when exactly
 one PRE in the project has no POST (except while recording, and in REAPER when POST can confirm
-that PRE is on another track); otherwise choose the PRE under PRE connection. Names are
+that PRE is on another track or while the track routing is changing); otherwise choose the PRE under PRE connection. Names are
 optional labels and are never used to guess a pair.
 
 [Back to the README](../../README.md#the-full-manual)
@@ -16,10 +16,10 @@ inferred from track position or matching names.
    unpair, that POST is not paired automatically again. Opening a saved project never pairs
    automatically. POST also does not pair automatically while the host is recording, or in REAPER
    when POST can confirm that the PRE is on another track (for example, POST on the master track).
-   In REAPER the badge then shows **+** and the PRE's name: check that it is the PRE you mean, then
+   In REAPER the badge then shows **+** and the PRE's name (or a short ID when it has none): check that it is the PRE you mean, then
    click the named badge once to pair. If it shows only **+ PRE**, choose the PRE from the menu. If
-   a PRE you clicked disappears or changes, POST stays unpaired and opens **PRE connection** so you
-   can choose again.
+   a PRE you clicked disappears or changes, POST stays unpaired and shows a notice. If
+   **PRE connection** does not open, use the arrow beside the badge to choose the PRE again.
 3. To choose a PRE yourself, click the badge at POST's top right or its arrow, then select the
    intended PRE under **PRE connection**. Stop playback first to change an existing or pending
    connection.

@@ -92,8 +92,9 @@ Commands and prerequisites are in [Building from source](#building-from-source).
 3. To compare your processing, insert **PRE Kirin Hypha** before the processors and keep POST
    after them. With POST's window open, POST pairs with that PRE on its own and says **Paired with
    PRE**; **Unpair** is right there if you did not want it. When more than one PRE is free, click
-   the badge at POST's top right, then choose that exact PRE under **PRE connection**. In REAPER, a
-   PRE that POST identifies on another track is offered on the badge and needs one click to pair.
+   the badge at POST's top right, then choose that exact PRE under **PRE connection**. In REAPER, if
+   POST identifies a PRE on another track, check the track and click the named badge once to pair.
+   If it says only **+ PRE**, open the menu and choose the PRE.
 4. Choose **POST** for the output's own readings or **Δ** for the difference from PRE. Explore
    **TIME**, **FREQ** and **SPACE** as you need them; **REF** compares references from Kirin OS.
 
