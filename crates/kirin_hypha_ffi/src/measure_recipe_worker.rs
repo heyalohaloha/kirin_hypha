@@ -31,16 +31,13 @@ pub struct CaptureTrace {
     pub digest: [u8; 32],
     pub first: ProbeRenderClock,
     pub end: i64,
+    // Whole PRE span includes the synchronisation chirp. The paired body
+    // interval is separate, ready for the AUTO ledger without re-slicing.
+    pub body_first:i64,
+    pub body_frames:NonZeroU64,
     pub lag_samples: f64,
     pub gain_db: Option<f64>,
 }
-
-// Before the channel-program package the only representation is dual mono.
-// Its inherent, digest-bound right_samples() takes precedence upon integration.
-trait MonoTable {
-    fn right_samples(&self) -> Option<&[f32]> { None }
-}
-impl MonoTable for ProbeTable {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Treatment {
@@ -97,7 +94,10 @@ impl VerifiedTake {
             || table.rate_hz() != rate || table.program_digest() != plan.digest
             || !(1..=2).contains(&channels) || plan.channel >= channels
             || right.is_some_and(|r| channels != 2 || r.len() != source.len())
-            || plan.interval.is_empty() || plan.interval.start < sync
+            || plan.interval.is_empty()
+            || if matches!(recipe.metric,MetricPlan::Sync) {
+                sync!=4096 || source.len()!=sync || plan.interval!=(0..sync)
+            } else { plan.interval.start < sync }
             || plan.interval.end > source.len() || !(32..=4096).contains(&sync)
             || max_delay == 0 || max_delay > rate as usize * 2
         {
@@ -136,13 +136,15 @@ impl VerifiedTake {
         })
     }
 
-    pub fn trace(&self) -> CaptureTrace {
-        CaptureTrace {
-            id: self.id(), digest: self.plan.digest, first: self.first, end: self.end,
-            lag_samples: self.pilot.lag_samples(),
-            gain_db: kirin_measure::measure_probe_response::static_gain(self.source(), &self.post)
-                .ok().map(|x|x.gain_db).filter(|x|x.is_finite()),
-        }
+    fn trace(&self,metric:MetricPlan<'_>) -> Option<CaptureTrace> {
+        let body_first=self.first.position.checked_add(i64::try_from(self.plan.interval.start).ok()?)?;
+        let body_frames=NonZeroU64::new(self.plan.interval.len() as u64)?;
+        if body_first.checked_add(i64::try_from(body_frames.get()).ok()?)?>self.end {return None;}
+        Some(CaptureTrace {
+            id:self.id(),digest:self.plan.digest,first:self.first,end:self.end,
+            body_first,body_frames,lag_samples:self.pilot.lag_samples(),
+            gain_db:dispatch::metric_gain(self,metric),
+        })
     }
     fn source(&self) -> &[f32] {
         if self.plan.channel == 1 { &self.right } else { &self.pre }
@@ -186,7 +188,8 @@ pub fn analyse_recipe(
         ticket: recipe.safety.ticket(),
         route: recipe.safety.trial().route,
         recipe_id: recipe.recipe_id,
-        receipts: takes.iter().map(VerifiedTake::trace).collect(),
+        receipts: takes.iter().map(|x|x.trace(recipe.metric)).collect::<Option<Box<[_]>>>()
+            .ok_or(RunFailure::AnalysisFailed)?,
         reading,
     })
 }

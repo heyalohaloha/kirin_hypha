@@ -18,6 +18,7 @@ use std::num::NonZeroU64;
 
 #[derive(Clone, Copy)]
 pub enum MetricPlan<'a> {
+    Sync,
     Sweep,
     Impulse { hold: usize },
     GroupDelay { band: [f64; 2] },
@@ -30,7 +31,8 @@ pub enum MetricPlan<'a> {
     Fold { bin: u32, order: u32, peak: f64, ceiling: f64 },
     Matrix { basis: stereo::StereoStimulusBasis, peak: f64, ceiling: f64, determinant: f64 },
     Level,
-    History,
+    Peak,
+    History { bin:usize },
     Hardware { baseline: &'a HardwareCalibrationSet<'a>, context: HardwareContext, id: NonZeroU64 },
     Decay { arrival: usize },
     Cpu,
@@ -56,6 +58,8 @@ pub struct ControlEvidence<'a> {
 }
 
 pub enum Reading {
+    Sync { lag_samples:f64 },
+    Levels { trials:[(ProbeLevel,ProbeLevel);3], true_peak:bool },
     Sweep { observations: [QualifiedSweepObservation; 3], gain: Vec<response::RepeatedGain> },
     Impulse(time::ImpulseResponse),
     GroupDelay(Vec<group::GroupDelayBin>),
@@ -109,10 +113,10 @@ fn timing(t: &VerifiedTake, window: &TimingWindow<'_>) -> Option<load::Processin
     load::summarize_expected(&samples, window.expected)
 }
 
-fn history_observation(t: &VerifiedTake, key: u128) -> Option<history::Observation> {
+fn history_observation(t: &VerifiedTake, key: u128, bin:usize) -> Option<history::Observation> {
     Some(history::Observation {
         comparison_key: key, capture_id: t.id().get().into(),
-        gain_db: response::static_gain(t.source(), &t.post).ok()?.gain_db,
+        gain_db: metric_gain(t,MetricPlan::History{bin})?,
         phase_deg: None,
     })
 }
@@ -155,6 +159,31 @@ fn fold_channel(t: &VerifiedTake) -> alias::AliasCapture<'_> {
     alias::AliasCapture { receipt_id: t.id(), samples: &t.post }
 }
 
+fn levels(t:&VerifiedTake,rate:u32)->Option<(ProbeLevel,ProbeLevel)>{
+    let layout=if t.sealed.channels()==1{LayoutId::Mono}else{LayoutId::Stereo};
+    let sent=if t.sealed.channels()==1{t.source().to_vec()}else{
+        t.pre.iter().zip(&t.right).flat_map(|(&l,&r)|[l,r]).collect()
+    };
+    Some((capture_level(rate,layout,&sent).ok()?,capture_level(rate,layout,&t.stereo_post).ok()?))
+}
+
+// A LEVEL × FREQ grid reports the fundamental gain of each real acquisition.
+// Broadband RMS would incorrectly include the contribution of distortion.
+pub(super) fn metric_gain(t:&VerifiedTake,metric:MetricPlan<'_>)->Option<f64>{
+    let rate=t.sealed.sample_rate_hz();
+    if let Some((bin,skip))=match metric {
+        MetricPlan::Grid(k)=>Some((k.bin,0usize)),
+        MetricPlan::History{bin}=>Some((bin,2usize.checked_mul(rate as usize)?)),
+        _=>None,
+    }{
+        let q=tone::analyze_coherent_tone(&double(t.source().get(skip..)?),&double(t.post.get(skip..)?),None,
+            f64::from(rate),bin).ok()?;
+        let gain=q.post_fundamental_dbfs-q.pre_fundamental_dbfs;
+        return gain.is_finite().then_some(gain);
+    }
+    response::static_gain(t.source(),&t.post).ok().map(|x|x.gain_db).filter(|x|x.is_finite())
+}
+
 pub(super) fn analyse(recipe: &AnalysisRecipe<'_>, takes: &[VerifiedTake], c: &ControlEvidence<'_>) -> Option<Reading> {
     let t = takes.first()?;
     let rate = recipe.sample_rate_hz;
@@ -170,6 +199,16 @@ pub(super) fn analyse(recipe: &AnalysisRecipe<'_>, takes: &[VerifiedTake], c: &C
     };
     use MetricPlan::*;
     match recipe.metric {
+        Sync if n==4096 && takes.iter().all(|x|x.plan.interval==(0..4096)) =>
+            repeated().map(|lag_samples|Reading::Sync{lag_samples}),
+        Sync => None,
+        Level | Peak if takes.len()==3 => {
+            repeated()?;
+            let [x,y,z]=takes else{return None;};
+            Some(Reading::Levels{trials:[levels(x,rate)?,levels(y,rate)?,levels(z,rate)?],
+                true_peak:matches!(recipe.metric,Peak)})
+        }
+        Peak => None,
         Sweep => {
             let lag = repeated()?;
             let observe = |x: &VerifiedTake| QualifiedSweepObservation::from_aligned_capture(
@@ -221,16 +260,23 @@ pub(super) fn analyse(recipe: &AnalysisRecipe<'_>, takes: &[VerifiedTake], c: &C
             group_matrix(a,b,stereo::StereoSweepPlan::prepare(basis,rate,peak,ceiling).ok()?,
                 c.detection_floor?,determinant)
         }
-        History => {
+        History {bin} => {
             if treatments != [QuietHistory,QuietHistory,QuietHistory,LoudHistory,LoudHistory,LoudHistory]
-                || !same() || takes[0].plan.digest == takes[3].plan.digest { return None; }
-            let observe = |i: usize| history_observation(&takes[i],recipe.recipe_id.get().into());
+                || takes[0].plan.digest == takes[3].plan.digest { return None; }
+            // The conditioning signal is intentionally different. Compare and
+            // measure the immutable tone after it, preserving the entire proof.
+            let skip=2usize.checked_mul(rate as usize)?;
+            if n!=skip+rate as usize || takes.iter().any(|x|x.source().get(skip..)!=pre.get(skip..))
+                || takes[..3].iter().any(|x| x.source()[..skip].iter().any(|&v|v!=0.))
+                || takes[3..].iter().any(|x| x.source()[..skip].iter().all(|&v|v==0.)){return None;}
+            let observe = |i: usize| history_observation(&takes[i],recipe.recipe_id.get().into(),bin);
             for group in takes.chunks_exact(3) {
                 consistent_pilot_takes([group[0].pilot,group[1].pilot,group[2].pilot]).ok()?;
                 if group.iter().any(|x|x.plan.digest!=group[0].plan.digest) { return None; }
             }
-            Some(Reading::History(history::classify_history(
-                [observe(0)?,observe(1)?,observe(2)?], [observe(3)?,observe(4)?,observe(5)?])))
+            let verdict=history::classify_history(
+                [observe(0)?,observe(1)?,observe(2)?], [observe(3)?,observe(4)?,observe(5)?]);
+            (!matches!(verdict,history::HistoryVerdict::Unknown)).then_some(Reading::History(verdict))
         }
         Harmonics { bin, orders } => {
             if treatments != [Main,Floor] || takes[1].source().iter().any(|&x|x!=0.) { return None; }
@@ -266,14 +312,7 @@ pub(super) fn analyse(recipe: &AnalysisRecipe<'_>, takes: &[VerifiedTake], c: &C
             let fit = transition::gain_transition(&a,&b,f64::from(aperture)/fs,start,end).ok()?;
             Some(Reading::Dynamics(estimate,fit))
         }
-        Level => {
-            let layout = if t.sealed.channels()==1 { LayoutId::Mono } else { LayoutId::Stereo };
-            let sent = if t.sealed.channels()==1 { pre.to_vec() } else {
-                t.pre.iter().zip(&t.right).flat_map(|(&l,&r)|[l,r]).collect()
-            };
-            Some(Reading::Level { sent: capture_level(rate,layout,&sent).ok()?,
-                returned: capture_level(rate,layout,&t.stereo_post).ok()? })
-        }
+        Level=>{let (sent,returned)=levels(t,rate)?;Some(Reading::Level{sent,returned})}
         Hardware { baseline, context, id } => {
             if context.sample_rate_hz != rate || baseline.calibration_id()!=id.get() { return None; }
             let gain = response::static_gain(pre,post).ok()?;

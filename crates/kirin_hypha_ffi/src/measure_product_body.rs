@@ -37,7 +37,9 @@ impl FixedProgram {
                 || spec.interval.is_empty()
                 || spec.interval.end > table.samples().len()
                 || spec.channel >= usize::from(host.channels)
-                || spec.interval.start < table.sync_frames()
+                || if matches!(self.metric,MetricPlan::Sync) {
+                    table.sync_frames()!=4096 || table.samples().len()!=4096 || spec.interval!=(0..4096)
+                } else { spec.interval.start<table.sync_frames() }
                 || !(32..=4096).contains(&table.sync_frames())
                 || table.samples().len() + host.rate as usize * 2
                     > kirin_measure::measure_probe_signal::max_capture_frames(host.rate)? as usize
