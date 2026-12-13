@@ -1,4 +1,9 @@
 //! U06 offline response and static gain candidates. No live/FFI binding or file output.
+#[path = "measure_analysis/pink_response.rs"]
+pub mod pink;
+#[path = "measure_analysis/log_sweep.rs"]
+pub mod log_sweep;
+
 use crate::measure_probe_signal::{
     RESPONSE_FRAMES, RESPONSE_SWEEP_RATE_FRACTION, RESPONSE_SWEEP_START_HZ,
 };

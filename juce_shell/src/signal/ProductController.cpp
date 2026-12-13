@@ -1,5 +1,6 @@
 #include "../PluginProcessor.h"
 #include "HostBuffer.h"
+#include "ProductSpectralSeries.h"
 #include "HyphaBuildIdentity.h"
 #if JUCE_WINDOWS
  #include <process.h>
@@ -85,6 +86,13 @@ void exposeStaticSeries (const hypha::measure_face::AutoSnapshot& source,
     using namespace hypha::measure_face;
     signal.results.clear();
     auto& plan = signal.selection;
+    if (plan.recipeCode == 23 && ! plan.edited && plan.locked && source.revision)
+    {
+        const auto* sweep = source.lookup (plan.origin);
+        if (sweep && sameSelection (plan, sweep->selection))
+            hypha::signal_product::spectral::expose (source, signal, *sweep);
+        return;
+    }
     if (plan.recipeCode != 12 || plan.edited || ! plan.locked || ! source.revision) return;
     const auto* selected = source.lookup (plan.origin);
     if (! selected || ! sameSelection (plan, selected->selection) || ! selected->trial) return;
@@ -142,7 +150,8 @@ bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::signal_pro
         || ! std::isfinite (p.peak) || p.peak > 0 || ! std::isfinite (p.hz) || ! std::isfinite (p.value)
         || ! std::isfinite (p.low) || ! std::isfinite (p.high) || p.low > p.high || p.finished > 1
         || std::none_of (p.digest.begin(), p.digest.end(), [] (auto v) { return v != 0; })) return false;
-    if (out.measured && (out.run != p.session || p.measured <= static_cast<std::uint32_t> (out.measured))) return false;
+    if (out.measured && (out.run != p.session || (p.kind != 24 && p.measured <= static_cast<std::uint32_t> (out.measured))
+        || (p.kind == 24 && p.measured != static_cast<std::uint32_t> (out.measured)))) return false;
     if (! out.measured)
     {
         out.run = p.session;
@@ -167,10 +176,18 @@ bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::signal_pro
     auto wave = Wave::sine;
     switch (p.kind)
     {
+        case 24:
+            if (p.count != 3 || ! p.missing) return false;
+            out.rows[p.qualifier == 1 ? 3 : 1].origin = {};
+            out.rows[p.qualifier == 1 ? 3 : 1].reading.clear();
+            out.rows[p.qualifier == 1 ? 3 : 1].state = "NO INDEPENDENT FLOOR";
+            break;
+        case 25: selected.family = "HARMONIC SWEEP"; wave = Wave::sweep; row = 3; break;
+        case 23: selected.family = "SWEEP"; wave = Wave::sweep; row = 1; break;
         case 10: selected.family = "SYNC"; wave = Wave::chirp; unit = " samples"; break;
         case 11: selected.family = "LEVEL x FREQ"; row = 1; unit = " dB"; break;
         case 12: selected.family = "STATIC"; row = 2; unit = " dB"; break;
-        case 13: selected.family = "PINK"; wave = Wave::pink; row = 5; unit = " LU"; break;
+        case 13: selected.family = "PINK"; wave = Wave::pink; row = 1; break;
         case 14: selected.family = "TRUE PEAK"; channel = "L"; row = 5; unit = " dB"; break;
         case 15: // Never flatten two different conditioning paths into one editable segment.
         {
@@ -187,23 +204,47 @@ bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::signal_pro
         case 17: selected.family = "TRUE PEAK PAIR"; wave = Wave::twoTone; row = 5; unit = " dB"; break;
         default: return false;
     }
-    if (p.kind != 15)
+    if (p.kind != 15 && p.kind != 24)
     {
         selected.segments.push_back ({ wave, p.hz, 0., p.peak, p.frames, p.seed, channel });
         if (! selected.usable() || out.lookup (selected.origin) != nullptr) return false;
-        const bool varying = p.kind != 10 && p.high - p.low > 0.100000000001;
+        const bool varying = p.kind != 10 && p.kind != 23 && p.high - p.low > 0.100000000001;
         auto& entry = out.rows[row];
         // Safety/Sync are diagnostic, never selectable signal recipes.
         if (p.kind != 10) entry.origin = selected.origin;
         entry.state = varying ? "VARYING" : "";
         entry.reading = (varying ? (juce::String (p.low, 2) + " ... " + juce::String (p.high, 2))
                                   : juce::String (p.value, 2)) + unit;
+        if (p.kind == 25)
+        {
+            entry.reading = hypha::signal_product::spectral::order (p);
+            if (! p.qualifier) { entry.state = "PARTIAL"; entry.origin = {}; }
+        }
+        if (p.kind == 23)
+        {
+            if (p.count != 3 || p.low < 0 || p.value < p.low || p.value > p.high || p.high < 1) return false;
+            entry.reading = "SWEEP " + juce::String (static_cast<int> (p.value)) + "/" + juce::String (static_cast<int> (p.high));
+            entry.state = "CHECKING";
+            entry.origin = {};
+        }
+        if (p.kind == 13)
+        {
+            if (p.value < 0. || p.value > 1. || p.qualifier > 3) return false;
+            entry.reading = juce::String::fromUTF8 (u8"min γ² ") + juce::String (p.value, 4);
+            entry.state = (p.qualifier & 1u) ? "NONLINEAR" : ((p.qualifier & 2u) ? "PARTIAL" : "");
+            if (p.qualifier != 0) entry.origin = {};
+        }
         if (p.kind != 10)
         {
             ObservedPoint point { selected, p.value, p.low, p.high, true, true, false, varying };
+            if ((p.kind == 13 && p.qualifier) || p.kind == 23) point.coherent = false;
             point.trial = p.receipt;
+            if (p.kind == 25 && ! p.qualifier) point.coherent = false;
+            if (p.kind == 23 || p.kind == 13 || p.kind == 25)
+                point.spectrum.assign (p.curve.begin(), p.curve.end());
             if ((p.kind == 11 || p.kind == 12) && std::isfinite (p.measuredInput)) point.measuredInput = p.measuredInput;
             out.points.push_back (std::move (point));
+            if (p.kind == 13) hypha::signal_product::spectral::qualify (out);
         }
     }
     out.measured = static_cast<int> (p.measured);
@@ -303,8 +344,23 @@ void KirinHyphaProcessorBase::serviceProductSignal()
     }
     if (valid && ! request.automatic && productPlan && signalMeasureCallback.takeResult (point))
     {
+        if (point.kind == 15 && point.count == 3 && point.plan == productPlan->plan)
+        {
+            result.stage = point.qualifier ? Stage::complete : Stage::stopped;
+            result.status = signal.status = hypha::signal_product::spectral::order (point);
+            result.revision = ++productSnapshotRevision;
+            return;
+        }
+        if ((point.kind == 13 || point.kind == 14) && point.count == 3 && point.plan == productPlan->plan)
+        {
+            result.stage = Stage::stopped;
+            result.status = signal.status = point.kind == 14 ? juce::String ("PARTIAL NO INDEPENDENT FLOOR")
+                : juce::String ("PARTIAL NEED PINK");
+            result.revision = ++productSnapshotRevision;
+            return;
+        }
         const bool varying = point.kind == 2;
-        if (point.kind && point.kind <= 6 && std::isfinite (point.value)
+        if (point.kind && point.kind <= 7 && std::isfinite (point.value)
             && point.count == productPlan->repeats && point.plan == productPlan->plan)
         {
             auto observed = *productPlan;
@@ -320,6 +376,10 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             result.status = signal.status = varying
                 ? juce::String (point.low, 2) + " ... " + juce::String (point.high, 2) + " dB"
                 : juce::String (point.value, 2) + (point.kind == 4 ? " samples" : ((point.kind == 3 || point.kind == 5) ? " LU" : " dB"));
+            if (point.kind == 7)
+                result.status = signal.status =
+                    juce::String::fromUTF8 (u8"min γ² ") + juce::String (point.value, 4)
+                    + ((point.qualifier & 1u) ? "  NONLINEAR" : ((point.qualifier & 2u) ? "  PARTIAL" : ""));
             if (! varying && ! productPlan->edited && productPlan->locked && productPlan->origin.valid())
                 if (const auto* old = result.lookup (productPlan->origin);
                     old && ! old->varying && sameSelection (old->selection, *productPlan)

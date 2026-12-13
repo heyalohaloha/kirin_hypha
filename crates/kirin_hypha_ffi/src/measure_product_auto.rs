@@ -152,13 +152,16 @@ impl Journey {
         // calibration may be inferred from the ordinal or a UI preset.
         let kind = match cell {
             Single(Sync) => MetricPlan::Sync,
-            Single(Loudness) if spec.pair.pre.host.channels != 2 => return Err("Requires the calibrated stereo level probe"),
-            Single(Pink | Loudness) => MetricPlan::Level,
+            Single(Loudness) if spec.pair.pre.host.channels != 2 => {
+                return Err("Requires the calibrated stereo level probe")
+            }
+            Single(Pink) => MetricPlan::Pink,
+            Single(Loudness) => MetricPlan::Level,
             Single(TruePeak | TruePeakPair) => MetricPlan::Peak,
             Gain(..) | Static(..) | HistoryStatic(..) | HistoryGain(..) => MetricPlan::Level,
-            Single(Sweep | HarmonicSweep | NoiseFloor) => {
-                return Err("Independent source and return noise floors unavailable")
-            }
+            Single(Sweep) => MetricPlan::Sweep,
+            Single(HarmonicSweep) => MetricPlan::LogOrders,
+            Single(NoiseFloor) => return Err("Independent source and return noise floors unavailable"),
             Single(Cpu) => return Err("No qualified callback timing"),
             Single(Hardware) => return Err("No active calibration"),
             _ => return Err("Independent control or metric recipe unavailable"),
@@ -272,6 +275,37 @@ impl Journey {
         {
             return None;
         }
+        if matches!(&m.reading, Reading::UnqualifiedSweep) {
+            if !matches!(r.cell, Cell::Single(Family::Sweep | Family::HarmonicSweep)) || m.receipts.len() != 3 {
+                return None;
+            }
+            let mut missing = ResultPoint {
+                digest: r.program_digest,
+                run: p.spec.pair.run,
+                plan: p.spec.pair.plan,
+                receipt: p.spec.pair.take,
+                generation: p.spec.pair.generation,
+                session: ticket.point.run.get(),
+                ordinal: ticket.point.ordinal,
+                seed: r.seed,
+                frames: r.frames.get(),
+                hz: r.actual_hz,
+                peak: f64::from(r.level_cdbfs) / 100.,
+                count: 3,
+                kind: 24,
+                qualifier: u32::from(r.cell == Cell::Single(Family::HarmonicSweep)),
+                ..Default::default()
+            };
+            if !matches!(
+                self.session.unavailable(&ticket, "No independent sweep floor".into()),
+                Advance::More | Advance::Complete
+            ) {
+                return None;
+            }
+            self.missing = self.missing.checked_add(1)?;
+            missing.missing = self.missing;
+            return Some(missing);
+        }
         let mut proof = vec![];
         let mut takes = vec![];
         for trace in &m.receipts {
@@ -328,6 +362,25 @@ impl Journey {
                 out.low = *lag_samples;
                 out.high = *lag_samples;
             }
+            (Reading::Orders(rows), Cell::Single(Family::HarmonicSweep)) => super::spectral::harmonics(&mut out, rows, 25)?,
+            (
+                Reading::Sweep {
+                    observations,
+                    gain,
+                    trace,
+                    lag,
+                },
+                Cell::Single(Family::Sweep),
+            ) => {
+                out.sweep(observations, gain, 23)?;
+                super::spectral::sweep(&mut out, observations, gain, trace, *lag)?;
+            }
+            (Reading::Pink(rows), Cell::Single(Family::Pink)) => {
+                if rows.ticket != self.owner || !rows.capture.iter().copied().eq(m.receipts.iter().map(|c| c.id)) {
+                    return None;
+                }
+                out.pink(rows, 13)?;
+            }
             (Reading::Grid(g), Cell::Gain(..) | Cell::Static(..)) => {
                 if (g.hz - r.actual_hz).abs() > 1e-6 {
                     return None;
@@ -356,7 +409,6 @@ impl Journey {
                 gains.sort_by(f64::total_cmp);
                 [out.low, out.value, out.high] = gains;
                 out.kind = match f {
-                    Family::Pink => 13,
                     Family::TruePeak => 14,
                     Family::Loudness => 16,
                     Family::TruePeakPair => 17,

@@ -21,6 +21,7 @@ const STOP_INTERRUPTED: u8 = 1;
 const STOP_AFTER_WAVEFORM: u8 = 2;
 
 struct StopSignals {
+    independent_floor: AtomicBool,
     start_requested: AtomicU64,
     pre_stop: AtomicU8,
     quiet_release: AtomicBool,
@@ -35,6 +36,9 @@ pub struct SignalPostStopControl {
 }
 
 impl SignalPostStopControl {
+    pub(super) fn request_floor_before_publication(&self) {
+        self.signals.independent_floor.store(true, Ordering::Release);
+    }
     pub(super) fn await_product_delay(&self) {
         self.signals.measured_delay.store(u64::MAX, Ordering::Release);
     }
@@ -95,11 +99,15 @@ pub struct PreparedSignalPost {
     ingress: PostIngress,
     mute: PostMute,
     signals: Arc<StopSignals>,
+    quiet: super::pre::noise::QuietInput,
     stopping: bool,
     begun: bool,
 }
 
 impl PreparedSignalPost {
+    pub(super) fn floor_for(&self, binding:ProbeRunBinding)->Option<&super::pre::noise::QuietInput>{
+        (self.begun && binding==self.binding && self.signals.independent_floor.load(Ordering::Acquire)).then_some(&self.quiet)
+    }
     /// Construct off RT for this admitted callback and a single worker ingress.
     pub fn prepare(
         admission: Arc<ApprovedProbeRoute>,
@@ -115,6 +123,7 @@ impl PreparedSignalPost {
             return None;
         }
         let signals = Arc::new(StopSignals {
+            independent_floor: AtomicBool::new(false),
             start_requested: AtomicU64::new(0),
             pre_stop: AtomicU8::new(0),
             quiet_release: AtomicBool::new(false),
@@ -132,6 +141,7 @@ impl PreparedSignalPost {
                 ingress,
                 mute: PostMute::default(),
                 signals,
+                quiet: super::pre::noise::QuietInput::default(),
                 stopping: false,
                 begun: false,
             },
@@ -275,6 +285,9 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
     }
     if !command.begun {
         if command.signals.start_requested.load(Ordering::Acquire) == 0 {
+            if command.signals.independent_floor.load(Ordering::Acquire) {
+                command.quiet.observe_post(block.input,block.channels,block.frames,observed.format.rate_hz,block.clock);
+            }
             return (passive, false);
         }
         if !command

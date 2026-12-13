@@ -44,6 +44,8 @@ impl Descriptor {
                 Cell::Gain(x, peak)
             }
             12 => Cell::Static(peak),
+            23 => Cell::Single(Family::Sweep),
+            25 => Cell::Single(Family::HarmonicSweep),
             13 => Cell::Single(Family::Pink),
             14 => Cell::Single(Family::TruePeak),
             16 => Cell::Single(Family::Loudness),
@@ -176,8 +178,62 @@ pub struct ResultPoint {
     pub qualifier: u32,
     pub digest: [u8; 32],
     pub measured_input: f64,
+    pub curve: [[f64; 11]; 32],
 }
 
+impl ResultPoint {
+    pub(super) fn pink(
+        &mut self,
+        rows: &kirin_measure::measure_probe_response::pink::PinkResponse,
+        kind: u32,
+    ) -> Option<()> {
+        let (minimum, low, missing) = rows.summary()?;
+        self.kind = kind;
+        self.qualifier = u32::from(low > 0) | (u32::from(missing > 0) << 1);
+        self.value = minimum;
+        super::spectral::pink(self, rows);
+        self.low = minimum;
+        self.high = minimum;
+        Some(())
+    }
+}
+impl ResultPoint {
+    // Publish only an inventory of actual response intervals at this step.
+    // Gain and phase lines require their same-action coherence witness first.
+    pub(super) fn sweep(
+        &mut self,
+        runs: &[kirin_measure::measure_probe_response::QualifiedSweepObservation; 3],
+        gain: &[kirin_measure::measure_probe_response::RepeatedGain],
+        kind: u32,
+    ) -> Option<()> {
+        use kirin_measure::measure_probe_response::RepeatedGain;
+        if runs.iter().any(|v| v.bins().len() != gain.len()) {
+            return None;
+        }
+        let (mut measured, mut valid, mut total) = (0u32, 0u32, 0u32);
+        for (i, (bin, g)) in runs[0].bins().iter().zip(gain).enumerate() {
+            if !(20.0..=20000.).contains(&bin.hz) {
+                continue;
+            }
+            total += 1;
+            if matches!(g, RepeatedGain::Measured { .. }) {
+                measured += 1;
+                if runs.iter().all(|x| x.bins()[i].phase_radians.is_some_and(f64::is_finite)) {
+                    valid += 1;
+                }
+            }
+        }
+        if total == 0 {
+            return None;
+        }
+        self.kind = kind;
+        self.value = f64::from(measured);
+        self.low = f64::from(valid);
+        self.high = f64::from(total);
+        self.qualifier = u32::from(measured != total || valid != total);
+        Some(())
+    }
+}
 fn read_result(owner: &KirinSignalTrialOwner) -> Option<ResultPoint> {
     let p = owner.product.as_ref()?;
     if owner.control.stopped {
@@ -235,6 +291,15 @@ fn read_result(owner: &KirinSignalTrialOwner) -> Option<ResultPoint> {
             [out.low, out.value, out.high] = values;
             out.kind = if *true_peak { 6 } else { 5 };
         }
+        Reading::Pink(rows) if out.count == 3 => {
+            if rows.ticket != metrics.ticket || !rows.capture.iter().copied().eq(metrics.receipts.iter().map(|c| c.id)) {
+                return None;
+            }
+            out.pink(rows, 7)?;
+        }
+        Reading::UnqualifiedSweep if out.count == 3 => out.kind = 14,
+        Reading::Orders(rows) if out.count == 3 => super::spectral::harmonics(&mut out, rows, 15)?,
+        Reading::Sweep { observations, gain, .. } if out.count == 3 => out.sweep(observations, gain, 13)?,
         Reading::Grid(g) if out.count == 3 => {
             out.hz = g.hz;
             match g.gain {

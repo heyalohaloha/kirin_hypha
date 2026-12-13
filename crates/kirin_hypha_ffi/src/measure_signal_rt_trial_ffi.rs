@@ -49,8 +49,12 @@ impl KirinSignalTrialOwner {
         if let (Some(capture), Some(pre)) = (&mut self.product, &mut self.returned_pre) {
             capture.resolve(pre, &self.control.post_control);
         }
-        if !self.post_reclaimed && self.control.reclaim_post().is_some() {
+        if self.post_reclaimed { return; }
+        if let Some(post) = self.control.reclaim_post() {
             self.post_reclaimed = true;
+            if let (Some(product),Some(pre))=(&mut self.product,&self.returned_pre){
+                product.read_reference(pre,&post);
+            }
             if !self.pre_reclaimed {
                 // An unusable POST before Start must also retire its PRE.
                 self.control.stop();

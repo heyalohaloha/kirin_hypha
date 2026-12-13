@@ -241,7 +241,7 @@ pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_block_f64(
     .unwrap_or(3)
 }
 
-unsafe fn native_pre_block<Sample: ProbeOutputSample>(
+unsafe fn native_pre_block<Sample: ProbeOutputSample+Into<f64>>(
     port: *mut KirinSignalPreRt,
     facts: *const KirinSignalRtFacts,
     first: *mut Sample,

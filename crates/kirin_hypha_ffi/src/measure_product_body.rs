@@ -233,6 +233,23 @@ impl Series {
         Some((trial, mark.for_run(self.safety)?, Arc::clone(table)))
     }
 
+    pub(super) fn needs_floor(&self) -> bool {
+        matches!(self.program.metric,MetricPlan::Sweep|MetricPlan::LogOrders)
+    }
+    pub(super) fn set_floor(&mut self, floor:Option<kirin_measure::measure_probe_response::SweepNoiseFloor>) {
+        // Require a nonzero, independent reference from EVERY sweep. A
+        // later good measurement never overwrites a missing earlier one.
+        if !self.needs_floor() || self.issued.is_none(){return}
+        let old=self.program.controls.floor;
+        self.program.controls.floor=match (self.takes.len(),old,floor) {
+            (0, None, Some(x)) if x.is_usable()=>Some(x),
+            (1|2,Some(a),Some(z)) if a.is_usable()&&z.is_usable()=>
+                Some(kirin_measure::measure_probe_response::SweepNoiseFloor{
+                    source:a.source.max(z.source),capture:a.capture.max(z.capture)
+                }),
+            _=>None,
+        };
+    }
     pub(super) fn consume(
         &mut self,
         span: WrittenProbeSpan,

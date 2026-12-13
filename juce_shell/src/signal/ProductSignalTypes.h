@@ -54,6 +54,7 @@ struct ObservedPoint
     bool measured {}, coherent {}, refined {}, varying {};
     std::optional<double> measuredInput;
     std::uint64_t trial {};
+    std::vector<std::array<double, 11>> spectrum;
     bool selectable() const noexcept
     {
         return measured && coherent && std::isfinite (delta) && selection.origin.valid()

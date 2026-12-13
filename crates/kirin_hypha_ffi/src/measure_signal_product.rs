@@ -35,6 +35,8 @@ mod body;
 mod handoff;
 #[path = "measure_product_program.rs"]
 mod program;
+#[path = "measure_product_spectral.rs"]
+mod spectral;
 use handoff::{build_capture, Phase, Schedule};
 
 #[repr(C)]

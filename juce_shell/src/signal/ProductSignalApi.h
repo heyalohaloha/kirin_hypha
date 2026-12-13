@@ -43,8 +43,9 @@ struct NativeResult
     std::uint32_t ordinal {}, measured {}, total {}, missing {}, finished {}, qualifier {};
     std::array<std::uint8_t, 32> digest {};
     double measuredInput {};
+    std::array<std::array<double, 11>, 32> curve {};
 };
-static_assert (sizeof (ProgramSpec) == 80 && sizeof (NativeResult) == 168);
+static_assert (sizeof (ProgramSpec) == 80 && sizeof (NativeResult) == 2984);
 struct RunSpec
 {
     Word plan {}, revision {}, pair {};

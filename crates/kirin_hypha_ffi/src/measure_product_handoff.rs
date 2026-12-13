@@ -44,6 +44,19 @@ impl Phase {
 }
 
 impl ProductCapture {
+    pub(in super::super) fn read_reference(&mut self, pre:&super::super::PreparedSignalPre, post:&super::super::PreparedSignalPost) {
+        if let Schedule::Body(series) = &mut self.phase.schedule {
+            if !series.needs_floor(){return;}
+            let reference = self.phase.span.as_ref().and_then(|written|{
+                let capture=self.capture.as_ref()?;
+                if capture.binding()!=self.binding || capture.capture_id().get()!=self.spec.pair.take {return None;}
+                pre.paired_reference(written,post,capture.sample_rate_hz(),capture.host_span()?.start)
+            });
+            series.set_floor(reference);
+        }
+    }
+
+
     pub(in super::super) fn bind_explicit(&mut self, seq: u64) -> bool {
         if self.phase.press.is_some() || !matches!(self.phase.schedule, Schedule::Safety(_)) || seq == u64::MAX || seq == 0 {
             return false;
@@ -203,6 +216,10 @@ pub(super) fn build_capture(
     })?;
     let parts = SignalTrialParts::prepare(Arc::new(admission), binding, id, a, z, stages, Arc::clone(&table), ingress)?;
     let mut pair = KirinSignalTrialOwner::from_prepared(parts);
+    if matches!(&phase.schedule,Schedule::Body(s) if s.needs_floor()) {
+        pair.control.pre_start.request_floor_before_publication();
+        pair.control.post_control.request_floor_before_publication();
+    }
     pair.control.post_control.await_product_delay();
     pair.product = Some(ProductCapture {
         reader,

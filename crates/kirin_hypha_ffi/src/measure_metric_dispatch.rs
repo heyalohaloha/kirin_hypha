@@ -19,7 +19,9 @@ use std::num::NonZeroU64;
 #[derive(Clone, Copy)]
 pub enum MetricPlan<'a> {
     Sync,
+    Pink,
     Sweep,
+    LogOrders,
     Impulse { hold: usize },
     GroupDelay { band: [f64; 2] },
     Step { edge: usize, plateau: usize, hold: usize },
@@ -59,8 +61,11 @@ pub struct ControlEvidence<'a> {
 
 pub enum Reading {
     Sync { lag_samples:f64 },
+    Pink(response::pink::PinkResponse),
     Levels { trials:[(ProbeLevel,ProbeLevel);3], true_peak:bool },
-    Sweep { observations: [QualifiedSweepObservation; 3], gain: Vec<response::RepeatedGain> },
+    UnqualifiedSweep,
+    Sweep { observations: [QualifiedSweepObservation; 3], gain: Vec<response::RepeatedGain>, trace:Option<Vec<[Option<f64>;3]>>,lag:f64 },
+    Orders(Vec<[tone::Repeatability;4]>),
     Impulse(time::ImpulseResponse),
     GroupDelay(Vec<group::GroupDelayBin>),
     Step(time::StepResponse),
@@ -202,6 +207,15 @@ pub(super) fn analyse(recipe: &AnalysisRecipe<'_>, takes: &[VerifiedTake], c: &C
         Sync if n==4096 && takes.iter().all(|x|x.plan.interval==(0..4096)) =>
             repeated().map(|lag_samples|Reading::Sync{lag_samples}),
         Sync => None,
+        Pink => {
+            repeated()?;
+            let input=[0,1,2].map(|i| {
+                let t=&takes[i];
+                response::pink::PinkInput { ticket:t.safety.ticket(),capture:t.id(),pre:t.source(),
+                    post:&t.post,lag_samples:t.pilot.lag_samples() }
+            });
+            response::pink::pink_response(input,rate).ok().map(Reading::Pink)
+        }
         Level | Peak if takes.len()==3 => {
             repeated()?;
             let [x,y,z]=takes else{return None;};
@@ -209,17 +223,37 @@ pub(super) fn analyse(recipe: &AnalysisRecipe<'_>, takes: &[VerifiedTake], c: &C
                 true_peak:matches!(recipe.metric,Peak)})
         }
         Peak => None,
-        Sweep => {
+        Sweep | LogOrders => {
             let lag = repeated()?;
+            // Missing or zero background is a missing measurement, never a
+            // default floor or a reason to cancel unrelated AUTO recipes.
+            if !c.floor.is_some_and(|x| x.is_usable()) {return Some(Reading::UnqualifiedSweep);}
             let observe = |x: &VerifiedTake| QualifiedSweepObservation::from_aligned_capture(
                 recipe.safety.ticket(),x.id(),x.source(),&x.post,rate,lag,c.floor?,
             ).ok();
             if takes.iter().any(|r| r.pilot.lag_samples().floor()!=lag.floor()) { return None; }
-            let runs = [observe(t)?,observe(&takes[1])?,observe(&takes[2])?];
+            let mut runs = [observe(t)?,observe(&takes[1])?,observe(&takes[2])?];
+            use response::log_sweep::{inverse_floor,Separated,repeated_orders};
+            let separate=|| ->Option<[Separated;3]>{
+                let floor=inverse_floor(pre,rate,c.floor?)?;
+                let take=|i:usize|Separated::from_measured(&runs[i],rate,floor);
+                Some([take(0)?,take(1)?,take(2)?])
+            };
+            if matches!(recipe.metric,LogOrders) {
+                return Some(separate().and_then(|r| repeated_orders(&r))
+                    .map_or(Reading::UnqualifiedSweep,Reading::Orders));
+            }
+            // The displayed impulse belongs to the identified latest take,
+            // never an invented average of mismatched sample positions.
+            let Some(parts)=separate() else{return Some(Reading::UnqualifiedSweep);};
+            let trace=parts[2].aligned_trace();
+            for (part,take) in parts.iter().zip(runs.iter_mut()) {
+                if part.linear_response(take).is_none(){return Some(Reading::UnqualifiedSweep);}
+            }
             let gain = response::summarize_qualified_sweep_repeats(
                 recipe.safety.ticket(), [&runs[0],&runs[1],&runs[2]]
             ).ok()?;
-            Some(Reading::Sweep { observations: runs,gain })
+            Some(Reading::Sweep { observations: runs,gain,trace,lag })
         }
         Grid(key) => {
             repeated()?;
