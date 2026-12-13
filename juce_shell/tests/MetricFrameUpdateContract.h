@@ -85,6 +85,33 @@ void verifyMetricFrameUpdate (Check check)
         rejects ([] (auto& f) { ++f.context.playbackRun; }, "changed playback rejects busy values");
         rejects ([] (auto& f) { f.liveMetricBusy = false; }, "missing handle is not contention and clears PRE");
     }
+    FrameUpdate held;
+    const auto origin = FrameUpdate::Clock::time_point {};
+    const auto at = [&] (int ms) { return origin + std::chrono::milliseconds (ms); };
+    Frame sample;
+    sample.status = Status::ready;
+    sample.context.playing = true;
+    sample.own = 10.0;
+    held.replace (sample, at (0));
+    for (int i = 1; i <= 10; ++i)
+    {
+        sample.own = 10.0 + i;
+        held.replace (sample, at (i * 40));
+    }
+    check (held.current().readoutOwn == 10.0 && held.current().own == 20.0,
+           "hold numeric readout without slowing needle frames");
+    sample.own = 21.0;
+    held.replace (sample, at (500));
+    check (held.current().readoutOwn == 21.0, "refresh the numeric readout at 500 ms");
+    sample.context.playing = false;
+    sample.own = 22.0;
+    held.replace (sample, at (501));
+    check (held.current().readoutOwn == 22.0, "stop flushes the final numeric value immediately");
+    sample.own = missing;
+    held.replace (sample, at (502));
+    sample.own = 23.0;
+    held.replace (sample, at (503));
+    check (held.current().readoutOwn == 23.0, "first available numeric value is immediate");
     frame.own = 0.0;
     changes ([] (auto& next) { next.own = -0.0; }, "preserve signed zero until the painter");
     changes ([] (auto& next) { next.own = 0.001; }, "unequal values are not rounded for the cache");

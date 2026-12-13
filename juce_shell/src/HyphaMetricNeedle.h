@@ -1,4 +1,5 @@
 #pragma once
+#include "HyphaUiContract.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -80,6 +81,7 @@ struct Frame
     std::string song;
     std::string reason; // Fixed diagnostic code, never a path or display text.
     FrameContext context;
+    double readoutOwn = missing, readoutPre = missing;
 };
 inline bool sameDisplayNumber (double left, double right) noexcept
 {
@@ -95,17 +97,21 @@ inline bool sameFrameForPaint (const Frame& a, const Frame& b) noexcept
         && a.context.referenceRevision == b.context.referenceRevision
         && a.context.playbackRun == b.context.playbackRun && a.context.playing == b.context.playing
         && sameDisplayNumber (a.own, b.own) && sameDisplayNumber (a.pre, b.pre)
+        && sameDisplayNumber (a.readoutOwn, b.readoutOwn) && sameDisplayNumber (a.readoutPre, b.readoutPre)
         && sameDisplayNumber (a.reference, b.reference) && sameDisplayNumber (a.median, b.median)
         && sameDisplayNumber (a.band.low, b.band.low) && sameDisplayNumber (a.band.high, b.band.high);
 }
 class FrameUpdate
 {
 public:
+    using Clock = std::chrono::steady_clock;
     const Frame& current() const noexcept { return last; }
-    bool replace (Frame next)
+    bool replace (Frame next) { return replace (std::move (next), Clock::now()); }
+    bool replace (Frame next, Clock::time_point now)
     {
-        const auto now = Clock::now();
-        if (seen && next.liveMetricBusy && now < liveDeadline && sameLiveMetricContext (last, next))
+        const bool retainingBusy = seen && next.liveMetricBusy && now < liveDeadline
+            && sameLiveMetricContext (last, next);
+        if (retainingBusy)
         {
             // A short BUSY interval may retain display continuity, but must
             // not refresh the previous live measurement or its reason.
@@ -117,6 +123,17 @@ public:
         if (!next.liveMetricBusy)
             liveDeadline = (std::isfinite (next.own) || std::isfinite (next.pre) || next.liveWindowPending)
                 ? now + std::chrono::milliseconds (200) : Clock::time_point {};
+        if (!retainingBusy && (!seen || now >= readoutDeadline || readoutContextChanged (last, next)))
+        {
+            next.readoutOwn = next.own;
+            next.readoutPre = next.pre;
+            readoutDeadline = now + std::chrono::milliseconds (ui_contract::metricReadoutHoldMs);
+        }
+        else
+        {
+            next.readoutOwn = last.readoutOwn;
+            next.readoutPre = last.readoutPre;
+        }
         next.liveMetricBusy = false;
         const bool redraw = !seen || !sameFrameForPaint (last, next);
         last = std::move (next);
@@ -124,6 +141,17 @@ public:
         return redraw;
     }
 private:
+    static bool readoutContextChanged (const Frame& a, const Frame& b) noexcept
+    {
+        const auto& x = a.context;
+        const auto& y = b.context;
+        return a.face != b.face || a.status != b.status || a.ownIsPre != b.ownIsPre
+            || !sameDisplayNumber (a.median, b.median)
+            || x.referenceIdentity != y.referenceIdentity || x.referenceRevision != y.referenceRevision
+            || x.playbackRun != y.playbackRun || x.playing != y.playing
+            || std::isfinite (a.own) != std::isfinite (b.own)
+            || std::isfinite (a.pre) != std::isfinite (b.pre);
+    }
     static bool sameLiveMetricContext (const Frame& a, const Frame& b) noexcept
     {
         const auto& x = a.context;
@@ -135,14 +163,14 @@ private:
             && x.sampleRate == y.sampleRate && x.channels == y.channels && x.pairRevision == y.pairRevision
             && (y.pairState < 0 || x.pairState == y.pairState);
     }
-    using Clock = std::chrono::steady_clock;
-    Clock::time_point liveDeadline {};
+    Clock::time_point liveDeadline {}, readoutDeadline {};
     Frame last;
     bool seen = false;
 };
 struct Reading
 {
     double own = missing, pre = missing, reference = missing;
+    double readoutOwn = missing, readoutPre = missing;
     std::optional<float> ownPosition, prePosition, referencePosition;
     std::optional<Band> relativeBand;
 };
@@ -169,6 +197,8 @@ inline Reading reading (const Frame& frame) noexcept
     if (!metric (frame.face) || frame.status != Status::ready || !std::isfinite (frame.median)) return result;
     result.own = relative (frame.own, frame.median);
     result.pre = frame.ownIsPre ? missing : relative (frame.pre, frame.median);
+    result.readoutOwn = relative (frame.readoutOwn, frame.median);
+    result.readoutPre = frame.ownIsPre ? missing : relative (frame.readoutPre, frame.median);
     result.reference = relative (frame.reference, frame.median);
     result.ownPosition = normalized (frame.face, result.own);
     result.prePosition = normalized (frame.face, result.pre);

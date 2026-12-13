@@ -335,8 +335,8 @@ inline bool paintIvoryMetric (juce::Graphics& g, juce::Rectangle<int> outer,
         const auto chosen = liveValueText (frame, side, value, ordinary, font, static_cast<float> (cell.getWidth()));
         return valueFont (chosen).getStringWidthFloat (chosen) + 3.0f <= cell.getWidth() ? chosen : ordinary;
     };
-    const auto preText = "PRE " + candidateSignedNumber (single ? facts.own : facts.pre);
-    const auto postText = "POST " + candidateSignedNumber (facts.own);
+    const auto preText = "PRE " + candidateSignedNumber (single ? facts.readoutOwn : facts.readoutPre);
+    const auto postText = "POST " + candidateSignedNumber (facts.readoutOwn);
     const auto refText = oldWords.reference.text;
     const bool psrStatus = !ready && frame.face == metric_needle::Face::psr;
     const auto status = psrStatus ? text_style::shownText (oldWords.headline.text) : juce::String();
@@ -357,7 +357,7 @@ inline bool paintIvoryMetric (juce::Graphics& g, juce::Rectangle<int> outer,
         else
             draw (ready ? zeroInCell : notice, refCell, COL_NORMAL);
         if (ready && song.isNotEmpty()) draw (("0 = " + song), refCell.translated (0, -juce::roundToInt (line)), COL_NORMAL, true);
-        if (ready) draw (liveText ("PRE", facts.own, preText + " " + unit, value), value, darkPre);
+        if (ready) draw (liveText ("PRE", facts.readoutOwn, preText + " " + unit, value), value, darkPre);
     }
     else if (ready)
     {
@@ -378,9 +378,9 @@ inline bool paintIvoryMetric (juce::Graphics& g, juce::Rectangle<int> outer,
                 return juce::jmax (widthOf (ordinary),
                     static_cast<int> (std::ceil (valueFont (waiting).getStringWidthFloat (waiting))) + 6);
             };
-            const auto postWidth = liveWidth ("POST", facts.own, post);
+            const auto postWidth = liveWidth ("POST", facts.readoutOwn, post);
             const auto left = alt::footerCell (layout.footer, layout.plates[0],
-                static_cast<float> (liveWidth ("PRE", facts.pre, pre))).toNearestInt();
+                static_cast<float> (liveWidth ("PRE", facts.readoutPre, pre))).toNearestInt();
             const auto right = alt::footerCell (layout.footer, layout.plates[1],
                 static_cast<float> (postWidth + widthOf (ref))).toNearestInt();
             auto headline = footer.withRight (left.getX() - 4);
@@ -394,8 +394,8 @@ inline bool paintIvoryMetric (juce::Graphics& g, juce::Rectangle<int> outer,
                 const auto title = showSong ? namedZero : zero;
                 draw (title, headline.removeFromLeft (widthOf (title, showSong)), COL_NORMAL, showSong);
                 const auto postCell = right.withWidth (postWidth);
-                draw (liveText ("PRE", facts.pre, pre, left), left, darkPre);
-                draw (liveText ("POST", facts.own, post, postCell), postCell, COL_FLORA_BR);
+                draw (liveText ("PRE", facts.readoutPre, pre, left), left, darkPre);
+                draw (liveText ("POST", facts.readoutOwn, post, postCell), postCell, COL_FLORA_BR);
                 draw (ref, right.withTrimmedLeft (postWidth), refColour);
                 hybrid_vu::paintIvoryPeakLabels (g, outer, state);
                 return true;
@@ -414,11 +414,11 @@ inline bool paintIvoryMetric (juce::Graphics& g, juce::Rectangle<int> outer,
         const auto visibleZero = showSong ? caption : zero;
         draw (visibleZero, footer.removeFromLeft (juce::jmin (widthOf (visibleZero, showSong), footer.getWidth())), COL_NORMAL, showSong);
         const auto preCell = footer.removeFromLeft (juce::jmin (widthOf (preText), footer.getWidth()));
-        draw (liveText ("PRE", single ? facts.own : facts.pre, preText, preCell), preCell, darkPre);
+        draw (liveText ("PRE", single ? facts.readoutOwn : facts.readoutPre, preText, preCell), preCell, darkPre);
         if (!single)
         {
             const auto postCell = footer.removeFromLeft (juce::jmin (widthOf (postText), footer.getWidth()));
-            draw (liveText ("POST", facts.own, postText, postCell), postCell, COL_FLORA_BR);
+            draw (liveText ("POST", facts.readoutOwn, postText, postCell), postCell, COL_FLORA_BR);
             draw (refText, footer, refColour);
         }
     }

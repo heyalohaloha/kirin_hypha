@@ -133,7 +133,7 @@ inline CandidateWords candidateWords (juce::Rectangle<int> chassis, const metric
 
     if (one)
     {
-        figure (words.pre, live ("PRE", facts.own), 0.145f, raised);
+        figure (words.pre, live ("PRE", facts.readoutOwn), 0.145f, raised);
         figure (words.reference, "REF " + candidateSignedNumber (facts.reference), 0.855f, raised);
         if (ready)
         {
@@ -148,8 +148,8 @@ inline CandidateWords candidateWords (juce::Rectangle<int> chassis, const metric
         return words;
     }
 
-    figure (words.pre, live ("PRE", facts.pre), 0.145f, usual);
-    figure (words.post, live ("POST", facts.own), 0.855f, usual);
+    figure (words.pre, live ("PRE", facts.readoutPre), 0.145f, usual);
+    figure (words.post, live ("POST", facts.readoutOwn), 0.855f, usual);
     const auto column = glass::band (chassis, glass::pairedHubs[0] + glass::hubRadius,
                                      glass::pairedHubs[1] - glass::hubRadius, lowest, floorPixel);
     // Between the hubs: the zero and its song share the lowest row where it is wide enough, else take one each.

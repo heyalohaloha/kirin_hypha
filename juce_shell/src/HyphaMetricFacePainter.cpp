@@ -157,8 +157,8 @@ void paint (juce::Graphics& g, juce::Rectangle<int> bounds, const metric_needle:
         return liveValueText (frame, side, value, juce::String (side) + " " + number (value), font, width);
     };
     const std::array<juce::String, 3> values {
-        live (frame.ownIsPre ? "PRE" : "POST", facts.own),
-        frame.ownIsPre ? juce::String {} : live ("PRE", facts.pre), "REF " + number (facts.reference)};
+        live (frame.ownIsPre ? "PRE" : "POST", facts.readoutOwn),
+        frame.ownIsPre ? juce::String {} : live ("PRE", facts.readoutPre), "REF " + number (facts.reference)};
     const std::array<juce::Colour, 3> colours {ivory, COL_SPECTRUM_PRE, COL_SPECTRUM_DELTA};
     for (std::size_t index = 0; index < values.size(); ++index)
         if (values[index].isNotEmpty())
