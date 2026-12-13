@@ -118,6 +118,7 @@ const Entry entries[] = {
     { "In use by another POST: %1", u8"別のPOSTが使用中：%1" },
     { "PRE: %1", u8"PRE：%1" },
     { "Click to connect", u8"押して接続" },
+    { "Check the PRE track before connecting", u8"接続する前にPREのトラックを確かめてください" },
     { u8"▼ All PREs", u8"▼ 候補一覧" },
     { "NO PRE", u8"PREなし" },
     { "Choose PRE", u8"PREを選ぶ" },

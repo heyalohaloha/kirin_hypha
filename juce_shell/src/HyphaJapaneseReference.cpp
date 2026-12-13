@@ -13,6 +13,7 @@ const Entry entries[] = {
     { "Press LOWER A & START to begin", u8"「Aを下げて開始」を押すと始まります" },
     // The one-line APP entry under REF (HyphaReferenceAppEntry.h): its buttons and its status.
     { "Choose app", u8"APPを選ぶ" },
+    { "APP request not accepted. Try again.", u8"APPの操作を受け付けられませんでした。もう一度押してください。" },
     { "Start", u8"開始" },
     { "Stop", u8"停止" },
     { "Select an app.", u8"アプリを選択してください。" },

@@ -88,7 +88,8 @@ Targets saved by an earlier version while C was selected remain available in B's
 
 Only one role sounds at a time. The A/B/C/V buttons change the sound; pages within Reference change only the
 display. Switching from REFERENCE to another meter page, such as LEVEL, returns to A and cancels pending
-playback: B, C and V fade to A, and an APP comparison stops. The selections remain,
+playback: B, C and V fade to A, and an APP comparison stops. The B, C and V selections remain
+(choose the app again after returning to A),
 and reopening Reference does not start playback. Blind keeps its existing exit behavior. Choosing a different
 Check, Cue or Version changes only that role: if it was playing, it fades to A and plays the new choice with a new
 MATCH as soon as it is ready; the other roles keep playing. Choosing a different B song keeps the current song

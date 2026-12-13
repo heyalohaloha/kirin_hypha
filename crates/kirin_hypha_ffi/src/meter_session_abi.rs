@@ -21,6 +21,7 @@ pub struct KirinMeterSession {
     pub observed_frames: u64,
     pub sample_rate: u32,
     pub state: u8,
+    /// [0]: 現在の再生区間に完成した観測がある（1）。停止・再開で0に戻る。[1..]は0。
     pub reserved: [u8; 3],
     pub lufs_m: f64,
     pub lufs_s: f64,

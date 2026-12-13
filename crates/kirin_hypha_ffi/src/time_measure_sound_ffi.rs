@@ -94,7 +94,15 @@ fn read(
     }
     // A retained alignment endpoint is not a current SOUND view if
     // the observation clock stopped while the input still reports active.
+    // PRE stopped/bypassed after the frame was read also refuses (Astra 12-13 A-5); contention skips.
+    let pre_stopped = engine.poll_delta().map_or(true, |delta| {
+        matches!(
+            delta.mode,
+            kirin_measure::DeltaMode::Bypassed | kirin_measure::DeltaMode::PreInactive
+        )
+    });
     if authority(engine).as_ref() != Some(&before)
+        || pre_stopped
         || crate::observatory_progress::stalled_meter(engine, &snapshot, before.signal)
         || frame.count == 0
     {

@@ -81,7 +81,7 @@ const Entry entries[] = {
     { "Turn off bypass on POST", u8"POSTのバイパスを解除してください" },
     { "End the audition and play the song", u8"試聴を終えて曲を再生してください" },
     { "Use stereo PRE and POST to compare", u8"比較にはPREとPOSTをステレオで使ってください" },
-    { "Add PRE to the track and select it at top right", u8"トラックにPREを入れ、右上で選んでください" },
+    { "Select PRE at top right, or add PRE to the track", u8"右上でPREを選ぶか、トラックにPREを入れてください" },
     { "Waiting for PRE. Check the connection at top right", u8"PREを待っています。右上で接続を確認してください" },
     { "Turn off bypass on PRE", u8"PREのバイパスを解除してください" },
     { "Play audio through PRE", u8"PREのあるトラックを再生してください" },

@@ -33,7 +33,7 @@ inline Live live (const KirinObservatoryFrame* frame, bool isolated, int pairSta
     if (meter.channels != 2 || frame->comparison_reason == KIRIN_COMPARISON_REASON_LAYOUT_MISMATCH)
         return { local, false, "Use stereo PRE and POST to compare" };
     if (soundState == KIRIN_MEASURE_SOUND_NO_PAIR || pairStatus == KIRIN_PAIR_STATUS_UNPAIRED)
-        return { local, false, "Add PRE to the track and select it at top right" };
+        return { local, false, "Select PRE at top right, or add PRE to the track" };
     if (pairStatus != KIRIN_PAIR_STATUS_PAIRED)
         return { local, false, "Waiting for PRE. Check the connection at top right" };
     // A stopped or bypassed PRE wins over the last READY pair (Astra 12-13 A-5).

@@ -1,8 +1,8 @@
 # Pairing PRE and POST
 
 POST pairs with one exact PRE instance. Opening POST's window pairs it automatically when exactly
-one PRE in the project has no POST (except while recording, and in REAPER when that PRE is on
-another track); otherwise choose the PRE under PRE connection. Names are
+one PRE in the project has no POST (except while recording, and in REAPER when POST can confirm
+that PRE is on another track); otherwise choose the PRE under PRE connection. Names are
 optional labels and are never used to guess a pair.
 
 [Back to the README](../../README.md#the-full-manual)
@@ -15,11 +15,14 @@ inferred from track position or matching names.
    POST pairs with it, shows **Paired with PRE** and the PRE's name, and offers **Unpair**. After you
    unpair, that POST is not paired automatically again. Opening a saved project never pairs
    automatically. POST also does not pair automatically while the host is recording, or in REAPER
-   when the PRE is on a different track from POST (for example, POST on the master track). In REAPER
-   the badge then shows **+** and the PRE's name: click it once to pair. If a PRE you clicked
-   disappears or changes, POST stays unpaired and opens **PRE connection** so you can choose again.
+   when POST can confirm that the PRE is on another track (for example, POST on the master track).
+   In REAPER the badge then shows **+** and the PRE's name: check that it is the PRE you mean, then
+   click the named badge once to pair. If it shows only **+ PRE**, choose the PRE from the menu. If
+   a PRE you clicked disappears or changes, POST stays unpaired and opens **PRE connection** so you
+   can choose again.
 3. To choose a PRE yourself, click the badge at POST's top right or its arrow, then select the
-   intended PRE under **PRE connection**. To change an existing connection, stop playback first.
+   intended PRE under **PRE connection**. Stop playback first to change an existing or pending
+   connection.
 4. POST keeps that exact PRE identity and begins displaying Δ values.
 
 The badge shows the pair at a glance: **NO PRE** when unpaired, **+** and the PRE's name when one PRE

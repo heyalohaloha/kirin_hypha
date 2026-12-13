@@ -63,18 +63,11 @@ void KirinHyphaEditor::refreshMeasureSound (const KirinObservatoryFrame* frame, 
         && frame->comparison_reason != KIRIN_COMPARISON_REASON_PRE_INACTIVE;
     const auto state = processorRef.pollMeasureSound (sound, finish, accepted);
     const bool playing = processorRef.isPlaying() && processorRef.heartbeatLive();
-    bool localFresh = true;
-    if (frame != nullptr && frame->version == KIRIN_OBSERVATORY_FRAME_VERSION)
-    {
-        const bool active = frame->signal_state == KIRIN_SIGNAL_STATE_ACTIVE
-            && frame->meter.state == KIRIN_METER_SESSION_ACTIVE;
-        if (frame->meter.observed_frames < measureLocalResumeObserved) measureLocalResumeObserved = 0;
-        if (active && ! measureLocalWasActive) measureLocalResumeObserved = frame->meter.observed_frames;
-        measureLocalWasActive = active;
-        localFresh = ! active || frame->meter.observed_frames > measureLocalResumeObserved;
-    }
-    else
-        measureLocalWasActive = false;
+    // POST keeps its last LUFS-M through a pause; after a resume it is shown only once the current
+    // run has a completed observation, even if MEASURE was not open across the stop (Astra 12-13 A-3).
+    const bool localFresh = frame == nullptr || frame->version != KIRIN_OBSERVATORY_FRAME_VERSION
+        || frame->signal_state != KIRIN_SIGNAL_STATE_ACTIVE || frame->meter.state != KIRIN_METER_SESSION_ACTIVE
+        || frame->meter.reserved[0] != 0;
     const auto reading = hypha::measure_face::live (frame, isolated, pairStatus, state, sound, playing,
                                                     localFresh);
     const auto token = processorRef.measureFilePresentation();
@@ -130,6 +123,7 @@ void KirinHyphaEditor::timerCallback()
         }
         pairPreview.reset();
         pairPreviewShown = {};
+        pairPreviewPressed = {};
         pairPreviewObservedGeneration = 0;
         processorRef.cancelReferenceMediaReattach (this);
         processorRef.setReferenceViewPresented (false, this);

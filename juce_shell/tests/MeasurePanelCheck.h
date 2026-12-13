@@ -50,7 +50,7 @@ inline void verifyMeasurePanel()
     auto* start = find ("measure-signal-start");
     auto* stop = find ("measure-signal-stop");
     KIRIN_REQUIRE (view.measureLiveSelected() && ! start->isVisible() && ! stop->isVisible());
-    view.setMeasureSound ({}, "Add PRE to the track and select it at top right", "POST -16.0 LUFS-M");
+    view.setMeasureSound ({}, "Select PRE at top right, or add PRE to the track", "POST -16.0 LUFS-M");
     const auto solo = read();
     KIRIN_REQUIRE (solo.contains ("POST -16.0") && solo.contains (juce::String::fromUTF8 (u8"右上")));
     view.restoreMeasureMode (1);

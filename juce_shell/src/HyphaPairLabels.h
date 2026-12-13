@@ -8,6 +8,7 @@ inline constexpr auto unpaired = "NO PRE";
 inline constexpr auto choose = "Choose PRE";
 inline constexpr auto locked = "Locked during playback";
 inline constexpr auto changed = "PRE changed";
+inline constexpr auto checkTrack = "Check the PRE track before connecting"; // REAPER manual-choice candidate
 inline constexpr auto candidatePrefix = "+ ";
 inline constexpr auto candidateShort = "+ PRE"; // a candidate whose name does not fit the badge
 inline constexpr auto menuPrefix = "PRE: ";

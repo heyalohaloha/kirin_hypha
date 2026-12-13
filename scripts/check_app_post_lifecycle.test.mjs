@@ -458,7 +458,12 @@ test('product worker control mailbox uses verified source and lets an explicit s
   assert.match(mac, /owner != 0 && inspectPostHelperMacBundle\(version\) == PostHelperBundleAdmission::verified\s*&& mailbox.activateVerifiedOwner\(owner\)/);
   assert.match(box, /private:\s*#if defined\(__APPLE__\)\s*friend bool verifyPostHelperLaunchAvailability/);
   assert.match(box, /std::unique_lock<std::mutex> lock\(gate, std::try_to_lock\)/);
-  assert.match(box, /action == PostAppAction::stop \|\| action == PostAppAction::returnToA;\s*if \(queued && ! stopping\)/);
+  // request() only: a stop or return to A waits for the gate; other actions never block (Astra 12-13 A-2).
+  const req = box.slice(box.indexOf('PostAppRequestResult request('), box.indexOf('PostAppSnapshot snapshot('));
+  assert.match(req, /action == PostAppAction::stop \|\| action == PostAppAction::returnToA;/);
+  assert.match(req, /lock\(gate, std::defer_lock\)/);
+  assert.match(req, /if \(stopping\)\s*lock\.lock\(\);\s*else if \(! lock\.try_lock\(\)\)/);
+  assert.match(req, /if \(queued && ! stopping\)/);
   assert.match(box, /verifiedOwner <= lastOwner/);
   assert.match(box, /owner.store\(0, std::memory_order_release\);\s*queued.reset\(\);\s*presentation = \{\}/);
   assert.doesNotMatch(box, /::recv\(|::send\(|AudioDeviceStart|std::thread/);

@@ -33,7 +33,8 @@ void KirinHyphaEditor::configureReferenceAudition()
     const auto requestApp = [this] (AppAction action)
     {
         if (! referenceAppEntry.isShowing() || informationBlockedByBlind()) return;
-        (void) processorRef.requestPostAppAction (action);
+        if (processorRef.requestPostAppAction (action) != hypha::app_compare::PostAppRequestResult::accepted)
+            showToast ("APP request not accepted. Try again.");
     };
     referenceAppEntry.choose.onClick = [this, requestApp]
     {
@@ -41,6 +42,7 @@ void KirinHyphaEditor::configureReferenceAudition()
         const auto phase = processorRef.postAppSnapshot().phase;
         if (phase == Phase::ready) requestApp (AppAction::change);
         else if (phase == Phase::idle || phase == Phase::unavailable) requestApp (AppAction::choose);
+        else showToast ("APP request not accepted. Try again.");
     };
     referenceAppEntry.start.onClick = [requestApp] { requestApp (AppAction::start); };
     referenceAppEntry.stop.onClick = [requestApp] { requestApp (AppAction::stop); };

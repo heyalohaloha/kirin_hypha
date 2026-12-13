@@ -36,6 +36,7 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
         pairPreview = processorRef.createPairPreview();
         pairPreviewShown = {};
         pairPreviewPainted = {};
+        pairPreviewPressed = {};
         pairPreviewNextDemandAt = 0;
         pairPreviewRetrySeconds = firstRetrySeconds;
         pairPreviewObservedGeneration = 0;
@@ -139,8 +140,8 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
                     pairPreviewShown = value;
                     pairPreviewRetrySeconds = firstRetrySeconds;
                     pairPreviewNextDemandAt = now + refreshAfter;
-                    nameField.setEnabledTooltip (
-                        hypha::pair_labels::candidateTooltip (name, id));
+                    nameField.setEnabledTooltip ((manualTrackChoice ? juce::String (hypha::pair_labels::checkTrack) + "\n"
+                        : juce::String()) + hypha::pair_labels::candidateTooltip (name, id));
                     return;
                 }
                 // The name does not fit this size; still say that a PRE can be connected. The short
@@ -151,7 +152,8 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
                     pairPreviewRetrySeconds = firstRetrySeconds;
                     pairPreviewNextDemandAt = now + refreshAfter;
                     // Hover names the exact PRE; the click opens PRE connection, never a blind pair.
-                    nameField.setEnabledTooltip (hypha::pair_labels::shortTooltip (name, id));
+                    nameField.setEnabledTooltip ((manualTrackChoice ? juce::String (hypha::pair_labels::checkTrack) + "\n"
+                        : juce::String()) + hypha::pair_labels::shortTooltip (name, id));
                     return;
                 }
             }
@@ -166,7 +168,8 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
 
     // Keep a displayed exact receipt while its non-blocking refresh is pending. A click still
     // goes through the authoritative pairing command, which fails closed if the PRE disappeared.
-    if (! pairPreviewShown.has_single)
+    // The short "+ PRE" keeps its name tooltip until the candidate display itself is cleared.
+    if (! pairPreviewShown.has_single && ! nameField.showsSelectionPreview (hypha::pair_labels::candidateShort))
         nameField.setEnabledTooltip (hypha::pair_labels::choose);
 }
 
@@ -180,6 +183,7 @@ void KirinHyphaEditor::selectPairPreview()
         showCandidateMenu();
         return;
     }
+    processorRef.inhibitAutomaticPair(); // an explicit press never falls back to another PRE (12-13 audits)
     pairPreviewPressed = shown;
     pairPreviewPressedAt = nowSecs();
     pairPreviewNextDemandAt = 0;

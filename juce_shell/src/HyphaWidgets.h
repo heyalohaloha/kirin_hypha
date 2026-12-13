@@ -103,6 +103,7 @@ namespace hypha
             refreshTooltip();
         }
         bool isEditing() const                         { return editing; }
+        bool showsSelectionPreview (const juce::String& t) const { return selectionPreview == t; }
 
         void paint (juce::Graphics&) override;
         void mouseDown (const juce::MouseEvent&) override;
