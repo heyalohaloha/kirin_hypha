@@ -57,6 +57,7 @@ pub mod measure_probe_stages;
 pub mod measure_probe_write;
 pub mod measure_purpose_plan;
 pub mod measure_result_owner;
+pub mod measure_run_types;
 pub mod measure_signal_curve_key;
 pub mod measure_thread;
 mod meter_clock;
@@ -246,7 +247,6 @@ pub fn peek_project_uuid() -> String {
 }
 
 /// プロセス単位 `daw_session_id` の現在値を読み取る。
-///
 /// B-020 以降は `#[persist = "daw_session_uuid"]` で chunk に保存される
 /// 値が `set_daw_session_id()` 経由でセルに反映される。`record_signal.json`
 /// の content に同梱されるが、PRE 側 ack filter には使わない。AU/VST3 や別
