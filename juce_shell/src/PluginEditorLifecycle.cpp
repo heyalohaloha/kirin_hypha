@@ -82,7 +82,7 @@ void KirinHyphaEditor::timerCallback()
         syncAnalysisDemand();
        #endif
         observatoryView.setPreTestSignal (0, {}, {});
-        observatoryView.setMeasureSound ({}, {});
+        observatoryView.setMeasureSound ({}, {}, {});
         observatoryView.clearMeasureAbPresentation();
         observatoryView.setMeasureFilePresentation (0);
         if (measureFileRequest != 0) cancelMeasureResultFile();
@@ -110,9 +110,9 @@ void KirinHyphaEditor::timerCallback()
     const auto currentResult = observatoryView.acceptsMeasureFilePresentation (filePresentation);
     if (measureFileRequest != 0 && (! currentResult || measureFileChosenPresentation != filePresentation))
         cancelMeasureResultFile();
-    if (measureMayDisclose)
+    if (measureMayDisclose && observatoryView.measureResponsePresented())
     {
-        const char* status = "STATE UNKNOWN";
+        const char* status = "SIGNAL measurement is not ready";
         switch (processorRef.measureViewState())
         {
             case KIRIN_MEASURE_VIEW_IDLE:      status = "NOT MEASURED"; break;
@@ -127,19 +127,8 @@ void KirinHyphaEditor::timerCallback()
         }
         observatoryView.setMeasureStatusCaption (status);
     }
-    if (measureMayDisclose && observatoryView.measureSoundSelected())
-    {
-        KirinMeasureSoundView frame {};
-        const auto state = processorRef.pollMeasureSound (frame);
-        if (state != KIRIN_MEASURE_SOUND_READY || frame.count > KIRIN_MEASURE_SOUND_POINTS)
-            frame = {};
-        const char* missing = state == KIRIN_MEASURE_SOUND_NO_PAIR ? "Select a PRE and POST pair"
-            : state == KIRIN_MEASURE_SOUND_NO_ALIGNED_LOUDNESS ? "No aligned PRE and POST loudness"
-            : "SOUND data unavailable";
-        observatoryView.setMeasureSound (frame, frame.count == 0 ? juce::String (missing) : juce::String {});
-    }
-    else
-        observatoryView.setMeasureSound ({}, {});
+    if (! measureMayDisclose || observatoryView.measureResponsePresented())
+        observatoryView.setMeasureSound ({}, {}, {});
     if (measureMayDisclose && observatoryView.measureResponsePresented())
     {
         const auto token = processorRef.measureAbResponseToken();

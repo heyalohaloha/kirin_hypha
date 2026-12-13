@@ -17,49 +17,6 @@ void drawLabel (juce::Graphics& g, const presentation::Context& context, TextRol
     text_style::drawLines (g, text, bounds, justification, lines);
 }
 
-void paintEmptyAuto (juce::Graphics& g, juce::Rectangle<int> panel,
-                     const presentation::Context& context, const juce::String& caption)
-{
-    auto room = panel.reduced (8, 4);
-    auto header = room.removeFromTop (20);
-    g.setColour (juce::Colour { 0xffb9b3aa });
-    drawLabel (g, context, TextRole::status, caption, header, juce::Justification::centredLeft);
-    if (room.getWidth() < 175 || room.getHeight() < 70)
-    {
-        drawLabel (g, context, TextRole::status, "NO RESULT", room, juce::Justification::centred);
-        return;
-    }
-    auto cards = room.removeFromRight (juce::jmin (152, room.getWidth() / 3)).reduced (4, 0);
-    auto plot = room.reduced (4, 2);
-    auto scale = plot.removeFromRight (38);
-    auto xAxis = plot.removeFromBottom (15);
-    auto yAxis = plot.removeFromLeft (42);
-    drawLabel (g, context, TextRole::axis, "Hz", xAxis, juce::Justification::centred);
-    drawLabel (g, context, TextRole::axis, "dBFS", yAxis, juce::Justification::centredLeft);
-    drawLabel (g, context, TextRole::axis, juce::String::fromUTF8 (u8"|Δ| dB"), scale.removeFromTop (15),
-               juce::Justification::centred);
-    drawLabel (g, context, TextRole::readout, juce::String::fromUTF8 (u8"—"), scale, juce::Justification::centred);
-    g.setColour (juce::Colour { 0xff554e46 });
-    auto canvas = plot.toFloat();
-    g.drawRect (canvas);
-    for (int i = 1; i < 5; ++i)
-    {
-        const float portion = static_cast<float> (i) / 5.0f;
-        g.drawVerticalLine (juce::roundToInt (canvas.getX() + canvas.getWidth() * portion), canvas.getY(), canvas.getBottom());
-        g.drawHorizontalLine (juce::roundToInt (canvas.getY() + canvas.getHeight() * portion), canvas.getX(), canvas.getRight());
-    }
-    g.setColour (juce::Colour { 0xffd6d0c6 });
-    drawLabel (g, context, TextRole::status, "NO RESULT", plot, juce::Justification::centred);
-    const auto rowHeight = cards.getHeight() / 6;
-    for (const auto* title : { "RESPONSE", "KNEE", "RATIO", "ATTACK", "RELEASE", "THD+N" })
-    {
-        auto row = cards.removeFromTop (rowHeight);
-        const auto value = row.removeFromRight (14);
-        drawLabel (g, context, TextRole::legend, title, row, juce::Justification::centredLeft);
-        drawLabel (g, context, TextRole::readout, juce::String::fromUTF8 (u8"—"), value, juce::Justification::centred);
-    }
-}
-
 juce::String pairedLegend (const char* slot, const std::uint8_t* label, std::uint32_t length)
 {
     if (length == 0 || length > KIRIN_MEASURE_AB_LABEL_BYTES) return juce::String (slot);
@@ -463,9 +420,12 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     const auto* name = mode == Mode::sound ? "SOUND" : mode == Mode::signal ? "SIGNAL" : "AUTO";
     g.setColour (juce::Colour { 0xffeee5d6 });
     auto heading = area.removeFromTop (24).reduced (8, 0);
-    drawLabel (g, context, TextRole::sectionTitle, name, heading, juce::Justification::centredLeft);
-    if (! disclosureBlocked && ! compare && resultCanBeSaved && heading.getWidth() >= 155)
-        drawLabel (g, context, TextRole::status, caption, heading.withTrimmedLeft (57),
+    // At the smallest sizes the selected tab already names the mode.
+    if (heading.getWidth() >= 345 || disclosureBlocked || compare || caption.isEmpty())
+        drawLabel (g, context, TextRole::sectionTitle, name, heading.removeFromLeft (70),
+                   juce::Justification::centredLeft);
+    if (! disclosureBlocked && ! compare && caption.isNotEmpty())
+        drawLabel (g, context, TextRole::status, caption, heading,
                    juce::Justification::centredRight);
     if (disclosureBlocked)
     {
@@ -473,8 +433,7 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
                    area, juce::Justification::centred, 2);
         return;
     }
-    if (mode == Mode::automatic) paintEmptyAuto (g, area, context, caption);
-    else if (mode == Mode::signal)
+    if (mode == Mode::signal)
     {
         const auto* current = ab != nullptr ? &ab->current_harmonics : nullptr;
         const auto* a = compare && ab != nullptr ? &ab->a_harmonics : current;
@@ -495,6 +454,7 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
         else
             paintEmptySignal (g, area, context, !haveHarmonics, resultCanBeSaved);
     }
-    else paintSound (g, area, context, soundView, soundMissing);
+    else paintSound (g, area, context, soundView,
+                     soundMissing.isEmpty() ? juce::String ("Waiting for POST. Check playback") : soundMissing);
 }
 }

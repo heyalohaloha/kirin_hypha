@@ -55,9 +55,9 @@ public:
         return selectedDomain == Domain::measure && role == Role::post && ! measurementOnlySurround
             && ! recordDisplayShowing() && ! hybridVuVisible();
     }
-    bool measureSoundSelected() const noexcept
+    bool measureLiveSelected() const noexcept
     {
-        return measurePanelVisible() && measureSound.getToggleState();
+        return measurePanelVisible() && ! measureSignal.getToggleState() && ! measureDisclosureBlocked;
     }
     bool measureResponsePresented() const noexcept
     {
@@ -186,10 +186,10 @@ public:
     std::function<void (std::uint64_t)> onMeasureSaveFile;
     std::function<void()> onMeasureAbViewChanged;
 
-    void setMeasureSound (const KirinMeasureSoundView& sound, juce::String missing)
+    void setMeasureSound (const KirinMeasureSoundView& sound, juce::String missing, juce::String summary)
     {
         bool same = sound.count == measureSoundSnapshot.count && sound.count <= KIRIN_MEASURE_SOUND_POINTS
-            && missing == measureSoundMissing;
+            && missing == measureSoundMissing && summary == measureLiveSummary;
         for (std::uint32_t index = 0; same && index < sound.count; ++index)
         {
             const auto& next = sound.points[index];
@@ -201,14 +201,14 @@ public:
         if (same) return;
         measureSoundSnapshot = sound;
         measureSoundMissing = std::move (missing);
-        if (measureSoundSelected()) repaint();
+        measureLiveSummary = std::move (summary);
+        if (measureLiveSelected()) repaint();
     }
 private:
     void leaveMeasurePresentation()
     {
         clearMeasureTransientPresentation();
         setMeasureFilePresentation (0);
-        measureStatusCaption = "STATE UNKNOWN";
     }
 
     void measureAbSelectionChanged()
@@ -225,6 +225,8 @@ private:
     {
         measureSoundSnapshot = {};
         measureSoundMissing.clear();
+        measureLiveSummary.clear();
+        measureStatusCaption.clear();
         clearMeasureAbPresentation();
     }
     void attachMeasureControls()
@@ -255,7 +257,7 @@ private:
     std::uint64_t measureFileModeRevision = 0, measureFileModeBoundToken = 0;
     KirinMeasureSoundView measureSoundSnapshot {};
     juce::String measureSoundMissing;
-    juce::String measureStatusCaption { "STATE UNKNOWN" };
+    juce::String measureStatusCaption, measureLiveSummary;
     Button measureButton { "MEASURE", true }, measureAuto { "AUTO", true };
     Button measureSound { "SOUND", true }, measureSignal { "SIGNAL", true };
     Button measureAbA { "A", true }, measureAbB { "B", true }, measureAbViewButton { "A | B", true };
@@ -335,7 +337,8 @@ private:
     void paintMeasureBody (juce::Graphics& g, juce::Rectangle<int> area)
     {
         measure_face::paint (g, area, measureSound.getToggleState(),
-                             measureSignal.getToggleState(), presentationContext(), measureStatusCaption,
+                             measureSignal.getToggleState(), presentationContext(),
+                             measureSignal.getToggleState() ? measureStatusCaption : measureLiveSummary,
                              measureSoundSnapshot, measureSoundMissing,
                              &measureAbData, measureAbStatus, measureAbSelected(), measureDisclosureBlocked, measureFileToken != 0);
     }

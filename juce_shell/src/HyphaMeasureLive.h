@@ -1,0 +1,54 @@
+#pragma once
+#include "kirin_hypha_ffi.h"
+#include "kirin_hypha_measure_display_ffi.h"
+#include <cmath>
+
+namespace hypha::measure_face
+{
+// The ordinary POST meter and a proven TIME pair are different observations.
+// Never substitute the newer local meter for the POST side of a pair.
+struct Live
+{
+    bool local = false;
+    bool paired = false;
+    const char* hint = "";
+};
+
+inline Live live (const KirinObservatoryFrame* frame, bool isolated, int pairStatus,
+                  unsigned soundState, const KirinMeasureSoundView& sound)
+{
+    if (isolated) return { false, false, "End A/B and play the song" };
+    if (frame == nullptr || frame->version != KIRIN_OBSERVATORY_FRAME_VERSION)
+        return { false, false, "Waiting for POST. Check playback" };
+    if (frame->signal_state == KIRIN_SIGNAL_STATE_BYPASSED)
+        return { false, false, "Turn off bypass on POST" };
+    if (frame->comparison_reason == KIRIN_COMPARISON_REASON_AUDITION_ACTIVE)
+        return { false, false, "End the audition and play the song" };
+    const auto& meter = frame->meter;
+    if (frame->signal_state != KIRIN_SIGNAL_STATE_ACTIVE || frame->meter_stalled
+        || meter.state != KIRIN_METER_SESSION_ACTIVE)
+        return { false, false, "PLAY TO MEASURE" };
+    const auto local = meter.observed_frames != 0 && std::isfinite (meter.lufs_m);
+    if (meter.channels != 2 || frame->comparison_reason == KIRIN_COMPARISON_REASON_LAYOUT_MISMATCH)
+        return { local, false, "Use stereo PRE and POST to compare" };
+    if (soundState == KIRIN_MEASURE_SOUND_NO_PAIR || pairStatus == KIRIN_PAIR_STATUS_UNPAIRED)
+        return { local, false, "Add PRE to the track and select it at top right" };
+    if (pairStatus != KIRIN_PAIR_STATUS_PAIRED)
+        return { local, false, "Waiting for PRE. Check the connection at top right" };
+    if (soundState == KIRIN_MEASURE_SOUND_READY && sound.count > 0
+        && sound.count <= KIRIN_MEASURE_SOUND_POINTS)
+    {
+        const auto& point = sound.points[sound.count - 1];
+        if (std::isfinite (point.pre_lufs_m) && std::isfinite (point.post_lufs_m)
+            && std::isfinite (point.delta_lu))
+            return { local, true, "" };
+    }
+    if (frame->comparison_reason == KIRIN_COMPARISON_REASON_PRE_BYPASSED)
+        return { local, false, "Turn off bypass on PRE" };
+    if (frame->comparison_reason == KIRIN_COMPARISON_REASON_PRE_INACTIVE)
+        return { local, false, "Play audio through PRE" };
+    if (soundState == KIRIN_MEASURE_SOUND_UNAVAILABLE)
+        return { local, false, "Check PRE playback and end any audition" };
+    return { local, false, "Play through PRE and POST together" };
+}
+}

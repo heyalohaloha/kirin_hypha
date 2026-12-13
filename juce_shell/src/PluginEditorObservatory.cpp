@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "HyphaMeasureLive.h"
 #include "HyphaMeterMaterialPreference.h"
 #include "HyphaNoteDialog.h"
 #include "HyphaSnapshotSource.h"
@@ -372,6 +373,26 @@ void KirinHyphaEditor::refreshObservatory()
         observatoryView.setWatchDisplay (observatoryWatchDisplay, haveObservatoryWatchDisplay);
     observatoryView.setShortTermLoudness (processorRef.useShortTermLoudness());
     const auto pairStatus = processorRef.pairStatus();
+    if (observatoryView.measureLiveSelected() && ! comparisonHidden)
+    {
+        KirinMeasureSoundView sound {};
+        const auto state = processorRef.pollMeasureSound (sound);
+        const auto reading = hypha::measure_face::live (frameAvailable && ! retainPacket ? &frame : nullptr,
+            processorRef.candidateMeasurementIsolated(), pairStatus, state, sound);
+        juce::String summary;
+        if (reading.paired)
+        {
+            const auto& point = sound.points[sound.count - 1];
+            summary = "PRE " + juce::String (point.pre_lufs_m, 1) + "   POST " + juce::String (point.post_lufs_m, 1)
+                    + " LUFS-M    " + juce::String::fromUTF8 (u8"Δ ") + juce::String (point.delta_lu, 1) + " LU";
+        }
+        else
+        {
+            sound = {};
+            if (reading.local) summary = "POST " + juce::String (frame.meter.lufs_m, 1) + " LUFS-M";
+        }
+        observatoryView.setMeasureSound (sound, reading.hint, summary);
+    }
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (isPost)
         refreshReferenceAudition (frame, frameAvailable, pairStatus);
