@@ -64,7 +64,7 @@ Capture, Record and calibration unchanged. The engraved dial mapping is retained
 are not a linear amplitude scale. These are specified model timings, not a measurement of a
 particular physical meter.
 
-Click **0 VU = −18 dBFS** below the meter to choose **−12, −14, −16, −18 or −20 dBFS**
+Click **0 VU = −18 dBFS** below the meter to choose **−10, −12, −14, −16, −18 or −20 dBFS**
 (default −18). Both needles use the same reference, and an exact PRE/POST pair shares that
 reference on this computer. The choice is saved per chain; changing pairs selects that chain's
 reference. It changes the needle's displayed level only. Audio, LUFS, True Peak and the
@@ -124,7 +124,7 @@ does not exist rests the needle on the left stop and reads **---**; values beyon
 on its ends while the readout keeps the figure.
 
 In POST, a thinner needle in PRE's colour shows the PRE of the same moment, and the face says the
-difference, for example **POST − PRE +1.2 LU**. It appears only where POST confirmed a PRE of the
+difference, for example **POST - PRE +1.2 LU**. It appears only where POST confirmed a PRE of the
 same moment (M and S); it is never estimated, and I has none. PRE has no Reference page: PRE's LU
 face reads the 0 and the band that the POST of the same chain shares on this computer, shows PRE's
 own needle, and offers LU once that POST has read Reference. Without a song it says **CHOOSE A SONG

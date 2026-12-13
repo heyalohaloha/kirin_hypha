@@ -22,7 +22,7 @@ stale read, or temporary absence never claims that PRE was bypassed. An inactive
 POST-bypass reason is displayed only when supplied by the measurement ABI. LUFS-M and LUFS-S each keep
 their own MAX value for the current Watch playback pass.
 In LEVEL, the live 400 ms True Peak and its playback-pass MAX are distinct facts. In saved Keep records
-from earlier versions, **Max TP** means the whole recorded session maximum, including across transport
+from earlier versions, **MAX TP** means the whole recorded session maximum, including across transport
 stops. Watch, every MAX, and saved measurement values are raw.
 
 ## FREQ: Spectrum (on demand)
@@ -183,7 +183,7 @@ the established defaults.
 ## TIME / SHARP: Perceptual Δ (on demand)
 
 From **TIME**, **SHARP** opens Perceptual Δ; the top-level **FREQ** domain opens Spectrum. The first
-Perceptual Δ observation is **Δ Sharpness History**. It plots the signed Sharpness difference
+Perceptual Δ observation is **Sharpness Delta**. It plots the signed Sharpness difference
 `POST − PRE` over the latest six seconds, with the newest exact value shown in acum. The measured
 difference is not clipped; the stable display scale is ±2 acum. The curve is spatially rounded for
 legibility, but no temporal smoothing delays it. The curve keeps the same visual strength across the

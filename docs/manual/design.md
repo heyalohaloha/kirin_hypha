@@ -19,7 +19,7 @@ Record data. Numbers are reported as captured — no interpretation, no scoring,
 Presentation controls in the shipping JUCE surface affect what is drawn, never what is
 measured, stored, or read back.
 
-FREQ's **AVG** chooses **LIVE** (the existing response), **0.2 S**, **1 S**, **3 S** or **10 S**.
+FREQ's **AVG** chooses **LIVE** (the existing response), **0.2 s**, **1 s**, **3 s** or **10 s**.
 The timed choices are symmetric exponential averages of the live drawing in dB: after one chosen
 interval the curve covers about 63% of a step. Use a short time for quick changes and a long time
 for the overall trend. The same setting covers LR, MID, SIDE, M/S, LOW, RAW and SHAPE. It does not

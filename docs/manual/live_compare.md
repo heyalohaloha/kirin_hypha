@@ -135,7 +135,7 @@ if it still does not work, use the on-screen buttons to do the same thing instea
    does not change AUTO, Reference MATCH or A/B MATCH. The PRE control shows the
    applied gain, for example **PRE +3.2 dB**. If PRE would have to rise above the larger of −1 dBTP and
    the measured true peaks, which is common with a loud, limited master, MATCH asks first:
-   - **Lower POST** by the whole difference and keep PRE at its own level. POST then reads, for
+   - **LOWER POST** by the whole difference and keep PRE at its own level. POST then reads, for
      example, **POST -7.0 dB**.
    - Or raise PRE only up to that ceiling. MATCH reads **TP LIMIT**, PRE stays quieter than POST,
      and Hypha reports the gain a full match would need.

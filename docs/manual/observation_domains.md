@@ -109,7 +109,7 @@ to retain one temporary full-spectrum reference. The display scale is ±24 dB.
 
 ![TIME SHARP: six seconds of the signed Sharpness difference](../media/readme/sharp.jpg)
 
-SHARP shows six seconds of signed **Δ Sharpness** in acum; without a paired PRE it shows POST's own
+SHARP shows six seconds of signed **Δ SHARPNESS** in acum; without a paired PRE it shows POST's own
 Sharpness. It reports observation only: no target, warning colour, score, or recommendation.
 
 SHARP differences and PSB differences use verified PRE/POST timing in AU, AAX and certified
@@ -176,7 +176,7 @@ prove PRE/POST timing alignment.
 
 ![TIME LIVE: LUFS-M, recent True Peak and Sharpness on one six-second timeline](../media/readme/live.jpg)
 
-LIVE overlays POST **LUFS-M**, **recent True Peak**, and **Sharpness** on one six-second time axis.
+LIVE overlays POST **LUFS-M**, **recent True Peak**, and **SHARPNESS** on one six-second time axis.
 Each metric keeps an independent fixed scale, and the current values update at a readable rate.
 
 ## SPACE — stereo distribution, and what the mono sum keeps

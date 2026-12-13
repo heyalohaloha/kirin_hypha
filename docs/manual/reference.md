@@ -42,7 +42,7 @@ pages; one choice serves both, and the project remembers it.
 
 - **LOOP** (the default): B and C repeat a section chosen in Kirin OS (the Cue), as described above; they do
   not follow A's position in the song. The status line names the section that plays, for example
-  **B CHORUS 2:53-3:07 LOOP**, and then how its level is held, for example **LEVEL FOLLOWS A (LAST 10 S)**. To
+  **B CHORUS 2:53-3:07 LOOP**, and then how its level is held, for example **LEVEL FOLLOWS A (LAST 10 s)**. To
   hear another section, change the Cue in Kirin OS.
 - **FOLLOW A**: B and C play the whole reference song from A's position in the DAW, so pressing A, B and C
   switches the sound at the same position, through seeks, stops and loops. The status line says
