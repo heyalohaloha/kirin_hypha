@@ -15,7 +15,7 @@ namespace hypha::signal_product
 // Implemented by POST's Rust static library. The factory, owner and both
 // native ports remain inside POST, including during revoke and retirement.
 extern "C" KirinSignalTrialOwner* kirin_hypha_product_prepare (
-    const PreparedRun*, std::uint32_t, std::int16_t, std::uint8_t, const ProgramSpec*, std::uint32_t) noexcept;
+    const PreparedRun*, std::uint32_t, std::int16_t, std::uint8_t, const ProgramSpec*, std::uint32_t, std::uint8_t) noexcept;
 
 namespace
 {
@@ -26,6 +26,11 @@ struct Participant
     Word assignment {};
     std::uint32_t witness {};
     NativeResult recent {};
+    // Non-reused serials bind immutable PRE/POST identity, project, process,
+    // build, prepare epoch, device, buffer and route. Never persisted.
+    struct Passed {
+        Word pre {}, generation {}, plan {}, boundary {}, action {};
+    } passed {};
 };
 struct ProductSignalRegistry
 {
@@ -64,7 +69,14 @@ struct ProductSignalRegistry
                         && pair->readResult (result) && result.run == post->second.assignment
                         && result.receipt == pair->prepared.pair.take && result.plan == pair->prepared.pair.plan
                         && result.generation == pair->prepared.pair.generation && pair->live())
-                        post->second.recent = result;
+                    {
+                        auto& member = post->second;
+                        member.recent = result;
+                        if (! nextRun && result.session && result.total && result.finished == 1
+                            && result.measured == result.total && ! result.missing && pair->verifiedThrough())
+                            member.passed = { pair->preToken, result.generation, result.plan,
+                                              pair->verifiedThrough(), pair->actionId() };
+                    }
                 }
                 for (auto& member : members)
                     if (member.second.assignment == pair->prepared.pair.run)
@@ -97,6 +109,8 @@ struct ProductSignalRegistry
                 for (auto& s : slots)
                     if (auto* pair = s.control(); pair && pair->owns (item.first)) pair->revoke();
         }
+        for (auto& item : members)
+            if (! std::strcmp (item.second.identity.project, id.project)) item.second.passed = {};
         // A new observer changes the set on which a quiet verdict relies.
         // Re-qualify instead of silently measuring against a stale topology.
         for (auto& s : slots)
@@ -131,6 +145,8 @@ struct ProductSignalRegistry
             pre = it;
         }
         if (pre == members.end() || pre->second.assignment || post->second.assignment || post->second.recent.receipt) return 0;
+        const auto proof = post->second.passed;
+        post->second.passed = {}; // consume exactly once, including on prepare failure
         const auto& a = pre->second.identity;
         if (! sameHost (a.host, z.host) || std::strcmp (a.project, z.project)
             || ! std::strcmp (a.instance, z.instance)
@@ -151,6 +167,9 @@ struct ProductSignalRegistry
                 witnesses.master = true;
         }
         if (! witnesses.master) return 0;
+        const bool repeated = spec.automatic == 1 && spec.peakCentidB == 0 && proof.pre == pre->first
+            && proof.generation == spec.pair && proof.plan == spec.plan && proof.action && proof.boundary
+            && bank.provesQuiet (witnesses, proof.boundary - 1, proof.boundary, live_compare::callbackWallNanos());
         for (std::uint32_t i = 0; i < slots.size(); ++i)
         {
             auto& slot = slots[i];
@@ -158,9 +177,10 @@ struct ProductSignalRegistry
             const PreparedRun prepared { { a, z, spec.pair, fresh(), spec.plan, fresh(), fresh() }, fresh() };
             if (! prepared.preparation) return 0;
             auto trial = std::make_unique<ProductPair> (prepared, pre->first, token, i, bank, witnesses);
+            if (repeated) trial->bindRepeat (proof.boundary);
             std::shared_ptr<KirinSignalTrialOwner> owner (
                 kirin_hypha_product_prepare (&prepared, sizeof (PreparedRun), spec.peakCentidB, spec.automatic,
-                    &spec.program, sizeof (ProgramSpec)),
+                    &spec.program, sizeof (ProgramSpec), repeated ? 1 : 0),
                 kirin_hypha_signal_trial_destroy);
             if (! owner || ! trial->prepareBoth (std::move (owner)) || ! slot.publish (std::move (trial)))
                 return 0;
@@ -240,6 +260,8 @@ std::uint32_t control (const EndpointLease* l, std::uint32_t op, Word generation
         if (op == stop && generation && generation == l->action)
         {
             bool found = false;
+            for (auto& entry : r.members)
+                if (entry.second.passed.action == generation) entry.second.passed = {};
             for (auto& slot : r.slots)
                 if (auto* member = slot.control(); member && member->sameAction (*l))
                 {
@@ -264,6 +286,8 @@ void detach (Word token) noexcept
         const auto it = r.members.find (token);
         if (it != r.members.end())
         {
+            for (auto& item : r.members)
+                if (! std::strcmp (item.second.identity.project, it->second.identity.project)) item.second.passed = {};
             r.bank.remove ({ it->second.witness, token });
             r.members.erase (it);
         }

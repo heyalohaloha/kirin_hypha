@@ -24,6 +24,7 @@ pub(super) struct Phase {
     pub(super) schedule: Schedule,
     pub(super) press: Option<Id>,
     pub(super) armed: bool,
+    pub(super) repeat_until: Option<Instant>,
     pub(super) span: Option<WrittenProbeSpan>,
     pub(super) journey: Option<Box<super::auto::Journey>>,
     pub(super) report: Option<super::program::ResultPoint>,
@@ -34,6 +35,7 @@ impl Phase {
             schedule,
             press: None,
             armed: false,
+            repeat_until: None,
             span: None,
             journey: None,
             report: None,
@@ -46,19 +48,35 @@ impl ProductCapture {
         if self.phase.press.is_some() || !matches!(self.phase.schedule, Schedule::Safety(_)) || seq == u64::MAX || seq == 0 {
             return false;
         }
+        if self.phase.repeat_until.is_some_and(|deadline| Instant::now() >= deadline) {
+            return false;
+        }
         self.phase.press = Id::new(seq);
         self.phase.armed = true;
         true
     }
 
     pub(in super::super) fn poll_continuation(&mut self, control: &mut super::super::SignalTrialControl) {
-        let Schedule::Body(active) = &self.phase.schedule else {
-            return;
-        };
         if self.phase.armed || control.stopped {
             return;
         }
-        let Some(seq) = active.press() else {
+        let now = Instant::now();
+        let mut expires = now + Duration::from_secs(2);
+        let command = match &self.phase.schedule {
+            Schedule::Body(active) => active.press(),
+            Schedule::Safety(None) if self.automatic == 1 && self.phase.repeat_until.is_some() => {
+                let deadline = self.phase.repeat_until.unwrap();
+                if now >= deadline {
+                    control.stop();
+                    return;
+                }
+                if self.phase.press.is_none() { return; } // never auto-start step 1
+                expires = expires.min(deadline);
+                self.phase.press
+            }
+            _ => return,
+        };
+        let Some(seq) = command else {
             control.stop();
             return;
         };
@@ -67,7 +85,7 @@ impl ProductCapture {
         }
         // Different fresh PRE command, same bounded action. No route or
         // transport invalidation may carry authorization beyond this pair.
-        if self.phase.press != Some(seq) || !control.arm_from_permit(seq, Instant::now() + Duration::from_secs(2)) {
+        if self.phase.press != Some(seq) || !control.arm_from_permit(seq, expires) {
             control.stop();
             return;
         }
@@ -75,7 +93,9 @@ impl ProductCapture {
     }
 
     pub(super) fn continuation(&self) -> u64 {
-        if matches!(self.phase.schedule, Schedule::Body(_)) {
+        if matches!(self.phase.schedule, Schedule::Body(_))
+            || (self.phase.repeat_until.is_some() && self.automatic == 1)
+        {
             self.phase.press.map_or(0, Id::get)
         } else {
             0

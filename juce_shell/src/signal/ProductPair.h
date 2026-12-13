@@ -32,6 +32,11 @@ class ProductPair final
     std::mutex ownerService; // never acquired by render
     bool postGone {}, preGone {}, forcedPreStop {};
     Word pressSequence {};
+    Word repeatBoundary {}, lastVerifiedBoundary {};
+    bool continuous (Word until) const noexcept
+    {
+        return until && bank.provesQuiet (witnesses, until - 1, until, live_compare::callbackWallNanos());
+    }
     // An action can span several independent audio publications, never two
     // genuine user presses. The revoke flag survives handoff/retirement.
     struct ActionChain {
@@ -118,6 +123,10 @@ public:
         });
         return true;
     }
+    // Only from the POST registry under its control lock. A qualification
+    // never crosses a detach, a discontinuous observation or a topology edit.
+    void bindRepeat (Word boundary) noexcept { repeatBoundary = boundary; }
+    Word verifiedThrough() const noexcept { return lastVerifiedBoundary; }
     bool requiresWitness (Word serial) const noexcept
     {
         for (const auto& observer : witnesses.observed)
@@ -149,7 +158,7 @@ public:
     {
         std::lock_guard<std::mutex> lock (ownerService);
         if (retiring.load()) return true;
-        if (action->closed.load()) revoke();
+        if (action->closed.load() || (repeatBoundary && ! continuous (repeatBoundary))) revoke();
         if (lifetime->detached.load())
         {
             kirin_hypha_signal_trial_stop (lifetime->owner.get());
@@ -187,6 +196,8 @@ public:
             || first < 0 || last <= first) return {};
         const bool witnessed = bank.provesQuiet (witnesses, static_cast<Word> (first),
             static_cast<Word> (last), live_compare::callbackWallNanos());
+        if (! witnessed || (repeatBoundary && ! continuous (repeatBoundary))) { revoke(); return {}; }
+        lastVerifiedBoundary = static_cast<Word> (last);
         auto next = prepared;
         next.pair.run = run; next.pair.take = take;
         std::shared_ptr<KirinSignalTrialOwner> node (
@@ -194,6 +205,7 @@ public:
             kirin_hypha_signal_trial_destroy);
         if (! node || ! live()) return {};
         auto successor = std::make_unique<ProductPair> (next, preToken, postToken, slot, bank, witnesses);
+        successor->bindRepeat (repeatBoundary);
         if (! successor->prepareBoth (std::move (node), action) || ! live()) return {};
         return successor;
     }
@@ -222,7 +234,9 @@ public:
         if (command == stop) { revoke(); return true; }
         if (token != postToken) return false;
         if (command == releaseTail) return sides[1].userAction (Action::releaseQuietTail, 0);
-        if (command != press || ! seq || ! out.ready || ! sides[1].userAction (Action::start, seq)) return false;
+        if (command != press || ! seq || ! out.ready) return false;
+        if (repeatBoundary && ! continuous (repeatBoundary)) { revoke(); return false; }
+        if (! sides[1].userAction (Action::start, seq)) { revoke(); return false; }
         pressSequence = seq;
         return true;
     }

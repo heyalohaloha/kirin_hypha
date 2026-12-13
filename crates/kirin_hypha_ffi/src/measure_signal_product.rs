@@ -258,7 +258,7 @@ fn prepare(
     let (pre_host, a) = pre.host.observed()?;
     let (post_host, z) = post.host.observed()?;
     let admission = approved_probe_pair(route, pre_host, a, post_host, z)?;
-    let (stages, prior) = match next {
+    let (mut stages, prior) = match next {
         Some((value, old)) => (value, Some(old)),
         None => (ProbeStages::prepare(route, limit)?, None),
     };
@@ -276,6 +276,13 @@ fn prepare(
     let (owner, ticket) = if let Some(previous) = prior {
         if previous.binding.trial().route != route || previous.limit != limit || previous.automatic != automatic {
             return None;
+        }
+        if let Some(deadline) = previous.phase.repeat_until {
+            let seq = previous.phase.press?;
+            if automatic != 1 || Instant::now() >= deadline || !previous.phase.armed
+                || !stages.bind_adjacent_step(previous.binding.trial(), seq.get()) { return None; }
+            phase.press = Some(seq);
+            phase.repeat_until = Some(deadline);
         }
         phase.journey = previous.phase.journey.take();
         (Arc::clone(&previous._owner), previous.binding.ticket())
@@ -327,6 +334,7 @@ pub unsafe extern "C" fn kirin_hypha_product_prepare(
     automatic: u8,
     request: *const program::Descriptor,
     request_size: u32,
+    qualified_repeat: u8,
 ) -> *mut KirinSignalTrialOwner {
     if bytes as usize != size_of::<Prepared>() || spec.is_null() || !spec.is_aligned() {
         return ptr::null_mut();
@@ -343,7 +351,16 @@ pub unsafe extern "C" fn kirin_hypha_product_prepare(
             1 => None,
             _ => return ptr::null_mut(),
         };
-        prepare(spec, limit, automatic, None, plan).map_or(ptr::null_mut(), Box::into_raw)
+        let Some(mut trial) = prepare(spec, limit, automatic, None, plan) else { return ptr::null_mut() };
+        match qualified_repeat {
+            0 => (),
+            1 if automatic == 1 => {
+                let Some(data) = trial.product.as_mut() else { return ptr::null_mut() };
+                data.phase.repeat_until = Some(Instant::now() + Duration::from_secs(180));
+            }
+            _ => return ptr::null_mut(),
+        }
+        Box::into_raw(trial)
     }))
     .unwrap_or(ptr::null_mut())
 }

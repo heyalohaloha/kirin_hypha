@@ -221,7 +221,7 @@ pub fn apply_pre_block<Sample: ProbeOutputSample>(
         command.signals.press.store(u64::MAX, Ordering::Release);
         let ready = command.signals.ready.swap(false, Ordering::AcqRel);
         let trial = command.binding.trial();
-        if !ready || !command.stages.press(press, trial) || !command.gate.press(press, trial.route)
+        if !ready || !command.stages.begin_prepared_command(press, trial) || !command.gate.press(press, trial.route)
         {
             command.stopped = Some(false);
             port.finish_block();

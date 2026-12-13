@@ -46,6 +46,9 @@ pub struct ProbeStages {
     limit_cdbfs: i16,
     state: StageState,
     last_press: u64,
+    // One-use handoff for the next *already verified* adjacent step, not
+    // another user action and not a qualification for a future preparation.
+    successor: Option<(Trial, u64)>,
     completed_trial: Option<Trial>,
     single_repeat: bool,
     completed_repeat: Option<Trial>,
@@ -84,6 +87,7 @@ impl ProbeStages {
                 peak_cdbfs: (-6_000i16).min(limit_cdbfs),
             }),
             last_press: 0,
+            successor: None,
             completed_trial: None,
             single_repeat: false,
             completed_repeat: None,
@@ -123,11 +127,36 @@ impl ProbeStages {
 
     /// An explicit, increasing user press, valid for only the expected stage.
     pub fn press(&mut self, press_seq: u64, expected_trial: Trial) -> bool {
-        if press_seq <= self.last_press || self.state != StageState::AwaitingPress(expected_trial) {
+        if self.successor.is_some() || press_seq <= self.last_press || self.state != StageState::AwaitingPress(expected_trial) {
             return false;
         }
         self.last_press = press_seq;
         self.state = StageState::Checking(expected_trial);
+        true
+    }
+
+    /// Only the same command owner may retain a single explicit start over
+    /// adjacent safety levels. This must not make press(seq, ...) replayable.
+    pub fn bind_adjacent_step(&mut self, previous: Trial, seq: u64) -> bool {
+        let StageState::AwaitingPress(next) = self.state else { return false };
+        if self.single_repeat || self.successor.is_some() || self.last_press != seq
+            || seq == 0 || seq == u64::MAX || previous.preparation != next.preparation
+            || previous.route != next.route || previous.ordinal.checked_add(1) != Some(next.ordinal)
+            || previous.peak_cdbfs > next.peak_cdbfs || next.peak_cdbfs > self.limit_cdbfs
+        {
+            return false;
+        }
+        self.successor = Some((next, seq));
+        true
+    }
+
+    pub fn begin_prepared_command(&mut self, seq: u64, trial: Trial) -> bool {
+        let Some(expected) = self.successor.take() else { return self.press(seq, trial) };
+        if expected != (trial, seq) || self.state != StageState::AwaitingPress(trial) {
+            self.state = StageState::Stopped(Trip::StateUnknown);
+            return false;
+        }
+        self.state = StageState::Checking(trial);
         true
     }
 
