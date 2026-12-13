@@ -74,6 +74,26 @@ pub struct ProbeTable {
 }
 
 impl ProbeTable {
+    /// Safety-stage chirp only. No measurement body. The caller checks the
+    /// actual stage, routing and output permit; a table is never permission.
+    pub fn safety_mark_offline(rate_hz: u32, peak_cdbfs: i16) -> Result<Self, ProbeError> {
+        if !(8_000..=MAX_RATE).contains(&rate_hz) {
+            return Err(ProbeError::InvalidRate);
+        }
+        if rate_hz % 5 != 0 {
+            return Err(ProbeError::InvalidFrames);
+        }
+        if !(-12_000..=0).contains(&peak_cdbfs) {
+            return Err(ProbeError::InvalidLevel);
+        }
+        let sync_frames = (rate_hz / 5) as usize;
+        let mut samples = vec![0.0; sync_frames].into_boxed_slice();
+        let high = f64::from(rate_hz) * RESPONSE_SWEEP_RATE_FRACTION;
+        chirp(&mut samples, rate_hz, 100.0, high, 0.005);
+        set_peak(&mut samples, f64::from(peak_cdbfs) / 100.0)?;
+        Ok(Self { samples, sync_frames, rate_hz })
+    }
+
     pub fn samples(&self) -> &[f32] {
         &self.samples
     }

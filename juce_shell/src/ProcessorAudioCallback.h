@@ -2,9 +2,6 @@ template <typename Sample>
 bool KirinHyphaProcessorBase::processSignalNative (juce::AudioBuffer<Sample>& buffer,
     const hypha::HostProcessClock& processClock) noexcept
 {
-   #if ! defined (KIRIN_HYPHA_U07Q)
-    if (! signalMeasureCallback.hasPrepared()) return false;
-   #endif
     const auto hostTransport = hostTransportReport();
     const auto transport = static_cast<std::uint8_t> (hostTransport == HostTransportReport::stopped ? 1
         : hostTransport == HostTransportReport::playing ? 2 : 0);
@@ -37,7 +34,11 @@ bool KirinHyphaProcessorBase::processSignalNative (juce::AudioBuffer<Sample>& bu
    #endif
     const auto signal = signalMeasureCallback.process (buffer, processClock, signalNanos, prepareEpoch, exactRate,
         wrapper, role == Role::Post, channels, transport,
-        isNonRealtime(), bypassParam != nullptr && bypassParam->get(), foreignOutputStates != 0);
+        isNonRealtime(), bypassParam != nullptr && bypassParam->get(), foreignOutputStates != 0
+       #if ! defined (KIRIN_HYPHA_U07Q)
+        , isHostRecording()
+       #endif
+        );
    #if defined (KIRIN_HYPHA_U07Q)
     qualification.recordOutput (signal, signalNanos, hypha::u07q::nativeClock (processClock, actual)
         ? static_cast<std::uint64_t> (processClock.auxiliary.samples) + actual.frames : 0);

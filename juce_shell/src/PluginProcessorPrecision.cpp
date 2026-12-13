@@ -53,9 +53,6 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<double>& buffer, j
    #endif
         return;
     }
-   #if ! defined (KIRIN_HYPHA_U07Q)
-    if (signalMeasureCallback.hasPrepared())
-   #endif
     {
         const auto clock = readHostProcessClock();
         // The qualified path writes/clears these actual doubles before a

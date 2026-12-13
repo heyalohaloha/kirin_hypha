@@ -1,0 +1,57 @@
+#pragma once
+#include "ProductSignalApi.h"
+#include <atomic>
+namespace hypha::signal_product
+{
+// Single native callback writer. A format change, render gap or stationary
+// render clock erases the previous sample; no reconstruction from timeline.
+class PassiveObservation
+{
+    static_assert (std::atomic<Word>::is_always_lock_free);
+    std::atomic<Word> revision {}, seen {}, epoch {}, tick {}, shape {};
+    NativeBlockFacts previous {};
+    Word generation {};
+public:
+    bool supportedFormat() const noexcept
+    {
+        const auto wrapper = (shape.load() >> 36) & 15;
+        return ! revision.load() || (wrapper >= 1 && wrapper <= 3);
+    }
+    void observeNativeBlock (const NativeBlockFacts& f) noexcept
+    {
+        const auto required = f.wrapper == 1 ? 2 : f.wrapper == 2 ? 1 : 3;
+        const bool valid = f.wrapper >= 1 && f.wrapper <= 3 && f.source == required
+            && f.tick && f.prepare && f.frames && f.frames <= 4096 && f.rate >= 8000 && f.rate <= 384000
+            && f.channels && f.channels <= 2 && (f.precision == 32 || f.precision == 64)
+            && f.render >= 0 && f.render <= INT64_MAX - f.frames && f.positionValid
+            && f.transport == 1 && f.recording == 1 && ! f.offline && ! f.bypass && ! f.busy;
+        const bool continues = valid && previous.tick && f.tick > previous.tick
+            && f.tick - previous.tick < 500000000 && previous.prepare == f.prepare
+            && previous.render + previous.frames == f.render && previous.position == f.position
+            && previous.source == f.source && previous.frames == f.frames && previous.rate == f.rate
+            && previous.precision == f.precision && previous.channels == f.channels;
+        if (! continues && generation != UINT64_MAX) ++generation;
+        previous = valid ? f : NativeBlockFacts {};
+        revision.fetch_add (1);
+        tick.store (continues && generation != UINT64_MAX ? f.tick : 0);
+        seen.store (f.prepare);
+        epoch.store (generation);
+        shape.store (f.rate | (Word (f.frames) << 20) | (Word (f.wrapper) << 36)
+                     | (Word (f.channels) << 40) | (Word (f.precision) << 48) | (Word (f.source) << 56));
+        revision.fetch_add (1);
+    }
+    bool read (HostEvidence& h, Word now) const noexcept
+    {
+        const auto start = revision.load(), bits = shape.load(), when = tick.load();
+        h.prepare = seen.load(); h.clockEpoch = epoch.load();
+        h.rate = static_cast<std::uint32_t> (bits & 0xfffff);
+        h.frames = static_cast<std::uint32_t> ((bits >> 20) & 0xffff);
+        h.wrapper = static_cast<std::uint8_t> ((bits >> 36) & 15);
+        h.channels = static_cast<std::uint8_t> (bits >> 40);
+        h.precision = static_cast<std::uint8_t> (bits >> 48);
+        h.clockSource = static_cast<std::uint8_t> (bits >> 56);
+        return start && ! (start & 1) && revision.load() == start && when
+            && now >= when && now - when < 500000000;
+    }
+};
+}

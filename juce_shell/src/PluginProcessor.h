@@ -15,7 +15,7 @@
 #if defined (KIRIN_HYPHA_U07Q)
  #include "u07q/Controller.h"
 #endif
-#include "HyphaSignalNativeCallback.h"
+#include "signal/ProductEndpoint.h"
 #include "HyphaPlaybackIngressOwner.h"
 #include "local_blind/LocalBlindCaptureService.h"
 #include "local_blind/LocalBlindProductSession.h"

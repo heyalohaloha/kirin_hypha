@@ -213,6 +213,7 @@ public:
     }
 
     bool hasPrepared() const noexcept { return commands.hasPublishedRealtime(); }
+    bool waitingForRelease() const noexcept { return activeTail.load (std::memory_order_acquire); }
     bool ownsPostOutput() const noexcept { return outputOwned.load (std::memory_order_acquire); }
 
     // An active POST command is never withdrawn just to stop its work.
@@ -435,6 +436,7 @@ public:
                 preserveFence();
                 return;
             }
+            activeTail.store (status == KIRIN_SIGNAL_RT_TAIL_ACTIVE, std::memory_order_release);
             outcome.isolated = outcome.postCleared = status != KIRIN_SIGNAL_RT_PASSIVE;
             // Distinguish exact POST clear before PRE starts from captured input
             // after start. Neither is independent observation of the physical output.
@@ -472,7 +474,7 @@ private:
             command.receiptWriter, command.receiptBinding);
     }
     local_blind::RtPublicationSlot<NativeCommand> commands;
-    std::atomic<bool> outputOwned { false };
+    std::atomic<bool> outputOwned { false }, activeTail { false };
     std::uint64_t publicationSequence = 0; // sole non-RT publisher
 };
 }

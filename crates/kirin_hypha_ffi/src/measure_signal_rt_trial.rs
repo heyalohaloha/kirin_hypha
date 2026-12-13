@@ -165,6 +165,9 @@ impl SignalTrialControl {
     }
 }
 
+#[path = "measure_signal_product.rs"]
+mod product;
+
 #[path = "measure_signal_rt_trial_ffi.rs"]
 pub(super) mod native;
 pub use native::KirinSignalTrialOwner;

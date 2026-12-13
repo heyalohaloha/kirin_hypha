@@ -1,0 +1,77 @@
+#include "HostBuffer.h"
+#include "../live_compare/ReaperPdcAdapter.h"
+#include "../live_compare/CallbackWallClock.h"
+#if JUCE_MAC
+ #include <CoreAudio/CoreAudio.h>
+ #include <unistd.h>
+#endif
+
+namespace hypha::signal_product
+{
+#if JUCE_MAC && defined (__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 140200
+namespace
+{
+template <typename T>
+bool property (AudioObjectID object, AudioObjectPropertySelector selector, T& out,
+               AudioObjectPropertyScope scope = kAudioObjectPropertyScopeGlobal,
+               UInt32 qualifierSize = 0, const void* qualifier = nullptr)
+{
+    const AudioObjectPropertyAddress address { selector, scope, kAudioObjectPropertyElementMain };
+    UInt32 bytes = 0;
+    return AudioObjectGetPropertyDataSize (object, &address, qualifierSize, qualifier, &bytes) == noErr
+        && bytes == sizeof (out)
+        && AudioObjectGetPropertyData (object, &address, qualifierSize, qualifier, &bytes, &out) == noErr
+        && bytes == sizeof (out);
+}
+// In-process Logic AU only. AUHostingService, an ambiguous device set or a
+// changing device cannot prove the host's configured I/O buffer.
+BufferEvidence logicDevice (const HostEvidence& h)
+{
+    const auto pid = getpid();
+    AudioObjectID process {}, device {}, check {};
+    UInt32 running {}, alive {}, frames {}, verify {};
+    Float64 rate {};
+    if (! property (kAudioObjectSystemObject, kAudioHardwarePropertyTranslatePIDToProcessObject,
+                     process, kAudioObjectPropertyScopeGlobal, sizeof (pid), &pid)
+        || process == kAudioObjectUnknown
+        || ! property (process, kAudioProcessPropertyIsRunningOutput, running) || running != 1
+        || ! property (process, kAudioProcessPropertyDevices, device, kAudioObjectPropertyScopeOutput)
+        || device == kAudioObjectUnknown
+        || ! property (device, kAudioDevicePropertyDeviceIsAlive, alive) || alive != 1
+        || ! property (device, kAudioDevicePropertyBufferFrameSize, frames) || ! frames
+        || ! property (device, kAudioDevicePropertyNominalSampleRate, rate) || rate != h.rate
+        || ! property (device, kAudioDevicePropertyBufferFrameSize, verify) || frames != verify
+        || ! property (process, kAudioProcessPropertyDevices, check, kAudioObjectPropertyScopeOutput)
+        || check != device) return {};
+    const auto now = live_compare::callbackWallNanos();
+    return { frames, (Word (process) << 32) | device, h.prepare, now,
+             BufferSource::logicDevice, now != 0 && h.prepare != 0 };
+}
+}
+#endif
+
+BufferEvidence readHostBuffer (const HostEvidence& h, live_compare::ReaperPdcAdapter& api)
+{
+    // Never substitute a native callback size, the wrapper's maximum,
+    // or a nominal value from a qualification row for a live device fact.
+    const auto name = juce::String::fromUTF8 (h.executable);
+   #if JUCE_MAC && defined (__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 140200
+    if (h.wrapper == 1 && (name == "Logic Pro" || name == "Logic Pro X"))
+        if (__builtin_available (macOS 14.2, *)) return logicDevice (h);
+   #endif
+    if (h.wrapper == 2 && (name.equalsIgnoreCase ("REAPER") || name.equalsIgnoreCase ("REAPER.exe")))
+    {
+        BufferEvidence evidence {};
+        if (api.readStoppedDevice (h.rate, evidence.frames, evidence.deviceIdentity,
+                                   evidence.route, evidence.topology))
+        {
+            evidence.generation = h.prepare;
+            evidence.observedAtNs = live_compare::callbackWallNanos();
+            evidence.source = BufferSource::reaper;
+            evidence.valid = evidence.observedAtNs && evidence.generation && evidence.deviceIdentity;
+        }
+        return evidence;
+    }
+    return {};
+}
+}

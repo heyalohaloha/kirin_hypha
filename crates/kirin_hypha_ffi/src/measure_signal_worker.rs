@@ -31,6 +31,8 @@ use super::{
 
 #[path = "measure_signal_worker_thread.rs"]
 mod service;
+#[path = "measure_recipe_worker.rs"]
+pub mod recipes;
 pub use service::{SignalWorkerHandle, SignalWrittenProof};
 
 /// Owned by the non-RT worker until the corresponding PRE write proof arrives.
