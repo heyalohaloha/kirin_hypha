@@ -22,36 +22,11 @@ impl SpectrumCoordinator {
         let read_started_at = Instant::now();
         let clock_revision = self.runtime.spectrum_clock_revision();
         let stateful_token = self.runtime.analysis_clock_token();
-        let spectrum_observation = (session.analysis_mode == AnalysisViewMode::Spectrum)
+        let mut spectrum_observation = (session.analysis_mode == AnalysisViewMode::Spectrum)
             .then(|| self.runtime.read_history_for_exchange());
-        let (spectrum_local, spectrum_clock_kind, receipt, busy) = match spectrum_observation {
-            Some(SpectrumHistoryRead::Ready {
-                history,
-                clock,
-                identity,
-                written_at,
-            }) => {
-                let receipt = history.newest().zip(written_at).map(|(frame, written_at)| {
-                    PostSpectrumReceipt {
-                        read_started_at,
-                        window: Some(PostSpectrumWindow {
-                            identity,
-                            clock_revision,
-                            end_samples: frame.presentation_end_samples,
-                            written_at,
-                            valid: true,
-                        }),
-                    }
-                });
-                (Some(history), clock, receipt, None)
-            }
-            Some(SpectrumHistoryRead::Busy(identity)) => (
-                None,
-                self.runtime.spectrum_clock_kind(),
-                None,
-                Some(identity),
-            ),
-            _ => (None, self.runtime.spectrum_clock_kind(), None, None),
+        let spectrum_clock_kind = match &spectrum_observation {
+            Some(SpectrumHistoryRead::Ready { clock, .. }) => *clock,
+            _ => self.runtime.spectrum_clock_kind(),
         };
         let perceptual_observation = (session.analysis_mode == AnalysisViewMode::Perceptual)
             .then(|| self.runtime.try_perceptual_history_with_clock())
@@ -104,6 +79,47 @@ impl SpectrumCoordinator {
                 )
             });
         after_read();
+        // The spectrum worker can finish publishing while we read PRE. Try once
+        // more without waiting. A different stream must never inherit this read.
+        if let Some(SpectrumHistoryRead::Busy(expected)) = &spectrum_observation {
+            let retry = self.runtime.read_history_for_exchange();
+            if let SpectrumHistoryRead::Ready {
+                identity,
+                clock,
+                written_at: Some(at),
+                ..
+            } = &retry
+            {
+                let age = now.max(self.clock_now()).saturating_duration_since(*at);
+                if identity == expected && *clock == spectrum_clock_kind && age < PRESENTATION_HOLD {
+                    spectrum_observation = Some(retry);
+                }
+            }
+        }
+        let (spectrum_local, receipt, busy) = match spectrum_observation {
+            Some(SpectrumHistoryRead::Ready {
+                history,
+                identity,
+                written_at,
+                ..
+            }) => {
+                let receipt = history.newest().zip(written_at).map(|(frame, written_at)| {
+                    PostSpectrumReceipt {
+                        read_started_at,
+                        window: Some(PostSpectrumWindow {
+                            identity,
+                            clock_revision,
+                            end_samples: frame.presentation_end_samples,
+                            written_at,
+                            valid: true,
+                        }),
+                    }
+                });
+                (Some(history), receipt, None)
+            }
+            Some(SpectrumHistoryRead::Busy(identity)) => (None, None, Some(identity)),
+            _ => (None, None, None),
+        };
         let mut slot = match self.post_session.try_lock() {
             Ok(slot) => slot,
             Err(TryLockError::WouldBlock) => return false,

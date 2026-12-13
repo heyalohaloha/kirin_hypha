@@ -172,8 +172,14 @@ impl SpectrumRuntime {
     }
 
     pub(crate) fn while_watch_spectrum_busy_for_test(&self, test: impl FnOnce()) {
-        let _lock = self.history.lock().unwrap();
+        let release = self.hold_spectrum_history_for_test();
         test();
+        release();
+    }
+
+    pub(crate) fn hold_spectrum_history_for_test(&self) -> impl FnOnce() + '_ {
+        let guard = self.history.lock().unwrap();
+        move || drop(guard)
     }
 }
 
