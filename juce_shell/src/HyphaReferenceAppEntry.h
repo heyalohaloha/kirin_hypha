@@ -47,7 +47,7 @@ public:
         const auto message = [&]
         {
             if (pending) return hypha::i18n::tr ("Select an app.");
-            if (ready) return hypha::i18n::tr ("Ready to compare.");
+            if (ready) return readyMessage (snapshot.selectedName);
             if (active && phase == Phase::matching) return hypha::i18n::tr ("Preparing comparison.");
             if (active && phase == Phase::listening) return hypha::i18n::tr ("Playing comparison audio.");
             if (phase == Phase::recovering)
@@ -69,22 +69,54 @@ public:
             }
             return hypha::i18n::tr ("Choose an app to compare.");
         };
-        status.setText (message(), juce::dontSendNotification);
+        const auto line = message();
+        status.setFont (displayTextFont (line, presentation::defaultContext(), typography::TextRole::body,
+                                         typography::Composition::information,
+                                         status.getLocalBounds().reduced (6, 2).toFloat()));
+        status.setText (line, juce::dontSendNotification);
+        status.setTooltip (line);
     }
 
     void resized() override
     {
         auto row = getLocalBounds().reduced (4, 2);
-        choose.setBounds (row.removeFromLeft (98));
+        const bool narrow = getWidth() < 500;
+        choose.setBounds (row.removeFromLeft (narrow ? 82 : 98));
         row.removeFromLeft (4);
-        start.setBounds (row.removeFromLeft (50));
+        start.setBounds (row.removeFromLeft (narrow ? 42 : 50));
         row.removeFromLeft (4);
-        stop.setBounds (row.removeFromLeft (50));
+        stop.setBounds (row.removeFromLeft (narrow ? 42 : 50));
         row.removeFromLeft (10);
         status.setBounds (row);
     }
 
 private:
+    juce::String readyMessage (const app_compare::PostAppSnapshot::DisplayName& label) const
+    {
+        const auto name = displayableText (juce::String::fromUTF8 (label.data(), static_cast<int> (label.size())).trim());
+        const auto fits = [this] (const juce::String& text)
+        {
+            const auto font = displayTextFont (text, presentation::defaultContext(), typography::TextRole::body,
+                                               typography::Composition::information);
+            return font.getStringWidthFloat (text) <= static_cast<float> (status.getWidth()) - 12.0f;
+        };
+        if (name.isNotEmpty())
+        {
+            const auto full = hypha::i18n::tr ("Compare with %1. Press Start.").replace ("%1", name);
+            if (fits (full)) return full;
+            const auto compact = hypha::i18n::tr ("%1 - Press Start.");
+            const auto shortLine = compact.replace ("%1", name);
+            if (fits (shortLine)) return shortLine;
+            // Shorten only the name, preserving the next action.
+            for (int n = juce::jmin (name.length() - 1, 48); n > 0; --n)
+            {
+                const auto line = compact.replace ("%1", name.substring (0, n) + "...");
+                if (fits (line)) return line;
+            }
+        }
+        return hypha::i18n::tr ("Press Start to compare.");
+    }
+
     juce::Label status;
 };
 }

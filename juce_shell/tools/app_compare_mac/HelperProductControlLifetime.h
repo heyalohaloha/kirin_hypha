@@ -43,6 +43,8 @@ public:
         return true;
     }
 
+    bool selectionReported() const noexcept { return chooser.selectionReported(); }
+
     Phase service() noexcept
     {
         if (state == Phase::ended || state == Phase::notShown)

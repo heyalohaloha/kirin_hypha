@@ -223,7 +223,9 @@ private:
 
     void publish() noexcept
     {
-        const auto snapshot = commands.snapshot(true, facts.hostLive, route.observedOutputEpoch());
+        auto snapshot = commands.snapshot(true, facts.hostLive, route.observedOutputEpoch());
+        if (snapshot.phase == PostAppSnapshot::Phase::ready && controlSessionAuthenticated(snapshot.generation))
+            snapshot.selectedName = child->displayName();
         mailbox.publish(mailboxOwner, snapshot);
     }
 

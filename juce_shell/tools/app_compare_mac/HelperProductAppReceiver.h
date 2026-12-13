@@ -54,18 +54,24 @@ public:
                     [window close];
                     return unavailable;
                 }
-                // One bounded wait before checking the endpoint and capture
-                // lease again; closing the window retires the current owner.
-                while (window.isVisible)
+                // Closing the picker cancels. After confirmation the control
+                // channel owns the lifetime even though the window is hidden.
+                bool hiddenAfterChoice = false;
+                while (hiddenAfterChoice || window.isVisible)
                 {
                     @autoreleasepool {
                         if (auto* event = [application nextEventMatchingMask:NSEventMaskAny
                             untilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]
                             inMode:NSDefaultRunLoopMode dequeue:YES])
                             [application sendEvent:event];
-                        if (! window.isVisible
+                        if ((! hiddenAfterChoice && ! window.isVisible)
                             || lifetime.service() == HelperProductControlLifetime::Phase::ended)
                             break;
+                        if (! hiddenAfterChoice && lifetime.selectionReported())
+                        {
+                            hiddenAfterChoice = true;
+                            [window orderOut:nil];
+                        }
                         [application updateWindows];
                     }
                 }

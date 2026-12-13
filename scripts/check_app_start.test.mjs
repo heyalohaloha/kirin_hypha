@@ -41,3 +41,18 @@ test('each terminal APP error has its own short Japanese explanation', () => {
   assert.equal(messages.size, 8);
   assert.match(entry, /case Reason::none:[\s\S]*break;[\s\S]*tr \("Choose an app to compare."\)/);
 });
+
+test('only the current verified choice contributes a transient app label and a Start hint', () => {
+  const worker = post('PostHelperMacWorkerSession.h');
+  assert.match(worker, /owner\.observeChoice\([\s\S]*postAppDisplayName\([\s\S]*verifyPostHelperMacSource\(channel, epoch, report\)\)\s*selectedName = label/);
+  assert.match(post('PostAppDisplayName.mm'), /runningApplicationWithProcessIdentifier:pid[\s\S]*localizedName/);
+  assert.match(post('PostHelperMacProductOwner.h'), /Phase::ready && controlSessionAuthenticated\(snapshot.generation\)\)\s*snapshot.selectedName = child->displayName/);
+  assert.match(read('src/HyphaReferenceAppEntry.h'), /if \(ready\) return readyMessage \(snapshot.selectedName\)/);
+  assert.match(read('src/HyphaJapaneseReference.cpp'), /%1 と比較できます。開始を押してください。/);
+});
+
+test('after a successful selection the hidden picker keeps servicing Start and Close', () => {
+  assert.match(helper('HelperProductChooserOwner.h'), /s.reported = s.selection.reportSelection/);
+  const receiver = helper('HelperProductAppReceiver.h');
+  assert.match(receiver, /while \(hiddenAfterChoice \|\| window.isVisible\)[\s\S]*! hiddenAfterChoice && ! window.isVisible[\s\S]*lifetime.service\(\)[\s\S]*lifetime.selectionReported\(\)[\s\S]*hiddenAfterChoice = true;\s*\[window orderOut:nil\]/);
+});

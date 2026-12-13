@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PostHelperLifecycle.h"
+#include <array>
 #include <cstdint>
 
 namespace hypha::app_compare
@@ -18,6 +19,8 @@ struct PostAppSnapshot
     PostHelperLifecycle::Reason reason = PostHelperLifecycle::Reason::none;
     std::uint64_t generation = 0;
     bool aOutputConfirmed = false;
+    using DisplayName = std::array<char, 192>;
+    DisplayName selectedName {}; // UTF-8, display only, lifetime of this choice
 };
 
 constexpr PostAppSnapshot::Phase presentPostAppPhase(PostHelperLifecycle::Phase phase,

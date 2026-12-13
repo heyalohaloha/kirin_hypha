@@ -14,6 +14,8 @@
 
 namespace hypha::app_compare
 {
+PostAppSnapshot::DisplayName postAppDisplayName(int pid) noexcept;
+
 // One lifetime on the native product worker. The caller retains this owner
 // through retiring, polling it until quiescent before allowing destruction.
 // This class is not instantiated by the processor until the real product
@@ -103,8 +105,13 @@ public:
             return Result::retired;
         }
         selectedSource = report;
+        const auto label = postAppDisplayName(static_cast<int>(report.pid));
+        if (verifyPostHelperMacSource(channel, epoch, report))
+            selectedName = label;
         return Result::confirmed;
     }
+
+    const PostAppSnapshot::DisplayName& displayName() const noexcept { return selectedName; }
 
     // The owner's separate explicit start moved it into preparing. Do not
     // prime E or set a consent flag here; the first approved block is later.
@@ -402,6 +409,7 @@ private:
     PostHelperMacLaunch channel;
     PostHelperMacAudioPump audio;
     PostHelperSelection selectedSource {};
+    PostAppSnapshot::DisplayName selectedName {};
     std::optional<RefOutput::Format> approvedIngress;
     PostHelperAReturnWitness aReturn;
     State state_ = State::unavailable;

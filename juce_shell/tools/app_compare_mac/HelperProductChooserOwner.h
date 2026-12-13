@@ -25,7 +25,7 @@ class HelperProductChooserOwner final
         const PostHelperHello offer;
         HelperProductSelectionSession selection;
         std::optional<PickerChosenSource> decision;
-        bool presented = false, finished = false;
+        bool presented = false, finished = false, reported = false;
     };
 public:
     using Result = HelperProductSelectionSession::Result;
@@ -77,8 +77,11 @@ public:
             s.finished = true;
             return Result::retired;
         }
-        return s.selection.reportSelection(std::move(chosen)) ? Result::idle : retire();
+        s.reported = s.selection.reportSelection(std::move(chosen));
+        return s.reported ? Result::idle : retire();
     }
+
+    bool selectionReported() const noexcept { return state->reported; }
 
     PickerChosenSource takeStartGrant() noexcept
     {

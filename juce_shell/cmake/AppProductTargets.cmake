@@ -3,9 +3,10 @@ if(APPLE AND KIRIN_HYPHA_APP_REF_TRIAL)
     # JUCE's hidden visibility, exporting its symbols to other images (B-10855). Clang
     # compiles .mm as Objective-C++ under the CXX language.
     add_library(hypha_mac_post_app_product_service STATIC
-        "${CMAKE_CURRENT_LIST_DIR}/../src/app_compare/PostHelperMacService.cpp")
+        "${CMAKE_CURRENT_LIST_DIR}/../src/app_compare/PostHelperMacService.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/../src/app_compare/PostAppDisplayName.mm")
     target_compile_features(hypha_mac_post_app_product_service PRIVATE cxx_std_17)
-    target_link_libraries(hypha_mac_post_app_product_service PRIVATE "-framework CoreAudio")
+    target_link_libraries(hypha_mac_post_app_product_service PRIVATE "-framework CoreAudio" "-framework AppKit")
     target_compile_definitions(hypha_mac_post_app_product_service PRIVATE
         HYPHA_POST_APP_PRODUCT_SERVICE_TARGET=1
         HYPHA_POST_APP_PRODUCT_VERSION="${PROJECT_VERSION}")
