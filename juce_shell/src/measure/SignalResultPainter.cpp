@@ -76,7 +76,8 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
     surface (g, area);
     FrequencyScale scale { area.reduced (60, 25) };
     if (scale.axes.getWidth() < 150 || scale.axes.getHeight() < 60) return;
-    const bool level = series.metric == Metric::staticDb;
+    const bool isStatic = series.metric == Metric::staticDb;
+    const bool level = isStatic || series.metric == Metric::envelopeDb;
     scale.linear = series.metric == Metric::impulse || level;
     if (scale.linear)
     {
@@ -90,7 +91,7 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
         if (scale.last < scale.first) return;
         if (scale.last == scale.first) { scale.first -= 1.; scale.last += 1.; }
         const auto span = scale.last - scale.first;
-        const auto step = level && span <= 90. ? 12. : tickExtent (span * 0.75) / 3.;
+        const auto step = isStatic && span <= 90. ? 12. : tickExtent (span * 0.75) / 3.;
         scale.first = std::floor (scale.first / step) * step;
         scale.last = std::ceil (scale.last / step) * step;
     }
@@ -111,7 +112,7 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
             if (inRange (p, true))
                 for (const auto& v : { p.pre, p.post })
                     if (validValue (v)) topDb = std::max (topDb, 6. * std::ceil (*v / 6.));
-        scale.absolute = std::max (72., 6. * std::ceil (scale.absolute / 6.));
+        scale.absolute = std::max (isStatic ? 72. : 36., 6. * std::ceil (scale.absolute / 6.));
         scale.absolute = std::ceil ((scale.absolute + topDb) / 36.) * 36. - topDb;
     }
     else scale.absolute = tickExtent (scale.absolute);
@@ -135,14 +136,14 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
     }
     if (scale.linear)
     {
-        const auto xUnit = level ? " dBFS" : " ms";
-        const int ticks = level && scale.last - scale.first <= 96. ? std::max (1, int (std::round ((scale.last - scale.first) / 12.))) : 4;
+        const auto xUnit = isStatic ? " dBFS" : " ms";
+        const int ticks = isStatic && scale.last - scale.first <= 96. ? std::max (1, int (std::round ((scale.last - scale.first) / 12.))) : 4;
         for (int i = 0; i <= ticks; ++i)
         {
             const auto at = scale.first + (scale.last - scale.first) * i / ticks;
             const auto x = scale.x (at);
             line (g, { x, float (box.getY()) }, { x, float (box.getBottom()) }, grid);
-            label (g, c, number (at, level ? 0 : 2) + (i == ticks ? xUnit : ""), { int (x) - 43, box.getBottom() + 3, 86, 19 },
+            label (g, c, number (at, isStatic ? 0 : 2) + (i == ticks ? xUnit : ""), { int (x) - 43, box.getBottom() + 3, 86, 19 },
                    muted, 12, juce::Justification::centred);
         }
     }
@@ -329,13 +330,15 @@ bool paintSeries (juce::Graphics& g, const presentation::Context& c, const Signa
     }
     const bool phase = s.metric == Metric::phaseRad;
     const auto shown = phase ? juce::String::fromUTF8 (u8"°") : s.unit;
-    const bool level = s.metric == Metric::staticDb;
+    const bool envelope = s.metric == Metric::envelopeDb;
+    const bool isStatic = s.metric == Metric::staticDb;
+    const bool level = isStatic || envelope;
     const bool linear = level || s.metric == Metric::impulse;
     const auto deltaUnit = level ? juce::String ("dB") : shown;
-    const auto xUnit = level ? " dBFS" : linear ? " ms" : " Hz";
-    const auto heading = level ? "STATIC" : linear ? "IMPULSE" : phase ? "PHASE" : s.metric == Metric::responseDb ? "RESPONSE" : "GROUP DELAY";
+    const auto xUnit = isStatic ? " dBFS" : linear ? " ms" : " Hz";
+    const auto heading = envelope ? "ATTACK / RELEASE" : level ? "STATIC" : linear ? "IMPULSE" : phase ? "PHASE" : s.metric == Metric::responseDb ? "RESPONSE" : "GROUP DELAY";
     const double factor = phase ? 180. / juce::MathConstants<double>::pi : 1.;
-    label (g, c, juce::String (heading) + juce::String::fromUTF8 (u8"  ·  ") + shown, head.removeFromLeft (178), gold, 16);
+    label (g, c, juce::String (heading) + juce::String::fromUTF8 (u8"  ·  ") + shown, head.removeFromLeft (envelope ? 236 : 178), gold, 16);
     if (hasMeasuredDelta (s)) label (g, c, juce::String::fromUTF8 (u8"Δ  ·  ") + deltaUnit, head.removeFromRight (layout.rail.getWidth()), cyan, 14);
     label (g, c, s.reference + "  " + s.band, head, muted, 13, juce::Justification::centred);
     frequencyCurve (g, c, s, layout.main);

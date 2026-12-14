@@ -110,7 +110,7 @@ struct ResultSeries
             || (metric == Metric::phaseRad && unit == "rad")
             || (metric == Metric::delayMs && unit == "ms")
             || (metric == Metric::impulse && unit == "FS")
-            || (metric == Metric::staticDb && unit == "dBFS");
+            || ((metric == Metric::staticDb || metric == Metric::envelopeDb) && unit == "dBFS");
     }
     bool matches (const SignalSelection& s) const noexcept
     {

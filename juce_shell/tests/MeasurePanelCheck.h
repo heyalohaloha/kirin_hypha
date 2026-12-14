@@ -256,6 +256,22 @@ inline void renderMeasurePanels (observatory::View& view)
         }
         view.setSignalSnapshot (result);
         save ("06-static");
+        auto& envelope = result.results.front();
+        ++envelope.revision;
+        envelope.metric = Metric::envelopeDb; envelope.unit = "dBFS"; envelope.focus = 58; envelope.bins.clear();
+        for (int i = 0; i <= 500; ++i)
+        {
+            SampleBin bin;
+            bin.x = i; bin.coherent = true;
+            bin.pre = i >= 50 && i < 240 ? -6. : -30.;
+            const double attack = 1. - std::exp (-std::max (0, std::min (i, 240) - 50) / 8.);
+            const double release = std::exp (-std::max (0, i - 240) / 44.);
+            bin.delta = -10. * attack * release;
+            bin.post = *bin.pre + *bin.delta;
+            envelope.bins.push_back (bin);
+        }
+        view.setSignalSnapshot (result);
+        save ("07-envelope");
     }
 }
 
