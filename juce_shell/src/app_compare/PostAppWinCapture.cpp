@@ -154,6 +154,7 @@ struct Stream
     RefOutput::Format format {};
     LARGE_INTEGER frequency {};
     std::uint64_t sequence {};
+    std::uint64_t streamFrame {}; // contiguous frame count from the first packet
     std::array<std::uint8_t, wire::headerBytes + wire::maxBodyBytes> bytes {};
     ~Stream() { if (route.armedForIngress (epoch)) route.stop(); SecureZeroMemory (bytes.data(), bytes.size()); }
 
@@ -191,6 +192,10 @@ struct Stream
         if (qpc > tick100ns || tick100ns - qpc > format.maximumAgeNs / 100u) return false;
         const auto elapsed = (tick100ns - qpc) * 100u;
         if (elapsed >= now) return false;
+        // WASAPI process loopback reports a device position that stays 0 (12-15 Windows: pos1=pos2=0),
+        // so the receiver refused the second block as out of sequence. DATA_DISCONTINUITY is refused
+        // above, so count the delivered frames ourselves.
+        if (sequence == 0) streamFrame = position;
         for (UINT32 offset = 0; offset < frames;)
         {
             const auto count = (std::min) (wire::maxFrames, frames - offset);
@@ -200,7 +205,7 @@ struct Stream
                 || ! wire::writeEnvelope (bytes.data(), total, wire::Kind::audio, format.id, body)) return false;
             auto* p = bytes.data() + wire::headerBytes;
             wire::store64 (p, ++sequence);
-            wire::store64 (p + 8, position + offset);
+            wire::store64 (p + 8, streamFrame + offset);
             wire::store64 (p + 16, now - elapsed + 1000000000ull * offset / format.rateHz);
             wire::store32 (p + 24, count);
             wire::store32 (p + 28, format.rateHz);
@@ -217,6 +222,7 @@ struct Stream
                                  : route.input (bytes.data(), total, submitted))) return false;
             offset += count;
         }
+        streamFrame += frames;
         return true;
     }
 };
