@@ -139,3 +139,25 @@ pub(super) fn harmonics(out: &mut ResultPoint, values: &[[Repeatability; 4]], ki
     }
     Some(())
 }
+
+pub(super) fn column(out: &mut ResultPoint, rows: &[[f64; 11]], kind: u32) -> Option<()> {
+    if rows.len() != FREQ.len() || !(32..=35).contains(&kind) || out.count != 3 {
+        return None;
+    }
+    let mut direct = 0;
+    for (dst, src) in out.curve.iter_mut().zip(rows) {
+        if !src.iter().all(|x| x.is_finite()) {
+            return None;
+        }
+        if src[0] as u32 & 2 != 0 {
+            direct += 1;
+        }
+        *dst = *src;
+    }
+    if direct == 0 {
+        return None;
+    }
+    out.kind = kind;
+    out.qualifier = direct;
+    Some(())
+}

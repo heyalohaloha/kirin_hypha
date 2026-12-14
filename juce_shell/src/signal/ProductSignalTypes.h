@@ -55,6 +55,8 @@ struct ObservedPoint
     std::optional<double> measuredInput;
     std::uint64_t trial {};
     std::vector<std::array<double, 11>> spectrum;
+    std::optional<std::array<std::array<double, 5>, 3>> levels;
+    std::uint32_t levelFocus {};
     bool selectable() const noexcept
     {
         return measured && coherent && std::isfinite (delta) && selection.origin.valid()
@@ -91,7 +93,7 @@ struct AutoSnapshot
 };
 // Non-RT measured series, immutable at a given run/revision. Missing data is not zero.
 enum class Metric { phaseRad, delayMs, impulse, staticDb, envelopeDb, imdDbc, aliasDbc,
-                    stereo, loudness, loopback, decay, load };
+                    stereo, loudness, loopback, decay, load, responseDb, harmonicDbc };
 struct SampleBin
 {
     double x {};

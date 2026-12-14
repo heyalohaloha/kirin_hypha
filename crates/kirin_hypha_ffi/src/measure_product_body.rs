@@ -234,7 +234,7 @@ impl Series {
     }
 
     pub(super) fn needs_floor(&self) -> bool {
-        matches!(self.program.metric,MetricPlan::Sweep|MetricPlan::LogOrders)
+        matches!(self.program.metric,MetricPlan::Sweep|MetricPlan::LogOrders|MetricPlan::Column(_))
     }
     pub(super) fn set_floor(&mut self, floor:Option<kirin_measure::measure_probe_response::SweepNoiseFloor>) {
         // Require a nonzero, independent reference from EVERY sweep. A

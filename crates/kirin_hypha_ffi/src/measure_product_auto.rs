@@ -14,6 +14,11 @@ use kirin_measure::{
     measure_result_owner::MeasureTicket,
 };
 
+#[path = "measure_product_controls.rs"]
+pub(super) mod controls;
+#[path = "measure_product_resolve.rs"]
+mod resolver;
+
 pub(super) struct Journey {
     session: AutoSession,
     owner: MeasureTicket,
@@ -24,6 +29,7 @@ pub(super) struct Journey {
     delay: Option<f64>,
     cursor: u32,
     missing: u32,
+    noise: Option<(kirin_measure::measure_harmonics::HarmonicFloor, u32)>,
 }
 fn evidence(
     t: &RecipeTicket,
@@ -116,6 +122,7 @@ impl Journey {
             delay: None,
             cursor: 1,
             missing: 0,
+            noise: None,
         }))
     }
 
@@ -131,101 +138,6 @@ impl Journey {
             && self.ceiling == f64::from(p.limit) / 100.
     }
 
-    fn resolve(&self, cell: Cell) -> Result<(FixedProgram, session::ResolvedRecipe), &'static str> {
-        let rate = self.first.pair.pre.host.rate;
-        let plan = Id::new(self.first.pair.plan).ok_or("Unknown plan")?;
-        let seed = self.first.pair.run;
-        Self::compile(&self.first, self.ceiling, seed, plan, rate, cell, self.delay.is_some())
-    }
-    pub(super) fn compile(
-        spec: &Prepared,
-        ceiling: f64,
-        seed: u64,
-        plan: Id,
-        rate: u32,
-        cell: Cell,
-        aligned: bool,
-    ) -> Result<(FixedProgram, session::ResolvedRecipe), &'static str> {
-        use Cell::*;
-        use Family::*;
-        // No channel controls, bypass runs, independent noise floors or
-        // calibration may be inferred from the ordinal or a UI preset.
-        let kind = match cell {
-            Single(Sync) => MetricPlan::Sync,
-            Single(Loudness) if spec.pair.pre.host.channels != 2 => {
-                return Err("Requires the calibrated stereo level probe")
-            }
-            Single(Pink) => MetricPlan::Pink,
-            Single(Loudness) => MetricPlan::Level,
-            Single(TruePeak | TruePeakPair) => MetricPlan::Peak,
-            Gain(..) | Static(..) | HistoryStatic(..) | HistoryGain(..) => MetricPlan::Level,
-            Single(Sweep) => MetricPlan::Sweep,
-            Single(HarmonicSweep) => MetricPlan::LogOrders,
-            Single(NoiseFloor) => return Err("Independent source and return noise floors unavailable"),
-            Single(Cpu) => return Err("No qualified callback timing"),
-            Single(Hardware) => return Err("No active calibration"),
-            _ => return Err("Independent control or metric recipe unavailable"),
-        };
-        if !aligned && !matches!(kind, MetricPlan::Sync) {
-            return Err("No measured clock alignment");
-        }
-        let raw = resolve_cell(cell, rate, plan, seed, ceiling).map_err(|_| "Rate, level or source unavailable")?;
-        let ResolvedCell { recipe, program, pink } = if cell == Single(Sync) {
-            raw
-        } else {
-            raw.with_sync(rate, ceiling).map_err(|_| "Could not synchronize stimulus")?
-        };
-        let metric = if let Gain(..) | Static(..) = cell {
-            if recipe.frames.get() != u64::from(rate) || recipe.actual_hz.fract() != 0. || recipe.actual_hz < 1. {
-                return Err("Not a coherent level point");
-            }
-            MetricPlan::Grid(GridKey {
-                bin: recipe.actual_hz as usize,
-                input_mdbfs: i32::from(recipe.level_cdbfs) * 10,
-            })
-        } else if matches!(cell, HistoryStatic(..) | HistoryGain(..)) {
-            if recipe.frames.get() != 3 * u64::from(rate) || recipe.actual_hz.fract() != 0. || recipe.actual_hz < 1. {
-                return Err("Not a coherent history point");
-            }
-            MetricPlan::History {
-                bin: recipe.actual_hz as usize,
-            }
-        } else {
-            kind
-        };
-        let main = Arc::new(program.into_table());
-        let pink = pink.map(|q| Arc::new(q.into_table()));
-        let mut tables = vec![];
-        let mut schedule = vec![];
-        for i in 0..cell.repeats() {
-            let (table, treatment) = match &pink {
-                Some(alt) if i >= 3 => (alt, Treatment::LoudHistory),
-                Some(_) => (&main, Treatment::QuietHistory),
-                None => (&main, Treatment::Main),
-            };
-            let n = table.samples().len();
-            let offset = if cell == Single(Sync) { 0 } else { table.sync_frames() };
-            if n.checked_sub(offset).map(|f| f as u64) != Some(recipe.frames.get()) {
-                return Err("Inconsistent program coverage");
-            }
-            schedule.push(PlannedTake {
-                channel: 0,
-                digest: table.program_digest(),
-                interval: offset..n,
-                treatment,
-            });
-            tables.push(Arc::clone(table));
-        }
-        let q = FixedProgram {
-            id: plan,
-            tables,
-            schedule,
-            metric,
-            controls: ControlEvidence::default(),
-        };
-        q.validate(spec).ok_or("No bounded capture for format")?;
-        Ok((q, recipe))
-    }
     pub(super) fn next(&mut self) -> Option<Option<FixedProgram>> {
         if self.pending.is_some() {
             return None;
@@ -275,6 +187,12 @@ impl Journey {
         {
             return None;
         }
+        if matches!(
+            m.reading,
+            Reading::Quiet(_) | Reading::ToneGroup(None) | Reading::Column(None)
+        ) {
+            return self.accept_control(p, &ticket, &m);
+        }
         if matches!(&m.reading, Reading::UnqualifiedSweep) {
             if !matches!(r.cell, Cell::Single(Family::Sweep | Family::HarmonicSweep)) || m.receipts.len() != 3 {
                 return None;
@@ -306,6 +224,60 @@ impl Journey {
             missing.missing = self.missing;
             return Some(missing);
         }
+        if matches!(m.reading, Reading::TimeStep(None) | Reading::AttackRelease(None)) {
+            let attack = matches!(m.reading, Reading::AttackRelease(None));
+            let burst = r.cell == Cell::Single(Family::Burst);
+            let family = if attack {
+                Family::AttackRelease
+            } else if burst {
+                Family::Burst
+            } else {
+                Family::Step
+            };
+            if r.cell != Cell::Single(family)
+                || m.receipts.iter().any(|tr| {
+                    tr.first.epoch != p.spec.preparation
+                        || tr.first.clock_id != p.spec.pair.clock
+                        || tr.digest != r.program_digest
+                        || tr.body_frames != r.frames
+                })
+            {
+                return None;
+            }
+            let out = ResultPoint {
+                digest: r.program_digest,
+                run: p.spec.pair.run,
+                plan: p.spec.pair.plan,
+                receipt: p.spec.pair.take,
+                generation: p.spec.pair.generation,
+                session: ticket.point.run.get(),
+                ordinal: ticket.point.ordinal,
+                seed: r.seed,
+                frames: r.frames.get(),
+                hz: r.actual_hz,
+                peak: f64::from(r.level_cdbfs) / 100.,
+                count: m.receipts.len() as u32,
+                kind: if attack { 22 } else { 20 },
+                qualifier: u32::from(burst),
+                ..Default::default()
+            };
+            if !matches!(
+                self.session.unavailable(
+                    &ticket,
+                    if attack {
+                        "No resolved gain transition"
+                    } else {
+                        "No stable step or burst plateau"
+                    }
+                    .into()
+                ),
+                Advance::More | Advance::Complete
+            ) {
+                return None;
+            }
+            self.missing = self.missing.checked_add(1)?;
+            return Some(out);
+        }
         let mut proof = vec![];
         let mut takes = vec![];
         for trace in &m.receipts {
@@ -317,11 +289,15 @@ impl Journey {
             {
                 return None;
             }
-            let gain_db = trace.gain_db.filter(|x| x.is_finite())?;
-            takes.push(GridGainTake {
-                receipt: trace.id,
-                gain_db,
-            });
+            if !matches!(&m.reading, Reading::StaticGap(..)) {
+                let gain_db = trace.gain_db.filter(|x| x.is_finite())?;
+                takes.push(GridGainTake {
+                    receipt: trace.id,
+                    gain_db,
+                });
+            } else if trace.digest != r.program_digest || !matches!(r.cell, Cell::Static(..)) {
+                return None;
+            }
             proof.push(evidence(
                 &ticket,
                 trace.id,
@@ -343,15 +319,43 @@ impl Journey {
             frames: r.frames.get(),
             hz: r.actual_hz,
             peak: f64::from(r.level_cdbfs) / 100.,
-            count: takes.len() as u32,
+            count: m.receipts.len() as u32,
             ..Default::default()
         };
+        if let Reading::StaticGap(input, spread) = &m.reading {
+            let reason = if spread.is_some() { "UNSETTLED" } else { "NO QUIET REFERENCE" };
+            if !matches!(
+                self.session.unavailable(&ticket, reason.into()),
+                Advance::More | Advance::Complete
+            ) {
+                return None;
+            }
+            self.missing = self.missing.checked_add(1)?;
+            out.kind = 18;
+            out.measured_input = *input;
+            if let Some([min, max]) = *spread {
+                out.qualifier = 1;
+                out.low = min;
+                out.high = max;
+            }
+            return Some(out);
+        }
         let mut db = takes.iter().map(|g| g.gain_db).collect::<Vec<_>>();
         db.sort_by(f64::total_cmp);
         out.low = *db.first()?;
         out.high = *db.last()?;
         out.value = db[db.len() / 2];
         match (&m.reading, r.cell) {
+            (Reading::Column(Some(rows)), Cell::Single(f)) => {
+                let kind = match f {
+                    Family::Left => 32,
+                    Family::Right => 33,
+                    Family::Mid => 34,
+                    Family::Side => 35,
+                    _ => return None,
+                };
+                super::spectral::column(&mut out, rows, kind)?;
+            }
             (Reading::Sync { lag_samples }, Cell::Single(Family::Sync)) => {
                 if !lag_samples.is_finite() || self.delay.is_some() {
                     return None;
@@ -361,6 +365,20 @@ impl Journey {
                 out.value = *lag_samples;
                 out.low = *lag_samples;
                 out.high = *lag_samples;
+            }
+            (
+                Reading::ToneGroup(Some(tones)),
+                Cell::Single(f @ (Family::Harmonics18 | Family::Harmonics6 | Family::Thdn)),
+            ) => {
+                controls::pack(
+                    &mut out,
+                    tones,
+                    match f {
+                        Family::Harmonics18 => 27,
+                        Family::Harmonics6 => 28,
+                        _ => 30,
+                    },
+                )?;
             }
             (Reading::Orders(rows), Cell::Single(Family::HarmonicSweep)) => super::spectral::harmonics(&mut out, rows, 25)?,
             (
@@ -375,6 +393,14 @@ impl Journey {
                 out.sweep(observations, gain, 23)?;
                 super::spectral::sweep(&mut out, observations, gain, trace, *lag)?;
             }
+            (Reading::TimeStep(Some((overshoot, settling))), Cell::Single(Family::Step | Family::Burst)) => {
+                out.time_step(
+                    *overshoot,
+                    *settling,
+                    if r.cell == Cell::Single(Family::Burst) { 26 } else { 19 },
+                )?;
+            }
+            (Reading::AttackRelease(Some(trials)), Cell::Single(Family::AttackRelease)) => out.dynamic(trials, 21)?,
             (Reading::Pink(rows), Cell::Single(Family::Pink)) => {
                 if rows.ticket != self.owner || !rows.capture.iter().copied().eq(m.receipts.iter().map(|c| c.id)) {
                     return None;
@@ -389,25 +415,15 @@ impl Journey {
                     return None;
                 }
                 out.measured_input = g.measured_pre_peak_dbfs;
+                if let Cell::Gain(..) = r.cell {
+                    out.distortion(&g.thd, p.spec.pair.pre.host.rate)?;
+                }
                 out.kind = if matches!(r.cell, Cell::Gain(..)) { 11 } else { 12 };
             }
             (Reading::Levels { trials, true_peak }, Cell::Single(f))
                 if *true_peak == matches!(f, Family::TruePeak | Family::TruePeakPair) =>
             {
-                let mut gains = [0.; 3];
-                for (i, (a, b)) in trials.iter().enumerate() {
-                    let (pre, post) = if matches!(f, Family::TruePeak | Family::TruePeakPair) {
-                        (a.capture_true_peak_dbtp?, b.capture_true_peak_dbtp?)
-                    } else {
-                        (a.final_lufs_m?, b.final_lufs_m?)
-                    };
-                    gains[i] = post - pre;
-                }
-                if gains.iter().any(|x| !x.is_finite()) {
-                    return None;
-                }
-                gains.sort_by(f64::total_cmp);
-                [out.low, out.value, out.high] = gains;
+                out.levels(trials, p.spec.pair.pre.host.rate, &m)?;
                 out.kind = match f {
                     Family::TruePeak => 14,
                     Family::Loudness => 16,

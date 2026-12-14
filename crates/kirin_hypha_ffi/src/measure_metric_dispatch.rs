@@ -20,6 +20,12 @@ use std::num::NonZeroU64;
 pub enum MetricPlan<'a> {
     Sync,
     Pink,
+    TimeStep,
+    TimeBurst,
+    SilentReturn,
+    ToneGroup(bool),
+    Column(stereo::StereoStimulusAxis),
+    AttackRelease,
     Sweep,
     LogOrders,
     Impulse { hold: usize },
@@ -28,6 +34,7 @@ pub enum MetricPlan<'a> {
     Static { aperture: u32 },
     Dynamics { aperture: u32, step: usize },
     Grid(grid::GridKey),
+    StaticTone(grid::GridKey),
     Harmonics { bin: u32, orders: u16 },
     Imd { kind: imd::ImdDesignRecipe, peak: f64 },
     Fold { bin: u32, order: u32, peak: f64, ceiling: f64 },
@@ -59,10 +66,25 @@ pub struct ControlEvidence<'a> {
     pub oversampled: Option<NonZeroU64>,
 }
 
+#[path = "measure_step_repeats.rs"]
+mod steps;
+
+#[path = "measure_dynamic_repeats.rs"]
+mod timing_repeats;
+
+#[path = "measure_tone_group.rs"]
+mod tone_group;
+#[path = "measure_axis_repeats.rs"]
+mod axis;
 pub enum Reading {
+    Quiet(Option<([f64;3],harmonics::HarmonicFloor)>),
+    ToneGroup(Option<Vec<tone::Harmonics>>),
+    Column(Option<Vec<[f64;11]>>),
+    AttackRelease(Option<[[f64;4];3]>),
+    TimeStep(Option<([f64;3], Option<[f64;3]>)>),
     Sync { lag_samples:f64 },
     Pink(response::pink::PinkResponse),
-    Levels { trials:[(ProbeLevel,ProbeLevel);3], true_peak:bool },
+    Levels { trials:[[f64;4];3], true_peak:bool },
     UnqualifiedSweep,
     Sweep { observations: [QualifiedSweepObservation; 3], gain: Vec<response::RepeatedGain>, trace:Option<Vec<[Option<f64>;3]>>,lag:f64 },
     Orders(Vec<[tone::Repeatability;4]>),
@@ -72,6 +94,7 @@ pub enum Reading {
     Static(StaticStepReadback),
     Dynamics(dynamics::GainStepTiming,transition::GainTransition),
     Grid(grid::GridPoint),
+    StaticGap(f64, Option<[f64;2]>),
     Harmonics(harmonics::HarmonicReadback, tone::Harmonics),
     Imd(imd::ImdReadback),
     Fold(Vec<alias::AliasProductReadback>),
@@ -164,6 +187,30 @@ fn fold_channel(t: &VerifiedTake) -> alias::AliasCapture<'_> {
     alias::AliasCapture { receipt_id: t.id(), samples: &t.post }
 }
 
+
+fn measure_level_repeats(t:&VerifiedTake,rate:u32,peak:bool)->Option<[f64;4]>{
+    // Return no missing-as-zero slot: all four values are observed. For
+    // loudness use the integrated gate over the entire four-second body.
+    let layout=if t.sealed.channels()==1{LayoutId::Mono}else{LayoutId::Stereo};
+    let sent=if t.sealed.channels()==1{t.source().to_vec()}else{
+        t.pre.iter().zip(&t.right).flat_map(|(&l,&r)|[l,r]).collect()
+    };
+    let returned=&t.stereo_post;
+    let pre=capture_level(rate,layout,&sent).ok()?;
+    let post=capture_level(rate,layout,returned).ok()?;
+    let pair=if peak{
+        [pre.capture_true_peak_dbtp?,post.capture_true_peak_dbtp?,pre.sample_peak_dbfs?,post.sample_peak_dbfs?]
+    }else{
+        use kirin_measure::measure_probe_level::capture_integrated_level;
+        if t.source().len()!=rate as usize*4 || layout!=LayoutId::Stereo{return None}
+        let integrated=capture_integrated_level(rate,layout,&sent)?;
+        if (integrated+20.).abs()>=0.01 {return None}
+        [integrated,capture_integrated_level(rate,layout,returned)?,
+         pre.capture_true_peak_dbtp?,post.capture_true_peak_dbtp?]
+    };
+    pair.iter().all(|n| n.is_finite()).then_some(pair)
+}
+
 fn levels(t:&VerifiedTake,rate:u32)->Option<(ProbeLevel,ProbeLevel)>{
     let layout=if t.sealed.channels()==1{LayoutId::Mono}else{LayoutId::Stereo};
     let sent=if t.sealed.channels()==1{t.source().to_vec()}else{
@@ -174,10 +221,74 @@ fn levels(t:&VerifiedTake,rate:u32)->Option<(ProbeLevel,ProbeLevel)>{
 
 // A LEVEL × FREQ grid reports the fundamental gain of each real acquisition.
 // Broadband RMS would incorrectly include the contribution of distortion.
+// A 1 kHz static step is not a grid reading through the initial attack.
+// Use only the last 100 ms (ten 10 ms, whole-cycle windows), after checking
+// a disjoint post-tail interval from this capture. An unavailable source is
+// not zeroed, and no noise-floor estimate is borrowed from another take.
+fn quiet_reference(t:&VerifiedTake,rate:u32)->Option<usize>{
+    let tail=t.sealed.host_span()?;
+    let channels=t.sealed.channels();
+    let quiet=(rate/10) as usize;
+    let safety=t.end.checked_add(t.pilot.lag_samples().ceil() as i64)?
+        .checked_add(i64::from(rate))?.checked_add(quiet as i64)?;
+    if tail.end<safety || t.plan.interval.end!=usize::try_from(t.end.checked_sub(t.first.position)?).ok()? {return None;}
+    let pcm=t.sealed.samples()?;
+    let start=pcm.len().checked_sub(quiet.checked_mul(channels)?)?;
+    if pcm.get(start..)?.iter().any(|v| !v.is_finite() || v.abs()>=1e-5){return None}
+    Some(quiet)
+}
+
+fn static_window(t:&VerifiedTake)->Option<(StaticStepReadback,usize)> {
+    let rate=t.sealed.sample_rate_hz();
+    if rate%100!=0 || t.source().len()!=rate as usize || t.post.len()!=rate as usize{return None}
+    let quiet=quiet_reference(t,rate)?;
+    // -100 dBFS is an observed upper bound here, not a made-up noise trace.
+    let state=dynamics::read_static_step(t.source(),&t.post,rate/100,rate,-100.)?;
+    Some((state,t.source().len().checked_sub(quiet)?))
+}
+
+fn static_readback(takes:&[VerifiedTake],key:grid::GridKey,fs:f64) ->Option<Reading>{
+    if key.bin!=1000 || takes.len()!=3 {return None}
+    let pre=takes[0].source();
+    let input=10.*(2.*pre.iter().map(|v|f64::from(*v).powi(2)).sum::<f64>()/pre.len() as f64).log10();
+    if !input.is_finite() || (input-f64::from(key.input_mdbfs)/1000.).abs()>0.1{return None}
+    let (mut min,mut max)=(f64::INFINITY,f64::NEG_INFINITY);
+    let mut settled=true;
+    let mut start=None;
+    for t in takes {
+        let Some((result,offset))=static_window(t) else {return Some(Reading::StaticGap(input,None));};
+        if start.is_some_and(|before|before!=offset){return None}
+        start=Some(offset);
+        match result{
+            StaticStepReadback::Settled(g)=>{
+                min=min.min(g.output_rms_dbfs); max=max.max(g.output_rms_dbfs);
+            }
+            StaticStepReadback::Unsettled{min_output_dbfs,max_output_dbfs}=>{
+                settled=false;min=min.min(min_output_dbfs);max=max.max(max_output_dbfs);
+            }
+        }
+    }
+    if !settled {return Some(Reading::StaticGap(input,Some([min,max])))}
+    let start=start?;
+    let x=double(takes[0].source().get(start..)?);
+    let y=takes.iter().map(|t| double(&t.post[start..])).collect::<Vec<_>>();
+    let inputs=[0usize,1,2].map(|i|grid::GridTake{
+        capture_id: takes[i].id().get().into(), recipe_id: takes[i].safety.trial().route.plan.into(),
+        pre:&x,post:&y[i],quiet_post:None,
+    });
+    let point=grid::level_frequency_point(grid::GridKey{bin:100,..key},fs,inputs).ok()?;
+    Some(Reading::Grid(point))
+}
+
 pub(super) fn metric_gain(t:&VerifiedTake,metric:MetricPlan<'_>)->Option<f64>{
     let rate=t.sealed.sample_rate_hz();
     if let Some((bin,skip))=match metric {
         MetricPlan::Grid(k)=>Some((k.bin,0usize)),
+        MetricPlan::StaticTone(k) if k.bin==1000=>{
+            let (settled,offset)=static_window(t)?;
+            if !matches!(settled,StaticStepReadback::Settled(_)){return None}
+            Some((100,offset))
+        }
         MetricPlan::History{bin}=>Some((bin,2usize.checked_mul(rate as usize)?)),
         _=>None,
     }{
@@ -207,6 +318,29 @@ pub(super) fn analyse(recipe: &AnalysisRecipe<'_>, takes: &[VerifiedTake], c: &C
         Sync if n==4096 && takes.iter().all(|x|x.plan.interval==(0..4096)) =>
             repeated().map(|lag_samples|Reading::Sync{lag_samples}),
         Sync => None,
+        AttackRelease=>{
+            repeated()?;
+            Some(Reading::AttackRelease(timing_repeats::observe(takes,rate)))
+        }
+        Column(axis)=>{
+            let lag=repeated()?; Some(Reading::Column(c.floor.and_then(|q|axis::capture(takes,axis,rate,lag,q))))
+        }
+        SilentReturn => {
+            repeated()?;
+            Some(Reading::Quiet(tone_group::floor(takes,rate)))
+        }
+        ToneGroup(noise) => {
+            repeated()?;
+            Some(Reading::ToneGroup(tone_group::observe(takes,rate,noise,c.harmonic_floor)))
+        }
+        TimeBurst => {
+            repeated()?;
+            Some(Reading::TimeStep(steps::burst(takes,rate).map(|v|(v.percent,v.milliseconds))))
+        }
+        TimeStep => {
+            repeated()?;
+            Some(Reading::TimeStep(steps::observe(takes,rate).map(|v|(v.percent,v.milliseconds))))
+        }
         Pink => {
             repeated()?;
             let input=[0,1,2].map(|i| {
@@ -219,8 +353,9 @@ pub(super) fn analyse(recipe: &AnalysisRecipe<'_>, takes: &[VerifiedTake], c: &C
         Level | Peak if takes.len()==3 => {
             repeated()?;
             let [x,y,z]=takes else{return None;};
-            Some(Reading::Levels{trials:[levels(x,rate)?,levels(y,rate)?,levels(z,rate)?],
-                true_peak:matches!(recipe.metric,Peak)})
+            let peak=matches!(recipe.metric,Peak);
+            let read=|t|measure_level_repeats(t,rate,peak);
+            Some(Reading::Levels{trials:[read(x)?,read(y)?,read(z)?],true_peak:peak})
         }
         Peak => None,
         Sweep | LogOrders => {
@@ -254,6 +389,10 @@ pub(super) fn analyse(recipe: &AnalysisRecipe<'_>, takes: &[VerifiedTake], c: &C
                 recipe.safety.ticket(), [&runs[0],&runs[1],&runs[2]]
             ).ok()?;
             Some(Reading::Sweep { observations: runs,gain,trace,lag })
+        }
+        StaticTone(key) => {
+            repeated()?;
+            static_readback(takes,key,fs)
         }
         Grid(key) => {
             repeated()?;

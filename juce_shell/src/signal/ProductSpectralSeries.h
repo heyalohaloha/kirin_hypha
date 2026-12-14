@@ -44,8 +44,12 @@ inline void qualify (measure_face::AutoSnapshot& out)
     for (std::size_t i = 0; i < 31; ++i)
         if (stable (sweep.spectrum[i], pink.spectrum[i], sweep.selection.sampleRate / 131072.)) ++n;
     sweep.coherent = n > 0;
-    if (sweep.coherent) out.rows[1].origin = sweep.selection.origin;
-    else out.rows[1].origin = {};
+    if (sweep.coherent)
+    {
+        out.rows[1].origin = sweep.selection.origin;
+        out.rows[0].origin = sweep.selection.origin;
+    }
+    else { out.rows[1].origin = {}; out.rows[0].origin = {}; }
     if (n < 31 && out.rows[1].state.isEmpty()) out.rows[1].state = "PARTIAL";
 }
 inline void expose (const measure_face::AutoSnapshot& source, measure_face::SignalSnapshot& signal,
@@ -66,7 +70,7 @@ inline void expose (const measure_face::AutoSnapshot& source, measure_face::Sign
         line.revision = source.revision;
         line.metric = metric;
         line.unit = unit;
-        line.reference = juce::String::fromUTF8 (u8"ALIGNED τ");
+        line.reference = column == 8 ? "RAW" : (column == 9 ? "H1" : juce::String::fromUTF8 (u8"ALIGNED τ"));
         line.band = plan.segments[plan.focus].channel;
         for (std::size_t i = 0; i < (timeDomain ? 32u : 31u); ++i)
         {
@@ -85,6 +89,11 @@ inline void expose (const measure_face::AutoSnapshot& source, measure_face::Sign
                 if (! has (z, 1)) return;
                 bin.x = has (s, 1) ? s[1] : z[1];
                 bin.coherent = stable (s, z, plan.sampleRate / 131072.);
+                if (column == 9)
+                {
+                    bin.x = z[1];
+                    bin.coherent = bin.coherent && has (z, 32) && std::isfinite (z[9]);
+                }
                 if (! bin.coherent)
                 {
                     bin.missingReason = "NO QUALIFIED RESPONSE";
@@ -95,7 +104,7 @@ inline void expose (const measure_face::AutoSnapshot& source, measure_face::Sign
             if (! std::isfinite (bin.x) || (! line.bins.empty() && bin.x <= line.bins.back().x)) return;
             if (bin.coherent)
             {
-                bin.post = s[column];
+                bin.post = column == 9 ? z[9] : s[column];
                 if (! line.qualified) line.focus = line.bins.size();
                 line.qualified = true;
             }
@@ -106,6 +115,9 @@ inline void expose (const measure_face::AutoSnapshot& source, measure_face::Sign
     append (Metric::phaseRad, "rad", 3, false);
     append (Metric::delayMs, "ms", 4, false);
     append (Metric::impulse, "FS", 6, true);
+    append (Metric::phaseRad, "rad", 8, false);
+    append (Metric::responseDb, "dB", 7, false);
+    append (Metric::responseDb, "dB", 9, false);
     append (Metric::decay, "dB", 10, true);
 }
 

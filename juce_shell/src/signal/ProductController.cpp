@@ -1,5 +1,10 @@
 #include "../PluginProcessor.h"
 #include "HostBuffer.h"
+#include "ProductLevelSeries.h"
+#include "ProductToneGroup.h"
+#include "ProductStereoSeries.h"
+#include "ProductMeasurementSeries.h"
+#include "ProductAutoRows.h"
 #include "ProductSpectralSeries.h"
 #include "HyphaBuildIdentity.h"
 #if JUCE_WINDOWS
@@ -93,9 +98,30 @@ void exposeStaticSeries (const hypha::measure_face::AutoSnapshot& source,
             hypha::signal_product::spectral::expose (source, signal, *sweep);
         return;
     }
-    if (plan.recipeCode != 12 || plan.edited || ! plan.locked || ! source.revision) return;
+    if (plan.edited || ! plan.locked || ! source.revision) return;
     const auto* selected = source.lookup (plan.origin);
     if (! selected || ! sameSelection (plan, selected->selection) || ! selected->trial) return;
+    if (plan.recipeCode == 11)
+    {
+        hypha::signal_product::measured::levelGrid (source, signal, *selected);
+        return;
+    }
+    if (plan.recipeCode == 25 || plan.recipeCode == 27 || plan.recipeCode == 28)
+    {
+        hypha::signal_product::measured::harmonicSeries (source, signal, *selected);
+        return;
+    }
+    if (hypha::signal_product::matrix_read::axis (plan.recipeCode))
+    {
+        hypha::signal_product::matrix_read::expose (source, signal, *selected);
+        return;
+    }
+    if (plan.recipeCode != 12)
+    {
+        if (! hypha::signal_product::appendLevelSeries (signal, *selected, source.revision))
+            signal.results.clear();
+        return;
+    }
     ResultSeries series;
     series.origin = plan.origin;
     series.plan = plan.plan;
@@ -108,6 +134,16 @@ void exposeStaticSeries (const hypha::measure_face::AutoSnapshot& source,
     for (const auto& point : source.points)
     {
         const auto& s = point.selection;
+        if (s.recipeCode == 18 && ! point.measured && point.trial && point.measuredInput && std::isfinite (*point.measuredInput)
+            && s.origin.run == plan.origin.run && s.plan == plan.plan && s.sampleRate == plan.sampleRate
+            && s.buffer == plan.buffer && s.host == plan.host && s.format == plan.format)
+        {
+            SampleBin missing;
+            missing.x = *point.measuredInput;
+            missing.missingReason = point.varying ? "UNSETTLED" : "NO QUIET REFERENCE";
+            series.bins.push_back (missing);
+            continue;
+        }
         if (! point.selectable() || s.origin.run != plan.origin.run || s.recipeCode != 12 || s.plan != plan.plan
             || ! point.measuredInput || ! std::isfinite (*point.measuredInput) || ! point.trial || s.edited
             || s.sampleRate != plan.sampleRate || s.buffer != plan.buffer || s.host != plan.host || s.format != plan.format
@@ -126,6 +162,7 @@ void exposeStaticSeries (const hypha::measure_face::AutoSnapshot& source,
         }
         else
         {
+            bin.coherent = false;
             bin.missingReason = "VARYING";
         }
         series.bins.push_back (bin);
@@ -139,122 +176,7 @@ void exposeStaticSeries (const hypha::measure_face::AutoSnapshot& source,
     series.qualified = true;
     if (series.matches (plan)) signal.results.push_back (std::move (series));
 }
-// No result data crosses the realtime callback. The native registry hands
-// the owner of this POST an immutable, consumed point from its exact run.
-bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::signal_product::NativeResult& p,
-                 const hypha::signal_product::HostEvidence& host)
-{
-    using namespace hypha::measure_face;
-    if (! p.session || ! p.ordinal || ! p.plan || ! p.receipt || ! p.frames || ! p.count
-        || ! p.measured || p.measured > p.total || p.total > 16384 || p.missing > p.total - p.measured
-        || ! std::isfinite (p.peak) || p.peak > 0 || ! std::isfinite (p.hz) || ! std::isfinite (p.value)
-        || ! std::isfinite (p.low) || ! std::isfinite (p.high) || p.low > p.high || p.finished > 1
-        || std::none_of (p.digest.begin(), p.digest.end(), [] (auto v) { return v != 0; })) return false;
-    if (out.measured && (out.run != p.session || (p.kind != 24 && p.measured <= static_cast<std::uint32_t> (out.measured))
-        || (p.kind == 24 && p.measured != static_cast<std::uint32_t> (out.measured)))) return false;
-    if (! out.measured)
-    {
-        out.run = p.session;
-        out.rows.clear();
-        for (const auto* title : { "DELAY", "AMPLITUDE", "DYNAMICS", "DISTORTION", "STEREO", "LOUDNESS" })
-            out.rows.push_back ({ title, {}, juce::String::fromUTF8 (u8"—"), {}, {} });
-    }
-    if (out.rows.size() != 6) return false;
-    Selection selected;
-    selected.origin = { p.session, p.ordinal };
-    selected.host = juce::String::fromUTF8 (host.executable);
-    selected.format = host.wrapper == 1 ? "AU" : (host.wrapper == 2 ? "VST3" : "AAX");
-    selected.sampleRate = host.rate;
-    selected.buffer = host.buffer;
-    selected.plan = p.plan;
-    selected.locked = true;
-    selected.repeats = p.count;
-    selected.recipeCode = p.kind;
-    selected.programDigest = p.digest;
-    std::size_t row = 0;
-    juce::String unit, channel = "L/R";
-    auto wave = Wave::sine;
-    switch (p.kind)
-    {
-        case 24:
-            if (p.count != 3 || ! p.missing) return false;
-            out.rows[p.qualifier == 1 ? 3 : 1].origin = {};
-            out.rows[p.qualifier == 1 ? 3 : 1].reading.clear();
-            out.rows[p.qualifier == 1 ? 3 : 1].state = "NO INDEPENDENT FLOOR";
-            break;
-        case 25: selected.family = "HARMONIC SWEEP"; wave = Wave::sweep; row = 3; break;
-        case 23: selected.family = "SWEEP"; wave = Wave::sweep; row = 1; break;
-        case 10: selected.family = "SYNC"; wave = Wave::chirp; unit = " samples"; break;
-        case 11: selected.family = "LEVEL x FREQ"; row = 1; unit = " dB"; break;
-        case 12: selected.family = "STATIC"; row = 2; unit = " dB"; break;
-        case 13: selected.family = "PINK"; wave = Wave::pink; row = 1; break;
-        case 14: selected.family = "TRUE PEAK"; channel = "L"; row = 5; unit = " dB"; break;
-        case 15: // Never flatten two different conditioning paths into one editable segment.
-        {
-            if (p.count != 6 || p.qualifier > 6 || (p.qualifier & 3u) == 3u) return false;
-            auto& entry = out.rows[(p.qualifier & 4u) ? 2 : 1];
-            entry.origin = {};
-            const bool spread = (p.qualifier & 2u) != 0;
-            entry.state = spread ? "VARYING" : ((p.qualifier & 1u) ? "HISTORY" : "STABLE");
-            entry.reading = (spread ? (juce::String (p.low, 2) + " ... " + juce::String (p.high, 2))
-                                    : juce::String (p.value, 2)) + " dB";
-            break;
-        }
-        case 16: selected.family = "LOUDNESS"; wave = Wave::pink; row = 5; unit = " LU"; break;
-        case 17: selected.family = "TRUE PEAK PAIR"; wave = Wave::twoTone; row = 5; unit = " dB"; break;
-        default: return false;
-    }
-    if (p.kind != 15 && p.kind != 24)
-    {
-        selected.segments.push_back ({ wave, p.hz, 0., p.peak, p.frames, p.seed, channel });
-        if (! selected.usable() || out.lookup (selected.origin) != nullptr) return false;
-        const bool varying = p.kind != 10 && p.kind != 23 && p.high - p.low > 0.100000000001;
-        auto& entry = out.rows[row];
-        // Safety/Sync are diagnostic, never selectable signal recipes.
-        if (p.kind != 10) entry.origin = selected.origin;
-        entry.state = varying ? "VARYING" : "";
-        entry.reading = (varying ? (juce::String (p.low, 2) + " ... " + juce::String (p.high, 2))
-                                  : juce::String (p.value, 2)) + unit;
-        if (p.kind == 25)
-        {
-            entry.reading = hypha::signal_product::spectral::order (p);
-            if (! p.qualifier) { entry.state = "PARTIAL"; entry.origin = {}; }
-        }
-        if (p.kind == 23)
-        {
-            if (p.count != 3 || p.low < 0 || p.value < p.low || p.value > p.high || p.high < 1) return false;
-            entry.reading = "SWEEP " + juce::String (static_cast<int> (p.value)) + "/" + juce::String (static_cast<int> (p.high));
-            entry.state = "CHECKING";
-            entry.origin = {};
-        }
-        if (p.kind == 13)
-        {
-            if (p.value < 0. || p.value > 1. || p.qualifier > 3) return false;
-            entry.reading = juce::String::fromUTF8 (u8"min γ² ") + juce::String (p.value, 4);
-            entry.state = (p.qualifier & 1u) ? "NONLINEAR" : ((p.qualifier & 2u) ? "PARTIAL" : "");
-            if (p.qualifier != 0) entry.origin = {};
-        }
-        if (p.kind != 10)
-        {
-            ObservedPoint point { selected, p.value, p.low, p.high, true, true, false, varying };
-            if ((p.kind == 13 && p.qualifier) || p.kind == 23) point.coherent = false;
-            point.trial = p.receipt;
-            if (p.kind == 25 && ! p.qualifier) point.coherent = false;
-            if (p.kind == 23 || p.kind == 13 || p.kind == 25)
-                point.spectrum.assign (p.curve.begin(), p.curve.end());
-            if ((p.kind == 11 || p.kind == 12) && std::isfinite (p.measuredInput)) point.measuredInput = p.measuredInput;
-            out.points.push_back (std::move (point));
-            if (p.kind == 13) hypha::signal_product::spectral::qualify (out);
-        }
-    }
-    out.measured = static_cast<int> (p.measured);
-    out.decided = static_cast<int> (p.total);
-    out.stage = p.finished ? (p.missing ? SessionStage::stopped : SessionStage::complete)
-                           : (p.kind == 15 ? SessionStage::history : SessionStage::measuring);
-    out.status = p.finished ? (p.missing ? ("PARTIAL " + juce::String (p.missing)) : juce::String ("COMPLETE"))
-                            : juce::String ("CHECKING");
-    return true;
-}
+
 }
 void KirinHyphaProcessorBase::serviceProductSignal()
 {
@@ -339,11 +261,27 @@ void KirinHyphaProcessorBase::serviceProductSignal()
         {
             signal.status = result.status;
             result.revision = ++productSnapshotRevision;
+            hypha::signal_product::measured::reportTrends (result, point.kind, exposeStaticSeries);
         }
         return;
     }
     if (valid && ! request.automatic && productPlan && signalMeasureCallback.takeResult (point))
     {
+        if ((point.kind == 32 || point.kind == 36) && point.count == 3 && point.plan == productPlan->plan)
+        {
+            // One replayed axis by itself does not requalify the other three.
+            result.stage = Stage::stopped;
+            result.status = signal.status = point.kind == 36 ? "PARTIAL NO STEREO FLOOR" : "PARTIAL NEED MATCHED AXIS";
+            result.revision = ++productSnapshotRevision;
+            return;
+        }
+        if ((point.kind == 27 || point.kind == 31) && point.count == 3 && point.plan == productPlan->plan)
+        {
+            result.stage = point.kind == 31 ? Stage::stopped : Stage::complete;
+            result.status = signal.status = hypha::signal_product::toneLabel (point);
+            result.revision = ++productSnapshotRevision;
+            return;
+        }
         if (point.kind == 15 && point.count == 3 && point.plan == productPlan->plan)
         {
             result.stage = point.qualifier ? Stage::complete : Stage::stopped;
@@ -359,7 +297,39 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             result.revision = ++productSnapshotRevision;
             return;
         }
-        const bool varying = point.kind == 2;
+        if ((point.kind == 11 || point.kind == 12) && point.count == 3 && point.plan == productPlan->plan)
+        {
+            result.stage = point.kind == 12 ? Stage::stopped : Stage::complete;
+            result.status = signal.status = point.kind == 12 ? juce::String ("PARTIAL NO RESOLVED TRANSITION") : dynamicsLabel (point);
+            result.revision = ++productSnapshotRevision;
+            return;
+        }
+        if ((point.kind == 9 || point.kind == 10) && point.count == 3 && point.plan == productPlan->plan)
+        {
+            result.stage = point.kind == 10 ? Stage::stopped : Stage::complete;
+            juce::String info = "PARTIAL NO STABLE STEP";
+            if (point.kind == 9)
+            {
+                info = "STEP " + juce::String (point.value, 3) + " %";
+                if (point.qualifier == 1) info << " / " << juce::String (point.levels[0][1], 3) << " ms";
+                else info << " UNSETTLED";
+            }
+            result.status = signal.status = info;
+            result.revision = ++productSnapshotRevision;
+            return;
+        }
+        if (point.kind == 8 && point.count == 3 && point.plan == productPlan->plan && point.qualifier <= 1
+            && std::isfinite (point.low) && std::isfinite (point.high) && point.low <= point.high)
+        {
+            result.stage = Stage::stopped;
+            result.status = signal.status = point.qualifier
+                ? "PARTIAL UNSETTLED " + juce::String (point.low, 2) + " ... " + juce::String (point.high, 2) + " dBFS RMS"
+                : juce::String ("PARTIAL NO QUIET REFERENCE");
+            result.revision = ++productSnapshotRevision;
+            return;
+        }
+        const bool varying = point.kind == 2
+            || ((point.kind == 5 || point.kind == 6) && point.high - point.low > 0.100000000001);
         if (point.kind && point.kind <= 7 && std::isfinite (point.value)
             && point.count == productPlan->repeats && point.plan == productPlan->plan)
         {
@@ -374,12 +344,27 @@ void KirinHyphaProcessorBase::serviceProductSignal()
                 result.measured = result.decided = 1;
             }
             result.status = signal.status = varying
-                ? juce::String (point.low, 2) + " ... " + juce::String (point.high, 2) + " dB"
+                ? juce::String (point.low, 2) + " ... " + juce::String (point.high, 2) + (point.kind == 5 ? " LU" : " dB")
                 : juce::String (point.value, 2) + (point.kind == 4 ? " samples" : ((point.kind == 3 || point.kind == 5) ? " LU" : " dB"));
+            if ((point.kind == 1 || point.kind == 2) && productPlan->family == "LEVEL x FREQ")
+                result.status = signal.status = result.status + " / " + distortionLabel (point);
             if (point.kind == 7)
                 result.status = signal.status =
                     juce::String::fromUTF8 (u8"min γ² ") + juce::String (point.value, 4)
                     + ((point.qualifier & 1u) ? "  NONLINEAR" : ((point.qualifier & 2u) ? "  PARTIAL" : ""));
+            if ((point.kind == 5 || point.kind == 6) && point.qualifier <= 2 && productPlan->origin.valid())
+            {
+                auto* previous = result.lookup (productPlan->origin);
+                if (previous && sameSelection (previous->selection, *productPlan))
+                {
+                    auto recent = *previous;
+                    recent.trial = point.receipt; recent.levels = point.levels; recent.levelFocus = point.qualifier;
+                    recent.low = point.low; recent.high = point.high; recent.delta = point.value;
+                    recent.varying = point.high - point.low > 0.100000000001;
+                    signal.results.clear();
+                    if (! appendLevelSeries (signal, recent, productSnapshotRevision + 1)) signal.results.clear();
+                }
+            }
             if (! varying && ! productPlan->edited && productPlan->locked && productPlan->origin.valid())
                 if (const auto* old = result.lookup (productPlan->origin);
                     old && ! old->varying && sameSelection (old->selection, *productPlan)

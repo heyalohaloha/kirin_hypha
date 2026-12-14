@@ -1,0 +1,235 @@
+#pragma once
+#include "ProductSignalApi.h"
+#include <algorithm>
+
+namespace hypha::signal_product
+{
+inline juce::String dynamicsLabel (const NativeResult& p)
+{
+    const auto value = [&] (int n) {
+        if ((p.qualifier & (1u << n)) != 0)
+            return juce::String (p.levels[0][n], 2) + "..." + juce::String (p.levels[2][n], 2);
+        return juce::String (p.levels[1][n], 2);
+    };
+    return "63% / 10-90%  A " + value (0) + "/" + value (1) + " R " + value (2) + "/" + value (3) + " ms";
+}
+inline juce::String distortionLabel (const NativeResult& p)
+{
+    const auto& t = p.levels[0];
+    if (! std::isfinite (t[2]) || t[2] <= 0. || t[2] > 20000.) return {};
+    auto text = juce::String ("THD ");
+    switch (p.qualifier)
+    {
+        case 1: text << juce::String (t[0], 2) << " dB"; break;
+        case 2: text << juce::String (t[0], 2) << " ... " << juce::String (t[1], 2) << " dB"; break;
+        case 3: text << "BELOW FLOOR"; break;
+        case 4: text << "OUT OF RANGE"; break;
+        default: text << juce::String::fromUTF8 (u8"—"); break;
+    }
+    text << " / " << juce::String (t[2] / 1000., 2) << " kHz";
+    return text;
+}
+// No result data crosses the realtime callback. The native registry hands
+// the owner of this POST an immutable, consumed point from its exact run.
+inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::signal_product::NativeResult& p,
+                 const hypha::signal_product::HostEvidence& host)
+{
+    using namespace hypha::measure_face;
+    if (! p.session || ! p.ordinal || ! p.plan || ! p.receipt || ! p.frames || ! p.count
+        || ! p.measured || p.measured > p.total || p.total > 16384 || p.missing > p.total - p.measured
+        || ! std::isfinite (p.peak) || p.peak > 0 || ! std::isfinite (p.hz) || ! std::isfinite (p.value)
+        || ! std::isfinite (p.low) || ! std::isfinite (p.high) || p.low > p.high || p.finished > 1
+        || std::none_of (p.digest.begin(), p.digest.end(), [] (auto v) { return v != 0; })) return false;
+    const bool unsupported = p.kind == 18 || p.kind == 20 || p.kind == 22 || p.kind == 24 || p.kind == 31 || p.kind == 36;
+    if (out.measured && (out.run != p.session || (unsupported ? p.measured != static_cast<std::uint32_t> (out.measured)
+                                                            : p.measured <= static_cast<std::uint32_t> (out.measured)))) return false;
+    if (! out.measured)
+    {
+        out.run = p.session;
+        out.rows.clear();
+        for (const auto* title : { "DELAY", "AMPLITUDE", "DYNAMICS", "DISTORTION", "STEREO", "LOUDNESS" })
+            out.rows.push_back ({ title, {}, juce::String::fromUTF8 (u8"—"), {}, {} });
+    }
+    if (out.rows.size() != 6) return false;
+    SignalSelection selected;
+    selected.origin = { p.session, p.ordinal };
+    selected.host = juce::String::fromUTF8 (host.executable);
+    selected.format = host.wrapper == 1 ? "AU" : (host.wrapper == 2 ? "VST3" : "AAX");
+    selected.sampleRate = host.rate;
+    selected.buffer = host.buffer;
+    selected.plan = p.plan;
+    selected.locked = true;
+    selected.repeats = p.count;
+    selected.recipeCode = p.kind;
+    selected.programDigest = p.digest;
+    std::size_t row = 0;
+    juce::String unit, channel = "L/R";
+    auto wave = Wave::sine;
+    switch (p.kind)
+    {
+        case 24:
+            if (p.count != 3 || ! p.missing) return false;
+            out.rows[p.qualifier == 1 ? 3 : 1].origin = {};
+            out.rows[p.qualifier == 1 ? 3 : 1].reading.clear();
+            out.rows[p.qualifier == 1 ? 3 : 1].state = "NO INDEPENDENT FLOOR";
+            break;
+        case 32: case 33: case 34: case 35:
+            if (p.frames != 131072 || p.peak != -18. || p.count != 3 || ! p.qualifier || p.qualifier > 31) return false;
+            channel = p.kind == 32 ? "L" : p.kind == 33 ? "R" : p.kind == 34 ? "M" : "S";
+            selected.family = "STEREO"; wave = Wave::sweep; row = 4; break;
+        case 36:
+            if (p.count != 3 || ! p.missing) return false;
+            out.rows[4].origin = {};
+            out.rows[4].reading.clear(); out.rows[4].trend.clear();
+            out.rows[4].state = "NO QUALIFIED AXIS";
+            break;
+        case 25: selected.family = "HARMONIC SWEEP"; wave = Wave::sweep; row = 3; break;
+        case 23: selected.family = "SWEEP"; wave = Wave::sweep; row = 1; break;
+        case 10: selected.family = "SYNC"; wave = Wave::chirp; unit = " samples"; break;
+        case 11: selected.family = "LEVEL x FREQ"; row = 1; unit = " dB"; break;
+        case 12: selected.family = "STATIC"; row = 2; unit = " dB"; break;
+        case 13: selected.family = "PINK"; wave = Wave::pink; row = 1; break;
+        case 14: selected.family = "TRUE PEAK"; channel = "L"; row = 5; unit = " dB"; break;
+        case 15: // Never flatten two different conditioning paths into one editable segment.
+        {
+            if (p.count != 6 || p.qualifier > 6 || (p.qualifier & 3u) == 3u) return false;
+            auto& entry = out.rows[(p.qualifier & 4u) ? 2 : 1];
+            entry.origin = {};
+            const bool spread = (p.qualifier & 2u) != 0;
+            entry.state = spread ? "VARYING" : ((p.qualifier & 1u) ? "HISTORY" : "STABLE");
+            entry.reading = (spread ? (juce::String (p.low, 2) + " ... " + juce::String (p.high, 2))
+                                    : juce::String (p.value, 2)) + " dB";
+            break;
+        }
+        case 16: selected.family = "LOUDNESS"; wave = Wave::pink; row = 5; unit = " LU"; break;
+        case 27: case 28: selected.family = "HARMONICS"; row = 3; break;
+        case 29: case 30: case 31:
+            if (p.count != 3 || (p.kind == 31 && ! p.missing)) return false;
+            out.rows[3].origin = {};
+            out.rows[3].reading = hypha::signal_product::toneLabel (p);
+            out.rows[3].state = p.kind == 31 ? "PARTIAL" : (p.kind == 30 && p.qualifier == 2 ? "VARYING" : "");
+            break;
+        case 26: selected.family = "BURST"; wave = Wave::burst; row = 2; unit = " %"; break;
+        case 19: selected.family = "STEP"; wave = Wave::step; row = 2; unit = " %"; break;
+        case 21: selected.family = "ATTACK RELEASE"; wave = Wave::step; row = 2; unit = " ms"; break;
+        case 22:
+            if (p.count != 3 || ! p.missing) return false;
+            out.rows[2].origin = {};
+            out.rows[2].reading.clear();
+            out.rows[2].state = "NO RESOLVED TRANSITION";
+            break;
+        case 20:
+            if (p.count != 3 || ! p.missing) return false;
+            out.rows[2].origin = {};
+            out.rows[2].reading.clear();
+            out.rows[2].state = p.qualifier ? "NO STABLE BURST" : "NO STABLE STEP";
+            break;
+        case 18:
+        {
+            if (p.count != 3 || ! p.missing || p.qualifier > 1 || ! std::isfinite (p.measuredInput)) return false;
+            auto& entry = out.rows[2];
+            entry.origin = {};
+            entry.state = p.qualifier ? "UNSETTLED" : "NO QUIET REFERENCE";
+            entry.reading = p.qualifier ? juce::String (p.low, 2) + " ... " + juce::String (p.high, 2) + " dBFS RMS" : juce::String();
+            ObservedPoint missing;
+            missing.selection = selected;
+            missing.trial = p.receipt;
+            missing.measuredInput = p.measuredInput;
+            missing.varying = p.qualifier != 0;
+            out.points.push_back (std::move (missing));
+            break;
+        }
+        case 17: selected.family = "TRUE PEAK PAIR"; wave = Wave::twoTone; row = 5; unit = " dB"; break;
+        default: return false;
+    }
+    if (! unsupported && p.kind != 15 && p.kind != 29 && p.kind != 30)
+    {
+        selected.segments.push_back ({ wave, p.hz, 0., p.peak, p.frames, p.seed, channel });
+        if (! selected.usable() || out.lookup (selected.origin) != nullptr) return false;
+        const bool varying = p.kind == 21 ? p.qualifier != 0 : p.kind != 10 && p.kind != 23 && p.high - p.low > 0.100000000001;
+        auto& entry = out.rows[row];
+        // Safety/Sync are diagnostic, never selectable signal recipes.
+        if (p.kind != 10) entry.origin = selected.origin;
+        entry.state = varying ? "VARYING" : "";
+        entry.reading = (varying ? (juce::String (p.low, 2) + " ... " + juce::String (p.high, 2))
+                                  : juce::String (p.value, 2)) + unit;
+        if (p.kind == 27 || p.kind == 28)
+        {
+            entry.reading = hypha::signal_product::toneLabel (p);
+            if (p.qualifier != 1 && p.qualifier != 2) entry.origin = {};
+            entry.state = p.qualifier == 2 ? "VARYING" : "";
+        }
+        if (p.kind == 25)
+        {
+            entry.reading = hypha::signal_product::spectral::order (p);
+            if (! p.qualifier) { entry.state = "PARTIAL"; entry.origin = {}; }
+        }
+        if (p.kind == 23)
+        {
+            if (p.count != 3 || p.low < 0 || p.value < p.low || p.value > p.high || p.high < 1) return false;
+            entry.reading = "SWEEP " + juce::String (static_cast<int> (p.value)) + "/" + juce::String (static_cast<int> (p.high));
+            entry.state = "CHECKING";
+            entry.origin = {};
+        }
+        if (p.kind == 11)
+        {
+            auto& harmonics = out.rows[3];
+            harmonics.reading = distortionLabel (p);
+            harmonics.state = p.qualifier == 2 ? "VARYING" : "";
+            harmonics.origin = p.qualifier == 1 || p.qualifier == 2 ? selected.origin : PointId{};
+        }
+        if (p.kind == 21)
+        {
+            if (p.count != 3 || p.qualifier > 15) return false;
+            entry.reading = dynamicsLabel (p);
+            entry.state = p.qualifier ? "VARYING" : "";
+        }
+        if (p.kind == 19 || p.kind == 26)
+        {
+            if (p.count != 3 || p.qualifier > 1) return false;
+            entry.reading = (p.kind == 19 ? "STEP " : "BURST ") + entry.reading;
+            if (p.qualifier) entry.reading << " / " << juce::String (p.levels[0][1], 3) << " ms";
+            else entry.state = "UNSETTLED";
+        }
+        if (p.kind == 13)
+        {
+            if (p.value < 0. || p.value > 1. || p.qualifier > 3) return false;
+            entry.reading = juce::String::fromUTF8 (u8"min γ² ") + juce::String (p.value, 4);
+            entry.state = (p.qualifier & 1u) ? "NONLINEAR" : ((p.qualifier & 2u) ? "PARTIAL" : "");
+            if (p.qualifier != 0) entry.origin = {};
+        }
+        if (p.kind != 10)
+        {
+            ObservedPoint point { selected, p.value, p.low, p.high, true, true, false, varying };
+            if ((p.kind == 13 && p.qualifier) || p.kind == 23) point.coherent = false;
+            point.trial = p.receipt;
+            if (p.kind == 11)
+            {
+                point.levels = p.levels; point.levelFocus = p.qualifier;
+            }
+            if (p.kind == 14 || p.kind == 16 || p.kind == 17)
+            {
+                if (p.qualifier > 2) return false;
+                point.levels = p.levels;
+                point.levelFocus = p.qualifier;
+            }
+            if (p.kind == 25 && ! p.qualifier) point.coherent = false;
+            if ((p.kind == 27 || p.kind == 28) && p.qualifier != 1) point.coherent = false;
+            if (matrix_read::axis (p.kind)) point.coherent = false;
+            if (p.kind == 23 || p.kind == 13 || p.kind == 25 || p.kind == 27 || p.kind == 28 || matrix_read::axis (p.kind))
+                point.spectrum.assign (p.curve.begin(), p.curve.end());
+            if ((p.kind == 11 || p.kind == 12) && std::isfinite (p.measuredInput)) point.measuredInput = p.measuredInput;
+            out.points.push_back (std::move (point));
+            if (p.kind == 13) hypha::signal_product::spectral::qualify (out);
+            if (matrix_read::axis (p.kind)) matrix_read::qualify (out);
+        }
+    }
+    out.measured = static_cast<int> (p.measured);
+    out.decided = static_cast<int> (p.total);
+    out.stage = p.finished ? (p.missing ? SessionStage::stopped : SessionStage::complete)
+                           : (p.kind == 15 ? SessionStage::history : SessionStage::measuring);
+    out.status = p.finished ? (p.missing ? ("PARTIAL " + juce::String (p.missing)) : juce::String ("COMPLETE"))
+                            : juce::String ("CHECKING");
+    return true;
+}
+}

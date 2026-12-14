@@ -215,6 +215,8 @@ pub fn begin_auto(context: RunContext) -> Option<AutoSession> {
         state: Advance::More,
     })
 }
+#[path = "measure_auto_silence.rs"]
+mod silence;
 impl AutoSession {
     pub fn counts(&self) -> (usize, usize) {
         (self.completed.len(), self.queue.len())

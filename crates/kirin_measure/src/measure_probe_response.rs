@@ -311,7 +311,18 @@ fn response_bins(
             // The next qualified bin may start anew, but cannot connect the
             // display through this unproven half-turn.
             previous = (!gap).then_some(phase);
-            bin.gain_db = Some(20.0 * h.norm().log10());
+            // Remove the independent PRE and POST backgrounds in POWER,
+            // not by subtracting absolute amplitudes or complex waveforms.
+            // The 20 dB guard above precedes this operation on both sides.
+            // Ratio form avoids squaring a large transform or subtracting
+            // almost equal large values; a missing reference never becomes 0.
+            let correction = floors.map_or(0.0, |floor| {
+                let pre = (floor.source / (pre_norm / n as f64)).powi(2);
+                let post = (floor.capture / (post_norm / n as f64)).powi(2);
+                10.0 * ((1.0 - post) / (1.0 - pre)).log10()
+            });
+            let gain = 20.0 * h.norm().log10() + correction;
+            bin.gain_db = gain.is_finite().then_some(gain);
             bin.phase_radians = previous;
         }
         out.push(bin);

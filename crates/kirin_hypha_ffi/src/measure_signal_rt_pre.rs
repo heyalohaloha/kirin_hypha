@@ -229,7 +229,7 @@ pub fn apply_pre_block<Sample: ProbeOutputSample+Into<f64>>(
                     .gate
                     .observe_qualified_before_press(facts, &command.admission, observed);
             if command.signals.independent_floor.load(Ordering::Acquire) {
-                command.quiet.observe_pre(output.first().map(|x|&x[..]),facts,render_clock,command.binding.trial().route);
+                command.quiet.observe_pre(output.first().map(|x|&x[..]),output.get(1).map(|x|&x[..]),facts,render_clock,command.binding.trial().route);
             }
             command.signals.ready.store(ready, Ordering::Release);
             return WriteResult::PassThrough(Withhold::NotRequested);

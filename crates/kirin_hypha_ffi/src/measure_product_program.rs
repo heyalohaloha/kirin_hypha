@@ -44,6 +44,15 @@ impl Descriptor {
                 Cell::Gain(x, peak)
             }
             12 => Cell::Static(peak),
+            19 => Cell::Single(Family::Step),
+            26 => Cell::Single(Family::Burst),
+            27 => Cell::Single(Family::Harmonics18),
+            28 => Cell::Single(Family::Harmonics6),
+            32 => Cell::Single(Family::Left),
+            33 => Cell::Single(Family::Right),
+            34 => Cell::Single(Family::Mid),
+            35 => Cell::Single(Family::Side),
+            21 => Cell::Single(Family::AttackRelease),
             23 => Cell::Single(Family::Sweep),
             25 => Cell::Single(Family::HarmonicSweep),
             13 => Cell::Single(Family::Pink),
@@ -178,6 +187,7 @@ pub struct ResultPoint {
     pub qualifier: u32,
     pub digest: [u8; 32],
     pub measured_input: f64,
+    pub levels: [[f64; 5]; 3],
     pub curve: [[f64; 11]; 32],
 }
 
@@ -234,6 +244,111 @@ impl ResultPoint {
         Some(())
     }
 }
+
+impl ResultPoint {
+    pub(super) fn levels(
+        &mut self,
+        trials: &[[f64; 4]; 3],
+        rate: u32,
+        m: &crate::measure_display_ffi::recipes::ObservedMetrics,
+    ) -> Option<()> {
+        if self.count != 3 || !trials.iter().flatten().all(|v| v.is_finite()) {
+            return None;
+        }
+        let mut order = [0usize, 1, 2];
+        let change = |i: usize| trials[i][1] - trials[i][0];
+        order.sort_by(|a, b| change(*a).total_cmp(&change(*b)));
+        [self.low, self.value, self.high] = order.map(change);
+        if !(8_000..=384_000).contains(&rate) || m.receipts.len() != 3 {
+            return None;
+        }
+        let origin = m.receipts[0].body_first;
+        for (i, r) in m.receipts.iter().enumerate() {
+            let offset = r.body_first.checked_sub(origin)?;
+            if offset < 0 || (i != 0 && r.body_first <= m.receipts[i - 1].body_first) {
+                return None;
+            }
+            self.levels[i] = [
+                1000. * offset as f64 / f64::from(rate),
+                trials[i][0],
+                trials[i][1],
+                trials[i][2],
+                trials[i][3],
+            ];
+        }
+        self.qualifier = order[1] as u32;
+        Some(())
+    }
+}
+
+impl ResultPoint {
+    pub(super) fn time_step(&mut self, percent: [f64; 3], ms: Option<[f64; 3]>, kind: u32) -> Option<()> {
+        if !percent.iter().all(|x| x.is_finite() && *x >= 0.) || percent[0] > percent[1] || percent[1] > percent[2] {
+            return None;
+        }
+        self.kind = kind;
+        [self.low, self.value, self.high] = percent;
+        if let Some(times) = ms {
+            if !times.iter().all(|x| x.is_finite() && *x >= 0.) || times[0] > times[1] || times[1] > times[2] {
+                return None;
+            }
+            self.qualifier = 1;
+            self.levels[0][..3].copy_from_slice(&times);
+        }
+        Some(())
+    }
+}
+impl ResultPoint {
+    pub(super) fn dynamic(&mut self, times: &[[f64; 4]; 3], kind: u32) -> Option<()> {
+        if !times.iter().flatten().all(|x| x.is_finite() && *x > 0.) {
+            return None;
+        }
+        self.kind = kind;
+        for i in 0..4 {
+            let mut values = [times[0][i], times[1][i], times[2][i]];
+            values.sort_by(f64::total_cmp);
+            if i == 0 {
+                [self.low, self.value, self.high] = values;
+            }
+            for (j, value) in values.into_iter().enumerate() {
+                self.levels[j][i] = value;
+            }
+            let tolerance = if i < 2 { 0.1 } else { 1. };
+            if values[2] - values[0] > tolerance {
+                self.qualifier |= 1u32 << i;
+            }
+        }
+        Some(())
+    }
+}
+impl ResultPoint {
+    // Same three captures as gain. A missing harmonic, a numerical floor and
+    // a genuine observed 0 dB are different outcomes. No THD+N attribution.
+    pub(super) fn distortion(&mut self, reading: &Repeatability, rate: u32) -> Option<()> {
+        let band = (f64::from(rate) / 2.).min(20000.);
+        if !self.hz.is_finite() || self.hz < 20. || self.hz > band {
+            return None;
+        }
+        self.levels[0][2] = band;
+        self.qualifier = match *reading {
+            Repeatability::Measured { db, spread_db } if db.is_finite() && spread_db.is_finite() && spread_db >= 0. => {
+                self.levels[0][0] = db;
+                self.levels[0][1] = spread_db;
+                1
+            }
+            Repeatability::Varying { min_db, max_db } if min_db.is_finite() && max_db.is_finite() && min_db <= max_db => {
+                self.levels[0][0] = min_db;
+                self.levels[0][1] = max_db;
+                2
+            }
+            Repeatability::BelowFloor => 3,
+            Repeatability::OutOfRange => 4,
+            Repeatability::NotMeasured => 0,
+            _ => return None,
+        };
+        Some(())
+    }
+}
 fn read_result(owner: &KirinSignalTrialOwner) -> Option<ResultPoint> {
     let p = owner.product.as_ref()?;
     if owner.control.stopped {
@@ -275,20 +390,7 @@ fn read_result(owner: &KirinSignalTrialOwner) -> Option<ResultPoint> {
             out.value = *lag_samples;
         }
         Reading::Levels { trials, true_peak } if out.count == 3 => {
-            let mut values = [0.; 3];
-            for (i, (a, b)) in trials.iter().enumerate() {
-                let (pre, post) = match if *true_peak {
-                    (a.capture_true_peak_dbtp, b.capture_true_peak_dbtp)
-                } else {
-                    (a.final_lufs_m, b.final_lufs_m)
-                } {
-                    (Some(x), Some(y)) => (x, y),
-                    _ => return None,
-                };
-                values[i] = post - pre;
-            }
-            values.sort_by(f64::total_cmp);
-            [out.low, out.value, out.high] = values;
+            out.levels(trials, p.spec.pair.pre.host.rate, metrics)?;
             out.kind = if *true_peak { 6 } else { 5 };
         }
         Reading::Pink(rows) if out.count == 3 => {
@@ -298,10 +400,29 @@ fn read_result(owner: &KirinSignalTrialOwner) -> Option<ResultPoint> {
             out.pink(rows, 7)?;
         }
         Reading::UnqualifiedSweep if out.count == 3 => out.kind = 14,
+        Reading::Column(Some(rows)) if out.count == 3 => super::spectral::column(&mut out, rows, 32)?,
+        Reading::Column(None) if out.count == 3 => out.kind = 36,
+        Reading::ToneGroup(Some(tones)) if out.count == 3 => super::auto::controls::pack(&mut out, tones, 27)?,
+        Reading::ToneGroup(None) if out.count == 3 => out.kind = 31,
         Reading::Orders(rows) if out.count == 3 => super::spectral::harmonics(&mut out, rows, 15)?,
         Reading::Sweep { observations, gain, .. } if out.count == 3 => out.sweep(observations, gain, 13)?,
+        Reading::StaticGap(input, spread) if out.count == 3 => {
+            out.kind = 8;
+            out.measured_input = *input;
+            if let Some([min, max]) = *spread {
+                out.low = min;
+                out.high = max;
+                out.qualifier = 1;
+            }
+        }
+        Reading::TimeStep(Some((percent, settling))) if out.count == 3 => out.time_step(*percent, *settling, 9)?,
+        Reading::TimeStep(None) if out.count == 3 => out.kind = 10,
+        Reading::AttackRelease(Some(times)) if out.count == 3 => out.dynamic(times, 11)?,
+        Reading::AttackRelease(None) if out.count == 3 => out.kind = 12,
         Reading::Grid(g) if out.count == 3 => {
             out.hz = g.hz;
+            out.measured_input = g.measured_pre_peak_dbfs;
+            out.distortion(&g.thd, p.spec.pair.pre.host.rate)?;
             match g.gain {
                 Repeatability::Measured { db, .. } => {
                     out.kind = 1;
