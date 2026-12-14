@@ -20,6 +20,13 @@ inline void renderAppComparisonStates()
     using Snapshot = app_compare::PostAppSnapshot;
     using Phase = Snapshot::Phase;
     Snapshot view;
+    const auto writePreview = [&] (const juce::String& key, const juce::Image& rendered) {
+        const auto file = folder.getChildFile (key + ".png");
+        if (file.exists()) throw std::runtime_error ("APP preview already exists");
+        juce::FileOutputStream stream (file);
+        if (! stream.openedOk() || ! juce::PNGImageFormat().writeImageToStream (rendered, stream))
+            throw std::runtime_error ("APP preview write");
+    };
     const auto save = [&] (const juce::String& key) {
         entry.display (view);
         const auto rendered = entry.createComponentSnapshot (entry.getLocalBounds(), true, 2.f);
@@ -40,11 +47,7 @@ inline void renderAppComparisonStates()
         if (hearsApp ? app.getBlue() <= app.getRed() + 12 || app.getBlue() <= daw.getBlue() + 12
                      : daw.getRed() <= daw.getBlue() + 10 || daw.getRed() <= app.getRed() + 12)
             throw std::runtime_error ("APP preview wrong listening side");
-        const auto file = folder.getChildFile (key + ".png");
-        if (file.exists()) throw std::runtime_error ("APP preview already exists");
-        juce::FileOutputStream stream (file);
-        if (! stream.openedOk() || ! juce::PNGImageFormat().writeImageToStream (rendered, stream))
-            throw std::runtime_error ("APP preview write");
+        writePreview (key, rendered);
     };
     view.phase = Phase::idle; view.hostLive = true;
     save ("01-choose");
@@ -68,6 +71,11 @@ inline void renderAppComparisonStates()
         };
         if (marked ("reference-app-daw") == dawSignal || marked ("reference-app-app") == appSignal)
             throw std::runtime_error ("APP missing-source triangle");
+        // Preserve exactly the two frames whose triangle positions were checked above.
+        if (view.phase == Phase::matching && ! dawSignal && appSignal)
+            writePreview ("08-daw-play", image);
+        if (view.phase == Phase::listening && view.hearingApp && dawSignal && ! appSignal)
+            writePreview ("09-app-play", image);
     };
     indicators (false, true);
     indicators (true, false);
