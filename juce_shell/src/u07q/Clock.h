@@ -312,7 +312,10 @@ struct Passive
         if (tracing.load() && f.wrapper == 2) trace->observe (f, now, clock);
     }
 
-    bool read (Format& f, Word now, Word& render, AuxReport* report = nullptr) const noexcept
+    // why names the first failed condition so 703 can say which one.
+    // A block published after the caller took now is still fresh.
+    bool read (Format& f, Word now, Word& render, AuxReport* report = nullptr,
+               const char** why = nullptr) const noexcept
     {
         const auto before = sequence.load(), bits = shape.load(), when = tick.load();
         render = position.load();
@@ -320,8 +323,14 @@ struct Passive
               static_cast<std::uint32_t> ((bits >> 20) & 0xffff),
               static_cast<std::uint8_t> ((bits >> 36) & 15),
               static_cast<std::uint8_t> (bits >> 40), static_cast<std::uint8_t> (bits >> 48) };
-        const bool fresh = before && !(before & 1) && sequence.load() == before && f.valid()
-            && when && when <= now && now - when <= 500000000;
+        const char* failed = ! before ? "never processed"
+            : (before & 1) || sequence.load() != before ? "update in progress"
+            : ! f.valid() ? "format invalid"
+            : ! when ? "no tick"
+            : (when <= now ? now - when : when - now) > 500000000 ? "older than 0.5 s"
+            : nullptr;
+        if (why != nullptr) *why = failed;
+        const bool fresh = failed == nullptr;
         if (fresh && report != nullptr)
             *report = { static_cast<AuxiliaryClockSource> ((bits >> 56) & 63),
                         (bits & (Word (1) << 62)) != 0, (bits & (Word (1) << 63)) != 0, render == UINT64_MAX };

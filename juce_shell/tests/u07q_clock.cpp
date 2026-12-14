@@ -1,4 +1,5 @@
 #include "u07q/Clock.h"
+#include <string>
 using namespace hypha;
 using namespace hypha::u07q;
 int main()
@@ -23,6 +24,13 @@ int main()
     passive.publish (f, 100, clock);
     if (! passive.read (copy, 101, render) || render != 356 || ! f.same (copy)
         || copy.epoch != 2 || passive.read (copy, 500000101, render)) return 7;
+    // A block that lands after the reader took now is fresh, not "future".
+    const char* why = "unset";
+    if (! passive.read (copy, 99, render, nullptr, &why) || why != nullptr) return 35;
+    if (passive.read (copy, 500000101, render, nullptr, &why)
+        || std::string (why) != "older than 0.5 s") return 36;
+    Passive silent;
+    if (silent.read (copy, 101, render, nullptr, &why) || std::string (why) != "never processed") return 37;
     clock.auxiliary.samples = INT64_MAX;
     if (nativeClock (clock, f)) return 8;
     // REAPERD: no reader during a burst. Verify the surviving suffix,

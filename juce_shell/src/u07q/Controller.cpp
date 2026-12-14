@@ -291,7 +291,9 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
     if (revision.load() != seen || self.version.empty()) return refusal ("No current host identity");
     Format shapes[count] {};
     Word render[count] {};
-    if (! self.passive.read (shapes[post], time, render[post])) return refusal ("No fresh callback");
+    const char* stale = nullptr;
+    if (! self.passive.read (shapes[post], time, render[post], nullptr, &stale))
+        return juce::String (refusal ("No fresh callback: ")) + stale;
     const auto folder = evidenceRoot();
     if (folder == juce::File {}) return refusal ("Local evidence unavailable");
     if (choice == 703)
