@@ -84,3 +84,79 @@ impl AutoSession {
         self.unavailable(t, reason)
     }
 }
+
+impl AutoSession {
+    /// Passive view of an existing observation. This consumes no second
+    /// receipt, grants no replay, and cannot be exported as a gain in dB.
+    pub fn accept_load(
+        &mut self,
+        owner: MeasureTicket,
+        ordinal: u32,
+        source: PointId,
+        take: Id,
+        timing: crate::measure_processing_load::ProcessingLoadSummary,
+    ) -> Advance {
+        let cell = Cell::Single(Family::Cpu);
+        if owner != self.context.ticket
+            || self.next_cell() != Some(cell)
+            || self.cursor.checked_add(1) != Some(ordinal as usize)
+            || source.run != self.context.run
+            || source.ordinal >= ordinal
+            || !self.consumed.contains(&take)
+            || timing.observations != 200
+            || timing.frames != self.context.buffer_frames
+            || timing.sample_rate_hz != self.context.sample_rate
+            || timing.median_ms > timing.p99_ms
+            || [
+                timing.median_ms,
+                timing.p99_ms,
+                timing.median_budget_percent,
+                timing.p99_budget_percent,
+            ]
+            .iter()
+            .any(|v| !v.is_finite() || *v <= 0.)
+        {
+            return Advance::Rejected;
+        }
+        let Some(origin) = self.observation(source) else {
+            return Advance::Rejected;
+        };
+        let Some(proof) = origin.evidence.last().copied() else {
+            return Advance::Rejected;
+        };
+        if origin.recipe.cell != Cell::Single(Family::Pink)
+            || origin.evidence.len() != 3
+            || origin.receipts.len() != 3
+            || origin.receipts.last() != Some(&take)
+            || proof.receipt != take
+            || proof.point != source
+            || proof.plan != origin.recipe.plan
+            || proof.digest != origin.recipe.program_digest
+            || self.completed.contains_key(&ordinal)
+            || self.unavailable.contains_key(&ordinal)
+        {
+            return Advance::Rejected;
+        }
+        let mut context = origin.recipe.clone();
+        // Same exact program, not a new stimulus. Keep the original
+        // point on the proof; there are no independent audio receipts.
+        context.cell = cell;
+        self.completed.insert(
+            ordinal,
+            Observation {
+                recipe: context,
+                receipts: Vec::new(),
+                evidence: vec![proof],
+                values: vec![
+                    timing.median_ms,
+                    timing.p99_ms,
+                    timing.median_budget_percent,
+                    timing.p99_budget_percent,
+                    timing.observations as f64,
+                ],
+                history: None,
+            },
+        );
+        self.advance()
+    }
+}

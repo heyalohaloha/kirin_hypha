@@ -142,3 +142,142 @@ impl Journey {
         Ok((q, recipe))
     }
 }
+
+use kirin_measure::measure_processing_load::ProcessingLoadSummary;
+#[derive(Default)]
+pub(super) struct PassiveTiming {
+    // The third Pink acquisition is the sole reference, fixed in advance.
+    last: Option<(u64, Result<ProcessingLoadSummary, u8>)>,
+    source: Option<(u32, Id, ProcessingLoadSummary)>,
+    fault: u8,
+    accepted: Option<u32>,
+}
+
+impl Journey {
+    pub(in super::super) fn note_timing(&mut self, receipt: u64, timing: Result<ProcessingLoadSummary, u8>) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|t| t.recipe.cell == Cell::Single(Family::Pink))
+        {
+            self.timing.last = Some((receipt, timing));
+        }
+    }
+    pub(super) fn attach_timing(&mut self, out: &mut ResultPoint) {
+        self.timing.fault = 5;
+        self.timing.source = None;
+        let Some((id, load)) = self.timing.last.take() else {
+            return;
+        };
+        if out.count != 3 || out.kind != 13 || out.receipt != id {
+            return;
+        }
+        match load {
+            Ok(v)
+                if v.observations == 200
+                    && v.frames == self.first.pair.pre.host.buffer
+                    && v.sample_rate_hz == self.first.pair.pre.host.rate =>
+            {
+                let Some(take) = Id::new(id) else {
+                    return;
+                };
+                // Kind 13 normally owns only curve. Levels are a side
+                // observation, not eligible for replay or display on their own.
+                out.levels[0] = [
+                    v.median_ms,
+                    v.p99_ms,
+                    v.observations as f64,
+                    f64::from(v.frames),
+                    f64::from(v.sample_rate_hz),
+                ];
+                self.timing.source = Some((out.ordinal, take, v));
+                self.timing.fault = 0;
+            }
+            Err(code) => self.timing.fault = code,
+            _ => {}
+        }
+    }
+    fn accept_timing(&mut self) -> Option<bool> {
+        let Some((ordinal, receipt, s)) = self.timing.source.take() else {
+            return Some(false);
+        };
+        let source = session::PointId {
+            run: Id::new(self.first.pair.run)?,
+            ordinal,
+        };
+        match self.session.accept_load(self.owner, self.cursor, source, receipt, s) {
+            Advance::More | Advance::Complete => {
+                self.timing.accepted = Some(self.cursor);
+                Some(true)
+            }
+            Advance::Rejected => {
+                self.timing.fault = 5;
+                Some(false)
+            }
+            Advance::Stopped => None,
+        }
+    }
+    pub(super) fn timing_flags(&self, ordinal: u32) -> u32 {
+        // One event on the transition past CPU. Later refinements have
+        // a larger ordinal. The low 6 bits retain their previous meaning.
+        if let Some(index) = self.timing.accepted.filter(|&i| ordinal < i) {
+            return index << 9;
+        }
+        if self.gaps & 2 != 0 {
+            return u32::from(if self.timing.fault == 0 { 5 } else { self.timing.fault }) << 6;
+        }
+        0
+    }
+    pub(in super::super) fn next(&mut self) -> Option<Option<FixedProgram>> {
+        if self.pending.is_some() {
+            return None;
+        }
+        loop {
+            if self.session.state() == Advance::Complete {
+                return Some(None);
+            }
+            let cell = self.session.next_cell()?;
+            self.cursor = self.cursor.checked_add(1)?;
+            // Hard upper bound for one finite action. Refinement is generated
+            // exactly once by AutoSession, not by receipt callbacks.
+            if self.cursor > 16384 {
+                return None;
+            }
+            if cell == Cell::Single(Family::Cpu) && self.accept_timing()? {
+                continue;
+            }
+            match self.resolve(cell) {
+                Ok((q, r)) => {
+                    let t = self.session.next_recipe(r)?;
+                    if t.point.run.get() != self.first.pair.run || t.point.ordinal != self.cursor {
+                        return None;
+                    }
+                    self.pending = Some(t);
+                    return Some(Some(q));
+                }
+                Err(reason) => {
+                    self.gaps |= controls::reason(cell);
+                    let reason = if cell == Cell::Single(Family::Cpu) {
+                        match self.timing.fault {
+                            1 => "CPU STATE UNKNOWN OFFLINE",
+                            2 => "CPU STATE UNKNOWN THREAD",
+                            3 => "CPU STATE UNKNOWN LOOKAHEAD",
+                            4 => "CPU STATE UNKNOWN COUNT",
+                            _ => "CPU STATE UNKNOWN BLOCK",
+                        }
+                    } else {
+                        reason
+                    };
+
+                    self.missing = self.missing.checked_add(1)?;
+                    if !matches!(
+                        self.session.unavailable_before_prepare(cell, reason.into()),
+                        Advance::More | Advance::Complete
+                    ) {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+}

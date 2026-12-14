@@ -30,6 +30,7 @@ pub(super) struct Journey {
     cursor: u32,
     missing: u32,
     gaps: u32,
+    timing: resolver::PassiveTiming,
     noise: Option<(kirin_measure::measure_harmonics::HarmonicFloor, u32)>,
 }
 fn evidence(
@@ -124,6 +125,7 @@ impl Journey {
             cursor: 1,
             missing: 0,
             gaps: 0,
+            timing: Default::default(),
             noise: None,
         }))
     }
@@ -140,44 +142,6 @@ impl Journey {
             && self.ceiling == f64::from(p.limit) / 100.
     }
 
-    pub(super) fn next(&mut self) -> Option<Option<FixedProgram>> {
-        if self.pending.is_some() {
-            return None;
-        }
-        loop {
-            if self.session.state() == Advance::Complete {
-                return Some(None);
-            }
-            let cell = self.session.next_cell()?;
-            self.cursor = self.cursor.checked_add(1)?;
-            // Hard upper bound for one finite action. Refinement is generated
-            // exactly once by AutoSession, not by receipt callbacks.
-            if self.cursor > 16384 {
-                return None;
-            }
-            match self.resolve(cell) {
-                Ok((q, r)) => {
-                    let t = self.session.next_recipe(r)?;
-                    if t.point.run.get() != self.first.pair.run || t.point.ordinal != self.cursor {
-                        return None;
-                    }
-                    self.pending = Some(t);
-                    return Some(Some(q));
-                }
-                Err(reason) => {
-                    self.gaps |= controls::reason(cell);
-
-                    self.missing = self.missing.checked_add(1)?;
-                    if !matches!(
-                        self.session.unavailable_before_prepare(cell, reason.into()),
-                        Advance::More | Advance::Complete
-                    ) {
-                        return None;
-                    }
-                }
-            }
-        }
-    }
     pub(super) fn accept(&mut self, p: &ProductCapture, m: ObservedMetrics) -> Option<ResultPoint> {
         if !self.matches(p) || self.owner != m.ticket || p.binding.trial().route != m.route {
             return None;
@@ -419,6 +383,7 @@ impl Journey {
                     return None;
                 }
                 out.pink(rows, 13)?;
+                self.attach_timing(&mut out);
             }
             (Reading::Grid(g), Cell::Gain(..) | Cell::Static(..)) => {
                 if (g.hz - r.actual_hz).abs() > 1e-6 {
@@ -492,7 +457,7 @@ impl Journey {
         out.measured = done.try_into().ok()?;
         out.total = total.try_into().ok()?;
         out.missing = self.missing;
-        out.gaps = self.gaps | u32::from(self.session.hardware_status().is_some());
+        out.gaps = self.gaps | self.timing_flags(out.ordinal) | u32::from(self.session.hardware_status().is_some());
 
         out.finished = u32::from(self.session.state() == Advance::Complete);
         Some(())

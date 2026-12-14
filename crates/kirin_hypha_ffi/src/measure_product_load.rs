@@ -141,7 +141,7 @@ fn classify(blocks: &[CallbackLoad], fault: u8) -> Result<HostScheduling, u8> {
 /// Unknown scheduling yields no result; no fallback to display estimates.
 #[no_mangle]
 pub(super) unsafe extern "C" fn kirin_hypha_product_load_window(
-    owner: *const KirinSignalTrialOwner, blocks: *const CallbackLoad,
+    owner: *mut KirinSignalTrialOwner, blocks: *const CallbackLoad,
     stride: u32, count: u32, fault: u8, out: *mut LoadSummary, bytes: u32,
 ) -> bool {
     if stride as usize != size_of::<CallbackLoad>() || bytes as usize != size_of::<LoadSummary>()
@@ -150,9 +150,12 @@ pub(super) unsafe extern "C" fn kirin_hypha_product_load_window(
         return false;
     }
     catch_unwind(AssertUnwindSafe(|| {
-        let Some(p) = (unsafe { &*owner }).product.as_ref() else { return false };
+        let Some(p) = (unsafe { &mut *owner }).product.as_mut() else { return false };
         let records = unsafe { std::slice::from_raw_parts(blocks, count as usize) };
         let measured = classify(records, fault).and_then(|s| observe(p, records, s).ok_or(BLOCK));
+        if let Some(run) = p.phase.journey.as_mut() {
+            run.note_timing(p.spec.pair.take, measured);
+        }
         let result = match measured {
             Ok(s) => LoadSummary {
                 median_ms: s.median_ms, p99_ms: s.p99_ms,

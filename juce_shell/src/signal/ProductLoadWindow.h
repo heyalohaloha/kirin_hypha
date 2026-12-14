@@ -20,7 +20,7 @@ struct LoadSummary
     Word observed {}, reason {};
 };
 static_assert (sizeof (CallbackLoad) == 88 && sizeof (LoadSummary) == 48);
-extern "C" bool kirin_hypha_product_load_window (const KirinSignalTrialOwner*, const CallbackLoad*,
+extern "C" bool kirin_hypha_product_load_window (KirinSignalTrialOwner*, const CallbackLoad*,
     std::uint32_t, std::uint32_t, std::uint8_t, LoadSummary*, std::uint32_t) noexcept;
 class ProductLoadWindow final
 {
@@ -103,7 +103,7 @@ public:
         closed.store (n + 1, std::memory_order_release);
     }
     // Non-RT only, after reclamation and the independent quiet witness.
-    bool summarize (const KirinSignalTrialOwner* owner, LoadSummary& result) const noexcept
+    bool summarize (KirinSignalTrialOwner* owner, LoadSummary& result) const noexcept
     {
         const auto count = closed.load (std::memory_order_acquire);
         const auto failure = broken.load (std::memory_order_acquire);

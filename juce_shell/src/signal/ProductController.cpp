@@ -40,7 +40,7 @@ Selection offeredPlan (const hypha::signal_product::HostEvidence& host, bool lev
 bool describe (const Selection& plan, const hypha::signal_product::HostEvidence& host,
                hypha::signal_product::RunSpec& request)
 {
-    if (plan.recipeCode == 10 || ! plan.usable() || plan.sampleRate != host.rate || plan.buffer != host.buffer
+    if (plan.recipeCode == 10 || plan.recipeCode == 44 || ! plan.usable() || plan.sampleRate != host.rate || plan.buffer != host.buffer
         || plan.segments.size() != 1 || plan.focus || plan.calibration
         || plan.host != juce::String::fromUTF8 (host.executable)
         || plan.format != (host.wrapper == 1 ? "AU" : (host.wrapper == 2 ? "VST3" : "AAX"))) return false;
@@ -94,6 +94,7 @@ void exposeStaticSeries (const hypha::measure_face::AutoSnapshot& source,
     if (plan.edited || ! plan.locked || ! source.revision) return;
     const auto* selected = source.lookup (plan.origin);
     if (! selected || ! sameSelection (plan, selected->selection) || ! selected->trial) return;
+    if (plan.recipeCode == 44) return hypha::signal_product::exposeLoad (source, signal, *selected);
     if (plan.recipeCode == 23) return hypha::signal_product::spectral::expose (source, signal, *selected);
     if (plan.recipeCode == 13) return hypha::signal_product::spectral::pinkSeries (source, signal, *selected);
     if (plan.recipeCode == 10) return hypha::signal_product::measured::roundtrip (source, signal, *selected);
@@ -458,7 +459,7 @@ bool KirinHyphaProcessorBase::requestProductMeasurement (const hypha::measure_fa
 {
     if (! messageThread() || role != Role::Post || ! request.generation || productRequested
         || request.generation != signalUserGeneration() || request.automatic != (measureModePreference() == 0)
-        || (! request.automatic && (! request.signal || ! productPlan || productPlan->recipeCode == 10 || ! sameSelection (*request.signal, *productPlan)))
+        || (! request.automatic && (! request.signal || ! productPlan || productPlan->recipeCode == 10 || productPlan->recipeCode == 44 || ! sameSelection (*request.signal, *productPlan)))
         || (request.automatic && request.signal)) return false;
     if (! handleSignalUserAction (hypha::signal_measure::NativeCallback::UserAction::start, request.generation))
         return false;

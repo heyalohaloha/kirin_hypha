@@ -5,6 +5,69 @@
 
 namespace hypha::signal_product
 {
+inline bool validLoad (const hypha::measure_face::ObservedPoint& p)
+{
+    if (! p.trial || ! p.levels || ! p.measured || ! p.selection.usable() || p.selection.edited
+        || ! p.selection.locked || p.selection.repeats != 3 || p.selection.segments.size() != 1
+        || p.selection.segments.front().wave != hypha::measure_face::Wave::pink) return false;
+    const auto& time = p.levels->front();
+    return std::isfinite (time[0]) && time[0] > 0. && std::isfinite (time[1]) && time[1] >= time[0]
+        && time[2] == 200. && time[3] == p.selection.buffer && time[4] == p.selection.sampleRate;
+}
+
+// This is the same third Pink take, not a second play or a second audio capture.
+// CPU observes host intervals, not the coherence of the transfer estimate.
+inline bool acceptLoad (measure_face::AutoSnapshot& out, std::uint32_t ordinal)
+{
+    using namespace measure_face;
+    const ObservedPoint* pink = nullptr;
+    for (const auto& entry : out.points)
+    {
+        const auto& origin = entry.selection.origin;
+        if (origin.ordinal == ordinal || origin.run != out.run || entry.selection.recipeCode == 44) return false;
+        if (entry.selection.recipeCode != 13) continue;
+        if (pink || ! origin.valid() || origin.ordinal >= ordinal || ! validLoad (entry)) return false;
+        pink = &entry;
+    }
+    if (! pink) return false;
+    ObservedPoint cpu;
+    cpu.selection = pink->selection;
+    cpu.selection.origin.ordinal = ordinal;
+    cpu.selection.family = "CPU";
+    cpu.selection.recipeCode = 44;
+    cpu.levels = pink->levels;
+    cpu.trial = pink->trial;
+    cpu.measured = cpu.coherent = true;
+    cpu.delta = cpu.low = cpu.levels->front()[0];
+    cpu.high = cpu.levels->front()[1];
+    out.points.push_back (std::move (cpu));
+    return true;
+}
+
+inline void exposeLoad (const measure_face::AutoSnapshot& out, measure_face::SignalSnapshot& signal,
+                        const measure_face::ObservedPoint& p)
+{
+    using namespace measure_face;
+    if (out.stage != SessionStage::complete || ! validLoad (p) || p.selection.recipeCode != 44) return;
+    for (int i = 0; i < 2; ++i)
+    {
+        ResultSeries line;
+        line.origin = p.selection.origin;
+        line.plan = p.selection.plan;
+        line.revision = out.revision;
+        line.metric = Metric::load;
+        line.unit = "ms"; line.reference = i == 0 ? "P50" : "P99"; line.band = "CHAIN";
+        line.trial = p.trial;
+        line.qualified = true;
+        SampleBin block;
+        block.x = p.selection.buffer;
+        block.post = p.levels->front()[static_cast<size_t> (i)];
+        block.coherent = true;
+        line.bins.push_back (std::move (block));
+        signal.results.push_back (std::move (line));
+    }
+}
+
 inline juce::String dynamicsLabel (const NativeResult& p)
 {
     const auto value = [&] (int n) {
@@ -45,10 +108,14 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
     const bool waiting = p.kind >= 37 && p.kind <= 39;
     const bool limitedFloor = (p.gaps & 32u) != 0;
     if (limitedFloor && p.kind != 23 && p.kind != 25 && ! matrix_read::axis (p.kind)) return false;
-    if ((p.gaps & ~63u) || (! waiting && p.projectionCount)) return false;
+    const auto loadOrdinal = p.gaps >> 9;
+    const auto reason = (p.gaps >> 6) & 7u;
+    if (reason > 5u || (reason != 0) != ((p.gaps & 2u) != 0)
+        || (loadOrdinal && (reason || loadOrdinal <= p.ordinal || loadOrdinal > p.total))
+        || (! waiting && p.projectionCount)) return false;
     const bool unsupported = waiting || p.kind == 18 || p.kind == 20 || p.kind == 22 || p.kind == 24 || p.kind == 31 || p.kind == 36;
-    if (out.measured && (out.run != p.session || (unsupported ? p.measured != static_cast<std::uint32_t> (out.measured)
-                                                            : p.measured <= static_cast<std::uint32_t> (out.measured)))) return false;
+    const auto previous = static_cast<std::uint32_t> (out.measured) + (loadOrdinal ? 1u : 0u);
+    if (out.measured && (out.run != p.session || (unsupported ? p.measured != previous : p.measured <= previous))) return false;
     if (! out.measured)
     {
         upperBounds.clear();
@@ -235,6 +302,7 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
                 point.levels = p.levels;
             }
             if (p.kind >= 40 && p.kind <= 42 && ! measured::collectResidual (point, p)) return false;
+            if (p.kind == 13 && p.levels[0][2] == 200.) point.levels = p.levels;
             if (p.kind == 11)
             {
                 point.levels = p.levels; point.levelFocus = p.qualifier;
@@ -258,6 +326,7 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
             if (matrix_read::axis (p.kind)) matrix_read::qualify (out);
         }
     }
+    if (loadOrdinal && ! acceptLoad (out, loadOrdinal)) return false;
     out.measured = static_cast<int> (p.measured);
     out.decided = static_cast<int> (p.total);
     // A terminal, fully accounted journey is distinct from a user stop.
@@ -268,7 +337,8 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
                             : juce::String ("CHECKING");
     if (p.finished || waiting)
     {
-        if (p.finished && (p.gaps & 2u)) out.status << "  CPU STATE UNKNOWN";
+        static constexpr const char* faults[] { "", "OFFLINE", "THREAD", "LOOKAHEAD", "COUNT", "BLOCK" };
+        if (p.finished && reason) out.status << "  CPU STATE UNKNOWN " << faults[reason];
         if (p.finished && (p.gaps & 1u)) out.status << "  HW UNCALIBRATED";
         if (p.gaps & 28u)
         {
@@ -307,6 +377,7 @@ inline void resultLinks (measure_face::AutoSnapshot& view, const std::vector<Flo
             case 40: title = "SMPTE"; break;
             case 41: title = "TWIN"; break;
             case 42: title = "FOLD"; break;
+            case 44: title = "CPU"; break;
             default: continue;
         }
         if (view.lookup (plan.origin) != &p
@@ -323,7 +394,8 @@ inline void resultLinks (measure_face::AutoSnapshot& view, const std::vector<Flo
         InventoryEntry link;
         link.origin = plan.origin;
         link.title = title;
-        if (plan.recipeCode == 10) link.state = "UNCALIBRATED";
+        if (plan.recipeCode == 44) link.state = "P50  n=200";
+        else if (plan.recipeCode == 10) link.state = "UNCALIBRATED";
         else if (p.varying) link.state = "VARYING";
         link.reading = juce::String (*focus.post, 3) + " " + line.unit;
         view.rows.push_back (std::move (link));

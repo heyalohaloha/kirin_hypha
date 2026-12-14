@@ -455,7 +455,7 @@ impl AutoSession {
         let result = self.completed.get(&point.ordinal)?;
         if matches!(
             result.recipe.cell,
-            Cell::Single(Family::Safety | Family::Sync)
+            Cell::Single(Family::Safety | Family::Sync | Family::Cpu)
         ) {
             return None;
         }
