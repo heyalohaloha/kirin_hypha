@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HyphaKirinPopupMenu.h"
 #include "HyphaLanguage.h"
 #include "HyphaTextButton.h"
 #include "HyphaTheme.h"
@@ -130,6 +131,8 @@ private:
     {
         if (! active()) return;
         juce::PopupMenu items;
+        // The default look draws Japanese as boxes on Windows (12-15 photo); use the shared menu font.
+        items.setLookAndFeel (&kirin_popup::appearance());
         items.addItem (1, hypha::i18n::tr ("Choose another app"), state.twoMix);
         items.addItem (2, hypha::i18n::tr ("End comparison"));
         const auto owner = juce::Component::SafePointer<AppEntry> (this);
