@@ -223,6 +223,29 @@ void verifyObservatoryCaptureContract (
         KIRIN_OBSERVATORY_CAPTURE_REQUIRE (capture.getWidth() == dimensions.first);
         KIRIN_OBSERVATORY_CAPTURE_REQUIRE (capture.getHeight() == dimensions.second);
         KIRIN_OBSERVATORY_CAPTURE_REQUIRE (capture.getBounds().contains (body));
+
+        // The 300% SPACE editor has a measured MONO SUM. Vary only that
+        // curve, holding time, history, scatter, balance and correlation
+        // fixed. A heading or a history strip alone cannot pass.
+        const auto mono = [&] (float loss)
+        {
+            observatory::View space (observatory::Role::post);
+            space.setSize (900, 600);
+            space.setDomain (observatory::Domain::space);
+            auto frame = activeFrame;
+            frame.meter.mono_sum_band_count = static_cast<uint8_t> (KIRIN_MONO_SUM_BAND_COUNT);
+            for (auto& db : frame.meter.mono_sum_db) db = -6.0f;
+            space.setObservatoryFrame (frame, true);
+            // Reusing the same observation time prevents a new history row.
+            for (auto& db : frame.meter.mono_sum_db) db = loss;
+            space.setObservatoryFrame (frame, true);
+            return space.createCaptureImage (dimensions.first, dimensions.second,
+                                             false, "2026-09-01 00:00:00", "0.1.0");
+        };
+        const auto shallow = mono (-1.0f);
+        const auto deep = mono (-16.0f);
+        KIRIN_OBSERVATORY_CAPTURE_REQUIRE (differentPixels (
+            shallow.getClippedImage (body), deep.getClippedImage (body)) > 200);
     }
     post.setGuide ("MASKING PRIVATE", "3150-3700 HZ", true);
     const auto defaultPrivate = post.createCaptureImage (
