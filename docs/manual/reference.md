@@ -87,10 +87,10 @@ with the minus button.
 Targets saved by an earlier version while C was selected remain available in B's list when the project is reopened.
 
 Only one role sounds at a time. The A/B/C/V buttons change the sound; pages within Reference change only the
-display. Switching from REFERENCE to another meter page, such as LEVEL, returns to A and cancels pending
-playback: B, C and V fade to A, and an APP comparison stops. The B, C and V selections remain
-(choose the app again after returning to A),
-and reopening Reference does not start playback. Blind keeps its existing exit behavior. Choosing a different
+display. When you leave REFERENCE, B, C and V fade back to A. Their selections remain, but
+pending playback is canceled. Reopening REFERENCE does not restart them. APP behaves differently:
+if you are listening to the app, it keeps playing. If Hypha is still matching levels, the ring
+pauses until you return. Blind keeps its existing exit behavior. Choosing a different
 Check, Cue or Version changes only that role: if it was playing, it fades to A and plays the new choice with a new
 MATCH as soon as it is ready; the other roles keep playing. Choosing a different B song keeps the current song
 playing while the new one prepares, then crosses directly to it with its own MATCH, without passing through A.
@@ -101,13 +101,18 @@ Receiving or restoring settings never starts a role.
 
 **Compare your mix with another app.** Use POST on the full mix in **2MIX**. APP is unavailable
 in **TRACK**. In REFERENCE, play your mix and the other app, click **+** next to **DAW**, then
-choose the app. Keep both playing for about 10 seconds while Hypha matches the levels.
+choose the app. The ring advances while both sides have audio, usually for about 10 seconds.
+If you see **▶**, start playback on that side. The ring resumes where it paused.
 When the ring fills, Hypha switches to the app. Click **DAW** or **APP** to switch back and
 forth without matching again. The lit side shows what you're hearing.
 
-Click **DAW** or leave REFERENCE during matching to cancel it. Click **APP** to start matching
-again with the same app. Use **▾** to choose another app or end the comparison. If **▶** appears
-next to **DAW**, start playback in the DAW. For **!**, hover over the button for details.
+An orange dot on **APP** means Hypha is limiting the app's playback level. Hypha turns loud
+passages down and eases back up. If matching would require a boost or exceed the true peak
+limit, Hypha plays the app at the highest safe level instead. The two sides may differ in level.
+
+Click **DAW** during matching to cancel it. Click **APP** to start matching again with the
+same app. Use **▾** to choose another app or end the comparison. If you see **!**, hover over
+the button for details.
 Check that the app is still open and that audio capture is allowed. Protected audio cannot be compared.
 
 **Level matching.** B and V follow A: every second Hypha measures A's gated loudness over the last
