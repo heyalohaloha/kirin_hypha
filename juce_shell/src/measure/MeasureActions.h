@@ -94,9 +94,12 @@ public:
         const auto& old = measurement.signal;
         const auto sameResult = [] (const auto& a, const auto& b) {
             return a.origin == b.origin && a.plan == b.plan && a.revision == b.revision && a.trial == b.trial
-                && a.qualified == b.qualified && a.metric == b.metric && a.focus == b.focus;
+                && a.qualified == b.qualified && a.metric == b.metric && a.focus == b.focus
+                && a.unit == b.unit && a.reference == b.reference && a.band == b.band;
         };
-        if (std::equal (old.results.begin(), old.results.end(), next.results.begin(), next.results.end(), sameResult)
+        if (old.phaseComparison.has_value() == next.phaseComparison.has_value()
+            && (! old.phaseComparison || same (*old.phaseComparison, *next.phaseComparison))
+            && std::equal (old.results.begin(), old.results.end(), next.results.begin(), next.results.end(), sameResult)
             && old.viewingPlan == next.viewingPlan && same (old.selection, next.selection)
             && std::equal (old.plans.begin(), old.plans.end(), next.plans.begin(), next.plans.end(), same))
         {
@@ -176,6 +179,7 @@ private:
     bool hasResultSeries() const
     {
         const auto& s = measurement.signal;
+        if (s.phaseComparison) return s.hasPhasePair();
         return ! s.results.empty() && s.results.front().matches (s.selection)
             && s.results.front().metric == measure_face::Metric::phaseRad && s.results.front().unit == "rad";
     }

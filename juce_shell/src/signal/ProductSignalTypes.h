@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <cmath>
 #include <optional>
@@ -116,6 +117,28 @@ struct SignalSnapshot
     bool viewingPlan { true };
     juce::String status;
     std::vector<ResultSeries> results;
+    // Worker supplies a separately pinned, verified chain. Never infer one from a neighbour.
+    std::optional<SignalSelection> phaseComparison;
+    bool hasPhasePair() const noexcept
+    {
+        if (! phaseComparison || results.size() != 2) return false;
+        const auto& a = results[0];
+        const auto& b = results[1];
+        return a.matches (selection) && b.matches (*phaseComparison)
+            && a.metric == Metric::phaseRad && b.metric == a.metric && a.unit == "rad" && b.unit == a.unit
+            && a.band == b.band && a.reference == b.reference
+            && (! (a.origin == b.origin) || a.trial != b.trial)
+            && selection.locked && phaseComparison->locked
+            && selection.sampleRate == phaseComparison->sampleRate
+            && selection.calibration == phaseComparison->calibration
+            && selection.buffer == phaseComparison->buffer && selection.repeats == phaseComparison->repeats
+            && selection.family == phaseComparison->family && selection.segments.size() == phaseComparison->segments.size()
+            && std::equal (selection.segments.begin(), selection.segments.end(), phaseComparison->segments.begin(),
+                [] (const auto& x, const auto& y) {
+                    return x.wave == y.wave && x.hz == y.hz && x.endHz == y.endHz && x.frames == y.frames
+                        && x.seed == y.seed && x.channel == y.channel && x.peakDbfs == y.peakDbfs;
+                });
+    }
 };
 struct ProductRequest
 {

@@ -167,6 +167,36 @@ inline void renderMeasurePanels (observatory::View& view)
         KIRIN_REQUIRE (! stale.matches (result.selection));
         view.setSignalSnapshot (result);
         save ("03-phase");
+        auto pair = result;
+        pair.selection.locked = true;
+        pair.phaseComparison = pair.selection;
+        pair.results.push_back (series);
+        KIRIN_REQUIRE (! pair.hasPhasePair());
+        auto& other = pair.results.back();
+        other.trial = 2;
+        for (auto& bin : other.bins)
+        {
+            if (! bin.coherent) continue;
+            bin.pre = std::atan (bin.x / 700.) - std::atan (bin.x / 520.);
+            bin.post = std::atan (bin.x / 700.) - std::atan (bin.x / 830.);
+            bin.delta = *bin.post - *bin.pre;
+            bin.low.reset(); bin.high.reset();
+        }
+        KIRIN_REQUIRE (pair.hasPhasePair());
+        auto incompatible = pair;
+        ++incompatible.phaseComparison->sampleRate;
+        KIRIN_REQUIRE (! incompatible.hasPhasePair());
+        incompatible = pair;
+        incompatible.results.back().qualified = false;
+        KIRIN_REQUIRE (! incompatible.hasPhasePair());
+        incompatible = pair;
+        ++incompatible.phaseComparison->calibration;
+        KIRIN_REQUIRE (! incompatible.hasPhasePair());
+        incompatible = pair;
+        ++incompatible.phaseComparison->segments.front().frames;
+        KIRIN_REQUIRE (! incompatible.hasPhasePair());
+        view.setSignalSnapshot (pair);
+        save ("03b-phase");
     }
 }
 

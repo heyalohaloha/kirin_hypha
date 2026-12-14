@@ -26,7 +26,7 @@ bool validValue (const std::optional<double>& v)
     return v && std::isfinite (*v) && std::abs (*v) < 1.e12;
 }
 void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
-                     const ResultSeries& series, Box area)
+                     const ResultSeries& series, Box area, double sharedAbs = 0., double sharedDelta = 0.)
 {
     surface (g, area);
     FrequencyScale scale { area.reduced (60, 25) };
@@ -43,6 +43,8 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
     }
     scale.absolute = std::max (0.01, scale.absolute * 1.12);
     scale.change = std::max (0.01, scale.change * 1.12);
+    if (sharedAbs > 0.) scale.absolute = sharedAbs;
+    if (sharedDelta > 0.) scale.change = sharedDelta;
     const auto box = scale.axes;
     for (int i = -2; i <= 2; ++i)
     {
@@ -99,6 +101,50 @@ bool paintSeries (juce::Graphics& g, const presentation::Context& c, const Signa
     const auto& s = snap.results.front();
     if (! s.matches (snap.selection) || s.metric != Metric::phaseRad || s.unit != "rad") return false;
     auto head = layout.header;
+    if (snap.phaseComparison)
+    {
+        if (! snap.hasPhasePair())
+        {
+            label (g, c, "A/B    —", head, muted, 16);
+            return true;
+        }
+        label (g, c, juce::String::fromUTF8 (u8"PHASE  ·  A/B  ·  °"), head.removeFromLeft (180), gold, 16);
+        label (g, c, juce::String::fromUTF8 (u8"Δ  POST − PRE"), head.removeFromRight (layout.rail.getWidth()), cyan, 14);
+        label (g, c, s.reference + "  " + s.band, head, muted, 13, juce::Justification::centred);
+        // Compare the two chains on the same pair of axes, even if one has missing bins.
+        double sharedAbs = 0.01, sharedDelta = 0.01;
+        constexpr double paddedDegrees = 1.12 * 180. / juce::MathConstants<double>::pi;
+        for (const auto& chain : snap.results)
+            for (const auto& bin : chain.bins)
+            {
+                if (! inRange (bin)) continue;
+                for (const auto& v : { bin.pre, bin.post })
+                    if (validValue (v)) sharedAbs = std::max (sharedAbs, std::abs (*v) * paddedDegrees);
+                for (const auto& v : { bin.delta, bin.low, bin.high })
+                    if (validValue (v)) sharedDelta = std::max (sharedDelta, std::abs (*v) * paddedDegrees);
+            }
+        auto charts = layout.main;
+        for (int i = 0; i < 2; ++i)
+        {
+            const auto& chain = snap.results[std::size_t (i)];
+            const auto& focus = chain.bins[chain.focus];
+            const juce::String tag (i == 0 ? "A" : "B");
+            auto chart = charts.removeFromTop (layout.main.getHeight() / 2).reduced (0, 1);
+            label (g, c, tag, chart.removeFromLeft (18), gold, 16);
+            frequencyCurve (g, c, chain, chart, sharedAbs, sharedDelta);
+            const auto degrees = [&] (const std::optional<double>& value) {
+                return inRange (focus) && validValue (value)
+                    ? number (*value * (180. / juce::MathConstants<double>::pi), 2) + juce::String::fromUTF8 (u8" °")
+                    : juce::String::fromUTF8 (u8"—");
+            };
+            card (g, c, layout.row (i * 3, 6), tag + "   PRE", degrees (focus.pre));
+            card (g, c, layout.row (i * 3 + 1, 6), tag + "   POST", degrees (focus.post));
+            card (g, c, layout.row (i * 3 + 2, 6), tag + juce::String::fromUTF8 (u8"   Δ"), degrees (focus.delta));
+            label (g, c, tag + "   " + (inRange (focus) ? number (focus.x) + " Hz" : focus.missingReason),
+                   layout.controls.withTrimmedLeft (i * 210).withWidth (200), muted, 14);
+        }
+        return true;
+    }
     label (g, c, juce::String::fromUTF8 (u8"PHASE  ·  °"), head.removeFromLeft (140), gold, 16);
     label (g, c, juce::String::fromUTF8 (u8"Δ  ·  °"), head.removeFromRight (layout.rail.getWidth()), cyan, 14);
     label (g, c, s.reference + "  " + s.band, head, muted, 13, juce::Justification::centred);
