@@ -22,6 +22,10 @@ pub(super) enum Schedule {
 
 pub(super) struct Phase {
     pub(super) schedule: Schedule,
+    // This owner has already reclaimed both ports. Waiting has no Body,
+    // no program permit and no ability to rearm the returned pilot.
+    pub(super) pending_body: Option<(ProbeStages, super::WitnessObservation, Instant)>,
+    pub(super) first_body_deadline: Option<Instant>,
     pub(super) press: Option<Id>,
     pub(super) armed: bool,
     pub(super) repeat_until: Option<Instant>,
@@ -33,6 +37,8 @@ impl Phase {
     pub(super) fn new(schedule: Schedule) -> Self {
         Self {
             schedule,
+            pending_body: None,
+            first_body_deadline: None,
             press: None,
             armed: false,
             repeat_until: None,
@@ -76,8 +82,14 @@ impl ProductCapture {
         let now = Instant::now();
         let mut expires = now + Duration::from_secs(2);
         let command = match &self.phase.schedule {
-            Schedule::Body(active) => active.press(),
-            Schedule::Safety(None) if self.automatic == 1 && self.phase.repeat_until.is_some() => {
+            Schedule::Body(active) => {
+                if let Some(deadline) = self.phase.first_body_deadline {
+                    if now >= deadline { control.stop(); return; }
+                    expires = expires.min(deadline);
+                }
+                active.press()
+            },
+            Schedule::Safety(_) if self.phase.repeat_until.is_some() => {
                 let deadline = self.phase.repeat_until.unwrap();
                 if now >= deadline {
                     control.stop();
@@ -107,7 +119,7 @@ impl ProductCapture {
 
     pub(super) fn continuation(&self) -> u64 {
         if matches!(self.phase.schedule, Schedule::Body(_))
-            || (self.phase.repeat_until.is_some() && self.automatic == 1)
+            || self.phase.repeat_until.is_some()
         {
             self.phase.press.map_or(0, Id::get)
         } else {
@@ -115,8 +127,22 @@ impl ProductCapture {
         }
     }
 
-    pub(super) fn handoff(&mut self, stages: ProbeStages, next: &Prepared) -> Option<Box<KirinSignalTrialOwner>> {
-        let press = self.phase.press?;
+    pub(super) fn handoff(
+        &mut self,
+        mut stages: ProbeStages,
+        next: &Prepared,
+        review: super::RouteReview,
+        fresh: Option<u64>,
+    ) -> Option<Box<KirinSignalTrialOwner>> {
+        // Preparing the first body table also consumes the confirmation
+        // window. A slow preparation must not restart this timer.
+        let confirmed_at = Instant::now();
+        let prior = self.phase.press?;
+        let press = match &self.phase.schedule {
+            Schedule::Safety(_) => stages.take_body_action(self.binding.trial(), prior.get(), review, fresh)?,
+            Schedule::Body(_) if fresh.is_none() => prior,
+            _ => return None,
+        };
         if !self.phase.armed || stages.state() != StageState::Complete {
             return None;
         }
@@ -140,7 +166,7 @@ impl ProductCapture {
                     (None, Some(program)) => program,
                     _ => return None,
                 };
-                Series::begin(program, self.spec, &admission, self.binding, stages, span, press)?
+                Series::begin(program, self.spec, &admission, self.binding, stages, span, press, fresh.is_some())?
             }
             Schedule::Body(mut series) => {
                 series.consume(span, stages, self.capture.take()?, &self.table, &self.spec)?;
@@ -171,6 +197,9 @@ impl ProductCapture {
         let (stages, binding, table) = series.issue(*next, &admission)?;
         let mut phase = Phase::new(Schedule::Body(series));
         phase.press = Some(press);
+        if fresh.is_some() {
+            phase.first_body_deadline = Some(confirmed_at + Duration::from_secs(2));
+        }
         phase.journey = journey;
         build_capture(
             *next,

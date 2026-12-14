@@ -221,3 +221,149 @@ fn wire_failures_do_not_advance_an_observed_trial_or_reuse_a_press() {
         assert_eq!(stages.completed_trial(), None);
     }
 }
+
+fn product_ladder(route: Route, repeat: bool, tag: WitnessObservation) -> (ProbeStages, Trial, u64) {
+    let mut s = ProbeStages::prepare(route, 0).unwrap();
+    let mut prior: Option<Trial> = None;
+    let mut command: u64 = 11;
+    for (index, level) in [-6000, -4000, -2000, -1400, -800, -200, 0].into_iter().enumerate() {
+        let t = ready(&s);
+        assert_eq!((t.ordinal, t.peak_cdbfs), (index as u8 + 1, level));
+        if let Some(last) = prior {
+            if repeat {
+                assert!(!s.bind_adjacent_step(Trial { peak_cdbfs: -9999, ..last }, command));
+                assert!(s.bind_adjacent_step(last, command));
+                assert!(!s.bind_adjacent_step(last, command));
+            } else {
+                assert!(!s.begin_prepared_command(command, t));
+                command += 1;
+            }
+        }
+        assert!(s.begin_prepared_command(command, t));
+        let observed = VerdictEvidence { heard_by_other_instance: tag.measured_leak(), ..proof(t) };
+        assert!(!s.conclude_product_write(observed, true, tag, command - 1));
+        assert!(!s.conclude_product_write(observed, false, tag, command));
+        assert!(!s.conclude_product_write(observed, true, WitnessObservation::Heard, command));
+        assert!(s.conclude_product_write(observed, true, tag, command));
+        assert!(!s.conclude_product_write(observed, true, tag, command));
+        prior = Some(t);
+    }
+    assert_eq!(s.completed_trial(), prior);
+    (s, prior.unwrap(), command)
+}
+
+#[test]
+fn first_product_run_requires_seven_exact_presses_and_a_different_body_press() {
+    for tag in [WitnessObservation::Unobserved, WitnessObservation::Quiet] {
+        let (mut s, t, seq) = product_ladder(ROUTE, false, tag);
+        let review = tag.review((1, 9), (1, 9), false);
+        assert_eq!(seq, 17);
+        assert_eq!(s.take_body_action(t, seq, RouteReview::VerifiedRepeat, None), None);
+        for bad in [None, Some(0), Some(seq), Some(seq - 1), Some(u64::MAX)] {
+            assert_eq!(s.take_body_action(t, seq, review, bad), None);
+        }
+        assert_eq!(s.take_body_action(t, seq - 1, review, Some(seq+1)), None);
+        assert_eq!(s.take_body_action(t, seq, review, Some(seq+1)).unwrap().get(), seq+1);
+        assert_eq!(s.take_body_action(t, seq, review, Some(seq+2)), None);
+    }
+}
+
+#[test]
+fn body_action_requires_the_same_preparation_route_and_valid_witness() {
+    let (mut s, t, seq) = product_ladder(ROUTE, false, WitnessObservation::Unobserved);
+    let action = Some(seq + 1);
+    for bad in [Trial { preparation: t.preparation + 1, ..t },
+                Trial { route: Route { plan: 99, ..ROUTE }, ..t },
+                Trial { route: Route { prepare_epoch: 99, ..ROUTE }, ..t },
+                Trial { route: Route { exact_pair: 99, ..ROUTE }, ..t }] {
+        assert_eq!(s.take_body_action(bad, seq, RouteReview::RequirePress, action), None);
+    }
+    for observation in [WitnessObservation::Heard, WitnessObservation::Invalid] {
+        assert_eq!(s.take_body_action(t, seq, observation.review((1, 5), (1, 5), false), action), None);
+    }
+    assert_eq!(s.take_body_action(t, seq, RouteReview::RequirePress, action).unwrap().get(), seq + 1);
+}
+
+#[test]
+fn verified_repeat_needs_every_adjacent_level_and_cannot_cross_an_unknown_epoch() {
+    for tag in [WitnessObservation::Unobserved, WitnessObservation::Quiet] {
+        let (mut s, t, seq) = product_ladder(ROUTE, true, tag);
+        assert_eq!(seq, 11);
+        for epoch in [(0, 0), (1, 0)] {
+            let review = tag.review(epoch, epoch, true);
+            assert_eq!(s.take_body_action(t, seq, review, None), None);
+            assert_eq!(s.take_body_action(t, seq, review, Some(seq+1)), None);
+        }
+        let review = tag.review((1, 5), (1, 5), true);
+        assert_eq!(s.take_body_action(t, seq, review, Some(seq+1)), None);
+        assert_eq!(s.take_body_action(t, seq, review, None).unwrap().get(), seq);
+        assert_eq!(s.take_body_action(t, seq, review, None), None);
+    }
+}
+
+#[test]
+fn lost_observer_bad_gain_or_missing_post_never_become_manual_approval() {
+    use WitnessObservation::{Heard, Invalid, Unobserved};
+    for (tag, post, gain, reason) in [
+        (Invalid, Some(true), 0.0, Trip::StateUnknown),
+        (Heard, Some(true), 0.0, Trip::Leak),
+        (Unobserved, Some(false), 0.0, Trip::NoPath),
+        (Unobserved, None, 0.0, Trip::StateUnknown),
+        (Unobserved, Some(true), 20.0, Trip::GainTooHigh),
+        (Unobserved, Some(true), f32::NAN, Trip::StateUnknown),
+    ] {
+        let mut s = ProbeStages::prepare(ROUTE, 0).unwrap();
+        let t = ready(&s);
+        assert!(!s.press(u64::MAX, t));
+        assert!(s.press(1, t));
+        let e = VerdictEvidence {trial:t, reached_exact_post:post,
+            heard_by_other_instance: tag.measured_leak(), peak_gain_db:Some(gain)};
+        assert!(s.conclude_product_write(e, true, tag, 1));
+        assert_eq!(s.state(), StageState::Stopped(reason));
+        assert_eq!(s.take_body_action(t, 1, RouteReview::RequirePress, Some(2)), None);
+        assert!(!s.press(2, t));
+    }
+}
+
+#[test]
+fn product_cannot_drop_or_replace_a_witness_during_the_ladder() {
+    use WitnessObservation::{Heard, Quiet, Unobserved};
+    for (old, new, reason) in [
+        (Quiet, Unobserved, Trip::StateUnknown),
+        (Unobserved, Quiet, Trip::StateUnknown),
+        (Quiet, Heard, Trip::Leak),
+        (Unobserved, Heard, Trip::Leak),
+    ] {
+        let mut s = ProbeStages::prepare(ROUTE, 0).unwrap();
+        for (seq, tag) in [(1, old), (2, new)] {
+            let t = ready(&s);
+            let e = VerdictEvidence { heard_by_other_instance: tag.measured_leak(), ..proof(t) };
+            assert!(s.press(seq, t));
+            assert!(s.conclude_product_write(e, true, tag, seq));
+            assert_eq!(s.take_body_action(t, seq, RouteReview::RequirePress, Some(seq+1)), None);
+        }
+        assert_eq!(s.state(), StageState::Stopped(reason));
+    }
+}
+
+#[test]
+fn product_preserves_a_lower_ceiling_and_rejects_mixed_or_stale_actions() {
+    for automatic in [false, true] {
+        let mut s = ProbeStages::prepare(ROUTE, -1800).unwrap();
+        let mut prior = None;
+        for (seq, level) in [(1,-6000), (2,-4000), (3,-2000), (4,-1800)] {
+            let t = ready(&s);
+            assert_eq!(t.peak_cdbfs, level);
+            if seq == 2 && automatic {
+                assert!(s.bind_adjacent_step(prior.unwrap(), 1));
+            }
+            let command = if seq == 2 && automatic { 1 } else { seq };
+            assert!(s.begin_prepared_command(command, t));
+            assert!(s.conclude_product_write(proof(t), true, WitnessObservation::Quiet, command));
+            prior = Some(t);
+        }
+        let t = prior.unwrap();
+        assert_eq!(s.take_body_action(t, 4, RouteReview::VerifiedRepeat, None), None);
+        assert_eq!(s.take_body_action(t, 4, RouteReview::RequirePress, Some(5)).is_some(), !automatic);
+    }
+}

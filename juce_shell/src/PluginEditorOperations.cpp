@@ -35,7 +35,12 @@ void KirinHyphaEditor::requestSignal (hypha::signal_measure::NativeCallback::Use
     using Action = hypha::signal_measure::NativeCallback::UserAction;
     if (action == Action::start
         && (! isVisible() || (getPeer() != nullptr && ! isShowing())
-            || ! observatoryView.measureResponsePresented() || observatoryView.hasSelectedPlan()
+            || ! observatoryView.measureResponsePresented()
+           #if defined (KIRIN_HYPHA_U07Q)
+            || observatoryView.hasSelectedPlan()
+           #else
+            || ! observatoryView.hasSelectedPlan()
+           #endif
             || observatoryView.measureFileModeGeneration() != modeRevision || informationBlockedByBlind()))
         return;
    #if ! defined (KIRIN_HYPHA_U07Q)
@@ -193,7 +198,10 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
     }
     menu.addSectionHeader ("Measurement");
     menu.addItem (20, "Reset Meter Session");
-    if (isPost && observatoryView.measureResponsePresented() && ! observatoryView.hasSelectedPlan()
+    if (isPost && observatoryView.measureResponsePresented()
+       #if defined (KIRIN_HYPHA_U07Q)
+        && ! observatoryView.hasSelectedPlan()
+       #endif
         && ! informationBlockedByBlind())
     {
         const bool ready = processorRef.signalUserCanStart()

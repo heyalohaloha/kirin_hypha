@@ -283,7 +283,7 @@ fn prepare(
         }
         if let Some(deadline) = previous.phase.repeat_until {
             let seq = previous.phase.press?;
-            if automatic != 1 || Instant::now() >= deadline || !previous.phase.armed
+            if Instant::now() >= deadline || !previous.phase.armed
                 || !stages.bind_adjacent_step(previous.binding.trial(), seq.get()) { return None; }
             phase.press = Some(seq);
             phase.repeat_until = Some(deadline);
@@ -358,7 +358,8 @@ pub unsafe extern "C" fn kirin_hypha_product_prepare(
         let Some(mut trial) = prepare(spec, limit, automatic, None, plan) else { return ptr::null_mut() };
         match qualified_repeat {
             0 => (),
-            1 if automatic == 1 => {
+            1 if spec.pair.pre.route == 1 && spec.pair.post.route == 1
+                && spec.pair.pre.topology != 0 && spec.pair.pre.topology == spec.pair.post.topology => {
                 let Some(data) = trial.product.as_mut() else { return ptr::null_mut() };
                 data.phase.repeat_until = Some(Instant::now() + Duration::from_secs(180));
             }
@@ -402,6 +403,7 @@ fn next_stage(
     owner: &mut KirinSignalTrialOwner,
     next: &Prepared,
     observation: WitnessObservation,
+    body_press: u64,
 ) -> Option<Box<KirinSignalTrialOwner>> {
     if owner.control.stopped {
         return None;
@@ -416,6 +418,26 @@ fn next_stage(
     if &compare != next {
         return None;
     }
+    let pair = &p.spec.pair;
+    let repeat = p.phase.repeat_until.is_some();
+    let review = observation.review(
+        (pair.pre.route, pair.pre.topology),
+        (pair.post.route, pair.post.topology),
+        repeat,
+    );
+    if p.phase.pending_body.is_some() {
+        let current = owner.product.as_mut()?;
+        let (stages, original, since) = current.phase.pending_body.take()?;
+        let elapsed = since.elapsed();
+        if review != RouteReview::RequirePress || repeat || original != observation
+            || elapsed < Duration::from_secs(1) || elapsed >= Duration::from_secs(180)
+            || !matches!(current.phase.schedule, Schedule::Safety(_))
+        {
+            return None;
+        }
+        return current.handoff(stages, next, review, Some(body_press));
+    }
+    if body_press != 0 { return None; }
     let capture = p.capture.as_ref()?;
     if capture.binding() != p.binding || capture.capture_id().get() != p.spec.pair.take {
         return None;
@@ -428,22 +450,17 @@ fn next_stage(
         trial: p.binding.trial(),
         reached_exact_post: p.observed_delay.map(|_| true),
         // Quiet requires independent, uninterrupted, current coverage.
-        // A missing or non-quiet witness is not authorization to advance.
+        // Structural absence is carried separately from the legacy evidence.
         heard_by_other_instance: observation.measured_leak(),
         peak_gain_db: gain.is_finite().then_some(gain),
     };
     let (limit, automatic) = (p.limit, p.automatic);
-    let pair = &p.spec.pair;
-    let repeat = p.phase.repeat_until.is_some();
-    let review = observation.review(
-        (pair.pre.route, pair.pre.topology),
-        (pair.post.route, pair.post.topology),
-        repeat,
-    );
-    let stages = owner.take_returned_pre()?.conclude(proof)?;
+    let action = p.phase.press?.get();
+    if !p.phase.armed { return None; }
+    let stages = owner.take_returned_pre()?.conclude_product(proof, observation, action)?;
     if matches!(review, RouteReview::Stop(_))
         || (repeat && review != RouteReview::VerifiedRepeat)
-        || observation != WitnessObservation::Quiet
+        || !matches!(observation, WitnessObservation::Quiet | WitnessObservation::Unobserved)
         || !gain.is_finite()
         || gain >= 20.0
         || proof.reached_exact_post != Some(true)
@@ -455,7 +472,11 @@ fn next_stage(
         current.phase.journey = Some(auto::Journey::begin(current, gain)?);
     }
     if stages.state() == StageState::Complete {
-        return current.handoff(stages, next);
+        if matches!(current.phase.schedule, Schedule::Safety(_)) && review == RouteReview::RequirePress {
+            current.phase.pending_body = Some((stages, observation, Instant::now()));
+            return None;
+        }
+        return current.handoff(stages, next, review, None);
     }
     let StageState::AwaitingPress(trial) = stages.state() else {
         return None;
@@ -480,6 +501,7 @@ pub unsafe extern "C" fn kirin_hypha_product_next(
     spec: *const Prepared,
     bytes: u32,
     observation: u8,
+    body_press: u64,
 ) -> *mut KirinSignalTrialOwner {
     if bytes as usize != size_of::<Prepared>() || spec.is_null() || !spec.is_aligned() || owner.is_null() {
         return ptr::null_mut();
@@ -492,10 +514,22 @@ pub unsafe extern "C" fn kirin_hypha_product_next(
             unsafe { &mut *owner },
             unsafe { &*spec },
             WitnessObservation::from_wire(observation),
+            body_press,
         )
         .map_or(ptr::null_mut(), Box::into_raw)
     }))
     .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// The previously reclaimed pilot remains inactive while the POST UI
+/// requests a separate action. Only the owning POST service may call.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_product_waiting(owner: *const KirinSignalTrialOwner) -> bool {
+    let Some(o) = (unsafe { owner.as_ref() }) else { return false; };
+    !o.control.stopped && o.product.as_ref()
+        .and_then(|p| p.phase.pending_body.as_ref())
+        .is_some_and(|(_, _, t)| t.elapsed() < Duration::from_secs(180))
 }
 
 /// # Safety

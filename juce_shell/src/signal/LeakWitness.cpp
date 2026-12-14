@@ -40,6 +40,27 @@ void LeakWitness::observe (Word serial, const NativeBlockFacts& f, WitnessObserv
     }
     writer.clear();
 }
+// Present observers must have fresh, quiet input before any new command.
+WitnessObservation LeakWitness::current (Word serial, Word now) const noexcept
+{
+    const auto v = version.load(), stop = end.load();
+    if (! v || (v & 1) || ! stop) return WitnessObservation::invalid;
+    const auto reading = observation (serial, stop - 1, stop, now);
+    return v == version.load() ? reading : WitnessObservation::invalid;
+}
+WitnessObservation WitnessBank::current (const Group& group, Word now) const noexcept
+{
+    using O = WitnessObservation;
+    if (! now || (group.master && group.observed.empty())) return O::invalid;
+    auto result = group.master ? O::quiet : O::unobserved;
+    for (const auto& key : group.observed)
+    {
+        const auto reading = key.first < cells.size() ? cells[key.first].current (key.second, now) : O::invalid;
+        if (reading == O::heard) return O::heard;
+        if (reading != O::quiet) result = O::invalid;
+    }
+    return result;
+}
 WitnessObservation LeakWitness::observation (Word serial, Word from, Word until, Word now) const noexcept
 {
     using O = WitnessObservation;

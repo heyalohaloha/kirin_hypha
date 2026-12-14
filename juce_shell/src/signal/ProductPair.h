@@ -18,7 +18,8 @@ extern "C" bool kirin_hypha_product_stage (const KirinSignalTrialOwner*, std::ui
 extern "C" bool kirin_hypha_product_window (
     const KirinSignalTrialOwner*, std::int64_t*, std::int64_t*) noexcept;
 extern "C" KirinSignalTrialOwner* kirin_hypha_product_next (
-    KirinSignalTrialOwner*, const PreparedRun*, std::uint32_t, std::uint8_t) noexcept;
+    KirinSignalTrialOwner*, const PreparedRun*, std::uint32_t, std::uint8_t, Word) noexcept;
+extern "C" bool kirin_hypha_product_waiting (const KirinSignalTrialOwner*) noexcept;
 // This class exists only inside POST. Both PRE and POST audio entry points
 // borrow the same instance through the registry's counted publication.
 class ProductPair final
@@ -34,13 +35,41 @@ class ProductPair final
     bool postGone {}, preGone {}, forcedPreStop {};
     Word pressSequence {}, readySince {}, readyLast {};
     Word repeatBoundary {}, lastVerifiedBoundary {};
-    bool continuous (Word until) const noexcept
+    std::atomic<bool> bodyWait {};
+    Word bodyPress {}, bodyPressTime {};
+    std::atomic<Word> ticks[2] {};
+    std::atomic<std::int64_t> positions[2] {};
+    bool freshCallbacks (Word now) const noexcept
     {
-        return until && bank.observation (witnesses, until - 1, until, live_compare::callbackWallNanos())
-            == WitnessObservation::quiet;
+        for (const auto& tick : ticks)
+        {
+            const auto t = tick.load();
+            if (! t || now < t || now - t >= 100000000) return false;
+        }
+        return true;
     }
-    // An action can span several independent audio publications, never two
-    // genuine user presses. The revoke flag survives handoff/retirement.
+    WitnessObservation requiredObservation() const noexcept
+    { return witnesses.master ? WitnessObservation::quiet : WitnessObservation::unobserved; }
+    // Registry control path only. Preserve the reason across owner
+    // retirement without treating a new offer as the old command.
+    WitnessObservation trip {}, previousTrip {};
+    bool currentWitness (Word now) noexcept
+    {
+        const auto status = bank.current (witnesses, now);
+        if (status == requiredObservation()) return true;
+        trip = status == WitnessObservation::heard ? status : WitnessObservation::invalid;
+        return false;
+    }
+    bool continuous (Word until) noexcept
+    {
+        const auto now = live_compare::callbackWallNanos();
+        if (until && bank.observation (witnesses, until - 1, until, now) == requiredObservation()) return true;
+        trip = bank.current (witnesses, now) == WitnessObservation::heard
+            ? WitnessObservation::heard : WitnessObservation::invalid;
+        return false;
+    }
+    // One cancellation chain survives retirement and the separate body
+    // confirmation. Its stable action ID is not a new press or offer.
     ProductLoadWindow timing;
     struct ActionChain {
         const Word id;
@@ -129,8 +158,11 @@ public:
     }
     // Only from the POST registry under its control lock. A qualification
     // never crosses a detach, a discontinuous observation or a topology edit.
+    void bindPreviousTrip (WitnessObservation reason) noexcept { previousTrip = reason; }
+    WitnessObservation terminalTrip() const noexcept { return trip; }
     void bindRepeat (Word boundary) noexcept { repeatBoundary = boundary; }
     Word verifiedThrough() const noexcept { return lastVerifiedBoundary; }
+    bool waitingForBody() const noexcept { return bodyWait.load() && ! bodyPress; }
     bool requiresWitness (Word serial) const noexcept
     {
         for (const auto& observer : witnesses.observed)
@@ -163,6 +195,14 @@ public:
         std::lock_guard<std::mutex> lock (ownerService);
         if (retiring.load()) return true;
         if (action->closed.load() || (repeatBoundary && ! continuous (repeatBoundary))) revoke();
+        if (bodyWait.load() && live())
+        {
+            const auto now = live_compare::callbackWallNanos();
+            if (! kirin_hypha_product_waiting (lifetime->owner.get()) || ! freshCallbacks (now)
+                || ! currentWitness (now)
+                || (bodyPress && (now < bodyPressTime || now - bodyPressTime >= 2000000000))) revoke();
+            else if (! bodyPress) return false;
+        }
         if (lifetime->detached.load())
         {
             kirin_hypha_signal_trial_stop (lifetime->owner.get());
@@ -201,7 +241,9 @@ public:
         const auto observation = bank.observation (witnesses, static_cast<Word> (first),
             static_cast<Word> (last), live_compare::callbackWallNanos());
         if (repeatBoundary && ! continuous (repeatBoundary)) { revoke(); return {}; }
-        if (observation == WitnessObservation::quiet) lastVerifiedBoundary = static_cast<Word> (last);
+        if (observation == requiredObservation() && prepared.pair.pre.route == 1
+            && prepared.pair.pre.topology && prepared.pair.pre.topology == prepared.pair.post.topology)
+            lastVerifiedBoundary = static_cast<Word> (last);
         // Never affect whether a measurement may start, continue or stop.
         // A rejected or uncertain observation is not a measured zero.
         action->currentLoad = {};
@@ -209,11 +251,25 @@ public:
         auto next = prepared;
         next.pair.run = run; next.pair.take = take;
         std::shared_ptr<KirinSignalTrialOwner> node (
-            kirin_hypha_product_next (lifetime->owner.get(), &next, sizeof (next), static_cast<std::uint8_t> (observation)),
+            kirin_hypha_product_next (lifetime->owner.get(), &next, sizeof (next), static_cast<std::uint8_t> (observation), bodyPress),
             kirin_hypha_signal_trial_destroy);
         // Let Rust latch the precise terminal reason too. No missing or
         // invalid proof may mint a successor or publish a completed result.
-        if (observation != WitnessObservation::quiet) { revoke(); return {}; }
+        if (observation != requiredObservation())
+        {
+            trip = observation == WitnessObservation::heard ? observation : WitnessObservation::invalid;
+            revoke();
+            return {};
+        }
+        if (! node && live() && ! bodyWait.load() && kirin_hypha_product_waiting (lifetime->owner.get()))
+        {
+            // Both ports have returned. A new offer generation prevents a
+            // mouse-up or an old menu callback from authorising the body.
+            readySince = readyLast = 0;
+            bodyWait.store (true);
+            retiring.store (false);
+            return {};
+        }
         if (! node || ! live()) return {};
         auto successor = std::make_unique<ProductPair> (next, preToken, postToken, slot, bank, witnesses);
         successor->bindRepeat (repeatBoundary);
@@ -225,18 +281,26 @@ public:
         std::lock_guard<std::mutex> lock (ownerService);
         if (retiring.load() || ! owns (token)) return false;
         out = {};
-        out.generation = actionId();
+        const bool wait = waitingForBody();
+        out.generation = bodyWait.load() ? prepared.pair.take : actionId();
         out.available = lifetime->publishedTogether.load();
         out.revoked = lifetime->detached.load() || action->closed.load();
         if (! kirin_hypha_product_stage (lifetime->owner.get(), &out.stage, &out.level)) return false;
         out.owns = sides[1].ownsPostOutput();
         out.tail = sides[1].waitingForRelease();
-        out.started = pressSequence != 0;
+        out.started = ! wait && pressSequence != 0;
+        if (wait) out.stage = 0; // not an eighth pilot
         if (token == postToken)
         {
             const auto now = live_compare::callbackWallNanos();
-            if (pressSequence || ! live() || ! sides[1].controlReady()
-                || ! witnesses.master || witnesses.observed.empty())
+            const auto latest = bank.current (witnesses, now);
+            const bool correct = latest == requiredObservation();
+            if (! pressSequence || wait)
+                out.witnessTrip = correct ? previousTrip : latest;
+            if (trip != WitnessObservation::unobserved) out.witnessTrip = trip;
+            if (! live() || ! freshCallbacks (now) || ! correct
+                || (wait ? ! kirin_hypha_product_waiting (lifetime->owner.get())
+                         : (pressSequence || ! sides[1].controlReady())))
                 readySince = 0;
             else
             {
@@ -262,6 +326,13 @@ public:
         if (command == releaseTail) return sides[1].userAction (Action::releaseQuietTail, 0);
         if (command != press || ! seq || ! out.ready) return false;
         if (repeatBoundary && ! continuous (repeatBoundary)) { revoke(); return false; }
+        if (wait)
+        {
+            if (seq <= pressSequence || seq == UINT64_MAX || bodyPress) return false;
+            bodyPress = seq;
+            bodyPressTime = live_compare::callbackWallNanos();
+            return true;
+        }
         if (! sides[1].userAction (Action::start, seq)) { revoke(); return false; }
         pressSequence = seq;
         return true;
@@ -273,7 +344,9 @@ public:
     template <typename Sample>
     std::uint32_t render (const EndpointLease& l, const NativeBlockFacts& f, Sample* a, Sample* b) noexcept
     {
-        if (! matches (l) || retiring.load() || ! lifetime->publishedTogether.load()) return passive;
+        if (! matches (l) || ! lifetime->publishedTogether.load()) return passive;
+        const bool returning = retiring.load();
+        if (returning && (! live() || ! lifetime->reclaimed.load())) return passive;
         const bool post = l.serial == postToken;
         bool free = false;
         if (! entered[post].compare_exchange_strong (free, true))
@@ -282,8 +355,24 @@ public:
         if (! a || ! f.frames || f.frames > 4096 || f.precision != sizeof (Sample) * 8
             || ! f.channels || f.channels > 2 || (f.channels == 2 && (! b || b == a)))
         { revoke(); return post && sides[1].ownsPostOutput() ? muted : revoked; }
+        const auto prior = ticks[post].exchange (f.tick);
+        const auto position = positions[post].exchange (f.position);
+        // During the decision to park a returned final pilot, retain the
+        // real timeline; missing a callback here must not be papered over.
+        const bool observingOnly = returning || bodyWait.load();
+        if (observingOnly)
+        {
+            if (! prior || prior >= f.tick || f.tick - prior >= 100000000 || position != f.position)
+                revoke();
+            if (! post)
+                for (std::uint32_t i = 0; i < f.frames; ++i)
+                    if (! std::isfinite (a[i]) || std::abs (a[i]) >= 1.0e-6
+                        || (f.channels == 2 && (! std::isfinite (b[i]) || std::abs (b[i]) >= 1.0e-6)))
+                    { revoke(); break; }
+        }
         if (action->closed.load() || ! clock->accept (post, f)) revoke();
-        else if (post) timing.post (f);
+        if (observingOnly) return passive; // reclaimed ports, no writer and no successor
+        if (post && ! action->closed.load()) timing.post (f);
         HostProcessClock observed;
         observed.positionSamples = f.position;
         observed.hasPosition = f.positionValid != 0;

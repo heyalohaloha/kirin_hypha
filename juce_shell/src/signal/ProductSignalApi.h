@@ -28,6 +28,8 @@ struct Status
     std::int16_t level {};
     std::uint8_t stage {}, tail {}, started {};
     std::uint8_t available {}, ready {}, owns {}, revoked {};
+    // Informational only; never a replacement for routing evidence.
+    WitnessObservation witnessTrip { WitnessObservation::unobserved };
 };
 struct ProgramSpec
 {

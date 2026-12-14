@@ -120,6 +120,10 @@ pub struct ProbeStages {
     completed_trial: Option<Trial>,
     single_repeat: bool,
     completed_repeat: Option<Trial>,
+    product_observation: Option<WitnessObservation>,
+    last_passed: Option<Trial>,
+    adjacent_steps: u8,
+    body_claimed: bool,
 }
 
 impl ProbeStages {
@@ -159,6 +163,10 @@ impl ProbeStages {
             completed_trial: None,
             single_repeat: false,
             completed_repeat: None,
+            product_observation: None,
+            last_passed: None,
+            adjacent_steps: 0,
+            body_claimed: false,
         })
     }
 
@@ -195,7 +203,7 @@ impl ProbeStages {
 
     /// An explicit, increasing user press, valid for only the expected stage.
     pub fn press(&mut self, press_seq: u64, expected_trial: Trial) -> bool {
-        if self.successor.is_some() || press_seq <= self.last_press || self.state != StageState::AwaitingPress(expected_trial) {
+        if self.successor.is_some() || press_seq == u64::MAX || press_seq <= self.last_press || self.state != StageState::AwaitingPress(expected_trial) {
             return false;
         }
         self.last_press = press_seq;
@@ -208,6 +216,7 @@ impl ProbeStages {
     pub fn bind_adjacent_step(&mut self, previous: Trial, seq: u64) -> bool {
         let StageState::AwaitingPress(next) = self.state else { return false };
         if self.single_repeat || self.successor.is_some() || self.last_press != seq
+            || self.last_passed != Some(previous) || self.adjacent_steps.checked_add(1) != Some(previous.ordinal)
             || seq == 0 || seq == u64::MAX || previous.preparation != next.preparation
             || previous.route != next.route || previous.ordinal.checked_add(1) != Some(next.ordinal)
             || previous.peak_cdbfs > next.peak_cdbfs || next.peak_cdbfs > self.limit_cdbfs
@@ -224,8 +233,36 @@ impl ProbeStages {
             self.state = StageState::Stopped(Trip::StateUnknown);
             return false;
         }
+        self.adjacent_steps += 1;
         self.state = StageState::Checking(trial);
         true
+    }
+
+    /// Consume an independent, fresh confirmation after the entire pilot
+    /// ladder. A fully verified repeat may carry its original action through
+    /// every adjacent step, but mixed manual and automatic histories cannot.
+    /// This is not a PRE permission; POST mute and live gates remain mandatory.
+    pub fn take_body_action(
+        &mut self,
+        final_trial: Trial,
+        previous: u64,
+        review: RouteReview,
+        fresh: Option<u64>,
+    ) -> Option<std::num::NonZeroU64> {
+        if self.body_claimed || self.product_observation.is_none() || self.completed_trial() != Some(final_trial)
+            || previous == 0 || self.last_press != previous
+        {
+            return None;
+        }
+        let command = match (review, fresh) {
+            (RouteReview::RequirePress, Some(seq))
+                if self.adjacent_steps == 0 && seq > previous && seq != u64::MAX => seq,
+            (RouteReview::VerifiedRepeat, None)
+                if self.adjacent_steps.checked_add(1) == Some(final_trial.ordinal) => previous,
+            _ => return None,
+        };
+        self.body_claimed = true;
+        std::num::NonZeroU64::new(command)
     }
 
     pub(crate) fn checking_press(&self, trial: Trial) -> Option<u64> {
@@ -259,6 +296,36 @@ impl ProbeStages {
         evidence: VerdictEvidence,
         completed_write: bool,
     ) -> bool {
+        self.evaluate(evidence, completed_write, false)
+    }
+
+    /// Only the returned product writer can distinguish a structurally
+    /// absent observer from a lost observation. No quiet sample is invented.
+    pub(crate) fn conclude_product_write(
+        &mut self,
+        evidence: VerdictEvidence,
+        completed_write: bool,
+        observation: WitnessObservation,
+        action: u64,
+    ) -> bool {
+        if self.checking_press(evidence.trial) != Some(action)
+            || evidence.heard_by_other_instance != observation.measured_leak()
+        {
+            return false;
+        }
+        // Losing an observer mid-ladder is never structural absence,
+        // and attaching one changes the route just as decisively.
+        if self.product_observation.is_some_and(|prior| prior != observation)
+            && observation != WitnessObservation::Heard
+        {
+            return self.stop_trial(evidence.trial, Trip::StateUnknown);
+        }
+        let accepted = self.evaluate(evidence, completed_write, observation == WitnessObservation::Unobserved);
+        if accepted { self.product_observation = Some(observation); }
+        accepted
+    }
+
+    fn evaluate(&mut self, evidence: VerdictEvidence, completed_write: bool, unobserved: bool) -> bool {
         let StageState::Checking(expected) = self.state else {
             return false;
         };
@@ -280,7 +347,7 @@ impl ProbeStages {
         } else if evidence.reached_exact_post == Some(false) {
             Some(Trip::NoPath)
         } else if evidence.reached_exact_post.is_none()
-            || evidence.heard_by_other_instance.is_none()
+            || (evidence.heard_by_other_instance.is_none() && !unobserved)
             || evidence.peak_gain_db.is_some_and(|gain| !gain.is_finite())
         {
             Some(Trip::StateUnknown)
@@ -300,6 +367,7 @@ impl ProbeStages {
             self.state = StageState::Complete;
             self.completed_trial = Some(expected);
         } else {
+            self.last_passed = Some(expected);
             let next_level = match expected.ordinal {
                 1 => -4_000,
                 2 => -2_000,

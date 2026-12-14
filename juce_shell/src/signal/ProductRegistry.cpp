@@ -24,6 +24,8 @@ struct Participant
     Word assignment {};
     std::uint32_t witness {};
     NativeResult recent {};
+    RunSpec lastRequest {}; // only for comparing the next explicitly chosen program
+    WitnessObservation previousTrip {};
     // Non-reused serials bind immutable PRE/POST identity, project, process,
     // build, prepare epoch, device, buffer and route. Never persisted.
     struct Passed {
@@ -59,6 +61,11 @@ struct ProductSignalRegistry
                         if (nextPair && slots[i].publish (std::move (nextPair))) nextRun = run;
                         break;
                     }
+                // Keep the returned pilot addressable for Stop and the
+                // separate body confirmation, without granting output.
+                if (pair->waitingForBody() && pair->live()) continue;
+                if (receiver != members.end() && receiver->second.assignment == pair->prepared.pair.run)
+                    receiver->second.previousTrip = pair->terminalTrip();
                 if (pair->live())
                 {
                     const auto post = members.find (pair->postToken);
@@ -76,10 +83,23 @@ struct ProductSignalRegistry
                         // independent control, etc.) is NOT a failed stage.
                         // Reject inconsistent counts; never grant a second
                         // explicit start or resurrect a closed action here.
-                        if (! nextRun && result.session && result.finished == 1
-                            && result.total && result.total <= 16384u && result.measured
-                            && result.measured <= result.total
-                            && result.missing == result.total - result.measured
+                        const bool finishedAuto = member.lastRequest.automatic && result.session
+                            && result.finished == 1 && result.total && result.total <= 16384u
+                            && result.measured && result.measured <= result.total
+                            && result.missing == result.total - result.measured;
+                        // A SIGNAL record only exists for Schedule::Finished
+                        // with this owner, recipe, route and exact last receipt.
+                        // Never infer a pass from a missing/partial reading
+                        // just because the three captures were delivered.
+                        const auto k = result.kind;
+                        const bool confirmed = (k == 3 && result.count == 1)
+                            || (result.count == 3
+                                && (k == 1 || k == 2 || k == 4 || k == 5 || k == 6 || k == 7
+                                    || k == 9 || k == 11 || (k == 15 && result.qualifier)
+                                    || k == 27 || k == 40 || k == 41 || k == 42));
+                        const bool finishedSignal = ! member.lastRequest.automatic && ! result.session
+                            && confirmed && result.count == member.lastRequest.program.repeats;
+                        if (! nextRun && (finishedAuto || finishedSignal)
                             && pair->verifiedThrough() && pair->live())
                             member.passed = { pair->preToken, result.generation, result.plan,
                                               pair->verifiedThrough(), pair->actionId() };
@@ -173,13 +193,23 @@ struct ProductSignalRegistry
                 && w.topology == a.topology && w.topology == z.topology)
                 witnesses.master = true;
         }
-        // Until the returned writer and body can bind a fresh manual
-        // confirmation, do not emit even a pilot on an unobserved route.
-        if (! witnesses.master) return 0;
-        const bool repeated = spec.automatic == 1 && spec.peakCentidB == 0 && proof.pre == pre->first
+        // Unknown on both ends is a one-session route, never a reusable
+        // qualification. Mixed generations and known non-track roles stop.
+        if (a.route != z.route || a.topology != z.topology
+            || ! (a.route == 1 || (a.route == 0 && ! a.topology))) return 0;
+        const auto& prior = post->second.lastRequest;
+        const bool sameProgram = prior.revision == spec.revision && prior.automatic == spec.automatic
+            && prior.peakCentidB == spec.peakCentidB
+            && (spec.automatic ? spec.peakCentidB == 0 :
+                prior.program.id == spec.program.id && prior.program.seed == spec.program.seed
+                && prior.program.hz == spec.program.hz && prior.program.peak == spec.program.peak
+                && prior.program.frames == spec.program.frames && prior.program.repeats == spec.program.repeats
+                && prior.program.wave == spec.program.wave && prior.program.purpose == spec.program.purpose
+                && prior.program.digest == spec.program.digest);
+        const bool repeated = a.route == 1 && a.topology && sameProgram && proof.pre == pre->first
             && proof.generation == spec.pair && proof.plan == spec.plan && proof.action && proof.boundary
             && bank.observation (witnesses, proof.boundary - 1, proof.boundary, live_compare::callbackWallNanos())
-                == WitnessObservation::quiet;
+                == (witnesses.master ? WitnessObservation::quiet : WitnessObservation::unobserved);
         for (std::uint32_t i = 0; i < slots.size(); ++i)
         {
             auto& slot = slots[i];
@@ -187,6 +217,7 @@ struct ProductSignalRegistry
             const PreparedRun prepared { { a, z, spec.pair, fresh(), spec.plan, fresh(), fresh() }, fresh() };
             if (! prepared.preparation) return 0;
             auto trial = std::make_unique<ProductPair> (prepared, pre->first, token, i, bank, witnesses);
+            trial->bindPreviousTrip (post->second.previousTrip);
             if (repeated) trial->bindRepeat (proof.boundary);
             std::shared_ptr<KirinSignalTrialOwner> owner (
                 kirin_hypha_product_prepare (&prepared, sizeof (PreparedRun), spec.peakCentidB, spec.automatic,
@@ -194,6 +225,7 @@ struct ProductSignalRegistry
                 kirin_hypha_signal_trial_destroy);
             if (! owner || ! trial->prepareBoth (std::move (owner)) || ! slot.publish (std::move (trial)))
                 return 0;
+            post->second.lastRequest = spec;
             pre->second.assignment = post->second.assignment = prepared.pair.run;
             return prepared.pair.run;
         }

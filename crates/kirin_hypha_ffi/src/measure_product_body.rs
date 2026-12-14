@@ -62,7 +62,7 @@ impl FixedProgram {
     }
 }
 
-fn admitted(p: &Prepared) -> Option<PairKey> {
+fn admitted(p: &Prepared, confirmed_once: bool) -> Option<PairKey> {
     let a = p.pair.pre;
     let b = p.pair.post;
     let (a_host, pre) = a.host.observed()?;
@@ -74,9 +74,11 @@ fn admitted(p: &Prepared) -> Option<PairKey> {
         || a.build != b.build
         || a.process != b.process
         || a.topology != b.topology
-        || a.topology == 0
-        || a.route != 1
-        || b.route != 1
+        || a.route != b.route
+        // The exceptional case has both original zeroes, never a mapped
+        // or inferred topology. The fresh press belongs to this series only.
+        || !((a.route == 1 && a.topology != 0)
+            || (confirmed_once && a.topology == 0 && matches!(a.route, 0 | 1)))
         || a.host.device_identity == 0
         || a.host.device_identity != b.host.device_identity
         || pre.format != post.format
@@ -113,6 +115,7 @@ pub(super) struct Series {
     press: Id,
     deadline: Instant,
     last: Prepared,
+    confirmed_once: bool,
 }
 
 impl Series {
@@ -124,6 +127,7 @@ impl Series {
         stages: ProbeStages,
         safety_span: WrittenProbeSpan,
         press: Id,
+        confirmed_once: bool,
     ) -> Option<Self> {
         program.validate(&p)?;
         if safety_span.trial() != safety.trial()
@@ -135,7 +139,7 @@ impl Series {
         let repeat = ProbeRepeatSeries::after_safety(safety, &stages, admitted_route)?;
         let armed = ArmedRun {
             prepared: PreparedRun {
-                pair: admitted(&p)?,
+                pair: admitted(&p, confirmed_once)?,
                 plan: Id::new(p.pair.plan)?,
                 run: Id::new(p.pair.run)?,
                 take: Id::new(p.pair.take)?,
@@ -158,6 +162,7 @@ impl Series {
             seen: 0,
             deadline: Instant::now() + Duration::from_secs(180),
             last: p,
+            confirmed_once,
         })
     }
 
@@ -187,7 +192,7 @@ impl Series {
         if self.issued.is_some()
             || !self.takes.is_empty()
             || Instant::now() >= self.deadline
-            || admitted(&self.last)? != self.armed.prepared.pair
+            || admitted(&self.last, self.confirmed_once)? != self.armed.prepared.pair
             || program.id != self.armed.prepared.plan
         {
             return None;
@@ -218,7 +223,7 @@ impl Series {
         let mut expected = self.last;
         expected.pair.run = next.pair.run;
         expected.pair.take = next.pair.take;
-        if next != expected || admitted(&next)? != self.armed.prepared.pair {
+        if next != expected || admitted(&next, self.confirmed_once)? != self.armed.prepared.pair {
             return None;
         }
         let ticket = self.permit.advance(&self.armed, self.press)?;

@@ -16,6 +16,7 @@ public:
     bool bind (Word serial) noexcept;
     void unbind (Word serial) noexcept;
     void observe (Word serial, const NativeBlockFacts&, WitnessObservation) noexcept;
+    WitnessObservation current (Word serial, Word now) const noexcept;
     WitnessObservation observation (Word serial, Word from, Word until, Word now) const noexcept;
 };
 class WitnessBank final
@@ -32,6 +33,7 @@ public:
     std::uint32_t install (Word serial) noexcept;
     void remove (Key) noexcept;
     void observe (Key, const NativeBlockFacts&, WitnessObservation) noexcept;
+    WitnessObservation current (const Group&, Word now) const noexcept;
     WitnessObservation observation (const Group&, Word from, Word until, Word now) const noexcept;
 };
 }

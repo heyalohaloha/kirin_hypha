@@ -179,6 +179,17 @@ impl PreparedSignalPre {
 
     /// Consume the returned writer, never an active audio callback, with the
     /// separately gathered safety verdict.
+    pub(super) fn conclude_product(
+        mut self,
+        evidence: VerdictEvidence,
+        observation: kirin_measure::measure_probe_stages::WitnessObservation,
+        action: u64,
+    ) -> Option<ProbeStages> {
+        self.writer
+            .conclude_product_trial(&mut self.stages, &mut self.gate, evidence, observation, action)
+            .then_some(self.stages)
+    }
+
     pub fn conclude(mut self, evidence: VerdictEvidence) -> Option<ProbeStages> {
         self.writer
             .conclude_observed_trial(&mut self.stages, &mut self.gate, evidence)

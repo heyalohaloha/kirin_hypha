@@ -412,8 +412,12 @@ void KirinHyphaProcessorBase::serviceProductSignal()
         else if (state.started)  { label = "CHECKING";    stage = Stage::preparing; }
         else if (state.ready)    { label = "PRESS"; }
         else                     { label = "STANDBY"; }
-        label << " " << static_cast<int> (state.stage) << juce::String::fromUTF8 (" · ")
-              << juce::String (state.level / 100.0, state.level % 100 ? 2 : 0) << " dBFS";
+        if (state.witnessTrip == WitnessObservation::heard) label << " / LEAK";
+        if (state.witnessTrip == WitnessObservation::invalid) label << " / STATE UNKNOWN";
+        if (! state.stage && state.ready) label = "PRESS BODY";
+        else if (state.stage)
+            label << " " << static_cast<int> (state.stage) << juce::String::fromUTF8 (" · ")
+                  << juce::String (state.level / 100.0, state.level % 100 ? 2 : 0) << " dBFS";
     }
     else if (result.run)
     {
@@ -491,7 +495,9 @@ bool KirinHyphaProcessorBase::requestProductMeasurement (const hypha::measure_fa
 bool KirinHyphaProcessorBase::readProductSnapshots (
     hypha::measure_face::AutoSnapshot& automatic, hypha::measure_face::SignalSnapshot& signal)
 {
-    if (! messageThread() || role != Role::Post || productReadRevision == productSnapshot.automatic.revision)
+    if (! messageThread() || role != Role::Post
+        || (productReadRevision == productSnapshot.automatic.revision
+            && (automatic.revision == productReadRevision || ! productSnapshot.automatic.status.startsWith ("PRESS "))))
         return false;
     automatic = productSnapshot.automatic;
     hypha::signal_product::resultLinks (automatic, productSnapshot.upperBounds, exposeStaticSeries);

@@ -232,14 +232,39 @@ impl<'a> PreparedProbeWrite<'a> {
         gate: &mut ProbeGate,
         evidence: VerdictEvidence,
     ) -> bool {
+        self.finish_write(stages, gate, evidence, None)
+    }
+
+    pub fn conclude_product_trial(
+        &mut self,
+        stages: &mut ProbeStages,
+        gate: &mut ProbeGate,
+        evidence: VerdictEvidence,
+        observation: crate::measure_probe_stages::WitnessObservation,
+        action: u64,
+    ) -> bool {
+        self.finish_write(stages, gate, evidence, Some((observation, action)))
+    }
+
+    fn finish_write(
+        &mut self,
+        stages: &mut ProbeStages,
+        gate: &mut ProbeGate,
+        evidence: VerdictEvidence,
+        product: Option<(crate::measure_probe_stages::WitnessObservation, u64)>,
+    ) -> bool {
         let Some(press) = stages.checking_press(evidence.trial) else {
             return false;
         };
-        if self.trial != evidence.trial
-            || !self.emitted_this_trial
-            || !stages
-                .conclude_after_write(evidence, self.offset == self.table.as_ref().samples().len())
-        {
+        if self.trial != evidence.trial || !self.emitted_this_trial {
+            return false;
+        }
+        let complete = self.offset == self.table.as_ref().samples().len();
+        let accepted = match product {
+            Some((tag, action)) => stages.conclude_product_write(evidence, complete, tag, action),
+            None => stages.conclude_after_write(evidence, complete),
+        };
+        if !accepted {
             return false;
         }
         if matches!(stages.state(), StageState::Stopped(_))

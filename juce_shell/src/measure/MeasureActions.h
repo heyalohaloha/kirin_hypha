@@ -12,6 +12,9 @@ public:
         if (! readProductSnapshots || measureDisclosureBlocked) return;
         measure_face::AutoSnapshot automatic;
         measure_face::SignalSnapshot signal;
+        // A newly opened editor must receive a still-pending body prompt
+        // even if the previous editor already read the same revision.
+        automatic.revision = measurement.automatic.revision;
         if (readProductSnapshots (automatic, signal))
         {
             setAutoSnapshot (std::move (automatic));
@@ -216,6 +219,7 @@ private:
     std::optional<RequestStamp> autoStamp, repeatStamp, stopStamp;
     RequestStamp offer;
     double offerSinceMs {}, offerLastMs {};
+    std::uint64_t lastGuidance {};
     // This is a display interval, not a substitute for callback time,
     // silence, a POST mute receipt, or the user's new press.
     bool offerVisible (bool automatic) const
@@ -439,12 +443,18 @@ private:
     }
     void refreshPlanControls()
     {
-        const bool eligible = signalReady && signalGeneration != 0 && bool (onMeasureRequest) && bool (onSignalRequest)
+        const auto& status = autoPresented() ? measurement.automatic.status : measurement.signal.status;
+        const auto& saved = measurement.automatic;
+        // A fresh initial offer must not replace the last committed results.
+        // A later step can only follow a start, which clears these states.
+        const bool previousResult = saved.stage == measure_face::SessionStage::complete
+            || (saved.stage == measure_face::SessionStage::stopped && saved.status.startsWith ("PARTIAL "));
+        const bool eligible = signalReady && (! readProductSnapshots || previousResult || status.startsWith ("PRESS "))
+            && signalGeneration != 0 && bool (onMeasureRequest) && bool (onSignalRequest)
             && ! measureBusy() && ! measureDisclosureBlocked;
         observeOffer (eligible);
         const bool ready = eligible && offerMature (autoPresented());
         const bool stopReady = signalGeneration != 0 && bool (onSignalRequest);
-        const auto& status = autoPresented() ? measurement.automatic.status : measurement.signal.status;
         const bool noControl = controlBlock == "BLOCKED POST" || controlBlock == "BLOCKED MODE";
         const auto why = measure_face::MeasureLayout::blockText (
             noControl ? controlBlock : status.startsWith ("BLOCKED ") ? status : ! stopReady ? pathBlock
@@ -452,7 +462,25 @@ private:
             : measureBusy() ? juce::String ("BLOCKED PENDING") : controlBlock);
         unavailable::set (runAuto, ready, why);
         unavailable::set (stopAuto, stopReady, why);
-        const auto reason = ! stopReady ? why
+        const bool confirm = eligible && (status.startsWith ("PRESS ") || (readProductSnapshots && previousResult));
+        const bool japanese = i18n::current() == i18n::Language::japanese;
+        const auto guidance = japanese
+            ? juce::String::fromUTF8 ("master のメーターに音が出ていない事を見てから押してください")
+            : juce::String ("Check that the master meter is silent before pressing.");
+        juce::String prompt;
+        if (confirm)
+        {
+            if (previousResult)
+                prompt = japanese ? juce::String::fromUTF8 ("確認 −60 dBFS") : juce::String ("Check -60 dBFS");
+            else if (status == "PRESS BODY")
+                prompt = japanese ? juce::String::fromUTF8 ("測定を始める") : juce::String ("Start measurement");
+            else
+                prompt = (japanese ? juce::String::fromUTF8 ("確認 ") : juce::String ("Check "))
+                       + status.fromFirstOccurrenceOf (juce::String::fromUTF8 (" · "), false, false);
+        }
+        runAuto.setButtonText (confirm && autoPresented() ? prompt : juce::String ("AUTO MEASURE"));
+        repeatPlan.setButtonText (confirm && ! autoPresented() ? prompt : juce::String ("REMEASURE"));
+        const auto reason = confirm ? guidance : ! stopReady ? why
             : measureBusy() ? measure_face::plot::stageLabel (measurement.automatic.stage)
             : ready ? juce::String() : why;
         if (measurement.disabledReason != reason)
@@ -461,6 +489,16 @@ private:
             repaint (bodyArea);
         }
         unavailable::set (repeatPlan, ready && hasSelectedPlan() && ! selectedSignal().passive(), hasSelectedPlan() ? why : juce::String ("Select the measurement plan again"));
+        if (confirm)
+        {
+            auto& button = autoPresented() ? runAuto : repeatPlan;
+            button.setTooltip (guidance);
+            if (lastGuidance != signalGeneration && onActionNotice && offerVisible (autoPresented()))
+            {
+                lastGuidance = signalGeneration;
+                onActionNotice (guidance);
+            }
+        }
     }
     void layoutPlanControls (juce::Rectangle<int> body, bool available)
     {
