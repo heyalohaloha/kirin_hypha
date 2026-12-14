@@ -236,6 +236,7 @@ int main()
         left.fill (-0.0f); right.fill (0.125f);
         const auto l = left, r = right;
         bool before = false;
+        route.noteDAW (pointers.data(), 2, fixture::frames, ! facts.offline && ! facts.bypassed);
         const auto rendered = route.render (pointers.data(), 2, fixture::frames, 48000, now, facts,
             [&] { before = true; if (revoke) route.stop(); });
         if (rendered != expectE || before != (expectE || revoke)) return false;
@@ -311,6 +312,51 @@ int main()
                           R::Callback {true, false, false, false, false, output_owner::bit (S::liveSession)},
                           R::Callback {true, false, false, false, false, output_owner::bit (S::audition)} })
         if (! verify (false, blocked)) return 4;
+    // (e) A pending match may complete on the worker after listenA. No
+    // rendered sample, queued pair or scalar may cross that boundary.
+    R rearm;
+    rearm.noteDAW (pointers.data(), 2, fixture::frames, true);
+    if (! rearm.dawSignal()) return 15; // actual input, even without a choice
+    left.fill (0); right.fill (0);
+    rearm.noteDAW (pointers.data(), 2, fixture::frames, true);
+    if (rearm.dawSignal()) return 16;
+    PostHelperRefCommands pending;
+    if (! rearm.armQuiescent ({ fixture::identity, 48000, 1, fixture::stereo, 100000000 }, id, true)
+        || ! fixture::state (rearm, fixture::wire::State::audioValid, now)
+        || pending.request (PostAppAction::choose, id, verified).result != accepted
+        || pending.observe (id, Event::helloVerified).result != accepted
+        || pending.observeChoice (id, source).result != accepted
+        || pending.request (PostAppAction::start, id, verified).result != accepted
+        || pending.observeCaptureReady (id, source, PostHelperRefCommands::CaptureAdmission::userPermitted, true).result != accepted)
+        return 17;
+    rearm.select (true);
+    const auto block = [&] (int tick, bool pass) {
+        if (! fixture::push (rearm, static_cast<unsigned> (tick), ++now)) return false;
+        left.fill (-0.0f); right.fill (0.125f);
+        const auto rendered = rearm.render (pointers.data(), 2, fixture::frames, 48000, now, ordinary, [] {});
+        return rendered == pass && (pass ? left[0] > 0.f && right[0] < 0.f
+                                          : left[0] == 0.f && right[0] == 0.125f);
+    };
+    if (! block (1, false) || pending.request (PostAppAction::listenA, id, verified).result != accepted) return 18;
+    rearm.chooseApp (false);
+    const auto old = planMatch ({ -23, -12, 100, 100, id }, { -17, -6, 100, 100, id }, id);
+    rearm.publishMatch (old);
+    if (! block (2, false) || ! rearm.mustRestartMatch() || rearm.matchPercent() != 0
+        || pending.snapshot (true, true, 0).selectedPid != source.pid) return 19;
+    if (pending.request (PostAppAction::listenApp, id, verified).result != accepted) return 20;
+    rearm.chooseApp (true);
+    if (! block (3, false) || ! rearm.discardInterruptedPairs()
+        || ! block (4, false) || rearm.matchPercent() == 100 || rearm.observedOutputEpoch()) return 21;
+    rearm.publishMatch (planMatch ({ -20, -12, 100, 100, id }, { -17, -6, 100, 100, id }, id));
+    if (! block (5, true) || rearm.matchPercent() != 100
+        || left[0] != 0.25f * static_cast<float> (std::pow (10.0, -3.0 * 0.05))) return 22;
+    rearm.chooseApp (false);
+    if (! block (6, false) || rearm.mustRestartMatch() || rearm.matchPercent() != 100) return 23;
+    rearm.chooseApp (true);
+    if (! block (7, true)) return 24;
+    rearm.chooseApp (false);
+    rearm.chooseDifferentApp();
+    if (! block (8, false) || rearm.observedOutputEpoch()) return 25;
     if (! verify (false, ordinary, true)) return 5;
     if (! reblock()) return 6;
     if (! productIngress()) return 7;

@@ -16,6 +16,14 @@ public:
     using Action = app_compare::PostAppAction;
     using Snapshot = app_compare::PostAppSnapshot;
     std::function<void (Action)> request;
+    std::function<void()> onLeave;
+    ~AppEntry() override { if (onLeave && (active() || opening)) onLeave(); }
+    void visibilityChanged() override
+    {
+        // A transient empty mailbox snapshot can hide this child for a single
+        // refresh; it is not a request to leave REFERENCE.
+        if (onLeave && isVisible() && ! isShowing() && (active() || opening)) onLeave();
+    }
 
     AppEntry()
     {
@@ -26,12 +34,12 @@ public:
         addAndMakeVisible (daw);
         addAndMakeVisible (app);
         addAndMakeVisible (more);
-        daw.onClick = [this] { if (state.hearingApp) send (Action::listenA); };
+        daw.onClick = [this] { if (state.hearingApp || matching()) send (Action::listenA); };
         app.onClick = [this] {
             if (! state.twoMix) return;
             if (state.phase == Phase::idle || state.phase == Phase::unavailable) send (Action::choose);
             else if (state.phase == Phase::ready) send (Action::start);
-            else if (! state.hearingApp && state.matchPercent == 100) send (Action::listenApp);
+            else if (state.matchPaused || (! state.hearingApp && state.matchPercent == 100)) send (Action::listenApp);
         };
         more.onClick = [this] { menu(); };
     }
@@ -44,10 +52,11 @@ public:
             icon = snapshot.selectedPid > 1 ? app_compare::postAppIcon (snapshot.selectedPid, 36) : juce::Image {};
        #endif
         state = snapshot;
+        if (state.generation != 0) opening = false;
         const bool complete = state.matchPercent == 100 && state.generation != 0;
-        daw.setEnabled (complete && state.hearingApp);
+        daw.setEnabled ((complete && state.hearingApp) || matching());
         app.setEnabled (state.twoMix && (state.phase == Phase::idle || state.phase == Phase::unavailable
-                        || state.phase == Phase::ready || (complete && ! state.hearingApp)));
+                        || state.phase == Phase::ready || state.matchPaused || (complete && ! state.hearingApp)));
         more.setEnabled (active());
         daw.setTooltip (hypha::i18n::tr (needPlayback() ? "Start DAW playback." : "Listen to DAW."));
         more.setTooltip (hypha::i18n::tr ("Comparison options"));
@@ -71,7 +80,7 @@ public:
                 case Reason::stopped: break;
             }
             if (state.phase == Phase::idle) return hypha::i18n::tr ("Choose an app to compare.");
-            if (state.phase == Phase::matching && ! complete) return hypha::i18n::tr ("Preparing comparison.");
+            if (matching()) return hypha::i18n::tr ("Preparing comparison.");
             if (state.phase == Phase::opening || state.phase == Phase::choosing) return hypha::i18n::tr ("Select an app.");
             if (state.phase == Phase::recovering) return hypha::i18n::tr ("Ending comparison.");
             const auto name = displayableText (juce::String::fromUTF8 (state.selectedName.data(),
@@ -98,11 +107,22 @@ private:
         return state.generation && state.phase != Phase::hidden && state.phase != Phase::idle
             && state.phase != Phase::unavailable && state.phase != Phase::recovering;
     }
+    bool matching() const noexcept
+    {
+        return state.phase == Phase::matching && ! state.matchPaused && state.matchPercent < 100;
+    }
     bool needPlayback() const noexcept
     {
-        return state.twoMix && ! state.hostLive && (state.phase == Phase::matching || state.reason == Reason::deadline);
+        if (state.phase == Phase::recovering && ! state.aOutputConfirmed) return true;
+        return state.twoMix && ! state.hostLive
+            && ((state.phase == Phase::matching && ! state.matchPaused) || state.reason == Reason::deadline);
     }
-    void send (Action action) { if (request) request (action); }
+    bool opening = false;
+    void send (Action action)
+    {
+        if (action == Action::choose) opening = true;
+        if (request) request (action);
+    }
     void menu()
     {
         if (! active()) return;
@@ -152,7 +172,7 @@ private:
             }
             const bool failure = ! locked && side == 1 && s.phase == Phase::unavailable;
             const bool ready = side == 1 && row.icon.isValid();
-            const bool matching = side == 1 && s.phase == Phase::matching && s.matchPercent < 100;
+            const bool matching = side == 1 && row.matching();
             if (ready && ! failure && ! locked)
                 g.drawImage (row.icon, juce::Rectangle<float> (8, y - 8, 16, 16));
             if (matching && ! locked)

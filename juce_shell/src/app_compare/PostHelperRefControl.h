@@ -25,7 +25,7 @@ struct PostAppSnapshot
     std::uint8_t matchPercent = 0;
     std::int64_t selectedPid = 0;
     bool hostLive = false, dawSignal = false, appSignal = false;
-    bool twoMix = true;
+    bool twoMix = true, matchPaused = false;
 };
 
 constexpr PostAppSnapshot::Phase presentPostAppPhase(PostHelperLifecycle::Phase phase,

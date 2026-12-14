@@ -54,7 +54,10 @@ public:
                 return begin(nextEpoch);
             case PostAppAction::listenA:
             case PostAppAction::listenApp:
-                if (outcome.phase != Phase::listening)
+                if (outcome.phase != Phase::listening && outcome.phase != Phase::armed
+                    && outcome.phase != Phase::preparing
+                    && ! (action == PostAppAction::listenA && (outcome.phase == Phase::ready
+                           || outcome.phase == Phase::starting || outcome.phase == Phase::choosing)))
                     return ignored(Request::busy);
                 appRequested = action == PostAppAction::listenApp;
                 return ignored(Request::accepted); // selection only; no retirement or new match

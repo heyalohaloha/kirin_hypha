@@ -37,6 +37,10 @@ void KirinHyphaEditor::configureReferenceAudition()
             showToast ("APP request not accepted. Try again.");
     };
     referenceAppEntry.request = requestApp;
+    referenceAppEntry.onLeave = [processor = &processorRef]
+    {
+        (void) processor->requestPostAppAction (AppAction::listenA);
+    };
    #endif
     referenceView.onSelectA = [this] { referenceRematchUntil = liveCompareStartAfterReturnUntil = 0.0; afterTail = {}; processorRef.selectReferenceA(); };
     referenceView.onSelectVisualSlot = [this] (int slot) { processorRef.selectReferenceVisualSlot (slot); };
@@ -222,6 +226,8 @@ void KirinHyphaEditor::layoutReferenceBody (juce::Rectangle<int> body)
         referenceAppEntry.setBounds (body.removeFromBottom (28));
         referenceAppEntry.display (snapshot);
     }
+    if (wasShown && (! referenceVisible || informationBlockedByBlind()) && referenceAppEntry.onLeave)
+        referenceAppEntry.onLeave();
     referenceAppEntry.setVisible (shown);
     if (shown && ! wasShown) referenceAppEntry.toFront (false);
    #endif
