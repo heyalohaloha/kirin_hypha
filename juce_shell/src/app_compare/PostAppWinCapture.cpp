@@ -240,34 +240,43 @@ std::vector<WinAppSource> winActiveAppSources()
     std::vector<WinAppSource> sources;
     Apartment apartment;
     ComPtr<IMMDeviceEnumerator> devices;
-    ComPtr<IMMDevice> speaker;
-    ComPtr<IAudioSessionManager2> manager;
-    ComPtr<IAudioSessionEnumerator> sessions;
-    int count = 0;
+    ComPtr<IMMDeviceCollection> speakers;
+    UINT speakerCount = 0;
     if (FAILED (apartment.result)
         || FAILED (CoCreateInstance (__uuidof (MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                                      IID_PPV_ARGS (devices.GetAddressOf())))
-        || FAILED (devices->GetDefaultAudioEndpoint (eRender, eMultimedia, speaker.GetAddressOf()))
-        || FAILED (speaker->Activate (__uuidof (IAudioSessionManager2), CLSCTX_ALL, nullptr,
-                                      reinterpret_cast<void**> (manager.GetAddressOf())))
-        || FAILED (manager->GetSessionEnumerator (sessions.GetAddressOf()))
-        || FAILED (sessions->GetCount (&count))) return sources;
-    for (int i = 0; i < count; ++i)
+        || FAILED (devices->EnumAudioEndpoints (eRender, DEVICE_STATE_ACTIVE, speakers.GetAddressOf()))
+        || FAILED (speakers->GetCount (&speakerCount))) return sources;
+    // An app may play to any active output, not only the default one (12-15: Amazon Music
+    // set to a named Realtek output was not listed). Capture itself is per process.
+    for (UINT out = 0; out < speakerCount; ++out)
     {
-        ComPtr<IAudioSessionControl> base;
-        ComPtr<IAudioSessionControl2> session;
-        AudioSessionState state {};
-        DWORD pid = 0;
-        if (FAILED (sessions->GetSession (i, base.GetAddressOf())) || FAILED (base.As (&session))
-            || FAILED (session->GetState (&state)) || state != AudioSessionStateActive
-            || session->GetProcessId (&pid) != S_OK || session->IsSystemSoundsSession() == S_OK
-            || std::any_of (sources.begin(), sources.end(), [pid] (const auto& s) { return s.pid == pid; }))
-            continue;
-        Handle process;
-        std::uint64_t birth {};
-        if (! identify (pid, process, birth)) continue;
-        auto path = localPath (process.value);
-        if (path.isNotEmpty()) sources.push_back ({ pid, birth, displayName (path) });
+        ComPtr<IMMDevice> speaker;
+        ComPtr<IAudioSessionManager2> manager;
+        ComPtr<IAudioSessionEnumerator> sessions;
+        int count = 0;
+        if (FAILED (speakers->Item (out, speaker.GetAddressOf()))
+            || FAILED (speaker->Activate (__uuidof (IAudioSessionManager2), CLSCTX_ALL, nullptr,
+                                          reinterpret_cast<void**> (manager.GetAddressOf())))
+            || FAILED (manager->GetSessionEnumerator (sessions.GetAddressOf()))
+            || FAILED (sessions->GetCount (&count))) continue;
+        for (int i = 0; i < count; ++i)
+        {
+            ComPtr<IAudioSessionControl> base;
+            ComPtr<IAudioSessionControl2> session;
+            AudioSessionState state {};
+            DWORD pid = 0;
+            if (FAILED (sessions->GetSession (i, base.GetAddressOf())) || FAILED (base.As (&session))
+                || FAILED (session->GetState (&state)) || state != AudioSessionStateActive
+                || session->GetProcessId (&pid) != S_OK || session->IsSystemSoundsSession() == S_OK
+                || std::any_of (sources.begin(), sources.end(), [pid] (const auto& s) { return s.pid == pid; }))
+                continue;
+            Handle process;
+            std::uint64_t birth {};
+            if (! identify (pid, process, birth)) continue;
+            auto path = localPath (process.value);
+            if (path.isNotEmpty()) sources.push_back ({ pid, birth, displayName (path) });
+        }
     }
     return sources;
 }
