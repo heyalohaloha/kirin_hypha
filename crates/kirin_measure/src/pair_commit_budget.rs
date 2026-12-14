@@ -245,40 +245,85 @@ mod tests {
         fs::write(instance.join("pre.json"), body.to_string()).unwrap();
         fs::create_dir(root.join("project/other")).unwrap();
 
+        // Opening the very first claim lock can create and sync its directory
+        // chain. Set up only that directory with a different identity; the
+        // scan must still open pre-1's lock and check its claim for the first
+        // time within the shared budget. No ownership evidence is reused.
+        use crate::ManualPairSelection::{Available, Uncertain};
+        assert_eq!(
+            crate::inspect_manual_pair_selection(root, "other", "project", "post-1"),
+            Available,
+            "initial claim directory setup"
+        );
+        let inspect = || crate::inspect_manual_pair_selection(root, "pre-1", "project", "post-1");
+
+        // Simulate a sparse scan's tail under the real, unmodified deadline:
+        // three PRE reads, each with an owner reread, then one claim lookup.
+        let files = || ACTIVE.with_borrow(|a| a.as_ref().unwrap().counters.files);
         assert!(begin());
-        // Deterministically simulate the tail of a long scan, not a timing
-        // benchmark. Three PRE scans each read the JSON and its owner; one
-        // last claim lookup must still fit. No additional timeout or budget.
-        ACTIVE.with_borrow_mut(|a| a.as_mut().unwrap().counters.files = MAX_JSON_FILES - 7);
+        let deadline = ACTIVE.with_borrow_mut(|a| {
+            let attempt = a.as_mut().unwrap();
+            attempt.counters.files = MAX_JSON_FILES - 7;
+            attempt.until
+        });
         let visible =
             crate::pairing_scope::enumerate_live_pre_pair_choices_for_post_project_in_session(
                 root, "project", "session",
             );
         assert_eq!(visible.len(), 1);
         assert_eq!(visible[0].instance_id, "pre-1");
+        assert_eq!(files(), MAX_JSON_FILES - 5, "PRE + live owner");
         assert!(
             crate::pair_operation_group::enumerate_owned_post_pair_candidates_for_operation_group(
                 root, "project", "session", host,
             )
             .is_empty()
         );
+        assert_eq!(
+            files(),
+            MAX_JSON_FILES - 3,
+            "ownership scan + sparse POST shelves"
+        );
         let exact = crate::pairing_scope::select_live_pre_pair_choice_by_instance_for_post_project_in_session(
             root, "pre-1", "project", "session",
         );
         assert_eq!(exact.unwrap().0.instance_id, "pre-1");
-        assert!(matches!(
-            crate::inspect_manual_pair_selection(root, "pre-1", "project", "post-1"),
-            crate::ManualPairSelection::Available
-        ));
-        assert!(allowed());
+        assert_eq!(files(), MAX_JSON_FILES - 1, "exact PRE recheck");
+        assert!(allowed(), "expired before claim lookup");
+        let decision = inspect();
         assert_eq!(
-            ACTIVE.with_borrow(|a| a.as_ref().unwrap().counters.files),
-            MAX_JSON_FILES
+            decision,
+            Available,
+            "claim lookup: files={}, expired={}, allowed={}",
+            files(),
+            Instant::now() >= deadline,
+            allowed()
         );
+        assert_eq!(files(), MAX_JSON_FILES, "last open belongs to the claim");
+        assert!(allowed(), "expired at end of scan");
         assert!(read_candidate(&instance.join("pre.json")).is_err());
         assert!(!allowed());
         end();
         assert!(read_candidate(&instance.join("pre.json")).is_ok());
+
+        // The same missing claim must never imply availability if we could
+        // not actually inspect it. Check file exhaustion and expiry separately.
+        for expired in [false, true] {
+            assert!(begin());
+            ACTIVE.with_borrow_mut(|a| {
+                let attempt = a.as_mut().unwrap();
+                if expired {
+                    attempt.until = Instant::now();
+                } else {
+                    attempt.counters.files = MAX_JSON_FILES;
+                }
+            });
+            assert_eq!(inspect(), Uncertain);
+            assert!(!allowed());
+            assert_eq!(files(), if expired { 0 } else { MAX_JSON_FILES + 1 });
+            end();
+            assert_eq!(inspect(), Available);
+        }
     }
 
     #[test]
