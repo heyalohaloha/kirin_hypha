@@ -1,14 +1,11 @@
 #pragma once
 #include "HyphaKirinPopupMenu.h"
 #include "HyphaLocalBlindReturnIntent.h"
-
 #include <memory>
 #include <array>
 #include <limits>
 #include <vector>
-
 #include <juce_audio_processors/juce_audio_processors.h>
-
 #include "PluginProcessor.h"
 #include "HyphaOutputOwnershipText.h"
 #include "HyphaAfterTailWait.h"
@@ -62,7 +59,6 @@ class KirinHyphaEditor : public juce::AudioProcessorEditor,
 public:
     explicit KirinHyphaEditor (KirinHyphaProcessorBase&);
     ~KirinHyphaEditor() override;
-
     void paint (juce::Graphics&) override;
     void resized() override;
     void visibilityChanged() override;
@@ -84,13 +80,21 @@ public:
     bool kirinHostKeyOffered (const juce::KeyPress&, bool isKeyDown) override;
     void focusLost (FocusChangeType) override;
     void focusOfChildComponentChanged (FocusChangeType) override;
-
 private:
     void configureShortcuts();
     bool shortcutsListening() const;
     hypha::shortcuts::Context shortcutContext() const;
     void performShortcut (hypha::shortcuts::Command);
     void showActionNotice (const juce::String& english);
+   #if defined (KIRIN_HYPHA_U07Q)
+    juce::Label qualificationText;
+    std::uint64_t qualificationReleaseGeneration {};
+    std::array<juce::TextButton, 3> qualificationButtons;
+    void setupQualification();
+    void layoutQualification();
+    void updateQualification();
+    void qualificationAction (int);
+   #endif
     bool refusedByBlind();
     void toggleKeysList();
     void openKeysList();
@@ -105,7 +109,6 @@ private:
     // The window, rows, marks and headers are TextLookAndFeel's one Kirin Select drawing; this
     // look only chooses the native menu font, which carries Japanese (INV-S40).
     using PairMenuLookAndFeel = hypha::kirin_popup::LookAndFeel;
-
     void timerCallback() override;
     void publishWatchWindow (bool showing, hypha::watch::Cause = hypha::watch::Cause::host);
     void publishUserWatchView();
@@ -269,7 +272,6 @@ private:
                                bool armed, bool acknowledged, bool presetAvailable,
                                int pairStatus);
 #endif
-
     static constexpr int jungleModeMenuAction = 13;
     static constexpr int chainFooterMenuAction = 690; // information menu, POST only
     juce::String chainFooterText; // the footer chain readout while it is turned on; POST only
@@ -345,7 +347,6 @@ private:
     void refreshAppearance();
     void requestJungleChoice (bool enabled);
     void releaseAppearanceVisibility();
-
     KirinHyphaProcessorBase& processorRef;
     // Static surface material is cached as images while this editor is open (HyphaMaterialCache.h).
     hypha::material_cache::Lifetime materialCache;
@@ -495,6 +496,5 @@ private:
     bool appearanceVisibleRegistered = false;
     bool appearanceApplyPending = false;
     std::uint64_t appearanceActionAwaited = 0;
-
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KirinHyphaEditor)
 };

@@ -114,11 +114,19 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
     for (unsigned i = 0; i < count; ++i)
     {
         auto* p = roles[i];
-        if (! p || ! p->idle || p->assigned || p->current.hasStorage() || p->id.empty()
-            || ! p->passive.read (shapes[i], now(), render[i]) || render[i] == UINT64_MAX
-            || ! shapes[post].same (shapes[i]) || p->os != self.os || p->version != self.version
-            || p->executable != self.executable || p->arch != self.arch)
-            return "U07Q | Check all four paths and native clocks";
+        // Keep short-circuit evaluation and the single clock read in the
+        // original order. Only the first failing role/reason is displayed.
+        const char* reason = ! p ? "not joined"
+            : ! p->idle ? "not idle"
+            : p->assigned ? "already assigned"
+            : p->current.hasStorage() ? "busy"
+            : p->id.empty() ? "no id"
+            : ! p->passive.read (shapes[i], now(), render[i]) || render[i] == UINT64_MAX ? "no native clock"
+            : ! shapes[post].same (shapes[i]) ? "shape differs from post"
+            : p->os != self.os || p->version != self.version
+              || p->executable != self.executable || p->arch != self.arch ? "build differs" : nullptr;
+        if (reason != nullptr)
+            return message = juce::String ("U07Q | ") + names[i] + ": " + reason;
         for (unsigned k = 0; k < i; ++k)
             if (roles[k]->id == p->id) return "U07Q | Repeated identity";
         const auto positive = p->positive.load();

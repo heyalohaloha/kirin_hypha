@@ -18,6 +18,104 @@ namespace
 
 }
 
+#if defined (KIRIN_HYPHA_U07Q)
+namespace
+{
+    constexpr const char* qualificationNames[] {
+        "Use as source PRE", "Passive A after PRE", "Passive B after POST",
+        "Save passive settings / reset series", "Prepare next SIGNAL take",
+        "Release SIGNAL output after quiet" };
+}
+
+void KirinHyphaEditor::setupQualification()
+{
+    qualificationText.setColour (juce::Label::backgroundColourId, juce::Colour (0xff15202d));
+    qualificationText.setColour (juce::Label::textColourId, juce::Colour (0xffebf3ff));
+    addAndMakeVisible (qualificationText);
+    constexpr int count = 3;
+    for (int i = 0; i < count; ++i)
+    {
+        const int index = (isPost ? 3 : 0) + i;
+        auto& button = qualificationButtons[static_cast<size_t> (i)];
+        button.setButtonText (qualificationNames[index]);
+        button.setTitle (button.getButtonText());
+        button.setToggleable (! isPost);
+        button.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff1a7463));
+        button.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+        button.setTooltip (button.getButtonText());
+        if (index == 5)
+        {
+            button.onClick = [this] {
+                using Action = hypha::signal_measure::NativeCallback::UserAction;
+                if (isPost && qualificationReleaseGeneration != 0
+                    && qualificationReleaseGeneration == processorRef.signalUserGeneration())
+                    requestSignal (Action::releaseQuietTail, qualificationReleaseGeneration,
+                                   observatoryView.measureFileModeGeneration());
+            };
+        }
+        else button.onClick = [this, index] { qualificationAction (700 + index); };
+        addAndMakeVisible (button);
+    }
+    updateQualification();
+}
+
+void KirinHyphaEditor::qualificationAction (int id)
+{
+    if (isPost ? (id < 703 || id > 704) : (id < 700 || id > 702)) return;
+    const auto notice = processorRef.qualification.action (processorRef, id);
+    updateQualification(); // Busy or rejected requests must not latch the new role.
+    showActionNotice (notice);
+}
+
+void KirinHyphaEditor::updateQualification()
+{
+    const auto status = processorRef.qualification.status();
+    if (qualificationText.getText() != status)
+    {
+        qualificationText.setText (status, juce::dontSendNotification);
+        qualificationText.setTitle (status);
+    }
+    if (isPost)
+    {
+        auto& release = qualificationButtons[2];
+        // A held button must not authorize a later trial.
+        if (! release.isDown()) qualificationReleaseGeneration = processorRef.signalUserGeneration();
+        release.setEnabled (qualificationReleaseGeneration != 0);
+        return;
+    }
+    // Controller starts as PRE. Only a successful 700/701/702 changes
+    // this participant's role; POST-only messages are not selections.
+    const int role = status == "U07Q | Passive A" ? 1 : status == "U07Q | Passive B" ? 2
+                   : status == "U07Q | PRE" || status == "U07Q | NOT FOR DISTRIBUTION" ? 0 : -1;
+    for (int i = 0; i < 3; ++i)
+        qualificationButtons[static_cast<size_t> (i)].setToggleState (i == role, juce::dontSendNotification);
+}
+
+void KirinHyphaEditor::layoutQualification()
+{
+    if (getWidth() <= 0 || getHeight() <= 0 || scaleRoot.getWidth() <= 0 || scaleRoot.getHeight() <= 0) return;
+    // Keep MENU and all existing controls usable, including at the
+    // smallest PRE size: reserve space instead of covering the header.
+    const int buttonsWidth = isPost ? 705 : 500;
+    const bool narrow = getWidth() < buttonsWidth + 325;
+    const bool stack = isPost && getWidth() < 525;
+    const int height = stack ? 85 : narrow ? 44 : 28;
+    auto row = getLocalBounds().removeFromTop (height);
+    qualificationText.setBounds (narrow ? row.removeFromTop (19) : row.removeFromLeft (row.getWidth() - buttonsWidth));
+    constexpr int count = 3;
+    for (int i = 0; i < count; ++i)
+    {
+        const int width = isPost && i == 0 ? row.getWidth() * 36 / 100 : row.getWidth() / (count - i);
+        auto cell = stack ? row.removeFromTop (22) : row.removeFromLeft (width);
+        qualificationButtons[static_cast<size_t> (i)].setBounds (cell.reduced (1));
+    }
+    const float scale = juce::jmin (float (getWidth()) / float (scaleRoot.getWidth()),
+                                    float (juce::jmax (1, getHeight() - height)) / float (scaleRoot.getHeight()));
+    const float inset = (float (getWidth()) - scale * float (scaleRoot.getWidth())) * 0.5f;
+    scaleRoot.setTransform (juce::AffineTransform::scale (scale).translated (inset, float (height)));
+}
+#endif
+
 void KirinHyphaEditor::requestSignal (hypha::signal_measure::NativeCallback::UserAction action,
                                       std::uint64_t generation, std::uint64_t modeRevision)
 {
@@ -50,7 +148,7 @@ void KirinHyphaEditor::showOperationsMenu()
    #if defined (KIRIN_HYPHA_U07Q)
         if (result >= 700 && result <= 704)
         {
-            safe->showActionNotice (safe->processorRef.qualification.action (safe->processorRef, result));
+            safe->qualificationAction (result);
             return;
         }
    #endif
@@ -100,14 +198,14 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
     menu.addItem (705, processorRef.qualification.status(), false);
     if (isPost)
     {
-        menu.addItem (703, "Save passive settings / reset series");
-        menu.addItem (704, "Prepare next SIGNAL take");
+        menu.addItem (703, qualificationNames[3]);
+        menu.addItem (704, qualificationNames[4]);
     }
     else
     {
-        menu.addItem (700, "Use as source PRE");
-        menu.addItem (701, "Passive A after PRE");
-        menu.addItem (702, "Passive B after POST");
+        menu.addItem (700, qualificationNames[0]);
+        menu.addItem (701, qualificationNames[1]);
+        menu.addItem (702, qualificationNames[2]);
     }
    #endif
 

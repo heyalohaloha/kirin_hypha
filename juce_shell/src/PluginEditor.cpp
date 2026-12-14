@@ -54,6 +54,9 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     // The editor's logical coordinates: the key light stands above them (HyphaKeyLight.h).
     scaleRoot.getProperties().set (hypha::key_light::rootProperty, true);
     addAndMakeVisible (scaleRoot);
+   #if defined (KIRIN_HYPHA_U07Q)
+    setupQualification();
+   #endif
     observatorySizeIndex = juce::jmin (
         (size_t) processorRef.spectrumSizePreference(),
         hypha::observatory::sizePresets.size() - 1u);
@@ -116,16 +119,13 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     };
    #endif
     scaleRoot.addAndMakeVisible (observatoryView);
-
     scaleRoot.addAndMakeVisible (led);
     observatoryView.onLoudnessChange = [this] (bool shortTerm)
     {
         processorRef.setUseShortTermLoudness (shortTerm);
         observatoryView.setShortTermLoudness (shortTerm);
     };
-
     scaleRoot.addAndMakeVisible (nameField);
-
     if (isPost)
     {
         nameField.setTitle ("PRE pair selection");
@@ -140,7 +140,6 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
         nameField.onLocked = [this] { showCandidateMenu(); };
         nameField.onPreviewDemand = [this] { refreshPairPreview (true); };
         nameField.setWantsKeyboardFocus (true);
-
         // The arrow beside PAIR owns exact connection selection only.
         pairDropdown.setTitle ("Pair menu");
         pairDropdown.setDescription (hypha::pair_labels::choose);
@@ -150,7 +149,6 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
         pairDropdown.setColour (juce::TextButton::textColourOffId, COL_FLORA);
         pairDropdown.onClick = [this] { showCandidateMenu(); };
         scaleRoot.addAndMakeVisible (pairDropdown);
-
        #if ! KIRIN_HYPHA_PRE_DISPLAY
         observatorySizeIndex = juce::jmin (
             (size_t) processorRef.spectrumSizePreference(),
@@ -202,7 +200,6 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
         nameField.setModelName (processorRef.preName());
         nameField.setFallback (instanceId8());
     }
-
     feedbackStrip.onClick = [this]
     {
         if (automaticPairNotice && nowSecs() < toastUntil && feedbackStrip.text() == toastText) showCandidateMenu();
@@ -214,7 +211,6 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     feedbackStrip.onAction = [this] { unpairAutomaticNotice(); };
     scaleRoot.addChildComponent (feedbackStrip);
     scaleRoot.addChildComponent (helpLineBar);
-
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     spectrumToggle.setVisible (false);
    #endif
@@ -281,12 +277,14 @@ void KirinHyphaEditor::resized()
             editorSizeLastChangedAt = nowSecs();
         }
     }
-
     const auto viewport = hypha::observatory::displayViewport (getWidth(), getHeight());
     scaleRoot.setTransform (juce::AffineTransform());
     scaleRoot.setBounds (0, 0, viewport.width, viewport.height);
     scaleRoot.setBufferedToImage (false);
     scaleRoot.setTransform (juce::AffineTransform::scale (viewport.scale));
+   #if defined (KIRIN_HYPHA_U07Q)
+    layoutQualification();
+   #endif
     observatoryView.setDisplayedEditorSize (getWidth(), getHeight());
     observatoryView.setBounds (scaleRoot.getLocalBounds());
     observatoryView.toBack();
@@ -367,8 +365,10 @@ void KirinHyphaEditor::updateResizeLimits()
 void KirinHyphaEditor::updateFeedback (
     double now, bool keeping, const juce::String& persistentError)
 {
+   #if defined (KIRIN_HYPHA_U07Q)
+    updateQualification();
+   #endif
     juce::String text;
-
     // LISTEN owns its stopped/missing-data guidance, including while timing is unverified.
     if (comparisonNoticeReason == KIRIN_COMPARISON_REASON_PRE_INACTIVE
         && processorRef.liveCompareStatus().active)
