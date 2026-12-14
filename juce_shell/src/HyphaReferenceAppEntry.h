@@ -151,7 +151,12 @@ private:
                     && (s.phase != Phase::recovering || s.aOutputConfirmed);
             const auto box = getLocalBounds().toFloat().reduced (0.75f);
             const auto hue = side == 0 ? COL_FLORA_BR : COL_SPECTRUM_DELTA_BR;
-            g.setColour (BG.interpolatedWith (hue, pressed ? .26f : lit ? .16f : hover ? .09f : .035f));
+            // A pale cyan on the warm near-black base otherwise lands on grey.
+            // Retain the signal dot hue, and only intensify the lit APP fill.
+            const bool appLit = lit && side == 1;
+            const auto tint = appLit ? hue.withMultipliedSaturation (4.5f) : hue;
+            g.setColour (BG.interpolatedWith (tint, pressed ? .26f : appLit ? .20f
+                                                      : lit ? .16f : hover ? .09f : .035f));
             g.fillRoundedRectangle (box, 5.f);
             g.setColour (lit || hasKeyboardFocus (false) ? hue : COL_MUTED.withAlpha (.65f));
             g.drawRoundedRectangle (box, 5.f, 1.f);

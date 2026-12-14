@@ -23,6 +23,18 @@ inline void renderAppComparisonStates()
     const auto save = [&] (const juce::String& key) {
         entry.display (view);
         const auto rendered = entry.createComponentSnapshot (entry.getLocalBounds(), true, 2.f);
+        // Probe each side inside its top edge, outside text, ring and dots.
+        const auto fill = [&] (const char* id) {
+            auto* side = entry.findChildWithID (id);
+            if (! side) throw std::runtime_error ("APP preview missing side");
+            return rendered.getPixelAt (2 * side->getBounds().getCentreX(), 8);
+        };
+        const auto daw = fill ("reference-app-daw");
+        const auto app = fill ("reference-app-app");
+        const bool hearsApp = key == "03-app";
+        if (hearsApp ? app.getBlue() <= app.getRed() + 12 || app.getBlue() <= daw.getBlue() + 12
+                     : daw.getRed() <= daw.getBlue() + 10 || daw.getRed() <= app.getRed() + 12)
+            throw std::runtime_error ("APP preview wrong listening side");
         const auto file = folder.getChildFile (key + ".png");
         if (file.exists()) throw std::runtime_error ("APP preview already exists");
         juce::FileOutputStream stream (file);
@@ -39,8 +51,10 @@ inline void renderAppComparisonStates()
     view.hearingApp = false;
     save ("04-daw");
     view = {}; view.phase = Phase::unavailable; view.reason = app_compare::PostHelperLifecycle::Reason::permission;
+    view.hostLive = true; view.dawSignal = true; // APP refused, the DAW still supplies A
     save ("05-unavailable");
     view = {}; view.phase = Phase::idle; view.twoMix = false;
+    view.hostLive = true; view.dawSignal = true; // TRACK never hands off to APP
     save ("06-track");
 }
 
