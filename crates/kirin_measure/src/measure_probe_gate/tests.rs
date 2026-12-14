@@ -271,3 +271,26 @@ fn one_post_mute_proof_never_authorizes_two_pre_blocks_or_future_time() {
         assert_eq!(gate.last_stop(), Some(Withhold::NoPair));
     }
 }
+
+#[test]
+fn repeat_review_never_replaces_current_post_mute_or_pair_evidence() {
+    use crate::measure_probe_stages::{RouteReview, WitnessObservation};
+    for observation in [WitnessObservation::Unobserved, WitnessObservation::Quiet] {
+        assert_eq!(
+            observation.review((1, 19), (1, 19), true),
+            RouteReview::VerifiedRepeat
+        );
+        let mut gate = warmed();
+        let mut facts = stopped();
+        facts.post_muted = None;
+        assert_eq!(tick(&mut gate, facts), Decision::PassThrough(Withhold::NoPair));
+        assert!(!gate.press(1, ROUTE));
+        assert_ne!(tick(&mut gate, stopped()), Decision::MayEmit);
+
+        let mut gate = warmed();
+        let mut facts = stopped();
+        facts.route = Some(Route { exact_pair: 7, ..ROUTE });
+        assert_eq!(tick(&mut gate, facts), Decision::PassThrough(Withhold::RouteChanged));
+        assert_ne!(tick(&mut gate, stopped()), Decision::MayEmit);
+    }
+}

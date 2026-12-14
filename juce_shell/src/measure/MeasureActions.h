@@ -7,7 +7,7 @@ public:
     {
         const bool entering = visible && ! wasProductVisible;
         wasProductVisible = visible;
-        if (! visible) return;
+        if (! visible) { offerSinceMs = 0; return; }
         if (entering && onExpandMeasure) onExpandMeasure();
         if (! readProductSnapshots || measureDisclosureBlocked) return;
         measure_face::AutoSnapshot automatic;
@@ -37,6 +37,26 @@ public:
     }
     bool hasSelectedPlan() const noexcept { return measurement.signal.selection.usable(); }
     const measure_face::SignalSelection& selectedSignal() const noexcept { return measurement.signal.selection; }
+
+    // Bind both product entry points to one currently visible offer. In
+    // particular the legacy no-plan menu cannot act on a hidden selection.
+    bool canRequestProductStart (bool automatic, std::uint64_t generation, std::uint64_t revision) const
+    {
+        return onMeasureRequest && onSignalRequest && generation && generation == signalGeneration
+            && revision == measureFileModeRevision && ! measureDisclosureBlocked && signalReady && ! measureBusy()
+            && offerMature (automatic)
+            && (automatic ? autoPresented() : measureResponsePresented() && hasSelectedPlan()
+                                               && ! selectedSignal().passive());
+    }
+    bool requestProductStart (bool automatic, std::uint64_t generation, std::uint64_t revision)
+    {
+        if (! canRequestProductStart (automatic, generation, revision)) return false;
+        measure_face::ProductRequest request { generation, revision, automatic, std::nullopt };
+        if (! automatic) request.signal = selectedSignal();
+        signalReady = false;
+        refreshPlanControls();
+        return onMeasureRequest (request);
+    }
 
     void setAutoSnapshot (measure_face::AutoSnapshot next)
     {
@@ -194,6 +214,36 @@ private:
     Button changeFrequency { "Hz", false }, changeLevel { "dBFS", false }, changeWave { "WAVE", false };
     struct RequestStamp { std::uint64_t generation {}, revision {}; };
     std::optional<RequestStamp> autoStamp, repeatStamp, stopStamp;
+    RequestStamp offer;
+    double offerSinceMs {}, offerLastMs {};
+    // This is a display interval, not a substitute for callback time,
+    // silence, a POST mute receipt, or the user's new press.
+    bool offerVisible (bool automatic) const
+    {
+        const auto& button = automatic ? runAuto : repeatPlan;
+        return wasProductVisible && isShowing() && button.isShowing() && ! button.getBounds().isEmpty()
+            && (automatic ? autoPresented() : measureResponsePresented() && ! measureAbSelected()
+                                               && hasSelectedPlan() && ! selectedSignal().passive());
+    }
+    bool offerMature (bool automatic) const
+    {
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        return offerSinceMs > 0 && offer.generation == signalGeneration && offer.revision == measureFileModeRevision
+            && now >= offerLastMs && now - offerLastMs < 250.0 && now - offerSinceMs >= 1000.0
+            && offerVisible (automatic);
+    }
+    void observeOffer (bool ready)
+    {
+        if (! ready || ! offerVisible (autoPresented())) { offerSinceMs = 0; return; }
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        if (offerSinceMs <= 0 || offer.generation != signalGeneration || offer.revision != measureFileModeRevision
+            || now < offerLastMs || now - offerLastMs >= 250.0)
+        {
+            offer = { signalGeneration, measureFileModeRevision };
+            offerSinceMs = now;
+        }
+        offerLastMs = now;
+    }
     void adoptMeasureChoice (std::uint8_t mode)
     {
         restoreMeasureMode (mode);
@@ -258,14 +308,7 @@ private:
                     if (onSignalRequest) onSignalRequest (false, offered.generation, offered.revision);
                     return;
                 }
-                if (! onMeasureRequest || measureDisclosureBlocked || ! signalReady || measureBusy() || ! onSignalRequest
-                    || offered.revision != measureFileModeRevision
-                    || (automatic ? ! autoPresented() : ! measureResponsePresented() || ! hasSelectedPlan() || selectedSignal().passive())) return;
-                measure_face::ProductRequest request { offered.generation, offered.revision, automatic, std::nullopt };
-                if (! automatic) request.signal = selectedSignal();
-                signalReady = false;
-                refreshPlanControls();
-                if (! onMeasureRequest (request) && onActionNotice)
+                if (! requestProductStart (automatic, offered.generation, offered.revision) && onActionNotice)
                     onActionNotice ("SIGNAL request not accepted");
             };
         };
@@ -396,8 +439,10 @@ private:
     }
     void refreshPlanControls()
     {
-        const bool ready = signalReady && signalGeneration != 0 && bool (onMeasureRequest) && bool (onSignalRequest)
-            && ! measureBusy();
+        const bool eligible = signalReady && signalGeneration != 0 && bool (onMeasureRequest) && bool (onSignalRequest)
+            && ! measureBusy() && ! measureDisclosureBlocked;
+        observeOffer (eligible);
+        const bool ready = eligible && offerMature (autoPresented());
         const bool stopReady = signalGeneration != 0 && bool (onSignalRequest);
         const auto& status = autoPresented() ? measurement.automatic.status : measurement.signal.status;
         const bool noControl = controlBlock == "BLOCKED POST" || controlBlock == "BLOCKED MODE";

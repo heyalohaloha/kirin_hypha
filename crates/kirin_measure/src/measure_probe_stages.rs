@@ -33,6 +33,74 @@ pub enum Trip {
     Withheld(Withhold),
 }
 
+/// Wire values are shared with signal/ProductSignalApi.h. Only structural
+/// absence is Unobserved. Dropped reports and unknown tags fail closed.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WitnessObservation {
+    Unobserved = 0,
+    Quiet = 1,
+    Heard = 2,
+    Invalid = 3,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RouteReview {
+    RequirePress,
+    VerifiedRepeat,
+    Stop(Trip),
+}
+
+impl WitnessObservation {
+    pub fn from_wire(tag: u8) -> Self {
+        match tag {
+            0 => Self::Unobserved,
+            1 => Self::Quiet,
+            2 => Self::Heard,
+            _ => Self::Invalid,
+        }
+    }
+
+    /// This only classifies an existing pair, never issues a render permit.
+    /// A repeat must additionally have an intact, consumed registry proof.
+    /// Unknown topology at both ends is distinct from a known mismatch.
+    pub fn review(
+        self,
+        pre: (u8, u64),
+        post: (u8, u64),
+        same_pair_repeat: bool,
+    ) -> RouteReview {
+        use RouteReview::{RequirePress, Stop, VerifiedRepeat};
+        if self == Self::Heard {
+            return Stop(Trip::Leak);
+        }
+        if self == Self::Invalid || pre != post {
+            return Stop(Trip::StateUnknown);
+        }
+        match pre {
+            (0, 0) | (1, 0) if self == Self::Unobserved => RequirePress,
+            (1, epoch) if epoch != 0 => {
+                if same_pair_repeat {
+                    VerifiedRepeat
+                } else {
+                    RequirePress
+                }
+            }
+            _ => Stop(Trip::StateUnknown),
+        }
+    }
+
+    /// Legacy returned-writer evidence is deliberately partial: only direct
+    /// observation can prove a quiet interval. A press must never mint it.
+    pub fn measured_leak(self) -> Option<bool> {
+        match self {
+            Self::Quiet => Some(false),
+            Self::Heard => Some(true),
+            Self::Unobserved | Self::Invalid => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StageState {
     AwaitingPress(Trial),

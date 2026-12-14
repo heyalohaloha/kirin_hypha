@@ -12,7 +12,7 @@ use kirin_measure::{
         ProbeRenderClock, ProbeRunBinding, ProbeSpanExpectation, Route, Wrapper,
     },
     measure_probe_signal::ProbeTable,
-    measure_probe_stages::{ProbeStages, StageState, VerdictEvidence},
+    measure_probe_stages::{ProbeStages, RouteReview, StageState, VerdictEvidence, WitnessObservation},
     measure_result_owner::{MeasureResultOwner, MeasureRunContext},
 };
 use std::{
@@ -398,7 +398,11 @@ pub unsafe extern "C" fn kirin_hypha_product_window(
     .unwrap_or(false)
 }
 
-fn next_stage(owner: &mut KirinSignalTrialOwner, next: &Prepared, witnessed: bool) -> Option<Box<KirinSignalTrialOwner>> {
+fn next_stage(
+    owner: &mut KirinSignalTrialOwner,
+    next: &Prepared,
+    observation: WitnessObservation,
+) -> Option<Box<KirinSignalTrialOwner>> {
     if owner.control.stopped {
         return None;
     }
@@ -425,12 +429,25 @@ fn next_stage(owner: &mut KirinSignalTrialOwner, next: &Prepared, witnessed: boo
         reached_exact_post: p.observed_delay.map(|_| true),
         // Quiet requires independent, uninterrupted, current coverage.
         // A missing or non-quiet witness is not authorization to advance.
-        heard_by_other_instance: witnessed.then_some(false),
+        heard_by_other_instance: observation.measured_leak(),
         peak_gain_db: gain.is_finite().then_some(gain),
     };
     let (limit, automatic) = (p.limit, p.automatic);
+    let pair = &p.spec.pair;
+    let repeat = p.phase.repeat_until.is_some();
+    let review = observation.review(
+        (pair.pre.route, pair.pre.topology),
+        (pair.post.route, pair.post.topology),
+        repeat,
+    );
     let stages = owner.take_returned_pre()?.conclude(proof)?;
-    if !witnessed || !gain.is_finite() || gain >= 20.0 || proof.reached_exact_post != Some(true) {
+    if matches!(review, RouteReview::Stop(_))
+        || (repeat && review != RouteReview::VerifiedRepeat)
+        || observation != WitnessObservation::Quiet
+        || !gain.is_finite()
+        || gain >= 20.0
+        || proof.reached_exact_post != Some(true)
+    {
         return None;
     }
     let current = owner.product.as_mut()?;
@@ -462,16 +479,21 @@ pub unsafe extern "C" fn kirin_hypha_product_next(
     owner: *mut KirinSignalTrialOwner,
     spec: *const Prepared,
     bytes: u32,
-    witnessed: u8,
+    observation: u8,
 ) -> *mut KirinSignalTrialOwner {
-    if bytes as usize != size_of::<Prepared>() || spec.is_null() || !spec.is_aligned() || owner.is_null() || witnessed > 1 {
+    if bytes as usize != size_of::<Prepared>() || spec.is_null() || !spec.is_aligned() || owner.is_null() {
         return ptr::null_mut();
     }
     catch_unwind(AssertUnwindSafe(|| {
         if unsafe { super::native::kirin_hypha_signal_trial_reclaimed(owner) } == 0 {
             return ptr::null_mut();
         }
-        next_stage(unsafe { &mut *owner }, unsafe { &*spec }, witnessed == 1).map_or(ptr::null_mut(), Box::into_raw)
+        next_stage(
+            unsafe { &mut *owner },
+            unsafe { &*spec },
+            WitnessObservation::from_wire(observation),
+        )
+        .map_or(ptr::null_mut(), Box::into_raw)
     }))
     .unwrap_or(ptr::null_mut())
 }

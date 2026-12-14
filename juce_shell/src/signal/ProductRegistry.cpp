@@ -169,14 +169,17 @@ struct ProductSignalRegistry
             witnesses.observed.emplace_back (member.witness, serial);
             // Only a different, live master-track input can provide the
             // required downstream assertion. An arbitrary quiet track cannot.
-            if (w.route == 2 && a.route == 1 && z.route == 1 && w.topology
+            if (w.post && w.route == 2 && a.route == 1 && z.route == 1 && w.topology
                 && w.topology == a.topology && w.topology == z.topology)
                 witnesses.master = true;
         }
+        // Until the returned writer and body can bind a fresh manual
+        // confirmation, do not emit even a pilot on an unobserved route.
         if (! witnesses.master) return 0;
         const bool repeated = spec.automatic == 1 && spec.peakCentidB == 0 && proof.pre == pre->first
             && proof.generation == spec.pair && proof.plan == spec.plan && proof.action && proof.boundary
-            && bank.provesQuiet (witnesses, proof.boundary - 1, proof.boundary, live_compare::callbackWallNanos());
+            && bank.observation (witnesses, proof.boundary - 1, proof.boundary, live_compare::callbackWallNanos())
+                == WitnessObservation::quiet;
         for (std::uint32_t i = 0; i < slots.size(); ++i)
         {
             auto& slot = slots[i];
@@ -324,9 +327,11 @@ std::uint32_t readResult (Word token, NativeResult* out, std::uint32_t size) noe
         return 1;
     }));
 }
-void observeInput (Word token, std::uint32_t index, const NativeBlockFacts* f, std::uint8_t quiet) noexcept
+void observeInput (Word token, std::uint32_t index, const NativeBlockFacts* f, std::uint8_t input) noexcept
 {
-    if (f) registry().bank.observe ({ index, token }, *f, quiet == 1);
+    // A reporting endpoint exists: even an explicit zero here is an
+    // invalid report. Only the registry can establish structural absence.
+    if (f) registry().bank.observe ({ index, token }, *f, static_cast<WitnessObservation> (input));
 }
 const SignalBridgeV1 api {
     bridgeVersion, sizeof (SignalBridgeV1), sizeof (EndpointIdentity), sizeof (NativeBlockFacts),

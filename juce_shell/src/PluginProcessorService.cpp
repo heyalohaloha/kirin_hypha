@@ -219,7 +219,10 @@ bool KirinHyphaProcessorBase::signalUserCanStart() noexcept
         && qualification.ready()
         && (outputStates() & ~hypha::output_owner::bit (hypha::output_owner::State::signalMeasure)) == 0
        #else
-        && (measureModePreference() == 0u || measureModePreference() == 2u)
+        && writesEnabled.load() && ! productRequested
+        && (measureModePreference() == 0u
+            || (measureModePreference() == 2u && productPlan && productPlan->usable() && ! productPlan->passive()))
+        && signalMeasureCallback.matchesRequest (measureModePreference() == 0u, productRevision)
         && outputStates() == 0
        #endif
         && signalMeasureCallback.controlReady();

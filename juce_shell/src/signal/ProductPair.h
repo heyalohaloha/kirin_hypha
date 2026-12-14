@@ -32,11 +32,12 @@ class ProductPair final
     std::thread receiptReader;
     std::mutex ownerService; // never acquired by render
     bool postGone {}, preGone {}, forcedPreStop {};
-    Word pressSequence {};
+    Word pressSequence {}, readySince {}, readyLast {};
     Word repeatBoundary {}, lastVerifiedBoundary {};
     bool continuous (Word until) const noexcept
     {
-        return until && bank.provesQuiet (witnesses, until - 1, until, live_compare::callbackWallNanos());
+        return until && bank.observation (witnesses, until - 1, until, live_compare::callbackWallNanos())
+            == WitnessObservation::quiet;
     }
     // An action can span several independent audio publications, never two
     // genuine user presses. The revoke flag survives handoff/retirement.
@@ -197,10 +198,10 @@ public:
         std::int64_t first {}, last {};
         if (! kirin_hypha_product_window (lifetime->owner.get(), &first, &last)
             || first < 0 || last <= first) return {};
-        const bool witnessed = bank.provesQuiet (witnesses, static_cast<Word> (first),
+        const auto observation = bank.observation (witnesses, static_cast<Word> (first),
             static_cast<Word> (last), live_compare::callbackWallNanos());
-        if (! witnessed || (repeatBoundary && ! continuous (repeatBoundary))) { revoke(); return {}; }
-        lastVerifiedBoundary = static_cast<Word> (last);
+        if (repeatBoundary && ! continuous (repeatBoundary)) { revoke(); return {}; }
+        if (observation == WitnessObservation::quiet) lastVerifiedBoundary = static_cast<Word> (last);
         // Never affect whether a measurement may start, continue or stop.
         // A rejected or uncertain observation is not a measured zero.
         action->currentLoad = {};
@@ -208,8 +209,11 @@ public:
         auto next = prepared;
         next.pair.run = run; next.pair.take = take;
         std::shared_ptr<KirinSignalTrialOwner> node (
-            kirin_hypha_product_next (lifetime->owner.get(), &next, sizeof (next), witnessed ? 1 : 0),
+            kirin_hypha_product_next (lifetime->owner.get(), &next, sizeof (next), static_cast<std::uint8_t> (observation)),
             kirin_hypha_signal_trial_destroy);
+        // Let Rust latch the precise terminal reason too. No missing or
+        // invalid proof may mint a successor or publish a completed result.
+        if (observation != WitnessObservation::quiet) { revoke(); return {}; }
         if (! node || ! live()) return {};
         auto successor = std::make_unique<ProductPair> (next, preToken, postToken, slot, bank, witnesses);
         successor->bindRepeat (repeatBoundary);
@@ -228,7 +232,22 @@ public:
         out.owns = sides[1].ownsPostOutput();
         out.tail = sides[1].waitingForRelease();
         out.started = pressSequence != 0;
-        out.ready = token == postToken && ! pressSequence && live() && sides[1].controlReady();
+        if (token == postToken)
+        {
+            const auto now = live_compare::callbackWallNanos();
+            if (pressSequence || ! live() || ! sides[1].controlReady()
+                || ! witnesses.master || witnesses.observed.empty())
+                readySince = 0;
+            else
+            {
+                if (! readySince || now < readyLast || now - readyLast >= 250000000)
+                    readySince = now;
+                // A command may not bootstrap its own observation. The UI
+                // also checks continuous visibility for this generation.
+                out.ready = command == inspect || (readySince && now - readySince >= 1000000000);
+                readyLast = now;
+            }
+        }
         if (token == preToken)
         {
             const auto now = live_compare::callbackWallNanos();

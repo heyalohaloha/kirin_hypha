@@ -38,6 +38,14 @@ void KirinHyphaEditor::requestSignal (hypha::signal_measure::NativeCallback::Use
             || ! observatoryView.measureResponsePresented() || observatoryView.hasSelectedPlan()
             || observatoryView.measureFileModeGeneration() != modeRevision || informationBlockedByBlind()))
         return;
+   #if ! defined (KIRIN_HYPHA_U07Q)
+    if (action == Action::start)
+    {
+        if (! observatoryView.requestProductStart (false, generation, modeRevision))
+            showActionNotice (hypha::i18n::tr ("SIGNAL request not accepted"));
+        return;
+    }
+   #endif
     if (! processorRef.handleSignalUserAction (action, generation))
         showActionNotice (hypha::i18n::tr ("SIGNAL request not accepted"));
     else if (action == Action::stop)
@@ -188,7 +196,12 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
     if (isPost && observatoryView.measureResponsePresented() && ! observatoryView.hasSelectedPlan()
         && ! informationBlockedByBlind())
     {
-        const bool ready = processorRef.signalUserCanStart();
+        const bool ready = processorRef.signalUserCanStart()
+           #if ! defined (KIRIN_HYPHA_U07Q)
+            && observatoryView.canRequestProductStart (false, processorRef.signalUserGeneration(),
+                                                       observatoryView.measureFileModeGeneration())
+           #endif
+            ;
         menu.addItem (signalStartAction, hypha::i18n::tr (ready ? "Start SIGNAL measurement"
                                                               : "SIGNAL measurement is not ready"), ready);
     }

@@ -59,6 +59,14 @@ public:
     }
     bool inspectCurrent (Status& state) noexcept { return registered.post && status (state); }
     Word currentUserGeneration() noexcept;
+    // Message thread only. No stale paired command may be used after
+    // a mode/plan edit while a fresh control snapshot is still pending.
+    bool matchesRequest (bool automatic, Word revision) const noexcept
+    {
+        return registered.post && serial && requested.plan && requested.pair && revision
+            && requested.revision == revision && requested.automatic == (automatic ? 1 : 0)
+            && invalidation.load() == lastInvalidation;
+    }
     bool controlReady() noexcept;
     Native::PreReadout preReadout (Word) noexcept;
     void stopFromPre (Word generation) noexcept;
@@ -106,15 +114,18 @@ public:
         // Only instance-local input, before any mute, write or audition.
         // No retained PCM or IO, even when the instance is not measuring.
         monitor.withRealtime ([&] (Publication& m) {
-            bool quiet = true;
-            for (int i = 0; i < channels && quiet; ++i)
+            auto input = WitnessObservation::quiet;
+            for (int i = 0; i < channels; ++i)
             {
                 const auto* data = pcm.getReadPointer (i);
                 for (int n = 0; n < frames; ++n)
-                    if (! std::isfinite (data[n]) || std::abs (data[n]) >= 1.0e-7)
-                    { quiet = false; break; }
+                {
+                    if (! std::isfinite (data[n])) { input = WitnessObservation::invalid; break; }
+                    if (std::abs (data[n]) >= 1.0e-7) input = WitnessObservation::heard;
+                }
+                if (input == WitnessObservation::invalid) break;
             }
-            m.module->api->observeInput (m.lease.serial, m.lease.slot, &f, quiet ? 1 : 0);
+            m.module->api->observeInput (m.lease.serial, m.lease.slot, &f, static_cast<std::uint8_t> (input));
         });
         std::uint32_t result = passive;
         active.withRealtime ([&] (Publication& p) {

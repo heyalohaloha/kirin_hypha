@@ -9,6 +9,9 @@ namespace hypha::signal_product
 // No C++ object or Rust port crosses this boundary. Handles combine a
 // non-reused serial with a slot index. Only borrowed PCM and fixed-layout
 // values enter a render callback. All mutations except revoke are off RT.
+// Same fixed-width tag as measure_probe_stages::WitnessObservation.
+// A missing observer is not a silent observer. Never cast a tag to bool.
+enum class WitnessObservation : std::uint8_t { unobserved = 0, quiet = 1, heard = 2, invalid = 3 };
 struct NativeBlockFacts
 {
     Word tick {}, prepare {};

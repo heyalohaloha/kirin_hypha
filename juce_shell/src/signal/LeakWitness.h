@@ -10,12 +10,13 @@ namespace hypha::signal_product
 class LeakWitness final
 {
     std::atomic<Word> token {}, version {}, start {}, end {}, stamp {}, unsafeUntil {};
+    std::atomic<Word> collision {};
     std::atomic_flag writer = ATOMIC_FLAG_INIT;
 public:
     bool bind (Word serial) noexcept;
     void unbind (Word serial) noexcept;
-    void observe (Word serial, const NativeBlockFacts&, bool quiet) noexcept;
-    bool provesQuiet (Word serial, Word from, Word until, Word now) const noexcept;
+    void observe (Word serial, const NativeBlockFacts&, WitnessObservation) noexcept;
+    WitnessObservation observation (Word serial, Word from, Word until, Word now) const noexcept;
 };
 class WitnessBank final
 {
@@ -30,7 +31,7 @@ public:
     static constexpr auto missing = UINT32_MAX;
     std::uint32_t install (Word serial) noexcept;
     void remove (Key) noexcept;
-    void observe (Key, const NativeBlockFacts&, bool) noexcept;
-    bool provesQuiet (const Group&, Word from, Word until, Word now) const noexcept;
+    void observe (Key, const NativeBlockFacts&, WitnessObservation) noexcept;
+    WitnessObservation observation (const Group&, Word from, Word until, Word now) const noexcept;
 };
 }

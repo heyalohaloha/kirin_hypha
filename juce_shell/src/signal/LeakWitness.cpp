@@ -13,35 +13,46 @@ void LeakWitness::unbind (Word serial) noexcept
 {
     if (serial) token.compare_exchange_strong (serial, 0);
 }
-void LeakWitness::observe (Word serial, const NativeBlockFacts& f, bool quiet) noexcept
+void LeakWitness::observe (Word serial, const NativeBlockFacts& f, WitnessObservation input) noexcept
 {
-    if (! serial || token.load() != serial || writer.test_and_set()) return;
+    if (! serial || token.load() != serial) return;
+    if (writer.test_and_set()) { collision.store (serial); return; }
     if (token.load() == serial)
     {
         version.fetch_add (1);
-        const bool usable = f.tick && f.prepare && f.positionValid && f.source
+        const bool usable = (input == WitnessObservation::quiet || input == WitnessObservation::heard)
+            && f.tick && f.prepare && f.positionValid && f.source
             && f.frames && f.frames <= 4096 && f.render >= 0 && f.render <= INT64_MAX - f.frames
             && f.transport == 1 && f.recording == 1 && ! f.offline && ! f.bypass && ! f.busy;
         const auto first = static_cast<Word> (f.render), last = first + f.frames;
-        if (! usable || ! stamp.load() || stamp.load() >= f.tick || first != end.load())
+        const auto previous = stamp.load();
+        // A later fresh timestamp must not heal a missed interval.
+        if (! usable || ! previous || previous >= f.tick || f.tick - previous >= 100000000
+            || first != end.load())
         {
             start.store (usable ? first : 0);
             unsafeUntil.store (0);
         }
-        if (usable && ! quiet) unsafeUntil.store (last);
+        if (usable && input == WitnessObservation::heard) unsafeUntil.store (last);
         end.store (usable ? last : 0);
         stamp.store (usable ? f.tick : 0);
         version.fetch_add (1);
     }
     writer.clear();
 }
-bool LeakWitness::provesQuiet (Word serial, Word from, Word until, Word now) const noexcept
+WitnessObservation LeakWitness::observation (Word serial, Word from, Word until, Word now) const noexcept
 {
+    using O = WitnessObservation;
     const auto v = version.load(), t = stamp.load();
-    return serial && token.load() == serial && v && ! (v & 1) && t && t <= now
-        && now - t < 100000000 && from < until && start.load() <= from
-        && end.load() >= until && unsafeUntil.load() <= from
-        && v == version.load() && token.load() == serial;
+    if (! serial || token.load() != serial || ! v || (v & 1) || ! t || t > now
+        || now - t >= 100000000 || from >= until || start.load() > from || end.load() < until)
+        return O::invalid;
+    const auto unsafe = unsafeUntil.load();
+    if (v != version.load() || token.load() != serial || collision.load() == serial) return O::invalid;
+    // Noise after the requested interval cannot establish a leak within it,
+    // nor can we infer silence from an overwritten marker.
+    if (unsafe > until) return O::invalid;
+    return unsafe > from ? O::heard : O::quiet;
 }
 std::uint32_t WitnessBank::install (Word serial) noexcept
 {
@@ -53,16 +64,24 @@ void WitnessBank::remove (Key key) noexcept
 {
     if (key.first < cells.size()) cells[key.first].unbind (key.second);
 }
-void WitnessBank::observe (Key key, const NativeBlockFacts& facts, bool quiet) noexcept
+void WitnessBank::observe (Key key, const NativeBlockFacts& facts, WitnessObservation input) noexcept
 {
-    if (key.first < cells.size()) cells[key.first].observe (key.second, facts, quiet);
+    if (key.first < cells.size()) cells[key.first].observe (key.second, facts, input);
 }
-bool WitnessBank::provesQuiet (const Group& group, Word from, Word until, Word now) const noexcept
+WitnessObservation WitnessBank::observation (const Group& group, Word from, Word until, Word now) const noexcept
 {
-    if (! group.master || group.observed.empty()) return false;
+    using O = WitnessObservation;
+    if (from >= until || ! now || (group.master && group.observed.empty())) return O::invalid;
+    // Even an unproven downstream route must honour every registered
+    // observer. A lost observer is invalid, not a first run without one.
+    auto result = group.master ? O::quiet : O::unobserved;
     for (const auto& key : group.observed)
-        if (key.first >= cells.size() || ! cells[key.first].provesQuiet (key.second, from, until, now))
-            return false;
-    return true;
+    {
+        const auto value = key.first < cells.size()
+            ? cells[key.first].observation (key.second, from, until, now) : O::invalid;
+        if (value == O::heard) return O::heard;
+        if (value != O::quiet) result = O::invalid;
+    }
+    return result;
 }
 }
