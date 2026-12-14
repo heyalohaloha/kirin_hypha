@@ -144,6 +144,11 @@ impl SignalTrialControl {
     /// PRE revocation and cancelled capture do not release the POST tail.
     pub fn stop(&mut self) {
         self.pending_press = None;
+        // Service can repeat stop while draining this very same owner.
+        // Only the transition cancels a press made before that Stop.
+        if !self.stopped {
+            self.post_control.forget_release();
+        }
         self.stopped = true;
         self.pre_port.revoke(self.generation);
         self.post_port.revoke(self.generation);
