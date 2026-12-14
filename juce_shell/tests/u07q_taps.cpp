@@ -23,5 +23,44 @@ int main()
     if (! b.witnessed (1500, 48000) || b.witnessed (500001501, 48000)) return 5;
     b.baseline (Input { 1.0e-7 }, f, 24000, 1501);
     if (b.witnessed (1501, 48000)) return 6;
+    // Isolated decision tests. These are already classified observations,
+    // not audio capture, correlation, clock admission or permission to emit.
+    using TapState = MarkerCheck::TapState;
+    using Arrival = MarkerCheck::Arrival;
+    using Result = MarkerCheck::Result;
+    const MarkerCheck::Evidence mark { 73, 0, TapState::exact, TapState::exact, Arrival::unique, 0 };
+    if (MarkerCheck::compare (mark, nullptr) != Result::consistent) return 7;
+    auto next = mark;
+    next.m = Arrival::noPeak;
+    next.lag = UINT64_MAX;
+    if (MarkerCheck::compare (next, nullptr) != Result::noPath) return 8;
+    next.m = Arrival::missing;
+    if (MarkerCheck::compare (next, nullptr) != Result::unknown) return 9;
+    auto second = mark;
+    second.stage = 1;
+    next = second;
+    next.m = Arrival::ambiguous;
+    if (MarkerCheck::compare (next, &mark) != Result::unknown) return 10;
+    next = second;
+    ++next.lag;
+    if (MarkerCheck::compare (next, &mark) != Result::unknown) return 11;
+    if (MarkerCheck::compare (second, &mark) != Result::consistent) return 12;
+    next = second;
+    next.b = TapState::missing;
+    if (MarkerCheck::compare (next, &mark) != Result::unknown) return 13;
+    next.b = TapState::mismatch;
+    if (MarkerCheck::compare (next, &mark) != Result::leak) return 14;
+    next = second;
+    next.a = TapState::mismatch;
+    if (MarkerCheck::compare (next, &mark) != Result::leak) return 15;
+    next = mark;
+    next.lag = UINT64_MAX;
+    if (MarkerCheck::compare (next, nullptr) != Result::unknown) return 16;
+    if (MarkerCheck::compare (second, nullptr) != Result::unknown) return 17;
+    next = second;
+    ++next.plan;
+    if (MarkerCheck::compare (next, &mark) != Result::unknown) return 18;
+    ++second.stage;
+    if (MarkerCheck::compare (second, &mark) != Result::unknown) return 19;
     return 0;
 }

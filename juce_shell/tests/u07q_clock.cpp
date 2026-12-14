@@ -74,6 +74,7 @@ int main()
     stopped.positionSamples = 240000;
     stopped.clockSource = KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE;
     stopped.auxiliary.source = AuxiliaryClockSource::vst3Continuous;
+    StoppedOrder::RelativeSpan span;
     auto check = [&] (unsigned defect) {
         const auto ticket = 100u + defect;
         for (unsigned k = 0; k < probes.size(); ++k)
@@ -113,7 +114,7 @@ int main()
         if (defect == 15) probes[2].release();
         if (defect == 16) ++probes[1].rows[18].local;
         if (defect == 17) probes[3].writing.store (true);
-        const auto* why = StoppedOrder::check (chain, ticket, start + 520000000);
+        const auto* why = StoppedOrder::check (chain, ticket, start + 520000000, &span);
         probes[3].writing.store (false);
         return why;
     };
@@ -125,6 +126,15 @@ int main()
     for (unsigned defect = 1; defect <= 17; ++defect)
         if (! check (defect)) return static_cast<int> (15 + defect);
     if (check (18) != nullptr) return 33;
+    // A worker may move between quartets. Only 51 of 52 intervals closed.
+    Word first = 0, limit = 0;
+    if (span.ticket != 118 || span.closed != 51 || span.end != 51 * 480
+        || ! span.interval (118, 0, first, limit) || first != 0 || limit != 480
+        || ! span.interval (118, 50, first, limit) || first != 50 * 480 || limit != span.end)
+        return 38;
+    if (span.interval (118, 51, first, limit) || first || limit
+        || span.interval (100, 0, first, limit)) return 39;
     if (! check (19)) return 34;
+    if (span.ticket || span.end || span.closed || span.interval (118, 0, first, limit)) return 40;
     return 0;
 }

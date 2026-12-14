@@ -146,8 +146,29 @@ struct StopProbe
 struct StoppedOrder
 {
     using Chain = std::array<const StopProbe*, 4>;
-    static const char* check (const Chain& chain, Word trial, Word now) noexcept
+    // This is a half-open span in *relative* observation frames. The final
+    // PRE closes the preceding quartet; never count the unclosed last row.
+    // Do not cast this to HostProcessClock or share it across preparations.
+    struct RelativeSpan
     {
+        Word ticket {}, end {};
+        unsigned closed {};
+        std::uint32_t frames {};
+        bool interval (Word id, unsigned index, Word& first, Word& limit) const noexcept
+        {
+            first = limit = 0;
+            if (! id || id != ticket || index >= closed || ! frames
+                || end != Word (closed) * frames) return false;
+            first = Word (index) * frames;
+            limit = first + frames;
+            return true;
+        }
+    };
+
+    static const char* check (const Chain& chain, Word trial, Word now,
+                              RelativeSpan* span = nullptr) noexcept
+    {
+        if (span) *span = {};
         if (! trial) return "no trial";
         for (const auto* p : chain)
             if (! p || p->id != trial || ! p->readable()) return "incomplete trial";
@@ -181,7 +202,45 @@ struct StoppedOrder
         if (first.rows[closed].tick - first.rows[0].tick < 500000000
             || Word (closed) * first.pinned.frames * 2 < first.pinned.rate)
             return "short stop";
+        if (span) *span = { trial, first.rows[closed].local, closed, first.pinned.frames };
         return nullptr; // order candidate only; never a native clock
+    }
+};
+
+// Classification of evidence, not a source of render positions. One per
+// channel in the same prepared series. A is before the DUT, M before the
+// mute, and B after it: seeing the pilot at B can never be a positive proof.
+// A missing observation is NOT a measured absence of a correlation peak.
+struct MarkerCheck
+{
+    enum class TapState { missing, exact, mismatch };
+    enum class Arrival { missing, noPeak, ambiguous, unique };
+    enum class Result { unknown, noPath, leak, consistent };
+
+    struct Evidence
+    {
+        Word plan {}; // one fixed request and preparation set, not a take id
+        unsigned stage {}; // zero-based
+        TapState a {}, b {}; // exact: A matches PRE; B is continuously quiet
+        Arrival m {};
+        Word lag = UINT64_MAX; // integer peak offset, not a host sample index
+    };
+
+    static Result compare (Evidence current, const Evidence* previous) noexcept
+    {
+        if (current.b == TapState::mismatch || current.a == TapState::mismatch)
+            return Result::leak;
+        if (current.a != TapState::exact || current.b != TapState::exact || ! current.plan
+            || current.stage >= 7 || (current.stage == 0) != (previous == nullptr))
+            return Result::unknown;
+        if (current.m == Arrival::noPeak) return Result::noPath;
+        if (current.m != Arrival::unique || current.lag == UINT64_MAX)
+            return Result::unknown;
+        if (previous && (previous->plan != current.plan || previous->stage != current.stage - 1
+                         || previous->a != TapState::exact || previous->b != TapState::exact
+                         || previous->m != Arrival::unique || previous->lag != current.lag))
+            return Result::unknown;
+        return Result::consistent;
     }
 };
 

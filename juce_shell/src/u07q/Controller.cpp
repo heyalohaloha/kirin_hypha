@@ -154,9 +154,9 @@ void writeClock (PassiveTrace& trace, bool postSide)
                   trace.cancelled.load() ? "cancelled" : "end", row.number, row.dropped);
 }
 
-// This branch never creates a trial session or a render authority. Explicit
-// Prepare on a pinned REAPER pair may inspect the four selected callbacks.
-// No prefix is silently aligned, no clock value is synthesized from their order.
+// Explicit Prepare can inspect the four callbacks of a pinned VST3 pair.
+// These relative frames are only coordinates for matching a marker in the
+// same observation. Order alone supplies neither a marker nor a render clock.
 juce::String beginStudy (Registry& r, Participant* const* roles, const Participant& origin)
 {
     static constexpr unsigned chain[] { pre, tapA, post, tapB };
@@ -213,11 +213,11 @@ juce::String inspectStudy (Registry& r, Participant& observer, Word time, bool s
             || ! p->idle || p->assigned || p->current.hasStorage()) samePair = false;
         else blocks[probe.role] = &probe;
     }
-    const auto* why = samePair ? StoppedOrder::check (blocks, id, time) : "binding changed";
-    const auto closed = why ? 0u : blocks[0]->used - 1;
+    StoppedOrder::RelativeSpan span;
+    const auto* why = samePair ? StoppedOrder::check (blocks, id, time, &span) : "binding changed";
     releaseStudy (r, id);
     if (why) return juce::String ("U07Q | STATE UNKNOWN: ") + why;
-    return juce::String ("U07Q | STATE UNKNOWN: no sample origin (") + juce::String (closed) + " ordered)";
+    return juce::String ("U07Q | STATE UNKNOWN: no sample origin (") + juce::String (span.closed) + " ordered)";
 }
 
 void serviceClock (Participant& p, const KirinHyphaProcessorBase& processor, bool postSide)
@@ -359,7 +359,8 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
         if (reason != nullptr)
         {
             if (aux.missing && shapes[i].wrapper == 2 && pair.valid()
-                && (self.executable == "REAPER" || self.executable == "reaper"))
+                && (self.executable == "REAPER" || self.executable == "reaper"
+                    || self.executable == "Cubase 16"))
             {
                 // The pin and selected pair are known. Observation is not a
                 // positive control, Prepare, Start, or permission to output.
