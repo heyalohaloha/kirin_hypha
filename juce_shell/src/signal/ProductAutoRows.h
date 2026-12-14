@@ -293,7 +293,7 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
         if (p.kind != 10 || showDelay)
         {
             ObservedPoint point { selected, p.value, p.low, p.high, true, true, false, varying };
-            if ((p.kind == 13 && p.qualifier) || p.kind == 23) point.coherent = false;
+            if (p.kind == 13 || p.kind == 23) point.coherent = false;
             point.trial = p.receipt;
             if (showDelay)
             {
@@ -318,6 +318,7 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
             if (matrix_read::axis (p.kind)) point.coherent = false;
             if (p.kind == 19 || p.kind == 26 || p.kind == 21 || p.kind == 23 || p.kind == 13 || p.kind == 25 || p.kind == 27 || p.kind == 28 || matrix_read::axis (p.kind))
                 point.spectrum.assign (p.curve.begin(), p.curve.end());
+            if (p.kind == 13) point.coherent = spectral::hasH1 (point);
             if (p.kind == 23) spectral::unpackBands (point, p);
             if ((p.kind == 11 || p.kind == 12) && std::isfinite (p.measuredInput)) point.measuredInput = p.measuredInput;
             if (limitedFloor) upperBounds.push_back ({ point.selection.origin, point.trial });
@@ -396,6 +397,13 @@ inline void resultLinks (measure_face::AutoSnapshot& view, const std::vector<Flo
         link.title = title;
         if (plan.recipeCode == 44) link.state = "P50  n=200";
         else if (plan.recipeCode == 10) link.state = "UNCALIBRATED";
+        else if (plan.recipeCode == 13)
+        {
+            if (p.delta < 0.9) link.state = "NONLINEAR";
+            else if (std::any_of (line.bins.begin(), line.bins.end(),
+                                  [] (const auto& v) { return ! v.coherent; }))
+                link.state = "PARTIAL";
+        }
         else if (p.varying) link.state = "VARYING";
         link.reading = juce::String (*focus.post, 3) + " " + line.unit;
         view.rows.push_back (std::move (link));

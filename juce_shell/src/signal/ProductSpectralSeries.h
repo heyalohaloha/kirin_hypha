@@ -90,6 +90,33 @@ inline void qualify (measure_face::AutoSnapshot& out)
     else { out.rows[1].origin = {}; out.rows[0].origin = {}; }
     if (n < 31 && out.rows[1].state.isEmpty()) out.rows[1].state = "PARTIAL";
 }
+// Selection is tied to the first actual H1 value, not the minimum
+// coherence of the whole run. Keep the run-level warning separate.
+inline bool h1Bin (const Row& z, double rate)
+{
+    return has (z, 49) && z[2] >= 0.9 && z[2] <= 1. && std::isfinite (z[9])
+        && z[1] > 0. && z[1] <= std::min (20000., std::floor (rate * 45. / 100.));
+}
+inline bool hasH1 (const Data& pink)
+{
+    const auto& plan = pink.selection;
+    if (! plan.usable() || plan.recipeCode != 13 || plan.repeats != 3
+        || ! plan.locked || plan.edited || ! pink.measured || ! pink.trial
+        || ! (pink.delta >= 0. && pink.delta <= 1.) || pink.spectrum.size() != 32
+        || plan.segments[plan.focus].wave != measure_face::Wave::pink
+        || plan.segments[plan.focus].frames != 4ULL * plan.sampleRate) return false;
+    double previous = 0.;
+    bool actual = false;
+    for (std::size_t i = 0; i < 31; ++i)
+    {
+        const auto& z = pink.spectrum[i];
+        if (! has (z, 1) || ! std::isfinite (z[1]) || z[1] <= previous) return false;
+        if (has (z, 16) && ! (z[2] >= pink.delta && z[2] <= 1.)) return false;
+        previous = z[1];
+        actual |= h1Bin (z, plan.sampleRate);
+    }
+    return actual;
+}
 // Pink owns H1; the sweep can use gamma as a quality mask, never as
 // permission to stamp a Pink result with a different receipt.
 inline void pinkSeries (const measure_face::AutoSnapshot& source, measure_face::SignalSnapshot& signal, const Data& pink)
@@ -114,14 +141,15 @@ inline void pinkSeries (const measure_face::AutoSnapshot& source, measure_face::
             || (! line.bins.empty() && z[1] <= line.bins.back().x)) return;
         SampleBin bin;
         bin.x = z[1];
-        bin.coherent = has (z, 48) && z[2] >= 0.9 && z[2] <= 1. && std::isfinite (z[9])
-            && z[1] <= plan.sampleRate / 2.;
+        bin.coherent = h1Bin (z, plan.sampleRate);
         if (bin.coherent)
         {
             bin.post = z[9];
             if (! line.qualified) line.focus = line.bins.size();
             line.qualified = true;
         }
+        else if (z[1] > std::min (20000., std::floor (plan.sampleRate * 45. / 100.)))
+            bin.missingReason = "OUTSIDE PINK RANGE";
         else if (has (z, 16) && z[2] >= 0. && z[2] < 0.9)
             bin.missingReason = juce::String::fromUTF8 (u8"LOW COHERENCE  γ² ") + juce::String (z[2], 3);
         else bin.missingReason = "NO QUALIFIED RESPONSE";
