@@ -268,7 +268,9 @@ public:
         const bool complete = audioReader.assemble (*receiver, frames, channels, nowNs);
         if (! complete || attenuation < 0.0f)
         {
-            if (complete && matchQueue && canRender() && armed() && selectionRevision.load (std::memory_order_acquire) == revision)
+            if (complete && matchQueue && canRender() && armed()
+                && selectionRevision.load (std::memory_order_acquire) == revision
+                && bothAudible (out, frames, channels))
             {
                 matchQueue->copy (out, audioReader, frames, channels, static_cast<int> (rate));
                 // Only complete, paired blocks count; only the published match earns 100%.
@@ -297,6 +299,24 @@ public:
     }
 
 private:
+    // Test only this identical, already-authorized A/E pair. The last packet's
+    // indicator can refer to another block after split/merge or underflow.
+    bool bothAudible (float* const* input, int frames, int channels) noexcept
+    {
+        bool a = false, e = false;
+        for (int i = 0; i < frames; ++i)
+            for (int ch = 0; ch < channels; ++ch)
+            {
+                const auto x = input[ch][i], y = audioReader.sample (i * channels + ch);
+                if (! std::isfinite (x) || ! std::isfinite (y)) return false;
+                a = a || x != 0.f;
+                e = e || y != 0.f;
+            }
+        dawPresent.store (a, std::memory_order_release);
+        appPresent.store (e, std::memory_order_release);
+        return a && e;
+    }
+
     void observePacket (const std::uint8_t* bytes, std::size_t size) noexcept
     {
         namespace wire = kirin::app_compare::wire;

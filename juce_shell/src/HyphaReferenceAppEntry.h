@@ -114,6 +114,7 @@ private:
     bool needPlayback() const noexcept
     {
         if (state.awaitingAOutput) return true;
+        if (state.twoMix && matching() && ! state.dawSignal) return true;
         if (state.phase == Phase::recovering && ! state.aOutputConfirmed) return true;
         return state.twoMix && ! state.hostLive
             && ((state.phase == Phase::matching && ! state.matchPaused) || state.reason == Reason::deadline);
@@ -179,7 +180,8 @@ private:
             const bool failure = ! locked && side == 1 && s.phase == Phase::unavailable;
             const bool ready = side == 1 && row.icon.isValid();
             const bool matching = side == 1 && row.matching();
-            if (ready && ! failure && ! locked)
+            const bool needsSource = matching && ! locked && ! s.appSignal;
+            if (ready && ! failure && ! locked && ! needsSource)
                 g.drawImage (row.icon, juce::Rectangle<float> (8, y - 8, 16, 16));
             if (matching && ! locked)
             {
@@ -192,7 +194,7 @@ private:
                 g.strokePath (ring, juce::PathStrokeType (1.7f));
             }
             g.setColour (locked ? COL_TEXT_SECONDARY : lit || failure ? hue : COL_NORMAL);
-            if (side == 0 && row.needPlayback())
+            if ((side == 0 && row.needPlayback()) || needsSource)
             {
                 juce::Path play;
                 play.addTriangle (12.f, y - 5.f, 12.f, y + 5.f, 20.f, y);

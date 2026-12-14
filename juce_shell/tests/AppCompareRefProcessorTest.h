@@ -46,6 +46,28 @@ inline void renderAppComparisonStates()
     view.generation = 1; view.phase = Phase::matching; view.matchPercent = 64;
     view.dawSignal = true; view.appSignal = true;
     save ("02-matching");
+    // Read the middle of the triangle, away from the progress ring.
+    const auto indicators = [&] (bool dawSignal, bool appSignal)
+    {
+        view.dawSignal = dawSignal;
+        view.appSignal = appSignal;
+        entry.display (view);
+        const auto image = entry.createComponentSnapshot (entry.getLocalBounds(), true, 2.f);
+        const auto marked = [&] (const char* id)
+        {
+            auto* side = entry.findChildWithID (id);
+            if (! side) throw std::runtime_error ("APP missing source side");
+            const auto box = side->getBounds();
+            const auto x = 2 * box.getX(), y = 2 * box.getCentreY();
+            return image.getPixelAt (x + 29, y) != image.getPixelAt (x + 29, y - 12);
+        };
+        if (marked ("reference-app-daw") == dawSignal || marked ("reference-app-app") == appSignal)
+            throw std::runtime_error ("APP missing-source triangle");
+    };
+    indicators (false, true);
+    indicators (true, false);
+    indicators (false, false);
+    indicators (true, true);
     view.phase = Phase::listening; view.matchPercent = 100; view.hearingApp = true;
     save ("03-app");
     view.hearingApp = false;
@@ -76,10 +98,10 @@ inline void verifyInterruptedMatch()
     constexpr int ticks = 48000 * 10 / frames;
     static_assert (ticks * frames == 480000);
     std::uint64_t seq = 0, ns = 100;
-    const auto send = [&] (float a, bool heard, Status expected)
+    const auto send = [&] (float a, bool heard, Status expected, bool silentApp = false)
     {
         ++seq; ns += 1333333; now += std::chrono::nanoseconds (1333333);
-        const auto sample = (seq & 1) ? 0x3e800000u : 0xbe800000u; // ±0.25
+        const auto sample = silentApp ? 0u : (seq & 1) ? 0x3e800000u : 0xbe800000u; // ±0.25
         if (seq == 1)
         {
             constexpr auto bytes = wire::audioHeaderBytes + frames * 8;
@@ -114,6 +136,15 @@ inline void verifyInterruptedMatch()
     };
     for (int i = 0; i < 1500; ++i) send (.0625f, false, Status::pending);
     if (route.matchPercent() != 20) throw std::runtime_error ("APP missing initial pairs");
+    now += std::chrono::seconds (61);
+    for (int i = 0; i < 100; ++i) send (0.f, false, Status::pending);
+    if (route.matchPercent() != 20 || route.dawSignal() || ! route.appSignal())
+        throw std::runtime_error ("APP matching advanced without DAW");
+    for (int i = 0; i < 100; ++i) send (.0625f, false, Status::pending, true);
+    if (route.matchPercent() != 20 || ! route.dawSignal() || route.appSignal())
+        throw std::runtime_error ("APP matching advanced without app");
+    for (int i = 0; i < 750; ++i) send (.0625f, false, Status::pending);
+    if (route.matchPercent() != 30) throw std::runtime_error ("APP lost valid pairs on pause");
     // (d) No editor refresh, worker turn or audio callback between the
     // context changes: the setter itself must cancel the partial window.
     pending->setMeterContextPreference (meter_context::MeterContext::trackStem, false);
@@ -131,7 +162,17 @@ inline void verifyInterruptedMatch()
     send (.0625f, false, Status::pending);
     if (route.matchPercent() != 0) throw std::runtime_error ("APP initial pairs retained");
     route.chooseApp (true);
-    for (int i = 1; i < ticks; ++i) send (.125f, false, Status::pending);
+    for (int i = 1; i < ticks; ++i)
+    {
+        if (i == 3751)
+        {
+            now += std::chrono::seconds (70);
+            send (0.f, false, Status::pending);
+            send (.125f, false, Status::pending, true);
+            if (route.matchPercent() != 50) throw std::runtime_error ("APP lost half window");
+        }
+        send (.125f, false, Status::pending);
+    }
     send (.125f, false, Status::matched);
     send (.0625f, true, Status::matched);
     route.chooseApp (false);
