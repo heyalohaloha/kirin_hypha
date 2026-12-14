@@ -359,8 +359,24 @@ inline void renderMeasurePanels (observatory::View& view)
         hw.metric = Metric::loopback; hw.reference = "UNCALIBRATED"; hw.unit = "samples"; hw.band = "SYNC";
         for (int n = 1; n <= 3; ++n)
             hw.bins.push_back ({ double (n), {}, 368. + n * .06, {}, {}, {}, true, {} });
-        view.setSignalSnapshot (hardware);
-        save ("12-hardware");
+        view.setSignalSnapshot (hardware); save ("12-hardware");
+        auto decay = result; decay.results.clear();
+        for (int i = 16; i <= 32; ++i)
+        {
+            auto sample = series; sample.unit = "dB"; sample.metric = Metric::decay;
+            sample.reference = "OBSERVED"; sample.band = "1/3 OCT"; sample.row = 48. * std::pow (10000. / 48., i / 32.); sample.focus = 4; sample.bins.clear();
+            for (int k = 0; k < 16; ++k)
+            {
+                const double loss = -k * (3. + 1.8 * std::sin (i * .68) + i * .057);
+                sample.bins.push_back ({ k * 512000. / decay.selection.sampleRate, {}, loss, {}, {}, {}, true, {} });
+            }
+            decay.results.push_back (sample);
+        }
+        auto wide = decay.results.front(); wide.row.reset(); wide.band = "FULL";
+        decay.results.insert (decay.results.begin(), wide);
+        view.setSignalSnapshot (decay); save ("13-wide");
+        if (pages && pages->isVisible() && pages->isEnabled()) pages->onClick();
+        save ("13-decay");
     }
 }
 

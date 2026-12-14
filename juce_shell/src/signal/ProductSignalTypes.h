@@ -121,6 +121,7 @@ struct ResultSeries
                    (unit == "dBc" && ((band == "SWEEP" && (reference == "H2" || reference == "H3" || reference == "H4" || reference == "H5"))
                        || (band == "HARMONICS" && reference == "POST / FUNDAMENTAL")))
                 || (unit == "dB" && band == "LEVEL x FREQ" && reference == "THD")))
+            || (metric == Metric::decay && unit == "dB")
             || (metric == Metric::loopback && unit == "samples")
             || (metric == Metric::loudness
                 && ((unit == "LUFS" && reference == "INTEGRATED")
@@ -168,17 +169,26 @@ struct SignalSnapshot
             return extra ? 2 : 0;
         }
         std::size_t count = 0;
-        bool inBands = false;
+        bool full = false, inBands = false;
         for (std::size_t i = 0; i < results.size(); ++i)
         {
             const auto& r = results[i];
             if (! r.matches (selection) || r.trial != results.front().trial || r.revision != results.front().revision) return 0;
             if (r.metric == Metric::decay)
             {
-                if (inBands) continue;
-                inBands = true;
+                if (! r.supportsPlot()) return 0;
+                if (! r.row)
+                {
+                    if (full || inBands) return 0;
+                    full = true;
+                }
+                else
+                {
+                    if (inBands) continue;
+                    inBands = true;
+                }
             }
-            else if (inBands || (r.metric != Metric::phaseRad && r.metric != Metric::delayMs
+            else if (full || inBands || (r.metric != Metric::phaseRad && r.metric != Metric::delayMs
                                  && r.metric != Metric::impulse && r.metric != Metric::responseDb
                                  && ! (r.metric == Metric::harmonicDbc && r.band == "LEVEL x FREQ"
                                        && results.front().band == r.band && r.supportsPlot())))

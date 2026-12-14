@@ -408,3 +408,92 @@ bool measuredLoopback (juce::Graphics& g, const presentation::Context& c,
            layout.controls, muted, 14);
     return true;
 }
+
+// A single unbanded series is a full-range measurement, never an invented frequency map.
+bool measuredDecay (juce::Graphics& g, const presentation::Context& c,
+                    const SignalSnapshot& snap, const MeasureLayout& layout)
+{
+    const auto first = snap.resultIndex();
+    const auto& a = snap.results[first];
+    const bool bands = a.row.has_value();
+    const auto end = bands ? snap.results.size() : first + 1;
+    const auto& b = snap.results[end - 1];
+    auto head = layout.header;
+    label (g, c, "DECAY   /   dB", head.removeFromLeft (160), gold, 16);
+    label (g, c, bands ? "BAND ENERGY" : "FULL BAND", head, muted, 14);
+    surface (g, layout.main);
+    const auto box = layout.main.reduced (49, 25);
+    const auto missing = juce::String::fromUTF8 (u8"—");
+    const auto invalid = [&] { label (g, c, missing, box, muted, 17, juce::Justification::centred); return true; };
+    if (end != snap.results.size() && ! snap.hasPages()) return invalid();
+    const auto available = [] (const SampleBin& v) { return inRange (v, true) && validValue (v.post); };
+    double hz = 0., largest = 60.;
+    for (auto i = first; i < end; ++i)
+    {
+        const auto& r = snap.results[i];
+        if (! r.matches (snap.selection) || r.trial != a.trial || r.revision != a.revision || r.metric != a.metric
+            || r.unit != a.unit || r.band != a.band || r.reference != a.reference || r.bins.size() != a.bins.size()
+            || (bands && (! validValue (r.row) || *r.row <= hz || *r.row > snap.selection.sampleRate / 2.))) return invalid();
+        if (bands) hz = *r.row;
+        double last = -1.;
+        for (std::size_t k = 0; k < r.bins.size(); ++k)
+        {
+            const auto& v = r.bins[k];
+            if (v.x != a.bins[k].x || v.x <= last || v.x < 0. || v.x > 1.e8) return invalid();
+            if (available (v)) largest = std::max (largest, std::abs (*v.post));
+            last = v.x;
+        }
+    }
+    const double span = a.bins.back().x;
+    const double duration = tickExtent (span);
+    const double floor = std::ceil (largest / 30.) * 30.;
+    const auto y = [&] (double t) { return float (box.getY()) + float (t * box.getHeight() / duration); };
+    const auto x = [&] (double t) { return float (box.getX()) + float (t * box.getWidth()); };
+    for (int i = 0; i <= 3; ++i)
+    {
+        const double t = i / 3.;
+        const float yy = y (duration * t);
+        line (g, { x (0.), yy }, { x (1.), yy }, grid);
+        const double mark = bands ? duration * t : -floor * t;
+        label (g, c, number (mark, bands && duration < 3. ? 2 : 0), { box.getX() - 47, int (yy) - 9, 45, 18 }, muted, 12);
+        if (! bands) label (g, c, number (duration * t, duration < 3. ? 2 : 0) + (i == 3 ? " ms" : ""),
+                           { int (x (t)) - 40, box.getBottom(), 80, 22 }, muted, 12, juce::Justification::centred);
+    }
+    const double logSpan = ! bands || a.row == b.row ? 1. : std::log (*b.row / *a.row);
+    const float width = float (std::min (36., 0.90 * box.getWidth() * std::log (10000. / 48.) / (32. * logSpan)));
+    const float height = float (std::min (18., 0.88 * box.getHeight() * 512000. / (snap.selection.sampleRate * duration)));
+    for (auto i = first; i < end; ++i)
+    {
+        const auto& r = snap.results[i];
+        const double column = ! bands || a.row == b.row ? .5 : std::log (*r.row / *a.row) / logSpan;
+        if (bands && ((i - first) % 4 == 0 || (i + 1 == end && (i - first) % 4 >= 3)))
+            label (g, c, number (*r.row, 0), { int (x (column)) - 32, box.getBottom() + 3, 64, 22 }, muted, 12, juce::Justification::centred);
+        bool prior = false; juce::Point<float> previous;
+        for (const auto& v : r.bins)
+        {
+            if (! available (v) || *v.post > 0.) { prior = false; continue; }
+            const auto ink = cyan.interpolatedWith (gold, float (1. + *v.post / floor));
+            const juce::Point<float> point (x (bands ? column : v.x / duration), y (bands ? v.x : duration * -*v.post / floor));
+            if (prior && ! bands) line (g, previous, point, gold, 2.f);
+            g.setColour (ink);
+            if (bands) g.fillRoundedRectangle (point.x - width / 2, point.y - height / 2, width, height, 1.f);
+            else g.fillEllipse (point.x - 2.f, point.y - 2.f, 4.f, 4.f);
+            previous = point; prior = true;
+        }
+    }
+    const auto values = [&] (const ResultSeries& r) {
+        std::vector<float> trend;
+        for (const auto& v : r.bins)
+            trend.push_back (available (v) && *v.post <= 0. ? float (*v.post) : std::numeric_limits<float>::quiet_NaN());
+        return trend;
+    };
+    const auto value = [&] (const SampleBin& v) { return available (v) && *v.post <= 0. ? number (*v.post, 1) + " dB" : missing; };
+    card (g, c, layout.row (0, 3), "SPAN", number ((span - a.bins.front().x) / 1000., 3) + " s");
+    card (g, c, layout.row (1, 3), bands ? "LOW END" : "CURSOR", value (bands ? a.bins.back() : a.bins[a.focus]), values (a));
+    card (g, c, layout.row (2, 3), bands ? "HIGH END" : "END", value (b.bins.back()), values (b));
+    auto key = layout.controls;
+    label (g, c, bands ? "TIME ms   /   FREQ Hz" : "ENERGY dB   /   TIME ms", key.removeFromLeft (235), muted, 13);
+    label (g, c, number (-floor, 0) + " dB", key.removeFromLeft (86), cyan, 14);
+    label (g, c, "0 dB", key, gold, 14);
+    return true;
+}
