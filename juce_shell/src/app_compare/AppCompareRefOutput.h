@@ -36,6 +36,8 @@ public:
         progress.store (0, std::memory_order_release);
         epoch = matchEpoch;
         rate = format.rateHz;
+        monitor.configure (format.rateHz);
+        restricted.store (false, std::memory_order_release);
         const auto valid = epoch != 0 && receiver->armQuiescent (format);
         productPrimed.store (false, std::memory_order_relaxed);
         active.store (valid, std::memory_order_release);
@@ -98,11 +100,14 @@ public:
     }
 
     // One non-RT producer publishes the matching worker's epoch-validated plan.
-    // The callback only applies a bounded scalar, never performs measurement.
+    // Render may only reduce this measured base; never substitute an unverified plan.
     void publishMatch (const MatchPlan& plan) noexcept
     {
         const auto scalar = admissiblePlan (plan, epoch)
             ? static_cast<float> (std::pow (10.0, plan.targetDb * 0.05)) : -1.0f;
+        const auto energy = scalar < 0 ? 0.f : static_cast<float> (std::pow (10.0, (plan.referenceLufs + 0.691) / 10));
+        matchedEnergy.store (energy, std::memory_order_relaxed);
+        capped.store (plan.status == MatchStatus::insufficientHeadroom, std::memory_order_relaxed);
         gain.store (scalar, std::memory_order_release);
     }
     // Message thread: leave E synchronously, even while the asynchronous owner
@@ -172,6 +177,8 @@ public:
         dawPresent.store (signal, std::memory_order_release);
     }
     bool dawSignal() const noexcept { return dawPresent.load (std::memory_order_acquire); }
+    bool monitorLimited() const noexcept
+    { return observedOutputEpoch() != 0 && restricted.load (std::memory_order_acquire); }
     bool appSignal() const noexcept { return armed() && appPresent.load (std::memory_order_acquire); }
     bool frameExpired() const noexcept
     { return receiver->invalidReason() == kirin::app_compare::Invalid::deadline; }
@@ -290,6 +297,12 @@ public:
             }
             return noOutput();
         }
+        // An underrun, ownership change or selection change must not reuse a prior
+        // block's filter memory. Only the callback holding endpointBusy writes it.
+        if (! observedOutputEpoch()) monitor.reset();
+        const auto reducing = monitor.inspect (audioReader, frames, channels, attenuation,
+                                               matchedEnergy.load (std::memory_order_relaxed),
+                                               capped.load (std::memory_order_relaxed));
         beforeOutput(); // release the pre-audition observer before touching the buffer
         // Stop retires active first; the later selection/state changes are separate.
         if (! canRender() || pendingTrackReturn() || ! selected.load (std::memory_order_acquire)
@@ -300,7 +313,8 @@ public:
         { audioReader.reset(); return noOutput(); }
         for (int i = 0; i < frames; ++i)
             for (int ch = 0; ch < channels; ++ch)
-                out[ch][i] = audioReader.sample (i * channels + ch) * attenuation;
+                out[ch][i] = monitor.output (audioReader.sample (i * channels + ch), i);
+        restricted.store (reducing, std::memory_order_release);
         noteOutput (epoch);
         if (observedRevision.load (std::memory_order_relaxed) != revision)
             observedRevision.store (revision, std::memory_order_release);
@@ -357,6 +371,9 @@ private:
             outputEpoch.store (value, std::memory_order_release);
     }
     bool noOutput() noexcept { noteOutput (0); return false; }
+    AppMonitor<RefBlockReader::maxFrames> monitor;
+    std::atomic<float> matchedEnergy { 0 };
+    std::atomic<bool> capped { false }, restricted { false };
     const std::unique_ptr<Capture> receiver;
     RefBlockReader audioReader;
     std::unique_ptr<PostAppMatchQueue> matchQueue;

@@ -197,7 +197,8 @@ private:
             g.drawText (text, area, juce::Justification::centred, false);
             if (! failure && ! locked)
             {
-                g.setColour ((side == 0 ? s.dawSignal : s.appSignal) ? hue : COL_MUTED);
+                const bool limited = side == 1 && s.hearingApp && s.monitorLimited;
+                g.setColour (limited ? COL_COPPER : (side == 0 ? s.dawSignal : s.appSignal) ? hue : COL_MUTED);
                 g.fillEllipse (box.getRight() - 14.f, y - 2.5f, 5.f, 5.f);
             }
         }

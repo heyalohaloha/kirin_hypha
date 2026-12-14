@@ -27,6 +27,7 @@ struct PostAppSnapshot
     bool hostLive = false, dawSignal = false, appSignal = false;
     bool twoMix = true, matchPaused = false;
     bool awaitingAOutput = false; // a display hint, never affirmative output evidence
+    bool monitorLimited = false; // applies only to the current observed APP output
 };
 
 constexpr PostAppSnapshot::Phase presentPostAppPhase(PostHelperLifecycle::Phase phase,

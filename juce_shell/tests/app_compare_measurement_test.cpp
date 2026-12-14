@@ -109,6 +109,49 @@ static void measureSyntheticWindows()
            "format movement invalidates the previous window");
 }
 
+// Compare the callback limiter with the independent REF worker at all product rates.
+// Use callbacks shorter than the FIR as well as odd and long blocks.
+static void checkPeakJoins()
+{
+    for (int rate : {44100, 48000, 96000})
+    {
+        struct Source
+        {
+            float pcm[2 * 257] {};
+            float sample (int at) const noexcept { return pcm[at]; }
+        } input;
+        AppMonitor<257> guard;
+        guard.configure (rate);
+        hypha::reference_audition::TargetPeakWindow raw, after;
+        constexpr int sizes[] {1, 5, 17, 257, 3, 63};
+        float out[2 * 257] {};
+        bool indicated = false;
+        for (int at = 0, step = 0; at < rate / 10; ++step)
+        {
+            const int n = std::min (sizes[step % 6], rate / 10 - at);
+            for (int i = 0; i < n; ++i)
+            {
+                input.pcm[2 * i] = ((at + i) & 2) ? -0.8f : 0.8f;
+                input.pcm[2 * i + 1] = input.pcm[2 * i] * -0.5f;
+            }
+            // Loudness target above this test signal: only true peak should act.
+            indicated |= guard.inspect (input, n, 2, 1.f, 100.0, false);
+            for (int i = 0; i < n; ++i)
+            {
+                out[2 * i] = guard.output (input.pcm[2 * i], i);
+                out[2 * i + 1] = guard.output (input.pcm[2 * i + 1], i);
+                check (out[2 * i] != 0.f && out[2 * i + 1] == -0.5f * out[2 * i],
+                       "short-block peak control keeps both channels linked and audible");
+            }
+            raw.push (input.pcm, n, rate, 2);
+            after.push (out, n, rate, 2);
+            at += n;
+        }
+        check (indicated && raw.window (1) > monitorCeilingDbtp && after.window (1) <= monitorCeilingDbtp,
+               "true peak stays below ceiling across callback joins");
+    }
+}
+
 // Exercise the product preparation path without a hand-supplied gain plan.
 static void prepareProduct (float appLevel, PostAppMatch::Result expected)
 {
@@ -135,8 +178,26 @@ static void prepareProduct (float appLevel, PostAppMatch::Result expected)
         a[i] = 0.1f * sine;
         b[2 * i] = b[2 * i + 1] = -appLevel * sine;
     }
-    for (int turn = 1; turn <= 201; ++turn)
+    RefMeasurement monitored, raw;
+    monitored.reset (offer.epoch);
+    raw.reset (offer.epoch);
+    const bool capped = appLevel == 0.05f;
+    const int last = expected == Result::matched ? 401 : 201;
+    for (int turn = 1; turn <= last; ++turn)
     {
+        if (turn > 201)
+        {
+            const float level = capped ? 0.1f : turn <= 221 ? 0.6f : appLevel;
+            for (unsigned i = 0; i < frames; ++i)
+            {
+                // Two callbacks with sample peaks below -1 dBFS but intersample
+                // peaks above the limit at unity. Include the join and return.
+                const float x = capped && (turn == 301 || turn == 302)
+                    ? ((i & 2u) ? -0.8f : 0.8f) : -level * (a[i] / 0.1f);
+                b[2 * i] = b[2 * i + 1] = x;
+            }
+            check (raw.push (b, frames, 48000, 2, offer.epoch), "raw reference probe");
+        }
         const auto now = static_cast<std::uint64_t> (turn) * 50000000;
         const auto size = sender.encode ({{48000, 2}, b, frames, now, offer.epoch}, bytes.data(), bytes.size());
         check (forwardAdmittedPostHelperAudio (route, offer, format, permission, bytes.data(), size, now + 1)
@@ -157,12 +218,38 @@ static void prepareProduct (float appLevel, PostAppMatch::Result expected)
                    && ! std::memcmp (left, a, sizeof a) && ! std::memcmp (right, a, sizeof a),
                    "measurement and refusal leave both A channels bit identical");
         else
+        {
             check (rendered && claimed && route.observedOutputEpoch() == offer.epoch
-                   && std::abs (left[12] + 0.1f) < 0.001f && right[12] == left[12],
-                   "only a measured plan can switch to the attenuated app");
+                   && left[12] != 0.f && right[12] == left[12], "continuous measured APP output");
+            if (turn == 201)
+                check (std::abs (left[12] + (capped ? appLevel : 0.1f)) < 0.001f
+                       && route.monitorLimited() == capped, "match or capped admission, never boost");
+            if (turn > 201)
+            {
+                for (unsigned i = 0; i < frames; ++i)
+                {
+                    check (left[i] == right[i] && std::abs (left[i]) <= std::abs (b[2 * i]),
+                           "linked attenuation, never amplify");
+                    b[2 * i] = left[i];
+                    b[2 * i + 1] = right[i];
+                }
+                check (monitored.push (b, frames, 48000, 2, offer.epoch), "audible reference probe");
+                if (! capped && turn == 221)
+                    check (route.monitorLimited() && std::abs (left[12] + 0.1f) < 0.002f,
+                           "louder passage turns amber and lowers to target");
+                if (turn == 300 || turn == 401)
+                    check (! route.monitorLimited() && std::abs (left[12] + 0.1f) < 0.001f,
+                           "level returned without reselecting APP");
+                if (capped && turn == 301)
+                    check (route.monitorLimited(), "intersample overshoot lights amber now");
+            }
+        }
         check (worker.service (route, start + std::chrono::milliseconds (50 * turn))
                == (turn < 200 ? Result::pending : expected), "ten-second result");
     }
+    if (capped)
+        check (raw.facts().peakDbtp > monitorCeilingDbtp && monitored.facts().peakDbtp <= monitorCeilingDbtp,
+               "independent REF true peak before and after the limiter");
     if (appLevel == 0.f) check (route.armed() && ! route.matchPercent() && route.wantsApp(), "silent E must remain selected, unadvanced");
     route.stop();
     route.releaseMatchInputQuiescent();
@@ -220,8 +307,9 @@ int main (int argc, char** argv)
     else if (std::string (argv[1]) == "match" && id == 6)
     {
         measureSyntheticWindows();
+        checkPeakJoins();
         prepareProduct (0.2f, PostAppMatch::Result::matched);
-        prepareProduct (0.05f, PostAppMatch::Result::insufficientHeadroom);
+        prepareProduct (0.05f, PostAppMatch::Result::matched);
         prepareProduct (0.0f, PostAppMatch::Result::pending);
     }
     else if (std::string (argv[1]) == "latency" && id >= 1 && id <= 8) latency (id);

@@ -31,7 +31,12 @@ inline void renderAppComparisonStates()
         };
         const auto daw = fill ("reference-app-daw");
         const auto app = fill ("reference-app-app");
-        const bool hearsApp = key == "03-app";
+        const bool hearsApp = key == "03-app" || key == "07-limited";
+        auto* appSide = entry.findChildWithID ("reference-app-app");
+        const auto bounds = appSide->getBounds();
+        const auto dot = rendered.getPixelAt (2 * bounds.getRight() - 25, 2 * bounds.getCentreY());
+        if ((dot == hypha::COL_COPPER) != (key == "07-limited"))
+            throw std::runtime_error ("APP limited monitor dot");
         if (hearsApp ? app.getBlue() <= app.getRed() + 12 || app.getBlue() <= daw.getBlue() + 12
                      : daw.getRed() <= daw.getBlue() + 10 || daw.getRed() <= app.getRed() + 12)
             throw std::runtime_error ("APP preview wrong listening side");
@@ -70,6 +75,9 @@ inline void renderAppComparisonStates()
     indicators (true, true);
     view.phase = Phase::listening; view.matchPercent = 100; view.hearingApp = true;
     save ("03-app");
+    view.monitorLimited = true;
+    save ("07-limited");
+    view.monitorLimited = false;
     view.hearingApp = false;
     save ("04-daw");
     view = {}; view.phase = Phase::unavailable; view.reason = app_compare::PostHelperLifecycle::Reason::permission;
