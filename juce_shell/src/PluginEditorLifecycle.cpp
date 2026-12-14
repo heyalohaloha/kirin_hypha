@@ -4,6 +4,7 @@
 #include "HyphaLocalBlindUiContract.h"
 #include "HyphaLanguage.h"
 #include "HyphaMeasureLive.h"
+#include "HyphaDisplayNumber.h"
 
 KirinHyphaEditor::~KirinHyphaEditor()
 {
@@ -81,8 +82,13 @@ void KirinHyphaEditor::refreshMeasureSound (const KirinObservatoryFrame* frame, 
     if (reading.paired)
     {
         const auto& point = sound.points[sound.count - 1];
-        summary = "PRE " + juce::String (point.pre_lufs_m, 1) + "   POST " + juce::String (point.post_lufs_m, 1)
-                + " LUFS-M    " + juce::String::fromUTF8 (u8"Δ ") + juce::String (point.delta_lu, 1) + " LU";
+        const auto soundNumber = [] (double value)
+        {
+            if (std::abs (value) < 0.05) value = 0.0;
+            return hypha::display_number::withMinus (juce::String (value, 1));
+        };
+        summary = "PRE " + soundNumber (point.pre_lufs_m) + "   POST " + soundNumber (point.post_lufs_m)
+                + " LUFS-M    " + juce::String::fromUTF8 (u8"Δ ") + soundNumber (point.delta_lu) + " LU";
         observatoryView.setMeasureFilePresentation (accepted ? token : 0);
         if (frame && accepted && token != 0)
             observatoryView.rememberSoundResult (token, summary, processorRef.measureResultTime (token), frame->meter);
