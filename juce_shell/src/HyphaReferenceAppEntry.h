@@ -6,6 +6,7 @@
 #include "HyphaTheme.h"
 #include "app_compare/PostAppIcon.h"
 #include "app_compare/PostHelperRefControl.h"
+#include <algorithm>
 
 namespace hypha::reference_ui
 {
@@ -82,8 +83,7 @@ public:
             if (matching()) return hypha::i18n::tr ("Preparing comparison.");
             if (state.phase == Phase::opening || state.phase == Phase::choosing) return hypha::i18n::tr ("Select an app.");
             if (state.phase == Phase::recovering) return hypha::i18n::tr ("Ending comparison.");
-            const auto name = displayableText (juce::String::fromUTF8 (state.selectedName.data(),
-                                                               static_cast<int> (state.selectedName.size())).trim());
+            const auto name = selectedAppName();
             return name.isNotEmpty() ? name : hypha::i18n::tr ("Listen to APP.");
         };
         app.setTooltip (explanation());
@@ -101,6 +101,14 @@ public:
     }
 
 private:
+    // The chosen app's own name, shown on the APP side and ticked in the menu (owner 12-15:
+    // "どのAPPが選択されているのか分かる表示が必要").
+    juce::String selectedAppName() const
+    {
+        const auto* first = state.selectedName.data();
+        const auto length = std::find (first, first + state.selectedName.size(), '\0') - first;
+        return displayableText (juce::String::fromUTF8 (first, static_cast<int> (length)).trim());
+    }
     bool active() const noexcept
     {
         return state.generation && state.phase != Phase::hidden && state.phase != Phase::idle
@@ -133,6 +141,11 @@ private:
         juce::PopupMenu items;
         // The default look draws Japanese as boxes on Windows (12-15 photo); use the shared menu font.
         items.setLookAndFeel (&kirin_popup::appearance());
+        if (const auto chosen = selectedAppName(); chosen.isNotEmpty())
+        {
+            items.addItem (3, chosen, false, true);
+            items.addSeparator();
+        }
         items.addItem (1, hypha::i18n::tr ("Choose another app"), state.twoMix);
         items.addItem (2, hypha::i18n::tr ("End comparison"));
         const auto owner = juce::Component::SafePointer<AppEntry> (this);
@@ -204,12 +217,14 @@ private:
                 play.addTriangle (12.f, y - 5.f, 12.f, y + 5.f, 20.f, y);
                 g.fillPath (play);
             }
+            const auto chosen = side == 1 ? row.selectedAppName() : juce::String();
             const juce::String text = side == 0 ? "DAW" : failure ? "!" :
-                s.phase == Phase::idle && ! locked ? "+" : "APP";
-            const auto area = getLocalBounds().withTrimmedLeft (20).withTrimmedRight (12);
+                s.phase == Phase::idle && ! locked ? "+" : chosen.isNotEmpty() ? chosen : "APP";
+            // Keep the chosen app name clear of its icon (12-15 photo: "Amazon Music" touched the icon).
+            const auto area = getLocalBounds().withTrimmedLeft (ready && ! failure && ! locked && ! needsSource ? 28 : 20).withTrimmedRight (12);
             g.setFont (displayTextFont (text, presentation::defaultContext(), typography::TextRole::body,
                                         typography::Composition::information, area.toFloat()).withHeight (text.length() == 1 ? 18.f : 13.f));
-            g.drawText (text, area, juce::Justification::centred, false);
+            g.drawFittedText (text, area, juce::Justification::centred, 1, 0.85f);
             if (! failure && ! locked)
             {
                 const bool limited = side == 1 && s.hearingApp && s.monitorLimited;
