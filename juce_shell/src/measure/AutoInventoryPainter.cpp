@@ -1,4 +1,5 @@
 #include "MeasureLayout.h"
+#include <limits>
 namespace hypha::measure_face
 {
 namespace plot
@@ -32,30 +33,40 @@ void card (juce::Graphics& g, const presentation::Context& c, Box area,
            const juce::String& name, const juce::String& reading,
            const std::vector<float>& trend = {})
 {
-    g.setColour (juce::Colour { 0xff211b13 });
-    g.fillRoundedRectangle (area.toFloat(), 4);
+    const auto box = area.toFloat();
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff241e16), box.getTopLeft(),
+                                            juce::Colour (0xff15120f), box.getBottomRight(), false));
+    g.fillRoundedRectangle (box, 4);
     g.setColour (grid);
-    g.drawRoundedRectangle (area.toFloat().reduced (0.5f), 4, 1);
+    g.drawRoundedRectangle (box.reduced (0.5f), 4, 1);
     auto r = area.reduced (7, 3);
-    label (g, c, name, r.removeFromTop (17), muted, 12.5f);
-    label (g, c, reading, r.removeFromTop (21), gold, 17.5f);
-    if (trend.size() < 2 || r.getHeight() < 6) return;
-    const auto range = std::minmax_element (trend.begin(), trend.end());
-    const auto span = *range.second - *range.first;
-    if (! std::isfinite (span) || span <= 0) return;
+    const bool graph = trend.size() >= 2 && r.getHeight() >= 42;
+    if (! graph && r.getHeight() > 41) r = r.withSizeKeepingCentre (r.getWidth(), 41);
+    label (g, c, name, r.removeFromTop (graph ? 14 : 17), muted, 12.5f);
+    label (g, c, reading, r.removeFromTop (graph ? 18 : 22), gold, 17.5f);
+    if (! graph) return;
+    // InventoryEntry::trend is the worker's projection of this exact row's ResultSeries.
+    // A gap is NaN, including at either edge. Do not invent isolated samples or bridge a gap.
+    auto lo = std::numeric_limits<float>::infinity(), hi = -lo;
+    for (const auto value : trend)
+        if (std::isfinite (value)) { lo = std::min (lo, value); hi = std::max (hi, value); }
+    if (! std::isfinite (hi - lo)) return;
     juce::Path shape;
     bool fresh = true;
     for (std::size_t i = 0; i < trend.size(); ++i)
     {
         if (! std::isfinite (trend[i])) { fresh = true; continue; }
+        const float level = hi > lo ? (trend[i] - lo) / (hi - lo) : 0.5f;
         const Dot pt { float (r.getX()) + float (r.getWidth()) * float (i) / float (trend.size() - 1),
-                       float (r.getBottom()) - float (r.getHeight()) * (trend[i] - *range.first) / span };
+                       float (r.getBottom() - 1) - float (r.getHeight() - 2) * level };
         if (fresh) shape.startNewSubPath (pt);
         else shape.lineTo (pt);
         fresh = false;
     }
+    g.setColour (gold.withAlpha (0.12f));
+    g.strokePath (shape, juce::PathStrokeType (3.f));
     g.setColour (gold);
-    g.strokePath (shape, juce::PathStrokeType (1.2f));
+    g.strokePath (shape, juce::PathStrokeType (1.15f));
 }
 }
 void paintAuto (juce::Graphics& g, const presentation::Context& c, const MeasurePresentation& view,
@@ -64,7 +75,7 @@ void paintAuto (juce::Graphics& g, const presentation::Context& c, const Measure
     using namespace plot;
     const auto& a = view.automatic;
     auto top = layout.header;
-    label (g, c, juce::String::fromUTF8 (u8"LEVEL × FREQ"), top.removeFromLeft (136), gold, 16);
+    label (g, c, juce::String::fromUTF8 (u8"LEVEL × FREQ"), top.removeFromLeft (136), gold, 18);
     const auto progress = a.decided > 0
         ? juce::String (a.measured) + " / " + juce::String (a.decided)
           + (a.extra > 0 ? "    +" + juce::String (a.extra) : juce::String()) : juce::String();
@@ -88,7 +99,7 @@ void paintAuto (juce::Graphics& g, const presentation::Context& c, const Measure
         const auto& entry = a.rows[std::size_t (first + i)];
         const auto* measured = a.lookup (entry.origin);
         const auto box = layout.row (i, count);
-        if (measured != nullptr)
+        if (measured != nullptr && entry.reading.isNotEmpty())
             card (g, c, box, inventoryLabel (entry.title) + (entry.state.isEmpty() ? juce::String() : "   " + entry.state),
                   entry.reading, entry.trend);
         else card (g, c, box, inventoryLabel (entry.title), juce::String::fromUTF8 (u8"—  ") + entry.state);

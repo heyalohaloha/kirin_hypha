@@ -67,7 +67,7 @@ struct Terrain
         const auto v = float ((60.0 + level) / 60.0);
         const auto z = float (juce::jlimit (0.0, 1.0, std::abs (change) / rangeDb));
         return { float (box.getX()) + float (box.getWidth()) * (0.81f * u + 0.16f * v),
-                 float (box.getY()) + float (box.getHeight()) * (0.39f - 0.135f * u + 0.60f * v - 0.245f * z) };
+                 float (box.getY()) + float (box.getHeight()) * (0.39f - 0.155f * u + 0.60f * v - 0.225f * z) };
     }
     Dot project (const ObservedPoint& p) const noexcept
     {
@@ -87,7 +87,7 @@ void terrain (juce::Graphics& g, const presentation::Context& c, const AutoSnaps
     base.lineTo (axis (20000, 0));
     base.lineTo (axis (20, 0));
     base.closeSubPath();
-    g.setColour (blueGrey.withAlpha (0.17f));
+    g.setColour (blueGrey.withAlpha (0.075f));
     g.fillPath (base);
     for (int level = -60; level <= 0; level += 6)
     {
@@ -151,6 +151,18 @@ void terrain (juce::Graphics& g, const presentation::Context& c, const AutoSnaps
             g.strokePath (marker, juce::PathStrokeType (0.85f));
         }
     }
+    // The illuminated slice is an observed row, not a fitted line or a new hit area.
+    std::size_t ridgeRow = lattice.size();
+    double strongest = -1.;
+    for (std::size_t y = 0; y < lattice.size(); ++y)
+    {
+        double peak = 0.;
+        std::size_t n = 0;
+        for (const auto* point : lattice[y])
+            if (point && ! point->varying) { peak = std::max (peak, std::abs (point->delta)); ++n; }
+        if (n >= 2 && peak > strongest) { strongest = peak; ridgeRow = y; }
+    }
+    std::vector<std::pair<Dot, Dot>> ridge;
     for (std::size_t y = 0; y < lattice.size(); ++y)
         for (std::size_t x = 0; x < lattice[y].size(); ++x)
         {
@@ -189,7 +201,19 @@ void terrain (juce::Graphics& g, const presentation::Context& c, const AutoSnaps
                 cell.lineTo (plane.project (*lattice[y - dy][x - dx]));
                 cell.lineTo (plane.project (*lattice[y - dy][x]));
                 cell.closeSubPath();
-                g.setColour (cyan.withAlpha (0.11f + strength * 0.55f));
+                // Front edge catches more light. Hue follows height at each corner.
+                const auto shade = [&] (const ObservedPoint* l, const ObservedPoint* r, std::size_t row) {
+                    const auto h = float (juce::jmin (1., (std::abs (l->delta) + std::abs (r->delta)) / (2. * plane.rangeDb)));
+                    const float depth = float (row) / 40.f;
+                    const float face = juce::jmax (0.f, (depth - 0.68f) / 0.32f);
+                    const float light = juce::jmin (1.f, 0.025f + depth * 0.07f + h * 0.61f + face * face * 0.68f);
+                    return juce::Colour (0xff171715).interpolatedWith (cyan, light);
+                };
+                const auto back = plane.project (*lattice[y - dy][x]);
+                const auto top = shade (lattice[y - dy][x - dx], lattice[y - dy][x], y - dy);
+                const auto bottom = shade (lattice[y][x - dx], p, y);
+                if (pos.getDistanceFrom (back) < 0.1f) g.setColour (bottom);
+                else g.setGradientFill (juce::ColourGradient (top, back, bottom, pos, false));
                 g.fillPath (cell);
                 // Isolines are decoration only, never part of the selection map.
                 const ObservedPoint* corners[] { p, lattice[y][x - dx], lattice[y - dy][x - dx], lattice[y - dy][x] };
@@ -208,16 +232,26 @@ void terrain (juce::Graphics& g, const presentation::Context& c, const AutoSnaps
                         crossing[std::size_t (count++)] = start + (plane.project (to) - start)
                             * float ((height - a0) / (a1 - a0));
                     }
-                    if (count == 2) line (g, crossing[0], crossing[1], gold.withAlpha (0.65f), 1.0f);
+                    if (count == 2) line (g, crossing[0], crossing[1], cyan.withAlpha (0.19f), 0.7f);
                 }
             }
-            if (dx) line (g, pos, plane.project (*lattice[y][x - dx]),
-                          cyan.withAlpha (p->refined ? 0.92f : 0.55f), p->refined ? 1.35f : 0.9f);
-            if (dy) line (g, pos, plane.project (*lattice[y - dy][x]), gold.withAlpha (0.25f), 0.85f);
-            const auto radius = p->refined ? 2.1f : 1.1f;
-            g.setColour (p->refined ? gold : cyan);
+            if (dx)
+            {
+                const auto left = plane.project (*lattice[y][x - dx]);
+                if (y == ridgeRow) ridge.emplace_back (pos, left);
+                line (g, pos, left, gold.withAlpha (0.22f + strength * 0.08f), 0.72f);
+            }
+            if (dy) line (g, pos, plane.project (*lattice[y - dy][x]), gold.withAlpha (0.18f), 0.65f);
+            const auto radius = p->refined ? 1.05f : 0.65f;
+            g.setColour (cyan.withAlpha (p->refined ? 0.44f : 0.20f));
             g.fillEllipse (pos.x - radius, pos.y - radius, 2 * radius, 2 * radius);
         }
+    for (const auto& edge : ridge)
+    {
+        line (g, edge.first, edge.second, cyan.withAlpha (0.065f), 11.f);
+        line (g, edge.first, edge.second, cyan.withAlpha (0.17f), 5.f);
+        line (g, edge.first, edge.second, cyan, 1.65f);
+    }
 }
 }
 std::optional<PointId> MeasurePresentation::hitTestResult (Dot pos, const MeasureLayout& layout) const

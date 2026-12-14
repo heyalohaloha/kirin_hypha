@@ -38,17 +38,17 @@ void paintSignal (juce::Graphics& g, const presentation::Context& c, const Signa
             g.drawText (MeasureLayout::displayFamily (MeasureLayout::familyAt (i)), layout.familyRow (i),
                         juce::Justification::centred, false);
         text_style::draw (g, caption.isEmpty() ? juce::String ("SIGNAL measurement is not ready") : caption,
-                          layout.main.getUnion (layout.rail).withTrimmedLeft (layout.familyStrip().getWidth()), c, typography::TextRole::status,
+                          layout.planPlot(), c, typography::TextRole::status,
                           juce::Justification::centred, 2);
         return;
     }
-    label (g, c, i18n::tr ("SIGNAL PLAN") + "    dBFS / s", top.removeFromLeft (198), gold, 16);
+    label (g, c, i18n::tr ("SIGNAL PLAN") + juce::String::fromUTF8 (u8"  ·  dBFS / s"), top.removeFromLeft (210), gold, 18);
     label (g, c, MeasureLayout::displayFamily (s.family), top.removeFromRight (layout.rail.getWidth()), gold, 14);
     label (g, c, caption, top, muted, 13, juce::Justification::centred);
     if (layout.chart.getWidth() < 150 || layout.chart.getHeight() < 52) return;
     surface (g, layout.main);
-    auto chart = layout.main.withTrimmedLeft (layout.familyStrip().getWidth() + 44)
-                   .withTrimmedRight (9).withTrimmedTop (12).withTrimmedBottom (35);
+    auto chart = layout.planPlot().withTrimmedLeft (46)
+                   .withTrimmedRight (16).withTrimmedTop (18).withTrimmedBottom (44);
     const auto x = [&] (double f) { return float (chart.getX()) + float (chart.getWidth()) * float (f); };
     int floorDb = -60;
     for (const auto& step : s.segments)
@@ -72,24 +72,36 @@ void paintSignal (juce::Graphics& g, const presentation::Context& c, const Signa
         elapsed += double (step.frames) / s.sampleRate;
         const auto l = x (start / total), r = x (elapsed / total);
         const auto ink = i == s.focus ? cyan : gold;
-        line (g, { l, y (0) }, { l, y (floorDb) }, grid);
+        line (g, { l, y (0) - 9.f }, { l, y (floorDb) }, grid);
         if (step.wave != Wave::silence)
         {
             const auto h = y (step.peakDbfs);
-            g.setGradientFill (juce::ColourGradient (ink.withAlpha (0.3f), l, h, ink.withAlpha (0.04f), l, y (floorDb), false));
+            g.setGradientFill (juce::ColourGradient (ink.withAlpha (0.26f), l, h, ink.withAlpha (0.19f), l, y (floorDb), false));
             g.fillRect (juce::Rectangle<float> (l, h, r - l, y (floorDb) - h));
-            line (g, { l, h }, { r, h }, ink, 2);
+            line (g, { l, h }, { r, h }, ink.withAlpha (0.12f), 5.f);
+            line (g, { l, h }, { r, h }, ink, 2.f);
         }
-        const Box name { int (l), chart.getBottom() + 1, int (r - l), 18 };
-        if (r - l >= 46) label (g, c, waveName (step.wave), name, ink, 13, juce::Justification::centred);
-        if (r - l >= 95)
-            label (g, c, number (start, 2) + " - " + number (elapsed, 2) + " s", name.translated (0, 16),
+        const Box name { int (l), chart.getBottom() + 3, int (r - l), 20 };
+        if (r - l >= 46) label (g, c, waveName (step.wave), name, ink, 15, juce::Justification::centred);
+        if (r - l >= 72)
+            label (g, c, number (start, 2) + juce::String::fromUTF8 (u8"–") + number (elapsed, 2) + " s", name.translated (0, 18),
                    muted, 12, juce::Justification::centred);
     }
     const auto& focus = s.segments[s.focus];
-    card (g, c, layout.row (0, 3), "TOTAL", number (total, 2) + " s");
-    card (g, c, layout.row (1, 3), "CURRENT", waveName (focus.wave));
-    card (g, c, layout.row (2, 3), "LEVEL", focus.wave == Wave::silence ? juce::String::fromUTF8 (u8"—")
-                                                                          : number (focus.peakDbfs) + " dBFS");
+    const auto statistic = [&] (int i, const char* title, juce::String value, juce::String unit) {
+        const auto area = layout.row (i, 3);
+        surface (g, area);
+        g.setColour (grid);
+        g.drawRoundedRectangle (area.toFloat().reduced (0.5f), 4.f, 1.f);
+        auto text = area.withSizeKeepingCentre (area.getWidth() - 14, juce::jmin (46, area.getHeight()));
+        label (g, c, i18n::tr (title), text.removeFromTop (18), muted, 13);
+        const int suffix = unit.isEmpty() ? 0 : unit == "s" ? 18 : 40;
+        label (g, c, value, text.withTrimmedRight (suffix), gold, 21);
+        if (suffix) label (g, c, unit, text.removeFromRight (suffix), muted, 13);
+    };
+    statistic (0, "TOTAL", number (total, 2), "s");
+    statistic (1, "CURRENT", waveName (focus.wave), {});
+    if (focus.wave == Wave::silence) statistic (2, "LEVEL", juce::String::fromUTF8 (u8"—"), {});
+    else statistic (2, "LEVEL", number (focus.peakDbfs), "dBFS");
 }
 }
