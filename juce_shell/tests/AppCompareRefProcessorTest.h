@@ -64,7 +64,11 @@ inline void verifyInterruptedMatch()
 {
     using Match = app_compare::PostAppMatch;
     using Status = Match::Result;
-    app_compare::RefOutput route;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
+    auto pending = std::make_unique<KirinHyphaProcessorBase> (KirinHyphaProcessorBase::Role::Post);
+    auto* endpoint = pending->appRefTrialEndpoint();
+    if (! endpoint) throw std::runtime_error ("APP missing processor route");
+    auto& route = *endpoint;
     if (! route.armQuiescent ({ identity, 48000, 1, stereo, 100000000 }, epoch, true))
         throw std::runtime_error ("APP pending match arm");
     Match::Clock::time_point now {};
@@ -110,6 +114,18 @@ inline void verifyInterruptedMatch()
     };
     for (int i = 0; i < 1500; ++i) send (.0625f, false, Status::pending);
     if (route.matchPercent() != 20) throw std::runtime_error ("APP missing initial pairs");
+    // (d) No editor refresh, worker turn or audio callback between the
+    // context changes: the setter itself must cancel the partial window.
+    pending->setMeterContextPreference (meter_context::MeterContext::trackStem, false);
+    pending->setMeterContextPreference (meter_context::MeterContext::twoMix, false);
+    if (route.wantsApp() || ! route.mustRestartMatch() || route.matchPercent() != 0)
+        throw std::runtime_error ("APP unfinished match survived TRACK");
+    send (.0625f, false, Status::pending);
+    if (route.wantsApp() || route.mustRestartMatch() || route.matchPercent() != 0)
+        throw std::runtime_error ("APP resumed automatically after TRACK");
+    route.chooseApp (true);
+    for (int i = 0; i < 1500; ++i) send (.0625f, false, Status::pending);
+    if (route.matchPercent() != 20) throw std::runtime_error ("APP retained pre-TRACK pairs");
     route.chooseApp (false);
     now += std::chrono::seconds (60);
     send (.0625f, false, Status::pending);
@@ -127,6 +143,7 @@ inline void verifyInterruptedMatch()
 inline void verifyProcessor (bool contendOwnership = false)
 {
     ProductTestClock clock;
+    if (! contendOwnership) verifyInterruptedMatch();
     struct Host final : juce::AudioPlayHead
     {
         juce::Optional<PositionInfo> getPosition() const override
@@ -150,11 +167,7 @@ inline void verifyProcessor (bool contendOwnership = false)
         throw std::runtime_error ("APP test requires the actual initialized Reference controller");
     auto* route = post.appRefTrialEndpoint();
     if (! route || ! arm (*route, clock.nanos())) throw std::runtime_error ("REF APP arm");
-    if (! contendOwnership)
-    {
-        verifyInterruptedMatch();
-        renderAppComparisonStates();
-    }
+    if (! contendOwnership) renderAppComparisonStates();
 
     juce::AudioBuffer<float> audio (2, frames);
     juce::MidiBuffer midi;
@@ -232,8 +245,10 @@ inline void verifyProcessor (bool contendOwnership = false)
     go (false);
     post.setMeterContextPreference (meter_context::MeterContext::twoMix, false);
     go (false);
+    if (route->mustRestartMatch() || route->matchPercent() != 100)
+        throw std::runtime_error ("APP discarded completed match on TRACK");
     route->select (false); route->acknowledgeTrackReturn();
-    route->select (true); go (true);
+    route->chooseApp (true); route->select (true); go (true);
     host.playing = true;
     route->select (false); go (false);
     if (post.getLatencySamples() != 0) throw std::runtime_error ("REF APP added latency");

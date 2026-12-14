@@ -52,7 +52,12 @@ void KirinHyphaProcessorBase::setMeterContextPreference (
     const bool changed = preferredMeterContext.exchange (encoded, std::memory_order_acq_rel) != encoded;
    #if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
     if (changed && role == Role::Post && value != hypha::meter_context::MeterContext::twoMix)
+    {
+        // TRACK is an immediate DAW selection, even between two callbacks.
+        // Discard only unfinished matches; a published match remains reusable.
+        appRefOutput.chooseApp (false);
         appRefOutput.returnForTrack();
+    }
    #endif
     if (changed)
     {
