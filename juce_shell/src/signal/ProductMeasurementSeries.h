@@ -40,6 +40,34 @@ inline void put (ResultSeries& s, double x, std::optional<double> value,
     s.bins.push_back (std::move (q));
 }
 
+// One physical trial: paired full-cycle RMS, sampled at the actual
+// centres in the last receipt. Do not draw the 63% scalar as a dB curve.
+inline void envelopeSeries (const AutoSnapshot& src, SignalSnapshot& dst, const ObservedPoint& p)
+{
+    const auto& plan = p.selection;
+    if (! p.selectable() || p.varying || ! p.trial || p.spectrum.size() != 32 || ! plan.locked
+        || plan.edited || plan.repeats != 3 || plan.recipeCode != 21
+        || plan.segments[plan.focus].frames != 6ULL * plan.sampleRate) return;
+    auto series = lineFor (p, src.revision, Metric::envelopeDb, "dBFS", "RMS", "L");
+    for (const auto& w : p.spectrum)
+    {
+        if ((w[0] != 0. && w[0] != 1.) || ! std::isfinite (w[1]) || w[1] <= 0. || w[1] >= 6000.
+            || (! series.bins.empty() && series.bins.back().x >= w[1])) return;
+        SampleBin bin;
+        bin.x = w[1];
+        if (w[0] == 1. && std::isfinite (w[2]) && std::isfinite (w[3]) && std::isfinite (w[3] - w[2]))
+        {
+            bin.pre = w[2]; bin.post = w[3]; bin.delta = w[3] - w[2];
+            bin.coherent = true;
+            if (! series.qualified) series.focus = series.bins.size();
+            series.qualified = true;
+        }
+        else bin.missingReason = "NO PAIRED RMS";
+        series.bins.push_back (std::move (bin));
+    }
+    if (series.matches (dst.selection)) dst.results.push_back (std::move (series));
+}
+
 inline void harmonicSeries (const AutoSnapshot& src, SignalSnapshot& dst, const ObservedPoint& p)
 {
     if (! p.selectable() || ! p.trial || p.spectrum.size() != 32) return;

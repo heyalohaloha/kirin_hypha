@@ -230,7 +230,7 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
             if (p.kind == 25 && ! p.qualifier) point.coherent = false;
             if ((p.kind == 27 || p.kind == 28) && p.qualifier != 1) point.coherent = false;
             if (matrix_read::axis (p.kind)) point.coherent = false;
-            if (p.kind == 23 || p.kind == 13 || p.kind == 25 || p.kind == 27 || p.kind == 28 || matrix_read::axis (p.kind))
+            if (p.kind == 21 || p.kind == 23 || p.kind == 13 || p.kind == 25 || p.kind == 27 || p.kind == 28 || matrix_read::axis (p.kind))
                 point.spectrum.assign (p.curve.begin(), p.curve.end());
             if ((p.kind == 11 || p.kind == 12) && std::isfinite (p.measuredInput)) point.measuredInput = p.measuredInput;
             out.points.push_back (std::move (point));

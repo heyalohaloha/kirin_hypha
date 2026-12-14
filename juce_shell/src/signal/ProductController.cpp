@@ -106,6 +106,11 @@ void exposeStaticSeries (const hypha::measure_face::AutoSnapshot& source,
         hypha::signal_product::measured::levelGrid (source, signal, *selected);
         return;
     }
+    if (plan.recipeCode == 21)
+    {
+        hypha::signal_product::measured::envelopeSeries (source, signal, *selected);
+        return;
+    }
     if (plan.recipeCode == 25 || plan.recipeCode == 27 || plan.recipeCode == 28)
     {
         hypha::signal_product::measured::harmonicSeries (source, signal, *selected);
@@ -302,6 +307,20 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             result.stage = point.kind == 12 ? Stage::stopped : Stage::complete;
             result.status = signal.status = point.kind == 12 ? juce::String ("PARTIAL NO RESOLVED TRANSITION") : dynamicsLabel (point);
             result.revision = ++productSnapshotRevision;
+            signal.results.clear();
+            if (point.kind == 11 && point.receipt && ! point.qualifier && point.generation == request.pair
+                && productPlan->recipeCode == 21 && sameSelection (signal.selection, *productPlan))
+            {
+                if (const auto* old = result.lookup (productPlan->origin);
+                    old && old->trial != point.receipt && sameSelection (old->selection, *productPlan))
+                {
+                    auto observed = *old;
+                    observed.trial = point.receipt; observed.varying = false;
+                    observed.low = point.low; observed.high = point.high; observed.delta = point.value;
+                    observed.spectrum.assign (point.curve.begin(), point.curve.end());
+                    hypha::signal_product::measured::envelopeSeries (result, signal, observed);
+                }
+            }
             return;
         }
         if ((point.kind == 9 || point.kind == 10) && point.count == 3 && point.plan == productPlan->plan)
@@ -417,9 +436,9 @@ void KirinHyphaProcessorBase::prepareProductPlan (const hypha::measure_face::Sig
     productPlan = plan;
     productSnapshot.signal.selection = plan;
     productSnapshot.signal.viewingPlan = true;
-    exposeStaticSeries (productSnapshot.automatic, productSnapshot.signal);
     ++productRevision;
     productSnapshot.automatic.revision = ++productSnapshotRevision;
+    exposeStaticSeries (productSnapshot.automatic, productSnapshot.signal);
     requestServiceTimer();
 }
 bool KirinHyphaProcessorBase::requestProductMeasurement (const hypha::measure_face::ProductRequest& request)
@@ -445,6 +464,8 @@ bool KirinHyphaProcessorBase::requestProductMeasurement (const hypha::measure_fa
             productSnapshot.signal.results.clear();
         }
     }
+    // No completed curve describes the new pending measurement.
+    productSnapshot.signal.results.clear();
     result.status = productSnapshot.signal.status = "CHECKING";
     result.stage = hypha::measure_face::SessionStage::preparing;
     result.revision = ++productSnapshotRevision;

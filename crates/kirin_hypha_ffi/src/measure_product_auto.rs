@@ -404,7 +404,9 @@ impl Journey {
                     if r.cell == Cell::Single(Family::Burst) { 26 } else { 19 },
                 )?;
             }
-            (Reading::AttackRelease(Some(trials)), Cell::Single(Family::AttackRelease)) => out.dynamic(trials, 21)?,
+            (Reading::AttackRelease(Some(trials)), Cell::Single(Family::AttackRelease)) => {
+                out.dynamic(&trials.crossings, trials.rms.as_deref(), 21)?
+            }
             (Reading::Pink(rows), Cell::Single(Family::Pink)) => {
                 if rows.ticket != self.owner || !rows.capture.iter().copied().eq(m.receipts.iter().map(|c| c.id)) {
                     return None;

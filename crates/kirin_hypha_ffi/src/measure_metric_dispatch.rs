@@ -85,7 +85,7 @@ pub enum Reading {
     Quiet(Option<([f64;3],harmonics::HarmonicFloor)>),
     ToneGroup(Option<Vec<tone::Harmonics>>),
     Column(Option<Vec<[f64;11]>>),
-    AttackRelease(Option<[[f64;4];3]>),
+    AttackRelease(Option<timing_repeats::ObservedTiming>),
     TimeStep(Option<([f64;3], Option<[f64;3]>)>),
     Sync { lag_samples:f64 },
     Pink(response::pink::PinkResponse),

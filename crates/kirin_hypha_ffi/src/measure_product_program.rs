@@ -301,7 +301,12 @@ impl ResultPoint {
     }
 }
 impl ResultPoint {
-    pub(super) fn dynamic(&mut self, times: &[[f64; 4]; 3], kind: u32) -> Option<()> {
+    pub(super) fn dynamic(&mut self, times: &[[f64; 4]; 3], rms: Option<&[[f64; 4]; 32]>, kind: u32) -> Option<()> {
+        if let Some(rms) = rms {
+            for (row, window) in self.curve.iter_mut().zip(rms) {
+                row[..4].copy_from_slice(window);
+            }
+        }
         if !times.iter().flatten().all(|x| x.is_finite() && *x > 0.) {
             return None;
         }
@@ -419,7 +424,7 @@ fn read_result(owner: &KirinSignalTrialOwner) -> Option<ResultPoint> {
         }
         Reading::TimeStep(Some((percent, settling))) if out.count == 3 => out.time_step(*percent, *settling, 9)?,
         Reading::TimeStep(None) if out.count == 3 => out.kind = 10,
-        Reading::AttackRelease(Some(times)) if out.count == 3 => out.dynamic(times, 11)?,
+        Reading::AttackRelease(Some(times)) if out.count == 3 => out.dynamic(&times.crossings, times.rms.as_deref(), 11)?,
         Reading::AttackRelease(None) if out.count == 3 => out.kind = 12,
         Reading::Grid(g) if out.count == 3 => {
             out.hz = g.hz;
