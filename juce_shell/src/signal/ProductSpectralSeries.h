@@ -157,6 +157,24 @@ inline void pinkSeries (const measure_face::AutoSnapshot& source, measure_face::
     }
     if (line.matches (plan)) signal.results.push_back (std::move (line));
 }
+// Only the 32nd time row of a sealed sweep owns this optional pair.
+// It is never a response frequency, level or extrapolated RT60.
+inline void impulseEvidence (juce::String& label, const Row& last)
+{
+    if (label.isEmpty() || ! has (last, 36) || has (last, 1) || has (last, 2)
+        || ! (last[1] >= 0. && last[1] <= 1.)) return;
+    label << "   PRE-RING ";
+    if (last[1] > 0. && last[1] < 0.0001) label << "<0.01";
+    else label << juce::String (100. * last[1], 2);
+    label << juce::String::fromUTF8 (u8"%   TO −60 dB ");
+    if (last[3] == 1. && std::isfinite (last[4]) && last[4] > 0.)
+    {
+        if (last[4] < 0.001) label << "<0.001";
+        else label << juce::String (last[4], 3);
+        label << " ms";
+    }
+    else label << juce::String::fromUTF8 (u8"—");
+}
 inline void expose (const measure_face::AutoSnapshot& source, measure_face::SignalSnapshot& signal,
                     const Data& a)
 {
@@ -177,6 +195,8 @@ inline void expose (const measure_face::AutoSnapshot& source, measure_face::Sign
         line.unit = unit;
         line.reference = column == 8 ? "RAW" : (column == 2 ? "ENVELOPE" : juce::String::fromUTF8 (u8"ALIGNED τ"));
         line.band = plan.segments[plan.focus].channel;
+        if (metric == Metric::impulse && timeDomain && plan.recipeCode == 23)
+            impulseEvidence (line.band, a.spectrum[31]);
         for (std::size_t i = 0; i < (timeDomain ? 32u : 31u); ++i)
         {
             const auto& s = a.spectrum[i];

@@ -73,6 +73,20 @@ pub(super) fn sweep(
                 }
             }
         }
+        // AUTO sweep only. Row 31 has time data but no frequency (31
+        // frequencies occupy 0..31). Store timing evidence in its unused
+        // frequency slots, leaving the ABI and all timeline fields intact.
+        if out.kind == 23 && trace.samples.len() == 32 && FREQ.len() == 31 {
+            let last = &mut out.curve[31];
+            if let Some(fraction) = trace.pre_peak_energy_fraction {
+                last[0] += 32.; // pre-peak fraction present, including measured zero
+                last[1] = fraction;
+                if let Some(seconds) = trace.decay_seconds {
+                    last[3] = 1.; // decay present; absence is not zero seconds
+                    last[4] = seconds * 1000.;
+                }
+            }
+        }
         // The non-RT adjunct is a tagged union: only kind 23 is a
         // sweep. A fold result (42) never occupies the same observation.
         if out.kind == 23 && !trace.bands.is_empty() {

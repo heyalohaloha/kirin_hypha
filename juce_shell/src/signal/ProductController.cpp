@@ -321,6 +321,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
                     observed.trial = point.receipt; observed.varying = false;
                     observed.low = point.low; observed.high = point.high; observed.delta = point.value;
                     observed.spectrum.assign (point.curve.begin(), point.curve.end());
+                    if (point.kind == 9) hypha::signal_product::measured::stepTime (observed, point);
                     publish (result, signal, observed);
                 }
             }

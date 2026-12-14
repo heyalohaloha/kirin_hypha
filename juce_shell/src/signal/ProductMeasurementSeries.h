@@ -196,6 +196,18 @@ inline void roundtrip (const AutoSnapshot& src, SignalSnapshot& dst, const Obser
 }
 
 
+// Settling is optional, including on a repeat whose predecessor settled.
+// The three sorted times may legitimately contain measured zero.
+inline void stepTime (ObservedPoint& dst, const NativeResult& n)
+{
+    dst.levels.reset();
+    const auto code = dst.selection.recipeCode;
+    if ((code != 19 && code != 26) || (n.kind != code && n.kind != 9) || n.qualifier != 1
+        || n.count != 3 || ! n.receipt || dst.trial != n.receipt || dst.selection.plan != n.plan) return;
+    const auto& v = n.levels[0];
+    if (v[0] >= 0. && v[0] <= v[1] && v[1] <= v[2] && std::isfinite (v[2])
+        && v[2] <= (code == 26 ? 10. : 1000.)) dst.levels = n.levels;
+}
 // The native worker supplies only the last accepted take, at exact sample
 // positions within its own plan. No invented quiet, interpolation or peak
 // estimates. A missing trace never takes its predecessor's place.
@@ -208,8 +220,14 @@ inline void timeSeries (const AutoSnapshot& src, SignalSnapshot& dst, const Obse
     const auto frames = plan.segments[plan.focus].frames;
     const auto fs = plan.sampleRate;
     if ((burst && (fs % 100 != 0 || frames != 21ULL * fs / 100)) || (! burst && frames != fs)) return;
-    auto wave = lineFor (p, src.revision, Metric::impulse, "FS", burst ? "BURST" : "STEP", "L");
-    auto env = lineFor (p, src.revision, Metric::impulse, "FS", "BURST ENVELOPE", "L");
+    if (! (p.low >= 0. && p.low <= p.delta && p.delta <= p.high && std::isfinite (p.high))) return;
+    auto number = [] (double v) { return v > 0. && v < 0.001 ? juce::String ("<0.001") : juce::String (v, 3); };
+    juce::String label = "L  MED3  OVER ";
+    label << number (p.delta) << "%  SETTLE ";
+    if (p.levels) label << number ((*p.levels)[0][1]) << "ms";
+    else label << juce::String::fromUTF8 (u8"—");
+    auto wave = lineFor (p, src.revision, Metric::impulse, "FS", burst ? "BURST" : "STEP", label);
+    auto env = lineFor (p, src.revision, Metric::impulse, "FS", "BURST ENVELOPE", label);
     auto add = [] (ResultSeries& series, const std::array<double, 11>& w, unsigned slot)
     {
         if (! std::isfinite (w[slot]) || ! std::isfinite (w[slot+1])

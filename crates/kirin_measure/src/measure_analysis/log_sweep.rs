@@ -19,6 +19,9 @@ const MAX_ORDER: usize = 5;
 pub struct MeasuredTrace {
     pub samples: Vec<[Option<f64>; 4]>,
     pub bands: Vec<decay::ObservedBand>,
+    /// From the full-resolution linear window, never the sparse display trace.
+    pub pre_peak_energy_fraction: Option<f64>,
+    pub decay_seconds: Option<f64>,
 }
 
 pub struct Separated {
@@ -305,7 +308,16 @@ impl Separated {
         // No harmonics, extension, assumed room tail, or extrapolated RT60.
         let bands = decay::observed_bands(&self.linear[peak..], self.fs, self.limit, self.tolerance)
             .unwrap_or_default();
-        Some(MeasuredTrace { samples: out, bands })
+        // The offline detector already requires the observed tail to stay
+        // below -60 dB for the full hold. Do not infer it from decay bands
+        // or report a threshold at or below the inverse noise bound.
+        let pre_peak_energy_fraction = Some(window.pre_peak_energy_fraction)
+            .filter(|v| (0.0..=1.0).contains(v) && peak > 0 && peak + 1 < n);
+        let decay_seconds = window.decay_seconds.filter(|s| {
+            s.is_finite() && *s > 0. && amp * 0.001 > self.tolerance
+                && *s * self.fs + window.peak_sample < n as f64
+        });
+        Some(MeasuredTrace { samples: out, bands, pre_peak_energy_fraction, decay_seconds })
     }
 }
 pub fn repeated_orders(sections: &[Separated; 3]) -> Option<Vec<[Repeatability; 4]>> {

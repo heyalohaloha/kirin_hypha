@@ -303,6 +303,7 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
             }
             if (p.kind >= 40 && p.kind <= 42 && ! measured::collectResidual (point, p)) return false;
             if (p.kind == 13 && p.levels[0][2] == 200.) point.levels = p.levels;
+            if (p.kind == 19 || p.kind == 26) measured::stepTime (point, p);
             if (p.kind == 11)
             {
                 point.levels = p.levels; point.levelFocus = p.qualifier;
