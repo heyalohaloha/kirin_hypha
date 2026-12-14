@@ -289,12 +289,12 @@ inline void harmonicSeries (const AutoSnapshot& src, SignalSnapshot& dst, const 
             if (s.matches (dst.selection)) dst.results.push_back (std::move (s));
         }
     }
-    else if (plan.recipeCode == 27 || plan.recipeCode == 28)
+    else if (plan.recipeCode == 27 || plan.recipeCode == 28 || plan.recipeCode == 30)
     {
         auto s = lineFor (p, src.revision, Metric::harmonicDbc, "dBc", "POST / FUNDAMENTAL", "HARMONICS");
         const auto hz = plan.segments[plan.focus].hz;
         if (! std::isfinite (hz) || hz <= 0.) return;
-        for (std::size_t i=0;i<192 && (2+i)*hz < plan.sampleRate * 0.5;++i)
+        for (std::size_t i=0;i<192 && (2+i)*hz <= plan.sampleRate * 0.5;++i)
         {
             const auto& d = p.spectrum[i/6];
             put (s, (2+i)*hz, spectral::has (d, 1u << (i%6)) ? std::optional<double> { d[1+i%6] } : std::nullopt);

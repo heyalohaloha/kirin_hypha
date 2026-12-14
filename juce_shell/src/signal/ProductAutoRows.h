@@ -193,10 +193,17 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
         }
         case 16: selected.family = "LOUDNESS"; wave = Wave::pink; row = 5; unit = " LU"; break;
         case 27: case 28: selected.family = "HARMONICS"; row = 3; break;
-        case 29: case 30: case 31:
+        case 30: // The scalar and independent floor share this same immutable receipt.
+            if (p.count == 3 && p.qualifier == 1 && p.frames == 65536 && p.peak == -18.
+                && std::isfinite (p.measuredInput) && p.hz > 0. && p.hz < host.rate*0.5
+                && p.hz == std::round (1000. * p.frames / host.rate) * host.rate / p.frames
+                && p.levels[0][2] == std::min (20000., host.rate*0.5) && p.low <= p.value && p.value <= p.high && p.high-p.low <= 0.05)
+            { selected.family = "THD+N"; row = 3; break; }
+            [[fallthrough]];
+        case 29: case 31:
             if (p.count != 3 || (p.kind == 31 && ! p.missing)) return false;
             out.rows[3].origin = {};
-            out.rows[3].reading = hypha::signal_product::toneLabel (p);
+            out.rows[3].reading = p.kind == 30 ? juce::String() : hypha::signal_product::toneLabel (p);
             out.rows[3].state = p.kind == 31 ? "PARTIAL" : (p.kind == 30 && p.qualifier == 2 ? "VARYING" : "");
             break;
         case 26: selected.family = "BURST"; wave = Wave::burst; row = 2; unit = " %"; break;
@@ -232,7 +239,7 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
         case 17: selected.family = "TRUE PEAK PAIR"; wave = Wave::twoTone; row = 5; unit = " dB"; break;
         default: return false;
     }
-    if (! unsupported && p.kind != 15 && p.kind != 29 && p.kind != 30)
+    if (! unsupported && p.kind != 15 && p.kind != 29 && (p.kind != 30 || selected.family == "THD+N"))
     {
         selected.segments.push_back ({ wave, p.hz, 0., p.peak, p.frames, p.seed, channel });
         if (! selected.usable() || out.lookup (selected.origin) != nullptr) return false;
@@ -295,6 +302,12 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
             ObservedPoint point { selected, p.value, p.low, p.high, true, true, false, varying };
             if (p.kind == 13 || p.kind == 23) point.coherent = false;
             point.trial = p.receipt;
+            if (p.kind == 30)
+            {
+                entry.origin = {}; entry.reading.clear(); entry.trend.clear();
+                point.measuredInput = p.measuredInput;
+                point.spectrum.assign (p.curve.begin(), p.curve.end());
+            }
             if (showDelay)
             {
                 if (p.count != 3 || selected.calibration || selected.segments.front().wave != Wave::chirp) return false;
@@ -378,6 +391,14 @@ inline void resultLinks (measure_face::AutoSnapshot& view, const std::vector<Flo
         switch (plan.recipeCode)
         {
             case 10: title = "SYNC"; break;
+            case 30:
+                if (plan.family == "THD+N" && plan.repeats == 3 && view.lookup (plan.origin) == &p && ! p.varying
+                    && p.measuredInput && std::isfinite (*p.measuredInput) && p.spectrum.size() == 32)
+                {
+                    view.rows.push_back ({ "THD+N", juce::String (p.delta, 2) + " dB", {}, plan.origin, {} });
+                    view.rows.push_back ({ "NOISE FLOOR", juce::String (*p.measuredInput, 2) + " dBFS", {}, plan.origin, {} });
+                }
+                continue;
             case 12:
                 if (haveStatic || p.varying || ! p.measuredInput || ! std::isfinite (*p.measuredInput)) continue;
                 title = "STATIC";

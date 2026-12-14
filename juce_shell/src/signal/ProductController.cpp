@@ -37,10 +37,11 @@ Selection offeredPlan (const hypha::signal_product::HostEvidence& host, bool lev
     out.segments.push_back ({ Wave::sine, 1000., 0., -18., host.rate, 1, "L/R" });
     return out;
 }
+bool isNoiseResult (const Selection& p) { return p.recipeCode == 30 || p.family == "THD+N"; }
 bool describe (const Selection& plan, const hypha::signal_product::HostEvidence& host,
                hypha::signal_product::RunSpec& request)
 {
-    if (plan.recipeCode == 10 || plan.recipeCode == 44 || ! plan.usable() || plan.sampleRate != host.rate || plan.buffer != host.buffer
+    if (isNoiseResult (plan) || plan.recipeCode == 10 || plan.recipeCode == 44 || ! plan.usable() || plan.sampleRate != host.rate || plan.buffer != host.buffer
         || plan.segments.size() != 1 || plan.focus || plan.calibration
         || plan.host != juce::String::fromUTF8 (host.executable)
         || plan.format != (host.wrapper == 1 ? "AU" : (host.wrapper == 2 ? "VST3" : "AAX"))) return false;
@@ -101,25 +102,13 @@ void exposeStaticSeries (const hypha::measure_face::AutoSnapshot& source,
     if (plan.recipeCode >= 40 && plan.recipeCode <= 42) return hypha::signal_product::measured::residualSeries (source, signal, *selected);
     if (plan.recipeCode == 11) return hypha::signal_product::measured::levelGrid (source, signal, *selected);
     if (plan.recipeCode == 19 || plan.recipeCode == 26)
-    {
-        hypha::signal_product::measured::timeSeries (source, signal, *selected);
-        return;
-    }
+        return hypha::signal_product::measured::timeSeries (source, signal, *selected);
     if (plan.recipeCode == 21)
-    {
-        hypha::signal_product::measured::envelopeSeries (source, signal, *selected);
-        return;
-    }
-    if (plan.recipeCode == 25 || plan.recipeCode == 27 || plan.recipeCode == 28)
-    {
-        hypha::signal_product::measured::harmonicSeries (source, signal, *selected);
-        return;
-    }
+        return hypha::signal_product::measured::envelopeSeries (source, signal, *selected);
+    if (plan.recipeCode == 25 || plan.recipeCode == 27 || plan.recipeCode == 28 || plan.recipeCode == 30)
+        return hypha::signal_product::measured::harmonicSeries (source, signal, *selected);
     if (hypha::signal_product::matrix_read::axis (plan.recipeCode))
-    {
-        hypha::signal_product::matrix_read::expose (source, signal, *selected);
-        return;
-    }
+        return hypha::signal_product::matrix_read::expose (source, signal, *selected);
     if (plan.recipeCode != 12)
     {
         if (! hypha::signal_product::appendLevelSeries (signal, *selected, source.revision))
@@ -180,7 +169,6 @@ void exposeStaticSeries (const hypha::measure_face::AutoSnapshot& source,
     series.band << hypha::signal_product::measured::transferFit (series);
     if (series.matches (plan)) signal.results.push_back (std::move (series));
 }
-
 }
 void KirinHyphaProcessorBase::serviceProductSignal()
 {
@@ -190,6 +178,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
     auto& h = e.host;
     // Report only the first directly observed obstruction. This does not
     // grant permission, and cannot replace a stop or an outstanding tail.
+    bool readingNoise = false;
     const char* reason = "BLOCKED HOST";
     const auto observe = [&]() -> bool {
         if (! writesEnabled.load() || ! signalMeasureCallback.passiveBlocks.read (
@@ -245,6 +234,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             productSnapshot.automatic.revision = ++productSnapshotRevision;
         }
         reason = "BLOCKED PLAN";
+        readingNoise = mode == 2 && productPlan && isNoiseResult (*productPlan);
         if (mode == 2 && (! productPlan || ! describe (*productPlan, h, request))) return false;
         return true;
     };
@@ -411,6 +401,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
     if (valid && result.stage == Stage::stopped && result.status.startsWith ("PARTIAL ")
         && (! present || (! state.started && ! state.revoked))) return;
     if (valid && result.stage == Stage::complete && (! present || (! state.started && ! state.revoked))) return;
+    if (readingNoise && ! present && result.stage == Stage::complete && result.lookup (productPlan->origin)) return;
     Stage stage = Stage::idle;
     juce::String label;
     if (present)
@@ -444,13 +435,23 @@ void KirinHyphaProcessorBase::serviceProductSignal()
 }
 void KirinHyphaProcessorBase::prepareProductPlan (const hypha::measure_face::SignalSelection& plan)
 {
-    if (! messageThread() || role != Role::Post || ! plan.usable() || productRevision == UINT64_MAX) return;
-    if (productPlan && sameSelection (plan, *productPlan)) return;
+    if (! messageThread() || role != Role::Post || productRevision == UINT64_MAX) return;
+    const auto* origin = productSnapshot.automatic.lookup (plan.origin);
+    const bool noise = isNoiseResult (plan) || (origin && isNoiseResult (origin->selection));
+    if (noise && (! origin || productSnapshot.automatic.stage != hypha::measure_face::SessionStage::complete
+                  || ! sameSelection (origin->selection, plan)))
+    {
+        if (productSnapshot.signal.results.empty()) return;
+        productSnapshot.signal.results.clear();
+        productSnapshot.automatic.revision = ++productSnapshotRevision;
+        return;
+    }
+    if (! plan.usable() || (productPlan && sameSelection (plan, *productPlan) && (! noise || ! productSnapshot.signal.results.empty()))) return;
     signalMeasureCallback.invalidateForNativeRelease();
     if (! plan.origin.valid() || productSnapshot.automatic.run != plan.origin.run) productSnapshot.automatic = {};
     productPlan = plan;
     productSnapshot.signal.selection = plan;
-    productSnapshot.signal.viewingPlan = true;
+    productSnapshot.signal.viewingPlan = ! noise;
     ++productRevision;
     productSnapshot.automatic.revision = ++productSnapshotRevision;
     exposeStaticSeries (productSnapshot.automatic, productSnapshot.signal);
@@ -460,7 +461,7 @@ bool KirinHyphaProcessorBase::requestProductMeasurement (const hypha::measure_fa
 {
     if (! messageThread() || role != Role::Post || ! request.generation || productRequested
         || request.generation != signalUserGeneration() || request.automatic != (measureModePreference() == 0)
-        || (! request.automatic && (! request.signal || ! productPlan || productPlan->recipeCode == 10 || productPlan->recipeCode == 44 || ! sameSelection (*request.signal, *productPlan)))
+        || (! request.automatic && (! request.signal || ! productPlan || isNoiseResult (*productPlan) || productPlan->recipeCode == 10 || productPlan->recipeCode == 44 || ! sameSelection (*request.signal, *productPlan)))
         || (request.automatic && request.signal)) return false;
     if (! handleSignalUserAction (hypha::signal_measure::NativeCallback::UserAction::start, request.generation))
         return false;
@@ -477,7 +478,6 @@ bool KirinHyphaProcessorBase::requestProductMeasurement (const hypha::measure_fa
         {
             productPlan = productSnapshot.signal.plans.front();
             productSnapshot.signal.selection = *productPlan;
-            productSnapshot.signal.results.clear();
         }
     }
     // No completed curve describes the new pending measurement.
