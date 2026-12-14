@@ -61,8 +61,7 @@ inline void renderMeasurePanels (observatory::View& view)
         AutoSnapshot example; example.run = 1; example.revision = 1;
         example.stage = SessionStage::refining;
         for (int j = 0; j <= 20; ++j)
-            for (int i = 0; i <= 30; ++i)
-            {
+            for (int i = 0; i <= 30; ++i) {
                 ObservedPoint p;
                 auto& s = p.selection;
                 s.origin = { 1, std::uint64_t (1 + i + j * 31) };
@@ -88,6 +87,8 @@ inline void renderMeasurePanels (observatory::View& view)
         auto labels = example;
         labels.rows[0] = { juce::String::fromUTF8 (u8"THD −18 dBFS"), "-57.80 dB", juce::String::fromUTF8 (u8"≤20kHz"), example.rows[0].origin, {} };
         labels.rows[1] = { juce::String::fromUTF8 (u8"THD −6 dBFS"), "-88.90 dB", juce::String::fromUTF8 (u8"≤11025Hz"), example.rows[1].origin, {} };
+        labels.rows[4] = { "THD+N", "-57.80 dB", {}, example.rows[4].origin, {} };
+        labels.rows[5] = { "NOISE FLOOR", "-120.50 dBFS", {}, example.rows[4].origin, {} };
         labels.rows[2] = { "DISTORTION", "THD -57.80 dB / 20.00 kHz", {}, example.rows[2].origin, {} };
         labels.rows[3] = { "DISTORTION", "THD -51.33 dB 20 Hz - 20.0 kHz", {}, example.rows[3].origin, {} };
         view.setAutoSnapshot (std::move (labels)); save ("09-labels");
@@ -124,8 +125,7 @@ inline void renderMeasurePanels (observatory::View& view)
             && view.selectedSignal().plan == 452 && view.selectedSignal().segments[1].peakDbfs == -18.);
         view.setSignalControls (0, false);
         save ("02-plan");
-        for (int i = 0; i < 8; ++i)
-        {
+        for (int i = 0; i < 8; ++i) {
             auto* family = view.findChildWithID ("measure-family-" + juce::String (i));
             KIRIN_REQUIRE (family && family->isVisible() && ! family->isEnabled());
         }
@@ -158,8 +158,7 @@ inline void renderMeasurePanels (observatory::View& view)
         series.unit = "rad"; series.reference = "RAW"; series.band = "L/R";
         series.focus = 96;
         // Phase of a deterministic one-pole pair at known frequencies, only for headless layout.
-        for (int i = 0; i <= 192; ++i)
-        {
+        for (int i = 0; i <= 192; ++i) {
             SampleBin bin;
             bin.x = 20. * std::pow (1000., double (i) / 192.);
             const auto transfer = [&] (double pole) { return std::atan (bin.x / 1100.) - std::atan (bin.x / pole); };
@@ -230,8 +229,7 @@ inline void renderMeasurePanels (observatory::View& view)
         auto& pulse = result.results.front();
         pulse.metric = Metric::impulse; pulse.unit = "FS";
         ++pulse.revision; pulse.bins.clear(); pulse.focus = 100;
-        for (int i = 0; i < 480; ++i)
-        {
+        for (int i = 0; i < 480; ++i) {
             SampleBin bin;
             bin.x = (i - 96) / 48.;
             bin.coherent = true;
@@ -245,8 +243,7 @@ inline void renderMeasurePanels (observatory::View& view)
         auto& curve = result.results.front();
         ++curve.revision; curve.metric = Metric::staticDb; curve.unit = "dBFS"; curve.bins.clear();
         curve.reference = "RMS";
-        for (int i = -72; i <= 0; ++i)
-        {
+        for (int i = -72; i <= 0; ++i) {
             if (i % 3 != 0 && (i < -21 || i > -15)) continue;
             SampleBin bin;
             bin.x = i; bin.pre = i; bin.coherent = true;
@@ -259,8 +256,7 @@ inline void renderMeasurePanels (observatory::View& view)
         auto& envelope = result.results.front();
         ++envelope.revision;
         envelope.metric = Metric::envelopeDb; envelope.unit = "dBFS"; envelope.focus = 58; envelope.bins.clear();
-        for (int i = 0; i <= 500; ++i)
-        {
+        for (int i = 0; i <= 500; ++i) {
             SampleBin bin; bin.x = i; bin.coherent = true;
             bin.pre = i >= 50 && i < 240 ? -6. : -30.;
             const double attack = 1. - std::exp (-std::max (0, std::min (i, 240) - 50) / 8.);
@@ -274,8 +270,7 @@ inline void renderMeasurePanels (observatory::View& view)
         ++imd.revision;
         imd.metric = Metric::imdDbc; imd.reference = "SMPTE"; imd.unit = "dBc"; imd.focus = 3; imd.bins.clear();
         // Discrete line spectrum. No synthetic interpolation between lines.
-        for (int hz : { 60, 120, 6880, 6940, 7000, 7060, 7120, 14000 })
-        {
+        for (int hz : { 60, 120, 6880, 6940, 7000, 7060, 7120, 14000 }) {
             SampleBin bin; bin.x = hz; bin.coherent = true;
             const bool carrier = hz == 60 || hz == 7000;
             bin.pre = carrier ? (hz == 60 ? 0. : -12.04) : -104.;
@@ -287,6 +282,14 @@ inline void renderMeasurePanels (observatory::View& view)
         ++imd.revision; imd.band = "L"; imd.focus = 1; imd.bins = { imd.bins[2], imd.bins[3], imd.bins[5], imd.bins[6] };
         for (auto& bin : imd.bins) { bin.pre.reset(); bin.delta.reset(); }
         view.setSignalSnapshot (result); save ("08-post");
+        auto noise = result; noise.selection.recipeCode = 30; noise.selection.family = "THD+N"; noise.viewingPlan = true;
+        auto& harmonic = noise.results.front(); harmonic.metric = Metric::harmonicDbc;
+        harmonic.reference = "POST / FUNDAMENTAL"; harmonic.band = "HARMONICS";
+        noise.selection.sampleRate = 192000; harmonic.bins.clear(); harmonic.focus = 94;
+        for (int k = 2; k <= 96; ++k)
+            harmonic.bins.push_back ({ k * 1000., {}, -25. - k * .8, {}, {}, {}, true, {} });
+        view.setSignalSnapshot (noise); save ("09-thdn");
+        noise.results.clear(); view.setSignalSnapshot (noise); save ("09-passive-blank");
         auto grid = result; auto& thd = grid.results.front();
         thd.metric = Metric::harmonicDbc; thd.unit = "dB"; thd.reference = "THD"; thd.band = "LEVEL x FREQ";
         thd.bins.clear(); thd.focus = 1;
@@ -294,12 +297,10 @@ inline void renderMeasurePanels (observatory::View& view)
         view.setSignalSnapshot (grid); save ("09-thd");
         grid.selection.sampleRate = 32000; view.setSignalSnapshot (grid); save ("09-thd32");
         auto heat = result; heat.results.clear();
-        for (int level = -3; level >= -60; level -= 3)
-        {
+        for (int level = -3; level >= -60; level -= 3) {
             auto row = imd; row.unit = "dBc"; row.reference = "H2-H4"; row.metric = Metric::aliasDbc;
             row.row = level; row.focus = 88; row.bins.clear();
-            for (int i = 0; i <= 96; ++i)
-            {
+            for (int i = 0; i <= 96; ++i) {
                 SampleBin bin; bin.x = 20. * std::pow (1000., i / 96.);
                 bin.coherent = i != 63;
                 if (bin.coherent)
@@ -373,8 +374,7 @@ inline void renderMeasurePanels (observatory::View& view)
             }
             decay.results.push_back (sample);
         }
-        auto wide = decay.results.front(); wide.row.reset(); wide.band = "FULL";
-        decay.results.insert (decay.results.begin(), wide);
+        auto wide = decay.results.front(); wide.row.reset(); wide.band = "FULL"; decay.results.insert (decay.results.begin(), wide);
         view.setSignalSnapshot (decay); save ("13-wide");
         if (pages && pages->isVisible() && pages->isEnabled()) pages->onClick();
         save ("13-decay");

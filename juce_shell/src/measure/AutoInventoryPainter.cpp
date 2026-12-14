@@ -67,7 +67,28 @@ void card (juce::Graphics& g, const presentation::Context& c, Box area,
     g.drawRoundedRectangle (box.reduced (0.5f), 4, 1);
     auto r = area.reduced (7, 3);
     const bool graph = trend.size() >= 2 && r.getHeight() >= 42;
-    if (hasFloorBound)
+    const auto limit = juce::String::fromUTF8 (u8"   ≤");
+    const bool titled = name.startsWith ("THD ") && name.contains (limit) && name.endsWith ("Hz");
+    const bool gridThd = reading.startsWith ("THD ") && reading.contains (" / ") && reading.endsWith (" kHz");
+    const bool toneThd = reading.startsWith ("THD ") && reading.contains (" 20 Hz - ") && reading.endsWith (" kHz");
+    if (! hasFloorBound && (titled || gridThd || toneThd))
+    {
+        const auto divider = gridThd ? " / " : " 20 Hz - ";
+        auto title = titled ? name.upToFirstOccurrenceOf (limit, false, false) : name;
+        auto value = titled ? reading : reading.upToFirstOccurrenceOf (divider, false, false);
+        const auto upper = titled ? name.fromFirstOccurrenceOf (limit, false, false)
+                                  : reading.fromFirstOccurrenceOf (divider, false, false);
+        if (! titled && value.startsWith ("THD "))
+        {
+            title = juce::String ("THD") + title.fromFirstOccurrenceOf ("   ", true, false);
+            value = value.substring (4);
+        }
+        label (g, c, title, r.removeFromTop (12), muted, 12.f);
+        label (g, c, value.replace (" ... ", juce::String::fromUTF8 (u8"…")), r.removeFromTop (15), gold, value.contains (" ... ") ? 12.f : 15.f);
+        const auto prefix = toneThd ? juce::String::fromUTF8 (u8"20 Hz – ") : juce::String::fromUTF8 (u8"≤ ");
+        label (g, c, prefix + upper, r.removeFromTop (12), muted, 12.f);
+    }
+    else if (hasFloorBound)
     {
         const auto upper = i18n::current() == i18n::Language::japanese
                          ? juce::String::fromUTF8 (u8"床 < −144 dBFS") : juce::String::fromUTF8 (u8"FLOOR < −144 dBFS");

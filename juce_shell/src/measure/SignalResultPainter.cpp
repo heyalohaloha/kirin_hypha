@@ -1,9 +1,7 @@
 // Included by HyphaMeasurePainter.cpp. Conversion is for display only.
 #include "MeasureLayout.h"
-namespace hypha::measure_face
-{
-namespace plot
-{
+namespace hypha::measure_face {
+namespace plot {
 struct FrequencyScale
 {
     Box axes;
@@ -184,7 +182,8 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
             Dot here { stems ? centre (std::size_t (&p - series.bins.data())) : scale.x (p.x), y };
             if (stems)
             {
-                here.x += fill ? 0.f : member == &SampleBin::pre ? -4.f : 4.f;
+                const float side = ! fill && validValue (p.pre) && validValue (p.post) ? 4.f : 0.f;
+                here.x = juce::jlimit (box.getX() + 2.f, box.getRight() - 2.f, here.x + (member == &SampleBin::pre ? -side : side));
                 line (g, { here.x, fill ? baseline : float (box.getBottom()) }, here, ink, thickness);
                 g.setColour (ink);
                 g.fillEllipse (here.x - 1.6f, here.y - 1.6f, 3.2f, 3.2f);
@@ -342,10 +341,7 @@ bool measuredLoad (juce::Graphics& g, const presentation::Context& c,
     surface (g, layout.main);
     const auto box = layout.main.reduced (38, 24);
     const auto missing = juce::String::fromUTF8 (u8"—");
-    const auto invalid = [&] {
-        label (g, c, missing, box, muted, 17, juce::Justification::centred);
-        return true;
-    };
+    const auto invalid = [&] { label (g, c, missing, box, muted, 17, juce::Justification::centred); return true; };
     if (snap.results.size() != 2 || ! plan.locked || plan.recipeCode != 44 || plan.family != "CPU" || plan.repeats != 3
         || plan.segments.size() != 1 || plan.segments.front().wave != Wave::pink) return invalid();
     const auto& a = snap.results[snap.results.front().reference == "P50" ? 0 : 1];
@@ -425,25 +421,31 @@ bool paintSeries (juce::Graphics& g, const presentation::Context& c, const Signa
                   const MeasureLayout& layout)
 {
     using namespace plot;
-    if (snap.viewingPlan || snap.results.empty()) return false;
+    const auto& plan = snap.selection;
+    const auto blank = [&] {
+        if (! plan.passive()) return false;
+        label (g, c, juce::String::fromUTF8 (u8"—"), layout.main, muted, 16, juce::Justification::centred);
+        return true; // Never fall through to the plan or a previous observation.
+    };
+    if (snap.viewingPlan || snap.results.empty()) return blank();
     const auto& s = snap.results[snap.resultIndex()];
-    if (! s.matches (snap.selection) || ! s.supportsPlot()) return false;
+    if (! s.matches (plan) || ! s.supportsPlot()) return blank();
+    if (plan.passive() && (! plan.locked || snap.phaseComparison
+        || ! ((plan.recipeCode == 44 && plan.family == "CPU" && s.metric == Metric::load)
+           || (plan.recipeCode == 10 && plan.family == "SYNC" && s.metric == Metric::loopback)
+           || (plan.recipeCode == 30 && plan.family == "THD+N" && s.metric == Metric::harmonicDbc
+               && s.band == "HARMONICS" && snap.results.size() == 1)))) return blank();
     auto head = layout.header;
     if (! snap.phaseComparison && s.metric == Metric::load) return measuredLoad (g, c, snap, layout);
     if (! snap.phaseComparison && s.metric == Metric::decay) return measuredDecay (g, c, snap, layout);
     if (! snap.phaseComparison && s.metric == Metric::loopback) return measuredLoopback (g, c, snap, layout);
     if (! snap.phaseComparison && s.metric == Metric::loudness) return measuredLoudness (g, c, snap, layout);
-    if (! snap.phaseComparison && s.metric == Metric::stereo)
-        return measuredMatrix (g, c, snap, layout);
+    if (! snap.phaseComparison && s.metric == Metric::stereo) return measuredMatrix (g, c, snap, layout);
     if (! snap.phaseComparison && (s.metric == Metric::aliasDbc || (s.metric == Metric::harmonicDbc && s.band == "SWEEP")))
         return measuredMap (g, c, snap, layout);
     if (snap.phaseComparison)
     {
-        if (! snap.hasPhasePair())
-        {
-            label (g, c, "A/B    —", head, muted, 16);
-            return true;
-        }
+        if (! snap.hasPhasePair()) { label (g, c, "A/B    —", head, muted, 16); return true; }
         label (g, c, juce::String::fromUTF8 (u8"PHASE  ·  A/B  ·  °"), head.removeFromLeft (180), gold, 16);
         label (g, c, juce::String::fromUTF8 (u8"Δ  POST − PRE"), head.removeFromRight (layout.rail.getWidth()), cyan, 14);
         label (g, c, s.reference + "  " + s.band, head, muted, 13, juce::Justification::centred);
@@ -453,11 +455,9 @@ bool paintSeries (juce::Graphics& g, const presentation::Context& c, const Signa
     const bool phase = s.metric == Metric::phaseRad;
     const auto shown = phase ? juce::String::fromUTF8 (u8"°") : s.unit;
     const bool envelope = s.metric == Metric::envelopeDb;
-    const bool isStatic = s.metric == Metric::staticDb;
-    const bool harmonic = s.metric == Metric::harmonicDbc;
+    const bool isStatic = s.metric == Metric::staticDb, harmonic = s.metric == Metric::harmonicDbc;
     const bool stems = s.metric == Metric::imdDbc || (harmonic && s.band == "HARMONICS");
-    const bool level = isStatic || envelope || stems;
-    const bool linear = level || s.metric == Metric::impulse;
+    const bool level = isStatic || envelope || stems, linear = level || s.metric == Metric::impulse;
     const auto deltaUnit = level ? juce::String ("dB") : shown;
     const auto xUnit = isStatic ? " dBFS" : linear && ! stems ? " ms" : " Hz";
     const auto heading = harmonic ? (stems ? "HARMONICS" : "THD") : stems ? "IMD" : envelope ? "ATTACK / RELEASE" : level ? "STATIC" : linear ? "IMPULSE" : phase ? "PHASE" : s.metric == Metric::responseDb ? "RESPONSE" : "GROUP DELAY";

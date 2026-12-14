@@ -37,7 +37,11 @@ struct SignalSelection
     bool locked { true }, edited {};
     std::array<std::uint8_t, 32> programDigest {};
     std::uint32_t recipeCode {};
-    bool passive() const noexcept { return recipeCode == 10 || recipeCode == 44 || family == "CPU" || family == "SYNC"; }
+    bool passive() const noexcept
+    {
+        return recipeCode == 10 || recipeCode == 30 || recipeCode == 44
+            || family == "SYNC" || family == "THD+N" || family == "CPU";
+    }
     bool usable() const noexcept
     {
         if (focus >= segments.size() || sampleRate == 0 || repeats == 0 || buffer == 0 || ! plan)
