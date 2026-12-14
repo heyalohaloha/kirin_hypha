@@ -1,13 +1,24 @@
 #include "../PluginProcessor.h"
 #include "HyphaBuildIdentity.h"
 #include "../AtomicFile.h"
+#include <array>
 #include <chrono>
 #include <cinttypes>
 #include <cstdio>
+#include <memory>
 #if JUCE_WINDOWS
  #include <process.h>
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #ifndef WIN32_LEAN_AND_MEAN
+  #define WIN32_LEAN_AND_MEAN
+ #endif
+ #include <windows.h>
+ #include <shlobj.h>
 #else
  #include <unistd.h>
+ #include <pwd.h>
 #endif
 
 namespace hypha::u07q
@@ -15,10 +26,53 @@ namespace hypha::u07q
 namespace
 {
 Word now() { return live_compare::callbackWallNanos(); }
-juce::File root()
+// Only the existing operator input remains in Documents. Never create it.
+juce::File pinFile()
 {
     return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-        .getChildFile ("Kirin Hypha U07Q");
+        .getChildFile ("Kirin Hypha U07Q/pin.json");
+}
+
+// Control / writer thread only. A missing local directory must not redirect
+// evidence or clock traces to Documents, roaming data or the working directory.
+bool localChild (const juce::File& file)
+{
+    namespace guard = storage::write_guard;
+    if (file == juce::File {} || ! guard::permitMutation (file)) return false;
+    const auto path = guard::detail::pathOf (file);
+    return path.is_absolute() && guard::detail::safeChildren (path.root_path(), path);
+}
+
+juce::File evidenceRoot()
+{
+    juce::File base;
+   #if JUCE_WINDOWS
+    const auto env = juce::SystemStats::getEnvironmentVariable ("LOCALAPPDATA", {});
+    if (env.isEmpty() || ! juce::File::isAbsolutePath (env)) return {};
+    PWSTR known = nullptr;
+    const auto result = ::SHGetKnownFolderPath (FOLDERID_LocalAppData, KF_FLAG_DONT_VERIFY, nullptr, &known);
+    const std::unique_ptr<wchar_t, decltype (&::CoTaskMemFree)> release (known, &::CoTaskMemFree);
+    if (FAILED (result) || ! known || ! env.equalsIgnoreCase (juce::String (known))) return {};
+    base = juce::File (env);
+    const auto root = storage::write_guard::detail::pathOf (base).root_path();
+    if (root.empty() || ::GetDriveTypeW (root.c_str()) != DRIVE_FIXED) return {};
+   #elif JUCE_MAC
+    std::array<char, 16384> buffer {};
+    struct passwd account {};
+    struct passwd* result = nullptr;
+    if (getpwuid_r (getuid(), &account, buffer.data(), buffer.size(), &result) != 0
+        || ! result || ! account.pw_dir || ! juce::File::isAbsolutePath (account.pw_dir)) return {};
+    base = juce::File (account.pw_dir).getChildFile ("Library/Application Support");
+   #else
+    return {};
+   #endif
+    const auto path = base.getFullPathName().replaceCharacter ('\\', '/');
+    if (path.containsIgnoreCase ("/OneDrive") || path.containsIgnoreCase ("/Mobile Documents/")
+        || path.containsIgnoreCase ("/CloudStorage/") || path.containsIgnoreCase ("/iCloud Drive/")) return {};
+    const auto dir = base.getChildFile ("Kirin Hypha U07Q");
+    if (! localChild (dir) || ! base.isDirectory() || dir.createDirectory().failed()
+        || ! localChild (dir) || ! dir.isDirectory()) return {};
+    return dir;
 }
 juce::var row (const Participant& p, Format f, int buffer)
 {
@@ -63,14 +117,11 @@ bool hostTime (const void* owner, const HostProcessClock& clock, Word& ns) noexc
 
 void writeClock (PassiveTrace& trace, bool postSide)
 {
-    auto base = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
-   #if JUCE_MAC
-    base = base.getChildFile ("Application Support");
-   #endif
-    const auto folder = base.getChildFile ("Kirin Hypha");
-    if (folder.createDirectory().failed()) return;
-    const auto path = folder.getChildFile (postSide ? "u07q-clock-POST.csv" : "u07q-clock-PRE.csv")
-                            .getFullPathName();
+    const auto folder = evidenceRoot();
+    if (folder == juce::File {}) return;
+    const auto target = folder.getChildFile (postSide ? "u07q-clock-POST.csv" : "u07q-clock-PRE.csv");
+    if (! localChild (target)) return;
+    const auto path = target.getFullPathName();
     // Exclusive creation: a stale file or another instance must not be mixed in.
    #if JUCE_WINDOWS
     std::FILE* fd = nullptr;
@@ -173,7 +224,8 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
     Format shapes[count] {};
     Word render[count] {};
     if (! self.passive.read (shapes[post], time, render[post])) return refusal ("No fresh callback");
-    if (! root().createDirectory().wasOk()) return refusal ("Documents unavailable");
+    const auto folder = evidenceRoot();
+    if (folder == juce::File {}) return refusal ("Local evidence unavailable");
     if (choice == 703)
     {
         session.reset();
@@ -183,7 +235,8 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
         data.getDynamicObject()->setProperty ("confirmation", confirmation);
         data.getDynamicObject()->setProperty ("tone", false);
         data.getDynamicObject()->setProperty ("peak_dbfs", -20);
-        return writeJson (root().getChildFile ("observed.json"), data)
+        const auto observed = folder.getChildFile ("observed.json");
+        return localChild (observed) && writeJson (observed, data)
             ? juce::String ("U07Q | 703 OK: observed.json saved") : refusal ("Write failed");
     }
     if (choice != 704 || stage >= 7 || processor.outputStates() != 0
@@ -196,7 +249,7 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
         if (roles[side]) return "U07Q | Duplicate instance";
         roles[side] = p;
     }
-    const auto file = root().getChildFile ("pin.json");
+    const auto file = pinFile();
     if (! file.existsAsFile() || file.getSize() > 16384) return "U07Q | Check pin.json";
     const auto pin = juce::JSON::parse (file);
     if (! pin.isObject() || ! pin["buffer_frames"].isInt() || ! pin["tone"].isBool())
@@ -268,7 +321,7 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
    #else
     const auto process = static_cast<std::uint32_t> (::getpid());
    #endif
-    directory = root().getChildFile (juce::Uuid().toString());
+    directory = folder.getChildFile (juce::Uuid().toString());
     data->setProperty ("prepared_utc", juce::Time::getCurrentTime().toISO8601 (true));
     data->setProperty ("trial", directory.getFileName());
     data->setProperty ("stage", int (stage + 1));
@@ -276,7 +329,8 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
     data->setProperty ("plan", juce::int64 (plan));
     data->setProperty ("run", juce::int64 (id));
     data->setProperty ("status", "prepared");
-    if (! directory.createDirectory().wasOk()
+    if (! localChild (directory) || directory.exists() || ! directory.createDirectory().wasOk()
+        || ! localChild (directory)
         || ! writeJson (directory.getChildFile ("evidence.json"), request)) return "U07Q | Write failed";
     // One continuously prepared native timeline for all seven runs. Only
     // the take ID changes. Reprepare discards the whole clock epoch.
