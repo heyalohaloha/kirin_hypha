@@ -42,18 +42,30 @@ inline bool nativeClock (const HostProcessClock& clock, const Format& f) noexcep
 struct Passive
 {
     std::atomic<Word> sequence { 0 }, shape { 0 }, epoch { 0 }, tick { 0 }, position { 0 };
+    struct AuxReport
+    {
+        AuxiliaryClockSource source {};
+        bool valid {}, inRange {}, missing {};
+    };
+
     void publish (Format f, Word now, const HostProcessClock& clock) noexcept
     {
         sequence.fetch_add (1);
         epoch.store (f.epoch);
         tick.store (now);
         position.store (nativeClock (clock, f) ? static_cast<Word> (clock.auxiliary.samples) : UINT64_MAX);
+        // The unused top byte travels with this same observation. It only
+        // explains an invalid position; it never qualifies an alternate clock.
+        const auto& aux = clock.auxiliary;
+        const auto source = static_cast<Word> (aux.source);
+        const auto inRange = aux.samples >= 0 && aux.samples <= std::numeric_limits<std::int64_t>::max() - f.frames;
+        const Word diagnostic = (source < 64 ? source : 63) | (Word (aux.valid) << 6) | (Word (inRange) << 7);
         shape.store (! f.valid() ? 0 : f.rate | (Word (f.frames) << 20) | (Word (f.wrapper) << 36)
-                                      | (Word (f.channels) << 40) | (Word (f.precision) << 48));
+                                      | (Word (f.channels) << 40) | (Word (f.precision) << 48) | (diagnostic << 56));
         sequence.fetch_add (1);
     }
 
-    bool read (Format& f, Word now, Word& render) const noexcept
+    bool read (Format& f, Word now, Word& render, AuxReport* report = nullptr) const noexcept
     {
         const auto before = sequence.load(), bits = shape.load(), when = tick.load();
         render = position.load();
@@ -61,8 +73,12 @@ struct Passive
               static_cast<std::uint32_t> ((bits >> 20) & 0xffff),
               static_cast<std::uint8_t> ((bits >> 36) & 15),
               static_cast<std::uint8_t> (bits >> 40), static_cast<std::uint8_t> (bits >> 48) };
-        return before && !(before & 1) && sequence.load() == before && f.valid()
+        const bool fresh = before && !(before & 1) && sequence.load() == before && f.valid()
             && when && when <= now && now - when <= 500000000;
+        if (fresh && report != nullptr)
+            *report = { static_cast<AuxiliaryClockSource> ((bits >> 56) & 63),
+                        (bits & (Word (1) << 62)) != 0, (bits & (Word (1) << 63)) != 0, render == UINT64_MAX };
+        return fresh;
     }
 };
 

@@ -116,17 +116,25 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
         auto* p = roles[i];
         // Keep short-circuit evaluation and the single clock read in the
         // original order. Only the first failing role/reason is displayed.
+        Passive::AuxReport aux {};
         const char* reason = ! p ? "not joined"
             : ! p->idle ? "not idle"
             : p->assigned ? "already assigned"
             : p->current.hasStorage() ? "busy"
             : p->id.empty() ? "no id"
-            : ! p->passive.read (shapes[i], now(), render[i]) || render[i] == UINT64_MAX ? "no native clock"
+            : ! p->passive.read (shapes[i], now(), render[i], &aux) ? "no native clock: stale"
+            : render[i] == UINT64_MAX ? "no native clock: aux "
             : ! shapes[post].same (shapes[i]) ? "shape differs from post"
             : p->os != self.os || p->version != self.version
               || p->executable != self.executable || p->arch != self.arch ? "build differs" : nullptr;
         if (reason != nullptr)
-            return message = juce::String ("U07Q | ") + names[i] + ": " + reason;
+        {
+            message = juce::String ("U07Q | ") + names[i] + ": " + reason;
+            if (aux.missing)
+                message << auxiliaryClockName (aux.source) << (aux.valid ? " valid" : " invalid")
+                        << (aux.inRange ? " in-range" : " out-of-range");
+            return message;
+        }
         for (unsigned k = 0; k < i; ++k)
             if (roles[k]->id == p->id) return "U07Q | Repeated identity";
         const auto positive = p->positive.load();
