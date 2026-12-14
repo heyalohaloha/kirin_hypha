@@ -76,11 +76,16 @@ void paintAuto (juce::Graphics& g, const presentation::Context& c, const Measure
     const auto& a = view.automatic;
     auto top = layout.header;
     label (g, c, juce::String::fromUTF8 (u8"LEVEL × FREQ"), top.removeFromLeft (136), gold, 18);
+    juce::String detail;
+    if (a.extra > 0)
+        detail = i18n::current() == i18n::Language::japanese
+               ? juce::String::fromUTF8 (u8"    追加 ") + juce::String (a.extra) + juce::String::fromUTF8 (u8" 点")
+               : "    " + juce::String (a.extra) + (a.extra == 1 ? " extra point" : " extra points");
     const auto progress = a.decided > 0
         ? juce::String (a.measured) + " / " + juce::String (a.decided)
-          + (a.extra > 0 ? "    +" + juce::String (a.extra) : juce::String()) : juce::String();
+          + detail : juce::String();
     label (g, c, stageLabel (a.stage), top.removeFromRight (layout.rail.getWidth()), gold, 14);
-    label (g, c, progress, top.removeFromRight (172).reduced (12, 0), cyan, 14, juce::Justification::centredRight);
+    label (g, c, progress, top.removeFromRight (detail.isEmpty() ? 140 : 220).reduced (12, 0), cyan, 14, juce::Justification::centredRight);
     const auto path = view.pathState.isEmpty() ? i18n::tr ("DAW: UNKNOWN / PRE: UNKNOWN") : view.pathState;
     label (g, c, view.active() && a.status.isNotEmpty() ? localStatus (a.status) : path,
            top, muted, 14, juce::Justification::centred);

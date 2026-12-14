@@ -20,28 +20,19 @@ struct MeasureLayout
         main = inside.withTrimmedRight (6);
         chart = main.reduced (42, 23);
     }
-    bool horizontalTabs() const { return main.getWidth() >= 680; }
-    Box familyStrip() const
-    {
-        return horizontalTabs() ? main.withHeight (28) : main.withWidth (juce::jmin (112, main.getWidth() / 4));
-    }
+    // SIGNAL only: share this geometry between rendering and button hit tests.
+    // AUTO and RESULT keep the full inventory rail.
+    Box familyStrip() const { return main.withWidth (juce::jmin (96, main.getWidth() / 4)); }
+    int planInset() const { return juce::jmax (0, rail.getWidth() - 116); }
     Box planPlot() const
     {
-        return horizontalTabs() ? main.withTrimmedTop (familyStrip().getHeight())
-                                : main.withTrimmedLeft (familyStrip().getWidth());
+        return main.withRight (main.getRight() + planInset()).withTrimmedLeft (familyStrip().getWidth());
     }
     Box familyRow (int i) const
     {
         const auto strip = familyStrip();
-        if (horizontalTabs())
-        {
-            // Proportion to the technical labels. Keep TIME short, reserve space for LEVEL × FREQ.
-            constexpr int edges[] { 0, 124, 199, 329, 480, 619, 720, 859, 1000 };
-            const auto x = [&] (int n) { return strip.getX() + strip.getWidth() * edges[n] / 1000; };
-            return strip.withX (x (i)).withWidth (x (i + 1) - x (i));
-        }
-        return strip.withY (strip.getY() + strip.getHeight() * i / 8)
-                    .withHeight (strip.getHeight() / 8);
+        const int first = strip.getHeight() * i / 8;
+        return strip.withY (strip.getY() + first).withHeight (strip.getHeight() * (i + 1) / 8 - first);
     }
     static juce::String blockText (const juce::String& code)
     {

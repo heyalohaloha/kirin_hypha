@@ -46,7 +46,7 @@ void paintSignal (juce::Graphics& g, const presentation::Context& c, const Signa
     label (g, c, MeasureLayout::displayFamily (s.family), top.removeFromRight (layout.rail.getWidth()), gold, 14);
     label (g, c, caption, top, muted, 13, juce::Justification::centred);
     if (layout.chart.getWidth() < 150 || layout.chart.getHeight() < 52) return;
-    surface (g, layout.main);
+    surface (g, layout.main.withRight (layout.planPlot().getRight()));
     auto chart = layout.planPlot().withTrimmedLeft (46)
                    .withTrimmedRight (16).withTrimmedTop (18).withTrimmedBottom (44);
     const auto x = [&] (double f) { return float (chart.getX()) + float (chart.getWidth()) * float (f); };
@@ -89,7 +89,7 @@ void paintSignal (juce::Graphics& g, const presentation::Context& c, const Signa
     }
     const auto& focus = s.segments[s.focus];
     const auto statistic = [&] (int i, const char* title, juce::String value, juce::String unit) {
-        const auto area = layout.row (i, 3);
+        const auto area = layout.row (i, 3).withTrimmedLeft (layout.planInset());
         surface (g, area);
         g.setColour (grid);
         g.drawRoundedRectangle (area.toFloat().reduced (0.5f), 4.f, 1.f);

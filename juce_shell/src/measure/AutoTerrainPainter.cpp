@@ -121,6 +121,17 @@ void terrain (juce::Graphics& g, const presentation::Context& c, const AutoSnaps
         label (g, c, juce::String (plane.rangeDb), { x + 9, top - 5, 26, 14 }, cyan, 12);
         label (g, c, "0", { x + 9, top + 80, 26, 14 }, muted, 12);
     }
+    bool hasHoles = false;
+    const auto drawHole = [&] (Dot unknown) {
+        juce::Path marker;
+        marker.startNewSubPath (unknown.translated (0.f, -2.2f));
+        marker.lineTo (unknown.translated (2.2f, 0.f));
+        marker.lineTo (unknown.translated (0.f, 2.2f));
+        marker.lineTo (unknown.translated (-2.2f, 0.f));
+        marker.closeSubPath();
+        g.setColour (blueGrey.withAlpha (0.84f));
+        g.strokePath (marker, juce::PathStrokeType (0.85f));
+    };
     // Only observed adjacent corners form surfaces. A sparse or missing observation
     // leaves an actual break; no interpolated location is a result identity.
     std::array<std::array<const ObservedPoint*, 61>, 41> lattice {};
@@ -141,15 +152,16 @@ void terrain (juce::Graphics& g, const presentation::Context& c, const AutoSnaps
             // Open diamonds are unmeasured positions on the grey reference
             // plane. They never become a vertex of the measured surface.
             const auto unknown = axis (step.hz, step.peakDbfs);
-            juce::Path marker;
-            marker.startNewSubPath (unknown.translated (0.f, -2.2f));
-            marker.lineTo (unknown.translated (2.2f, 0.f));
-            marker.lineTo (unknown.translated (0.f, 2.2f));
-            marker.lineTo (unknown.translated (-2.2f, 0.f));
-            marker.closeSubPath();
-            g.setColour (blueGrey.withAlpha (0.84f));
-            g.strokePath (marker, juce::PathStrokeType (0.85f));
+            drawHole (unknown);
+            hasHoles = true;
         }
+    }
+    if (hasHoles)
+    {
+        drawHole ({ float (chart.getX()) + 52.f, float (chart.getY()) - 6.f });
+        label (g, c, i18n::current() == i18n::Language::japanese ? juce::String::fromUTF8 (u8"未測定")
+                                                              : juce::String ("Unmeasured"),
+               { chart.getX() + 61, chart.getY() - 15, 114, 18 }, muted, 13);
     }
     // The illuminated slice is an observed row, not a fitted line or a new hit area.
     std::size_t ridgeRow = lattice.size();
