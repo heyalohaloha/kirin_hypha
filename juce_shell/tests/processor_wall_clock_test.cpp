@@ -8,6 +8,7 @@
 #include "DoublePrecisionLiveAuditionTest.h"
 #include "signal/ProductRenderClock.h"
 #include "signal/PassiveObservation.h"
+#include "signal/LeakWitness.h"
 #include "SpaceLiveContract.h"
 #include "AppCompareRefProcessorTest.h"
 namespace
@@ -28,6 +29,71 @@ struct Host : juce::AudioPlayHead
     std::int64_t position = 0;
     int source = 1;
 };
+
+// A stopped observer has no common timeline with the pair. An actual
+// hit must still stop the ladder, including in between two service polls.
+void verifyPositiveOnlyWitness()
+{
+    using namespace hypha::signal_product;
+    using O = WitnessObservation;
+    WitnessBank bank;
+    WitnessBank::Group group;
+    group.relative = true;
+    NativeBlockFacts f {};
+    f.tick = 1000000000; f.prepare = 19; f.positionValid = 1; f.position = 4096;
+    f.frames = 480; f.rate = 48000; f.channels = 2; f.wrapper = 2; f.precision = 32;
+    f.transport = 1; f.recording = 1;
+    require (bank.current (group, f.tick) == O::unobserved, "no registered witness");
+    const WitnessBank::Key key { bank.install (9), 9 };
+    group.master = true;
+    group.observed.push_back (key);
+    const auto feed = [&] (O input) {
+        f.tick += 10000000;
+        bank.observe (key, f, input);
+    };
+    feed (O::heard);
+    require (bank.current (group, f.tick) == O::heard, "positive before pinning");
+    for (int i = 0; i < 11; ++i) feed (O::quiet);
+    require (group.expected() == O::unsynchronised && bank.current (group, f.tick) == group.expected()
+             && bank.observation (group, 0, 480, f.tick) == O::invalid,
+             "neither silence nor absence; no evidence without pinning");
+    require (bank.pin (group) && bank.observation (group, 0, 480, f.tick) == O::unsynchronised,
+             "fresh pinned observer permits review but never proves silence");
+    auto absolute = group;
+    absolute.relative = false;
+    require (bank.current (absolute, f.tick) == O::invalid
+             && bank.observation (absolute, 0, 480, f.tick) == O::invalid,
+             "a relative input cannot satisfy a native witness");
+    feed (O::heard);
+    for (int i = 0; i < 11; ++i) feed (O::quiet);
+    require (bank.current (group, f.tick) == O::heard
+             && bank.current (group, f.tick + 100000000) == O::heard
+             && bank.observation (group, 480, 960, f.tick) == O::heard && ! bank.pin (group),
+             "a positive after pinning survives later quiet blocks");
+    group.epochs = {};
+    require (bank.pin (group) && bank.current (group, f.tick + 100000000) == O::invalid,
+             "a stale input cannot be mistaken for no observer");
+    f.tick += 90000000;
+    feed (O::quiet);
+    require (bank.current (group, f.tick) == O::invalid, "a gap invalidates the old command");
+    group.epochs = {};
+    require (bank.pin (group), "new observation pins a new interval");
+    ++f.prepare;
+    feed (O::quiet);
+    require (bank.current (group, f.tick) == O::invalid, "reject a changed preparation");
+    group.epochs = {};
+    require (bank.pin (group), "pin after preparation");
+    f.frames *= 2;
+    feed (O::quiet);
+    require (bank.current (group, f.tick) == O::invalid, "changed block shape invalidates a pin");
+    group.epochs = {};
+    require (bank.pin (group), "pin after shape change");
+    f.tick -= 10000000;
+    feed (O::quiet);
+    require (bank.current (group, f.tick) == O::invalid, "a duplicate tick invalidates a pin");
+    bank.remove (key);
+    require (bank.current (group, f.tick) == O::invalid, "removed is not absent");
+}
 
 // The stopped pair window proves order and a relative sample count only.
 // It cannot be used as a VST3 continuous stamp, even after half a second.
@@ -508,6 +574,7 @@ try
     for (auto role : { Processor::Role::Pre, Processor::Role::Post })
     { verifySpaceAuRenderClock<float> (role); verifySpaceAuRenderClock<double> (role); }
     verifyPairRelativeClock();
+    verifyPositiveOnlyWitness();
     std::cout << "SPACE AU render-only clock: PRE/POST float/double, seek and continuous-clock Reset PASS\n";
     for (auto role : { Processor::Role::Pre, Processor::Role::Post })
         for (auto wrapper : { juce::AudioProcessor::wrapperType_AudioUnit, juce::AudioProcessor::wrapperType_VST3,

@@ -160,7 +160,7 @@ fn blocked_audio_reason_stays_latched_and_does_not_replace_a_manual_stop() {
 }
 
 #[test]
-fn monitor_wire_has_four_states_and_never_invents_a_quiet_observation() {
+fn monitor_wire_has_five_states_and_never_invents_a_quiet_observation() {
     use WitnessObservation::{Heard, Invalid, Quiet, Unobserved};
     for tag in 0..=u8::MAX {
         let observation = WitnessObservation::from_wire(tag);
@@ -168,6 +168,7 @@ fn monitor_wire_has_four_states_and_never_invents_a_quiet_observation() {
             0 => (Unobserved, None),
             1 => (Quiet, Some(false)),
             2 => (Heard, Some(true)),
+            4 => (WitnessObservation::Unsynchronised, None),
             _ => (Invalid, None),
         };
         assert_eq!((observation, observation.measured_leak()), expected);
@@ -180,7 +181,7 @@ fn only_the_same_known_pair_can_reuse_a_verified_route() {
     use WitnessObservation::{Heard, Invalid, Quiet, Unobserved};
     let route = (1, 19);
     for repeated in [false, true] {
-        for observation in [Quiet, Unobserved] {
+        for observation in [Quiet, Unobserved, WitnessObservation::Unsynchronised] {
             let want = if repeated { VerifiedRepeat } else { RequirePress };
             assert_eq!(observation.review(route, route, repeated), want);
             for wrong in [(1, 18), (1, 0), (0, 0), (2, 19)] {
@@ -193,6 +194,7 @@ fn only_the_same_known_pair_can_reuse_a_verified_route() {
         }
         for unknown in [(0, 0), (1, 0)] {
             assert_eq!(Unobserved.review(unknown, unknown, repeated), RequirePress);
+            assert_eq!(WitnessObservation::Unsynchronised.review(unknown, unknown, repeated), RequirePress);
             assert_eq!(Quiet.review(unknown, unknown, repeated), Stop(Trip::StateUnknown));
         }
         assert_eq!(Heard.review(route, route, repeated), Stop(Trip::Leak));
@@ -205,6 +207,7 @@ fn wire_failures_do_not_advance_an_observed_trial_or_reuse_a_press() {
     use WitnessObservation::{Heard, Invalid, Unobserved};
     for (observation, expected) in [
         (Unobserved, Trip::StateUnknown),
+        (WitnessObservation::Unsynchronised, Trip::StateUnknown),
         (Heard, Trip::Leak),
         (Invalid, Trip::StateUnknown),
     ] {
@@ -254,7 +257,7 @@ fn product_ladder(route: Route, repeat: bool, tag: WitnessObservation) -> (Probe
 
 #[test]
 fn first_product_run_requires_seven_exact_presses_and_a_different_body_press() {
-    for tag in [WitnessObservation::Unobserved, WitnessObservation::Quiet] {
+    for tag in [WitnessObservation::Unobserved, WitnessObservation::Quiet, WitnessObservation::Unsynchronised] {
         let (mut s, t, seq) = product_ladder(ROUTE, false, tag);
         let review = tag.review((1, 9), (1, 9), false);
         assert_eq!(seq, 17);
@@ -286,7 +289,7 @@ fn body_action_requires_the_same_preparation_route_and_valid_witness() {
 
 #[test]
 fn verified_repeat_needs_every_adjacent_level_and_cannot_cross_an_unknown_epoch() {
-    for tag in [WitnessObservation::Unobserved, WitnessObservation::Quiet] {
+    for tag in [WitnessObservation::Unobserved, WitnessObservation::Quiet, WitnessObservation::Unsynchronised] {
         let (mut s, t, seq) = product_ladder(ROUTE, true, tag);
         assert_eq!(seq, 11);
         for epoch in [(0, 0), (1, 0)] {
@@ -327,8 +330,13 @@ fn lost_observer_bad_gain_or_missing_post_never_become_manual_approval() {
 
 #[test]
 fn product_cannot_drop_or_replace_a_witness_during_the_ladder() {
-    use WitnessObservation::{Heard, Quiet, Unobserved};
+    use WitnessObservation::{Heard, Quiet, Unobserved, Unsynchronised};
     for (old, new, reason) in [
+        (Unobserved, Unsynchronised, Trip::StateUnknown),
+        (Unsynchronised, Unobserved, Trip::StateUnknown),
+        (Quiet, Unsynchronised, Trip::StateUnknown),
+        (Unsynchronised, Quiet, Trip::StateUnknown),
+        (Unsynchronised, Heard, Trip::Leak),
         (Quiet, Unobserved, Trip::StateUnknown),
         (Unobserved, Quiet, Trip::StateUnknown),
         (Quiet, Heard, Trip::Leak),

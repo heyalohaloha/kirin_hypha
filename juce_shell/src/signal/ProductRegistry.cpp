@@ -180,6 +180,7 @@ struct ProductSignalRegistry
             || ! std::strcmp (a.instance, z.instance)
             || std::strcmp (a.build, z.build) || a.process != z.process) return 0;
         WitnessBank::Group witnesses;
+        witnesses.relative = a.host.clockSource == KIRIN_HYPHA_CLOCK_STOPPED_PAIR;
         for (const auto& [serial, member] : members)
         {
             if (serial == token || serial == pre->first) continue;
@@ -211,7 +212,7 @@ struct ProductSignalRegistry
         const bool repeated = a.route == 1 && a.topology && sameProgram && proof.pre == pre->first
             && proof.generation == spec.pair && proof.plan == spec.plan && proof.action && proof.boundary
             && bank.observation (witnesses, proof.boundary - 1, proof.boundary, live_compare::callbackWallNanos())
-                == (witnesses.master ? WitnessObservation::quiet : WitnessObservation::unobserved);
+                == witnesses.expected();
         if (! repeated) witnesses.epochs = {};
         for (std::uint32_t i = 0; i < slots.size(); ++i)
         {

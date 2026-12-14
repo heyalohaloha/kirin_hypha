@@ -42,6 +42,9 @@ pub enum WitnessObservation {
     Quiet = 1,
     Heard = 2,
     Invalid = 3,
+    /// Present and live, but with no common sample axis. Negative input
+    /// does not prove silence. A detected signal always maps to Heard.
+    Unsynchronised = 4,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,6 +60,7 @@ impl WitnessObservation {
             0 => Self::Unobserved,
             1 => Self::Quiet,
             2 => Self::Heard,
+            4 => Self::Unsynchronised,
             _ => Self::Invalid,
         }
     }
@@ -78,7 +82,7 @@ impl WitnessObservation {
             return Stop(Trip::StateUnknown);
         }
         match pre {
-            (0, 0) | (1, 0) if self == Self::Unobserved => RequirePress,
+            (0, 0) | (1, 0) if matches!(self, Self::Unobserved | Self::Unsynchronised) => RequirePress,
             (1, epoch) if epoch != 0 => {
                 if same_pair_repeat {
                     VerifiedRepeat
@@ -96,7 +100,7 @@ impl WitnessObservation {
         match self {
             Self::Quiet => Some(false),
             Self::Heard => Some(true),
-            Self::Unobserved | Self::Invalid => None,
+            Self::Unobserved | Self::Unsynchronised | Self::Invalid => None,
         }
     }
 }
@@ -320,7 +324,8 @@ impl ProbeStages {
         {
             return self.stop_trial(evidence.trial, Trip::StateUnknown);
         }
-        let accepted = self.evaluate(evidence, completed_write, observation == WitnessObservation::Unobserved);
+        let no_quiet_proof = matches!(observation, WitnessObservation::Unobserved | WitnessObservation::Unsynchronised);
+        let accepted = self.evaluate(evidence, completed_write, no_quiet_proof);
         if accepted { self.product_observation = Some(observation); }
         accepted
     }

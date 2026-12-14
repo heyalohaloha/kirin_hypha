@@ -12,7 +12,12 @@ namespace hypha::signal_product
 // values enter a render callback. All mutations except revoke are off RT.
 // Same fixed-width tag as measure_probe_stages::WitnessObservation.
 // A missing observer is not a silent observer. Never cast a tag to bool.
-enum class WitnessObservation : std::uint8_t { unobserved = 0, quiet = 1, heard = 2, invalid = 3 };
+enum class WitnessObservation : std::uint8_t
+{
+    unobserved = 0, quiet = 1, heard = 2, invalid = 3,
+    // Live registered input, no sample correspondence: positive-only.
+    unsynchronised = 4
+};
 struct NativeBlockFacts
 {
     Word tick {}, prepare {};

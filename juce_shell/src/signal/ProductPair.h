@@ -50,7 +50,7 @@ class ProductPair final
         return true;
     }
     WitnessObservation requiredObservation() const noexcept
-    { return witnesses.master ? WitnessObservation::quiet : WitnessObservation::unobserved; }
+    { return witnesses.expected(); }
     // Registry control path only. Preserve the reason across owner
     // retirement without treating a new offer as the old command.
     WitnessObservation trip {}, previousTrip {};
@@ -197,7 +197,8 @@ public:
     {
         std::lock_guard<std::mutex> lock (ownerService);
         if (retiring.load()) return true;
-        if (action->closed.load() || (continuityBoundary && ! continuous (continuityBoundary))) revoke();
+        if (action->closed.load() || (continuityBoundary && ! continuous (continuityBoundary))
+            || (witnesses.relative && pressSequence && ! currentWitness (live_compare::callbackWallNanos()))) revoke();
         if (bodyWait.load() && live())
         {
             const auto now = live_compare::callbackWallNanos();
@@ -341,6 +342,11 @@ public:
         if (command != press || ! seq || ! out.ready) return false;
         if (! bank.pin (witnesses) || ! currentWitness (live_compare::callbackWallNanos()))
         {
+            // A positive between the readiness read and pin also changes
+            // the epoch. A failed pin must not hide that cause.
+            if (witnesses.relative && bank.current (witnesses, live_compare::callbackWallNanos())
+                                      == WitnessObservation::heard)
+                trip = WitnessObservation::heard;
             if (trip == WitnessObservation::unobserved) trip = WitnessObservation::invalid;
             revoke();
             return false;

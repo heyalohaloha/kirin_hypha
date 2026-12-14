@@ -11,9 +11,12 @@ class LeakWitness final
 {
     std::atomic<Word> token {}, version {}, start {}, end {}, stamp {}, unsafeUntil {};
     std::atomic<Word> collision {}, interval {};
+    // No sample coordinates. One hit after pinning remains visible even
+    // if many non-matching blocks pass before the next service poll.
+    std::atomic<Word> relativeTick {}, hitEpoch {}, hitTick {};
     // Only accessed by the writer while holding writer; a change starts
     // a new interval even when numerical sample positions overlap.
-    Word preparation {}, source {};
+    Word preparation {}, source {}, relativeShape {};
     std::int64_t stoppedAt {};
     std::atomic_flag writer = ATOMIC_FLAG_INIT;
 public:
@@ -22,6 +25,7 @@ public:
     void observe (Word serial, const NativeBlockFacts&, WitnessObservation) noexcept;
     Word epoch (Word serial) const noexcept;
     WitnessObservation current (Word serial, Word now) const noexcept;
+    WitnessObservation positiveOnly (Word serial, Word pinned, Word now) const noexcept;
     WitnessObservation observation (Word serial, Word from, Word until, Word now) const noexcept;
 };
 class WitnessBank final
@@ -35,6 +39,12 @@ public:
         std::vector<Key> observed;
         bool master {};
         Epochs epochs {}; // pinned by the registry only; a new interval cannot heal an old command
+        bool relative {};
+        WitnessObservation expected() const noexcept
+        {
+            if (relative && ! observed.empty()) return WitnessObservation::unsynchronised;
+            return master ? WitnessObservation::quiet : WitnessObservation::unobserved;
+        }
     };
     static constexpr auto missing = UINT32_MAX;
     std::uint32_t install (Word serial) noexcept;

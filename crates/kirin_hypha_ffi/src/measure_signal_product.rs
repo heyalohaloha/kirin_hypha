@@ -442,6 +442,14 @@ fn next_stage(
         return None;
     }
     let pair = &p.spec.pair;
+    // A positive-only observer may accompany only a genuinely stopped
+    // VST3 pair. It must never weaken a native-clock witness requirement.
+    let relative = pair.pre.host.clock_source == kirin_measure::CaptureClockSource::StoppedPair as u8;
+    if (observation == WitnessObservation::Unsynchronised && !relative)
+        || (observation == WitnessObservation::Quiet && relative)
+    {
+        return None;
+    }
     let repeat = p.phase.repeat_until.is_some();
     let review = observation.review(
         (pair.pre.route, pair.pre.topology),
@@ -484,7 +492,7 @@ fn next_stage(
     if owner.product.as_ref()?.phase.origin.changed
         || matches!(review, RouteReview::Stop(_))
         || (repeat && review != RouteReview::VerifiedRepeat)
-        || !matches!(observation, WitnessObservation::Quiet | WitnessObservation::Unobserved)
+        || !matches!(observation, WitnessObservation::Quiet | WitnessObservation::Unobserved | WitnessObservation::Unsynchronised)
         || !gain.is_finite()
         || gain >= 20.0
         || proof.reached_exact_post != Some(true)

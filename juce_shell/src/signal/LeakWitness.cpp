@@ -6,6 +6,7 @@ bool LeakWitness::bind (Word serial) noexcept
     if (! serial || token.load() || writer.test_and_set()) return false;
     start.store (0); end.store (0); stamp.store (0); unsafeUntil.store (0);
     interval.store (0);
+    relativeTick.store (0); hitEpoch.store (0); hitTick.store (0);
     token.store (serial);
     writer.clear();
     return true;
@@ -21,8 +22,43 @@ void LeakWitness::observe (Word serial, const NativeBlockFacts& f, WitnessObserv
     if (token.load() == serial)
     {
         version.fetch_add (1);
+        // The relative clock belongs to another PRE/POST pair. Do not
+        // compare its numeric intervals with this observer's positions.
+        if (f.wrapper == 2 && ! f.source)
+        {
+            const auto previous = relativeTick.load();
+            const Word shape = f.rate | (Word (f.frames) << 20)
+                | (Word (f.channels) << 40) | (Word (f.precision) << 48);
+            const bool usableInput = (input == WitnessObservation::quiet || input == WitnessObservation::heard)
+                && f.tick && f.prepare && f.positionValid == 1 && f.frames && f.frames <= 4096
+                && f.rate >= 8000 && f.rate <= 384000 && f.channels && f.channels <= 2
+                && (f.precision == 32 || f.precision == 64)
+                && f.transport == 1 && f.recording == 1 && ! f.offline && ! f.bypass && ! f.busy;
+            const bool interrupted = ! usableInput || ! previous || previous >= f.tick || shape != relativeShape
+                || f.tick - previous >= 100000000 || f.prepare != preparation || f.position != stoppedAt;
+            if (interrupted || input == WitnessObservation::heard)
+            {
+                if (interval.load() == UINT64_MAX) collision.store (serial);
+                else interval.fetch_add (1);
+            }
+            if (usableInput && input == WitnessObservation::heard)
+            {
+                hitEpoch.store (interval.load());
+                hitTick.store (f.tick);
+            }
+            relativeShape = shape;
+            preparation = f.prepare;
+            stoppedAt = f.position;
+            source = 0;
+            start.store (0); end.store (0); stamp.store (0); unsafeUntil.store (0);
+            relativeTick.store (usableInput ? f.tick : 0);
+            version.fetch_add (1);
+            writer.clear();
+            return;
+        }
+        relativeTick.store (0);
         const bool usable = (input == WitnessObservation::quiet || input == WitnessObservation::heard)
-            && f.tick && f.prepare && f.positionValid && f.source
+            && f.tick && f.prepare && f.positionValid && f.source && f.source <= 3
             && f.frames && f.frames <= 4096 && f.render >= 0 && f.render <= INT64_MAX - f.frames
             && f.transport == 1 && f.recording == 1 && ! f.offline && ! f.bypass && ! f.busy;
         const auto first = static_cast<Word> (f.render), last = first + f.frames;
@@ -58,7 +94,7 @@ void LeakWitness::observe (Word serial, const NativeBlockFacts& f, WitnessObserv
 Word LeakWitness::epoch (Word serial) const noexcept
 {
     const auto v = version.load(), e = interval.load();
-    return serial && v && ! (v & 1) && token.load() == serial && stamp.load()
+    return serial && v && ! (v & 1) && token.load() == serial && (stamp.load() || relativeTick.load())
         && collision.load() != serial && version.load() == v ? e : 0;
 }
 bool WitnessBank::pin (Group& group) const noexcept
@@ -73,7 +109,7 @@ bool WitnessBank::pin (Group& group) const noexcept
     }
     return ! group.master || ! group.observed.empty();
 }
-// Present observers must have fresh, quiet input before any new command.
+// Synchronous observations require fresh, quiet input before a new command.
 WitnessObservation LeakWitness::current (Word serial, Word now) const noexcept
 {
     const auto v = version.load(), stop = end.load();
@@ -81,14 +117,36 @@ WitnessObservation LeakWitness::current (Word serial, Word now) const noexcept
     const auto reading = observation (serial, stop - 1, stop, now);
     return v == version.load() ? reading : WitnessObservation::invalid;
 }
+WitnessObservation LeakWitness::positiveOnly (Word serial, Word pinned, Word now) const noexcept
+{
+    using O = WitnessObservation;
+    const auto v = version.load(), when = relativeTick.load(), seen = hitTick.load();
+    const auto epochNow = interval.load(), hit = hitEpoch.load();
+    if (! serial || token.load() != serial || ! v || (v & 1) || collision.load() == serial
+        || ! epochNow || version.load() != v || token.load() != serial) return O::invalid;
+    // Before a press, a new observation of sufficient duration may be
+    // made after a hit. Once pinned a positive cannot be erased by quiet.
+    if ((pinned && hit > pinned) || (seen && seen <= now && now - seen < 100000000))
+        return O::heard;
+    if (! when || when > now || now - when >= 100000000 || (pinned && epochNow != pinned))
+        return O::invalid;
+    return O::unsynchronised;
+}
 WitnessObservation WitnessBank::current (const Group& group, Word now) const noexcept
 {
     using O = WitnessObservation;
     if (! now || (group.master && group.observed.empty())) return O::invalid;
-    auto result = group.master ? O::quiet : O::unobserved;
+    auto result = group.expected();
     for (const auto& key : group.observed)
     {
         if (key.first >= cells.size()) { result = O::invalid; continue; }
+        if (group.relative)
+        {
+            const auto positive = cells[key.first].positiveOnly (key.second, group.epochs[key.first], now);
+            if (positive == O::heard) return O::heard;
+            if (positive != O::unsynchronised) result = O::invalid;
+            continue;
+        }
         const auto reading = cells[key.first].current (key.second, now);
         if (reading == O::heard) return O::heard;
         if (reading != O::quiet || (group.epochs[key.first]
@@ -128,6 +186,16 @@ WitnessObservation WitnessBank::observation (const Group& group, Word from, Word
 {
     using O = WitnessObservation;
     if (from >= until || ! now || (group.master && group.observed.empty())) return O::invalid;
+    // Relative positions have no cross-instance meaning. End-to-end
+    // coverage is required to be pinned and cannot establish silence.
+    if (group.relative)
+    {
+        const auto reading = current (group, now);
+        if (reading != O::unsynchronised) return reading;
+        for (const auto& key : group.observed)
+            if (key.first >= cells.size() || ! group.epochs[key.first]) return O::invalid;
+        return reading;
+    }
     // Even an unproven downstream route must honour every registered
     // observer. A lost observer is invalid, not a first run without one.
     auto result = group.master ? O::quiet : O::unobserved;
