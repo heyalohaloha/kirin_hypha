@@ -6,9 +6,9 @@
 #include "TestProcessorStorage.h"
 #include "PrecisionTraceTest.h"
 #include "DoublePrecisionLiveAuditionTest.h"
-#include "signal/ProductRenderClock.h"
-#include "signal/PassiveObservation.h"
-#include "signal/LeakWitness.h"
+#include "../src/signal/ProductRenderClock.h"
+#include "../src/signal/PassiveObservation.h"
+#include "../src/signal/LeakWitness.h"
 #include "SpaceLiveContract.h"
 #include "AppCompareRefProcessorTest.h"
 namespace
