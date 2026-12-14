@@ -93,7 +93,7 @@ struct StopProbe
         ticket.store (trial);
     }
 
-    void publish (Format f, Word tick, Word worker, const HostProcessClock& clock) noexcept
+    void publish (Format f, Word tick, Word worker, const HostProcessClock& clock, Word fault) noexcept
     {
         const auto t = ticket.load();
         if (! t) return;
@@ -106,7 +106,10 @@ struct StopProbe
         // reads, there is no access to the reused storage.
         if (ticket.load() == t && ! rejection)
         {
-            if (! f.valid() || f.epoch != pinned.epoch || ! f.same (pinned))
+            // Keep even one invalid callback until the next explicit preparation.
+            if (fault)
+                rejection = "callback fault during preparation";
+            else if (! f.valid() || f.epoch != pinned.epoch || ! f.same (pinned))
                 rejection = "format or preparation changed";
             else if (f.wrapper != 2 || clock.auxiliary.valid
                      || (clock.auxiliary.source != AuxiliaryClockSource::unavailable
@@ -356,7 +359,7 @@ struct Passive
         bool valid {}, inRange {}, missing {};
     };
 
-    void publish (Format f, Word now, const HostProcessClock& clock) noexcept
+    void publish (Format f, Word now, const HostProcessClock& clock, Word fault) noexcept
     {
         sequence.fetch_add (1);
         epoch.store (f.epoch);
@@ -371,7 +374,7 @@ struct Passive
         shape.store (! f.valid() ? 0 : f.rate | (Word (f.frames) << 20) | (Word (f.wrapper) << 36)
                                       | (Word (f.channels) << 40) | (Word (f.precision) << 48) | (diagnostic << 56));
         sequence.fetch_add (1);
-        if (study.ticket.load()) study.publish (f, now, callbackWorker(), clock);
+        if (study.ticket.load()) study.publish (f, now, callbackWorker(), clock, fault);
         if (tracing.load() && f.wrapper == 2) trace->observe (f, now, clock);
     }
 

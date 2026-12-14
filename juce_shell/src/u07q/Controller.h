@@ -32,7 +32,7 @@ public:
     bool observe (const Buffer& audio, const HostProcessClock& clock, Format format, Word now,
                   Word fault, bool postSide) noexcept
     {
-        self.passive.publish (format, now, clock);
+        self.passive.publish (format, now, clock, fault);
         const auto side = self.side.load();
         bool isolate = false;
         const bool active = self.current.withRealtime ([&] (auto& ptr) {

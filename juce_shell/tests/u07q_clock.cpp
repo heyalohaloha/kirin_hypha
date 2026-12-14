@@ -21,7 +21,7 @@ int main()
     if (pair.observe (true, clock, f)) return 6;
     Passive passive;
     Word render = 0;
-    passive.publish (f, 100, clock);
+    passive.publish (f, 100, clock, 0);
     if (! passive.read (copy, 101, render) || render != 356 || ! f.same (copy)
         || copy.epoch != 2 || passive.read (copy, 500000101, render)) return 7;
     // A block that lands after the reader took now is fresh, not "future".
@@ -94,7 +94,7 @@ int main()
                 if (defect == 1 && k == 2) worker = 74;
                 if (defect == 2 && k == 1) tick += 600;
                 if (defect == 3 && k == 1 && n == 27)
-                    probes[k].publish (shape, tick-1, worker, observation);
+                    probes[k].publish (shape, tick-1, worker, observation, 0);
                 if (defect == 4 && k == 3 && n == 51) continue;
                 if (defect == 5 && k == 2) observation.positionSamples += 256;
                 if (defect == 6 && k == 0) observation.positionSamples -= 256;
@@ -108,7 +108,7 @@ int main()
                 if (defect == 14 && k == 3 && n == 17) worker = 8;
                 if (defect == 18) worker = 73 + n % 3; // REAPER moves the chain between callbacks
                 if (defect == 19 && k == 0 && n == 40) worker = 75; // one role alone moved
-                probes[k].publish (shape, tick, worker, observation);
+                probes[k].publish (shape, tick, worker, observation, 0);
             }
         for (auto& p : probes) p.close();
         if (defect == 15) probes[2].release();
@@ -136,5 +136,34 @@ int main()
         || span.interval (100, 0, first, limit)) return 39;
     if (! check (19)) return 34;
     if (span.ticket || span.end || span.closed || span.interval (118, 0, first, limit)) return 40;
+    // A transient fault during Prepare must survive later healthy callbacks.
+   #if defined (__APPLE__) || defined (_WIN32)
+    std::array<Passive, 4> inputs {};
+    StoppedOrder::Chain passiveChain {};
+    Word serial = 200;
+    auto sample = [&] (unsigned role, unsigned at, Word code) {
+        ++serial;
+        for (unsigned k = 0; k < inputs.size(); ++k)
+        {
+            auto& probe = inputs[k].study;
+            probe.release();
+            probe.open (serial, k, base, start);
+            passiveChain[k] = &probe;
+        }
+        for (unsigned n = 0; n < 52; ++n)
+            for (unsigned k = 0; k < inputs.size(); ++k)
+                inputs[k].publish (base, start + 1 + n * 10000000 + k * 500, stopped,
+                                   k == role && n == at ? code : 0);
+        for (auto& p : inputs) p.study.close();
+        return StoppedOrder::check (passiveChain, serial, start + 520000000, &span);
+    };
+    for (unsigned role = 0; role < 4; ++role)
+        for (unsigned at : { 0u, 25u, 51u })
+            for (Word code = 11; code <= 16; ++code)
+            {
+                if (! sample (role, at, code) || span.ticket || span.closed || span.end) return 41;
+                if (sample (role, at, 0) || span.ticket != serial || span.closed != 51) return 42;
+            }
+   #endif
     return 0;
 }
