@@ -1,6 +1,9 @@
 #include "../PluginProcessor.h"
 #include "HyphaBuildIdentity.h"
 #include "../AtomicFile.h"
+#include <chrono>
+#include <cinttypes>
+#include <cstdio>
 #if JUCE_WINDOWS
  #include <process.h>
 #else
@@ -36,6 +39,104 @@ juce::var row (const Participant& p, Format f, int buffer)
 bool writeJson (const juce::File& file, const juce::var& value)
 {
     return storage::writeText (file, juce::JSON::toString (value), false, false, "\n");
+}
+
+// This is the JUCE VST3 wrapper's PositionInfo for the same callback.
+// Its system timestamp is optional. Never substitute the callback wall time.
+bool hostTime (const void* owner, const HostProcessClock& clock, Word& ns) noexcept
+{
+    static_assert (std::atomic<juce::AudioPlayHead*>::is_always_lock_free);
+    const auto* ph = static_cast<const KirinHyphaProcessorBase*> (owner)->getPlayHead();
+    if (ph && clock.hasPosition && clock.clockSource == KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE)
+        if (const auto pos = ph->getPosition())
+        {
+            const auto project = pos->getTimeInSamples();
+            const auto system = pos->getHostTimeNs();
+            if (project && *project == clock.positionSamples && pos->getIsPlaying() == clock.playing && system)
+            {
+                ns = *system;
+                return true;
+            }
+        }
+    return false;
+}
+
+void writeClock (PassiveTrace& trace, bool postSide)
+{
+    auto base = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+   #if JUCE_MAC
+    base = base.getChildFile ("Application Support");
+   #endif
+    const auto folder = base.getChildFile ("Kirin Hypha");
+    if (folder.createDirectory().failed()) return;
+    const auto path = folder.getChildFile (postSide ? "u07q-clock-POST.csv" : "u07q-clock-PRE.csv")
+                            .getFullPathName();
+    // Exclusive creation: a stale file or another instance must not be mixed in.
+   #if JUCE_WINDOWS
+    std::FILE* fd = nullptr;
+    if (::_wfopen_s (&fd, path.toWideCharPointer(), L"wbx") != 0) return;
+   #else
+    auto* fd = std::fopen (path.toRawUTF8(), "wbx");
+   #endif
+    if (! fd) return;
+    const std::unique_ptr<std::FILE, decltype (&std::fclose)> file (fd, std::fclose);
+    if (std::fputs ("kind,seq,gap,dropped,local_frames,block_frames,callback_ns,host_ns,"
+                    "host_valid,rate_hz,prepare_epoch,project_samples,project_valid,playing\n", fd) < 0
+        || std::fflush (fd) != 0) return;
+    ClockRing<PassiveTrace::capacity>::Row row {};
+    for (;;)
+    {
+        const bool last = trace.done.load();
+        for (std::size_t i = 0; i < PassiveTrace::capacity && trace.ring.take (row); ++i)
+        {
+            if (std::fprintf (fd, "block,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64
+                             ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%d,%" PRIu64 ",%" PRIu64
+                             ",%" PRId64 ",%d,%d\n", row.number, row.gap, row.dropped, row.local,
+                             row.length, row.callback, row.host, int (row.hasHost), row.rate,
+                             row.epoch, row.project, int (row.hasPosition), int (row.playing)) < 0) return;
+        }
+        if (last) break; // destructor after the last callback: drain the retained suffix
+        if (std::fflush (fd) != 0) return;
+        std::this_thread::sleep_for (std::chrono::milliseconds (50));
+    }
+    std::fprintf (fd, "%s,%" PRIu64 ",0,%" PRIu64 ",,,,,,,,,,\n",
+                  trace.cancelled.load() ? "cancelled" : "end", row.number, row.dropped);
+}
+
+void serviceClock (Participant& p, const KirinHyphaProcessorBase& processor, bool postSide)
+{
+    auto& passive = p.passive;
+    if (passive.trace)
+    {
+        if (p.assigned || p.side.load() != (postSide ? post : pre))
+        {
+            passive.tracing.store (false);
+            passive.trace->cancelled.store (true);
+        }
+        return;
+    }
+    if (passive.checked || p.executable.empty()) return;
+    Format f;
+    Word unused {};
+    if (! passive.read (f, now(), unused)) return;
+    passive.checked = true;
+    if ((p.executable != "REAPER" && p.executable != "reaper") || p.assigned
+        || p.side.load() != (postSide ? post : pre)
+        || f.wrapper != 2
+        || juce::SystemStats::getEnvironmentVariable ("KIRIN_U07Q_REAPER_D", {}) != "1") return;
+    try
+    {
+        auto trace = std::make_unique<PassiveTrace>();
+        trace->processor = &processor;
+        trace->readTime = hostTime;
+        trace->writer = std::thread ([target = trace.get(), postSide] {
+            try { writeClock (*target, postSide); }
+            catch (...) {} // No valid end record: discard this diagnostic, not the session.
+        });
+        passive.trace = std::move (trace);
+        passive.tracing.store (true);
+    }
+    catch (...) {} // diagnostics are optional and must not affect qualification
 }
 }
 Controller::~Controller()
@@ -324,6 +425,7 @@ void Controller::service (KirinHyphaProcessorBase& processor, signal_measure::Na
         r.participants.push_back (&self);
         registered = true;
     }
+    serviceClock (self, processor, isPost);
     self.current.collect();
     collectReport();
     const auto time = now();

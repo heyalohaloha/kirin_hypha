@@ -1,6 +1,9 @@
 #pragma once
 #include "../HostProcessClock.h"
+#include <array>
 #include <atomic>
+#include <memory>
+#include <thread>
 #include <cstdint>
 #include <limits>
 
@@ -37,10 +40,104 @@ inline bool nativeClock (const HostProcessClock& clock, const Format& f) noexcep
         && clock.auxiliary.samples <= std::numeric_limits<std::int64_t>::max() - f.frames;
 }
 
+// REAPERD: one publisher, one observer. A full ring overwrites the oldest
+// unread record, never the audio thread. Each payload word is atomic too:
+// an overwrite racing the copy is detected by the two sequence reads.
+template<std::size_t Capacity>
+class ClockRing
+{
+    static_assert (Capacity > 0);
+    struct Slot
+    {
+        std::atomic<Word> stamp { 0 }, host { 0 }, callback { 0 }, count { 0 },
+                          length { 0 }, flags { 0 }, rate { 0 }, epoch { 0 };
+        std::atomic<std::int64_t> project { 0 };
+    };
+    static_assert (std::atomic<std::int64_t>::is_always_lock_free);
+    std::array<Slot, Capacity> slots {};
+    std::atomic<Word> latest { 0 };
+    Word localFrames = 0; // publisher only; not a shared origin
+    Word consumed = 0, lost = 0; // reader only
+
+public:
+    struct Row
+    {
+        Word number, gap, dropped, local, length, callback, host, rate, epoch;
+        std::int64_t project;
+        bool hasPosition, playing, hasHost;
+    };
+
+    void publish (Format f, const HostProcessClock& clock, Word callback,
+                  bool hasHost, Word host) noexcept
+    {
+        const auto number = latest.load() + 1;
+        auto& s = slots[(number - 1) % Capacity];
+        s.stamp.store (0);
+        s.project.store (clock.hasPosition ? clock.positionSamples : 0);
+        s.flags.store (Word (clock.hasPosition) | (Word (clock.playing) << 1) | (Word (hasHost) << 2));
+        s.count.store (localFrames);
+        s.length.store (f.frames);
+        s.callback.store (callback);
+        s.host.store (hasHost ? host : 0);
+        s.rate.store (f.rate);
+        s.epoch.store (f.epoch);
+        localFrames += f.frames;
+        s.stamp.store (number);
+        latest.store (number);
+    }
+
+    bool take (Row& out) noexcept
+    {
+        const auto end = latest.load();
+        if (end == consumed) return false;
+        const auto gap = end - consumed > Capacity ? end - consumed - Capacity : Word (0);
+        const auto next = consumed + gap + 1;
+        const auto& s = slots[(next - 1) % Capacity];
+        if (s.stamp.load() != next) return false;
+        const auto flags = s.flags.load();
+        const Row row { next, gap, lost + gap, s.count.load(), s.length.load(),
+                        s.callback.load(), s.host.load(), s.rate.load(), s.epoch.load(),
+                        s.project.load(), (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0 };
+        if (s.stamp.load() != next) return false; // retry next writer tick, no partial row
+        consumed = next;
+        lost += gap;
+        out = row;
+        return true;
+    }
+};
+
+// Allocated once on the control thread, only for a dedicated REAPER trace.
+// The writer never calls the processor. No trace data reaches PairedClock.
+struct PassiveTrace
+{
+    using HostTime = bool (*) (const void*, const HostProcessClock&, Word&) noexcept;
+    static constexpr std::size_t capacity = 2048;
+    ClockRing<capacity> ring;
+    const void* processor = nullptr;
+    HostTime readTime = nullptr;
+    std::atomic<bool> done { false }, cancelled { false };
+    static_assert (std::atomic<bool>::is_always_lock_free);
+    std::thread writer;
+    ~PassiveTrace()
+    {
+        done.store (true);
+        if (writer.joinable()) writer.join();
+    }
+    void observe (Format f, Word now, const HostProcessClock& clock) noexcept
+    {
+        Word nanos = 0;
+        const auto valid = readTime (processor, clock, nanos);
+        ring.publish (f, clock, now, valid, nanos);
+    }
+};
+
 // Single callback writer. No spin or retry on either thread. A torn read
 // simply cannot be used for the non-RT preparation.
 struct Passive
 {
+    std::unique_ptr<PassiveTrace> trace; // never replaced after publication
+    std::atomic<bool> tracing { false };
+    bool checked = false; // control thread only
     std::atomic<Word> sequence { 0 }, shape { 0 }, epoch { 0 }, tick { 0 }, position { 0 };
     struct AuxReport
     {
@@ -63,6 +160,7 @@ struct Passive
         shape.store (! f.valid() ? 0 : f.rate | (Word (f.frames) << 20) | (Word (f.wrapper) << 36)
                                       | (Word (f.channels) << 40) | (Word (f.precision) << 48) | (diagnostic << 56));
         sequence.fetch_add (1);
+        if (tracing.load() && f.wrapper == 2) trace->observe (f, now, clock);
     }
 
     bool read (Format& f, Word now, Word& render, AuxReport* report = nullptr) const noexcept
