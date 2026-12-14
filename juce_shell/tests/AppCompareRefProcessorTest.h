@@ -1,5 +1,6 @@
 #pragma once
 #include "AppCompareRefFixture.h"
+#include "../src/app_compare/PostAppMatch.h"
 #include "../src/HyphaReferenceAppEntry.h"
 #include <future>
 #include <thread>
@@ -43,6 +44,72 @@ inline void renderAppComparisonStates()
     save ("06-track");
 }
 
+// Same worker and paired 48 kHz meter as the product. Only the source of
+// the two alternating square waves and the elapsed clock are synthetic.
+inline void verifyInterruptedMatch()
+{
+    using Match = app_compare::PostAppMatch;
+    using Status = Match::Result;
+    app_compare::RefOutput route;
+    if (! route.armQuiescent ({ identity, 48000, 1, stereo, 100000000 }, epoch, true))
+        throw std::runtime_error ("APP pending match arm");
+    Match::Clock::time_point now {};
+    Match match (epoch, now);
+    constexpr int ticks = 48000 * 10 / frames;
+    static_assert (ticks * frames == 480000);
+    std::uint64_t seq = 0, ns = 100;
+    const auto send = [&] (float a, bool heard, Status expected)
+    {
+        ++seq; ns += 1333333; now += std::chrono::nanoseconds (1333333);
+        const auto sample = (seq & 1) ? 0x3e800000u : 0xbe800000u; // ±0.25
+        if (seq == 1)
+        {
+            constexpr auto bytes = wire::audioHeaderBytes + frames * 8;
+            std::array<std::uint8_t, wire::headerBytes + bytes> packet {};
+            if (! wire::writeEnvelope (packet.data(), packet.size(), wire::Kind::audio, identity, bytes))
+                throw std::runtime_error ("APP pending envelope");
+            auto* p = packet.data() + wire::headerBytes;
+            wire::store64 (p, 1); wire::store64 (p + 16, ns - 1);
+            wire::store32 (p + 24, frames); wire::store32 (p + 28, 48000);
+            wire::store32 (p + 32, frames * 8); wire::store32 (p + 36, 1);
+            p[40] = static_cast<std::uint8_t> (stereo);
+            p[41] = wire::timestampValid; p[42] = wire::pcmFloat32;
+            for (int i = 0; i < frames * 2; ++i)
+                wire::store32 (p + wire::audioHeaderBytes + i * 4, sample);
+            if (! route.inputFirstApprovedProductFrame (epoch, packet.data(), packet.size(), ns))
+                throw std::runtime_error ("APP pending first pair");
+            route.select (true);
+        }
+        else if (! pushSized (route, seq, (seq - 1) * frames, ns, frames, sample, sample))
+            throw std::runtime_error ("APP pending pair");
+        std::array<float, frames> l {}, r {};
+        const float input = (seq & 1) ? a : -a;
+        l.fill (input); r.fill (input);
+        float* out[] { l.data(), r.data() };
+        if (route.render (out, 2, frames, 48000, ns, { true, false, false, false, false, 0 }, [] {}) != heard)
+            throw std::runtime_error ("APP interrupted output");
+        const float value = heard ? ((seq & 1) ? .125f : -.125f) : input;
+        for (int i = 0; i < frames; ++i)
+            if (std::abs (l[i] - value) > 0.0001f || std::abs (r[i] - value) > 0.0001f)
+                throw std::runtime_error ("APP stale gain or changed A");
+        if (match.service (route, now) != expected) throw std::runtime_error ("APP interrupted worker result");
+    };
+    for (int i = 0; i < 1500; ++i) send (.0625f, false, Status::pending);
+    if (route.matchPercent() != 20) throw std::runtime_error ("APP missing initial pairs");
+    route.chooseApp (false);
+    now += std::chrono::seconds (60);
+    send (.0625f, false, Status::pending);
+    if (route.matchPercent() != 0) throw std::runtime_error ("APP initial pairs retained");
+    route.chooseApp (true);
+    for (int i = 1; i < ticks; ++i) send (.125f, false, Status::pending);
+    send (.125f, false, Status::matched);
+    send (.0625f, true, Status::matched);
+    route.chooseApp (false);
+    send (.0625f, false, Status::matched);
+    route.chooseApp (true);
+    send (.0625f, true, Status::matched);
+}
+
 inline void verifyProcessor (bool contendOwnership = false)
 {
     ProductTestClock clock;
@@ -69,7 +136,11 @@ inline void verifyProcessor (bool contendOwnership = false)
         throw std::runtime_error ("APP test requires the actual initialized Reference controller");
     auto* route = post.appRefTrialEndpoint();
     if (! route || ! arm (*route, clock.nanos())) throw std::runtime_error ("REF APP arm");
-    if (! contendOwnership) renderAppComparisonStates();
+    if (! contendOwnership)
+    {
+        verifyInterruptedMatch();
+        renderAppComparisonStates();
+    }
 
     juce::AudioBuffer<float> audio (2, frames);
     juce::MidiBuffer midi;

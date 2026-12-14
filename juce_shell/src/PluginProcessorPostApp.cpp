@@ -24,12 +24,21 @@ hypha::app_compare::PostAppRequestResult KirinHyphaProcessorBase::requestPostApp
             && (action == Action::choose || action == Action::start
                 || action == Action::change || action == Action::listenApp))
             return Result::unavailable;
+        if (action == Action::listenA) appRefOutput.chooseApp (false);
         const auto before = postAppPort->snapshot();
+        if (action == Action::change && ! before.generation)
+            return Result::busy; // no generation to bind a return witness to
         const auto result = postAppPort->request(action);
         if (result == Result::accepted)
         {
+            if (action == Action::change) appRefOutput.chooseDifferentApp();
+            if (action == Action::choose || action == Action::start || action == Action::listenApp)
+                appRefOutput.chooseApp (true);
+            // Selection never owns the return witness of a pending retirement.
+            if (action == Action::listenA || action == Action::listenApp) return result;
             const bool returning = action == hypha::app_compare::PostAppAction::returnToA
-                || action == hypha::app_compare::PostAppAction::stop;
+                || action == hypha::app_compare::PostAppAction::stop
+                || action == hypha::app_compare::PostAppAction::change;
             postAppReturnRequested.store(0, std::memory_order_release);
             postAppReturnAfterCallback.store(hostProcessHeartbeatValue(), std::memory_order_relaxed);
             postAppReturnRequested.store(returning ? before.generation : 0, std::memory_order_release);
@@ -59,6 +68,9 @@ hypha::app_compare::PostAppSnapshot KirinHyphaProcessorBase::postAppSnapshot() c
             view.phase = Phase::listening; // keep listenA distinct from an unfinished match
         view.twoMix = meterContextPreference() == hypha::meter_context::MeterContext::twoMix;
         view.hostLive = facts.hostLive;
+        view.matchPaused = view.phase == Phase::matching && ! appRefOutput.wantsApp()
+            && view.matchPercent < 100;
+        if (view.matchPaused) view.matchPercent = 0;
         view.hearingApp = view.phase == hypha::app_compare::PostAppSnapshot::Phase::listening
             && view.twoMix && facts.hostLive && heard != 0 && heard == view.generation;
         view.dawSignal = facts.hostLive && appRefOutput.dawSignal();

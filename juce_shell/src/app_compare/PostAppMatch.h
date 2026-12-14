@@ -25,6 +25,29 @@ public:
     {
         auto* queue = route.matchInput(epoch);
         if (! queue) return Result::failed;
+        // A DAW request before publication invalidates the entire pending window.
+        // Never measure a stale pair or carry a deadline across that interruption.
+        if (route.mustRestartMatch())
+        {
+            if (! route.discardInterruptedPairs()) return Result::pending;
+            a.reset(epoch);
+            e.reset(epoch);
+            plan = {};
+            frames = 0;
+            result = Result::pending;
+            published = false;
+            paused = true;
+        }
+        if (! route.wantsApp() && ! published)
+        {
+            paused = true;
+            return Result::pending;
+        }
+        if (paused)
+        {
+            deadline = now + std::chrono::seconds(30);
+            paused = false;
+        }
         if (result == Result::pending && now >= deadline)
             return Result::expired;
         queue->consume([this](const PostAppMatchQueue::Block& block) {
@@ -43,6 +66,7 @@ public:
                                                                  : Result::noSignal;
         });
         if (queue->overflow() || ! route.productFrameAccepted(epoch)) return Result::failed;
+        if (route.mustRestartMatch()) return Result::pending;
         if (result == Result::matched && ! published)
         {
             route.publishMatch(plan);
@@ -53,11 +77,11 @@ public:
 
 private:
     const std::uint64_t epoch;
-    const Clock::time_point deadline;
+    Clock::time_point deadline;
     RefMeasurement a, e;
     MatchPlan plan {};
     int frames = 0;
     Result result = Result::pending;
-    bool published = false;
+    bool published = false, paused = false;
 };
 }

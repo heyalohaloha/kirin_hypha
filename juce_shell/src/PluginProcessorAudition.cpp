@@ -81,6 +81,9 @@ void KirinHyphaProcessorBase::processComparisonPaths (
     bool referenceRendered = false;
    #if defined (KIRIN_HYPHA_APP_REF_TRIAL)
     bool referenceAttenuated = false;
+    if (role == Role::Post)
+        appRefOutput.noteDAW (buffer.getArrayOfReadPointers(), buffer.getNumChannels(),
+                              buffer.getNumSamples(), ! bypassed && ! nonRealtimeMode);
    #endif
     if (role == Role::Post && referenceAuditionController != nullptr)
         referenceRendered = referenceAuditionController->renderSelectedB (
@@ -144,8 +147,7 @@ void KirinHyphaProcessorBase::noteHostBlockWithoutPostAppOutput() noexcept
 {
     if (role != Role::Post)
         return;
-    if (appRefOutput.armed())
-        appRefOutput.noteHostBlockWithoutApp();
+    appRefOutput.noteHostBlockWithoutApp();
     if (postAppReturnRequested.load (std::memory_order_acquire) != 0)
         postAppOutputWitness.publish (0, 0);
 }

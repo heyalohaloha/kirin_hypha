@@ -30,6 +30,8 @@ public:
         if (measure && ! matchQueue) return false;
         acknowledgeTrackReturn();
         canSwitch.store (false, std::memory_order_release);
+        restart.store (false, std::memory_order_release);
+        nextArmOnly.store (false, std::memory_order_release);
         matchedFrames = 0;
         progress.store (0, std::memory_order_release);
         epoch = matchEpoch;
@@ -103,11 +105,62 @@ public:
             ? static_cast<float> (std::pow (10.0, plan.targetDb * 0.05)) : -1.0f;
         gain.store (scalar, std::memory_order_release);
     }
+    // Message thread: leave E synchronously, even while the asynchronous owner
+    // is preparing the source or the control mailbox is busy. Do not clear an
+    // already published, verified match. Re-enter only on an explicit request.
+    void chooseApp (bool on) noexcept
+    {
+        if (on) { intent.store (true, std::memory_order_release); return; }
+        intent.store (false, std::memory_order_release);
+        if (gain.load (std::memory_order_acquire) < 0.f)
+            restart.store (true, std::memory_order_release);
+        selectionRevision.fetch_add (1, std::memory_order_acq_rel);
+    }
+    void chooseDifferentApp() noexcept
+    {
+        // Changing the source must never re-enable a paused, older match.
+        nextArmOnly.store (true, std::memory_order_release);
+        intent.store (true, std::memory_order_release);
+        selectionRevision.fetch_add (1, std::memory_order_acq_rel);
+    }
+    bool wantsApp() const noexcept
+    {
+        return intent.load (std::memory_order_acquire) && ! nextArmOnly.load (std::memory_order_acquire);
+    }
+    bool mustRestartMatch() const noexcept { return restart.load (std::memory_order_acquire); }
+    bool canRender() const noexcept { return wantsApp() && ! mustRestartMatch(); }
+
+    // Sole measurement worker. Fence one interrupted writer without waiting on
+    // the audio thread. Flush old pairs before admitting the next attempt.
+    bool discardInterruptedPairs() noexcept
+    {
+        const EndpointAccess access (endpointBusy);
+        if (! access.owns || ! matchQueue) return false;
+        matchQueue->consume ([] (const auto&) {});
+        audioReader.reset();
+        matchedFrames = 0;
+        progress.store (0, std::memory_order_release);
+        gain.store (-1.f, std::memory_order_release);
+        restart.store (false, std::memory_order_release);
+        return true;
+    }
     std::uint8_t matchPercent() const noexcept
     {
-        if (! armed()) return 0;
+        if (! armed() || mustRestartMatch()) return 0;
         if (gain.load (std::memory_order_acquire) >= 0.f) return 100;
         return static_cast<std::uint8_t> (progress.load (std::memory_order_acquire));
+    }
+    // Read the same DAW input before B/E can replace it. Do not use Watch's
+    // three-second silence hold or retain any samples for a signal indicator.
+    void noteDAW (const float* const* input, int channels, int frames, bool live) noexcept
+    {
+        bool signal = false;
+        if (live && input && channels > 0 && channels <= 2 && frames > 0 && frames <= RefBlockReader::maxFrames)
+            for (int ch = 0; ch < channels && ! signal; ++ch)
+                if (input[ch])
+                    for (int i = 0; i < frames && ! signal; ++i)
+                        signal = std::isfinite (input[ch][i]) && input[ch][i] != 0.f;
+        dawPresent.store (signal, std::memory_order_release);
     }
     bool dawSignal() const noexcept { return dawPresent.load (std::memory_order_acquire); }
     bool appSignal() const noexcept { return armed() && appPresent.load (std::memory_order_acquire); }
@@ -150,7 +203,7 @@ public:
     // heartbeat and its current private lifetime before showing "listening".
     std::uint64_t observedOutputEpoch() const noexcept
     {
-        if (! armed() || ! selected.load (std::memory_order_acquire)
+        if (! armed() || ! canRender() || ! selected.load (std::memory_order_acquire)
             || state.load (std::memory_order_acquire) != State::audioValid)
             return 0;
         const auto revision = observedRevision.load (std::memory_order_acquire);
@@ -205,14 +258,7 @@ public:
         const auto revision = selectionRevision.load (std::memory_order_acquire);
         if (! callback.twoMix) returnForTrack();
         const float attenuation = gain.load (std::memory_order_acquire);
-        bool daw = false;
-        if (allowed (callback) && out && channels > 0 && channels <= 2 && frames <= RefBlockReader::maxFrames)
-            for (int ch = 0; ch < channels && ! daw; ++ch)
-                if (out[ch])
-                    for (int i = 0; i < frames && ! daw; ++i)
-                        daw = std::isfinite (out[ch][i]) && out[ch][i] != 0.f;
-        dawPresent.store (daw, std::memory_order_release);
-        if (pendingTrackReturn() || ! selected.load (std::memory_order_acquire) || ! allowed (callback)
+        if (! canRender() || pendingTrackReturn() || ! selected.load (std::memory_order_acquire) || ! allowed (callback)
             || state.load (std::memory_order_acquire) != State::audioValid
             || ! out || channels < 1 || channels > 2 || frames < 1 || hostRate != rate
             || ! ((attenuation >= 0.0f && attenuation <= 1.0f) || (attenuation < 0.0f && matchQueue)))
@@ -222,7 +268,7 @@ public:
         const bool complete = audioReader.assemble (*receiver, frames, channels, nowNs);
         if (! complete || attenuation < 0.0f)
         {
-            if (complete && matchQueue && armed() && selectionRevision.load (std::memory_order_acquire) == revision)
+            if (complete && matchQueue && canRender() && armed() && selectionRevision.load (std::memory_order_acquire) == revision)
             {
                 matchQueue->copy (out, audioReader, frames, channels, static_cast<int> (rate));
                 // Only complete, paired blocks count; only the published match earns 100%.
@@ -235,7 +281,7 @@ public:
         }
         beforeOutput(); // release the pre-audition observer before touching the buffer
         // Stop retires active first; the later selection/state changes are separate.
-        if (pendingTrackReturn() || ! selected.load (std::memory_order_acquire)
+        if (! canRender() || pendingTrackReturn() || ! selected.load (std::memory_order_acquire)
             || state.load (std::memory_order_acquire) != State::audioValid
             || selectionRevision.load (std::memory_order_acquire) != revision
             || gain.load (std::memory_order_acquire) != attenuation
@@ -294,6 +340,7 @@ private:
     std::atomic<std::uint64_t> outputEpoch { 0 }, selectionRevision { 1 }, observedRevision { 0 };
     std::atomic<float> gain { -1.0f };
     std::atomic<bool> endpointBusy { false }, trackReturn { false }, canSwitch { false };
+    std::atomic<bool> intent { true }, restart { false }, nextArmOnly { false };
     std::atomic<bool> active { false }, selected { false }, productPrimed { false };
 };
 }

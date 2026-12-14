@@ -42,13 +42,32 @@ test('each terminal APP error has its own short Japanese explanation', () => {
   assert.match(entry, /case Reason::none:[\s\S]*break;[\s\S]*tr \("Choose an app to compare."\)/);
 });
 
-test('only the current verified choice contributes a transient app label and a Start hint', () => {
+test('only the current verified choice auto-starts; its transient label is a tooltip', () => {
   const worker = post('PostHelperMacWorkerSession.h');
   assert.match(worker, /owner\.observeChoice\([\s\S]*postAppDisplayName\([\s\S]*verifyPostHelperMacSource\(channel, epoch, report\)\)\s*selectedName = label/);
   assert.match(post('PostAppDisplayName.mm'), /runningApplicationWithProcessIdentifier:pid[\s\S]*localizedName/);
-  assert.match(post('PostHelperMacProductOwner.h'), /Phase::ready && controlSessionAuthenticated\(snapshot.generation\)\)\s*snapshot.selectedName = child->displayName/);
-  assert.match(read('src/HyphaReferenceAppEntry.h'), /if \(ready\) return readyMessage \(snapshot.selectedName\)/);
-  assert.match(read('src/HyphaJapaneseReference.cpp'), /%1 と比較できます。開始を押してください。/);
+  const owner = post('PostHelperMacProductOwner.h');
+  assert.match(owner, /snapshot\.selectedPid > 1 && controlSessionAuthenticated\(snapshot\.generation\)\)\s*\{\s*snapshot\.selectedName = child->displayName/);
+  assert.match(owner, /pollConfirmedChoice\(commands, route\)[\s\S]*phase == Phase::ready\)[\s\S]*commands\.request\(PostAppAction::start, lastEpoch, PostHelperBundleAdmission::verified\)/);
+  const entry = read('src/HyphaReferenceAppEntry.h');
+  assert.match(entry, /state\.selectedName\.data\(\)[\s\S]*name\.isNotEmpty\(\) \? name[\s\S]*app\.setTooltip \(explanation\(\)\)/);
+  assert.doesNotMatch(entry, /readyMessage|reference-app-start|reference-app-stop/);
+  assert.match(entry, /state\.hearingApp \|\| matching\(\)[\s\S]*Action::listenA[\s\S]*state\.matchPaused[\s\S]*Action::listenApp/);
+  assert.match(entry, /if \(! state\.twoMix\) return hypha::i18n::tr \("Compare whole songs with APP. Use POST in 2MIX."\)/);
+  assert.match(read('src/HyphaJapaneseObservatory.cpp'), /"Compare whole songs with APP. Use POST in 2MIX.", u8"APP は曲全体と比べます。2MIX の POST で使ってください"/);
+  assert.match(entry, /s\.phase == Phase::unavailable;[\s\S]*failure \? "!"/);
+});
+
+test('a pending return proof survives side selection and also guards a source change', () => {
+  const control = read('src/PluginProcessorPostApp.cpp');
+  const side = control.indexOf('if (action == Action::listenA || action == Action::listenApp) return result;');
+  const publish = control.indexOf('postAppReturnRequested.store(');
+  assert.ok(side > 0 && side < publish);
+  assert.doesNotMatch(control.slice(0, side), /postAppReturnAfterCallback\.store/);
+  assert.match(control, /if \(action == Action::change && ! before\.generation\)\s+return Result::busy/);
+  assert.match(control, /const bool returning = [\s\S]*PostAppAction::returnToA[\s\S]*PostAppAction::stop[\s\S]*PostAppAction::change;[\s\S]*postAppReturnRequested\.store\(returning \? before\.generation : 0/);
+  const entry = read('src/HyphaReferenceAppEntry.h');
+  assert.match(entry, /state\.phase == Phase::recovering && ! state\.aOutputConfirmed\) return true;/);
 });
 
 test('after a successful selection the hidden picker keeps servicing Start and Close', () => {
