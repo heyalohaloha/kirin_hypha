@@ -1,0 +1,387 @@
+#if defined (_WIN32)
+#ifndef NOMINMAX
+ #define NOMINMAX
+#endif
+#include "PostAppWinCapture.h"
+#include "AppCompareRefOutput.h"
+#include "../live_compare/CallbackWallClock.h"
+#include <windows.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
+#include <audioclientactivationparams.h>
+#include <audiopolicy.h>
+#include <avrt.h>
+#include <winver.h>
+#include <wrl.h>
+#include <algorithm>
+#include <array>
+#include <climits>
+#include <cmath>
+#include <cstring>
+#include <cwchar>
+
+namespace hypha::app_compare
+{
+namespace
+{
+using Microsoft::WRL::ComPtr;
+namespace wire = kirin::app_compare::wire;
+using End = WinCaptureEnd;
+
+struct Apartment
+{
+    const HRESULT result = CoInitializeEx (nullptr, COINIT_MULTITHREADED);
+    ~Apartment() { if (SUCCEEDED (result)) CoUninitialize(); }
+};
+struct Handle
+{
+    explicit Handle (HANDLE h = nullptr) : value (h) {}
+    Handle (const Handle&) = delete;
+    Handle& operator= (const Handle&) = delete;
+    ~Handle() { if (value != nullptr) CloseHandle (value); }
+    HANDLE value;
+};
+bool sameUser (HANDLE process) noexcept
+{
+    struct User
+    {
+        alignas (TOKEN_USER) std::array<BYTE, sizeof (TOKEN_USER) + SECURITY_MAX_SID_SIZE> bytes {};
+        PSID read (HANDLE p) noexcept
+        {
+            Handle token;
+            DWORD used = 0;
+            if (! OpenProcessToken (p, TOKEN_QUERY, &token.value)
+                || ! GetTokenInformation (token.value, TokenUser, bytes.data(),
+                                          static_cast<DWORD> (bytes.size()), &used)) return nullptr;
+            auto sid = reinterpret_cast<const TOKEN_USER*> (bytes.data())->User.Sid;
+            return IsValidSid (sid) ? sid : nullptr;
+        }
+    } a, b;
+    auto ours = a.read (GetCurrentProcess());
+    auto theirs = b.read (process);
+    return ours && theirs && EqualSid (ours, theirs);
+}
+bool identify (std::int64_t pid, Handle& handle, std::uint64_t& birth) noexcept
+{
+    if (pid <= 1 || pid > INT_MAX || pid == GetCurrentProcessId()) return false;
+    handle.value = OpenProcess (PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE,
+                                static_cast<DWORD> (pid));
+    FILETIME created {}, exited {}, kernel {}, user {};
+    if (! handle.value || ! GetProcessTimes (handle.value, &created, &exited, &kernel, &user)
+        || ! sameUser (handle.value) || WaitForSingleObject (handle.value, 0) != WAIT_TIMEOUT)
+        return false;
+    birth = (std::uint64_t (created.dwHighDateTime) << 32u) | created.dwLowDateTime;
+    return birth != 0;
+}
+juce::String localPath (HANDLE h)
+{
+    std::vector<wchar_t> path (32768);
+    auto length = static_cast<DWORD> (path.size());
+    if (! QueryFullProcessImageNameW (h, 0, path.data(), &length) || length < 3
+        || path[1] != L':' || path[2] != L'\\') return {};
+    // Do not ask the network for version resources or icons.
+    const wchar_t root[] { path[0], L':', L'\\', 0 };
+    const auto drive = GetDriveTypeW (root);
+    if (drive != DRIVE_FIXED && drive != DRIVE_REMOVABLE) return {};
+    return juce::String (path.data(), static_cast<size_t> (length));
+}
+juce::String displayName (const juce::String& path)
+{
+    DWORD ignored = 0;
+    const auto size = GetFileVersionInfoSizeW (path.toWideCharPointer(), &ignored);
+    if (size > 0 && size <= 2u * 1024u * 1024u)
+    {
+        std::vector<BYTE> data (size);
+        void* raw = nullptr;
+        UINT count = 0;
+        if (GetFileVersionInfoW (path.toWideCharPointer(), 0, size, data.data())
+            && VerQueryValueW (data.data(), L"\\VarFileInfo\\Translation", &raw, &count))
+        {
+            const auto* pair = static_cast<const WORD*> (raw);
+            for (UINT i = 0; i + 1 < count / sizeof (WORD); i += 2)
+            {
+                wchar_t key[96] {};
+                std::swprintf (key, 96, L"\\StringFileInfo\\%04x%04x\\FileDescription",
+                               static_cast<unsigned> (pair[i]), static_cast<unsigned> (pair[i+1]));
+                void* item = nullptr;
+                UINT chars = 0;
+                if (VerQueryValueW (data.data(), key, &item, &chars) && item && chars > 1)
+                {
+                    auto name = juce::String (static_cast<const wchar_t*> (item), chars).trim();
+                    if (name.isNotEmpty()) return name;
+                }
+            }
+        }
+    }
+    return path.fromLastOccurrenceOf ("\\", false, false);
+}
+
+// The OS completes asynchronously, sometimes before the initiating call returns.
+// The callback owns no processor, owner, UI or audio-route pointer.
+class Activation final : public Microsoft::WRL::RuntimeClass<
+    Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+    IActivateAudioInterfaceCompletionHandler, Microsoft::WRL::FtmBase>
+{
+public:
+    HRESULT STDMETHODCALLTYPE ActivateCompleted (IActivateAudioInterfaceAsyncOperation* op) override
+    {
+        ComPtr<IUnknown> object;
+        HRESULT activation = E_FAIL;
+        result = op->GetActivateResult (&activation, object.GetAddressOf());
+        if (SUCCEEDED (result)) result = activation;
+        if (SUCCEEDED (result)) result = object ? object.As (&client) : E_POINTER;
+        ready.store (true, std::memory_order_release);
+        return S_OK;
+    }
+    AUDIOCLIENT_ACTIVATION_PARAMS parameters {};
+    PROPVARIANT property {};
+    ComPtr<IAudioClient> client;
+    HRESULT result = E_FAIL;
+    std::atomic<bool> ready { false };
+};
+
+End error (HRESULT hr) noexcept { return hr == E_ACCESSDENIED ? End::denied : End::unavailable; }
+struct Priority
+{
+    DWORD index {};
+    HANDLE task = AvSetMmThreadCharacteristicsW (L"Pro Audio", &index);
+    ~Priority() { if (task) AvRevertMmThreadCharacteristics (task); }
+};
+
+struct Stream
+{
+    RefOutput& route;
+    const std::uint64_t epoch;
+    RefOutput::Format format {};
+    LARGE_INTEGER frequency {};
+    std::uint64_t sequence {};
+    std::array<std::uint8_t, wire::headerBytes + wire::maxBodyBytes> bytes {};
+    ~Stream() { if (route.armedForIngress (epoch)) route.stop(); SecureZeroMemory (bytes.data(), bytes.size()); }
+
+    bool arm (std::uint32_t rate, const std::atomic<bool>& cancelled)
+    {
+        GUID id {};
+        if (epoch == 0 || epoch > UINT32_MAX || FAILED (CoCreateGuid (&id))
+            || ! QueryPerformanceFrequency (&frequency) || frequency.QuadPart <= 0) return false;
+        std::memcpy (&format.id.sessionLow, &id, 8);
+        std::memcpy (&format.id.sessionHigh, id.Data4, 8);
+        format.id.generation = static_cast<std::uint32_t> (epoch);
+        format.id.formatGeneration = 1;
+        format.rateHz = rate;
+        format.clockDomain = 1; // QPC mapped to the same steady clock as POST.
+        format.layout = wire::Layout::stereoLR;
+        format.maximumAgeNs = 200000000ull;
+        for (int i = 0; i < 100 && ! cancelled.load(); ++i)
+        {
+            if (route.readerFenced() && route.armQuiescent (format, epoch, true)) return true;
+            Sleep (1);
+        }
+        return false;
+    }
+
+    bool submit (const BYTE* data, UINT32 frames, DWORD flags, UINT64 position, UINT64 qpc,
+                 bool& signal) noexcept
+    {
+        const bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0;
+        LARGE_INTEGER ticks {};
+        if ((! silent && ! data) || ! frames || ! qpc || ! QueryPerformanceCounter (&ticks)
+            || (flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR)
+            || (sequence && (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY))) return false;
+        const auto now = live_compare::callbackWallNanos();
+        const auto tick100ns = static_cast<std::uint64_t> (
+            static_cast<long double> (ticks.QuadPart) * 10000000.0L / frequency.QuadPart);
+        if (qpc > tick100ns || tick100ns - qpc > format.maximumAgeNs / 100u) return false;
+        const auto elapsed = (tick100ns - qpc) * 100u;
+        if (elapsed >= now) return false;
+        signal = false;
+        for (UINT32 offset = 0; offset < frames;)
+        {
+            const auto count = (std::min) (wire::maxFrames, frames - offset);
+            const auto body = static_cast<std::uint32_t> (wire::audioHeaderBytes + count * 8u);
+            const auto total = wire::headerBytes + body;
+            if (! route.armedForIngress (epoch)
+                || ! wire::writeEnvelope (bytes.data(), total, wire::Kind::audio, format.id, body)) return false;
+            auto* p = bytes.data() + wire::headerBytes;
+            wire::store64 (p, ++sequence);
+            wire::store64 (p + 8, position + offset);
+            wire::store64 (p + 16, now - elapsed + 1000000000ull * offset / format.rateHz);
+            wire::store32 (p + 24, count);
+            wire::store32 (p + 28, format.rateHz);
+            wire::store32 (p + 32, count * 8u);
+            wire::store32 (p + 36, format.clockDomain);
+            p[40] = static_cast<std::uint8_t> (format.layout);
+            p[41] = wire::timestampValid;
+            p[42] = wire::pcmFloat32;
+            auto* pcm = p + wire::audioHeaderBytes;
+            if (silent) std::memset (pcm, 0, count * 8u);
+            else
+            {
+                std::memcpy (pcm, data + static_cast<size_t> (offset) * 8u, count * 8u);
+                for (UINT32 i = 0; i < count * 2 && ! signal; ++i)
+                {
+                    float sample;
+                    std::memcpy (&sample, pcm + i * 4, 4);
+                    signal = std::abs (sample) > 1.0e-6f;
+                }
+            }
+            const auto submitted = live_compare::callbackWallNanos();
+            if (! (sequence == 1 ? route.inputFirstApprovedProductFrame (epoch, bytes.data(), total, submitted)
+                                 : route.input (bytes.data(), total, submitted))) return false;
+            offset += count;
+        }
+        return true;
+    }
+};
+} // namespace
+
+juce::String winAppPath (std::int64_t pid)
+{
+    Handle process;
+    std::uint64_t birth {};
+    return identify (pid, process, birth) ? localPath (process.value) : juce::String {};
+}
+bool winCurrentSource (const WinAppSource& source) noexcept
+{
+    Handle process;
+    std::uint64_t birth {};
+    return identify (source.pid, process, birth) && birth == source.birth100ns;
+}
+
+std::vector<WinAppSource> winActiveAppSources()
+{
+    std::vector<WinAppSource> sources;
+    Apartment apartment;
+    ComPtr<IMMDeviceEnumerator> devices;
+    ComPtr<IMMDevice> speaker;
+    ComPtr<IAudioSessionManager2> manager;
+    ComPtr<IAudioSessionEnumerator> sessions;
+    int count = 0;
+    if (FAILED (apartment.result)
+        || FAILED (CoCreateInstance (__uuidof (MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                     IID_PPV_ARGS (devices.GetAddressOf())))
+        || FAILED (devices->GetDefaultAudioEndpoint (eRender, eMultimedia, speaker.GetAddressOf()))
+        || FAILED (speaker->Activate (__uuidof (IAudioSessionManager2), CLSCTX_ALL, nullptr,
+                                      reinterpret_cast<void**> (manager.GetAddressOf())))
+        || FAILED (manager->GetSessionEnumerator (sessions.GetAddressOf()))
+        || FAILED (sessions->GetCount (&count))) return sources;
+    for (int i = 0; i < count; ++i)
+    {
+        ComPtr<IAudioSessionControl> base;
+        ComPtr<IAudioSessionControl2> session;
+        AudioSessionState state {};
+        DWORD pid = 0;
+        if (FAILED (sessions->GetSession (i, base.GetAddressOf())) || FAILED (base.As (&session))
+            || FAILED (session->GetState (&state)) || state != AudioSessionStateActive
+            || session->GetProcessId (&pid) != S_OK || session->IsSystemSoundsSession() == S_OK
+            || std::any_of (sources.begin(), sources.end(), [pid] (const auto& s) { return s.pid == pid; }))
+            continue;
+        Handle process;
+        std::uint64_t birth {};
+        if (! identify (pid, process, birth)) continue;
+        auto path = localPath (process.value);
+        if (path.isNotEmpty()) sources.push_back ({ pid, birth, displayName (path) });
+    }
+    return sources;
+}
+
+WinCaptureEnd runWinAppCapture (const WinAppSource& source, std::uint32_t rate, std::uint64_t epoch,
+                               RefOutput& route, const std::atomic<bool>& cancel, WinCaptureSink& sink)
+{
+    Apartment apartment;
+    if (FAILED (apartment.result) || (rate != 44100 && rate != 48000 && rate != 96000))
+        return End::unavailable;
+    Handle process;
+    std::uint64_t birth {};
+    if (! identify (source.pid, process, birth) || birth != source.birth100ns) return End::sourceExited;
+    if (cancel.load()) return End::stopped;
+    auto request = Microsoft::WRL::Make<Activation>();
+    if (! request) return End::unavailable;
+    auto& params = request->parameters;
+    params.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
+    params.ProcessLoopbackParams.TargetProcessId = source.pid;
+    params.ProcessLoopbackParams.ProcessLoopbackMode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+    auto& property = request->property;
+    property.vt = VT_BLOB;
+    property.blob.cbSize = sizeof (params);
+    property.blob.pBlobData = reinterpret_cast<BYTE*> (&params);
+    ComPtr<IActivateAudioInterfaceAsyncOperation> operation;
+    HRESULT hr = ActivateAudioInterfaceAsync (VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+        __uuidof (IAudioClient), &property, request.Get(), operation.GetAddressOf());
+    if (FAILED (hr)) return error (hr);
+
+    // The asynchronous COM operation cannot be cancelled. The callback has an
+    // independent lifetime and cannot start audio, even after timeout or stop.
+    const auto start = GetTickCount64();
+    while (! request->ready.load (std::memory_order_acquire))
+    {
+        if (cancel.load()) return End::stopped;
+        if (WaitForSingleObject (process.value, 0) != WAIT_TIMEOUT) return End::sourceExited;
+        if (GetTickCount64() - start > 5000) return End::timeout;
+        Sleep (1);
+    }
+    if (FAILED (request->result)) return error (request->result);
+    if (cancel.load()) return End::stopped;
+    if (! winCurrentSource (source)) return End::sourceExited;
+    auto* client = request->client.Get();
+    if (! client) return End::unavailable;
+    WAVEFORMATEX wave {};
+    wave.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
+    wave.nChannels = 2;
+    wave.nSamplesPerSec = rate;
+    wave.nBlockAlign = 8;
+    wave.nAvgBytesPerSec = rate * 8u;
+    wave.wBitsPerSample = 32;
+    hr = client->Initialize (AUDCLNT_SHAREMODE_SHARED,
+        AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+            | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+        0, 0, &wave, nullptr);
+    if (FAILED (hr)) return error (hr);
+
+    Handle event (CreateEventW (nullptr, FALSE, FALSE, nullptr));
+    ComPtr<IAudioCaptureClient> capture;
+    if (! event.value || FAILED (client->SetEventHandle (event.value))
+        || FAILED (client->GetService (IID_PPV_ARGS (capture.GetAddressOf())))) return End::unavailable;
+    Stream stream { route, epoch };
+    if (! stream.arm (rate, cancel) || cancel.load()) return End::unavailable;
+    Priority priority;
+    if (! priority.task) return End::unavailable;
+    hr = client->Start();
+    if (FAILED (hr)) return error (hr);
+    struct Stopper { IAudioClient* client; ~Stopper() { client->Stop(); } } stop { client };
+    bool signal = false;
+    auto lastPacket = GetTickCount64();
+    while (! cancel.load())
+    {
+        if (WaitForSingleObject (process.value, 0) != WAIT_TIMEOUT) return End::sourceExited;
+        if (! sink.service (stream.sequence != 0, signal)) return End::stopped;
+        if (! route.armedForIngress (epoch)) return End::unavailable;
+        if (GetTickCount64() - lastPacket > 3000) return End::timeout;
+        const auto waited = WaitForSingleObject (event.value, 1);
+        if (waited == WAIT_TIMEOUT) continue;
+        if (waited != WAIT_OBJECT_0) return End::unavailable;
+        while (! cancel.load())
+        {
+            UINT32 frames = 0;
+            hr = capture->GetNextPacketSize (&frames);
+            if (FAILED (hr)) return error (hr);
+            if (frames == 0) break;
+            BYTE* pcm = nullptr;
+            DWORD flags = 0;
+            UINT64 position = 0, qpc = 0;
+            hr = capture->GetBuffer (&pcm, &frames, &flags, &position, &qpc);
+            if (hr == AUDCLNT_S_BUFFER_EMPTY) break;
+            if (FAILED (hr)) return error (hr);
+            const auto ok = ! cancel.load() && WaitForSingleObject (process.value, 0) == WAIT_TIMEOUT
+                         && stream.submit (pcm, frames, flags, position, qpc, signal);
+            hr = capture->ReleaseBuffer (frames);
+            if (FAILED (hr)) return error (hr);
+            if (! ok) return WaitForSingleObject (process.value, 0) == WAIT_TIMEOUT
+                                  ? End::unavailable : End::sourceExited;
+            lastPacket = GetTickCount64();
+            if (! sink.service (true, signal)) return End::stopped;
+        }
+    }
+    return End::stopped;
+}
+}
+#endif
