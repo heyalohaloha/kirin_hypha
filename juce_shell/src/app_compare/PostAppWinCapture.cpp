@@ -16,7 +16,6 @@
 #include <algorithm>
 #include <array>
 #include <climits>
-#include <cmath>
 #include <cstring>
 #include <cwchar>
 
@@ -179,8 +178,7 @@ struct Stream
         return false;
     }
 
-    bool submit (const BYTE* data, UINT32 frames, DWORD flags, UINT64 position, UINT64 qpc,
-                 bool& signal) noexcept
+    bool submit (const BYTE* data, UINT32 frames, DWORD flags, UINT64 position, UINT64 qpc) noexcept
     {
         const bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0;
         LARGE_INTEGER ticks {};
@@ -193,7 +191,6 @@ struct Stream
         if (qpc > tick100ns || tick100ns - qpc > format.maximumAgeNs / 100u) return false;
         const auto elapsed = (tick100ns - qpc) * 100u;
         if (elapsed >= now) return false;
-        signal = false;
         for (UINT32 offset = 0; offset < frames;)
         {
             const auto count = (std::min) (wire::maxFrames, frames - offset);
@@ -214,16 +211,7 @@ struct Stream
             p[42] = wire::pcmFloat32;
             auto* pcm = p + wire::audioHeaderBytes;
             if (silent) std::memset (pcm, 0, count * 8u);
-            else
-            {
-                std::memcpy (pcm, data + static_cast<size_t> (offset) * 8u, count * 8u);
-                for (UINT32 i = 0; i < count * 2 && ! signal; ++i)
-                {
-                    float sample;
-                    std::memcpy (&sample, pcm + i * 4, 4);
-                    signal = std::abs (sample) > 1.0e-6f;
-                }
-            }
+            else std::memcpy (pcm, data + static_cast<size_t> (offset) * 8u, count * 8u);
             const auto submitted = live_compare::callbackWallNanos();
             if (! (sequence == 1 ? route.inputFirstApprovedProductFrame (epoch, bytes.data(), total, submitted)
                                  : route.input (bytes.data(), total, submitted))) return false;
@@ -294,6 +282,9 @@ WinCaptureEnd runWinAppCapture (const WinAppSource& source, std::uint32_t rate, 
     std::uint64_t birth {};
     if (! identify (source.pid, process, birth) || birth != source.birth100ns) return End::sourceExited;
     if (cancel.load()) return End::stopped;
+    // The event must outlive the client that holds its handle.
+    Handle event (CreateEventW (nullptr, FALSE, FALSE, nullptr));
+    if (! event.value) return End::unavailable;
     auto request = Microsoft::WRL::Make<Activation>();
     if (! request) return End::unavailable;
     auto& params = request->parameters;
@@ -337,9 +328,8 @@ WinCaptureEnd runWinAppCapture (const WinAppSource& source, std::uint32_t rate, 
         0, 0, &wave, nullptr);
     if (FAILED (hr)) return error (hr);
 
-    Handle event (CreateEventW (nullptr, FALSE, FALSE, nullptr));
     ComPtr<IAudioCaptureClient> capture;
-    if (! event.value || FAILED (client->SetEventHandle (event.value))
+    if (FAILED (client->SetEventHandle (event.value))
         || FAILED (client->GetService (IID_PPV_ARGS (capture.GetAddressOf())))) return End::unavailable;
     Stream stream { route, epoch };
     if (! stream.arm (rate, cancel) || cancel.load()) return End::unavailable;
@@ -348,12 +338,11 @@ WinCaptureEnd runWinAppCapture (const WinAppSource& source, std::uint32_t rate, 
     hr = client->Start();
     if (FAILED (hr)) return error (hr);
     struct Stopper { IAudioClient* client; ~Stopper() { client->Stop(); } } stop { client };
-    bool signal = false;
     auto lastPacket = GetTickCount64();
     while (! cancel.load())
     {
         if (WaitForSingleObject (process.value, 0) != WAIT_TIMEOUT) return End::sourceExited;
-        if (! sink.service (stream.sequence != 0, signal)) return End::stopped;
+        if (! sink.service (stream.sequence != 0)) return End::stopped;
         if (! route.armedForIngress (epoch)) return End::unavailable;
         if (GetTickCount64() - lastPacket > 3000) return End::timeout;
         const auto waited = WaitForSingleObject (event.value, 1);
@@ -372,13 +361,13 @@ WinCaptureEnd runWinAppCapture (const WinAppSource& source, std::uint32_t rate, 
             if (hr == AUDCLNT_S_BUFFER_EMPTY) break;
             if (FAILED (hr)) return error (hr);
             const auto ok = ! cancel.load() && WaitForSingleObject (process.value, 0) == WAIT_TIMEOUT
-                         && stream.submit (pcm, frames, flags, position, qpc, signal);
+                         && stream.submit (pcm, frames, flags, position, qpc);
             hr = capture->ReleaseBuffer (frames);
             if (FAILED (hr)) return error (hr);
             if (! ok) return WaitForSingleObject (process.value, 0) == WAIT_TIMEOUT
                                   ? End::unavailable : End::sourceExited;
             lastPacket = GetTickCount64();
-            if (! sink.service (true, signal)) return End::stopped;
+            if (! sink.service (true)) return End::stopped;
         }
     }
     return End::stopped;

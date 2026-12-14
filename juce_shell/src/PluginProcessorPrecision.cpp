@@ -28,7 +28,7 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<double>& buffer, j
     for (int ch = channels; ch < juce::jmin (actual, outputs); ++ch) buffer.clear (ch, 0, frames);
     if (hyphaHandle == nullptr || actual < juce::jmax (channels, outputs))
     {
-   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+   #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
         noteHostBlockWithoutPostAppOutput();
    #endif
         signalMeasureCallback.withoutUsableNativePath (buffer, role == Role::Post);
@@ -48,7 +48,7 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<double>& buffer, j
             kirin_hypha_note_oversized_drop (hyphaHandle, static_cast<uint64_t> (frames) * static_cast<uint64_t> (channels));
             feedNoMeasurement (static_cast<uint32_t> (channels));
         }
-   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+   #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
         noteHostBlockWithoutPostAppOutput();
    #endif
         return;

@@ -12,7 +12,7 @@ void KirinHyphaProcessorBase::processComparisonPaths (
     hypha::chain_trace::Scope trace (liveCompare, buffer.getArrayOfReadPointers(),
         buffer.getNumChannels(), buffer.getNumSamples(), preparedFormat.sampleRate,
         role == Role::Post, static_cast<int> (wrapperType), clock, bypassed, nonRealtimeMode, isUsingDoublePrecision() ? 64 : 32);
-   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+   #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
     const auto appReturning = role == Role::Post
         ? postAppReturnRequested.load (std::memory_order_acquire) : 0;
    #endif
@@ -56,7 +56,7 @@ void KirinHyphaProcessorBase::processComparisonPaths (
                                              buffer.getNumSamples(), block))
         {
             processLiveCompare (buffer, clock, bypassed, nonRealtimeMode, true);
-           #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+           #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
             noteHostBlockWithoutPostAppOutput();
            #endif
             return;
@@ -117,7 +117,7 @@ void KirinHyphaProcessorBase::processComparisonPaths (
     }
    #endif
     // Live PRE/POST compare comes last: A is already observed and another audition keeps POST.
-   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+   #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
     bool ordinaryPostUnchanged = false;
     processLiveCompare (buffer, clock, bypassed, nonRealtimeMode, referenceRendered,
                         appReturning != 0 ? &ordinaryPostUnchanged : nullptr);
@@ -139,7 +139,7 @@ void KirinHyphaProcessorBase::processComparisonPaths (
 #endif
 }
 
-#if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+#if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
 void KirinHyphaProcessorBase::noteHostBlockWithoutPostAppOutput() noexcept
 {
     if (role != Role::Post)

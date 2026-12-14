@@ -120,7 +120,7 @@ option(KIRIN_HYPHA_KIMERA_APP_LICENSE_CONFIRMED
 option(KIRIN_HYPHA_AAX_DISTRIBUTION_BUILD
     "Stamp AAX bundles as distribution candidates independently of optional typography" OFF)
 
-if(APPLE)
+if(APPLE OR WIN32)
     set(_app_default ON)
 else()
     set(_app_default OFF)
@@ -489,6 +489,13 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
                     target_link_libraries(${TARGET} PRIVATE hypha_mac_post_app_product_service)
                     target_compile_definitions(${TARGET} PRIVATE HYPHA_POST_APP_PRODUCT_SERVICE_TARGET=1)
                 endif()
+            elseif(WIN32)
+                # In-process, user-picked application loopback. No external Windows helper.
+                target_sources(${TARGET} PRIVATE src/app_compare/PostAppWinCapture.cpp
+                    src/app_compare/PostAppWinIcon.cpp)
+                target_link_libraries(${TARGET} PRIVATE mmdevapi ole32 version shell32 avrt
+                    advapi32 user32 gdi32)
+                target_compile_definitions(${TARGET} PRIVATE HYPHA_POST_APP_PRODUCT_SERVICE_TARGET=1)
             endif()
         endif()
     endif()

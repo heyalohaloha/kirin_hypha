@@ -79,7 +79,7 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
     // so hyphaHandle is stable here. (The editor poll and create/destroy use handleLock.)
     if (hyphaHandle == nullptr || actual < juce::jmax (numCh, numOut))
     {
-   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+   #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
         noteHostBlockWithoutPostAppOutput();
    #endif
         signalMeasureCallback.withoutUsableNativePath (buffer, role == Role::Post);
@@ -130,7 +130,7 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
             bypassed, isNonRealtime(), isUsingDoublePrecision() ? 64 : 32);
         processLiveCompare (buffer, processClock, bypassed, isNonRealtime(), false);
         pushPairedAnalysis (0, static_cast<std::uint32_t> (numCh), 0);
-   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+   #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
         noteHostBlockWithoutPostAppOutput();
    #endif
         return;
