@@ -240,6 +240,22 @@ inline void renderMeasurePanels (observatory::View& view)
         }
         view.setSignalSnapshot (result);
         save ("05-impulse");
+        auto& curve = result.results.front();
+        ++curve.revision;
+        curve.metric = Metric::staticDb; curve.unit = "dBFS"; curve.bins.clear();
+        curve.reference = "RMS";
+        for (int i = -72; i <= 0; ++i)
+        {
+            if (i % 3 != 0 && (i < -21 || i > -15)) continue;
+            SampleBin bin;
+            bin.x = i; bin.pre = i; bin.coherent = true;
+            bin.post = i < -18 ? double (i) : -18. + (i + 18.) * 0.25;
+            bin.delta = *bin.post - *bin.pre;
+            if (i == -9) curve.focus = curve.bins.size();
+            curve.bins.push_back (bin);
+        }
+        view.setSignalSnapshot (result);
+        save ("06-static");
     }
 }
 
