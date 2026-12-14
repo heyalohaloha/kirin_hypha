@@ -4,10 +4,8 @@
 #include <map>
 #if JUCE_WINDOWS
  #include <process.h>
- #define HYPHA_SIGNAL_EXPORT __declspec(dllexport)
 #else
  #include <unistd.h>
- #define HYPHA_SIGNAL_EXPORT __attribute__((visibility("default"),used))
 #endif
 
 namespace hypha::signal_product

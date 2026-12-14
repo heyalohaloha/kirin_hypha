@@ -130,5 +130,10 @@ inline bool observed (const HostEvidence& h) noexcept
 }
 }
 #if ! KIRIN_HYPHA_PRE_DISPLAY
-extern "C" const hypha::signal_product::SignalBridgeV1* kirin_hypha_product_signal_v1() noexcept;
+ #if JUCE_WINDOWS
+  #define HYPHA_SIGNAL_EXPORT __declspec(dllexport)
+ #else
+  #define HYPHA_SIGNAL_EXPORT __attribute__((visibility("default"),used))
+ #endif
+extern "C" HYPHA_SIGNAL_EXPORT const hypha::signal_product::SignalBridgeV1* kirin_hypha_product_signal_v1() noexcept;
 #endif
