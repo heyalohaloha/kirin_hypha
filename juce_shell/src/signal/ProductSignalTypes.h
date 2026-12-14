@@ -108,7 +108,8 @@ struct ResultSeries
     {
         return (metric == Metric::responseDb && unit == "dB")
             || (metric == Metric::phaseRad && unit == "rad")
-            || (metric == Metric::delayMs && unit == "ms");
+            || (metric == Metric::delayMs && unit == "ms")
+            || (metric == Metric::impulse && unit == "FS");
     }
     bool matches (const SignalSelection& s) const noexcept
     {

@@ -224,6 +224,22 @@ inline void renderMeasurePanels (observatory::View& view)
         auto* pages = dynamic_cast<juce::Button*> (view.findChildWithID ("measure-results-next"));
         if (pages && pages->isVisible() && pages->isEnabled()) pages->onClick();
         save ("04-delay");
+        auto& pulse = result.results.front();
+        pulse.metric = Metric::impulse; pulse.unit = "FS";
+        ++pulse.revision; pulse.bins.clear(); pulse.focus = 100;
+        for (int i = 0; i < 480; ++i)
+        {
+            SampleBin bin;
+            bin.x = (i - 96) / 48.;
+            bin.coherent = true;
+            const auto wave = [&] (double t) { return t < 0. ? 0. : std::exp (-t) * std::cos (9. * t); };
+            bin.pre = wave (bin.x);
+            bin.post = 0.8 * wave (bin.x - 0.06);
+            bin.delta = *bin.post - *bin.pre;
+            pulse.bins.push_back (bin);
+        }
+        view.setSignalSnapshot (result);
+        save ("05-impulse");
     }
 }
 
