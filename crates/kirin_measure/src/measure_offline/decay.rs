@@ -178,6 +178,84 @@ pub fn waterfall(h: &[f64], fs: f64, n: usize, hop: usize) -> Result<Waterfall, 
     })
 }
 
+/// Finite observation only. No inference of T20/T30/RT60 or a bound on
+/// omitted energy from an impulse train that may have been cut short.
+pub struct ObservedBand {
+    pub center_hz: f64,
+    pub remaining_db: Vec<Option<f64>>,
+}
+
+/// Half-overlapped Hann analysis with squared overlap compensation. The
+/// first slice starts at the independently located peak: we take its actual
+/// right half directly, without including pre-ringing or assuming silence.
+/// Each subsequent window lies wholly within the measured linear section.
+/// Same axes for every band. Only settled, supported frequencies are used.
+pub(crate) fn observed_bands(h: &[f64], fs: f64, limit: f64, bound: f64) -> Option<Vec<ObservedBand>> {
+    const N: usize = 1024;
+    const HOP: usize = N / 2;
+    if !bound.is_finite() || bound <= 0. || !limit.is_finite() || limit >= fs / 2. ||
+        h.len() < N + HOP || h.len() / HOP > 16 {
+        return None;
+    }
+    let hann = |i: usize| 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / N as f64).cos();
+    let input = h.iter().enumerate().map(|(i, &y)| {
+        let w = hann(i % HOP);
+        y / w.hypot(1. - w)
+    }).collect::<Vec<_>>();
+    let win = waterfall(&input, fs, N, HOP).ok()?;
+    let mut first = vec![None; N / 2 + 1];
+    // Same coherent-bin scaling as waterfall() for non-DC interior bins.
+    let scale = 4. / N as f64;
+    for (k, bin) in first.iter_mut().enumerate().skip(1) {
+        let z: Complex<f64> = input[..HOP].iter().enumerate().map(|(j, v)| {
+            let angle = -std::f64::consts::TAU * (k * j) as f64 / N as f64;
+            Complex::from_polar(*v * hann(j + HOP), angle)
+        }).sum();
+        let mag = z.norm() * scale;
+        if mag.is_finite() && mag > 1e-15 {
+            *bin = Some(20. * mag.log10());
+        }
+    }
+    let width = 2_f64.powf(1./6.);
+    let mut result = Vec::new();
+    for index in 0..33 {
+        let center = 48. * (10000_f64 / 48.).powf(index as f64 / 32.);
+        let lower = center / width;
+        let upper = center * width;
+        if upper >= limit * 0.96 || upper - lower < 3. * win.bin_hz { continue; }
+        let lo = (lower / win.bin_hz).ceil() as usize;
+        let hi = (upper / win.bin_hz).floor() as usize;
+        if ! (1..N / 2).contains(&lo) || hi >= N/2 || hi < lo + 2 { continue; }
+        let power = |s: &Vec<Option<f64>>| -> Option<f64> {
+            s.get(lo..=hi)?.iter().try_fold(0., |v, x| Some(v + 10_f64.powf((*x)? / 10.)))
+        };
+        let Some(powers) = std::iter::once(&first).chain(win.slices_dbfs.iter())
+            .map(power).collect::<Option<Vec<_>>>() else { continue };
+        // A compensated window can amplify the input error by sqrt(2)
+        // and the one-sided amplitude scaling by two. Preserve a 20 dB
+        // margin over the independent inverse-operator noise bound.
+        let floor = (hi-lo+1) as f64 * (20. * std::f64::consts::SQRT_2 * bound).powi(2);
+        let n = powers.len();
+        let mut cumulative = powers;
+        for j in (0..n-1).rev() { cumulative[j] += cumulative[j+1]; }
+        let total = cumulative[0];
+        if !total.is_finite() || total <= floor * n as f64 { continue; }
+        let mut remaining_db = Vec::with_capacity(n);
+        let mut measured = 0;
+        for (j, power) in cumulative.into_iter().enumerate() {
+            let db = 10. * (power / total).log10();
+            if power > floor * (n-j) as f64 && db.is_finite() && db <= 0. {
+                remaining_db.push(Some(db));
+                measured += 1;
+            } else { remaining_db.push(None); }
+        }
+        if measured >= 2 {
+            result.push(ObservedBand { center_hz: center, remaining_db });
+        }
+    }
+    Some(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

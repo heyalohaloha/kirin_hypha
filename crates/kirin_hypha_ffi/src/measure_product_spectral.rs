@@ -4,7 +4,7 @@
 use super::program::ResultPoint;
 use kirin_measure::measure_offline::harmonics::Repeatability;
 use kirin_measure::measure_probe_response::{
-    log_sweep::FREQ, pink::PinkResponse, QualifiedSweepObservation as Take, RepeatedGain,
+    log_sweep::{FREQ, MeasuredTrace}, pink::PinkResponse, QualifiedSweepObservation as Take, RepeatedGain,
 };
 
 fn median(mut data: [f64; 3]) -> Option<f64> {
@@ -18,7 +18,7 @@ pub(super) fn sweep(
     out: &mut ResultPoint,
     runs: &[Take; 3],
     gains: &[RepeatedGain],
-    trace: &Option<Vec<[Option<f64>; 4]>>,
+    trace: &Option<MeasuredTrace>,
     lag: f64,
 ) -> Option<()> {
     let df = runs[0].bins().get(1)?.hz;
@@ -57,7 +57,7 @@ pub(super) fn sweep(
     }
     // Trace and frequency x are distinct axes. No fictitious silence before arrival.
     if let Some(trace) = trace {
-        for (row, [x, v, decay, envelope]) in out.curve.iter_mut().zip(trace) {
+        for (row, [x, v, decay, envelope]) in out.curve.iter_mut().zip(&trace.samples) {
             if let (Some(t), Some(y)) = (x, v) {
                 row[0] += 4.;
                 row[5] = *t;
@@ -71,6 +71,40 @@ pub(super) fn sweep(
                     row[0] += 8.;
                     row[10] = *d;
                 }
+            }
+        }
+        // The non-RT adjunct is a tagged union: only kind 23 is a
+        // sweep. A fold result (42) never occupies the same observation.
+        if out.kind == 23 && !trace.bands.is_empty() {
+            let put = |rows: &mut [[f32; 32]; 32], i: usize, value| rows[i/32][i%32] = value;
+            // A real last take is not authoritative where the three
+            // independently measured responses disagree. Exclude the
+            // entire band when even one included frequency is missing.
+            let ratio = 2_f64.powf(1. / 6.);
+            let qualified = trace.bands.iter().filter(|band| {
+                let lo = (band.center_hz / ratio / df).ceil() as usize;
+                let hi = (band.center_hz * ratio / df).floor() as usize;
+                gains.get(lo..=hi).is_some_and(|values| !values.is_empty() &&
+                    values.iter().all(|g| matches!(g, RepeatedGain::Measured { .. })))
+            }).collect::<Vec<_>>();
+            let Some(first) = qualified.first() else { return Some(()); };
+            let columns = first.remaining_db.len();
+            if !(3..=16).contains(&columns) || qualified.len() > 33 { return None; }
+            put(&mut out.folds, 0, qualified.len() as f32);
+            put(&mut out.folds, 1, columns as f32);
+            put(&mut out.folds, 2, 512.);
+            for (i, band) in qualified.into_iter().enumerate() {
+                if band.remaining_db.len() != columns { return None; }
+                let base = 3 + 18*i;
+                put(&mut out.folds, base, band.center_hz as f32);
+                let mut mask = 0u16;
+                for (j, reading) in band.remaining_db.iter().enumerate() {
+                    if let Some(db) = reading {
+                        mask |= 1 << j;
+                        put(&mut out.folds, base + j + 2, *db as f32);
+                    }
+                }
+                put(&mut out.folds, base + 1, mask as f32);
             }
         }
     }

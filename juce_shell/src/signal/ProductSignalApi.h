@@ -48,8 +48,9 @@ struct NativeResult
     // Cumulative unavailable controls, never permission to claim or emit
     // an extra result. Both consumers verify the exact size before reading.
     std::uint32_t gaps {}, projectionCount {};
-    // Non-RT only. A pair of rows per input, order 2..64; masks reside
-    // in curve[i][3:5]. No ABI change to SignalBridgeV1 or RenderSpec.
+    // Non-RT, tagged by kind: 42 uses two rows per input (orders 2..64,
+    // masks in curve[i][3:5]); 23 uses [rows, columns, hop] followed by
+    // [Hz, presence mask, 16 observed dB slots] for each decay band.
     std::array<std::array<float, 32>, 32> folds {};
 
 };

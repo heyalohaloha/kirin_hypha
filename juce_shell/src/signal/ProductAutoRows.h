@@ -247,6 +247,7 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
             if (matrix_read::axis (p.kind)) point.coherent = false;
             if (p.kind == 19 || p.kind == 26 || p.kind == 21 || p.kind == 23 || p.kind == 13 || p.kind == 25 || p.kind == 27 || p.kind == 28 || matrix_read::axis (p.kind))
                 point.spectrum.assign (p.curve.begin(), p.curve.end());
+            if (p.kind == 23) spectral::unpackBands (point, p);
             if ((p.kind == 11 || p.kind == 12) && std::isfinite (p.measuredInput)) point.measuredInput = p.measuredInput;
             out.points.push_back (std::move (point));
             if (p.kind == 13) hypha::signal_product::spectral::qualify (out);

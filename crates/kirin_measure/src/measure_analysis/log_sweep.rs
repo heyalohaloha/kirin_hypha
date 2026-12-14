@@ -16,6 +16,11 @@ pub const FREQ: [f64; 31] = [
     2000., 2500., 3150., 4000., 5000., 6300., 8000., 10000., 12500., 16000., 20000.,
 ];
 const MAX_ORDER: usize = 5;
+pub struct MeasuredTrace {
+    pub samples: Vec<[Option<f64>; 4]>,
+    pub bands: Vec<decay::ObservedBand>,
+}
+
 pub struct Separated {
     owner: super::MeasureTicket,
     receipt: std::num::NonZeroU64,
@@ -262,7 +267,7 @@ impl Separated {
         }
         Some(())
     }
-    pub fn aligned_trace(&self) -> Option<Vec<[Option<f64>; 4]>> {
+    pub fn aligned_trace(&self) -> Option<MeasuredTrace> {
         let n = self.linear.len();
         let midpoint = n / 2;
         let window = time_response::impulse_response(&self.linear, self.fs, (self.fs * 0.001).ceil() as usize).ok()?;
@@ -296,7 +301,11 @@ impl Separated {
                 window.envelope.get(j).copied(),
             ]);
         }
-        Some(out)
+        // Only the observed linear section from the measured arrival.
+        // No harmonics, extension, assumed room tail, or extrapolated RT60.
+        let bands = decay::observed_bands(&self.linear[peak..], self.fs, self.limit, self.tolerance)
+            .unwrap_or_default();
+        Some(MeasuredTrace { samples: out, bands })
     }
 }
 pub fn repeated_orders(sections: &[Separated; 3]) -> Option<Vec<[Repeatability; 4]>> {

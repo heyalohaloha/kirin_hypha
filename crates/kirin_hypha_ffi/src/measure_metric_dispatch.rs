@@ -91,7 +91,7 @@ pub enum Reading {
     Pink(response::pink::PinkResponse),
     Levels { trials:[[f64;4];3], true_peak:bool },
     UnqualifiedSweep,
-    Sweep { observations: [QualifiedSweepObservation; 3], gain: Vec<response::RepeatedGain>, trace:Option<Vec<[Option<f64>;4]>>,lag:f64 },
+    Sweep { observations: [QualifiedSweepObservation; 3], gain: Vec<response::RepeatedGain>, trace:Option<response::log_sweep::MeasuredTrace>,lag:f64 },
     Orders(Vec<[tone::Repeatability;4]>),
     Impulse(time::ImpulseResponse),
     GroupDelay(Vec<group::GroupDelayBin>),
