@@ -17,6 +17,7 @@ pub(super) struct CallbackLoad {
     post_project: i64,
     pre_thread: u64,
     post_thread: u64,
+    pre_started: u64,
     pre_ns: u64,
     post_ns: u64,
     rate: u32,
@@ -29,8 +30,9 @@ pub(super) struct LoadSummary {
     median_percent: f64,
     p99_percent: f64,
     observed: u64,
+    reason: u64,
 }
-const _: () = assert!(size_of::<CallbackLoad>() == 80 && size_of::<LoadSummary>() == 40);
+const _: () = assert!(size_of::<CallbackLoad>() == 88 && size_of::<LoadSummary>() == 48);
 
 fn observe(
     p: &ProductCapture, blocks: &[CallbackLoad], scheduling: HostScheduling,
@@ -52,11 +54,10 @@ fn observe(
     {
         return None;
     }
-    // Prefix of the same real probe; the cap is only the fixed storage
-    // limit for isolated comparison, not a product acceptance threshold.
+    // The first 200 complete callbacks of this same verified take.
     // Do not shrink this window to the set of callbacks that happened to arrive.
     let width = i64::from(host.frames);
-    let count = end.checked_sub(start.position)?.checked_div(width)?.min(100);
+    let count = end.checked_sub(start.position)?.checked_div(width)?.min(BLOCKS as i64);
     if count == 0 || usize::try_from(count).ok()? != blocks.len()
         || start.position.checked_add(count.checked_mul(width)?)? > window.end {
         return None;
@@ -86,6 +87,54 @@ fn observe(
     summarize_expected(&samples, &expected)
 }
 
+const BLOCKS: usize = 200;
+const OFFLINE: u8 = 1;
+const THREAD: u8 = 2;
+const LOOKAHEAD: u8 = 3;
+const COUNT: u8 = 4;
+const BLOCK: u8 = 5;
+
+// Product convention only, not a proof that a host never precomputes.
+// Compare both callback entry clocks. The measured load, by contrast,
+// starts after all PRE work and ends at POST entry.
+fn classify(blocks: &[CallbackLoad], fault: u8) -> Result<HostScheduling, u8> {
+    if fault != 0 {
+        return Err(if (OFFLINE..=BLOCK).contains(&fault) { fault } else { BLOCK });
+    }
+    if blocks.len() != BLOCKS { return Err(COUNT); }
+    let first = &blocks[0];
+    if first.frames == 0 || !(8000..=384000).contains(&first.rate) { return Err(BLOCK); }
+    let mut pre = [0_u64; BLOCKS-1];
+    let mut post = [0_u64; BLOCKS-1];
+    for (i, b) in blocks.iter().enumerate() {
+        if b.pre_thread == 0 || b.pre_thread != b.post_thread || b.pre_thread != first.pre_thread {
+            return Err(THREAD);
+        }
+        let expected = first.expected.checked_add(i as i64 * i64::from(first.frames)).ok_or(BLOCK)?;
+        if b.rate != first.rate || b.frames != first.frames || b.expected != expected ||
+            b.pre_render != expected || b.post_render != expected || b.pre_project != b.post_project ||
+            b.pre_started == 0 || b.pre_started >= b.pre_ns || b.pre_ns >= b.post_ns {
+            return Err(BLOCK);
+        }
+        if i != 0 {
+            let prev = &blocks[i-1];
+            if prev.post_ns >= b.pre_started { return Err(BLOCK); }
+            pre[i-1] = b.pre_started - prev.pre_started;
+            post[i-1] = b.post_ns - prev.post_ns;
+        }
+    }
+    // Use integer nanoseconds and rational bounds including exact endpoints.
+    let period = u128::from(first.frames) * 1_000_000_000;
+    let scale = |ns: u64| u128::from(ns) * u128::from(first.rate);
+    for data in [&mut pre, &mut post] {
+        data.sort_unstable();
+        let p50 = scale(data[data.len() / 2]);
+        let p01 = scale(data[(data.len() - 1) / 100]);
+        if 10*p50 < 9*period || 10*p50 > 11*period || 2*p01 < period { return Err(LOOKAHEAD); }
+    }
+    Ok(HostScheduling::RealtimeWithoutLookahead)
+}
+
 /// # Safety
 /// Internal POST-only call after the RT ports have returned. The owner is
 /// borrowed exclusively by the worker; views must be disjoint and valid.
@@ -93,30 +142,31 @@ fn observe(
 #[no_mangle]
 pub(super) unsafe extern "C" fn kirin_hypha_product_load_window(
     owner: *const KirinSignalTrialOwner, blocks: *const CallbackLoad,
-    stride: u32, count: u32, schedule: u8, out: *mut LoadSummary, bytes: u32,
+    stride: u32, count: u32, fault: u8, out: *mut LoadSummary, bytes: u32,
 ) -> bool {
     if stride as usize != size_of::<CallbackLoad>() || bytes as usize != size_of::<LoadSummary>()
-        || !(1..=100).contains(&count) || blocks.is_null() || !blocks.is_aligned() || owner.is_null()
+        || count as usize > BLOCKS || blocks.is_null() || !blocks.is_aligned() || owner.is_null()
         || !owner.is_aligned() || out.is_null() || !out.is_aligned() {
         return false;
     }
     catch_unwind(AssertUnwindSafe(|| {
-        let scheduling = match schedule {
-            0 => HostScheduling::Unknown,
-            1 => HostScheduling::RealtimeWithoutLookahead,
-            2 => HostScheduling::LookaheadOrOffline,
-            _ => return false,
-        };
         let Some(p) = (unsafe { &*owner }).product.as_ref() else { return false };
         let records = unsafe { std::slice::from_raw_parts(blocks, count as usize) };
-        let Some(s) = observe(p, records, scheduling) else { return false };
-        unsafe {
-            out.write(LoadSummary {
+        let measured = classify(records, fault).and_then(|s| observe(p, records, s).ok_or(BLOCK));
+        let result = match measured {
+            Ok(s) => LoadSummary {
                 median_ms: s.median_ms, p99_ms: s.p99_ms,
                 median_percent: s.median_budget_percent, p99_percent: s.p99_budget_percent,
-                observed: s.observations as u64,
-            });
-        }
-        true
+                observed: s.observations as u64, reason: 0,
+            },
+            Err(reason) => LoadSummary {
+                median_ms: f64::NAN, p99_ms: f64::NAN,
+                median_percent: f64::NAN, p99_percent: f64::NAN,
+                observed: 0, reason: u64::from(reason),
+            },
+        };
+        let qualified = result.reason == 0 && result.observed == BLOCKS as u64;
+        unsafe { out.write(result) };
+        qualified
     })).unwrap_or(false)
 }
