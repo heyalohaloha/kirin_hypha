@@ -30,6 +30,7 @@ struct Participant
     // build, prepare epoch, device, buffer and route. Never persisted.
     struct Passed {
         Word pre {}, generation {}, plan {}, boundary {}, action {};
+        WitnessBank::Epochs epochs {};
     } passed {};
 };
 struct ProductSignalRegistry
@@ -102,7 +103,7 @@ struct ProductSignalRegistry
                         if (! nextRun && (finishedAuto || finishedSignal)
                             && pair->verifiedThrough() && pair->live())
                             member.passed = { pair->preToken, result.generation, result.plan,
-                                              pair->verifiedThrough(), pair->actionId() };
+                                              pair->verifiedThrough(), pair->actionId(), pair->proofEpochs() };
                     }
                 }
                 for (auto& member : members)
@@ -206,10 +207,12 @@ struct ProductSignalRegistry
                 && prior.program.frames == spec.program.frames && prior.program.repeats == spec.program.repeats
                 && prior.program.wave == spec.program.wave && prior.program.purpose == spec.program.purpose
                 && prior.program.digest == spec.program.digest);
+        witnesses.epochs = proof.epochs;
         const bool repeated = a.route == 1 && a.topology && sameProgram && proof.pre == pre->first
             && proof.generation == spec.pair && proof.plan == spec.plan && proof.action && proof.boundary
             && bank.observation (witnesses, proof.boundary - 1, proof.boundary, live_compare::callbackWallNanos())
                 == (witnesses.master ? WitnessObservation::quiet : WitnessObservation::unobserved);
+        if (! repeated) witnesses.epochs = {};
         for (std::uint32_t i = 0; i < slots.size(); ++i)
         {
             auto& slot = slots[i];
@@ -218,7 +221,7 @@ struct ProductSignalRegistry
             if (! prepared.preparation) return 0;
             auto trial = std::make_unique<ProductPair> (prepared, pre->first, token, i, bank, witnesses);
             trial->bindPreviousTrip (post->second.previousTrip);
-            if (repeated) trial->bindRepeat (proof.boundary);
+            if (repeated) trial->bindContinuity (proof.boundary);
             std::shared_ptr<KirinSignalTrialOwner> owner (
                 kirin_hypha_product_prepare (&prepared, sizeof (PreparedRun), spec.peakCentidB, spec.automatic,
                     &spec.program, sizeof (ProgramSpec), repeated ? 1 : 0),

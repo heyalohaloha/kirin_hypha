@@ -34,7 +34,7 @@ class ProductPair final
     std::mutex ownerService; // never acquired by render
     bool postGone {}, preGone {}, forcedPreStop {};
     Word pressSequence {}, readySince {}, readyLast {};
-    Word repeatBoundary {}, lastVerifiedBoundary {};
+    Word continuityBoundary {}, lastVerifiedBoundary {};
     std::atomic<bool> bodyWait {};
     Word bodyPress {}, bodyPressTime {};
     std::atomic<Word> ticks[2] {};
@@ -79,7 +79,7 @@ class ProductPair final
     };
     std::shared_ptr<ActionChain> action;
     const WitnessBank& bank;
-    const WitnessBank::Group witnesses;
+    WitnessBank::Group witnesses; // pinned only under the registry control lock
 public:
     const PreparedRun prepared;
     const Word preToken, postToken;
@@ -160,7 +160,8 @@ public:
     // never crosses a detach, a discontinuous observation or a topology edit.
     void bindPreviousTrip (WitnessObservation reason) noexcept { previousTrip = reason; }
     WitnessObservation terminalTrip() const noexcept { return trip; }
-    void bindRepeat (Word boundary) noexcept { repeatBoundary = boundary; }
+    void bindContinuity (Word boundary) noexcept { continuityBoundary = boundary; }
+    const WitnessBank::Epochs& proofEpochs() const noexcept { return witnesses.epochs; }
     Word verifiedThrough() const noexcept { return lastVerifiedBoundary; }
     bool waitingForBody() const noexcept { return bodyWait.load() && ! bodyPress; }
     bool requiresWitness (Word serial) const noexcept
@@ -194,7 +195,7 @@ public:
     {
         std::lock_guard<std::mutex> lock (ownerService);
         if (retiring.load()) return true;
-        if (action->closed.load() || (repeatBoundary && ! continuous (repeatBoundary))) revoke();
+        if (action->closed.load() || (continuityBoundary && ! continuous (continuityBoundary))) revoke();
         if (bodyWait.load() && live())
         {
             const auto now = live_compare::callbackWallNanos();
@@ -240,7 +241,7 @@ public:
             || first < 0 || last <= first) return {};
         const auto observation = bank.observation (witnesses, static_cast<Word> (first),
             static_cast<Word> (last), live_compare::callbackWallNanos());
-        if (repeatBoundary && ! continuous (repeatBoundary)) { revoke(); return {}; }
+        if (continuityBoundary && ! continuous (continuityBoundary)) { revoke(); return {}; }
         if (observation == requiredObservation() && prepared.pair.pre.route == 1
             && prepared.pair.pre.topology && prepared.pair.pre.topology == prepared.pair.post.topology)
             lastVerifiedBoundary = static_cast<Word> (last);
@@ -272,7 +273,9 @@ public:
         }
         if (! node || ! live()) return {};
         auto successor = std::make_unique<ProductPair> (next, preToken, postToken, slot, bank, witnesses);
-        successor->bindRepeat (repeatBoundary);
+        // Carry the observation requirement through manual and automatic
+        // waits alike, without carrying a manual press to the next offer.
+        successor->bindContinuity (continuityBoundary ? continuityBoundary : static_cast<Word> (last));
         if (! successor->prepareBoth (std::move (node), action) || ! live()) return {};
         return successor;
     }
@@ -301,14 +304,22 @@ public:
             if (! live() || ! freshCallbacks (now) || ! correct
                 || (wait ? ! kirin_hypha_product_waiting (lifetime->owner.get())
                          : (pressSequence || ! sides[1].controlReady())))
+            {
                 readySince = 0;
+                // Only a never-started, unqualified offer may restart
+                // its observation timer after a break.
+                if (! pressSequence && ! continuityBoundary) witnesses.epochs = {};
+            }
             else
             {
                 if (! readySince || now < readyLast || now - readyLast >= 250000000)
-                    readySince = now;
+                {
+                    // Never short-circuit stop or tail release on a sampling race.
+                    readySince = bank.pin (witnesses) ? now : 0;
+                }
                 // A command may not bootstrap its own observation. The UI
                 // also checks continuous visibility for this generation.
-                out.ready = command == inspect || (readySince && now - readySince >= 1000000000);
+                out.ready = readySince && (command == inspect || now - readySince >= 1000000000);
                 readyLast = now;
             }
         }
@@ -325,7 +336,13 @@ public:
         if (token != postToken) return false;
         if (command == releaseTail) return sides[1].userAction (Action::releaseQuietTail, 0);
         if (command != press || ! seq || ! out.ready) return false;
-        if (repeatBoundary && ! continuous (repeatBoundary)) { revoke(); return false; }
+        if (! bank.pin (witnesses) || ! currentWitness (live_compare::callbackWallNanos()))
+        {
+            if (trip == WitnessObservation::unobserved) trip = WitnessObservation::invalid;
+            revoke();
+            return false;
+        }
+        if (continuityBoundary && ! continuous (continuityBoundary)) { revoke(); return false; }
         if (wait)
         {
             if (seq <= pressSequence || seq == UINT64_MAX || bodyPress) return false;

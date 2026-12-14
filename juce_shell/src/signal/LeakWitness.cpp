@@ -5,6 +5,7 @@ bool LeakWitness::bind (Word serial) noexcept
 {
     if (! serial || token.load() || writer.test_and_set()) return false;
     start.store (0); end.store (0); stamp.store (0); unsafeUntil.store (0);
+    interval.store (0);
     token.store (serial);
     writer.clear();
     return true;
@@ -27,18 +28,50 @@ void LeakWitness::observe (Word serial, const NativeBlockFacts& f, WitnessObserv
         const auto first = static_cast<Word> (f.render), last = first + f.frames;
         const auto previous = stamp.load();
         // A later fresh timestamp must not heal a missed interval.
-        if (! usable || ! previous || previous >= f.tick || f.tick - previous >= 100000000
-            || first != end.load())
+        const bool interrupted = ! usable || ! previous || previous >= f.tick || f.tick - previous >= 100000000
+            || first != end.load() || f.prepare != preparation || f.source != source
+            || f.position != stoppedAt;
+        if (interrupted)
         {
+            // A rewind can cover the same numeric frame range again. Keep a
+            // separate identity for each uninterrupted observation interval.
             start.store (usable ? first : 0);
             unsafeUntil.store (0);
         }
+        // Keep a heard block visible to the readiness check even when
+        // subsequent quiet samples arrive between two UI polls.
+        if (interrupted || input == WitnessObservation::heard)
+        {
+            if (interval.load() == UINT64_MAX) collision.store (serial);
+            else interval.fetch_add (1);
+        }
+        preparation = f.prepare;
+        source = f.source;
+        stoppedAt = f.position;
         if (usable && input == WitnessObservation::heard) unsafeUntil.store (last);
         end.store (usable ? last : 0);
         stamp.store (usable ? f.tick : 0);
         version.fetch_add (1);
     }
     writer.clear();
+}
+Word LeakWitness::epoch (Word serial) const noexcept
+{
+    const auto v = version.load(), e = interval.load();
+    return serial && v && ! (v & 1) && token.load() == serial && stamp.load()
+        && collision.load() != serial && version.load() == v ? e : 0;
+}
+bool WitnessBank::pin (Group& group) const noexcept
+{
+    for (const auto& key : group.observed)
+    {
+        if (key.first >= cells.size()) return false;
+        const auto e = cells[key.first].epoch (key.second);
+        auto& saved = group.epochs[key.first];
+        if (! e || (saved && saved != e)) return false;
+        saved = e;
+    }
+    return ! group.master || ! group.observed.empty();
 }
 // Present observers must have fresh, quiet input before any new command.
 WitnessObservation LeakWitness::current (Word serial, Word now) const noexcept
@@ -55,9 +88,11 @@ WitnessObservation WitnessBank::current (const Group& group, Word now) const noe
     auto result = group.master ? O::quiet : O::unobserved;
     for (const auto& key : group.observed)
     {
-        const auto reading = key.first < cells.size() ? cells[key.first].current (key.second, now) : O::invalid;
+        if (key.first >= cells.size()) { result = O::invalid; continue; }
+        const auto reading = cells[key.first].current (key.second, now);
         if (reading == O::heard) return O::heard;
-        if (reading != O::quiet) result = O::invalid;
+        if (reading != O::quiet || (group.epochs[key.first]
+            && group.epochs[key.first] != cells[key.first].epoch (key.second))) result = O::invalid;
     }
     return result;
 }
@@ -98,10 +133,11 @@ WitnessObservation WitnessBank::observation (const Group& group, Word from, Word
     auto result = group.master ? O::quiet : O::unobserved;
     for (const auto& key : group.observed)
     {
-        const auto value = key.first < cells.size()
-            ? cells[key.first].observation (key.second, from, until, now) : O::invalid;
+        if (key.first >= cells.size()) { result = O::invalid; continue; }
+        const auto value = cells[key.first].observation (key.second, from, until, now);
         if (value == O::heard) return O::heard;
-        if (value != O::quiet) result = O::invalid;
+        if (value != O::quiet || (group.epochs[key.first]
+            && group.epochs[key.first] != cells[key.first].epoch (key.second))) result = O::invalid;
     }
     return result;
 }
