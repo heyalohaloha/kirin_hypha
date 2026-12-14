@@ -113,6 +113,7 @@ private:
     }
     bool needPlayback() const noexcept
     {
+        if (state.awaitingAOutput) return true;
         if (state.phase == Phase::recovering && ! state.aOutputConfirmed) return true;
         return state.twoMix && ! state.hostLive
             && ((state.phase == Phase::matching && ! state.matchPaused) || state.reason == Reason::deadline);
@@ -147,7 +148,7 @@ private:
             const auto& s = row.state;
             const bool locked = side == 1 && ! s.twoMix;
             const bool lit = side == 1 ? s.twoMix && s.hearingApp
-                : side == 0 && ! s.hearingApp && s.hostLive
+                : side == 0 && ! s.hearingApp && s.hostLive && ! s.awaitingAOutput
                     && (s.phase != Phase::recovering || s.aOutputConfirmed);
             const auto box = getLocalBounds().toFloat().reduced (0.75f);
             const auto hue = side == 0 ? COL_FLORA_BR : COL_SPECTRUM_DELTA_BR;

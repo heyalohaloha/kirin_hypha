@@ -357,6 +357,36 @@ int main()
     rearm.chooseApp (false);
     rearm.chooseDifferentApp();
     if (! block (8, false) || rearm.observedOutputEpoch()) return 25;
+    // (f) Retiring a child must not stand in for a witnessed return to A.
+    // The old generation is still the one owed proof, even after Change.
+    for (auto action : { PostAppAction::stop, PostAppAction::returnToA, PostAppAction::change })
+    {
+        PostHelperRefCommands returningOwner;
+        const auto view = [&] { return returningOwner.snapshot (true, true, 0); };
+        if (returningOwner.request (PostAppAction::choose, id, verified).result != accepted
+            || view().awaitingAOutput
+            || returningOwner.request (action, id, verified).result != accepted
+            || ! view().awaitingAOutput) return 26;
+        const auto released = returningOwner.observe (id, Event::quiescent);
+        if (released.result != accepted || released.verifyForChange != (action == PostAppAction::change)
+            || view().phase != Snapshot::Phase::idle || ! view().awaitingAOutput) return 27;
+        if (released.verifyForChange
+            && (returningOwner.request (PostAppAction::choose, id + 1, verified).result != accepted
+                || view().generation != id + 1 || ! view().awaitingAOutput)) return 28;
+        returningOwner.observeReturnProof (id + 1, 19, 19, true);
+        returningOwner.observeReturnProof (id, 18, 19, true);
+        returningOwner.observeReturnProof (id, 19, 19, false);
+        returningOwner.observeReturnProof (id, 0, 0, true);
+        if (! view().awaitingAOutput || view().aOutputConfirmed) return 29;
+        returningOwner.observeReturnProof (id, 20, 20, true);
+        if (view().awaitingAOutput || view().aOutputConfirmed) return 30;
+        if (released.verifyForChange)
+        {
+            if (returningOwner.request (PostAppAction::stop, id + 1, verified).result != accepted) return 31;
+            returningOwner.observeReturnProof (id, 21, 21, true);
+            if (! view().awaitingAOutput) return 32;
+        }
+    }
     if (! verify (false, ordinary, true)) return 5;
     if (! reblock()) return 6;
     if (! productIngress()) return 7;

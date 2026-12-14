@@ -26,6 +26,7 @@ struct PostAppSnapshot
     std::int64_t selectedPid = 0;
     bool hostLive = false, dawSignal = false, appSignal = false;
     bool twoMix = true, matchPaused = false;
+    bool awaitingAOutput = false; // a display hint, never affirmative output evidence
 };
 
 constexpr PostAppSnapshot::Phase presentPostAppPhase(PostHelperLifecycle::Phase phase,

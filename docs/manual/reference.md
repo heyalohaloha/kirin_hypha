@@ -99,13 +99,15 @@ open, Hypha checks the listed songs ahead of a press, up to 8 songs and 1 GB. If
 matched, the current song keeps playing and the status line says why; the choice completes by itself when it can.
 Receiving or restoring settings never starts a role.
 
-**Compare your mix with another app.** If POST shows **Choose app** in REFERENCE, click it and
-choose the app you want to hear in the window that opens. Choosing an app doesn't start the comparison.
-Play your mix in the DAW and audio in the other app, then click **Start**. Wait for
-**Playing comparison audio.** Click **Stop** to return to your mix (A).
+**Compare your mix with another app.** Use POST on the full mix in **2MIX**. APP is unavailable
+in **TRACK**. In REFERENCE, play your mix and the other app, click **+** next to **DAW**, then
+choose the app. Keep both playing for about 10 seconds while Hypha matches the levels.
+When the ring fills, Hypha switches to the app. Click **DAW** or **APP** to switch back and
+forth without matching again. The lit side shows what you're hearing.
 
-If you can't select the app or start the comparison, read the message next to the controls. If you
-see "APP request not accepted. Try again.", check the current state and try the action again.
+Click **DAW** or leave REFERENCE during matching to cancel it. Click **APP** to start matching
+again with the same app. Use **▾** to choose another app or end the comparison. If **▶** appears
+next to **DAW**, start playback in the DAW. For **!**, hover over the button for details.
 Check that the app is still open and that audio capture is allowed. Protected audio cannot be compared.
 
 **Level matching.** B and V follow A: every second Hypha measures A's gated loudness over the last

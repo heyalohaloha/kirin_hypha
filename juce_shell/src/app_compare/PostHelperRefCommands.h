@@ -68,6 +68,7 @@ public:
             case PostAppAction::change:
                 if (outcome.phase == Phase::idle || outcome.phase == Phase::retiring)
                     return ignored(Request::busy);
+                awaitingAEpoch = currentEpoch;
                 changePending = true;
                 return apply(currentEpoch, Event::returnRequested);
             case PostAppAction::returnToA:
@@ -75,6 +76,7 @@ public:
                 changePending = false;
                 if (outcome.phase == Phase::idle || outcome.phase == Phase::retiring)
                     return ignored(Request::busy);
+                awaitingAEpoch = currentEpoch;
                 return apply(currentEpoch, action == PostAppAction::returnToA
                     ? Event::returnRequested : Event::stop);
         }
@@ -192,6 +194,16 @@ public:
     bool wantsApp() const noexcept { return appRequested; }
     bool listening() const noexcept { return outcome.phase == Phase::listening; }
 
+    // Only consume the processor's authenticated output stamp. This belongs
+    // to the retired choice, not the child (if any) active at delivery time.
+    void observeReturnProof(std::uint64_t aEpoch, std::uint64_t aCallback,
+                            std::uint64_t hostCallback, bool hostLive) noexcept
+    {
+        if (hostLive && aEpoch != 0 && aEpoch == awaitingAEpoch
+            && aCallback != 0 && aCallback == hostCallback)
+            awaitingAEpoch = 0;
+    }
+
     PostAppSnapshot snapshot(bool ownerAvailable, bool hostHeartbeatLive,
                              std::uint64_t callbackOutputEpoch) const noexcept
     {
@@ -207,6 +219,7 @@ public:
         view.matchPercent = listening() ? 100 : 0;
         view.selectedPid = choice.pid > 1 ? choice.pid : 0;
         view.hostLive = hostHeartbeatLive;
+        view.awaitingAOutput = awaitingAEpoch != 0;
         return view;
     }
 
@@ -214,6 +227,7 @@ private:
     Control lifecycle;
     Control::Outcome outcome {Phase::idle, Control::noAction, Control::Reason::none};
     std::uint64_t currentEpoch = 0;
+    std::uint64_t awaitingAEpoch = 0; // display only, independent of quiescence and begin()
     bool changePending = false, appRequested = true;
     SourceEvidence choice {};
 

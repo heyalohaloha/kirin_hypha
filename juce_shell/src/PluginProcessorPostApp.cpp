@@ -39,6 +39,11 @@ hypha::app_compare::PostAppRequestResult KirinHyphaProcessorBase::requestPostApp
             const bool returning = action == hypha::app_compare::PostAppAction::returnToA
                 || action == hypha::app_compare::PostAppAction::stop
                 || action == hypha::app_compare::PostAppAction::change;
+            // Reopening the picker is not proof of ordinary A. Preserve
+            // the previous request even if a mailbox snapshot was busy.
+            if (! returning && (before.awaitingAOutput
+                || before.phase == hypha::app_compare::PostAppSnapshot::Phase::hidden))
+                return result;
             postAppReturnRequested.store(0, std::memory_order_release);
             postAppReturnAfterCallback.store(hostProcessHeartbeatValue(), std::memory_order_relaxed);
             postAppReturnRequested.store(returning ? before.generation : 0, std::memory_order_release);
