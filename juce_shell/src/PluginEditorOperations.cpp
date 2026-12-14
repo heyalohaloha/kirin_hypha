@@ -25,6 +25,69 @@ namespace
         "Use as source PRE", "Passive A after PRE", "Passive B after POST",
         "Save passive settings / reset series", "Prepare next SIGNAL take",
         "Release SIGNAL output after quiet" };
+    constexpr const char* pressNames[] { "PRE", "A", "B", "703 Save", "704 Prepare", "Release" };
+
+    // Display only. Never feed the trace into role selection, service or release.
+    // A later controller transition supersedes it; a timer repaint does not.
+    void tracePress (juce::Label& label, const juce::String& status, const juce::String& event)
+    {
+        auto& props = label.getProperties();
+        const int n = int (props.getWithDefault ("u07qSerial", 0)) % 999 + 1;
+        props.set ("u07qSerial", n);
+        props.set ("u07qStatus", status);
+        // Keep an active warning first even when the host presents a narrow editor.
+        juce::String text = "U07Q | ";
+        const bool role = status == "U07Q | PRE" || status == "U07Q | Passive A" || status == "U07Q | Passive B";
+        const auto current = status.fromFirstOccurrenceOf ("U07Q | ", false, false);
+        if (! role && status != "U07Q | NOT FOR DISTRIBUTION") text << current << " | ";
+        text << n << " " << event;
+        if (role) text << " | " << current;
+        props.set ("u07qTrace", text);
+        label.setText (text, juce::dontSendNotification);
+        label.setTitle (text);
+    }
+
+    // The onClick closure owns this listener. Observe a real down even if the
+    // host cancels the click. Do not dispatch commands from a mouse event.
+    struct QualificationPress final : juce::MouseListener
+    {
+        QualificationPress (juce::TextButton& b, juce::Label& l, KirinHyphaProcessorBase& p, int i)
+            : button (b), label (l), processor (p), index (i) { button.addMouseListener (this, false); }
+        ~QualificationPress() override { button.removeMouseListener (this); }
+        void mouseDown (const juce::MouseEvent&) override
+        {
+            down = true;
+            tracePress (label, processor.qualification.status(), juce::String ("DOWN ") + pressNames[index]);
+        }
+        void mouseUp (const juce::MouseEvent&) override { down = false; }
+        const char* click() const { return down ? "DOWN+CLICK " : "CLICK "; }
+        juce::Component& button;
+        juce::Label& label;
+        KirinHyphaProcessorBase& processor;
+        int index;
+        bool down = false;
+    };
+
+    bool qualificationActionAllowed (bool post, int id)
+    {
+        return post ? (id >= 703 && id <= 704) : (id >= 700 && id <= 702);
+    }
+
+    juce::String qualificationResult (KirinHyphaProcessorBase& processor, juce::Label& label,
+                                      int id, const char* source)
+    {
+        const auto notice = processor.qualification.action (processor, id);
+        const auto status = processor.qualification.status();
+        juce::String event (source);
+        if (id != 703) event << pressNames[id - 700];
+        if (notice != status)
+        {
+            if (id != 703) event << ": ";
+            event << notice.fromFirstOccurrenceOf ("U07Q | ", false, false);
+        }
+        tracePress (label, status, event);
+        return notice;
+    }
 }
 
 void KirinHyphaEditor::setupQualification()
@@ -43,9 +106,12 @@ void KirinHyphaEditor::setupQualification()
         button.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff1a7463));
         button.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
         button.setTooltip (button.getButtonText());
+        auto press = std::make_shared<QualificationPress> (button, qualificationText, processorRef, index);
         if (index == 5)
         {
-            button.onClick = [this] {
+            button.onClick = [this, press] {
+                tracePress (qualificationText, processorRef.qualification.status(),
+                            juce::String (press->click()) + "Release");
                 using Action = hypha::signal_measure::NativeCallback::UserAction;
                 if (isPost && qualificationReleaseGeneration != 0
                     && qualificationReleaseGeneration == processorRef.signalUserGeneration())
@@ -53,7 +119,13 @@ void KirinHyphaEditor::setupQualification()
                                    observatoryView.measureFileModeGeneration());
             };
         }
-        else button.onClick = [this, index] { qualificationAction (700 + index); };
+        else button.onClick = [this, index, press] {
+            const int id = 700 + index;
+            if (! qualificationActionAllowed (isPost, id)) return;
+            const auto notice = qualificationResult (processorRef, qualificationText, id, press->click());
+            updateQualification();
+            showActionNotice (notice);
+        };
         addAndMakeVisible (button);
     }
     updateQualification();
@@ -61,8 +133,8 @@ void KirinHyphaEditor::setupQualification()
 
 void KirinHyphaEditor::qualificationAction (int id)
 {
-    if (isPost ? (id < 703 || id > 704) : (id < 700 || id > 702)) return;
-    const auto notice = processorRef.qualification.action (processorRef, id);
+    if (! qualificationActionAllowed (isPost, id)) return;
+    const auto notice = qualificationResult (processorRef, qualificationText, id, "MENU ");
     updateQualification(); // Busy or rejected requests must not latch the new role.
     showActionNotice (notice);
 }
@@ -70,10 +142,14 @@ void KirinHyphaEditor::qualificationAction (int id)
 void KirinHyphaEditor::updateQualification()
 {
     const auto status = processorRef.qualification.status();
-    if (qualificationText.getText() != status)
+    auto& props = qualificationText.getProperties();
+    if (props.getWithDefault ("u07qStatus", {}).toString() != status)
+        props.remove ("u07qTrace");
+    const auto heading = props.getWithDefault ("u07qTrace", status).toString();
+    if (qualificationText.getText() != heading)
     {
-        qualificationText.setText (status, juce::dontSendNotification);
-        qualificationText.setTitle (status);
+        qualificationText.setText (heading, juce::dontSendNotification);
+        qualificationText.setTitle (heading);
     }
     if (isPost)
     {

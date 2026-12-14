@@ -56,7 +56,11 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
 {
     auto& r = registry();
     std::lock_guard<std::mutex> guard (r.lock);
-    if (! registered || self.assigned || reserved() || pending.valid()) return "U07Q | Busy";
+    // Report the actual verdict of 703 without changing message (live state).
+    const auto refusal = [choice] (const char* reason) {
+        return juce::String (choice == 703 ? "U07Q | 703 NO: " : "U07Q | ") + reason;
+    };
+    if (! registered || self.assigned || reserved() || pending.valid()) return refusal ("Busy");
     if (! processor.isPostRole())
     {
         self.side.store (choice == 701 ? tapA : choice == 702 ? tapB : pre);
@@ -64,11 +68,11 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
         return message = choice == 701 ? "U07Q | Passive A" : choice == 702 ? "U07Q | Passive B" : "U07Q | PRE";
     }
     const auto time = now();
-    if (revision.load() != seen || self.version.empty()) return "U07Q | No current host identity";
+    if (revision.load() != seen || self.version.empty()) return refusal ("No current host identity");
     Format shapes[count] {};
     Word render[count] {};
-    if (! self.passive.read (shapes[post], time, render[post])) return "U07Q | No fresh callback";
-    if (! root().createDirectory().wasOk()) return "U07Q | Documents unavailable";
+    if (! self.passive.read (shapes[post], time, render[post])) return refusal ("No fresh callback");
+    if (! root().createDirectory().wasOk()) return refusal ("Documents unavailable");
     if (choice == 703)
     {
         session.reset();
@@ -79,7 +83,7 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
         data.getDynamicObject()->setProperty ("tone", false);
         data.getDynamicObject()->setProperty ("peak_dbfs", -20);
         return writeJson (root().getChildFile ("observed.json"), data)
-            ? "U07Q | observed.json saved" : "U07Q | Write failed";
+            ? juce::String ("U07Q | 703 OK: observed.json saved") : refusal ("Write failed");
     }
     if (choice != 704 || stage >= 7 || processor.outputStates() != 0
         || ! processor.localBlindPairBinding (pair)) return "U07Q | Check pair or output";
