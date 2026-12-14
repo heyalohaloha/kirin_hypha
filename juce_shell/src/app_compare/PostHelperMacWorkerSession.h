@@ -380,6 +380,8 @@ public:
         using Control = PostHelperLifecycle;
         if (quiescencePublished || ! pollOwnedQuiescence(callbackFenced))
             return {};
+        // Quiescence frees this session, not the command owner's pending
+        // DAW display hint. That survives child.reset() and a later picker.
         const auto step = owner.observe(epoch, Control::Event::quiescent);
         if (step.result != PostAppRequestResult::accepted || step.effect.phase != Control::Phase::idle)
             return {};

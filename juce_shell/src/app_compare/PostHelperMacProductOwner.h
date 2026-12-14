@@ -46,6 +46,11 @@ public:
         const auto candidate = lastEpoch == UINT64_MAX ? 0 : lastEpoch + 1;
         servicePostHelperControlRequest(mailbox, commands, *this, mailboxOwner, candidate,
                                        PostHelperBundleAdmission::verified);
+        // Keep observing after releasing the child, including while a new
+        // picker is opening. Only an ordinary A stamp can remove the hint.
+        if (facts.ordinaryA.output == PostHelperAReturnWitness::Output::ordinaryUnityPostA)
+            commands.observeReturnProof(facts.ordinaryA.epoch, facts.ordinaryA.callback,
+                                        facts.hostCallback, facts.hostLive);
         // Dispatch may revoke a failed effect even in this same turn.
         // Do not process a previously valid child after that revocation.
         if (! mailbox.ownsVerifiedGeneration(mailboxOwner))
