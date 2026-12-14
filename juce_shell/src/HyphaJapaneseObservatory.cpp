@@ -140,6 +140,8 @@ const Entry entries[] = {
     { "Enlarge the window to see HARMONICS", u8"倍音を見るには、画面を広げてください" },
     { u8"HARMONICS · dBc", u8"倍音 · dBc" },
     { u8"RESPONSE · PRE / POST dBFS", u8"周波数応答 · PRE / POST dBFS" },
+    { u8"INPUT · dBFS", u8"入力 · dBFS" },
+    { u8"OUTPUT · dBFS", u8"出力 · dBFS" },
     { "RESULT PENDING", u8"測定結果を確定中" },
     { u8"POST − PRE · LU", u8"POST − PRE · LU" },
     { "Enlarge the window to see the SOUND plot", u8"SOUNDのグラフを見るには、画面を広げてください" },

@@ -37,7 +37,7 @@ void paintSignal (juce::Graphics& g, const presentation::Context& c, const Signa
         for (int i = 0; i < 8; ++i)
             g.drawText (MeasureLayout::displayFamily (MeasureLayout::familyAt (i)), layout.familyRow (i),
                         juce::Justification::centred, false);
-        text_style::draw (g, caption.isEmpty() ? juce::String ("SIGNAL measurement is not ready") : caption,
+        text_style::draw (g, caption.isEmpty() ? juce::String ("SIGNAL measurement is not ready") : displaySigns (caption),
                           layout.planPlot(), c, typography::TextRole::status,
                           juce::Justification::centred, 2);
         return;
@@ -60,7 +60,7 @@ void paintSignal (juce::Graphics& g, const presentation::Context& c, const Signa
     for (int db = 0; db >= floorDb; db -= 12)
     {
         line (g, { x (0), y (db) }, { x (1), y (db) }, grid);
-        label (g, c, juce::String (db), { chart.getX() - 41, int (y (db)) - 9, 34, 18 },
+        label (g, c, number (db, 0), { chart.getX() - 41, int (y (db)) - 9, 34, 18 },
                muted, 13, juce::Justification::centredRight);
     }
     double total = 0, elapsed = 0;

@@ -1,5 +1,6 @@
 // Included once by HyphaMeasurePainter.cpp (shared product and headless renderer).
 #include "MeasureLayout.h"
+#include "../HyphaDisplayNumber.h"
 #include "../HyphaTextStyle.h"
 #include "../HyphaLanguage.h"
 #include <array>
@@ -18,6 +19,16 @@ juce::String localStatus (const juce::String& text)
             return i18n::tr (key) + text.substring (key.length());
     return text;
 }
+// Numeric tokens only: preserve identifiers, wave names such as 2-TONE and saved values.
+juce::String displaySigns (const juce::String& raw)
+{
+    auto out = raw;
+    for (int at = raw.indexOfChar ('-'); at >= 0; at = raw.indexOfChar (at + 1, '-'))
+        if ((at == 0 || juce::String (" ([=:<>/").containsChar (raw[at - 1]))
+            && juce::CharacterFunctions::isDigit (raw[at + 1]))
+            out = out.replaceSection (at, 1, display_number::withMinus ("-"));
+    return out;
+}
 void label (juce::Graphics& g, const presentation::Context& c, const juce::String& text,
             Box bounds, juce::Colour ink, float size, juce::Justification align = juce::Justification::centredLeft)
 {
@@ -25,7 +36,7 @@ void label (juce::Graphics& g, const presentation::Context& c, const juce::Strin
     g.setColour (ink);
     g.setFont (labelFont (c, typography::TextRole::readout, typography::Composition::visualization)
                .withHeight (juce::jmax (12.0f, size)));
-    text_style::drawEllipsized (g, text, bounds, align);
+    text_style::drawEllipsized (g, displaySigns (text), bounds, align);
 }
 void surface (juce::Graphics& g, Box r)
 {
@@ -37,7 +48,7 @@ juce::String number (double value, int decimals = 1)
 {
     if (! std::isfinite (value)) return juce::String::fromUTF8 (u8"—");
     if (std::abs (value) < 0.5 * std::pow (10.0, -decimals)) value = 0.0;
-    return juce::String (value, decimals);
+    return display_number::withMinus (juce::String (value, decimals));
 }
 void line (juce::Graphics& g, Dot a, Dot b, juce::Colour colour, float width = 1.0f)
 {
@@ -94,7 +105,7 @@ void terrain (juce::Graphics& g, const presentation::Context& c, const AutoSnaps
         const auto left = axis (20, level);
         line (g, left, axis (20000, level), grid.withAlpha (0.7f));
         if (level % 12 == 0)
-            label (g, c, juce::String (level), { int (left.x) - 41, int (left.y) - 9, 35, 18 },
+            label (g, c, number (level, 0), { int (left.x) - 41, int (left.y) - 9, 35, 18 },
                    muted, 13, juce::Justification::centredRight);
     }
     for (const int hz : { 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 })

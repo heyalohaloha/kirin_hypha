@@ -16,18 +16,14 @@ struct FrequencyScale
         return float (axes.getX()) + float (fraction) * float (axes.getWidth());
     }
     float y (double value, double extent) const
-    {
-        return float (axes.getCentreY()) - float (value / extent) * float (axes.getHeight() / 2);
-    }
+    { return float (axes.getCentreY()) - float (value / extent) * float (axes.getHeight() / 2); }
 };
 bool inRange (const SampleBin& p, bool linear = false)
 {
     return p.coherent && p.missingReason.isEmpty() && std::isfinite (p.x) && (linear ? std::abs (p.x) <= 1.e8 : p.x >= 20. && p.x <= 20000.);
 }
 bool validValue (const std::optional<double>& v)
-{
-    return v && std::isfinite (*v) && std::abs (*v) < 1.e12;
-}
+{ return v && std::isfinite (*v) && std::abs (*v) < 1.e12; }
 double tickExtent (double peak)
 {
     const double target = std::max (1.e-6, peak * 1.04 / 3.);
@@ -74,9 +70,13 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
                      const ResultSeries& series, Box area, double sharedAbs = 0., double sharedDelta = 0.)
 {
     surface (g, area);
-    FrequencyScale scale { area.reduced (60, 25) };
-    if (scale.axes.getWidth() < 150 || scale.axes.getHeight() < 60) return;
     const bool isStatic = series.metric == Metric::staticDb;
+    FrequencyScale scale { area.withTrimmedBottom (isStatic ? 19 : 0).reduced (60, 25) };
+    if (scale.axes.getWidth() < 150 || scale.axes.getHeight() < 60) return;
+    if (isStatic) {
+        label (g, c, i18n::tr (juce::String::fromUTF8 (u8"INPUT · dBFS")), area.removeFromBottom (19), muted, 12, juce::Justification::centred);
+        label (g, c, i18n::tr (juce::String::fromUTF8 (u8"OUTPUT · dBFS")), area.withHeight (16).reduced (5, 0), gold, 12, juce::Justification::centredRight);
+    }
     const bool level = isStatic || series.metric == Metric::envelopeDb;
     scale.linear = series.metric == Metric::impulse || level;
     if (scale.linear)
@@ -136,7 +136,7 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
     }
     if (scale.linear)
     {
-        const auto xUnit = isStatic ? " dBFS" : " ms";
+        const auto xUnit = isStatic ? "" : " ms";
         const int ticks = isStatic && scale.last - scale.first <= 96. ? std::max (1, int (std::round ((scale.last - scale.first) / 12.))) : 4;
         for (int i = 0; i <= ticks; ++i)
         {
