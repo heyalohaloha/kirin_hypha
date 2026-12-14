@@ -70,6 +70,7 @@ public:
     void observeHost (PostAppHostFacts facts) noexcept override
     {
         host = facts;
+        commands.observeReturnProof (host.aEpoch, host.aCallback, host.hostCallback, host.hostLive);
         try { advance(); }
         catch (...) { fail (Event::launchFailed); }
     }
