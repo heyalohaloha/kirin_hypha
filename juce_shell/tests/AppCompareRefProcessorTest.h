@@ -160,21 +160,21 @@ inline void verifyInterruptedMatch()
     if (route.matchPercent() != 20) throw std::runtime_error ("APP missing initial pairs");
     now += std::chrono::seconds (61);
     for (int i = 0; i < 150; ++i) send (0.f, false, Status::pending);
-    if (route.matchPercent() != 20 || route.dawSignal() || ! route.appSignal())
-        throw std::runtime_error ("APP matching advanced without DAW");
+    if (route.matchPercent() != 21 || route.dawSignal() || ! route.appSignal())
+        throw std::runtime_error ("APP-only input must advance the APP counter by two ticks");
     for (int i = 0; i < 150; ++i) send (.0625f, false, Status::pending, true);
-    if (route.matchPercent() != 20 || ! route.dawSignal() || route.appSignal())
-        throw std::runtime_error ("APP matching advanced without app");
+    if (route.matchPercent() != 22 || ! route.dawSignal() || route.appSignal())
+        throw std::runtime_error ("DAW-only interval did not add two DAW ticks");
     for (int i = 0; i < 750; ++i) send (.0625f, false, Status::pending);
-    if (route.matchPercent() != 30) throw std::runtime_error ("APP lost valid pairs on pause");
+    if (route.matchPercent() != 32) throw std::runtime_error ("APP lost valid pairs on pause");
     pending->selectReferenceA (false);
     pending->setReferenceViewPresented (false, &editor);
     for (int i = 0; i < 100; ++i) send (.0625f, false, Status::pending);
-    if (route.matchPercent() != 30 || ! route.wantsApp()) throw std::runtime_error ("APP hidden partial changed");
+    if (route.matchPercent() != 32 || ! route.wantsApp()) throw std::runtime_error ("APP hidden partial changed");
     pending->setReferenceViewPresented (true, &replacement);
     pending->setReferenceViewPresented (false, &editor);
     for (int i = 0; i < 750; ++i) send (.0625f, false, Status::pending);
-    if (route.matchPercent() != 40) throw std::runtime_error ("APP failed to resume after leaving REF");
+    if (route.matchPercent() != 42) throw std::runtime_error ("APP failed to resume after leaving REF");
     // (d) No editor refresh, worker turn or audio callback between the
     // context changes: the setter itself must cancel the partial window.
     pending->setMeterContextPreference (meter_context::MeterContext::trackStem, false);
@@ -192,19 +192,21 @@ inline void verifyInterruptedMatch()
     send (.0625f, false, Status::pending);
     if (route.matchPercent() != 0) throw std::runtime_error ("APP initial pairs retained");
     route.chooseApp (true);
-    for (int i = 1; i < ticks; ++i)
+    // A live APP tick also arrives while DAW is below gate, replacing 75 paired callbacks.
+    for (int i = 1; i < ticks - 75; ++i)
     {
         if (i == 3751)
         {
             now += std::chrono::seconds (70);
-            for (int j = 0; j < ticks / 2; ++j) send (.75f, false, Status::pending, true);
-            if (route.matchPercent() != 50 || route.appSignal() || ! route.dawSignal())
-                throw std::runtime_error ("APP five silent seconds must not add loud DAW to the match");
+            // Keep the DAW reference level constant while it finishes first.
+            for (int j = 0; j < ticks / 2; ++j) send (.125f, false, Status::pending, true);
+            if (route.matchPercent() != 75 || route.appSignal() || ! route.dawSignal())
+                throw std::runtime_error ("DAW must finish independently during APP silence");
             for (int j = 0; j < 75; ++j) send (.75f, false, Status::pending, false, true);
-            if (route.matchPercent() != 50 || route.appSignal())
+            if (route.matchPercent() != 75 || route.appSignal())
                 throw std::runtime_error ("APP nonzero E below absolute gate");
             for (int j = 0; j < 75; ++j) send (.000001f, false, Status::pending);
-            if (route.matchPercent() != 50 || route.dawSignal() || ! route.appSignal())
+            if (route.matchPercent() != 75 || route.dawSignal() || ! route.appSignal())
                 throw std::runtime_error ("APP nonzero A below absolute gate");
         }
         send (.125f, false, Status::pending);
