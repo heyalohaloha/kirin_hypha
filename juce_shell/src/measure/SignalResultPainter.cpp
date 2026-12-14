@@ -429,14 +429,10 @@ bool paintSeries (juce::Graphics& g, const presentation::Context& c, const Signa
     const auto& s = snap.results[snap.resultIndex()];
     if (! s.matches (snap.selection) || ! s.supportsPlot()) return false;
     auto head = layout.header;
-    if (! snap.phaseComparison && s.metric == Metric::load)
-        return measuredLoad (g, c, snap, layout);
-    if (! snap.phaseComparison && s.metric == Metric::decay)
-        return measuredDecay (g, c, snap, layout);
-    if (! snap.phaseComparison && s.metric == Metric::loopback)
-        return measuredLoopback (g, c, snap, layout);
-    if (! snap.phaseComparison && s.metric == Metric::loudness)
-        return measuredLoudness (g, c, snap, layout);
+    if (! snap.phaseComparison && s.metric == Metric::load) return measuredLoad (g, c, snap, layout);
+    if (! snap.phaseComparison && s.metric == Metric::decay) return measuredDecay (g, c, snap, layout);
+    if (! snap.phaseComparison && s.metric == Metric::loopback) return measuredLoopback (g, c, snap, layout);
+    if (! snap.phaseComparison && s.metric == Metric::loudness) return measuredLoudness (g, c, snap, layout);
     if (! snap.phaseComparison && s.metric == Metric::stereo)
         return measuredMatrix (g, c, snap, layout);
     if (! snap.phaseComparison && (s.metric == Metric::aliasDbc || (s.metric == Metric::harmonicDbc && s.band == "SWEEP")))
@@ -468,7 +464,11 @@ bool paintSeries (juce::Graphics& g, const presentation::Context& c, const Signa
     const double factor = phase ? 180. / juce::MathConstants<double>::pi : 1.;
     label (g, c, juce::String (heading) + juce::String::fromUTF8 (u8"  ·  ") + shown, head.removeFromLeft (envelope ? 236 : 178), gold, 16);
     if (hasMeasuredDelta (s)) label (g, c, juce::String::fromUTF8 (u8"Δ  ·  ") + deltaUnit, head.removeFromRight (layout.rail.getWidth()), cyan, 14);
-    label (g, c, s.reference + "  " + s.band, head, muted, 13, juce::Justification::centred);
+    auto legend = s.reference + "  " + s.band;
+    const double upperHz = std::min (20000., snap.selection.sampleRate * 0.5);
+    if (harmonic && s.reference == "THD" && s.band == "LEVEL x FREQ")
+        legend += juce::String::fromUTF8 (u8"    ≤ ") + number (upperHz, upperHz == std::floor (upperHz) ? 0 : 1) + " Hz";
+    label (g, c, legend, head, muted, 13, juce::Justification::centred);
     frequencyCurve (g, c, s, layout.main);
     const auto& p = s.bins[s.focus];
     const auto read = [&] (const std::optional<double>& v, bool delta) {
