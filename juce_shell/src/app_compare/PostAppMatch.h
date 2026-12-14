@@ -37,7 +37,7 @@ public:
             a.reset(epoch);
             e.reset(epoch);
             plan = {};
-            ticks = 0;
+            dawTicks = appTicks = 0;
             clearTick();
             result = Result::pending;
             published = false;
@@ -67,21 +67,29 @@ public:
                 pos += count;
                 if (filled != tick) continue;
                 const bool hasA = audible(da.data()), hasE = audible(app.data());
-                if (hasA && hasE)
+                // Count each side once per complete 100 ms transport block.
+                // A silence flag is not permission to invent a missing block.
+                // Keep the first finished window fixed while its peer catches up.
+                // If the full plan failed the REF gate, retain rolling recovery.
+                const bool retry = dawTicks == matchWindowTicks && appTicks == matchWindowTicks;
+                const auto feed = [this, tick, retry] (RefMeasurement& meter, const float* pcm,
+                                                       bool present, unsigned& accepted)
                 {
-                    // RefMeasurement accepts up to 4096 frames per push.
+                    if (! present || (accepted == matchWindowTicks && ! retry)) return true;
                     for (int off = 0; off < tick; off += 4096)
                     {
                         const auto n = std::min(4096, tick - off);
-                        if (! a.push(da.data() + off * channels, n, rate, channels, epoch)
-                            || ! e.push(app.data() + off * channels, n, rate, channels, epoch))
-                        { clearTick(); result = Result::failed; return; }
+                        if (! meter.push(pcm + off * channels, n, rate, channels, epoch)) return false;
                     }
-                    if (ticks < matchWindowTicks) ++ticks;
-                }
+                    if (accepted < matchWindowTicks) ++accepted;
+                    return true;
+                };
+                if (! feed(a, da.data(), hasA, dawTicks) || ! feed(e, app.data(), hasE, appTicks))
+                { clearTick(); result = Result::failed; return; }
                 clearTick();
-                route.noteMatchTick(hasA, hasE, ticks);
-                if (! hasA || ! hasE || ticks < matchWindowTicks) continue;
+                route.noteMatchTick(hasA, hasE, (dawTicks + appTicks) / 2);
+                if (dawTicks != matchWindowTicks || appTicks != matchWindowTicks || (! hasA && ! hasE))
+                    continue;
                 plan = planMatch(a.facts(), e.facts(), epoch);
                 if (admissiblePlan(plan, epoch)) result = Result::matched;
             }
@@ -102,10 +110,10 @@ private:
     MatchPlan plan {};
     // A pair is held on the worker only until the same 100 ms decision.
     // Independent zero-state K filters keep a loud predecessor's tail out
-    // of a silent tick. Only accepted, complete pairs feed the REF meters.
+    // of a silent tick. Each REF meter receives its own complete audible ticks.
     reference_audition::KWeighting weighting;
     std::vector<float> da, app; // allocated once per worker, never on the render thread
-    unsigned ticks = 0;
+    unsigned dawTicks = 0, appTicks = 0;
     int rate = 0, channels = 0, filled = 0;
     void clearTick() noexcept
     {
