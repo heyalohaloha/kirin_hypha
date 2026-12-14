@@ -95,6 +95,11 @@ void KirinHyphaEditor::setupQualification()
     qualificationText.setColour (juce::Label::backgroundColourId, juce::Colour (0xff15202d));
     qualificationText.setColour (juce::Label::textColourId, juce::Colour (0xffebf3ff));
     addAndMakeVisible (qualificationText);
+    // Identify the qualification build without fabricating a press or hiding warnings.
+    const auto initialStatus = processorRef.qualification.status();
+    auto& props = qualificationText.getProperties();
+    props.set ("u07qStatus", initialStatus);
+    props.set ("u07qTrace", initialStatus + " | CLICK-ON-DOWN");
     constexpr int count = 3;
     for (int i = 0; i < count; ++i)
     {
@@ -106,7 +111,13 @@ void KirinHyphaEditor::setupQualification()
         button.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff1a7463));
         button.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
         button.setTooltip (button.getButtonText());
-        auto press = std::make_shared<QualificationPress> (button, qualificationText, processorRef, index);
+        // JUCE calls Button::mouseDown before mouse listeners. A later DOWN
+        // trace would overwrite the onClick verdict. Keep Prepare and Release on UP.
+        std::shared_ptr<QualificationPress> press;
+        if (index <= 3)
+            button.setTriggeredOnMouseDown (true);
+        else
+            press = std::make_shared<QualificationPress> (button, qualificationText, processorRef, index);
         if (index == 5)
         {
             button.onClick = [this, press] {
@@ -122,7 +133,8 @@ void KirinHyphaEditor::setupQualification()
         else button.onClick = [this, index, press] {
             const int id = 700 + index;
             if (! qualificationActionAllowed (isPost, id)) return;
-            const auto notice = qualificationResult (processorRef, qualificationText, id, press->click());
+            const auto notice = qualificationResult (processorRef, qualificationText, id,
+                                                     press ? press->click() : "CLICK-ON-DOWN ");
             updateQualification();
             showActionNotice (notice);
         };
