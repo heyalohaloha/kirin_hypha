@@ -18,7 +18,7 @@ pub(super) fn sweep(
     out: &mut ResultPoint,
     runs: &[Take; 3],
     gains: &[RepeatedGain],
-    trace: &Option<Vec<[Option<f64>; 3]>>,
+    trace: &Option<Vec<[Option<f64>; 4]>>,
     lag: f64,
 ) -> Option<()> {
     let df = runs[0].bins().get(1)?.hz;
@@ -57,11 +57,16 @@ pub(super) fn sweep(
     }
     // Trace and frequency x are distinct axes. No fictitious silence before arrival.
     if let Some(trace) = trace {
-        for (row, [x, v, decay]) in out.curve.iter_mut().zip(trace) {
+        for (row, [x, v, decay, envelope]) in out.curve.iter_mut().zip(trace) {
             if let (Some(t), Some(y)) = (x, v) {
                 row[0] += 4.;
                 row[5] = *t;
                 row[6] = *y;
+                // Column 2 of a sweep is the envelope, never pink coherence.
+                if let Some(e) = envelope.filter(|e| e.is_finite() && *e >= 0.) {
+                    row[0] += 16.;
+                    row[2] = e;
+                }
                 if let Some(d) = decay {
                     row[0] += 8.;
                     row[10] = *d;

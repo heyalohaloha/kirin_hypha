@@ -52,6 +52,45 @@ inline void qualify (measure_face::AutoSnapshot& out)
     else { out.rows[1].origin = {}; out.rows[0].origin = {}; }
     if (n < 31 && out.rows[1].state.isEmpty()) out.rows[1].state = "PARTIAL";
 }
+// Pink owns H1; the sweep can use gamma as a quality mask, never as
+// permission to stamp a Pink result with a different receipt.
+inline void pinkSeries (const measure_face::AutoSnapshot& source, measure_face::SignalSnapshot& signal, const Data& pink)
+{
+    using namespace measure_face;
+    const auto& plan = signal.selection;
+    if (! pink.selectable() || pink.selection.recipeCode != 13 || plan.recipeCode != 13
+        || ! plan.locked || plan.edited || ! pink.trial || pink.spectrum.size() != 32
+        || plan.origin.run != source.run || ! (plan.origin == pink.selection.origin)
+        || plan.plan != pink.selection.plan || plan.repeats != 3 || ! plan.usable()
+        || plan.segments[plan.focus].wave != Wave::pink
+        || plan.segments[plan.focus].frames != 4ULL * plan.sampleRate) return;
+    ResultSeries line;
+    line.origin = plan.origin; line.plan = plan.plan;
+    line.trial = pink.trial; line.revision = source.revision;
+    line.metric = Metric::responseDb; line.unit = "dB";
+    line.reference = "H1"; line.band = plan.segments[plan.focus].channel;
+    for (std::size_t i = 0; i < 31; ++i)
+    {
+        const auto& z = pink.spectrum[i];
+        if (! has (z, 1) || ! std::isfinite (z[1]) || z[1] <= 0
+            || (! line.bins.empty() && z[1] <= line.bins.back().x)) return;
+        SampleBin bin;
+        bin.x = z[1];
+        bin.coherent = has (z, 48) && z[2] >= 0.9 && z[2] <= 1. && std::isfinite (z[9])
+            && z[1] <= plan.sampleRate / 2.;
+        if (bin.coherent)
+        {
+            bin.post = z[9];
+            if (! line.qualified) line.focus = line.bins.size();
+            line.qualified = true;
+        }
+        else if (has (z, 16) && z[2] >= 0. && z[2] < 0.9)
+            bin.missingReason = juce::String::fromUTF8 (u8"LOW COHERENCE  γ² ") + juce::String (z[2], 3);
+        else bin.missingReason = "NO QUALIFIED RESPONSE";
+        line.bins.push_back (std::move (bin));
+    }
+    if (line.matches (plan)) signal.results.push_back (std::move (line));
+}
 inline void expose (const measure_face::AutoSnapshot& source, measure_face::SignalSnapshot& signal,
                     const Data& a)
 {
@@ -70,7 +109,7 @@ inline void expose (const measure_face::AutoSnapshot& source, measure_face::Sign
         line.revision = source.revision;
         line.metric = metric;
         line.unit = unit;
-        line.reference = column == 8 ? "RAW" : (column == 9 ? "H1" : juce::String::fromUTF8 (u8"ALIGNED τ"));
+        line.reference = column == 8 ? "RAW" : (column == 2 ? "ENVELOPE" : juce::String::fromUTF8 (u8"ALIGNED τ"));
         line.band = plan.segments[plan.focus].channel;
         for (std::size_t i = 0; i < (timeDomain ? 32u : 31u); ++i)
         {
@@ -82,6 +121,7 @@ inline void expose (const measure_face::AutoSnapshot& source, measure_face::Sign
                 if (! has (s, 4)) break;
                 bin.x = s[5];
                 bin.coherent = (metric != Metric::decay || has (s, 8)) && std::isfinite (s[column]);
+                if (column == 2) bin.coherent = bin.coherent && has (s, 16) && s[2] >= 0.;
                 if (! bin.coherent) bin.missingReason = "BELOW FLOOR";
             }
             else
@@ -89,11 +129,6 @@ inline void expose (const measure_face::AutoSnapshot& source, measure_face::Sign
                 if (! has (z, 1)) return;
                 bin.x = has (s, 1) ? s[1] : z[1];
                 bin.coherent = stable (s, z, plan.sampleRate / 131072.);
-                if (column == 9)
-                {
-                    bin.x = z[1];
-                    bin.coherent = bin.coherent && has (z, 32) && std::isfinite (z[9]);
-                }
                 if (! bin.coherent)
                 {
                     bin.missingReason = "NO QUALIFIED RESPONSE";
@@ -104,7 +139,7 @@ inline void expose (const measure_face::AutoSnapshot& source, measure_face::Sign
             if (! std::isfinite (bin.x) || (! line.bins.empty() && bin.x <= line.bins.back().x)) return;
             if (bin.coherent)
             {
-                bin.post = column == 9 ? z[9] : s[column];
+                bin.post = s[column];
                 if (! line.qualified) line.focus = line.bins.size();
                 line.qualified = true;
             }
@@ -115,9 +150,9 @@ inline void expose (const measure_face::AutoSnapshot& source, measure_face::Sign
     append (Metric::phaseRad, "rad", 3, false);
     append (Metric::delayMs, "ms", 4, false);
     append (Metric::impulse, "FS", 6, true);
+    append (Metric::impulse, "FS", 2, true);
     append (Metric::phaseRad, "rad", 8, false);
     append (Metric::responseDb, "dB", 7, false);
-    append (Metric::responseDb, "dB", 9, false);
     append (Metric::decay, "dB", 10, true);
 }
 

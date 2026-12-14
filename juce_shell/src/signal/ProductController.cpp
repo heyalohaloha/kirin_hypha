@@ -91,16 +91,11 @@ void exposeStaticSeries (const hypha::measure_face::AutoSnapshot& source,
     using namespace hypha::measure_face;
     signal.results.clear();
     auto& plan = signal.selection;
-    if (plan.recipeCode == 23 && ! plan.edited && plan.locked && source.revision)
-    {
-        const auto* sweep = source.lookup (plan.origin);
-        if (sweep && sameSelection (plan, sweep->selection))
-            hypha::signal_product::spectral::expose (source, signal, *sweep);
-        return;
-    }
     if (plan.edited || ! plan.locked || ! source.revision) return;
     const auto* selected = source.lookup (plan.origin);
     if (! selected || ! sameSelection (plan, selected->selection) || ! selected->trial) return;
+    if (plan.recipeCode == 23) return hypha::signal_product::spectral::expose (source, signal, *selected);
+    if (plan.recipeCode == 13) return hypha::signal_product::spectral::pinkSeries (source, signal, *selected);
     if (plan.recipeCode == 10) return hypha::signal_product::measured::roundtrip (source, signal, *selected);
     if (plan.recipeCode >= 40 && plan.recipeCode <= 42) return hypha::signal_product::measured::residualSeries (source, signal, *selected);
     if (plan.recipeCode == 11) return hypha::signal_product::measured::levelGrid (source, signal, *selected);
@@ -492,6 +487,7 @@ bool KirinHyphaProcessorBase::readProductSnapshots (
     if (! messageThread() || role != Role::Post || productReadRevision == productSnapshot.automatic.revision)
         return false;
     automatic = productSnapshot.automatic;
+    hypha::signal_product::resultLinks (automatic, exposeStaticSeries);
     signal = productSnapshot.signal;
     productReadRevision = automatic.revision;
     return true;

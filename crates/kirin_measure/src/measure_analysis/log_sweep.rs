@@ -262,7 +262,7 @@ impl Separated {
         }
         Some(())
     }
-    pub fn aligned_trace(&self) -> Option<Vec<[Option<f64>; 3]>> {
+    pub fn aligned_trace(&self) -> Option<Vec<[Option<f64>; 4]>> {
         let n = self.linear.len();
         let midpoint = n / 2;
         let window = time_response::impulse_response(&self.linear, self.fs, (self.fs * 0.001).ceil() as usize).ok()?;
@@ -293,6 +293,7 @@ impl Separated {
                 Some((j as f64 - midpoint as f64) * 1000. / self.fs),
                 Some(*self.linear.get(j)?),
                 db,
+                window.envelope.get(j).copied(),
             ]);
         }
         Some(out)

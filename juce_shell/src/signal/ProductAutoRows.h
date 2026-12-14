@@ -276,4 +276,52 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
     }
     return true;
 }
+
+// This is a display copy only. Never expand the six live state-machine
+// slots (which keep accepting further observations during a run).
+inline void resultLinks (measure_face::AutoSnapshot& view,
+                         void (*expose) (const measure_face::AutoSnapshot&, measure_face::SignalSnapshot&))
+{
+    using namespace measure_face;
+    if (view.stage != SessionStage::complete || ! view.revision || ! view.run || view.rows.size() != 6
+        || ! view.measured || view.measured > view.decided) return;
+    for (const auto& p : view.points)
+    {
+        const auto& plan = p.selection;
+        if (! p.trial || ! p.selectable() || ! plan.locked || plan.edited) continue;
+        juce::String title;
+        switch (plan.recipeCode)
+        {
+            case 10: title = "SYNC"; break;
+            case 13: title = "H1"; break;
+            case 19: title = "STEP"; break;
+            case 21: title = "RMS"; break;
+            case 23: title = "SWEEP"; break;
+            case 25: title = "HARMONIC SWEEP"; break;
+            case 26: title = "BURST"; break;
+            case 40: title = "SMPTE"; break;
+            case 41: title = "TWIN"; break;
+            case 42: title = "FOLD"; break;
+            default: continue;
+        }
+        if (view.lookup (plan.origin) != &p
+            || std::any_of (view.rows.begin(), view.rows.end(), [&] (const auto& r) { return r.origin == plan.origin; }))
+            continue;
+        SignalSnapshot selected;
+        selected.selection = plan;
+        expose (view, selected);
+        if (selected.results.empty()) continue;
+        const auto& line = selected.results.front();
+        if (! line.matches (plan) || line.trial != p.trial || line.revision != view.revision) continue;
+        const auto& focus = line.bins[line.focus];
+        if (! focus.coherent || focus.missingReason.isNotEmpty() || ! focus.post || ! std::isfinite (*focus.post)) continue;
+        InventoryEntry link;
+        link.origin = plan.origin;
+        link.title = title;
+        if (plan.recipeCode == 10) link.state = "UNCALIBRATED";
+        else if (p.varying) link.state = "VARYING";
+        link.reading = juce::String (*focus.post, 3) + " " + line.unit;
+        view.rows.push_back (std::move (link));
+    }
+}
 }
