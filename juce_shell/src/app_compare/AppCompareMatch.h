@@ -172,11 +172,14 @@ public:
 
     template<class Reader>
     bool inspect (const Reader& reader, int frames, int channels, float base,
-                  double targetEnergy, bool capped) noexcept
+                  double targetEnergy, bool capped, bool follow = true) noexcept
     {
         if (! primed) { limited = capped; primed = true; }
         for (int i = 0; i < frames; ++i)
         {
+            // Quiet time must not unwind the previous reduction. Still account
+            // for every sample in the intersample-peak pass below.
+            if (! follow) { envelope[i] = base * attenuation; continue; }
             for (int ch = 0; ch < channels; ++ch)
             {
                 auto& f = filters[ch];

@@ -147,6 +147,19 @@ static void checkPeakJoins()
             after.push (out, n, rate, 2);
             at += n;
         }
+        // Freeze reduction through a long silent passage. Exercise the TP
+        // path independently of the loudness envelope, including its tail.
+        input = {};
+        guard.inspect (input, 1, 2, 1.f, 100.0, false, false);
+        const auto firstQuiet = guard.output (1.f, 0);
+        for (int j = 0; j < rate; j += 257)
+            guard.inspect (input, 257, 2, 1.f, 100.0, false, false);
+        check (firstQuiet > 0 && firstQuiet < 1 && guard.output (1.f, 256) == firstQuiet,
+               "silence cannot release the previous reduction");
+        input.pcm[0] = 8.f;
+        guard.inspect (input, 1, 2, 1.f, 100.0, false, false);
+        check (guard.output (8.f, 0) > 0.f && guard.output (8.f, 0) < 0.891251f,
+               "freezing loudness does not freeze true-peak protection");
         check (indicated && raw.window (1) > monitorCeilingDbtp && after.window (1) <= monitorCeilingDbtp,
                "true peak stays below ceiling across callback joins");
     }
