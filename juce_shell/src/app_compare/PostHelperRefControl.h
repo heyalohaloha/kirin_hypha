@@ -8,7 +8,7 @@ namespace hypha::app_compare
 {
 // An editor request is not a persisted setting, a transport command, or
 // evidence that audio has switched. See processor ownership of the lifecycle.
-enum class PostAppAction { choose, start, change, returnToA, stop };
+enum class PostAppAction { choose, start, change, returnToA, stop, listenA, listenApp };
 enum class PostAppRequestResult { unavailable, busy, accepted };
 
 struct PostAppSnapshot
@@ -21,6 +21,11 @@ struct PostAppSnapshot
     bool aOutputConfirmed = false;
     using DisplayName = std::array<char, 192>;
     DisplayName selectedName {}; // UTF-8, display only, lifetime of this choice
+    bool hearingApp = false;
+    std::uint8_t matchPercent = 0;
+    std::int64_t selectedPid = 0;
+    bool hostLive = false, dawSignal = false, appSignal = false;
+    bool twoMix = true;
 };
 
 constexpr PostAppSnapshot::Phase presentPostAppPhase(PostHelperLifecycle::Phase phase,

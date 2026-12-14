@@ -1,4 +1,5 @@
 #include "AppCompareRefFixture.h"
+#include "../src/app_compare/PostHelperRefCommands.h"
 #include "../src/app_compare/PostHelperProcessorPort.h"
 #include "../src/app_compare/PostHelperAudioIngress.h"
 #include "../src/app_compare/PostHelperAudioFraming.h"
@@ -260,7 +261,46 @@ int main()
     route.noteHostBlockWithoutApp();
     if (route.observedOutputEpoch() != 0 || ! route.armed()
         || ! verify (true, ordinary) || route.observedOutputEpoch() != fixture::epoch) return 3;
-    for (auto blocked : { R::Callback {false, false, false, false, false, 0},
+    // A current process callback may carry E even while transport is stopped.
+    constexpr R::Callback stopped {false, false, false, false, false, 0};
+    if (! verify (true, stopped) || ! route.dawSignal() || ! route.appSignal()) return 7;
+    using namespace app_compare;
+    using Event = PostHelperLifecycle::Event;
+    PostHelperRefCommands commands;
+    const auto accepted = PostAppRequestResult::accepted;
+    const auto verified = PostHelperBundleAdmission::verified;
+    const PostHelperRefCommands::SourceEvidence source {82, 100, 0, true, true};
+    const auto id = fixture::epoch;
+    if (commands.request (PostAppAction::choose, id, verified).result != accepted
+        || commands.observe (id, Event::helloVerified).result != accepted
+        || commands.observeChoice (id, source).result != accepted
+        || commands.request (PostAppAction::listenApp, id, verified).result == accepted
+        || commands.request (PostAppAction::start, id, verified).result != accepted
+        || commands.observeCaptureReady (id, source, PostHelperRefCommands::CaptureAdmission::userPermitted, true).result != accepted
+        || commands.observeAudioOutput (route.observedOutputEpoch(), true).result != accepted) return 8;
+    for (auto action : { PostAppAction::listenA, PostAppAction::listenApp })
+    {
+        const auto decision = commands.request (action, id + 1, verified);
+        if (decision.result != accepted || decision.effect.actions || ! commands.listening()
+            || commands.wantsApp() != (action == PostAppAction::listenApp)) return 9;
+        commands.syncSelection (route);
+        if (! verify (commands.wantsApp(), stopped) || route.matchPercent() != 100) return 10;
+        const auto view = commands.snapshot (true, true, route.observedOutputEpoch());
+        if (view.generation != id || view.phase != Snapshot::Phase::listening
+            || view.hearingApp != commands.wantsApp() || view.selectedPid != source.pid) return 11;
+    }
+    auto track = stopped;
+    track.twoMix = false;
+    if (R::allowed (track) || ! verify (false, track) || ! route.pendingTrackReturn()
+        || ! verify (false, stopped)) return 12;
+    commands.syncSelection (route);
+    if (commands.wantsApp() || route.matchPercent() != 100 || ! verify (false, stopped)
+        || commands.request (PostAppAction::listenApp, id, verified).result != accepted) return 13;
+    commands.syncSelection (route);
+    if (! verify (true, stopped)) return 14;
+    for (auto blocked : { R::Callback {false, true, false, false, false, 0},
+                          R::Callback {false, false, true, false, false, 0},
+                          R::Callback {false, false, false, true, false, 0},
                           R::Callback {true, true, false, false, false, 0},
                           R::Callback {true, false, true, false, false, 0},
                           R::Callback {true, false, false, true, false, 0},

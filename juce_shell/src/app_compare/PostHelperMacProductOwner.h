@@ -167,7 +167,17 @@ private:
         }
         const auto before = commands.snapshot(true, false, 0);
         if (before.phase == Phase::choosing)
+        {
             (void) child->pollConfirmedChoice(commands, route);
+            // A verified selection is the one explicit request to compare.
+            if (commands.snapshot(true, false, 0).phase == Phase::ready)
+            {
+                const auto start = commands.request(PostAppAction::start, lastEpoch, PostHelperBundleAdmission::verified);
+                if (start.result != PostAppRequestResult::accepted
+                    || ! dispatchPostHelperEffect(*this, lastEpoch, start.effect))
+                    child->retire(route);
+            }
+        }
         else if (before.phase == Phase::matching || before.phase == Phase::listening)
         {
             using Native = PostHelperMacWorkerSession::NativeReadyState;
@@ -203,6 +213,8 @@ private:
                     child->retire(route);
                 return;
             }
+            if (commands.listening() && route.productFrameAccepted(lastEpoch))
+                commands.syncSelection(route);
             if (! route.armedForIngress(lastEpoch) && commands.preparingCurrentSource(lastEpoch))
             {
                 if (! facts.receiverQuiescent) return;
@@ -265,8 +277,12 @@ private:
     void publish() noexcept
     {
         auto snapshot = commands.snapshot(true, facts.hostLive, route.observedOutputEpoch());
-        if (snapshot.phase == PostAppSnapshot::Phase::ready && controlSessionAuthenticated(snapshot.generation))
+        if (snapshot.selectedPid > 1 && controlSessionAuthenticated(snapshot.generation))
+        {
             snapshot.selectedName = child->displayName();
+            if (route.productFrameAccepted(snapshot.generation))
+                snapshot.matchPercent = route.matchPercent();
+        }
         mailbox.publish(mailboxOwner, snapshot);
     }
 

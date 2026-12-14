@@ -52,6 +52,12 @@ public:
                     return ignored(Request::unavailable);
                 changePending = false;
                 return begin(nextEpoch);
+            case PostAppAction::listenA:
+            case PostAppAction::listenApp:
+                if (outcome.phase != Phase::listening)
+                    return ignored(Request::busy);
+                appRequested = action == PostAppAction::listenApp;
+                return ignored(Request::accepted); // selection only; no retirement or new match
             case PostAppAction::start:
                 if (outcome.phase != Phase::ready)
                     return ignored(Request::busy);
@@ -167,24 +173,45 @@ public:
             && (outcome.phase == Phase::armed || outcome.phase == Phase::listening);
     }
 
+    template <typename Route>
+    void syncSelection(Route& route) noexcept
+    {
+        if (! listening()) return;
+        route.confirmListening();
+        if (route.pendingTrackReturn())
+        {
+            appRequested = false;
+            route.select(false);
+            route.acknowledgeTrackReturn();
+        }
+        else route.select(appRequested);
+    }
+    bool wantsApp() const noexcept { return appRequested; }
+    bool listening() const noexcept { return outcome.phase == Phase::listening; }
+
     PostAppSnapshot snapshot(bool ownerAvailable, bool hostHeartbeatLive,
                              std::uint64_t callbackOutputEpoch) const noexcept
     {
         if (! ownerAvailable)
             return {};
         auto audiblePhase = outcome.phase;
-        if (audiblePhase == Phase::listening && (! hostHeartbeatLive
+        if (appRequested && audiblePhase == Phase::listening && (! hostHeartbeatLive
             || currentEpoch == 0 || callbackOutputEpoch != currentEpoch))
             audiblePhase = Phase::armed; // no stale E claim after refusal/transport stop
-        return {presentPostAppPhase(audiblePhase, outcome.reason), outcome.reason,
-                currentEpoch, false};
+        PostAppSnapshot view {presentPostAppPhase(audiblePhase, outcome.reason), outcome.reason,
+                              currentEpoch, false};
+        view.hearingApp = appRequested && audiblePhase == Phase::listening;
+        view.matchPercent = listening() ? 100 : 0;
+        view.selectedPid = choice.pid > 1 ? choice.pid : 0;
+        view.hostLive = hostHeartbeatLive;
+        return view;
     }
 
 private:
     Control lifecycle;
     Control::Outcome outcome {Phase::idle, Control::noAction, Control::Reason::none};
     std::uint64_t currentEpoch = 0;
-    bool changePending = false;
+    bool changePending = false, appRequested = true;
     SourceEvidence choice {};
 
     bool isCurrent(std::uint64_t epoch) const noexcept
@@ -208,6 +235,7 @@ private:
         if ((started.effect.actions & Control::launch) == 0)
             return ignored(Request::unavailable);
         currentEpoch = epoch;
+        appRequested = true;
         return started;
     }
     Decision apply(std::uint64_t epoch, Event event) noexcept

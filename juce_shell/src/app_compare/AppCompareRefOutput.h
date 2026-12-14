@@ -28,6 +28,10 @@ public:
         audioReader.reset(); // allowed only while both endpoints are quiescent
         matchQueue.reset (measure ? new (std::nothrow) PostAppMatchQueue() : nullptr);
         if (measure && ! matchQueue) return false;
+        acknowledgeTrackReturn();
+        canSwitch.store (false, std::memory_order_release);
+        matchedFrames = 0;
+        progress.store (0, std::memory_order_release);
         epoch = matchEpoch;
         rate = format.rateHz;
         const auto valid = epoch != 0 && receiver->armQuiescent (format);
@@ -53,6 +57,7 @@ public:
         }
         if (state.load (std::memory_order_acquire) != State::audioValid
             || ! receiver->submit (frame, size, nowNs)) { stop(); return false; }
+        observePacket (frame, size);
         return true;
     }
 
@@ -68,6 +73,7 @@ public:
             return false;
         if (! receiver->submit (bytes, size, nowNs)) { stop(); return false; }
         state.store (State::audioValid, std::memory_order_release);
+        observePacket (bytes, size);
         productPrimed.store (true, std::memory_order_release);
         return true;
     }
@@ -97,6 +103,14 @@ public:
             ? static_cast<float> (std::pow (10.0, plan.targetDb * 0.05)) : -1.0f;
         gain.store (scalar, std::memory_order_release);
     }
+    std::uint8_t matchPercent() const noexcept
+    {
+        if (! armed()) return 0;
+        if (gain.load (std::memory_order_acquire) >= 0.f) return 100;
+        return static_cast<std::uint8_t> (progress.load (std::memory_order_acquire));
+    }
+    bool dawSignal() const noexcept { return dawPresent.load (std::memory_order_acquire); }
+    bool appSignal() const noexcept { return armed() && appPresent.load (std::memory_order_acquire); }
     bool frameExpired() const noexcept
     { return receiver->invalidReason() == kirin::app_compare::Invalid::deadline; }
 
@@ -111,6 +125,19 @@ public:
     {
         return candidate != 0 && armed() && candidate == epoch;
     }
+    // TRACK cannot be undone by a later 2MIX callback. The worker must first
+    // consume the return as listenA, without touching the matched gain.
+    void confirmListening() noexcept { canSwitch.store (true, std::memory_order_release); }
+    void returnForTrack() noexcept
+    {
+        if (armed() && canSwitch.load (std::memory_order_acquire))
+        {
+            trackReturn.store (true, std::memory_order_release);
+            select (false);
+        }
+    }
+    bool pendingTrackReturn() const noexcept { return trackReturn.load (std::memory_order_acquire); }
+    void acknowledgeTrackReturn() noexcept { trackReturn.store (false, std::memory_order_release); }
     void select (bool app) noexcept
     {
         if (selected.load (std::memory_order_acquire) == app)
@@ -131,10 +158,16 @@ public:
         return revision == selectionRevision.load (std::memory_order_acquire) ? previousEpoch : 0;
     }
     // Audio thread: another exclusive route returned without calling render.
-    void noteHostBlockWithoutApp() noexcept { noteOutput (0); }
+    void noteHostBlockWithoutApp() noexcept
+    {
+        dawPresent.store (false, std::memory_order_release);
+        noteOutput (0);
+    }
     void stop() noexcept
     {
         active.store (false, std::memory_order_release);
+        dawPresent.store (false, std::memory_order_release);
+        appPresent.store (false, std::memory_order_release);
         productPrimed.store (false, std::memory_order_release);
         outputEpoch.store (0, std::memory_order_release);
         select (false);
@@ -146,11 +179,14 @@ public:
     {
         bool playing, offline, bypassed, hostRecording, otherOutput;
         output_owner::States states;
+        bool twoMix = true;
     };
     static constexpr bool allowed (Callback c) noexcept
     {
         using namespace output_owner;
-        return c.playing && ! c.offline && ! c.bypassed && ! c.hostRecording && ! c.otherOutput
+        // render() runs inside this live POST callback. Transport play is not
+        // a liveness test: stopped hosts may continue to request real output.
+        return c.twoMix && ! c.offline && ! c.bypassed && ! c.hostRecording && ! c.otherOutput
             && ! has (c.states, output_owner::State::offline) && ! has (c.states, output_owner::State::bypass)
             && ! has (c.states, output_owner::State::audition) && ! has (c.states, output_owner::State::referenceLowered)
             && ! has (c.states, output_owner::State::referenceReturning)
@@ -167,8 +203,16 @@ public:
         const EndpointAccess access (endpointBusy);
         if (! access.owns || ! armed()) return false; // no lock or wait on the audio thread
         const auto revision = selectionRevision.load (std::memory_order_acquire);
+        if (! callback.twoMix) returnForTrack();
         const float attenuation = gain.load (std::memory_order_acquire);
-        if (! selected.load (std::memory_order_acquire) || ! allowed (callback)
+        bool daw = false;
+        if (allowed (callback) && out && channels > 0 && channels <= 2 && frames <= RefBlockReader::maxFrames)
+            for (int ch = 0; ch < channels && ! daw; ++ch)
+                if (out[ch])
+                    for (int i = 0; i < frames && ! daw; ++i)
+                        daw = std::isfinite (out[ch][i]) && out[ch][i] != 0.f;
+        dawPresent.store (daw, std::memory_order_release);
+        if (pendingTrackReturn() || ! selected.load (std::memory_order_acquire) || ! allowed (callback)
             || state.load (std::memory_order_acquire) != State::audioValid
             || ! out || channels < 1 || channels > 2 || frames < 1 || hostRate != rate
             || ! ((attenuation >= 0.0f && attenuation <= 1.0f) || (attenuation < 0.0f && matchQueue)))
@@ -179,12 +223,19 @@ public:
         if (! complete || attenuation < 0.0f)
         {
             if (complete && matchQueue && armed() && selectionRevision.load (std::memory_order_acquire) == revision)
+            {
                 matchQueue->copy (out, audioReader, frames, channels, static_cast<int> (rate));
+                // Only complete, paired blocks count; only the published match earns 100%.
+                matchedFrames += static_cast<unsigned> (frames);
+                const auto goal = static_cast<unsigned> (rate) / 10 * matchWindowTicks;
+                if (goal) progress.store (unsigned (std::min<std::uint64_t> (99, matchedFrames * 100 / goal)),
+                                          std::memory_order_release);
+            }
             return noOutput();
         }
         beforeOutput(); // release the pre-audition observer before touching the buffer
         // Stop retires active first; the later selection/state changes are separate.
-        if (! selected.load (std::memory_order_acquire)
+        if (pendingTrackReturn() || ! selected.load (std::memory_order_acquire)
             || state.load (std::memory_order_acquire) != State::audioValid
             || selectionRevision.load (std::memory_order_acquire) != revision
             || gain.load (std::memory_order_acquire) != attenuation
@@ -200,6 +251,17 @@ public:
     }
 
 private:
+    void observePacket (const std::uint8_t* bytes, std::size_t size) noexcept
+    {
+        namespace wire = kirin::app_compare::wire;
+        wire::Audio audio {};
+        bool audible = false;
+        if (wire::decodeAudio (bytes, size, audio) == wire::Error::none)
+            for (std::size_t i = 0; i < audio.pcmBytes && ! audible; i += 4)
+                audible = (wire::load32 (audio.pcm + i) & 0x7fffffffu) != 0;
+        appPresent.store (audible, std::memory_order_release);
+    }
+
     struct EndpointAccess
     {
         explicit EndpointAccess (std::atomic<bool>& state) noexcept
@@ -223,12 +285,15 @@ private:
     const std::unique_ptr<Capture> receiver;
     RefBlockReader audioReader;
     std::unique_ptr<PostAppMatchQueue> matchQueue;
-    std::uint64_t epoch = 0;
+    std::uint64_t epoch = 0, matchedFrames = 0;
+    static_assert (std::atomic<unsigned>::is_always_lock_free);
+    std::atomic<unsigned> progress { 0 };
+    std::atomic<bool> dawPresent { false }, appPresent { false };
     double rate = 0.0;
     std::atomic<State> state { State::idle };
     std::atomic<std::uint64_t> outputEpoch { 0 }, selectionRevision { 1 }, observedRevision { 0 };
     std::atomic<float> gain { -1.0f };
-    std::atomic<bool> endpointBusy { false };
+    std::atomic<bool> endpointBusy { false }, trackReturn { false }, canSwitch { false };
     std::atomic<bool> active { false }, selected { false }, productPrimed { false };
 };
 }

@@ -19,6 +19,11 @@ hypha::app_compare::PostAppRequestResult KirinHyphaProcessorBase::requestPostApp
     if (role == Role::Post && onPostAppControlThread() && postAppPort
         && postAppPort->authenticatedProduct())
     {
+        using Action = hypha::app_compare::PostAppAction;
+        if (meterContextPreference() != hypha::meter_context::MeterContext::twoMix
+            && (action == Action::choose || action == Action::start
+                || action == Action::change || action == Action::listenApp))
+            return Result::unavailable;
         const auto before = postAppPort->snapshot();
         const auto result = postAppPort->request(action);
         if (result == Result::accepted)
@@ -45,8 +50,20 @@ hypha::app_compare::PostAppSnapshot KirinHyphaProcessorBase::postAppSnapshot() c
     {
         const auto snapshot = postAppPort->snapshot();
         const auto facts = currentPostAppHostFacts();
-        return hypha::app_compare::presentAuthenticatedPostAppSnapshot(
-            snapshot, facts.hostLive, appRefOutput.observedOutputEpoch(), facts.aEpoch);
+        const auto heard = appRefOutput.observedOutputEpoch();
+        auto view = hypha::app_compare::presentAuthenticatedPostAppSnapshot(
+            snapshot, facts.hostLive, heard, facts.aEpoch);
+        using Phase = hypha::app_compare::PostAppSnapshot::Phase;
+        if (snapshot.phase == Phase::listening && ! snapshot.hearingApp
+            && snapshot.matchPercent == 100 && snapshot.generation != 0)
+            view.phase = Phase::listening; // keep listenA distinct from an unfinished match
+        view.twoMix = meterContextPreference() == hypha::meter_context::MeterContext::twoMix;
+        view.hostLive = facts.hostLive;
+        view.hearingApp = view.phase == hypha::app_compare::PostAppSnapshot::Phase::listening
+            && view.twoMix && facts.hostLive && heard != 0 && heard == view.generation;
+        view.dawSignal = facts.hostLive && appRefOutput.dawSignal();
+        view.appSignal = facts.hostLive && view.selectedPid > 1 && appRefOutput.appSignal();
+        return view;
     }
 #endif
     return {};
