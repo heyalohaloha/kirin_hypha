@@ -99,21 +99,29 @@ open, Hypha checks the listed songs ahead of a press, up to 8 songs and 1 GB. If
 matched, the current song keeps playing and the status line says why; the choice completes by itself when it can.
 Receiving or restoring settings never starts a role.
 
-**Compare your mix with another app.** Use POST on the full mix in **2MIX**. APP is unavailable
-in **TRACK**. In REFERENCE, play your mix and the other app, click **+** next to **DAW**, then
-choose the app. The ring advances while both sides have audio, usually for about 10 seconds.
-If you see **▶**, start playback on that side. The ring resumes where it paused.
-When the ring fills, Hypha switches to the app. Click **DAW** or **APP** to switch back and
-forth without matching again. The lit side shows what you're hearing.
+**Compare your mix with another app.** Use POST on your full mix in **2MIX**.
+In REFERENCE, play your mix and a song in the other app, click **+** next to **DAW**, then choose the app.
+The ring advances only when both sides have audio, for a total of about 10 seconds.
+If **▶** appears beside **DAW**, play your mix; beside **APP**, play the song in the selected app.
+The ring resumes where it paused.
 
-An orange dot on **APP** means Hypha is limiting the app's playback level. Hypha turns loud
-passages down and eases back up. If matching would require a boost or exceed the true peak
-limit, Hypha plays the app at the highest safe level instead. The two sides may differ in level.
+When the ring fills, Hypha switches to the app.
+Click **DAW** or **APP** to switch back and forth without matching again.
+The lit side tells you which source you're hearing.
+Leaving REFERENCE keeps the app playing.
+After a second of silence from the app, **▶** appears beside **APP** without switching back to **DAW** or resetting the match.
 
-Click **DAW** during matching to cancel it. Click **APP** to start matching again with the
-same app. Use **▾** to choose another app or end the comparison. If you see **!**, hover over
-the button for details.
-Check that the app is still open and that audio capture is allowed. Protected audio cannot be compared.
+Hypha can turn the app down but never boosts it.
+When a passage gets too loud or approaches the true peak limit, Hypha turns it down without stopping playback, then gradually restores the level.
+An orange dot beside **APP** shows when Hypha is limiting the level.
+If a match would require a boost, the song still plays at the highest safe level with the orange dot, so it may sound quieter than your mix.
+
+Click **DAW** during matching to cancel it, then **APP** to start over with the same app.
+Switching to **TRACK** returns you to the DAW and disables **APP**.
+To hear the app again, return to **2MIX** and click **APP**.
+Use **▾** to choose another app or end the comparison; either action returns you to the DAW.
+Hypha also returns to the DAW if the selected app closes, permission is denied or the audio is protected.
+If you see **!**, hover over it for details.
 
 **Level matching.** B and V follow A: every second Hypha measures A's gated loudness over the last
 10 seconds (BS.1770 gating of the 100 ms momentary history) and moves the audition copy toward
