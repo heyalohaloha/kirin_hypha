@@ -40,7 +40,9 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
         || ! std::isfinite (p.peak) || p.peak > 0 || ! std::isfinite (p.hz) || ! std::isfinite (p.value)
         || ! std::isfinite (p.low) || ! std::isfinite (p.high) || p.low > p.high || p.finished > 1
         || std::none_of (p.digest.begin(), p.digest.end(), [] (auto v) { return v != 0; })) return false;
-    const bool unsupported = p.kind == 18 || p.kind == 20 || p.kind == 22 || p.kind == 24 || p.kind == 31 || p.kind == 36;
+    const bool waiting = p.kind >= 37 && p.kind <= 39;
+    if ((p.gaps & ~31u) || (! waiting && p.projectionCount)) return false;
+    const bool unsupported = waiting || p.kind == 18 || p.kind == 20 || p.kind == 22 || p.kind == 24 || p.kind == 31 || p.kind == 36;
     if (out.measured && (out.run != p.session || (unsupported ? p.measured != static_cast<std::uint32_t> (out.measured)
                                                             : p.measured <= static_cast<std::uint32_t> (out.measured)))) return false;
     if (! out.measured)
@@ -67,6 +69,17 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
     auto wave = Wave::sine;
     switch (p.kind)
     {
+        case 37: case 38: case 39:
+        {
+            const auto bit = 4u << (p.kind-37);
+            const auto limit = p.kind == 37 ? 4u : (p.kind == 38 ? 3u : 16u*63u);
+            if (p.count != 3 || ! p.missing || !(bit & p.gaps)
+                || p.projectionCount > limit || p.qualifier > 1 || (! p.qualifier && p.projectionCount))
+                return false;
+            // A candidate is not a second measurement. Keep a previous
+            // qualified reading and its identity, not the projected values.
+            break;
+        }
         case 24:
             if (p.count != 3 || ! p.missing) return false;
             out.rows[p.qualifier == 1 ? 3 : 1].origin = {};
@@ -230,6 +243,22 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
                            : (p.kind == 15 ? SessionStage::history : SessionStage::measuring);
     out.status = p.finished ? (p.missing ? ("PARTIAL " + juce::String (p.missing)) : juce::String ("COMPLETE"))
                             : juce::String ("CHECKING");
+    if (p.finished || waiting)
+    {
+        if (p.finished && (p.gaps & 2u)) out.status << "  CPU STATE UNKNOWN";
+        if (p.finished && (p.gaps & 1u)) out.status << "  HW UNCALIBRATED";
+        if (p.gaps & 28u)
+        {
+            out.status << "  ";
+            if (p.gaps & 12u) out.status << "IMD";
+            if ((p.gaps & 12u) && (p.gaps & 16u)) out.status << "+";
+            if (p.gaps & 16u) out.status << "ALIAS";
+            out.status << (p.finished ? " ?" : " NEED CONTROLS");
+        }
+        if (waiting && p.qualifier && !p.finished)
+            out.status << (p.kind == 39 ? " / FOLD" : (p.kind == 37 ? " / SMPTE" : " / TWIN"))
+                       << " CANDIDATES " << static_cast<int> (p.projectionCount);
+    }
     return true;
 }
 }

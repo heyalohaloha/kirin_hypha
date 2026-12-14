@@ -24,6 +24,7 @@ impl Journey {
         cell: Cell,
         aligned: bool,
     ) -> Result<(FixedProgram, session::ResolvedRecipe), &'static str> {
+        use kirin_measure::measure_purpose_plan::imd::ImdDesignRecipe;
         use kirin_measure::measure_purpose_plan::stereo::StereoStimulusAxis as Axis;
         use Cell::*;
         use Family::*;
@@ -53,9 +54,12 @@ impl Journey {
             Single(Side) => MetricPlan::Column(Axis::Side),
             Single(Harmonics18 | Harmonics6) => MetricPlan::ToneGroup(false),
             Single(Thdn) => MetricPlan::ToneGroup(true),
-            Single(Cpu) => return Err("No qualified callback timing"),
-            Single(Hardware) => return Err("No active calibration"),
-            _ => return Err("Independent control or metric recipe unavailable"),
+            Single(Smpte) => MetricPlan::PairProjection(ImdDesignRecipe::LowHighSidebands),
+            Single(TwinTone) => MetricPlan::PairProjection(ImdDesignRecipe::ClosePairDifference),
+            Single(Alias) => MetricPlan::Level, // replaced by exact sealed peak below
+            Single(Cpu) => return Err("CPU STATE UNKNOWN"),
+            Single(Hardware) => return Err("HARDWARE UNCALIBRATED"),
+            Single(Safety) => return Err("Safety is owned by the stage permit"),
         };
         if !aligned && !matches!(kind, MetricPlan::Sync) {
             return Err("No measured clock alignment");
@@ -88,6 +92,14 @@ impl Journey {
             }
         } else {
             kind
+        };
+        let metric = if cell == Single(Alias) {
+            MetricPlan::FoldProjection {
+                peak: f64::from(recipe.level_cdbfs) / 100.,
+                ceiling,
+            }
+        } else {
+            metric
         };
         let main = Arc::new(program.into_table());
         let pink = pink.map(|q| Arc::new(q.into_table()));

@@ -189,6 +189,8 @@ pub struct ResultPoint {
     pub measured_input: f64,
     pub levels: [[f64; 5]; 3],
     pub curve: [[f64; 11]; 32],
+    pub gaps: u32,
+    pub projection_count: u32,
 }
 
 impl ResultPoint {

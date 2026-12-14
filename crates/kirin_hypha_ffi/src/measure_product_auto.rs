@@ -29,6 +29,7 @@ pub(super) struct Journey {
     delay: Option<f64>,
     cursor: u32,
     missing: u32,
+    gaps: u32,
     noise: Option<(kirin_measure::measure_harmonics::HarmonicFloor, u32)>,
 }
 fn evidence(
@@ -122,6 +123,7 @@ impl Journey {
             delay: None,
             cursor: 1,
             missing: 0,
+            gaps: 0,
             noise: None,
         }))
     }
@@ -163,6 +165,8 @@ impl Journey {
                     return Some(Some(q));
                 }
                 Err(reason) => {
+                    self.gaps |= controls::reason(cell);
+
                     self.missing = self.missing.checked_add(1)?;
                     if !matches!(
                         self.session.unavailable_before_prepare(cell, reason.into()),
@@ -189,7 +193,7 @@ impl Journey {
         }
         if matches!(
             m.reading,
-            Reading::Quiet(_) | Reading::ToneGroup(None) | Reading::Column(None)
+            Reading::PendingReference(_) | Reading::Quiet(_) | Reading::ToneGroup(None) | Reading::Column(None)
         ) {
             return self.accept_control(p, &ticket, &m);
         }
@@ -479,6 +483,8 @@ impl Journey {
         out.measured = done.try_into().ok()?;
         out.total = total.try_into().ok()?;
         out.missing = self.missing;
+        out.gaps = self.gaps | u32::from(self.session.hardware_status().is_some());
+
         out.finished = u32::from(self.session.state() == Advance::Complete);
         Some(())
     }

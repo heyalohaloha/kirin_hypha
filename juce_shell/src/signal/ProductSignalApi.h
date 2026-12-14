@@ -45,8 +45,12 @@ struct NativeResult
     double measuredInput {};
     std::array<std::array<double, 5>, 3> levels {};
     std::array<std::array<double, 11>, 32> curve {};
+    // Cumulative unavailable controls, never permission to claim or emit
+    // an extra result. Both consumers verify the exact size before reading.
+    std::uint32_t gaps {}, projectionCount {};
+
 };
-static_assert (sizeof (ProgramSpec) == 80 && sizeof (NativeResult) == 3104);
+static_assert (sizeof (ProgramSpec) == 80 && sizeof (NativeResult) == 3112);
 struct RunSpec
 {
     Word plan {}, revision {}, pair {};

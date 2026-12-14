@@ -36,6 +36,8 @@ pub enum MetricPlan<'a> {
     Grid(grid::GridKey),
     StaticTone(grid::GridKey),
     Harmonics { bin: u32, orders: u16 },
+    PairProjection(imd::ImdDesignRecipe),
+    FoldProjection { peak:f64, ceiling:f64 },
     Imd { kind: imd::ImdDesignRecipe, peak: f64 },
     Fold { bin: u32, order: u32, peak: f64, ceiling: f64 },
     Matrix { basis: stereo::StereoStimulusBasis, peak: f64, ceiling: f64, determinant: f64 },
@@ -76,7 +78,10 @@ mod timing_repeats;
 mod tone_group;
 #[path = "measure_axis_repeats.rs"]
 mod axis;
+#[path = "measure_external_reference.rs"]
+mod external;
 pub enum Reading {
+    PendingReference(Option<u32>),
     Quiet(Option<([f64;3],harmonics::HarmonicFloor)>),
     ToneGroup(Option<Vec<tone::Harmonics>>),
     Column(Option<Vec<[f64;11]>>),
@@ -124,7 +129,7 @@ fn stable_gain(t: &VerifiedTake, range: std::ops::Range<usize>, aperture: u32, f
 }
 
 fn timing(t: &VerifiedTake, window: &TimingWindow<'_>) -> Option<load::ProcessingLoadSummary> {
-    if t.id() != window.id || window.observed.is_empty() { return None; }
+    if t.id() != window.id || window.observed.is_empty() || window.observed[0].0.block.sample_position!=t.first.position { return None; }
     let mut samples = Vec::with_capacity(window.observed.len());
     let mut last = None;
     for &(a,b) in window.observed {
@@ -138,6 +143,7 @@ fn timing(t: &VerifiedTake, window: &TimingWindow<'_>) -> Option<load::Processin
         last = Some(end);
         samples.push(load::measure_interval(a,b)?);
     }
+    if last!=Some(t.end){return None;}
     load::summarize_expected(&samples, window.expected)
 }
 
@@ -186,8 +192,6 @@ fn imd_channel(t: &VerifiedTake) -> imd::ImdCapturedChannel<'_> {
 fn fold_channel(t: &VerifiedTake) -> alias::AliasCapture<'_> {
     alias::AliasCapture { receipt_id: t.id(), samples: &t.post }
 }
-
-
 fn measure_level_repeats(t:&VerifiedTake,rate:u32,peak:bool)->Option<[f64;4]>{
     // Return no missing-as-zero slot: all four values are observed. For
     // loudness use the integrated gate over the entire four-second body.
@@ -404,29 +408,21 @@ pub(super) fn analyse(recipe: &AnalysisRecipe<'_>, takes: &[VerifiedTake], c: &C
             });
             grid::level_frequency_point(key,fs,inputs).ok().map(Reading::Grid)
         }
+        PairProjection(kind) => {
+            repeated()?;
+            Some(Reading::PendingReference(external::unresolved_pair(takes,rate,kind)))
+        }
+        FoldProjection{peak,ceiling} => {
+            repeated()?;
+            Some(Reading::PendingReference(external::unresolved_alias(takes,rate,peak,ceiling)))
+        }
         Imd { kind, peak } => {
-            if treatments != [Main,LowerCarrier,UpperCarrier,Direct] || c.direct!=Some(takes[3].id()) { return None; }
-            let p = kind.prepare(rate,n.try_into().ok()?,peak).ok()?;
-            use imd::ImdStimulus::*;
-            for (x,stim) in takes.iter().zip([BothCarriers,LowerOnly,UpperOnly,BothCarriers]) {
-                let planned = p.render_offline(stim);
-                if x.source().len()!=n || x.source().iter().zip(planned.iter())
-                    .any(|(&a,&b)| a.to_bits()!=(b as f32).to_bits()) { return None; }
-            }
-            p.analyze_captured(imd::ImdObservedControls {
-                both: imd_channel(t), lower_only: imd_channel(&takes[1]),
-                upper_only: imd_channel(&takes[2]), bypass_both: imd_channel(&takes[3]),
-            }, c.detection_floor?).map(Reading::Imd)
+            if treatments != [Main,LowerCarrier,UpperCarrier,Direct]{return None;}
+            external::qualified_pair(takes,rate,peak,kind,c)
         }
         Fold { bin, order, peak, ceiling } => {
-            if treatments != [Direct,Main,Oversampled] || c.direct!=Some(t.id())
-                || c.oversampled!=Some(takes[2].id()) || !same() { return None; }
-            let p = alias::FoldStimulusPlan::prepare(rate,n.try_into().ok()?,bin,order,peak,ceiling).ok()?;
-            if p.render_offline().ok()?.samples()!=pre { return None; }
-            p.analyze_captured(alias::AliasObservedPaths {
-                direct_control: fold_channel(t), without_oversampling: fold_channel(&takes[1]),
-                with_oversampling: fold_channel(&takes[2]),
-            },c.detection_floor?).map(Reading::Fold)
+            if treatments != [Direct,Main,Oversampled]{return None;}
+            external::qualified_fold(takes,rate,bin,order,peak,ceiling,c)
         }
         Matrix { basis, peak, ceiling, determinant } => {
             let [a,b] = takes else { return None; };

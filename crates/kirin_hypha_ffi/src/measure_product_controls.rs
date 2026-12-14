@@ -3,6 +3,16 @@
 use super::*;
 use kirin_measure::measure_offline::harmonics::{repeatability, Harmonics, Level, Repeatability};
 
+pub(super) fn reason(cell: Cell) -> u32 {
+    match cell {
+        Cell::Single(Family::Hardware) => 1,
+        Cell::Single(Family::Cpu) => 2,
+        Cell::Single(Family::Smpte) => 4,
+        Cell::Single(Family::TwinTone) => 8,
+        Cell::Single(Family::Alias) => 16,
+        _ => 0,
+    }
+}
 impl Journey {
     pub(super) fn accept_control(
         &mut self,
@@ -42,6 +52,32 @@ impl Journey {
             count: 3,
             ..Default::default()
         };
+        if let Reading::PendingReference(count) = &m.reading {
+            let (kind, why) = match r.cell {
+                Cell::Single(Family::Smpte) => (37, "SMPTE: no verified single carrier controls and bypass"),
+                Cell::Single(Family::TwinTone) => (38, "Difference: no verified single carrier controls and bypass"),
+                Cell::Single(Family::Alias) => (39, "Fold: no independent direct and oversampled passes"),
+                _ => return None,
+            };
+            let why = if count.is_none() {
+                "No repeatable carrier evidence"
+            } else {
+                why
+            };
+            if !matches!(
+                self.session
+                    .unavailable_after_capture(self.owner, ticket, &traces, why.into()),
+                Advance::More | Advance::Complete
+            ) {
+                return None;
+            }
+            self.missing = self.missing.checked_add(1)?;
+            self.gaps |= reason(r.cell);
+            out.kind = kind;
+            out.qualifier = u32::from(count.is_some());
+            out.projection_count = count.unwrap_or_default();
+            return Some(out);
+        }
         if let Reading::Quiet(Some((levels, floor))) = &m.reading {
             if r.cell != Cell::Single(Family::NoiseFloor) {
                 return None;
