@@ -17,6 +17,10 @@ pub const FREQ: [f64; 31] = [
 ];
 const MAX_ORDER: usize = 5;
 pub struct Separated {
+    owner: super::MeasureTicket,
+    receipt: std::num::NonZeroU64,
+    reference: [u8; 32],
+    basis: super::PhaseBasis,
     fs: f64,
     limit: f64,
     linear: Vec<f64>,
@@ -50,7 +54,9 @@ pub fn inverse_floor(source: &[f32], rate: u32, floor: super::SweepNoiseFloor) -
 impl Separated {
     pub fn from_measured(take: &Take, rate: u32, inv_floor: f64) -> Option<Self> {
         let n = RESPONSE_FRAMES as usize;
-        if take.rate != rate || take.bins().len() != n / 2 + 1 || !inv_floor.is_finite() || inv_floor <= 0. {
+        if !matches!(take.basis, super::PhaseBasis::Aligned { .. })
+            || take.rate != rate || take.bins().len() != n / 2 + 1
+            || !inv_floor.is_finite() || inv_floor <= 0. {
             return None;
         }
         let fs = rate as f64;
@@ -64,8 +70,7 @@ impl Separated {
             }
             // Smooth bandpass outside the reportable region. Missing support
             // inside that band invalidates the response, never fill it.
-            let taper = ((f - f0) / f0).min((limit - f) / (0.04 * limit)).clamp(0., 1.);
-            let z = gain(bin)? * (0.5 - 0.5 * (PI * taper).cos());
+            let z = gain(bin)? * Self::band_weight(f, limit);
             h[i] = z;
             h[n - i] = z.conj();
         }
@@ -97,6 +102,10 @@ impl Separated {
             orders.push(section(k)?);
         }
         Some(Self {
+            owner: take.ticket,
+            receipt: take.capture_id,
+            reference: take.source_digest,
+            basis: take.basis,
             fs,
             limit,
             linear,
@@ -160,18 +169,57 @@ impl Separated {
         }
         Some(out)
     }
+    fn band_weight(f: f64, limit: f64) -> f64 {
+        let f0 = RESPONSE_SWEEP_START_HZ;
+        let ramp = ((f - f0) / f0).min((limit - f) / (0.04 * limit)).clamp(0., 1.);
+        0.5 - 0.5 * (PI * ramp).cos()
+    }
+    // The log sweep's frequency taper followed by a short time aperture is
+    // not unity, even just inside the passband. Compute its exact coherent
+    // weight on this FFT grid. This is an operator normalization, not an
+    // additional capture; it cannot create a missing bin or lower the floor.
+    // Symmetry about the actual sample at t=0 (not a half-sample boundary)
+    // makes this weight real: no phase or group delay correction is implied.
+    fn windowed_linear(&self, n: usize) -> Option<(Vec<f64>, Vec<Complex<f64>>)> {
+        let center = self.linear.len() / 2;
+        if center < 3 || center * 2 != self.linear.len() || center >= n / 2 {
+            return None;
+        }
+        let mut weights = vec![Complex::<f64>::default(); n];
+        for i in 1..n / 2 {
+            let c = Self::band_weight(i as f64 * self.fs / n as f64, self.limit);
+            weights[i].re = c;
+            weights[n - i].re = c;
+        }
+        let mut planner = FftPlanner::<f64>::new();
+        planner.plan_fft_inverse(n).process(&mut weights);
+        let mut linear = vec![0.; n];
+        let edge = self.linear.len() / 6;
+        for (j, &value) in self.linear.iter().enumerate() {
+            let k = (center - j.abs_diff(center)).min(edge);
+            let win = 0.5 - 0.5 * (PI * k as f64 / edge as f64).cos();
+            let i = (j + n - center) % n;
+            linear[j] = value * win;
+            weights[i] = Complex::new(weights[i].re * win / n as f64, 0.);
+        }
+        weights[center..n - center].fill(Complex::default());
+        planner.plan_fft_forward(n).process(&mut weights);
+        Some((linear, weights))
+    }
     /// The selected interval is a real measurement window. Pad its FFT to
     /// the exact sweep grid, not to fake additional captured tail samples.
     pub fn linear_response(&self, take: &mut Take) -> Option<()> {
         let n = RESPONSE_FRAMES as usize;
         let center = self.linear.len() / 2;
-        if center == 0 || center >= n / 2 || self.fs != f64::from(take.rate) {
+        if center == 0 || center >= n / 2 || self.fs != f64::from(take.rate)
+            || self.owner != take.ticket || self.receipt != take.capture_id
+            || self.reference != take.source_digest || self.basis != take.basis
+            || take.bins.len() != n / 2 + 1 {
             return None;
         }
-        let mut linear = Self::tapered(&self.linear);
-        linear.resize(n, 0.);
-        let gd = crate::measure_group_delay::impulse_group_delay(
-            &linear.iter().map(|v| *v as f32).collect::<Vec<_>>(),
+        let (linear, weights) = self.windowed_linear(n)?;
+        let gd = crate::measure_group_delay::impulse_group_delay_inner(
+            &linear,
             take.rate,
             [20., 20000_f64.min(self.limit * 0.96)],
             self.tolerance / n as f64,
@@ -182,9 +230,16 @@ impl Separated {
         let mut previous: Option<f64> = None;
         let tau = 2. * PI;
         for (i, bin) in take.bins.iter_mut().enumerate() {
-            let Some(t) = gd[i]
-                .delay_samples
-                .filter(|_| bin.gain_db.is_some() && bin.phase_radians.is_some() && h[i].norm() > 10. * self.tolerance)
+            let weight = weights[i].re;
+            bin.group_delay_seconds = None;
+            let Some(t) = gd[i].delay_samples.filter(|_| {
+                weight.is_finite()
+                    && weight >= 0.5
+                    && weights[i].im.abs() <= 1.0e-10
+                    && bin.gain_db.is_some()
+                    && bin.phase_radians.is_some()
+                    && h[i].norm() > 10. * self.tolerance
+            })
             else {
                 previous = None;
                 bin.gain_db = None;
@@ -200,7 +255,7 @@ impl Separated {
                     continue;
                 }
             }
-            bin.gain_db = Some(20. * h[i].norm().log10());
+            bin.gain_db = Some(20. * (h[i].norm() / weight).log10());
             bin.phase_radians = Some(phi);
             bin.group_delay_seconds = Some((t - center as f64) / self.fs);
             previous = Some(phi);
@@ -244,6 +299,12 @@ impl Separated {
     }
 }
 pub fn repeated_orders(sections: &[Separated; 3]) -> Option<Vec<[Repeatability; 4]>> {
+    let [first, second, third] = sections;
+    if first.receipt == second.receipt || first.receipt == third.receipt || second.receipt == third.receipt
+        || sections.iter().any(|s| s.owner != first.owner || s.reference != first.reference ||
+            s.basis != first.basis || s.fs != first.fs) {
+        return None;
+    }
     let a = sections[0].sections()?;
     let b = sections[1].sections()?;
     let c = sections[2].sections()?;
