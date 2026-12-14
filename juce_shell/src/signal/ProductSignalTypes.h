@@ -116,6 +116,11 @@ struct ResultSeries
                    (unit == "dBc" && ((band == "SWEEP" && (reference == "H2" || reference == "H3" || reference == "H4" || reference == "H5"))
                        || (band == "HARMONICS" && reference == "POST / FUNDAMENTAL")))
                 || (unit == "dB" && band == "LEVEL x FREQ" && reference == "THD")))
+            || (metric == Metric::loudness
+                && ((unit == "LUFS" && reference == "INTEGRATED")
+                 || (unit == "dBTP" && reference == "TRUE PEAK")
+                 || (unit == "dBFS" && reference == "SAMPLE PEAK")
+                 || (unit == "dB" && reference == "INTERSAMPLE")))
             || (metric == Metric::stereo && (unit == "dB" || (unit == "rad" && reference.endsWith (" PHASE"))))
             || (metric == Metric::aliasDbc && unit == "dBc")
             || (metric == Metric::imdDbc && unit == "dBc")

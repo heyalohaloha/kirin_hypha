@@ -330,6 +330,30 @@ inline void renderMeasurePanels (observatory::View& view)
         }
         view.setSignalSnapshot (matrix); save ("10-stereo");
         if (pages && pages->isVisible() && pages->isEnabled()) { pages->onClick(); save ("10-detail"); }
+        auto loud = result; loud.results.clear();
+        const char* refs[] = { "INTEGRATED", "TRUE PEAK", "SAMPLE PEAK", "INTERSAMPLE" };
+        const char* units[] = { "LUFS", "dBTP", "dBFS", "dB" };
+        for (int z = 0; z < 4; ++z)
+        {
+            auto lane = series; lane.metric = Metric::loudness; lane.unit = units[z];
+            lane.reference = refs[z]; lane.focus = 1; lane.bins.clear();
+            for (int take = 0; take < 3; ++take) {
+                SampleBin bin; bin.x = 5000. * take; bin.coherent = true;
+                if (z < 3)
+                {
+                    bin.pre = (z == 0 ? -20. : z == 1 ? -6. : -6.5) + take * .1;
+                    bin.delta = z == 0 ? 2. : z == 1 ? 3. : 2.5;
+                    bin.post = *bin.pre + *bin.delta;
+                }
+                else bin.post = 1.;
+                lane.bins.push_back (bin);
+            }
+            loud.results.push_back (lane);
+        }
+        auto peaks = loud; peaks.results.erase (peaks.results.begin());
+        loud.results.resize (2);
+        view.setSignalSnapshot (loud); save ("11-loudness");
+        view.setSignalSnapshot (peaks); save ("11-peaks");
     }
 }
 

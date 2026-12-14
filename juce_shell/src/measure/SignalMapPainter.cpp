@@ -256,3 +256,95 @@ bool measuredMatrix (juce::Graphics& g, const presentation::Context& c,
     label (g, c, detail ? "XT   /   Hz" : "CROSS", key.removeFromLeft (118), cyan, 14);
     return true;
 }
+
+bool measuredLoudness (juce::Graphics& g, const presentation::Context& c,
+                    const SignalSnapshot& snap, const MeasureLayout& layout)
+{
+    const auto& s = snap.results.front();
+    auto head = layout.header;
+    label (g, c, "LOUDNESS / TRUE PEAK", head.removeFromLeft (258), gold, 16);
+    label (g, c, s.band + "   ms", head, muted, 14);
+    const char* order[] = { "INTEGRATED", "TRUE PEAK", "SAMPLE PEAK", "INTERSAMPLE" };
+    auto graph = layout.main;
+    for (int i = 0; i < 4; ++i)
+    {
+        auto pane = graph.removeFromTop (layout.main.getHeight() / 4).reduced (0, 1);
+        surface (g, pane);
+        const ResultSeries* found = nullptr;
+        for (const auto& entry : snap.results)
+        {
+            if (entry.reference != order[i]) continue;
+            if (found || entry.metric != s.metric || entry.trial != s.trial || entry.revision != s.revision || entry.band != s.band
+                || ! entry.supportsPlot() || ! entry.matches (snap.selection)) { found = nullptr; break; }
+            found = &entry;
+        }
+        label (g, c, order[i], pane.removeFromLeft (124), muted, 13);
+        if (! found)
+        {
+            label (g, c, juce::String::fromUTF8 (u8"—"), pane, muted, 14, juce::Justification::centred);
+            card (g, c, layout.row (i, 4), order[i], juce::String::fromUTF8 (u8"—"));
+            continue;
+        }
+        const auto& focus = found->bins[found->focus];
+        const auto reading = [&] (const auto& v)
+        { return inRange (focus, true) && focus.x >= 0. && validValue (v) ? number (*v, 2) : juce::String::fromUTF8 (u8"—"); };
+        std::vector<float> trend;
+        for (const auto& sample : found->bins)
+            trend.push_back (inRange (sample, true) && sample.x >= 0. && validValue (sample.post)
+                             ? float (*sample.post) : std::numeric_limits<float>::quiet_NaN());
+        card (g, c, layout.row (i, 4), found->unit + "   POST", reading (focus.post), trend);
+        auto column = pane.removeFromRight (84);
+        if (i != 3)
+        {
+            label (g, c, reading (focus.pre), column.removeFromTop (column.getHeight()/3), pre, 14);
+            label (g, c, reading (focus.delta) + (i == 0 ? " LU" : " dB"), column.removeFromBottom (column.getHeight()/2), cyan, 13);
+        }
+        label (g, c, reading (focus.post), column, gold, 15);
+        double firstMs = 1.e10, endMs = -1.e10;
+        for (const auto& v : found->bins)
+            if (std::isfinite (v.x) && v.x >= 0. && v.x <= 1.e8)
+            { firstMs = std::min (firstMs, v.x); endMs = std::max (endMs, v.x); }
+        if (endMs < firstMs) continue;
+        auto plotArea = pane.reduced (22, 12);
+        if (plotArea.getWidth() < 55 || plotArea.getHeight() < 18) continue;
+        double floor = i == 3 ? 0. : -36., ceiling = i == 3 ? 3. : 6.;
+        for (const auto& b : found->bins)
+            if (inRange (b, true) && b.x >= 0.)
+                for (const auto& v : { b.pre, b.post })
+                    if (validValue (v))
+                    {
+                        floor = std::min (floor, std::floor (*v / 6.) * 6.);
+                        ceiling = std::max (ceiling, std::ceil (*v / 6.) * 6.);
+                    }
+        const auto y = [&] (double v) {
+            return float (plotArea.getBottom()) - float ((v - floor) / (ceiling - floor)) * float (plotArea.getHeight());
+        };
+        for (const auto level : { floor, 0., ceiling })
+            line (g, { float (plotArea.getX()), y (level) }, { float (plotArea.getRight()), y (level) }, grid);
+        for (const auto level : { floor, ceiling })
+            label (g, c, number (level, 0), { plotArea.getX() - 44, int (y (level)) - 8, 36, 16 },
+                   muted, 11, juce::Justification::centredRight);
+        for (const auto& bin : found->bins)
+        {
+            if (! inRange (bin, true) || bin.x < 0.) continue;
+            const auto ratio = firstMs == endMs ? 0.5 : (bin.x - firstMs) / (endMs - firstMs);
+            const float x = float (plotArea.getX()) + float (ratio) * float (plotArea.getWidth());
+            const double gap = std::min (ratio, 1. - ratio) * plotArea.getWidth();
+            if (bin.x == firstMs || bin.x == endMs || gap > 64.)
+                label (g, c, number (bin.x, 0), { int (x) - 32, plotArea.getBottom() + 1, 64, 11 }, muted, 10, juce::Justification::centred);
+            const auto bar = [&] (const auto& v, float offset, juce::Colour colour) {
+                if (! validValue (v) || *v < floor || *v > ceiling) return;
+                line (g, { x + offset, y (floor) }, { x + offset, y (*v) }, colour, 4.f);
+                g.setColour (colour);
+                g.fillEllipse (x + offset - 2.f, y (*v) - 2.f, 4.f, 4.f);
+            };
+            if (i != 3) bar (bin.pre, -3.f, pre);
+            bar (bin.post, 3.f, gold);
+        }
+    }
+    auto key = layout.controls;
+    label (g, c, "PRE", key.removeFromLeft (74), pre, 14);
+    label (g, c, "POST", key.removeFromLeft (74), gold, 14);
+    label (g, c, juce::String::fromUTF8 (u8"Δ  POST − PRE       INTERSAMPLE  ·  POST TP − POST SP"), key, cyan, 13);
+    return true;
+}
