@@ -31,6 +31,8 @@ use std::{
 mod auto;
 #[path = "measure_product_body.rs"]
 mod body;
+#[path = "measure_product_load.rs"]
+mod load;
 #[path = "measure_product_handoff.rs"]
 mod handoff;
 #[path = "measure_product_program.rs"]

@@ -31,12 +31,14 @@ bool KirinHyphaProcessorBase::processSignalNative (juce::AudioBuffer<Sample>& bu
     if (qualification.failed() && (role == Role::Pre || ! signalMeasureCallback.ownsPostOutput()))
         signalMeasureCallback.invalidateForNativeRelease();
     if (! isolated && ! signalMeasureCallback.hasPrepared()) return false;
+   #else
+    hypha::signal_product::LastPre tail {};
    #endif
     const auto signal = signalMeasureCallback.process (buffer, processClock, signalNanos, prepareEpoch, exactRate,
         wrapper, role == Role::Post, channels, transport,
         isNonRealtime(), bypassParam != nullptr && bypassParam->get(), foreignOutputStates != 0
        #if ! defined (KIRIN_HYPHA_U07Q)
-        , isHostRecording()
+        , isHostRecording(), &tail
        #endif
         );
    #if defined (KIRIN_HYPHA_U07Q)
@@ -49,6 +51,9 @@ bool KirinHyphaProcessorBase::processSignalNative (juce::AudioBuffer<Sample>& bu
     // Explicit SIGNAL does not feed normal capture, Keep, Reference or Watch.
     kirin_hypha_set_signal_state (hyphaHandle, KIRIN_SIGNAL_STATE_INACTIVE);
     feedNoMeasurement (static_cast<std::uint32_t> (channels > 0 ? channels : 0));
+   #if ! defined (KIRIN_HYPHA_U07Q)
+    if (role == Role::Pre) signalMeasureCallback.finishPre (tail);
+   #endif
     return true;
 }
 

@@ -343,3 +343,16 @@ kirin_hypha_product_signal_v1() noexcept
 {
     return &hypha::signal_product::api;
 }
+
+extern "C" HYPHA_SIGNAL_EXPORT void kirin_hypha_product_pre_finish_v1 (
+    const hypha::signal_product::EndpointLease* lease, const hypha::signal_product::NativeBlockFacts* block,
+    std::uint32_t size) noexcept
+{
+    using namespace hypha::signal_product;
+    if (! lease || ! block || size != sizeof (*block) || ! lease->serial || ! lease->run) return;
+    auto& slots = registry().slots;
+    if (lease->slot >= slots.size()) return;
+    slots[lease->slot].withRealtime ([&] (ProductPair& pair) {
+        pair.preCallbackFinished (*lease, *block);
+    });
+}

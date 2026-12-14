@@ -1,5 +1,6 @@
 #pragma once
 #include "ProductRenderClock.h"
+#include "ProductLoadWindow.h"
 #include "LeakWitness.h"
 #include "../live_compare/CallbackWallClock.h"
 #include <array>
@@ -39,9 +40,11 @@ class ProductPair final
     }
     // An action can span several independent audio publications, never two
     // genuine user presses. The revoke flag survives handoff/retirement.
+    ProductLoadWindow timing;
     struct ActionChain {
         const Word id;
         std::atomic<bool> closed {};
+        LoadSummary currentLoad {}; // never read or written on RT
         explicit ActionChain (Word run) : id (run) {}
     };
     std::shared_ptr<ActionChain> action;
@@ -198,6 +201,10 @@ public:
             static_cast<Word> (last), live_compare::callbackWallNanos());
         if (! witnessed || (repeatBoundary && ! continuous (repeatBoundary))) { revoke(); return {}; }
         lastVerifiedBoundary = static_cast<Word> (last);
+        // Never affect whether a measurement may start, continue or stop.
+        // A rejected or uncertain observation is not a measured zero.
+        action->currentLoad = {};
+        timing.summarize (lifetime->owner.get(), action->currentLoad);
         auto next = prepared;
         next.pair.run = run; next.pair.take = take;
         std::shared_ptr<KirinSignalTrialOwner> node (
@@ -240,6 +247,10 @@ public:
         pressSequence = seq;
         return true;
     }
+    void preCallbackFinished (const EndpointLease& l, const NativeBlockFacts& f) noexcept
+    {
+        if (matches (l) && l.serial == preToken && live() && ! retiring.load()) timing.finish (f);
+    }
     template <typename Sample>
     std::uint32_t render (const EndpointLease& l, const NativeBlockFacts& f, Sample* a, Sample* b) noexcept
     {
@@ -253,6 +264,7 @@ public:
             || ! f.channels || f.channels > 2 || (f.channels == 2 && (! b || b == a)))
         { revoke(); return post && sides[1].ownsPostOutput() ? muted : revoked; }
         if (action->closed.load() || ! clock->accept (post, f)) revoke();
+        else if (post) timing.post (f);
         HostProcessClock observed;
         observed.positionSamples = f.position;
         observed.hasPosition = f.positionValid != 0;
@@ -264,6 +276,7 @@ public:
             f.wrapper, post, f.channels, f.transport, f.offline != 0, f.bypass != 0, f.busy != 0);
         if (! post && outcome.preWrittenFrames && ! live())
         { audio.clear(); return isolated | revoked; }
+        if (! post && outcome.isolated && outcome.preWrittenFrames == f.frames) timing.expect (f);
         if (outcome.postCleared) return muted;
         return outcome.isolated ? isolated : passive;
     }

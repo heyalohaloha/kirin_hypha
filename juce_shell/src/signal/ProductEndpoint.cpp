@@ -52,11 +52,16 @@ std::shared_ptr<Module> Module::findLoaded()
     Dl_info actual {};
     if (! get || ! dladdr (reinterpret_cast<const void*> (get), &actual) || ! actual.dli_fname
         || juce::String::fromUTF8 (actual.dli_fname) != peer) return {};
+    auto* end = dlsym (module->handle, "kirin_hypha_product_pre_finish_v1");
+    Dl_info observed {};
+    if (end && dladdr (end, &observed) && observed.dli_fbase == actual.dli_fbase)
+        module->finish = reinterpret_cast<FinishPre> (end);
    #elif JUCE_WINDOWS
     HMODULE other {};
     if (! GetModuleHandleExW (0, peer.toWideCharPointer(), &other)) return {};
     module->handle = other;
     get = reinterpret_cast<GetBridge> (GetProcAddress (other, "kirin_hypha_product_signal_v1"));
+    module->finish = reinterpret_cast<FinishPre> (GetProcAddress (other, "kirin_hypha_product_pre_finish_v1"));
    #endif
     if (! get) return {};
     module->api = get();

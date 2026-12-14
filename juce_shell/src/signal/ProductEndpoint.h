@@ -6,8 +6,13 @@ namespace hypha::signal_product
 {
 // The published lease holds a module reference until retirement on this
 // module's control thread. No ffi owner or processor address is exchanged.
+// An optional, versioned finishing observer. It cannot arm a trial or
+// read PCM. Absence only makes timing unavailable; v1 remains unchanged.
+using FinishPre = void (*) (const EndpointLease*, const NativeBlockFacts*, std::uint32_t) noexcept;
+struct LastPre { EndpointLease lease; NativeBlockFacts facts; };
 struct Module
 {
+    FinishPre finish {};
     void* handle {};
     const SignalBridgeV1* api {};
     ~Module();
@@ -66,10 +71,19 @@ public:
         pcm.clear();
         return true;
     }
+    void finishPre (const LastPre& tail) noexcept
+    {
+        if (! tail.lease.serial) return;
+        active.withRealtime ([&] (Publication& p) {
+            if (tail.lease.serial == p.lease.serial && tail.lease.slot == p.lease.slot
+                && tail.lease.run == p.lease.run && tail.lease.action == p.lease.action && p.module->finish)
+                p.module->finish (&tail.lease, &tail.facts, sizeof (tail.facts));
+        });
+    }
     template <typename Sample>
     signal_measure::BlockOutcome process (juce::AudioBuffer<Sample>& pcm, const HostProcessClock& clock,
         Word now, Word prepare, std::uint32_t rate, std::uint8_t wrapper, bool post, int channels,
-        std::uint8_t transport, bool offline, bool bypass, bool reserved, bool recording) noexcept
+        std::uint8_t transport, bool offline, bool bypass, bool reserved, bool recording, LastPre* tail = nullptr) noexcept
     {
         const int frames = pcm.getNumSamples();
         if (channels < 1 || channels > 2 || pcm.getNumChannels() != channels || frames < 1 || frames > 4096)
@@ -113,6 +127,8 @@ public:
                 result = p.module->api->process64 (&p.lease, &f, a, b);
             else
                 result = p.module->api->process32 (&p.lease, &f, a, b);
+            if (! post && tail && p.module->finish && result == isolated)
+                *tail = { p.lease, f };
         });
         const bool cleared = post && (result & muted);
         if (cleared) pcm.clear();
