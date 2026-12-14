@@ -233,12 +233,16 @@ struct MarkerCheck
         if (current.a != TapState::exact || current.b != TapState::exact || ! current.plan
             || current.stage >= 7 || (current.stage == 0) != (previous == nullptr))
             return Result::unknown;
-        if (current.m == Arrival::noPeak) return Result::noPath;
-        if (current.m != Arrival::unique || current.lag == UINT64_MAX)
-            return Result::unknown;
+        // Only a complete, adjacent observation in this preparation can
+        // diagnose a missing path. Never reuse a stale or unproved pilot.
         if (previous && (previous->plan != current.plan || previous->stage != current.stage - 1
                          || previous->a != TapState::exact || previous->b != TapState::exact
-                         || previous->m != Arrival::unique || previous->lag != current.lag))
+                         || previous->m != Arrival::unique || previous->lag == UINT64_MAX))
+            return Result::unknown;
+        if (current.m == Arrival::noPeak)
+            return current.lag == UINT64_MAX ? Result::noPath : Result::unknown;
+        if (current.m != Arrival::unique || current.lag == UINT64_MAX
+            || (previous && previous->lag != current.lag))
             return Result::unknown;
         return Result::consistent;
     }

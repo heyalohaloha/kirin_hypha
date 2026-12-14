@@ -62,5 +62,43 @@ int main()
     if (MarkerCheck::compare (next, &mark) != Result::unknown) return 18;
     ++second.stage;
     if (MarkerCheck::compare (second, &mark) != Result::unknown) return 19;
+    // A negative observation is diagnostic only in an intact stage chain.
+    auto missing = mark;
+    missing.stage = 1;
+    missing.m = Arrival::noPeak;
+    missing.lag = UINT64_MAX;
+    if (MarkerCheck::compare (missing, &mark) != Result::noPath) return 20;
+    auto stale = mark;
+    ++stale.plan;
+    if (MarkerCheck::compare (missing, &stale) != Result::unknown) return 21;
+    stale = mark;
+    stale.b = TapState::missing;
+    if (MarkerCheck::compare (missing, &stale) != Result::unknown) return 22;
+    stale = mark;
+    stale.m = Arrival::ambiguous;
+    if (MarkerCheck::compare (missing, &stale) != Result::unknown) return 23;
+    stale = mark;
+    stale.lag = UINT64_MAX;
+    if (MarkerCheck::compare (missing, &stale) != Result::unknown) return 24;
+    next = missing;
+    ++next.stage;
+    if (MarkerCheck::compare (next, &mark) != Result::unknown) return 25;
+    next = missing;
+    next.lag = 0; // inconsistent: no peak but an actual lag attached
+    if (MarkerCheck::compare (next, &mark) != Result::unknown) return 26;
+    next = missing;
+    next.a = TapState::missing;
+    if (MarkerCheck::compare (next, &mark) != Result::unknown) return 27;
+    next = missing;
+    next.b = TapState::mismatch;
+    if (MarkerCheck::compare (next, &stale) != Result::leak) return 28;
+    auto last = mark;
+    last.stage = 5;
+    next = mark;
+    next.stage = 6;
+    if (MarkerCheck::compare (next, &last) != Result::consistent) return 29;
+    last = next;
+    ++next.stage;
+    if (MarkerCheck::compare (next, &last) != Result::unknown) return 30;
     return 0;
 }
