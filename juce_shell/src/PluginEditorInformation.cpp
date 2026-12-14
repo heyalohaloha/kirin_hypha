@@ -15,7 +15,6 @@
 namespace
 {
 namespace update = hypha::update_information;
-constexpr int osTrialMenuFirst = 51073;
 #if JUCE_DEBUG
 constexpr int pdcValidationAction = 900;
 #endif

@@ -5,7 +5,7 @@ KirinHyphaProcessorBase::~KirinHyphaProcessorBase()
     signalMeasureCallback.invalidateForNativeRelease();
     cancelPendingUpdate();
     stopTimer(); // Stop the non-RT enable poll before teardown.
-#if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) \
+#if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) \
     && defined (HYPHA_POST_APP_PRODUCT_SERVICE_TARGET) && ! KIRIN_HYPHA_PRE_DISPLAY
     postAppPort.reset(); // host is quiescent; release verified worker before appRefOutput
 #endif

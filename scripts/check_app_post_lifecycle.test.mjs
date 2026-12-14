@@ -89,7 +89,7 @@ test('helper close, expired endpoint and callbacks from a stale lifetime cannot 
 
 test('the REF adapter never describes an armed route as already audible', () => {
   const ref = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperRefControl.h', import.meta.url), 'utf8');
-  assert.match(ref, /enum class PostAppAction \{ choose, start, change, returnToA, stop \}/);
+  assert.match(ref, /enum class PostAppAction \{ choose, start, change, returnToA, stop, listenA, listenApp \}/);
   assert.match(ref, /Phase phase = Phase::hidden/);
   assert.match(ref, /bool aOutputConfirmed = false/);
   assert.match(ref, /Control::Phase::armed: return Phase::matching/);
@@ -332,7 +332,9 @@ test('processor exposes only an authenticated non-RT product port, not a QA endp
   const body = read('src/PluginProcessorPostApp.cpp');
   assert.equal((body.match(/postAppPort->authenticatedProduct\(\)/g) || []).length, 2);
   assert.equal((body.match(/role == Role::Post && onPostAppControlThread\(\) && postAppPort/g) || []).length, 2);
-  assert.match(body, /const auto facts = currentPostAppHostFacts\(\);\s*return hypha::app_compare::presentAuthenticatedPostAppSnapshot\(\s*snapshot, facts.hostLive, appRefOutput.observedOutputEpoch\(\), facts.aEpoch\)/);
+  assert.equal((body.match(/appRefOutput\.observedOutputEpoch\s*\(\s*\)/g) || []).length, 1);
+  assert.match(body, /const auto facts = currentPostAppHostFacts\(\);\s*const auto heard = appRefOutput\.observedOutputEpoch\(\);\s*auto view = hypha::app_compare::presentAuthenticatedPostAppSnapshot\(\s*snapshot, facts\.hostLive, heard, facts\.aEpoch\);/);
+  assert.match(body, /view\.hearingApp = view\.phase == hypha::app_compare::PostAppSnapshot::Phase::listening\s*&& view\.twoMix && facts\.hostLive && heard != 0 && heard == view\.generation;[\s\S]*?return view;/);
   assert.match(body, /postAppOutputWitness.read \(host, heartbeatLive\(\), requested, after\)/);
   assert.match(body, /return Result::unavailable/);
   assert.doesNotMatch(body, /appRefTrialEndpoint|launchPostHelperMac|select\(/);
@@ -640,7 +642,7 @@ test('only deferred macOS POST can mount the explicitly linked product port', ()
 
 test('APP trial links its POST service and helper to the live native format', () => {
   const read = n => readFileSync(new URL('../juce_shell/' + n, import.meta.url), 'utf8');
-  assert.match(read('CMakeLists.txt'), /if\(APPLE\)\s*set\(_app_default ON\)\s*else\(\)\s*set\(_app_default OFF\)\s*endif\(\)\s*option\(KIRIN_HYPHA_APP_REF_TRIAL\s+"[^"]+" \$\{_app_default\}\)\s*include\(cmake\/AppProductTargets.cmake\)/);
+  assert.match(read('CMakeLists.txt'), /if\(APPLE OR WIN32\)\s*set\(_app_default ON\)\s*else\(\)\s*set\(_app_default OFF\)\s*endif\(\)\s*option\(KIRIN_HYPHA_APP_REF_TRIAL\s+"[^"]+" \$\{_app_default\}\)\s*include\(cmake\/AppProductTargets.cmake\)/);
   const targets = read('cmake/AppProductTargets.cmake');
   assert.match(targets, /if\(APPLE AND KIRIN_HYPHA_APP_REF_TRIAL\)[\s\S]*add_library\(hypha_mac_post_app_product_service STATIC[\s\S]*add_library\(hypha_app_native_admission STATIC/);
   const service = read('src/app_compare/PostHelperMacService.cpp');
@@ -659,7 +661,7 @@ test('a locally owned block retires audible APP evidence when APP render is skip
                                callback.indexOf('// 仕様 A'));
   assert.match(block, /noteHostBlockWithoutPostAppOutput\(\)[\s\S]*return;/);
   assert.match(callback, /void KirinHyphaProcessorBase::noteHostBlockWithoutPostAppOutput\(\) noexcept[\s\S]*role != Role::Post[\s\S]*appRefOutput.noteHostBlockWithoutApp\(\)[\s\S]*postAppOutputWitness.publish \(0, 0\)/);
-  assert.match(r('src/app_compare/AppCompareRefOutput.h'), /noteHostBlockWithoutApp\(\) noexcept \{ noteOutput \(0\); \}/);
+  assert.match(r('src/app_compare/AppCompareRefOutput.h'), /noteHostBlockWithoutApp\(\) noexcept\s*\{\s*dawPresent\.store \(false, std::memory_order_release\);\s*noteOutput \(0\);\s*\}/);
   assert.match(r('tests/AppCompareRefOutputTest.cpp'), /noteHostBlockWithoutApp\(\)[\s\S]*observedOutputEpoch\(\) != 0 \|\| ! route.armed\(\)/);
 });
 

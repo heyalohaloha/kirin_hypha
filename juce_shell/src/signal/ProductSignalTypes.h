@@ -58,6 +58,11 @@ struct ObservedPoint
     SignalSelection selection;
     double delta {}, low {}, high {};
     bool measured {}, coherent {}, refined {}, varying {};
+    std::optional<double> measuredInput;
+    std::uint64_t trial {};
+    std::vector<std::array<double, 11>> spectrum;
+    std::optional<std::array<std::array<double, 5>, 3>> levels;
+    std::uint32_t levelFocus {};
     bool selectable() const noexcept
     {
         return measured && coherent && std::isfinite (delta) && selection.origin.valid()
@@ -112,7 +117,7 @@ struct ResultSeries
     juce::String unit, reference, band;
     std::uint64_t trial {};
     bool qualified {};
-    // Physical row coordinate. An absent input level is not 0 dBFS.
+    // Physical row coordinate: FOLD input Hz or DECAY band centre Hz. Absence is not zero.
     std::optional<double> row;
     std::uint64_t loopCalibration {};
     bool supportsPlot() const noexcept
@@ -240,5 +245,49 @@ struct ProductRequest
     std::uint64_t generation {}, revision {};
     bool automatic {};
     std::optional<SignalSelection> signal;
+};
+}
+
+// The message thread owns these snapshots. Neither a copied identifier nor
+// editable display data can arm a PRE callback. Only POST can issue a lease.
+namespace hypha::signal_product
+{
+using Word = std::uint64_t;
+struct HostEvidence
+{
+    char os[128] {}, arch[32] {}, executable[128] {}, version[128] {};
+    Word prepare {}, clockEpoch {}, deviceIdentity {};
+    std::uint32_t rate {}, buffer {}, frames {};
+    std::uint8_t wrapper {}, channels {}, precision {}, clockSource {};
+};
+struct EndpointIdentity
+{
+    HostEvidence host {};
+    char build[128] {}, project[65] {}, instance[65] {};
+    std::uint32_t process {};
+    std::uint8_t post {}, route {};
+    Word topology {};
+};
+struct PairKey
+{
+    EndpointIdentity pre {}, post {};
+    Word generation {}, clock {}, plan {}, run {}, take {};
+};
+struct PreparedRun { PairKey pair {}; Word preparation {}; };
+struct ArmedRun { PreparedRun prepared {}; Word publication {}; };
+struct RunPermit { ArmedRun armed {}; Word press {}, revision {}, remaining {}; };
+struct RecipeTicket { Word plan {}, ordinal {}; measure_face::SignalSelection selection; };
+struct CapturedTake { RecipeTicket recipe; PairKey pair; Word offset {}, frames {}; };
+using PointId = measure_face::PointId;
+using SignalSelection = measure_face::SignalSelection;
+using ObservedMetric = measure_face::ObservedPoint;
+struct AutoSession { Word run {}; std::vector<RecipeTicket> recipes; };
+// Private to this POST and this run. No measure_face or FFI layout change.
+struct FloorUse { PointId origin; Word trial; };
+struct ResultSnapshot
+{
+    measure_face::AutoSnapshot automatic;
+    measure_face::SignalSnapshot signal;
+    std::vector<FloorUse> upperBounds;
 };
 }

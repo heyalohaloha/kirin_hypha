@@ -8,7 +8,7 @@ use crate::measure_display_ffi::post_capture::{PostIngress, PostObservedBlock};
 use kirin_measure::{
     measure_probe_gate::{
         qualification::{ApprovedProbeRoute, ProbeCallbackFormat},
-        ProbeMuteRelay, ProbeOutputSample, ProbeRunBinding,
+        ProbeMuteRelay, ProbeOutputSample, ProbeRunBinding, Route,
     },
     measure_probe_post_mute::{PostMute, PostMuteStatus, PostOutputReceipt},
 };
@@ -20,10 +20,15 @@ use std::sync::{
 const STOP_INTERRUPTED: u8 = 1;
 const STOP_AFTER_WAVEFORM: u8 = 2;
 
+#[derive(Default)]
 struct StopSignals {
+    independent_floor: AtomicBool,
     start_requested: AtomicU64,
     pre_stop: AtomicU8,
     quiet_release: AtomicBool,
+    // Zero is unknown (explicit quiet release only). MAX means that the
+    // product worker is still proving a lag. N+1 encodes a proven N samples.
+    measured_delay: AtomicU64,
 }
 
 pub struct SignalPostStopControl {
@@ -32,6 +37,20 @@ pub struct SignalPostStopControl {
 }
 
 impl SignalPostStopControl {
+    pub(super) fn request_floor_before_publication(&self) {
+        self.signals.independent_floor.store(true, Ordering::Release);
+    }
+    pub(super) fn await_product_delay(&self) {
+        self.signals.measured_delay.store(u64::MAX, Ordering::Release);
+    }
+
+    pub(super) fn finish_product_delay(&self, measured: Option<u32>) {
+        let _ = self.signals.measured_delay.compare_exchange(
+            u64::MAX, measured.map_or(0, |n| u64::from(n) + 1),
+            Ordering::AcqRel, Ordering::Acquire,
+        );
+    }
+
     /// Prepare alone and restoring a view do not authorize output suppression.
     pub fn request_capture(&self, press: &SignalExplicitPress) -> bool {
         let Some(sequence) = press.sequence_for(self.binding) else {
@@ -67,10 +86,50 @@ impl SignalPostStopControl {
     /// The explicit user release is tentative: a new exact, still-muted
     /// POST callback must itself confirm that the tail is quiet.
     pub fn request_quiet_release(&self) -> bool {
-        if self.signals.pre_stop.load(Ordering::Acquire) == 0 {
-            return false;
+        self.signals.request_release()
+    }
+
+    pub(super) fn forget_release(&self) {
+        self.signals.forget_release();
+    }
+}
+
+impl StopSignals {
+    fn request_release(&self) -> bool {
+        self.pre_stop.load(Ordering::Acquire) != 0 && !self.quiet_release.swap(true, Ordering::AcqRel)
+    }
+
+    fn forget_release(&self) {
+        self.quiet_release.store(false, Ordering::Release);
+    }
+
+    fn clear_stopped_tail<Sample: ProbeOutputSample>(
+        &self,
+        mute: &mut PostMute,
+        drain: Option<(Route, u32)>,
+        frames: u32,
+        output: &mut [&mut [Sample]],
+    ) -> PostOutputReceipt {
+        // The press belongs to this trial. The permission to release is
+        // still earned anew on each eligible, independently quiet block.
+        if let Some((route, _)) = drain {
+            if self.quiet_release.load(Ordering::Acquire) {
+                mute.request_quiet_tail_release(route);
+            }
         }
-        !self.signals.quiet_release.swap(true, Ordering::AcqRel)
+        let receipt = mute.clear_native_output(
+            output,
+            frames,
+            drain.map(|(_, rate)| rate),
+            drain.map(|(route, _)| route),
+            None,
+        );
+        // The last quiet proof itself is still muted; only the following
+        // callback can report that pass-through was actually restored.
+        if receipt.status == PostMuteStatus::PassThrough {
+            self.forget_release();
+        }
+        receipt
     }
 }
 
@@ -81,11 +140,15 @@ pub struct PreparedSignalPost {
     ingress: PostIngress,
     mute: PostMute,
     signals: Arc<StopSignals>,
+    quiet: super::pre::noise::QuietInput,
     stopping: bool,
     begun: bool,
 }
 
 impl PreparedSignalPost {
+    pub(super) fn floor_for(&self, binding:ProbeRunBinding)->Option<&super::pre::noise::QuietInput>{
+        (self.begun && binding==self.binding && self.signals.independent_floor.load(Ordering::Acquire)).then_some(&self.quiet)
+    }
     /// Construct off RT for this admitted callback and a single worker ingress.
     pub fn prepare(
         admission: Arc<ApprovedProbeRoute>,
@@ -100,11 +163,8 @@ impl PreparedSignalPost {
         {
             return None;
         }
-        let signals = Arc::new(StopSignals {
-            start_requested: AtomicU64::new(0),
-            pre_stop: AtomicU8::new(0),
-            quiet_release: AtomicBool::new(false),
-        });
+        // One new latch per trial, never shared with a later generation.
+        let signals = Arc::new(StopSignals::default());
         let control = SignalPostStopControl {
             binding,
             signals: Arc::clone(&signals),
@@ -117,6 +177,7 @@ impl PreparedSignalPost {
                 ingress,
                 mute: PostMute::default(),
                 signals,
+                quiet: super::pre::noise::QuietInput::default(),
                 stopping: false,
                 begun: false,
             },
@@ -158,8 +219,7 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
         return (passive, false);
     };
     let route = command.binding.trial().route;
-    let matching = !output_reserved_elsewhere
-        && command.admission.admits_post(route, observed)
+    let valid_block = !output_reserved_elsewhere
         && block.binding == command.binding
         && block.route == Some(route)
         && block.sample_rate_hz == Some(observed.format.rate_hz)
@@ -174,6 +234,7 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
             .iter()
             .all(|channel| channel.len() == block.frames as usize)
         && block.input.len() == block.frames as usize * block.channels;
+    let matching = valid_block && command.admission.admits_post(route, observed);
     let pre_stop = command.signals.pre_stop.load(Ordering::Acquire);
     if pre_stop != 0 {
         command.mute_relay.record_post(command.binding, None);
@@ -198,18 +259,36 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
             return (passive, false);
         }
         if !command.stopping {
+            let proven = pre_stop == STOP_AFTER_WAVEFORM && live && matching;
+            let estimate = command.signals.measured_delay.load(Ordering::Acquire);
+            if proven && estimate == u64::MAX {
+                // No new proof for PRE while waiting. Never expose any tail
+                // during the non-RT correlation of the sealed capture.
+                let receipt = command.mute.clear_native_output(
+                    output, block.frames, Some(observed.format.rate_hz), Some(route), None,
+                );
+                return (receipt, false);
+            }
+            let delay = if proven {
+                estimate.checked_sub(1).and_then(|n| u32::try_from(n).ok())
+            } else {
+                None
+            };
             command.stopping = true;
-            command.mute.pre_stopped(route, None);
+            command.mute.pre_stopped(route, delay);
         }
-        if command.signals.quiet_release.swap(false, Ordering::AcqRel) && matching {
-            command.mute.request_quiet_tail_release(route);
+        // An invalidated POST may only consume an explicit release and
+        // returned audio, never issue another proof to PRE or start ingress.
+        let drain = matching || (!live && valid_block
+            && command.admission.same_tail_format(route, observed));
+        if !live || !matching {
+            command.mute.hold_without_release(route);
         }
-        let receipt = command.mute.clear_native_output(
-            output,
+        let receipt = command.signals.clear_stopped_tail(
+            &mut command.mute,
+            drain.then_some((route, observed.format.rate_hz)),
             block.frames,
-            matching.then_some(observed.format.rate_hz),
-            matching.then_some(route),
-            None,
+            output,
         );
         if receipt.status == PostMuteStatus::PassThrough {
             port.finish_block();
@@ -238,6 +317,9 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
     }
     if !command.begun {
         if command.signals.start_requested.load(Ordering::Acquire) == 0 {
+            if command.signals.independent_floor.load(Ordering::Acquire) {
+                command.quiet.observe_post(block.input,block.channels,block.frames,observed.format.rate_hz,block.clock);
+            }
             return (passive, false);
         }
         if !command
@@ -257,4 +339,86 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
         .mute_relay
         .record_post(command.binding, receipt.ready);
     (receipt, captured)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ROUTE: Route = Route {
+        plan: 7,
+        prepare_epoch: 5,
+        exact_pair: 9,
+    };
+    const VALID: Option<(Route, u32)> = Some((ROUTE, 48_000));
+
+    fn tail() -> (PostMute, StopSignals) {
+        let mut mute = PostMute::default();
+        assert!(mute.begin_exact(ROUTE, 48_000));
+        assert!(mute.pre_stopped(ROUTE, None));
+        let signals = StopSignals::default();
+        assert!(!signals.request_release());
+        signals.pre_stop.store(STOP_INTERRUPTED, Ordering::Release);
+        (mute, signals)
+    }
+
+    fn observe(
+        mute: &mut PostMute,
+        signals: &StopSignals,
+        drain: Option<(Route, u32)>,
+        value: f32,
+    ) -> PostMuteStatus {
+        let mut block = [value; 32];
+        let receipt = signals.clear_stopped_tail(mute, drain, 32, &mut [&mut block]);
+        assert_eq!(receipt.ready, None);
+        if receipt.status == PostMuteStatus::PassThrough {
+            assert_eq!(block, [value; 32]);
+        } else {
+            assert_eq!(block, [0.0; 32]);
+        }
+        receipt.status
+    }
+
+    #[test]
+    fn quiet_press_across_an_ineligible_block_requires_two_fresh_quiet_blocks() {
+        use PostMuteStatus::{PassThrough, TailActive};
+        for audio_returns in [false, true] {
+            let (mut mute, signals) = tail();
+            assert_eq!(observe(&mut mute, &signals, VALID, 0.0), TailActive);
+            assert!(signals.request_release());
+            assert_eq!(observe(&mut mute, &signals, None, 0.1), TailActive);
+            assert!(signals.quiet_release.load(Ordering::Acquire));
+            // Reversing swap and drain alone loses the press right here:
+            // the previous invalid block reset PostMute's quiet evidence.
+            assert_eq!(observe(&mut mute, &signals, VALID, 0.0), TailActive);
+            assert!(signals.quiet_release.load(Ordering::Acquire));
+            if audio_returns {
+                assert_eq!(observe(&mut mute, &signals, VALID, 0.1), TailActive);
+                assert_eq!(observe(&mut mute, &signals, VALID, 0.0), TailActive);
+            }
+            assert_eq!(observe(&mut mute, &signals, VALID, 0.0), TailActive);
+            assert_eq!(observe(&mut mute, &signals, VALID, 0.2), PassThrough);
+            assert!(!signals.quiet_release.load(Ordering::Acquire));
+        }
+    }
+
+    #[test]
+    fn quiet_press_is_not_a_release_for_a_stopped_or_replaced_generation() {
+        let (mut mute, old) = tail();
+        assert!(old.request_release());
+        old.forget_release();
+        let (mut next_mute, next) = tail();
+        for _ in 0..4 {
+            for (m, s) in [(&mut mute, &old), (&mut next_mute, &next)] {
+                assert_eq!(observe(m, s, VALID, 0.0), PostMuteStatus::TailActive);
+            }
+        }
+        assert!(old.request_release());
+        for _ in 0..4 {
+            assert_eq!(observe(&mut next_mute, &next, VALID, 0.0), PostMuteStatus::TailActive);
+        }
+        assert!(next.request_release());
+        assert_eq!(observe(&mut next_mute, &next, VALID, 0.0), PostMuteStatus::TailActive);
+        assert_eq!(observe(&mut next_mute, &next, VALID, 0.2), PostMuteStatus::PassThrough);
+    }
 }

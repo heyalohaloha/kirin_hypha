@@ -15,7 +15,7 @@
 #if defined (KIRIN_HYPHA_U07Q)
  #include "u07q/Controller.h"
 #endif
-#include "HyphaSignalNativeCallback.h"
+#include "signal/ProductEndpoint.h"
 #include "HyphaPlaybackIngressOwner.h"
 #include "local_blind/LocalBlindCaptureService.h"
 #include "local_blind/LocalBlindProductSession.h"
@@ -52,7 +52,7 @@
 #include "app_compare/PostHelperRefControl.h"
 #if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
  #include "app_compare/AppCompareRefOutput.h"
- #if defined (__APPLE__)
+ #if (defined (__APPLE__) || defined (_WIN32))
   #include "app_compare/PostAppOutputWitness.h"
  #endif
 #endif

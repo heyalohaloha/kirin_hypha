@@ -70,6 +70,7 @@ const Entry entries[] = {
     { "Aligning A", u8"Aの位置を確認中" },
     { "Position unconfirmed; B plays", u8"位置を確かめられません（今はB）" },
     { "Position unconfirmed; A plays", u8"位置を確かめられません（今はA）" },
+    { "Position unconfirmed", u8"位置を確かめられません" },
     { "A %1 ms early", u8"Aが%1 ms早い" },
     { "A %1 ms late", u8"Aが%1 ms遅い" },
 

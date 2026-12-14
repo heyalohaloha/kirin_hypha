@@ -82,6 +82,7 @@ public:
         // A repeated poll must not invalidate a press between mouse-down and mouse-up.
         const auto same = [] (const auto& a, const auto& b) {
             return a.origin == b.origin && a.plan == b.plan && a.calibration == b.calibration
+                && a.programDigest == b.programDigest && a.recipeCode == b.recipeCode
                 && a.sampleRate == b.sampleRate && a.buffer == b.buffer && a.repeats == b.repeats
                 && a.host == b.host && a.format == b.format && a.family == b.family
                 && a.programDigest == b.programDigest && a.recipeCode == b.recipeCode

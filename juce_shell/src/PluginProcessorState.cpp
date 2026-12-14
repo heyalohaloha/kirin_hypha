@@ -74,6 +74,7 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
    #if defined (KIRIN_HYPHA_U07Q)
     qualification.invalidate();
    #endif
+    signalMeasureCallback.invalidateForNativeRelease();
     stateInformationSeen.store (true, std::memory_order_release);
     // Revoke the old output before waiting for any non-RT pair operation.
     const auto restore = liveCompare.authority.restoringState();

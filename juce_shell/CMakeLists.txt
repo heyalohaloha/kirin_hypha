@@ -120,7 +120,7 @@ option(KIRIN_HYPHA_KIMERA_APP_LICENSE_CONFIRMED
 option(KIRIN_HYPHA_AAX_DISTRIBUTION_BUILD
     "Stamp AAX bundles as distribution candidates independently of optional typography" OFF)
 
-if(APPLE)
+if(APPLE OR WIN32)
     set(_app_default ON)
 else()
     set(_app_default OFF)
@@ -489,6 +489,13 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
                     target_link_libraries(${TARGET} PRIVATE hypha_mac_post_app_product_service)
                     target_compile_definitions(${TARGET} PRIVATE HYPHA_POST_APP_PRODUCT_SERVICE_TARGET=1)
                 endif()
+            elseif(WIN32)
+                # In-process, user-picked application loopback. No external Windows helper.
+                target_sources(${TARGET} PRIVATE src/app_compare/PostAppWinCapture.cpp
+                    src/app_compare/PostAppWinIcon.cpp)
+                target_link_libraries(${TARGET} PRIVATE mmdevapi ole32 version shell32 avrt
+                    advapi32 user32 gdi32)
+                target_compile_definitions(${TARGET} PRIVATE HYPHA_POST_APP_PRODUCT_SERVICE_TARGET=1)
             endif()
         endif()
     endif()
@@ -501,7 +508,7 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
     target_include_directories(${TARGET} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/JUCE/modules/juce_audio_processors/format_types/VST3_SDK
         ${CMAKE_CURRENT_SOURCE_DIR}/../crates/kirin_hypha_ffi/include)
-
+    include(cmake/ProductSignal.cmake)
     # B-054: link the embedded mycelium PNG (provides BinaryData.h to the editor).
     target_link_libraries(${TARGET} PRIVATE ${KIRIN_FFI_LIB} KirinHyphaData ${KIRIN_RUST_NATIVE_LIBS})
 

@@ -1,0 +1,139 @@
+#pragma once
+#include "ProductSignalTypes.h"
+#include <type_traits>
+#include <cstring>
+#include <limits>
+
+namespace hypha::signal_product
+{
+// No C++ object or Rust port crosses this boundary. Handles combine a
+// non-reused serial with a slot index. Only borrowed PCM and fixed-layout
+// values enter a render callback. All mutations except revoke are off RT.
+struct NativeBlockFacts
+{
+    Word tick {}, prepare {};
+    std::int64_t position {}, render {};
+    std::uint32_t frames {}, rate {};
+    std::uint8_t channels {}, wrapper {}, precision {}, transport {}, recording {},
+        offline {}, bypass {}, busy {}, positionValid {}, source {};
+};
+struct EndpointLease { Word serial {}, run {}; std::uint32_t slot {}; Word action {}; };
+struct Status
+{
+    Word generation {}, reportStamp {};
+    float peak {};
+    std::int16_t level {};
+    std::uint8_t stage {}, tail {}, started {};
+    std::uint8_t available {}, ready {}, owns {}, revoked {};
+};
+struct ProgramSpec
+{
+    Word id {}, seed {};
+    double hz {}, peak {};
+    std::uint32_t frames {}, repeats {}, wave {}, purpose {};
+    std::array<std::uint8_t, 32> digest {};
+};
+struct NativeResult
+{
+    Word run {}, plan {}, receipt {}, generation {};
+    double value {}, low {}, high {}, hz {};
+    std::uint32_t kind {}, count {};
+    Word session {}, seed {}, frames {};
+    double peak {};
+    std::uint32_t ordinal {}, measured {}, total {}, missing {}, finished {}, qualifier {};
+    std::array<std::uint8_t, 32> digest {};
+    double measuredInput {};
+    std::array<std::array<double, 5>, 3> levels {};
+    std::array<std::array<double, 11>, 32> curve {};
+    // Cumulative unavailable controls, never permission to claim or emit
+    // an extra result. Both consumers verify the exact size before reading.
+    std::uint32_t gaps {}, projectionCount {};
+    // Non-RT, tagged by kind: 42 uses two rows per input (orders 2..64,
+    // masks in curve[i][3:5]); 23 uses [rows, columns, hop] followed by
+    // [Hz, presence mask, 16 observed dB slots] for each decay band.
+    std::array<std::array<float, 32>, 32> folds {};
+
+};
+static_assert (sizeof (ProgramSpec) == 80 && sizeof (NativeResult) == 7208);
+struct RunSpec
+{
+    Word plan {}, revision {}, pair {};
+    char preId[65] {}, project[65] {};
+    std::int16_t peakCentidB {};
+    std::uint8_t automatic {};
+    ProgramSpec program {};
+};
+enum Command : std::uint32_t { inspect = 0, press = 1, stop = 2, releaseTail = 3 };
+enum RenderResult : std::uint32_t { passive = 0, isolated = 1, muted = 2, revoked = 4 };
+struct SignalBridgeV1
+{
+    std::uint32_t abiVersion, structSize, identitySize, factsSize, specSize, leaseSize, statusSize;
+    Word (*registerEndpoint) (const EndpointIdentity*) noexcept;
+    Word (*preparePair) (Word, const RunSpec*) noexcept;
+    std::uint32_t (*acquireTrial) (Word, EndpointLease*) noexcept;
+    std::uint32_t (*publish) (const EndpointLease*) noexcept;
+    std::uint32_t (*process32) (const EndpointLease*, const NativeBlockFacts*, float*, float*) noexcept;
+    std::uint32_t (*process64) (const EndpointLease*, const NativeBlockFacts*, double*, double*) noexcept;
+    std::uint32_t (*control) (const EndpointLease*, std::uint32_t, Word, Word, Status*) noexcept;
+    void (*revoke) (const EndpointLease*) noexcept;
+    void (*detach) (Word) noexcept;
+    void (*collectRetired) () noexcept;
+    std::uint32_t (*witnessIndex) (Word) noexcept;
+    std::uint32_t (*readResult) (Word, NativeResult*, std::uint32_t) noexcept;
+    void (*observeInput) (Word, std::uint32_t, const NativeBlockFacts*, std::uint8_t) noexcept;
+};
+using GetBridge = const SignalBridgeV1* (*) () noexcept;
+constexpr std::uint32_t bridgeVersion = 1;
+static_assert (std::is_standard_layout_v<SignalBridgeV1> && std::is_trivially_copyable_v<EndpointIdentity>);
+static_assert (std::is_standard_layout_v<NativeBlockFacts> && std::is_trivially_copyable_v<NativeBlockFacts>);
+inline bool valid (const SignalBridgeV1* api) noexcept
+{
+    return api && api->abiVersion == bridgeVersion && api->structSize == sizeof (SignalBridgeV1)
+        && api->identitySize == sizeof (EndpointIdentity) && api->factsSize == sizeof (NativeBlockFacts)
+        && api->specSize == sizeof (RunSpec) && api->leaseSize == sizeof (EndpointLease)
+        && api->statusSize == sizeof (Status) && api->registerEndpoint && api->preparePair
+        && api->acquireTrial && api->publish && api->process32 && api->process64 && api->control
+        && api->revoke && api->detach && api->collectRetired
+        && api->witnessIndex && api->readResult && api->observeInput;
+}
+template <size_t N> bool complete (const char (&text)[N]) noexcept
+{
+    if (! *text) return false;
+    const auto* end = static_cast<const char*> (std::memchr (text, 0, N));
+    if (! end) return false;
+    for (++end; end < text + N; ++end) if (*end) return false;
+    return true;
+}
+template <size_t N> bool put (char (&dest)[N], const juce::String& value)
+{
+    const auto size = value.getNumBytesAsUTF8();
+    if (! size || size >= N) return false;
+    std::memset (dest, 0, N);
+    std::memcpy (dest, value.toRawUTF8(), size);
+    return complete (dest);
+}
+inline bool sameHost (const HostEvidence& a, const HostEvidence& b) noexcept
+{
+    return a.deviceIdentity == b.deviceIdentity && a.rate == b.rate && a.buffer == b.buffer && a.frames == b.frames
+        && a.precision == b.precision && a.channels == b.channels && a.wrapper == b.wrapper
+        && a.clockSource == b.clockSource && ! std::strcmp (a.os, b.os) && ! std::strcmp (a.arch, b.arch)
+        && ! std::strcmp (a.executable, b.executable) && ! std::strcmp (a.version, b.version);
+}
+inline bool observed (const HostEvidence& h) noexcept
+{
+    return h.prepare && h.clockEpoch && h.deviceIdentity && h.rate >= 8000 && h.rate <= 384000
+        && h.frames && h.frames <= 4096 && h.buffer && h.buffer <= 4096
+        && (h.channels == 1 || h.channels == 2) && (h.precision == 32 || h.precision == 64)
+        && h.wrapper >= 1 && h.wrapper <= 3
+        && h.clockSource == (h.wrapper == 1 ? 2 : h.wrapper == 2 ? 1 : 3)
+        && complete (h.os) && complete (h.arch) && complete (h.executable) && complete (h.version);
+}
+}
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+ #if JUCE_WINDOWS
+  #define HYPHA_SIGNAL_EXPORT __declspec(dllexport)
+ #else
+  #define HYPHA_SIGNAL_EXPORT __attribute__((visibility("default"),used))
+ #endif
+extern "C" HYPHA_SIGNAL_EXPORT const hypha::signal_product::SignalBridgeV1* kirin_hypha_product_signal_v1() noexcept;
+#endif

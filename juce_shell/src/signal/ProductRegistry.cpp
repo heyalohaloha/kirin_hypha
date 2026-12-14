@@ -1,0 +1,356 @@
+#include "ProductPair.h"
+#include "HyphaBuildIdentity.h"
+#include <mutex>
+#include <map>
+#if JUCE_WINDOWS
+ #include <process.h>
+#else
+ #include <unistd.h>
+#endif
+
+namespace hypha::signal_product
+{
+// Implemented by POST's Rust static library. The factory, owner and both
+// native ports remain inside POST, including during revoke and retirement.
+extern "C" KirinSignalTrialOwner* kirin_hypha_product_prepare (
+    const PreparedRun*, std::uint32_t, std::int16_t, std::uint8_t, const ProgramSpec*, std::uint32_t, std::uint8_t) noexcept;
+
+namespace
+{
+using Slot = local_blind::RtPublicationSlot<ProductPair>;
+struct Participant
+{
+    EndpointIdentity identity;
+    Word assignment {};
+    std::uint32_t witness {};
+    NativeResult recent {};
+    // Non-reused serials bind immutable PRE/POST identity, project, process,
+    // build, prepare epoch, device, buffer and route. Never persisted.
+    struct Passed {
+        Word pre {}, generation {}, plan {}, boundary {}, action {};
+    } passed {};
+};
+struct ProductSignalRegistry
+{
+    std::mutex mutex;
+    Word next {};
+    std::map<Word, Participant> members;
+    WitnessBank bank;
+    std::array<Slot, 64> slots;
+    Word fresh() noexcept { return next == UINT64_MAX ? 0 : ++next; }
+    void collectRetired()
+    {
+        for (auto& s : slots)
+        {
+            if (auto* pair = s.control(); pair && pair->service())
+            {
+                // A retired owner is already mute-released. Hold that owner
+                // until POST has consumed the previous point: bounded storage,
+                // no overlapping transitions, and no dropping earlier points.
+                const auto receiver = members.find (pair->postToken);
+                if (pair->live() && receiver != members.end() && receiver->second.recent.receipt) continue;
+                Word nextRun {};
+                if (pair->live() && members.count (pair->preToken) && members.count (pair->postToken))
+                    for (std::uint32_t i = 0; i < slots.size(); ++i)
+                    {
+                        if (slots[i].hasStorage()) continue;
+                        const auto run = fresh(), take = fresh();
+                        auto nextPair = pair->nextStage (run, take, i);
+                        if (nextPair && slots[i].publish (std::move (nextPair))) nextRun = run;
+                        break;
+                    }
+                if (pair->live())
+                {
+                    const auto post = members.find (pair->postToken);
+                    NativeResult result {};
+                    if (post != members.end() && post->second.assignment == pair->prepared.pair.run
+                        && pair->readResult (result) && result.run == post->second.assignment
+                        && result.receipt == pair->prepared.pair.take && result.plan == pair->prepared.pair.plan
+                        && result.generation == pair->prepared.pair.generation && pair->live())
+                    {
+                        auto& member = post->second;
+                        member.recent = result;
+                        // A terminal AUTO report can only cross the handoff
+                        // after the last safety stage and an uninterrupted
+                        // verified route. A missing observation (CPU timing,
+                        // independent control, etc.) is NOT a failed stage.
+                        // Reject inconsistent counts; never grant a second
+                        // explicit start or resurrect a closed action here.
+                        if (! nextRun && result.session && result.finished == 1
+                            && result.total && result.total <= 16384u && result.measured
+                            && result.measured <= result.total
+                            && result.missing == result.total - result.measured
+                            && pair->verifiedThrough() && pair->live())
+                            member.passed = { pair->preToken, result.generation, result.plan,
+                                              pair->verifiedThrough(), pair->actionId() };
+                    }
+                }
+                for (auto& member : members)
+                    if (member.second.assignment == pair->prepared.pair.run)
+                        member.second.assignment = nextRun;
+                s.retire();
+            }
+            s.collect();
+        }
+    }
+    Word registerEndpoint (const EndpointIdentity& id)
+    {
+        if (id.post > 1 || ! observed (id.host) || ! complete (id.build)
+            || ! complete (id.instance) || ! complete (id.project)
+            || std::strcmp (id.build, HYPHA_SOURCE_COMMIT ":" HYPHA_SOURCE_STATE ":" JucePlugin_VersionString)
+            || std::strlen (HYPHA_SOURCE_COMMIT) != 40
+            || id.process != static_cast<std::uint32_t> (
+               #if JUCE_WINDOWS
+                  _getpid()
+               #else
+                  getpid()
+               #endif
+               )) return 0;
+        const auto serial = fresh();
+        if (! serial) return 0;
+        for (const auto& item : members)
+        {
+            const auto& peer = item.second.identity;
+            if (id.post == peer.post && ! std::strcmp (peer.instance, id.instance)
+                && ! std::strcmp (peer.project, id.project))
+                for (auto& s : slots)
+                    if (auto* pair = s.control(); pair && pair->owns (item.first)) pair->revoke();
+        }
+        for (auto& item : members)
+            if (! std::strcmp (item.second.identity.project, id.project)) item.second.passed = {};
+        // A new observer changes the set on which a quiet verdict relies.
+        // Re-qualify instead of silently measuring against a stale topology.
+        for (auto& s : slots)
+            if (auto* pair = s.control(); pair && ! std::strcmp (pair->prepared.pair.pre.project, id.project))
+                pair->revoke();
+        const auto cell = bank.install (serial);
+        if (cell == WitnessBank::missing) return 0;
+        try { members.emplace (serial, Participant { id, 0, cell }); }
+        catch (...) { bank.remove ({ cell, serial }); throw; }
+        return serial;
+    }
+    Word preparePair (Word token, const RunSpec& spec)
+    {
+        if (! spec.pair || ! spec.plan || ! spec.revision || ! complete (spec.project)
+            || ! complete (spec.preId) || spec.automatic > 1
+            || spec.peakCentidB > 0 || spec.peakCentidB < -6000) return 0;
+        auto post = members.find (token);
+        if (post == members.end() || ! post->second.identity.post) return 0;
+        const auto& z = post->second.identity;
+        auto pre = members.end();
+        for (auto it = members.begin(); it != members.end(); ++it)
+        {
+            const auto& a = it->second.identity;
+            if (a.post)
+            {
+                if (it != post && ! std::strcmp (a.instance, z.instance)
+                    && ! std::strcmp (a.project, z.project)) return 0;
+                continue;
+            }
+            if (std::strcmp (a.instance, spec.preId) || std::strcmp (a.project, spec.project)) continue;
+            if (pre != members.end()) return 0; // ambiguous PRE, even if one is busy
+            pre = it;
+        }
+        if (pre == members.end() || pre->second.assignment || post->second.assignment || post->second.recent.receipt) return 0;
+        const auto proof = post->second.passed;
+        post->second.passed = {}; // consume exactly once, including on prepare failure
+        const auto& a = pre->second.identity;
+        if (! sameHost (a.host, z.host) || std::strcmp (a.project, z.project)
+            || ! std::strcmp (a.instance, z.instance)
+            || std::strcmp (a.build, z.build) || a.process != z.process) return 0;
+        WitnessBank::Group witnesses;
+        for (const auto& [serial, member] : members)
+        {
+            if (serial == token || serial == pre->first) continue;
+            const auto& w = member.identity;
+            if (std::strcmp (w.project, a.project) || w.process != a.process) continue;
+            if (! sameHost (a.host, w.host) || ! std::strcmp (w.instance, a.instance)
+                || ! std::strcmp (w.instance, z.instance)) return 0;
+            witnesses.observed.emplace_back (member.witness, serial);
+            // Only a different, live master-track input can provide the
+            // required downstream assertion. An arbitrary quiet track cannot.
+            if (w.route == 2 && a.route == 1 && z.route == 1 && w.topology
+                && w.topology == a.topology && w.topology == z.topology)
+                witnesses.master = true;
+        }
+        if (! witnesses.master) return 0;
+        const bool repeated = spec.automatic == 1 && spec.peakCentidB == 0 && proof.pre == pre->first
+            && proof.generation == spec.pair && proof.plan == spec.plan && proof.action && proof.boundary
+            && bank.provesQuiet (witnesses, proof.boundary - 1, proof.boundary, live_compare::callbackWallNanos());
+        for (std::uint32_t i = 0; i < slots.size(); ++i)
+        {
+            auto& slot = slots[i];
+            if (slot.hasStorage()) continue;
+            const PreparedRun prepared { { a, z, spec.pair, fresh(), spec.plan, fresh(), fresh() }, fresh() };
+            if (! prepared.preparation) return 0;
+            auto trial = std::make_unique<ProductPair> (prepared, pre->first, token, i, bank, witnesses);
+            if (repeated) trial->bindRepeat (proof.boundary);
+            std::shared_ptr<KirinSignalTrialOwner> owner (
+                kirin_hypha_product_prepare (&prepared, sizeof (PreparedRun), spec.peakCentidB, spec.automatic,
+                    &spec.program, sizeof (ProgramSpec), repeated ? 1 : 0),
+                kirin_hypha_signal_trial_destroy);
+            if (! owner || ! trial->prepareBoth (std::move (owner)) || ! slot.publish (std::move (trial)))
+                return 0;
+            pre->second.assignment = post->second.assignment = prepared.pair.run;
+            return prepared.pair.run;
+        }
+        return 0;
+    }
+};
+ProductSignalRegistry& registry()
+{
+    static ProductSignalRegistry instance;
+    return instance;
+}
+template <typename F> Word locked (F&& f) noexcept
+{
+    try
+    {
+        auto& reg = registry();
+        std::lock_guard<std::mutex> lock (reg.mutex);
+        return f (reg);
+    }
+    catch (...) { return 0; }
+}
+Word registerEndpoint (const EndpointIdentity* id) noexcept
+{
+    return locked ([&] (auto& r) -> Word { return id ? r.registerEndpoint (*id) : 0; });
+}
+Word preparePair (Word token, const RunSpec* spec) noexcept
+{
+    return locked ([&] (auto& r) -> Word { return spec ? r.preparePair (token, *spec) : 0; });
+}
+std::uint32_t acquireTrial (Word token, EndpointLease* result) noexcept
+{
+    return locked ([&] (auto& r) -> Word {
+        if (! token || ! result || ! r.members.count (token)) return 0;
+        for (auto& slot : r.slots)
+            if (auto* p = slot.control(); p && p->owns (token))
+            {
+                *result = { token, p->prepared.pair.run, p->index, p->actionId() };
+                return 1;
+            }
+        return 0;
+    }) != 0;
+}
+std::uint32_t publish (const EndpointLease* l) noexcept
+{
+    return locked ([&] (auto& r) -> Word {
+        if (! l || l->slot >= r.slots.size()) return 0;
+        auto* p = r.slots[l->slot].control();
+        return p && p->matches (*l) && p->publishBoth (l->serial);
+    }) != 0;
+}
+template <typename Sample>
+std::uint32_t process (const EndpointLease* l, const NativeBlockFacts* f, Sample* a, Sample* b) noexcept
+{
+    auto& slots = registry().slots;
+    std::uint32_t result = passive;
+    if (l && f && l->slot < slots.size())
+        slots[l->slot].withRealtime ([&] (ProductPair& p) { result = p.render (*l, *f, a, b); });
+    return result;
+}
+void revoke (const EndpointLease* l) noexcept
+{
+    auto& slots = registry().slots;
+    if (! l || l->slot >= slots.size() || ! l->action) return;
+    // Rare RT invalidation, fixed bound. The two-slot overlap shares a
+    // cancellation flag. A recycled slot or newer press cannot match.
+    const auto cancel = [&] (ProductPair& p) { if (p.sameAction (*l)) p.revoke(); };
+    slots[l->slot].withRealtime (cancel);
+    for (auto& s : slots) if (&s != &slots[l->slot]) s.withRealtime (cancel);
+}
+std::uint32_t control (const EndpointLease* l, std::uint32_t op, Word generation, Word seq, Status* out) noexcept
+{
+    return locked ([&] (auto& r) -> Word {
+        if (! l || ! out || l->slot >= r.slots.size()) return 0;
+        if (op == stop && generation && generation == l->action)
+        {
+            bool found = false;
+            for (auto& entry : r.members)
+                if (entry.second.passed.action == generation) entry.second.passed = {};
+            for (auto& slot : r.slots)
+                if (auto* member = slot.control(); member && member->sameAction (*l))
+                {
+                    member->revoke();
+                    found = true;
+                }
+            return found ? 1 : 0;
+        }
+        auto* p = r.slots[l->slot].control();
+        return p && p->matches (*l) && p->control (l->serial, op, generation, seq, *out);
+    }) != 0;
+}
+void detach (Word token) noexcept
+{
+    locked ([&] (auto& r) {
+        for (auto& s : r.slots)
+            if (auto* p = s.control())
+            {
+                if (p->owns (token)) p->detach (token);
+                else if (p->requiresWitness (token)) p->revoke();
+            }
+        const auto it = r.members.find (token);
+        if (it != r.members.end())
+        {
+            for (auto& item : r.members)
+                if (! std::strcmp (item.second.identity.project, it->second.identity.project)) item.second.passed = {};
+            r.bank.remove ({ it->second.witness, token });
+            r.members.erase (it);
+        }
+        r.collectRetired();
+        return 1;
+    });
+}
+void collectRetired() noexcept
+{
+    locked ([] (auto& r) { r.collectRetired(); return 1; });
+}
+std::uint32_t witnessIndex (Word token) noexcept
+{
+    return static_cast<std::uint32_t> (locked ([&] (auto& r) -> Word {
+        const auto it = r.members.find (token);
+        return it == r.members.end() ? WitnessBank::missing : it->second.witness;
+    }));
+}
+std::uint32_t readResult (Word token, NativeResult* out, std::uint32_t size) noexcept
+{
+    if (! out || size != sizeof (NativeResult)) return 0;
+    return static_cast<std::uint32_t> (locked ([&] (auto& r) -> Word {
+        auto it = r.members.find (token);
+        if (it == r.members.end() || ! it->second.identity.post || ! it->second.recent.receipt) return 0;
+        *out = it->second.recent;
+        it->second.recent = {};
+        return 1;
+    }));
+}
+void observeInput (Word token, std::uint32_t index, const NativeBlockFacts* f, std::uint8_t quiet) noexcept
+{
+    if (f) registry().bank.observe ({ index, token }, *f, quiet == 1);
+}
+const SignalBridgeV1 api {
+    bridgeVersion, sizeof (SignalBridgeV1), sizeof (EndpointIdentity), sizeof (NativeBlockFacts),
+    sizeof (RunSpec), sizeof (EndpointLease), sizeof (Status),
+    registerEndpoint, preparePair, acquireTrial, publish, process<float>, process<double>,
+    control, revoke, detach, collectRetired, witnessIndex, readResult, observeInput
+};
+}
+}
+extern "C" HYPHA_SIGNAL_EXPORT const hypha::signal_product::SignalBridgeV1*
+kirin_hypha_product_signal_v1() noexcept
+{
+    return &hypha::signal_product::api;
+}
+
+extern "C" HYPHA_SIGNAL_EXPORT void kirin_hypha_product_pre_finish_v1 (
+    const hypha::signal_product::EndpointLease* lease, const hypha::signal_product::NativeBlockFacts* block,
+    std::uint32_t size) noexcept
+{
+    using namespace hypha::signal_product;
+    if (! lease || ! block || size != sizeof (*block) || ! lease->serial || ! lease->run) return;
+    auto& slots = registry().slots;
+    if (lease->slot >= slots.size()) return;
+    slots[lease->slot].withRealtime ([&] (ProductPair& pair) {
+        pair.preCallbackFinished (*lease, *block);
+    });
+}

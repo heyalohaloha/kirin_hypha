@@ -65,13 +65,8 @@ impl SignalTrialParts {
             Arc::clone(&relay),
             reference,
         )?;
-        let (post_payload, post_control) = PreparedSignalPost::prepare(
-            admission,
-            binding,
-            post_format,
-            Arc::clone(&relay),
-            ingress,
-        )?;
+        let (post_payload, post_control) =
+            PreparedSignalPost::prepare(admission, binding, post_format, Arc::clone(&relay), ingress)?;
         let (mut pre_port, pre_audio) = prepare();
         let (mut post_port, post_audio) = prepare();
         pre_port.offer(generation, Box::new(pre_payload)).ok()?;
@@ -105,6 +100,16 @@ impl SignalTrialControl {
     /// One explicit UI action arms POST first. A later render-phase report
     /// cannot create an action of its own.
     pub fn on_user_start(&mut self, sequence: u64, expires_at: Instant) -> bool {
+        self.arm_command(sequence, expires_at)
+    }
+
+    // Only the product owner can supply a consumed, bound, single-use
+    // continuation. It cannot create a fresh press for the next route.
+    fn arm_from_permit(&mut self, press: NonZeroU64, expires_at: Instant) -> bool {
+        self.arm_command(press.get(), expires_at)
+    }
+
+    fn arm_command(&mut self, sequence: u64, expires_at: Instant) -> bool {
         if !self.ready_to_press() || self.pending_press.is_some() || expires_at <= Instant::now() {
             return false;
         }
@@ -139,6 +144,11 @@ impl SignalTrialControl {
     /// PRE revocation and cancelled capture do not release the POST tail.
     pub fn stop(&mut self) {
         self.pending_press = None;
+        // Service can repeat stop while draining this very same owner.
+        // Only the transition cancels a press made before that Stop.
+        if !self.stopped {
+            self.post_control.forget_release();
+        }
         self.stopped = true;
         self.pre_port.revoke(self.generation);
         self.post_port.revoke(self.generation);
@@ -164,6 +174,9 @@ impl SignalTrialControl {
         (generation == self.generation).then_some(post)
     }
 }
+
+#[path = "measure_signal_product.rs"]
+mod product;
 
 #[path = "measure_signal_rt_trial_ffi.rs"]
 pub(super) mod native;

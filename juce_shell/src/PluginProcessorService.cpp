@@ -1,9 +1,13 @@
 #include "PluginProcessor.h"
 #include "HyphaMeasureLocalFile.h"
 #include "reference_audition/ReferenceTrackingGain.h"
-#if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) \
+#if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) \
     && defined (HYPHA_POST_APP_PRODUCT_SERVICE_TARGET) && ! KIRIN_HYPHA_PRE_DISPLAY
- #include "app_compare/PostHelperMacProductPortFactory.h"
+ #if defined (__APPLE__)
+  #include "app_compare/PostHelperMacProductPortFactory.h"
+ #else
+  #include "app_compare/PostAppWinProductOwner.h"
+ #endif
 #endif
 
 void KirinHyphaProcessorBase::requestServiceTimer()
@@ -209,11 +213,13 @@ void KirinHyphaProcessorBase::stopSignalFromPre (std::uint64_t generation) noexc
 
 bool KirinHyphaProcessorBase::signalUserCanStart() noexcept
 {
-    return role == Role::Post && measureModePreference() == 2u
+    return role == Role::Post
        #if defined (KIRIN_HYPHA_U07Q)
+        && measureModePreference() == 2u
         && qualification.ready()
         && (outputStates() & ~hypha::output_owner::bit (hypha::output_owner::State::signalMeasure)) == 0
        #else
+        && (measureModePreference() == 0u || measureModePreference() == 2u)
         && outputStates() == 0
        #endif
         && signalMeasureCallback.controlReady();
@@ -257,13 +263,22 @@ void KirinHyphaProcessorBase::timerCallback()
 #endif
     // Both direct message-thread scheduling and async scheduling reach this
     // callback. Do not tie the one-shot POST binding to only the async path.
-   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) \
+   #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) \
        && defined (HYPHA_POST_APP_PRODUCT_SERVICE_TARGET) && ! KIRIN_HYPHA_PRE_DISPLAY
+    #if defined (__APPLE__)
     if (role == Role::Post && ! postAppMountAttempted)
     {
         postAppMountAttempted = true;
         postAppPort = hypha::app_compare::makeVerifiedMacPostAppProductPort (appRefOutput);
     }
+    #else
+    if (role == Role::Post && ! postAppMountAttempted)
+    {
+        postAppMountAttempted = true;
+        postAppPort = std::make_unique<hypha::app_compare::PostAppWinProductOwner> (
+            appRefOutput, [this] { return getSampleRate(); });
+    }
+    #endif
     if (role == Role::Post && postAppPort)
         postAppPort->observeHost (currentPostAppHostFacts());
    #endif
@@ -271,7 +286,7 @@ void KirinHyphaProcessorBase::timerCallback()
    #if defined (KIRIN_HYPHA_U07Q)
     qualification.service (*this, signalMeasureCallback);
    #else
-    if (signalMeasureCallback.hasPrepared()) signalMeasureCallback.serviceOwner();
+    serviceProductSignal();
    #endif
     signalMeasureCallback.collect();
     // B-126 + Logic stopped-state fix: non-RT enable poll on the message thread.
@@ -326,7 +341,7 @@ void KirinHyphaProcessorBase::timerCallback()
     if (writesEnabled.load (std::memory_order_acquire) && ! localBlindProductSession.needsService()
         && ! heldFormat.held && ! liveCompareNeedsService() && ! referencePendingAuditionNeedsService()
         && ! referenceTrackingNeedsService() && !nativeHostContext.reaper.needsService()
-        && role != Role::Post && !metricChainDemand.local())
+        && role != Role::Post && !metricChainDemand.local() && ! signalMeasureCallback.needsService())
         stopTimer();
     else
     {
@@ -337,7 +352,8 @@ void KirinHyphaProcessorBase::timerCallback()
             && ! liveCompare.sessionActive.load (std::memory_order_acquire)
             && ! liveCompare.completion.pending() && liveCompare.blindScope == 0
             && ! liveCompare.authority.restoring();
-        const int interval = idleTiming && !nativeHostContext.reaper.monitoring() ? 250 : 50;
+        const int interval = signalMeasureCallback.hasPrepared() ? 10
+                           : idleTiming && !nativeHostContext.reaper.monitoring() ? 250 : 50;
         if (getTimerInterval() != interval) startTimer (interval);
     }
    #endif

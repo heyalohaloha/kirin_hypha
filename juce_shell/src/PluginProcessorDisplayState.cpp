@@ -39,7 +39,10 @@ void KirinHyphaProcessorBase::setMeasureModePreference (uint8_t mode)
 {
     if (role == Role::Post && mode <= 2u
         && preferredMeasureMode.exchange (mode, std::memory_order_acq_rel) != mode)
+    {
+        signalMeasureCallback.invalidateForNativeRelease();
         updateHostDisplay (ChangeDetails {}.withNonParameterStateChanged (true));
+    }
 }
 
 void KirinHyphaProcessorBase::setMeterContextPreference (

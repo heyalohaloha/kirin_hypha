@@ -2,9 +2,6 @@ template <typename Sample>
 bool KirinHyphaProcessorBase::processSignalNative (juce::AudioBuffer<Sample>& buffer,
     const hypha::HostProcessClock& processClock) noexcept
 {
-   #if ! defined (KIRIN_HYPHA_U07Q)
-    if (! signalMeasureCallback.hasPrepared()) return false;
-   #endif
     const auto hostTransport = hostTransportReport();
     const auto transport = static_cast<std::uint8_t> (hostTransport == HostTransportReport::stopped ? 1
         : hostTransport == HostTransportReport::playing ? 2 : 0);
@@ -34,10 +31,16 @@ bool KirinHyphaProcessorBase::processSignalNative (juce::AudioBuffer<Sample>& bu
     if (qualification.failed() && (role == Role::Pre || ! signalMeasureCallback.ownsPostOutput()))
         signalMeasureCallback.invalidateForNativeRelease();
     if (! isolated && ! signalMeasureCallback.hasPrepared()) return false;
+   #else
+    hypha::signal_product::LastPre tail {};
    #endif
     const auto signal = signalMeasureCallback.process (buffer, processClock, signalNanos, prepareEpoch, exactRate,
         wrapper, role == Role::Post, channels, transport,
-        isNonRealtime(), bypassParam != nullptr && bypassParam->get(), foreignOutputStates != 0);
+        isNonRealtime(), bypassParam != nullptr && bypassParam->get(), foreignOutputStates != 0
+       #if ! defined (KIRIN_HYPHA_U07Q)
+        , isHostRecording(), &tail
+       #endif
+        );
    #if defined (KIRIN_HYPHA_U07Q)
     qualification.recordOutput (signal, signalNanos, hypha::u07q::nativeClock (processClock, actual)
         ? static_cast<std::uint64_t> (processClock.auxiliary.samples) + actual.frames : 0);
@@ -48,6 +51,9 @@ bool KirinHyphaProcessorBase::processSignalNative (juce::AudioBuffer<Sample>& bu
     // Explicit SIGNAL does not feed normal capture, Keep, Reference or Watch.
     kirin_hypha_set_signal_state (hyphaHandle, KIRIN_SIGNAL_STATE_INACTIVE);
     feedNoMeasurement (static_cast<std::uint32_t> (channels > 0 ? channels : 0));
+   #if ! defined (KIRIN_HYPHA_U07Q)
+    if (role == Role::Pre) signalMeasureCallback.finishPre (tail);
+   #endif
     return true;
 }
 
@@ -73,7 +79,7 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
     // so hyphaHandle is stable here. (The editor poll and create/destroy use handleLock.)
     if (hyphaHandle == nullptr || actual < juce::jmax (numCh, numOut))
     {
-   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+   #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
         noteHostBlockWithoutPostAppOutput();
    #endif
         signalMeasureCallback.withoutUsableNativePath (buffer, role == Role::Post);
@@ -124,7 +130,7 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
             bypassed, isNonRealtime(), isUsingDoublePrecision() ? 64 : 32);
         processLiveCompare (buffer, processClock, bypassed, isNonRealtime(), false);
         pushPairedAnalysis (0, static_cast<std::uint32_t> (numCh), 0);
-   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+   #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
         noteHostBlockWithoutPostAppOutput();
    #endif
         return;

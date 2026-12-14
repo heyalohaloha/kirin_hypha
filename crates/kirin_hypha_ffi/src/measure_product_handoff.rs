@@ -1,0 +1,249 @@
+//! Only a completed route may hand off to the immutable body schedule.
+//! Successors retain the same ownership ticket and original user action.
+//! No fresh UI press is manufactured here.
+use super::{
+    body::{FixedProgram, Series},
+    post_capture, read, Arc, AtomicBool, AtomicU64, Duration, Instant, KirinSignalTrialOwner, MeasureResultOwner,
+    NonZeroU64 as Id, PostCaptureSpec, Prepared, ProbeRunBinding, ProbeStages, ProbeTable, ProductCapture, SignalTrialParts,
+    StageState,
+};
+use crate::measure_display_ffi::recipes::ObservedMetrics;
+use kirin_measure::{
+    measure_probe_gate::qualification::{approved_probe_pair, ApprovedProbeRoute},
+    measure_probe_write::WrittenProbeSpan,
+};
+
+pub(super) enum Schedule {
+    Safety(Option<FixedProgram>),
+    Body(Series),
+    Finished(ObservedMetrics),
+    Revoked,
+}
+
+pub(super) struct Phase {
+    pub(super) schedule: Schedule,
+    pub(super) press: Option<Id>,
+    pub(super) armed: bool,
+    pub(super) repeat_until: Option<Instant>,
+    pub(super) span: Option<WrittenProbeSpan>,
+    pub(super) journey: Option<Box<super::auto::Journey>>,
+    pub(super) report: Option<super::program::ResultPoint>,
+}
+impl Phase {
+    pub(super) fn new(schedule: Schedule) -> Self {
+        Self {
+            schedule,
+            press: None,
+            armed: false,
+            repeat_until: None,
+            span: None,
+            journey: None,
+            report: None,
+        }
+    }
+}
+
+impl ProductCapture {
+    pub(in super::super) fn read_reference(&mut self, pre:&super::super::PreparedSignalPre, post:&super::super::PreparedSignalPost) {
+        if let Schedule::Body(series) = &mut self.phase.schedule {
+            if !series.needs_floor(){return;}
+            let reference = self.phase.span.as_ref().and_then(|written|{
+                let capture=self.capture.as_ref()?;
+                if capture.binding()!=self.binding || capture.capture_id().get()!=self.spec.pair.take {return None;}
+                pre.paired_reference(written,post,capture.sample_rate_hz(),capture.host_span()?.start)
+            });
+            series.set_floor(reference);
+        }
+    }
+
+
+    pub(in super::super) fn bind_explicit(&mut self, seq: u64) -> bool {
+        if self.phase.press.is_some() || !matches!(self.phase.schedule, Schedule::Safety(_)) || seq == u64::MAX || seq == 0 {
+            return false;
+        }
+        if self.phase.repeat_until.is_some_and(|deadline| Instant::now() >= deadline) {
+            return false;
+        }
+        self.phase.press = Id::new(seq);
+        self.phase.armed = true;
+        true
+    }
+
+    pub(in super::super) fn poll_continuation(&mut self, control: &mut super::super::SignalTrialControl) {
+        if self.phase.armed || control.stopped {
+            return;
+        }
+        let now = Instant::now();
+        let mut expires = now + Duration::from_secs(2);
+        let command = match &self.phase.schedule {
+            Schedule::Body(active) => active.press(),
+            Schedule::Safety(None) if self.automatic == 1 && self.phase.repeat_until.is_some() => {
+                let deadline = self.phase.repeat_until.unwrap();
+                if now >= deadline {
+                    control.stop();
+                    return;
+                }
+                if self.phase.press.is_none() { return; } // never auto-start step 1
+                expires = expires.min(deadline);
+                self.phase.press
+            }
+            _ => return,
+        };
+        let Some(seq) = command else {
+            control.stop();
+            return;
+        };
+        if !control.ready_to_press() {
+            return;
+        }
+        // Different fresh PRE command, same bounded action. No route or
+        // transport invalidation may carry authorization beyond this pair.
+        if self.phase.press != Some(seq) || !control.arm_from_permit(seq, expires) {
+            control.stop();
+            return;
+        }
+        self.phase.armed = true;
+    }
+
+    pub(super) fn continuation(&self) -> u64 {
+        if matches!(self.phase.schedule, Schedule::Body(_))
+            || (self.phase.repeat_until.is_some() && self.automatic == 1)
+        {
+            self.phase.press.map_or(0, Id::get)
+        } else {
+            0
+        }
+    }
+
+    pub(super) fn handoff(&mut self, stages: ProbeStages, next: &Prepared) -> Option<Box<KirinSignalTrialOwner>> {
+        let press = self.phase.press?;
+        if !self.phase.armed || stages.state() != StageState::Complete {
+            return None;
+        }
+        let mut journey = self.phase.journey.take();
+        if self.automatic == 1 {
+            if !journey.as_ref()?.matches(self) {
+                return None;
+            }
+        } else if journey.is_some() {
+            return None;
+        }
+        let span = self.phase.span.take()?;
+        let route = self.binding.trial().route;
+        let (pre, a) = next.pair.pre.host.observed()?;
+        let (post, z) = next.pair.post.host.observed()?;
+        let admission = approved_probe_pair(route, pre, a, post, z)?;
+        let mut series = match std::mem::replace(&mut self.phase.schedule, Schedule::Revoked) {
+            Schedule::Safety(program) => {
+                let program = match (&mut journey, program) {
+                    (Some(action), None) => action.next()??,
+                    (None, Some(program)) => program,
+                    _ => return None,
+                };
+                Series::begin(program, self.spec, &admission, self.binding, stages, span, press)?
+            }
+            Schedule::Body(mut series) => {
+                series.consume(span, stages, self.capture.take()?, &self.table, &self.spec)?;
+                if series.complete() {
+                    let metrics = series.finish()?;
+                    if let Some(action) = &mut journey {
+                        let limited_floor = metrics.limited_floor;
+                        let mut report = action.accept(self, metrics)?;
+                        let following = action.next()?;
+                        action.progress(&mut report)?;
+                        if limited_floor && matches!(report.kind,23|25|32..=35) { report.gaps |= 32; }
+                        self.phase.report = Some(report);
+                        if let Some(program) = following {
+                            series.advance(program, &admission)?;
+                        } else {
+                            self.phase.journey = journey;
+                            return None;
+                        }
+                    } else {
+                        self.phase.schedule = Schedule::Finished(metrics);
+                        return None;
+                    }
+                }
+                series
+            }
+            _ => return None,
+        };
+        let (stages, binding, table) = series.issue(*next, &admission)?;
+        let mut phase = Phase::new(Schedule::Body(series));
+        phase.press = Some(press);
+        phase.journey = journey;
+        build_capture(
+            *next,
+            admission,
+            binding,
+            stages,
+            table,
+            phase,
+            Arc::clone(&self._owner),
+            self.limit,
+            self.automatic,
+        )
+    }
+}
+
+pub(super) fn build_capture(
+    spec: Prepared,
+    admission: ApprovedProbeRoute,
+    binding: ProbeRunBinding,
+    stages: ProbeStages,
+    table: Arc<ProbeTable>,
+    phase: Phase,
+    owner: Arc<MeasureResultOwner>,
+    limit: i16,
+    automatic: u8,
+) -> Option<Box<KirinSignalTrialOwner>> {
+    let p = &spec.pair;
+    let (_, a) = p.pre.host.observed()?;
+    let (_, z) = p.post.host.observed()?;
+    let id = Id::new(p.take)?;
+    let rate = a.format.rate_hz;
+    if table.rate_hz() != rate || binding.trial().route.plan != p.plan || read(&p.pre.project)? != read(&p.post.project)? {
+        return None;
+    }
+    let frames = u64::try_from(table.samples().len()).ok()?;
+    let (ingress, reader, _) = post_capture::prepare(PostCaptureSpec {
+        binding,
+        capture_id: id,
+        channels: usize::from(a.format.channels),
+        expected_frames: frames.checked_add(u64::from(rate) * 2)?,
+        rate,
+        callback_watermark_ns: Arc::new(AtomicU64::new(0)),
+        owner_live: Arc::new(AtomicBool::new(true)),
+        deadline: Instant::now() + Duration::from_secs(180),
+    })?;
+    let parts = SignalTrialParts::prepare(Arc::new(admission), binding, id, a, z, stages, Arc::clone(&table), ingress)?;
+    let mut pair = KirinSignalTrialOwner::from_prepared(parts);
+    if matches!(&phase.schedule,Schedule::Body(s) if s.needs_floor()) {
+        pair.control.pre_start.request_floor_before_publication();
+        pair.control.post_control.request_floor_before_publication();
+    }
+    pair.control.post_control.await_product_delay();
+    pair.product = Some(ProductCapture {
+        reader,
+        capture: None,
+        _owner: owner,
+        table,
+        binding,
+        delivered: false,
+        spec,
+        limit,
+        automatic,
+        observed_delay: None,
+        phase,
+    });
+    Some(pair)
+}
+
+/// # Safety
+/// Only called with the sole control owner after publication preparation.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_product_continuation(owner: *const KirinSignalTrialOwner) -> u64 {
+    unsafe { owner.as_ref() }
+        .and_then(|o| o.product.as_ref())
+        .map_or(0, ProductCapture::continuation)
+}

@@ -19,6 +19,17 @@ pub fn impulse_group_delay(
     qualified_band_hz: [f64; 2],
     fft_amplitude_floor: f64,
 ) -> Option<Vec<GroupDelayBin>> {
+    impulse_group_delay_inner(impulse, sample_rate_hz, qualified_band_hz, fft_amplitude_floor)
+}
+
+// Do not round a double-precision deconvolution through f32 before forming
+// the time-weighted transform. Keep the host-facing f32 API unchanged.
+pub(crate) fn impulse_group_delay_inner<T: Copy + Into<f64>>(
+    impulse: &[T],
+    sample_rate_hz: u32,
+    qualified_band_hz: [f64; 2],
+    fft_amplitude_floor: f64,
+) -> Option<Vec<GroupDelayBin>> {
     let n = impulse.len();
     let [low, high] = qualified_band_hz;
     let rate = f64::from(sample_rate_hz);
@@ -29,14 +40,14 @@ pub fn impulse_group_delay(
         || !(low..=rate * 0.5).contains(&high)
         || !cutoff.is_finite()
         || cutoff <= 0.0
-        || impulse.iter().any(|v| !v.is_finite())
+        || impulse.iter().any(|&v| !Into::<f64>::into(v).is_finite())
     {
         return None;
     }
     let mut h = Vec::with_capacity(n);
     let mut nh = Vec::with_capacity(n);
     for (i, &v) in impulse.iter().enumerate() {
-        let v = f64::from(v);
+        let v: f64 = v.into();
         h.push(Complex64::new(v, 0.0));
         nh.push(Complex64::new(i as f64 * v, 0.0));
     }

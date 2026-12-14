@@ -48,12 +48,7 @@ impl StereoSweepPlan {
             || observed.iter().any(|pass| {
                 pass.pre.len() != n
                     || pass.post.len() != n
-                    || pass
-                        .pre
-                        .iter()
-                        .chain(pass.post)
-                        .flatten()
-                        .any(|s| !s.is_finite())
+                    || pass.pre.iter().chain(pass.post).flatten().any(|s| !s.is_finite())
             })
         {
             return None;
@@ -94,9 +89,7 @@ impl StereoSweepPlan {
                 .map(|k| {
                     let rate = f64::from(self.source.rate_hz());
                     let hz = k as f64 * rate / n as f64;
-                    if !(RESPONSE_SWEEP_START_HZ..=rate * RESPONSE_SWEEP_RATE_FRACTION)
-                        .contains(&hz)
-                    {
+                    if !(RESPONSE_SWEEP_START_HZ..=rate * RESPONSE_SWEEP_RATE_FRACTION).contains(&hz) {
                         return StereoTransferBin {
                             frequency_hz: hz,
                             matrix: [[None; 2]; 2],
@@ -130,6 +123,93 @@ impl StereoSweepPlan {
                         frequency_hz: hz,
                         matrix,
                     }
+                })
+                .collect(),
+        )
+    }
+}
+
+// Read exactly one verified column; never infer its independent partner.
+// This entrypoint is limited to orthogonal program axes. For arbitrary PRE,
+// a 2 x 2 inverse and a determinant check are required (analyze_captured).
+impl StereoSweepPlan {
+    pub fn one_axis(
+        &self,
+        axis: StereoStimulusAxis,
+        pre: &[[f32; 2]],
+        post: [&[f32]; 3],
+        lag: f64,
+        floor: crate::measure_probe_response::SweepNoiseFloor,
+        grid: &[f64],
+    ) -> Option<Vec<(f64, [[Option<StereoTransferCell>; 3]; 2])>> {
+        let n = self.source.samples().len();
+        let fs = f64::from(self.source.rate_hz());
+        if n == 0
+            || !floor.is_usable()
+            || !lag.is_finite()
+            || !(0.0..=2.0 * fs).contains(&lag)
+            || pre != &*self.render_pass_offline(axis).ok()?
+            || post.iter().any(|p| p.len() != n * 2 || p.iter().any(|x| !x.is_finite()))
+        {
+            return None;
+        }
+        let which = self.passes().iter().position(|x| *x == axis)?;
+        let indexes = grid
+            .iter()
+            .map(|&hz| {
+                let k = (hz * n as f64 / fs).round();
+                (hz.is_finite() && hz > 0. && k > 0.).then_some(k as usize)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let fft = FftPlanner::new().plan_fft_forward(n);
+        let mut work = vec![Complex64::default(); n];
+        let mut scratch = vec![Complex64::default(); fft.get_inplace_scratch_len()];
+        let input = |l: f32, r: f32, j| {
+            let (l, r) = (f64::from(l), f64::from(r));
+            match (self.basis, j) {
+                (StereoStimulusBasis::LeftRight, 0) => l,
+                (StereoStimulusBasis::LeftRight, _) => r,
+                (StereoStimulusBasis::MidSide, 0) => (l + r) * 0.5,
+                (StereoStimulusBasis::MidSide, _) => (l - r) * 0.5,
+            }
+        };
+        let mut transform = |samples: Option<&[f32]>, lane: usize| {
+            for (i, s) in work.iter_mut().enumerate() {
+                let [l, r] = samples.map_or(pre[i], |p| [p[2 * i], p[2 * i + 1]]);
+                *s = Complex64::new(input(l, r, lane), 0.);
+            }
+            fft.process_with_scratch(&mut work, &mut scratch);
+            indexes
+                .iter()
+                .map(|&k| work.get(k).map(|v| *v / (n as f64)))
+                .collect::<Vec<_>>()
+        };
+        let x = transform(None, which);
+        let y = [
+            [0, 1, 2].map(|k| transform(Some(post[k]), 0)),
+            [0, 1, 2].map(|k| transform(Some(post[k]), 1)),
+        ];
+        Some(
+            indexes
+                .iter()
+                .enumerate()
+                .map(|(i, &k)| {
+                    let hz = k as f64 * fs / n as f64;
+                    let coeff = |j: usize, t: usize| -> Option<StereoTransferCell> {
+                        if hz < RESPONSE_SWEEP_START_HZ || hz >= fs * RESPONSE_SWEEP_RATE_FRACTION {
+                            return None;
+                        }
+                        let pre = x[i]?;
+                        let post = y[j][t][i]?;
+                        if pre.norm() <= 10. * floor.source || post.norm() <= 10. * floor.capture {
+                            return None;
+                        }
+                        let h = post / pre * Complex64::from_polar(1., std::f64::consts::TAU * lag.fract() * hz / fs);
+                        let gain_db = 20. * h.norm().log10();
+                        let phase_rad = h.arg();
+                        (gain_db.is_finite() && phase_rad.is_finite()).then_some(StereoTransferCell { gain_db, phase_rad })
+                    };
+                    (hz, std::array::from_fn(|j| std::array::from_fn(|t| coeff(j, t))))
                 })
                 .collect(),
         )

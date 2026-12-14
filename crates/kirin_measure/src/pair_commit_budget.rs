@@ -105,6 +105,26 @@ pub(crate) fn entry_is_dir(entry: &fs::DirEntry) -> bool {
     }
 }
 
+/// Only for a role file in a directory already charged by Entries::next.
+/// Probe once per visited shelf under the same deadline. A missing sibling
+/// is not a JSON open. All other errors still poison this automatic attempt,
+/// and a file removed after the probe still costs an open. Nothing is cached
+/// between the initial list, ownership check and exact selection.
+pub(crate) fn read_candidate(path: &Path) -> io::Result<Vec<u8>> {
+    if ACTIVE.with_borrow(|active| active.is_none()) {
+        return fs::read(path);
+    }
+    if !allowed() {
+        return Err(stop());
+    }
+    let probe = checked(fs::symlink_metadata(path));
+    if !allowed() {
+        return Err(stop());
+    }
+    probe?;
+    read(path)
+}
+
 pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
     if ACTIVE.with_borrow(|active| active.is_none()) {
         return fs::read(path);
@@ -208,5 +228,86 @@ mod tests {
         assert!(!consume(|_| true));
         end();
         assert!(allowed());
+    }
+
+    #[test]
+    fn sparse_candidate_shelves_leave_room_for_exact_pair_rechecks() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let instance = root.join("project/pre-1");
+        let mut lease = crate::watch_snapshot_lease::WatchSnapshotLease::new();
+        lease.bind(&instance).unwrap();
+        let host = crate::current_host_process_id();
+        let body = serde_json::json!({
+            "instance_id": "pre-1", "host_process_id": host,
+            "watch_owner_id": lease.owner_id(), "signal_state": "inactive"
+        });
+        fs::write(instance.join("pre.json"), body.to_string()).unwrap();
+        fs::create_dir(root.join("project/other")).unwrap();
+
+        assert!(begin());
+        // Deterministically simulate the tail of a long scan, not a timing
+        // benchmark. Three PRE scans each read the JSON and its owner; one
+        // last claim lookup must still fit. No additional timeout or budget.
+        ACTIVE.with_borrow_mut(|a| a.as_mut().unwrap().counters.files = MAX_JSON_FILES - 7);
+        let visible =
+            crate::pairing_scope::enumerate_live_pre_pair_choices_for_post_project_in_session(
+                root, "project", "session",
+            );
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].instance_id, "pre-1");
+        assert!(
+            crate::pair_operation_group::enumerate_owned_post_pair_candidates_for_operation_group(
+                root, "project", "session", host,
+            )
+            .is_empty()
+        );
+        let exact = crate::pairing_scope::select_live_pre_pair_choice_by_instance_for_post_project_in_session(
+            root, "pre-1", "project", "session",
+        );
+        assert_eq!(exact.unwrap().0.instance_id, "pre-1");
+        assert!(matches!(
+            crate::inspect_manual_pair_selection(root, "pre-1", "project", "post-1"),
+            crate::ManualPairSelection::Available
+        ));
+        assert!(allowed());
+        assert_eq!(
+            ACTIVE.with_borrow(|a| a.as_ref().unwrap().counters.files),
+            MAX_JSON_FILES
+        );
+        assert!(read_candidate(&instance.join("pre.json")).is_err());
+        assert!(!allowed());
+        end();
+        assert!(read_candidate(&instance.join("pre.json")).is_ok());
+    }
+
+    #[test]
+    fn missing_candidates_do_not_hide_io_errors_or_extend_the_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let absent = dir.path().join("pre.json");
+        assert!(begin());
+        assert_eq!(
+            read_candidate(&absent).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert!(allowed());
+        assert_eq!(
+            ACTIVE.with_borrow(|a| a.as_ref().unwrap().counters.files),
+            0
+        );
+        ACTIVE.with_borrow_mut(|a| a.as_mut().unwrap().until = Instant::now());
+        assert_eq!(
+            read_candidate(&absent).unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+        assert!(!allowed());
+        end();
+
+        // A directory at the expected JSON path is not an absent sibling.
+        fs::create_dir(&absent).unwrap();
+        assert!(begin());
+        assert!(read_candidate(&absent).is_err());
+        assert!(!allowed());
+        end();
     }
 }

@@ -4,6 +4,7 @@
 #include <pluginterfaces/base/funknown.h>
 #include <juce_events/juce_events.h>
 #include <mutex>
+#include <cstring>
 #if defined (_WIN32)
  #include <windows.h>
 #else
@@ -50,6 +51,65 @@ void ReaperPdcAdapter::setHost (Steinberg::FUnknown* host)
     if (host) host->addRef();
     if (impl->host) impl->host->release();
     impl->host = host;
+}
+bool ReaperPdcAdapter::readStoppedDevice (std::uint32_t rate, std::uint32_t& frames,
+                                                std::uint64_t& identity,
+                                                std::uint8_t& route, std::uint64_t& topology) const
+{
+    const auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+    if (!manager || !manager->isThisTheMessageThread()) return false;
+    std::lock_guard<std::mutex> lock (impl->mutex);
+    void* raw = nullptr;
+    if (!impl->host || impl->host->queryInterface (reaperHostId, &raw) != Steinberg::kResultOk || !raw)
+        return false;
+    auto* host = static_cast<ReaperHost*> (raw);
+    struct Release { ReaperHost* host; ~Release() { host->release(); } } release { host };
+    bool (*device) (const char*, char*, int) = nullptr;
+    resolve (*host, device, "GetAudioDeviceInfo");
+    if (! device) return false;
+    const auto read = [&] (const char* key) {
+        char data[1024] {};
+        if (!device (key, data, 1024) || data[1023] != 0 || std::strlen (data) >= 1023) return juce::String();
+        return juce::String::fromUTF8 (data);
+    };
+    const auto size = read ("BSIZE"), sampleRate = read ("SRATE");
+    const auto output = read ("IDENT_OUT"), mode = read ("MODE");
+    if (size.isEmpty() || size.length() > 4 || ! size.containsOnly ("0123456789")
+        || size.getIntValue() <= 0 || size.getIntValue() > 4096
+        || sampleRate.isEmpty() || ! sampleRate.containsOnly ("0123456789.")
+        || sampleRate.getDoubleValue() != static_cast<double> (rate) || output.isEmpty() || mode.isEmpty()
+        || output != read ("IDENT_OUT") || mode != read ("MODE")
+        || size != read ("BSIZE") || sampleRate != read ("SRATE")) return false;
+    route = 0;
+    topology = 0;
+    void* (*masterTrack) (void*) = nullptr;
+    ReaperChainApi api;
+    resolve (*host, api.valid, "ValidatePtr2");
+    resolve (*host, api.changes, "GetProjectStateChangeCount");
+    resolve (*host, api.trackInfo, "GetMediaTrackInfo_Value");
+    resolve (*host, masterTrack, "GetMasterTrack");
+    auto* project = host->getReaperParent (3);
+    auto* track = host->getReaperParent (1);
+    if (project && track && ! host->getReaperParent (2) && masterTrack && api.valid
+        && api.changes && api.trackInfo && api.valid (project, project, "ReaProject*")
+        && api.valid (project, track, "MediaTrack*"))
+    {
+        const auto revision = api.changes (project);
+        const auto* main = masterTrack (project);
+        if (main && revision >= 0 && api.trackInfo (track, "B_MUTE") == 0
+            && api.trackInfo (track, "D_VOL") > 0 && api.trackInfo (track, "I_NCHAN") == 2)
+        {
+            if (track == main) route = 2;
+            else if (api.trackInfo (track, "B_MAINSEND") == 1
+                  && api.trackInfo (track, "I_FOLDERDEPTH") == 0) route = 1;
+            if (api.changes (project) != revision || host->getReaperParent (3) != project
+                || host->getReaperParent (1) != track) return false;
+            topology = static_cast<std::uint64_t> (revision) + 1;
+        }
+    }
+    frames = static_cast<std::uint32_t> (size.getIntValue());
+    identity = static_cast<std::uint64_t> ((mode + ":" + output).hashCode64());
+    return identity != 0;
 }
 void ReaperPdcAdapter::service (bool interested, bool returnOnly)
 {

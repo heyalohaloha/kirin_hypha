@@ -1,4 +1,9 @@
 //! U06 offline response and static gain candidates. No live/FFI binding or file output.
+#[path = "measure_analysis/pink_response.rs"]
+pub mod pink;
+#[path = "measure_analysis/log_sweep.rs"]
+pub mod log_sweep;
+
 use crate::measure_probe_signal::{
     RESPONSE_FRAMES, RESPONSE_SWEEP_RATE_FRACTION, RESPONSE_SWEEP_START_HZ,
 };
@@ -45,20 +50,49 @@ pub fn deconvolve_response(
     response_bins(source, capture, rate, basis, None)
 }
 
+/// A complete independently clocked quiet window. Missing is None,
+/// never VerifiedZero and never a measured reference with amplitude 0.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum QuietFloor {
+    VerifiedZero,
+    Measured(f64),
+}
+
 /// Independent noise references on the same normalized FFT amplitude basis
 /// (FFT norm / frame count), not inferred from the signal being measured.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SweepNoiseFloor {
     pub source: f64,
     pub capture: f64,
+    upper: u8,
 }
 
 impl SweepNoiseFloor {
+    /// Upper limit is only for admission, never a measured background.
+    pub fn has_limit(self) -> bool { self.upper != 0 }
+    pub fn from_quiet(repeats: [[QuietFloor; 2]; 3]) -> Option<Self> {
+        let mut upper = 0;
+        let mut read = |lane: usize| match repeats.map(|r| r[lane]) {
+            [QuietFloor::VerifiedZero, QuietFloor::VerifiedZero, QuietFloor::VerifiedZero] => {
+                upper |= 1 << lane;
+                // Same RMS/√N normalization as three ordinary observations.
+                Some(2_f64.powi(-24) / f64::from(RESPONSE_FRAMES).sqrt())
+            }
+            [QuietFloor::Measured(a), QuietFloor::Measured(b), QuietFloor::Measured(c)]
+                if [a,b,c].iter().all(|v| *v > 0. && v.is_finite()) => Some(a.max(b).max(c)),
+            _ => None,
+        };
+        let value = Self { source:read(0)?, capture:read(1)?, upper };
+        value.is_usable().then_some(value)
+    }
+
     /// A numeric guard only; the caller still needs independent measured floors.
     pub fn is_usable(self) -> bool {
-        [self.source, self.capture]
-            .into_iter()
-            .all(|floor| floor > 0.0 && (10.0 * floor).is_finite())
+        let ceiling = 2_f64.powi(-24) / f64::from(RESPONSE_FRAMES).sqrt();
+        self.upper <= 3 && (self.upper & 1 == 0 || self.source == ceiling)
+            && (self.upper & 2 == 0 || self.capture == ceiling)
+            && [self.source, self.capture].into_iter()
+                .all(|floor| floor > 0.0 && (10.0 * floor).is_finite())
     }
 }
 
@@ -306,7 +340,18 @@ fn response_bins(
             // The next qualified bin may start anew, but cannot connect the
             // display through this unproven half-turn.
             previous = (!gap).then_some(phase);
-            bin.gain_db = Some(20.0 * h.norm().log10());
+            // Remove the independent PRE and POST backgrounds in POWER,
+            // not by subtracting absolute amplitudes or complex waveforms.
+            // The 20 dB guard above precedes this operation on both sides.
+            // Ratio form avoids squaring a large transform or subtracting
+            // almost equal large values; a missing reference never becomes 0.
+            let correction = floors.map_or(0.0, |floor| {
+                let pre = if floor.upper & 1 != 0 { 0. } else { (floor.source / (pre_norm / n as f64)).powi(2) };
+                let post = if floor.upper & 2 != 0 { 0. } else { (floor.capture / (post_norm / n as f64)).powi(2) };
+                10.0 * ((1.0 - post) / (1.0 - pre)).log10()
+            });
+            let gain = 20.0 * h.norm().log10() + correction;
+            bin.gain_db = gain.is_finite().then_some(gain);
             bin.phase_radians = previous;
         }
         out.push(bin);

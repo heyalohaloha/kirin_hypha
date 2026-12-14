@@ -215,6 +215,8 @@ pub fn begin_auto(context: RunContext) -> Option<AutoSession> {
         state: Advance::More,
     })
 }
+#[path = "measure_auto_silence.rs"]
+mod silence;
 impl AutoSession {
     pub fn counts(&self) -> (usize, usize) {
         (self.completed.len(), self.queue.len())
@@ -453,7 +455,7 @@ impl AutoSession {
         let result = self.completed.get(&point.ordinal)?;
         if matches!(
             result.recipe.cell,
-            Cell::Single(Family::Safety | Family::Sync)
+            Cell::Single(Family::Safety | Family::Sync | Family::Cpu)
         ) {
             return None;
         }

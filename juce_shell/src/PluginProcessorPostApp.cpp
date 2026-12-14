@@ -2,7 +2,7 @@
 
 namespace
 {
-#if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+#if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
 bool onPostAppControlThread() noexcept
 {
     const auto* manager = juce::MessageManager::getInstanceWithoutCreating();
@@ -15,7 +15,7 @@ hypha::app_compare::PostAppRequestResult KirinHyphaProcessorBase::requestPostApp
     hypha::app_compare::PostAppAction action) noexcept
 {
     using Result = hypha::app_compare::PostAppRequestResult;
-#if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+#if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
     if (role == Role::Post && onPostAppControlThread() && postAppPort
         && postAppPort->authenticatedProduct())
     {
@@ -58,7 +58,7 @@ hypha::app_compare::PostAppRequestResult KirinHyphaProcessorBase::requestPostApp
 
 hypha::app_compare::PostAppSnapshot KirinHyphaProcessorBase::postAppSnapshot() const noexcept
 {
-#if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+#if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
     if (role == Role::Post && onPostAppControlThread() && postAppPort
         && postAppPort->authenticatedProduct())
     {
@@ -88,7 +88,7 @@ hypha::app_compare::PostAppSnapshot KirinHyphaProcessorBase::postAppSnapshot() c
 }
 
 
-#if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+#if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
 hypha::app_compare::PostAppHostFacts KirinHyphaProcessorBase::currentPostAppHostFacts() const noexcept
 {
     const auto host = hostProcessHeartbeatValue();

@@ -1,6 +1,7 @@
 #include "HyphaSpacePainter.h"
 
 #include "HyphaMonoSumPainter.h"
+#include "HyphaObservatoryContract.h"
 
 #include "HyphaTheme.h"
 #include "HyphaSurfaceMaterial.h"
@@ -80,6 +81,15 @@ Layout layoutFor (juce::Rectangle<int> area, bool compact, presentation::Context
     }
     else
     {
+        // A square or portrait export has height instead of a spare right
+        // column. Keep the original scatter and metric sizes on the editor.
+        if (presentation.output == presentation::OutputTarget::capture && ! compact
+            && area.getWidth() >= monoColumnMinimum
+            && area.getHeight() >= monoStripMinimum + 2 * (metricsHeight + gap))
+        {
+            mono = area.removeFromBottom (juce::jmax (monoStripMinimum, area.getHeight() / 3));
+            area.removeFromBottom (gap);
+        }
         const int metricWidth = juce::jlimit (82, compact ? 102 : 168,
                                               juce::roundToInt (area.getWidth() * 0.31f));
         auto metrics = area.removeFromRight (metricWidth);
@@ -258,6 +268,19 @@ void paint (juce::Graphics& g,
             presentation::Context presentation, space_live::Display* live)
 {
     const bool compact = compactMeter;
+    // Landscape has 193 logical pixels under the fixed capture header.
+    // Give just the saved panel 1.5 output pixels per unit instead of two,
+    // so the same curve, history and metric boxes fit without clipping.
+    juce::Graphics::ScopedSaveState saved (g);
+    if (presentation.output == presentation::OutputTarget::capture && ! compact
+        && area.getWidth() > area.getHeight() * 2
+        && layoutFor (area, compact, presentation).mono.isEmpty())
+    {
+        constexpr float scale = 1.5f / observatory::captureRenderScale;
+        g.addTransform (juce::AffineTransform::scale (scale).translated (
+            (float) area.getX(), (float) area.getY()));
+        area = { 0, 0, (int) ((float) area.getWidth() / scale), (int) ((float) area.getHeight() / scale) };
+    }
     drawPanel (g, area, compact);
     const auto placement = layoutFor (area, compact, presentation);
     const bool glance = placement.glance;
