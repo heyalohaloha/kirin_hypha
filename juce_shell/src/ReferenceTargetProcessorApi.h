@@ -13,7 +13,7 @@
     bool takeReferenceCheckAttempt (std::uint64_t attempt) noexcept;
     hypha::reference_audition::WindowLoudnessCache referenceWindowLoudness (int slot) const; hypha::reference_audition::RematchResult rematchReferenceCheck();
     hypha::reference_audition::VersionIdentity identifyReferenceVersion(); // V の自動特定（メッセージスレッド）
-    void selectReferenceA();
+    void selectReferenceA (bool returnApp = true);
     bool selectReferencePreset (const juce::String&);
     bool retryReferencePresetSelection();
     bool selectReferenceCheck (const juce::String&);

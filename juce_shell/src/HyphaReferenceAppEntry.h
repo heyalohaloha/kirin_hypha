@@ -16,14 +16,6 @@ public:
     using Action = app_compare::PostAppAction;
     using Snapshot = app_compare::PostAppSnapshot;
     std::function<void (Action)> request;
-    std::function<void()> onLeave;
-    ~AppEntry() override { if (onLeave && (active() || opening)) onLeave(); }
-    void visibilityChanged() override
-    {
-        // A transient empty mailbox snapshot can hide this child for a single
-        // refresh; it is not a request to leave REFERENCE.
-        if (onLeave && isVisible() && ! isShowing() && (active() || opening)) onLeave();
-    }
 
     AppEntry()
     {
@@ -52,7 +44,6 @@ public:
             icon = snapshot.selectedPid > 1 ? app_compare::postAppIcon (snapshot.selectedPid, 36) : juce::Image {};
        #endif
         state = snapshot;
-        if (state.generation != 0) opening = false;
         const bool complete = state.matchPercent == 100 && state.generation != 0;
         daw.setEnabled ((complete && state.hearingApp) || matching());
         app.setEnabled (state.twoMix && (state.phase == Phase::idle || state.phase == Phase::unavailable
@@ -119,10 +110,8 @@ private:
         return state.twoMix && ! state.hostLive
             && ((state.phase == Phase::matching && ! state.matchPaused) || state.reason == Reason::deadline);
     }
-    bool opening = false;
     void send (Action action)
     {
-        if (action == Action::choose) opening = true;
         if (request) request (action);
     }
     void menu()

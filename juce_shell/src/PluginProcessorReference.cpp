@@ -22,6 +22,9 @@ void KirinHyphaProcessorBase::setReferenceViewPresented (bool active, const void
 {
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (referenceAuditionController) referenceAuditionController->setEditorPresented (active, editor);
+   #if defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    appRefOutput.setMatchViewPresented (active, editor);
+   #endif
    #else
     juce::ignoreUnused (active, editor);
    #endif
@@ -197,14 +200,15 @@ bool KirinHyphaProcessorBase::requestReferenceAudition (int slot)
    #endif
 }
 
-void KirinHyphaProcessorBase::selectReferenceA()
+void KirinHyphaProcessorBase::selectReferenceA (bool returnApp)
 {
+    juce::ignoreUnused (returnApp);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (referenceAuditionController != nullptr)
         referenceAuditionController->selectA (heartbeatLive(), true);
    #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
     // Retain this choice and its verified match; Stop alone retires the comparison.
-    (void) requestPostAppAction (hypha::app_compare::PostAppAction::listenA);
+    if (returnApp) (void) requestPostAppAction (hypha::app_compare::PostAppAction::listenA);
    #endif
    #endif
 }

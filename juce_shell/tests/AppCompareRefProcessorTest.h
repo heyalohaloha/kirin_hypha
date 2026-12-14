@@ -134,6 +134,8 @@ inline void verifyInterruptedMatch()
                 throw std::runtime_error ("APP stale gain or changed A");
         if (match.service (route, now) != expected) throw std::runtime_error ("APP interrupted worker result");
     };
+    int editor = 0, replacement = 0;
+    pending->setReferenceViewPresented (true, &editor);
     for (int i = 0; i < 1500; ++i) send (.0625f, false, Status::pending);
     if (route.matchPercent() != 20) throw std::runtime_error ("APP missing initial pairs");
     now += std::chrono::seconds (61);
@@ -145,6 +147,14 @@ inline void verifyInterruptedMatch()
         throw std::runtime_error ("APP matching advanced without app");
     for (int i = 0; i < 750; ++i) send (.0625f, false, Status::pending);
     if (route.matchPercent() != 30) throw std::runtime_error ("APP lost valid pairs on pause");
+    pending->selectReferenceA (false);
+    pending->setReferenceViewPresented (false, &editor);
+    for (int i = 0; i < 100; ++i) send (.0625f, false, Status::pending);
+    if (route.matchPercent() != 30 || ! route.wantsApp()) throw std::runtime_error ("APP hidden partial changed");
+    pending->setReferenceViewPresented (true, &replacement);
+    pending->setReferenceViewPresented (false, &editor);
+    for (int i = 0; i < 750; ++i) send (.0625f, false, Status::pending);
+    if (route.matchPercent() != 40) throw std::runtime_error ("APP failed to resume after leaving REF");
     // (d) No editor refresh, worker turn or audio callback between the
     // context changes: the setter itself must cancel the partial window.
     pending->setMeterContextPreference (meter_context::MeterContext::trackStem, false);
@@ -174,6 +184,11 @@ inline void verifyInterruptedMatch()
         send (.125f, false, Status::pending);
     }
     send (.125f, false, Status::matched);
+    send (.0625f, true, Status::matched);
+    pending->selectReferenceA (false);
+    pending->setReferenceViewPresented (false, &replacement);
+    send (.0625f, true, Status::matched);
+    pending->setReferenceViewPresented (true, &editor);
     send (.0625f, true, Status::matched);
     route.chooseApp (false);
     send (.0625f, false, Status::matched);

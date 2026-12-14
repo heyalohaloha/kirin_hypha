@@ -127,6 +127,15 @@ public:
     {
         return intent.load (std::memory_order_acquire) && ! nextArmOnly.load (std::memory_order_acquire);
     }
+    // Presentation is not a selection. A closing, replaced editor cannot
+    // suspend its successor. Only the flag is observed by worker and audio.
+    void setMatchViewPresented (bool visible, const void* editor) noexcept
+    {
+        if (! visible && presentingEditor != editor) return;
+        presentingEditor = visible ? editor : nullptr;
+        matchHidden.store (! visible, std::memory_order_release);
+    }
+    bool matchViewHidden() const noexcept { return matchHidden.load (std::memory_order_acquire); }
     bool mustRestartMatch() const noexcept { return restart.load (std::memory_order_acquire); }
     bool canRender() const noexcept { return wantsApp() && ! mustRestartMatch(); }
 
@@ -268,7 +277,7 @@ public:
         const bool complete = audioReader.assemble (*receiver, frames, channels, nowNs);
         if (! complete || attenuation < 0.0f)
         {
-            if (complete && matchQueue && canRender() && armed()
+            if (complete && matchQueue && ! matchViewHidden() && canRender() && armed()
                 && selectionRevision.load (std::memory_order_acquire) == revision
                 && bothAudible (out, frames, channels))
             {
@@ -354,6 +363,8 @@ private:
     std::uint64_t epoch = 0, matchedFrames = 0;
     static_assert (std::atomic<unsigned>::is_always_lock_free);
     std::atomic<unsigned> progress { 0 };
+    const void* presentingEditor = nullptr; // editor thread only; never dereferenced
+    std::atomic<bool> matchHidden { false };
     std::atomic<bool> dawPresent { false }, appPresent { false };
     double rate = 0.0;
     std::atomic<State> state { State::idle };

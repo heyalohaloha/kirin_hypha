@@ -38,7 +38,7 @@ public:
             result = Result::pending;
             published = false;
         }
-        if (! route.wantsApp() && ! published) return Result::pending;
+        if (! published && (! route.wantsApp() || route.matchViewHidden())) return Result::pending;
         queue->consume([this](const PostAppMatchQueue::Block& block) {
             if (result != Result::pending) return;
             if (! a.push(block.a.data(), block.frames, block.rate, block.channels, epoch)
@@ -60,7 +60,7 @@ public:
                                                                  : Result::pending;
         });
         if (queue->overflow() || ! route.productFrameAccepted(epoch)) return Result::failed;
-        if (route.mustRestartMatch()) return Result::pending;
+        if (route.mustRestartMatch() || (! published && route.matchViewHidden())) return Result::pending;
         if (result == Result::matched && ! published)
         {
             route.publishMatch(plan);

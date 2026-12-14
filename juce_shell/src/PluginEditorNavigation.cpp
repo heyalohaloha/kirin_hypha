@@ -103,7 +103,7 @@ void KirinHyphaEditor::setObservatoryDomain (hypha::observatory::Domain domain)
         && domain != hypha::observatory::Domain::reference)
     {
         if (processorRef.referenceAuditionSnapshot().blindPhase == hypha::reference_audition::BlindPhase::inactive)
-            processorRef.selectReferenceA();
+            processorRef.selectReferenceA (false); // Leaving REF retires V/C/B only, not APP.
         else
             processorRef.endReferenceBlind (displayedBlindId);
         referenceRematchUntil = 0.0;

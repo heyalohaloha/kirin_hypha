@@ -87,3 +87,14 @@ test('product Start measures verified pairs off the callback before publishing a
   assert.match(read('src/PluginProcessorAudition.cpp'), /clock_gettime_nsec_np \(CLOCK_UPTIME_RAW\)/);
   assert.match(helper('HelperProductTapAudioOwner.h'), /turn < slots;[\s\S]*sendOne\(authorized\)/);
 });
+
+test('leaving REFERENCE is not a DAW press, reconfiguration or TRACK', () => {
+  const editor = read('src/PluginEditorReference.cpp');
+  assert.doesNotMatch(editor + read('src/HyphaReferenceAppEntry.h'), /onLeave/);
+  assert.match(editor, /onSelectA =[^\n]*processorRef\.selectReferenceA\(\)/);
+  assert.match(read('src/PluginEditorNavigation.cpp'), /domain != hypha::observatory::Domain::reference\)[\s\S]*processorRef\.selectReferenceA \(false\)/);
+  assert.match(read('src/ReferenceTargetProcessorApi.h'), /selectReferenceA \(bool returnApp = true\)/);
+  assert.match(read('src/PluginProcessorReference.cpp'), /if \(returnApp\) \(void\) requestPostAppAction \(hypha::app_compare::PostAppAction::listenA\)/);
+  assert.match(read('src/PluginProcessorFormat.cpp'), /selectReferenceA\(\);/);
+  assert.match(read('src/PluginProcessorDisplayState.cpp'), /appRefOutput\.chooseApp \(false\);\s*appRefOutput\.returnForTrack\(\)/);
+});
