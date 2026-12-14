@@ -1,10 +1,11 @@
 #pragma once
 #include "ProductSignalApi.h"
 #include "../HyphaSignalNativeCallback.h"
+#include "../live_compare/LiveCompareChainTiming.h"
 namespace hypha::signal_product
 {
 // A pair-local coordinate, NOT an audio render stamp. It carries no host
-// clock source and cannot be passed to NativeRenderAuthority::observe.
+// stamp; NativeRenderAuthority::observe must use the dedicated pair tag.
 // Only a measured first sync mark can establish a sample origin. Every
 // preparation starts a new interval, regardless of the project position.
 class StoppedPairWindow final
@@ -19,7 +20,8 @@ public:
                  && definition.pair.run && definition.pair.take && definition.pair.plan
                  && ! definition.pair.pre.post && definition.pair.post.post == 1
                  && pre.wrapper == 2 && post.wrapper == 2 && pre.prepare && post.prepare
-                 && ! pre.clockSource && ! post.clockSource && pre.clockEpoch && post.clockEpoch
+                 && pre.clockSource == KIRIN_HYPHA_CLOCK_STOPPED_PAIR
+                 && post.clockSource == KIRIN_HYPHA_CLOCK_STOPPED_PAIR && pre.clockEpoch && post.clockEpoch
                  && pre.rate == post.rate
                  && pre.rate >= 8000 && pre.rate <= 384000 && pre.frames == post.frames
                  && pre.frames && pre.frames <= 4096 && pre.channels == post.channels
@@ -83,17 +85,45 @@ private:
 class ProductRenderClock final : public signal_measure::NativeRenderAuthority
 {
     const PreparedRun prepared;
+    const std::shared_ptr<StoppedPairWindow> relative;
+    StoppedPairWindow::Edge edges[2] {};
+    std::int64_t projects[2] {};
+    mutable std::atomic<bool> pending[2] {};
     std::atomic<Word> opened {}, closed {};
     std::atomic<bool> fault {};
     bool drainingClock {};
     Word drainPrepare {}, drainEnd {}, drainTick {};
     std::uint8_t recording[2] {}; // one serial writer & reader per role
 public:
-    explicit ProductRenderClock (const PreparedRun& definition) : prepared (definition) {}
+    explicit ProductRenderClock (const PreparedRun& definition,
+                                 std::shared_ptr<StoppedPairWindow> carried = {})
+        : prepared (definition),
+          relative (definition.pair.pre.host.clockSource == KIRIN_HYPHA_CLOCK_STOPPED_PAIR
+                    ? (carried ? std::move (carried) : std::make_shared<StoppedPairWindow> (definition))
+                    : nullptr) {}
+    // Ownership is passed directly to the validated adjacent node only.
+    // Never restart the coordinate at zero between a pilot and its body.
+    const auto& stoppedWindow() const noexcept { return relative; }
+    bool gathering (bool post) const noexcept
+    {
+        return relative && ! fault.load() && ! relative->failed()
+            && edges[post].state == StoppedPairWindow::State::gathering;
+    }
     bool accept (bool post, const NativeBlockFacts& b) noexcept
     {
         const auto& host = (post ? prepared.pair.post : prepared.pair.pre).host;
         recording[post] = b.recording;
+        if (relative)
+        {
+            pending[post].store (false);
+            if (fault.load() || host.clockSource != KIRIN_HYPHA_CLOCK_STOPPED_PAIR) return fail();
+            edges[post] = relative->push (post, b, live_compare::callbackThread());
+            if (edges[post].state == StoppedPairWindow::State::unknown) return fail();
+            projects[post] = b.position;
+            pending[post].store (edges[post].state == StoppedPairWindow::State::relative);
+            return true;
+        }
+        if (! host.clockSource || host.clockSource > 3) return fail();
         if (post)
         {
             // A revoked POST can establish fresh render continuity solely
@@ -131,6 +161,19 @@ public:
     }
     bool observe (bool post, const HostProcessClock& clock, Facts& f) const noexcept override
     {
+        if (relative)
+        {
+            if (! pending[post].exchange (false) || fault.load() || relative->failed()
+                || clock.auxiliary.valid || clock.playing || ! clock.hasPosition
+                || clock.clockSource != KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE
+                || clock.positionSamples != projects[post]) return false;
+            f.clockId = prepared.pair.clock;
+            f.epoch = prepared.preparation;
+            f.position = static_cast<std::int64_t> (edges[post].offset);
+            f.source = KIRIN_HYPHA_CLOCK_STOPPED_PAIR;
+            f.recording = recording[post];
+            return true;
+        }
         if (! clock.auxiliary.valid || (fault.load() && (! post || ! drainingClock))) return false;
         f.clockId = prepared.pair.clock;
         f.epoch = fault.load() && post ? drainPrepare : prepared.preparation;

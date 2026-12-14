@@ -19,6 +19,7 @@ extern "C" bool kirin_hypha_product_window (
     const KirinSignalTrialOwner*, std::int64_t*, std::int64_t*) noexcept;
 extern "C" KirinSignalTrialOwner* kirin_hypha_product_next (
     KirinSignalTrialOwner*, const PreparedRun*, std::uint32_t, std::uint8_t, Word) noexcept;
+extern "C" bool kirin_hypha_product_marker_changed (const KirinSignalTrialOwner*) noexcept;
 extern "C" bool kirin_hypha_product_waiting (const KirinSignalTrialOwner*) noexcept;
 // This class exists only inside POST. Both PRE and POST audio entry points
 // borrow the same instance through the registry's counted publication.
@@ -98,7 +99,8 @@ public:
     Word actionId() const noexcept { return action->id; }
     bool sameAction (const EndpointLease& l) const noexcept
     { return owns (l.serial) && l.action != 0 && l.action == actionId(); }
-    bool prepareBoth (std::shared_ptr<KirinSignalTrialOwner> owner, std::shared_ptr<ActionChain> previous = {})
+    bool prepareBoth (std::shared_ptr<KirinSignalTrialOwner> owner, std::shared_ptr<ActionChain> previous = {},
+                      std::shared_ptr<StoppedPairWindow> carried = {})
     {
         if (! owner) return false;
         const auto& p = prepared.pair;
@@ -107,7 +109,7 @@ public:
         pressSequence = kirin_hypha_product_continuation (lifetime->owner.get());
         action = pressSequence ? std::move (previous) : std::make_shared<ActionChain> (p.run);
         if (! action || action->closed.load()) return false;
-        clock = std::make_shared<ProductRenderClock> (prepared);
+        clock = std::make_shared<ProductRenderClock> (prepared, std::move (carried));
         const receipts::Binding b { p.plan, prepared.preparation, p.generation, p.run,
                                     p.clock, prepared.preparation };
         exchange = std::make_shared<receipts::Exchange> (p.pre.process, b);
@@ -256,7 +258,8 @@ public:
             kirin_hypha_signal_trial_destroy);
         // Let Rust latch the precise terminal reason too. No missing or
         // invalid proof may mint a successor or publish a completed result.
-        if (observation != requiredObservation())
+        if (observation != requiredObservation()
+            || kirin_hypha_product_marker_changed (lifetime->owner.get()))
         {
             trip = observation == WitnessObservation::heard ? observation : WitnessObservation::invalid;
             revoke();
@@ -276,7 +279,7 @@ public:
         // Carry the observation requirement through manual and automatic
         // waits alike, without carrying a manual press to the next offer.
         successor->bindContinuity (continuityBoundary ? continuityBoundary : static_cast<Word> (last));
-        if (! successor->prepareBoth (std::move (node), action) || ! live()) return {};
+        if (! successor->prepareBoth (std::move (node), action, clock->stoppedWindow()) || ! live()) return {};
         return successor;
     }
     bool control (Word token, std::uint32_t command, Word generation, Word seq, Status& out) noexcept
@@ -387,7 +390,10 @@ public:
                         || (f.channels == 2 && (! std::isfinite (b[i]) || std::abs (b[i]) >= 1.0e-6)))
                     { revoke(); break; }
         }
-        if (action->closed.load() || ! clock->accept (post, f)) revoke();
+        if (! clock->accept (post, f) || action->closed.load()) revoke();
+        // The native ports cannot consume a partial relative pair window.
+        // Never skip an existing POST owner or mute/release fence.
+        if (live() && clock->gathering (post) && ! sides[1].ownsPostOutput()) return passive;
         if (observingOnly) return passive; // reclaimed ports, no writer and no successor
         if (post && ! action->closed.load()) timing.post (f);
         HostProcessClock observed;

@@ -27,6 +27,17 @@ pub fn estimate_pilot_delay(
     rate: u32,
     max_lag: usize,
 ) -> Result<PilotDelay, DelayError> {
+    estimate_pilot_delay_with_bin(reference, captured, rate, max_lag).map(|(delay, _)| delay)
+}
+
+/// The exact winning bin, before sub-sample interpolation. The two sides
+/// of a half-sample tie cannot be distinguished from lag_samples alone.
+pub fn estimate_pilot_delay_with_bin(
+    reference: &[f32],
+    captured: &[f32],
+    rate: u32,
+    max_lag: usize,
+) -> Result<(PilotDelay, usize), DelayError> {
     if !(8_000..=384_000).contains(&rate)
         || !(32..=4096).contains(&reference.len())
         || max_lag > rate as usize * 2
@@ -130,10 +141,13 @@ pub fn estimate_pilot_delay(
     } else {
         0.0
     };
-    Ok(PilotDelay {
-        lag_samples: chosen as f64 + fraction,
-        normalized_peak: observed,
-    })
+    Ok((
+        PilotDelay {
+            lag_samples: chosen as f64 + fraction,
+            normalized_peak: observed,
+        },
+        chosen,
+    ))
 }
 
 fn consistent_delay(runs: [PilotDelay; 3]) -> Result<f64, DelayError> {

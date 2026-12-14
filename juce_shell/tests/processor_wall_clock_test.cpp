@@ -7,6 +7,7 @@
 #include "PrecisionTraceTest.h"
 #include "DoublePrecisionLiveAuditionTest.h"
 #include "signal/ProductRenderClock.h"
+#include "signal/PassiveObservation.h"
 #include "SpaceLiveContract.h"
 #include "AppCompareRefProcessorTest.h"
 namespace
@@ -43,6 +44,7 @@ void verifyPairRelativeClock()
         auto& h = endpoint->host;
         h.prepare = endpoint->post ? 19 : 17;
         h.clockEpoch = endpoint->post ? 23 : 29;
+        h.clockSource = KIRIN_HYPHA_CLOCK_STOPPED_PAIR;
         h.rate = 48000; h.frames = 480; h.precision = 32; h.channels = 2; h.wrapper = 2;
     }
     const auto block = [] (Word turn, bool post, Word period = 10000000) {
@@ -126,6 +128,46 @@ void verifyPairRelativeClock()
     hypha::signal_measure::NativeRenderAuthority::Facts facts;
     require (! authority.observe (false, host, facts) && ! authority.observe (true, host, facts)
              && ! facts.source && ! facts.clockId, "relative counts do not impersonate native stamps");
+    PassiveObservation passivePre;
+    HostEvidence evidence;
+    for (Word n = 0; n < 54; ++n)
+    {
+        for (bool post : { false, true })
+        {
+            const auto f = block (n, post);
+            if (! post)
+            {
+                require (passivePre.observeNativeBlock (f) == (n >= 50)
+                         && passivePre.read (evidence, f.tick) == (n >= 50),
+                         "the initial stopped role must observe half a second");
+                if (n >= 50)
+                    require (evidence.clockSource == KIRIN_HYPHA_CLOCK_STOPPED_PAIR && evidence.clockEpoch,
+                             "only a new generation may propose a pair-relative window");
+            }
+            require (authority.accept (post, f) && authority.gathering (post) == (n < 51),
+                     "the pair independently establishes both halves");
+            require (authority.observe (post, host, facts) == (n >= 51),
+                     "an incomplete window cannot supply a relative position");
+            if (n >= 51)
+                require (facts.source == KIRIN_HYPHA_CLOCK_STOPPED_PAIR
+                         && facts.position == static_cast<std::int64_t> (n * 480)
+                         && facts.clockId == run.pair.clock && facts.epoch == run.preparation
+                         && ! authority.observe (post, host, facts), "one pair receipt per callback");
+        }
+    }
+    auto next = run;
+    ++next.pair.run; ++next.pair.take;
+    ProductRenderClock successor (next, authority.stoppedWindow());
+    for (bool post : { false, true })
+        require (successor.accept (post, block (54, post)) && successor.observe (post, host, facts)
+                 && facts.position == 54 * 480 && facts.source == KIRIN_HYPHA_CLOCK_STOPPED_PAIR,
+                 "an adjacent stage cannot rewind the pair coordinate");
+    auto changed = block (55, false);
+    ++changed.position;
+    require (! passivePre.observeNativeBlock (changed) && ! passivePre.read (evidence, changed.tick)
+             && ! successor.accept (false, changed) && ! successor.observe (false, host, facts)
+             && ! authority.accept (false, block (56, false)),
+             "position change revokes the shared window across successors");
     run.pair.pre.host.clockSource = run.pair.post.host.clockSource = 1;
     StoppedPairWindow legacy (run);
     require (legacy.push (false, block (0, false), 1).state == State::unknown,

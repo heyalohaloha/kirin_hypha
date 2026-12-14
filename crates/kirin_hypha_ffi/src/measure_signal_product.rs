@@ -6,7 +6,7 @@ use crate::measure_display_ffi::post_capture::{
 };
 use kirin_measure::{
     measure_export::{self, Plan, SignalKind, Source},
-    measure_probe_delay::estimate_pilot_delay,
+    measure_probe_delay::estimate_pilot_delay_with_bin,
     measure_probe_gate::{
         qualification::{approved_probe_pair, ExactHost, ProbeCallbackFormat, ProbePrecision, QualifiedProbeFormat},
         ProbeRenderClock, ProbeRunBinding, ProbeSpanExpectation, Route, Wrapper,
@@ -109,6 +109,7 @@ impl Host {
             wrapper: match (self.wrapper, self.clock_source) {
                 (1, 2) => Wrapper::Au,
                 (2, 1) => Wrapper::Vst3,
+                (2, code) if code == kirin_measure::CaptureClockSource::StoppedPair as u8 => Wrapper::Vst3,
                 (3, 3) => Wrapper::Aax,
                 _ => return None,
             },
@@ -155,13 +156,23 @@ impl ProductCapture {
         }
         self.delivered = true;
         let lag = catch_unwind(AssertUnwindSafe(|| self.delay(pre))).ok().flatten();
-        self.observed_delay = lag.map(|(measured, _)| measured);
+        // A moved path can never prove reachability for the next stage.
+        // Its actual longer lag must still protect the current POST tail.
+        self.observed_delay = lag.filter(|_| !self.phase.origin.changed).map(|(measured, _)| measured);
         post.finish_product_delay(lag.map(|(_, ceiling)| ceiling));
     }
 
     fn delay(&mut self, pre: &mut super::PreparedSignalPre) -> Option<(f64, u32)> {
         let capture = self.capture.as_ref()?;
         let span = capture.host_span()?;
+        let required = if self.spec.pair.pre.host.clock_source == kirin_measure::CaptureClockSource::StoppedPair as u8 {
+            kirin_measure::CaptureClockSource::StoppedPair
+        } else {
+            kirin_measure::CaptureClockSource::AudioRenderTimeline
+        };
+        if span.source != required || span.clock_id != self.spec.pair.clock || span.epoch != self.spec.preparation {
+            return None;
+        }
         let pcm = capture.samples()?;
         let written = pre.take_written_span()?;
         let full = self.table.samples();
@@ -193,14 +204,20 @@ impl ProductCapture {
         }
         let mut largest = 0_u32;
         let mut primary = None;
-        for channel in 0..count {
+        if !(1..=2).contains(&count) || usize::from(self.spec.pair.post.host.channels) != count {
+            return None;
+        }
+        let mut peaks = [None; 2];
+        for (channel, selected) in peaks.iter_mut().enumerate().take(count) {
             let input: Vec<_> = pcm
                 .chunks_exact(count)
                 .skip(offset + start)
                 .take(max_lag + length)
                 .map(|frame| frame[channel])
                 .collect();
-            let lag = estimate_pilot_delay(reference, &input, rate, max_lag).ok()?.lag_samples;
+            let (proof, bin) = estimate_pilot_delay_with_bin(reference, &input, rate, max_lag).ok()?;
+            let lag = proof.lag_samples;
+            *selected = Some(bin);
             // A peak on the upper edge is not bounded by this observation.
             if !lag.is_finite() || lag < 0. || lag.ceil() >= max_lag as f64 {
                 return None;
@@ -210,6 +227,10 @@ impl ProductCapture {
             }
             largest = largest.max(lag.ceil() as u32);
         }
+        let trial = self.binding.trial();
+        let first = matches!(self.phase.schedule, Schedule::Safety(_))
+            && trial.ordinal == 1 && trial.peak_cdbfs == -6000;
+        self.phase.origin.check(first, peaks);
         self.phase.span = Some(written);
         Some((primary?, largest))
     }
@@ -238,6 +259,7 @@ fn prepare(
     let post = &p.post;
     if pre.host.device_identity == 0
         || pre.host.device_identity != post.host.device_identity
+        || pre.host.clock_source != post.host.clock_source
         || automatic > 1
         || pre.post != 0
         || post.post != 1
@@ -288,6 +310,7 @@ fn prepare(
             phase.press = Some(seq);
             phase.repeat_until = Some(deadline);
         }
+        phase.origin = previous.phase.origin;
         phase.journey = previous.phase.journey.take();
         (Arc::clone(&previous._owner), previous.binding.ticket())
     } else {
@@ -458,7 +481,8 @@ fn next_stage(
     let action = p.phase.press?.get();
     if !p.phase.armed { return None; }
     let stages = owner.take_returned_pre()?.conclude_product(proof, observation, action)?;
-    if matches!(review, RouteReview::Stop(_))
+    if owner.product.as_ref()?.phase.origin.changed
+        || matches!(review, RouteReview::Stop(_))
         || (repeat && review != RouteReview::VerifiedRepeat)
         || !matches!(observation, WitnessObservation::Quiet | WitnessObservation::Unobserved)
         || !gain.is_finite()
@@ -522,6 +546,15 @@ pub unsafe extern "C" fn kirin_hypha_product_next(
 }
 
 /// # Safety
+/// Exclusive service path, after reclamation. This is a terminal reason,
+/// never a substitute for a valid read, an authorisation or a delay value.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_product_marker_changed(owner: *const KirinSignalTrialOwner) -> bool {
+    (unsafe { owner.as_ref() }).and_then(|o| o.product.as_ref())
+        .is_some_and(|p| p.phase.origin.changed)
+}
+
+/// # Safety
 /// The previously reclaimed pilot remains inactive while the POST UI
 /// requests a separate action. Only the owning POST service may call.
 #[no_mangle]
@@ -552,4 +585,63 @@ pub unsafe extern "C" fn kirin_hypha_product_stage(
         limit.write(trial.peak_cdbfs);
     }
     true
+}
+
+#[cfg(test)]
+mod stopped_pair_checks {
+    use super::*;
+    use kirin_measure::CaptureClockSource as Basis;
+
+    #[test]
+    fn pair_axis_is_not_a_native_stamp() {
+        assert_eq!(Basis::from_abi(4), Basis::Unknown);
+        assert_eq!(Basis::from_probe_abi(4), Basis::StoppedPair);
+        assert_eq!(Basis::from_probe_abi(2), Basis::AudioRenderTimeline);
+        assert_eq!(Basis::from_probe_abi(1), Basis::Unknown);
+        assert_eq!(Basis::StoppedPair.as_str(), None);
+        let clock = ProbeRenderClock { source: Basis::StoppedPair, clock_id: 7, epoch: 11, position: 0 };
+        assert_eq!(clock.end(512), Some(512));
+        for invalid in [
+            ProbeRenderClock { clock_id: 0, ..clock },
+            ProbeRenderClock { epoch: 0, ..clock },
+            ProbeRenderClock { position: -1, ..clock },
+            ProbeRenderClock { position: i64::MAX, ..clock },
+            ProbeRenderClock { source: Basis::Unknown, ..clock },
+            ProbeRenderClock { source: Basis::ProjectTimeline, ..clock },
+        ] {
+            assert_eq!(invalid.end(512), None);
+        }
+    }
+
+    #[test]
+    fn winning_bins_remain_distinct_even_when_interpolated_lags_tie() {
+        for (initial, subsequent) in [(100_usize, 101_usize), (101, 100)] {
+            let interpolated = |bin| bin as f64 + if bin == 100 { 0.5 } else { -0.5 };
+            assert_eq!(interpolated(initial), interpolated(subsequent));
+            for channel in 0..2 {
+                let mut origin = handoff::MarkerOrigin::default();
+                let original = [Some(initial), Some(initial)];
+                assert!(origin.check(true, original));
+                for _ in 0..4 { assert!(origin.check(false, original)); }
+                let mut shifted = original;
+                shifted[channel] = Some(subsequent);
+                assert!(!origin.check(false, shifted));
+                assert!(origin.changed);
+                assert!(!origin.check(false, original));
+            }
+        }
+    }
+
+    #[test]
+    fn unproven_or_replaced_first_mark_is_never_a_baseline() {
+        let mono = [Some(0), None];
+        let mut missing = handoff::MarkerOrigin::default();
+        assert!(!missing.check(false, mono));
+        assert!(!missing.check(true, mono));
+        let mut fresh = handoff::MarkerOrigin::default();
+        assert!(fresh.check(true, mono));
+        assert!(fresh.check(false, mono));
+        assert!(!fresh.check(true, mono));
+        assert!(fresh.changed);
+    }
 }

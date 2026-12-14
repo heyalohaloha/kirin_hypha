@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicU8, Ordering};
 
 pub(crate) const CAPTURE_CLOCK_SPAN_CAPACITY: usize = 4_096;
 
-/// Exact host content-timeline provenance.
+/// A clock basis. Host content accepts only project or native render provenance.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CaptureClockSource {
@@ -12,6 +12,8 @@ pub enum CaptureClockSource {
     Unknown = 0,
     ProjectTimeline = 1,
     AudioRenderTimeline = 2,
+    /// SIGNAL-only pair-local interval. Never imported via the host ABI.
+    StoppedPair = 4,
 }
 
 /// Format-owned clock that can distinguish repeated project positions inside one playback run.
@@ -88,9 +90,19 @@ impl CaptureClockSource {
         }
     }
 
+    /// Only the SIGNAL pair records may transport the relative basis.
+    /// `from_abi` deliberately rejects it in Watch, Record and the host path.
+    pub fn from_probe_abi(value: u8) -> Self {
+        match value {
+            2 => Self::AudioRenderTimeline,
+            4 => Self::StoppedPair,
+            _ => Self::Unknown,
+        }
+    }
+
     pub fn as_str(self) -> Option<&'static str> {
         match self {
-            Self::Unknown => None,
+            Self::Unknown | Self::StoppedPair => None,
             Self::ProjectTimeline => Some("project_timeline"),
             Self::AudioRenderTimeline => Some("audio_render_timeline"),
         }

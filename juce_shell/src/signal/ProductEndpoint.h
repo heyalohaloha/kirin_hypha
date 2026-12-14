@@ -110,7 +110,15 @@ public:
         f.offline = offline; f.bypass = bypass; f.busy = reserved;
         f.positionValid = clock.hasPosition && clock.clockSource == KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE;
         f.source = clock.auxiliary.valid ? static_cast<std::uint8_t> (clock.auxiliary.source) : 0;
-        passiveBlocks.observeNativeBlock (f);
+        // The pair-only tag must never arrive as an auxiliary host clock.
+        if (clock.auxiliary.valid && (! f.source || f.source > 3))
+            f.source = 255;
+        if (! clock.auxiliary.valid && wrapper == 2
+            && (clock.playing || (clock.auxiliary.source != AuxiliaryClockSource::unavailable
+                                  && clock.auxiliary.source != AuxiliaryClockSource::vst3Continuous)))
+            f.source = 255;
+        const bool stable = passiveBlocks.observeNativeBlock (f);
+        if (! stable && hostEvidenceAt.exchange (0)) invalidation.fetch_add (1);
         // Only instance-local input, before any mute, write or audition.
         // No retained PCM or IO, even when the instance is not measuring.
         monitor.withRealtime ([&] (Publication& m) {
@@ -130,7 +138,7 @@ public:
         std::uint32_t result = passive;
         active.withRealtime ([&] (Publication& p) {
             const auto evidence = hostEvidenceAt.load();
-            if (! evidence || (now >= evidence && now - evidence >= 500000000))
+            if (! stable || ! evidence || (now >= evidence && now - evidence >= 500000000))
                 p.module->api->revoke (&p.lease);
             auto* a = pcm.getWritePointer (0);
             auto* b = channels == 2 ? pcm.getWritePointer (1) : nullptr;

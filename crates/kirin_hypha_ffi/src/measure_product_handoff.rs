@@ -20,7 +20,30 @@ pub(super) enum Schedule {
     Revoked,
 }
 
+// One exact peak per measured channel, not a rounded interpolated lag.
+// The first low-level proof is immutable through all subsequent captures.
+#[derive(Default, Clone, Copy)]
+pub(super) struct MarkerOrigin {
+    bins: Option<[Option<usize>; 2]>,
+    pub(super) changed: bool,
+}
+impl MarkerOrigin {
+    pub(super) fn check(&mut self, first: bool, peaks: [Option<usize>; 2]) -> bool {
+        if self.changed || peaks[0].is_none() {
+            self.changed = true;
+            return false;
+        }
+        match self.bins {
+            None if first => self.bins = Some(peaks),
+            Some(expected) if !first && peaks == expected => (),
+            _ => self.changed = true,
+        }
+        !self.changed
+    }
+}
+
 pub(super) struct Phase {
+    pub(super) origin: MarkerOrigin,
     pub(super) schedule: Schedule,
     // This owner has already reclaimed both ports. Waiting has no Body,
     // no program permit and no ability to rearm the returned pilot.
@@ -37,6 +60,7 @@ impl Phase {
     pub(super) fn new(schedule: Schedule) -> Self {
         Self {
             schedule,
+            origin: MarkerOrigin::default(),
             pending_body: None,
             first_body_deadline: None,
             press: None,
@@ -196,6 +220,7 @@ impl ProductCapture {
         };
         let (stages, binding, table) = series.issue(*next, &admission)?;
         let mut phase = Phase::new(Schedule::Body(series));
+        phase.origin = self.phase.origin;
         phase.press = Some(press);
         if fresh.is_some() {
             phase.first_body_deadline = Some(confirmed_at + Duration::from_secs(2));

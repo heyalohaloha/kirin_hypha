@@ -1,5 +1,6 @@
 #pragma once
 #include "ProductSignalTypes.h"
+#include "kirin_hypha_capture_clock.h"
 #include <type_traits>
 #include <cstring>
 #include <limits>
@@ -130,7 +131,8 @@ inline bool observed (const HostEvidence& h) noexcept
         && h.frames && h.frames <= 4096 && h.buffer && h.buffer <= 4096
         && (h.channels == 1 || h.channels == 2) && (h.precision == 32 || h.precision == 64)
         && h.wrapper >= 1 && h.wrapper <= 3
-        && h.clockSource == (h.wrapper == 1 ? 2 : h.wrapper == 2 ? 1 : 3)
+        && (h.clockSource == (h.wrapper == 1 ? 2 : h.wrapper == 2 ? 1 : 3)
+            || (h.wrapper == 2 && h.clockSource == KIRIN_HYPHA_CLOCK_STOPPED_PAIR))
         && complete (h.os) && complete (h.arch) && complete (h.executable) && complete (h.version);
 }
 }

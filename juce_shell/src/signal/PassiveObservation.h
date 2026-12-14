@@ -3,42 +3,55 @@
 #include <atomic>
 namespace hypha::signal_product
 {
-// Single native callback writer. A format change, render gap or stationary
-// render clock erases the previous sample; no reconstruction from timeline.
+// One native callback writer per endpoint. A stopped VST3 may announce
+// readiness for a *new* relative pair; this does not assign a sample offset.
+// A source transition invalidates the old generation before publishing it.
 class PassiveObservation
 {
     static_assert (std::atomic<Word>::is_always_lock_free);
     std::atomic<Word> revision {}, seen {}, epoch {}, tick {}, shape {};
     NativeBlockFacts previous {};
-    Word generation {};
+    Word generation {}, since {}, priorFrames {};
 public:
     bool supportedFormat() const noexcept
     {
         const auto wrapper = (shape.load() >> 36) & 15;
         return ! revision.load() || (wrapper >= 1 && wrapper <= 3);
     }
-    void observeNativeBlock (const NativeBlockFacts& f) noexcept
+    bool observeNativeBlock (const NativeBlockFacts& f) noexcept
     {
         const auto required = f.wrapper == 1 ? 2 : f.wrapper == 2 ? 1 : 3;
-        const bool valid = f.wrapper >= 1 && f.wrapper <= 3 && f.source == required
+        const bool relative = f.wrapper == 2 && f.source == 0;
+        const bool valid = f.wrapper >= 1 && f.wrapper <= 3 && (relative || f.source == required)
             && f.tick && f.prepare && f.frames && f.frames <= 4096 && f.rate >= 8000 && f.rate <= 384000
             && f.channels && f.channels <= 2 && (f.precision == 32 || f.precision == 64)
-            && f.render >= 0 && f.render <= INT64_MAX - f.frames && f.positionValid
+            && (relative || (f.render >= 0 && f.render <= INT64_MAX - f.frames)) && f.positionValid == 1
             && f.transport == 1 && f.recording == 1 && ! f.offline && ! f.bypass && ! f.busy;
         const bool continues = valid && previous.tick && f.tick > previous.tick
-            && f.tick - previous.tick < 500000000 && previous.prepare == f.prepare
-            && previous.render + previous.frames == f.render && previous.position == f.position
+            && f.tick - previous.tick < 100000000 && previous.prepare == f.prepare
+            && previous.wrapper == f.wrapper && (relative || previous.render + previous.frames == f.render)
+            && previous.position == f.position
             && previous.source == f.source && previous.frames == f.frames && previous.rate == f.rate
             && previous.precision == f.precision && previous.channels == f.channels;
-        if (! continues && generation != UINT64_MAX) ++generation;
+        if (! continues)
+        {
+            if (generation != UINT64_MAX) ++generation;
+            since = f.tick;
+            priorFrames = 0;
+        }
+        else if (relative && priorFrames < f.rate)
+            priorFrames += previous.frames;
+        const bool stable = continues && generation != UINT64_MAX && (! relative
+            || (priorFrames >= (f.rate + 1u) / 2u && f.tick - since >= 500000000));
         previous = valid ? f : NativeBlockFacts {};
         revision.fetch_add (1);
-        tick.store (continues && generation != UINT64_MAX ? f.tick : 0);
+        tick.store (stable ? f.tick : 0);
         seen.store (f.prepare);
         epoch.store (generation);
         shape.store (f.rate | (Word (f.frames) << 20) | (Word (f.wrapper) << 36)
-                     | (Word (f.channels) << 40) | (Word (f.precision) << 48) | (Word (f.source) << 56));
+                     | (Word (f.channels) << 40) | (Word (f.precision) << 48) | (Word (relative ? KIRIN_HYPHA_CLOCK_STOPPED_PAIR : f.source) << 56));
         revision.fetch_add (1);
+        return stable;
     }
     bool read (HostEvidence& h, Word now) const noexcept
     {
@@ -51,7 +64,7 @@ public:
         h.precision = static_cast<std::uint8_t> (bits >> 48);
         h.clockSource = static_cast<std::uint8_t> (bits >> 56);
         return start && ! (start & 1) && revision.load() == start && when
-            && now >= when && now - when < 500000000;
+            && now >= when && now - when < 100000000;
     }
 };
 }
