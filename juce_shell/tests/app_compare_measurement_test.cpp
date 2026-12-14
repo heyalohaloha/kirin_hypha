@@ -143,9 +143,9 @@ static void prepareProduct (float appLevel, PostAppMatch::Result expected)
                == PostHelperAudioResult::forwarded, "fresh product PCM");
         if (turn == 1)
         {
-            PostAppMatch stale (offer.epoch + 1, start), expired (offer.epoch, start);
+            PostAppMatch stale (offer.epoch + 1, start), waiting (offer.epoch, start);
             check (stale.service (route, start) == Result::failed, "wrong match epoch");
-            check (expired.service (route, start + std::chrono::seconds (30)) == Result::expired, "finite wait");
+            check (waiting.service (route, start + std::chrono::seconds (65)) == Result::pending, "silence cannot expire the choice");
             route.select (true);
         }
         std::memcpy (left, a, sizeof a);
@@ -163,6 +163,7 @@ static void prepareProduct (float appLevel, PostAppMatch::Result expected)
         check (worker.service (route, start + std::chrono::milliseconds (50 * turn))
                == (turn < 200 ? Result::pending : expected), "ten-second result");
     }
+    if (appLevel == 0.f) check (route.armed() && ! route.matchPercent() && route.wantsApp(), "silent E must remain selected, unadvanced");
     route.stop();
     route.releaseMatchInputQuiescent();
     check (worker.service (route, start) == Result::failed && ! route.observedOutputEpoch(), "retired match");
@@ -221,7 +222,7 @@ int main (int argc, char** argv)
         measureSyntheticWindows();
         prepareProduct (0.2f, PostAppMatch::Result::matched);
         prepareProduct (0.05f, PostAppMatch::Result::insufficientHeadroom);
-        prepareProduct (0.0f, PostAppMatch::Result::noSignal);
+        prepareProduct (0.0f, PostAppMatch::Result::pending);
     }
     else if (std::string (argv[1]) == "latency" && id >= 1 && id <= 8) latency (id);
     else return 1;
