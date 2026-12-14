@@ -169,6 +169,42 @@ inline juce::String transferFit (const ResultSeries& curve)
     if (! knee || ! ratio) return {};
     return "  FIT " + juce::String (*knee,2) + " dBFS / " + juce::String (*ratio,2) + ":1";
 }
+// The badge uses the highest observed transfer in either direction.
+// Use precisely those two directions on the same frequency grid. Do not
+// bridge an absent pair with zero or with another matrix's measurement.
+inline std::vector<float> observedLeakage (const SignalSnapshot& view, std::uint64_t trial,
+                                          std::uint64_t revision)
+{
+    const ResultSeries *a = nullptr, *b = nullptr;
+    for (const auto& series : view.results)
+    {
+        if (series.metric != Metric::stereo || series.unit != "dB" || ! series.reference.endsWith (" XT"))
+            continue;
+        if (! series.matches (view.selection) || series.trial != trial || series.revision != revision
+            || series.bins.size() != 31 || b) return {};
+        if (a) b = &series; else a = &series;
+    }
+    if (! a || ! b || a->reference == b->reference || a->band != b->band) return {};
+    std::vector<float> trend;
+    std::size_t valid = 0;
+    for (std::size_t i = 0; i < a->bins.size(); ++i)
+    {
+        const auto& x = a->bins[i];
+        const auto& y = b->bins[i];
+        if (x.x != y.x || ! std::isfinite (x.x) || x.x <= 0 || (i && x.x <= a->bins[i-1].x))
+            return {};
+        std::optional<double> highest;
+        for (const auto* bin : { &x, &y })
+            if (bin->coherent && bin->post && std::isfinite (*bin->post)
+                && (! highest || *bin->post > *highest))
+                highest = *bin->post;
+        trend.push_back (highest ? static_cast<float> (*highest) : std::numeric_limits<float>::quiet_NaN());
+        if (highest) ++valid;
+    }
+    if (valid < 2) return {};
+    return trend;
+}
+
 // One-way AUTO projection of the same real, versioned result as SIGNAL.
 // Do not backfill old data after the current owner lost an axis or a trial.
 inline void reportTrends (AutoSnapshot& source, std::uint32_t kind, void (*exposeStaticSeries) (const AutoSnapshot&,SignalSnapshot&))
@@ -186,6 +222,11 @@ inline void reportTrends (AutoSnapshot& source, std::uint32_t kind, void (*expos
         SignalSnapshot local;
         local.selection = point->selection;
         exposeStaticSeries (source, local);
+        if (index == 4)
+        {
+            row.trend = observedLeakage (local, point->trial, source.revision);
+            continue;
+        }
         for (const auto& series : local.results)
         {
             if (! series.matches (point->selection) || series.trial != point->trial
@@ -193,17 +234,14 @@ inline void reportTrends (AutoSnapshot& source, std::uint32_t kind, void (*expos
             const auto m = series.metric;
             if (! ((index == 0 && m == Metric::delayMs)
                 || (index == 1 && m == Metric::responseDb && series.reference != "H1")
-                || (index == 2 && (m == Metric::staticDb || m == Metric::envelopeDb))
+                || (index == 2 && m == Metric::staticDb)
                 || (index == 3 && m == Metric::harmonicDbc)
-                || (index == 4 && m == Metric::stereo && series.unit == "dB")
                 || (index == 5 && m == Metric::loudness))) continue;
-            // The AUTO level badge is a difference; the stereo badge is
-            // the strongest leak. Do not draw a different reference.
-            if (index == 4 && ! series.reference.endsWith (" XT")) continue;
+            // The AUTO level badge is a difference. Do not draw a different reference.
             if (index == 3 && code == 25 && ! row.reading.startsWith (series.reference + " ")) continue;
             if (index == 2 && m == Metric::staticDb)
                 row.reading << hypha::signal_product::measured::transferFit (series);
-            const bool delta = m == Metric::staticDb || m == Metric::loudness || m == Metric::envelopeDb;
+            const bool delta = m == Metric::staticDb || m == Metric::loudness;
             std::size_t measured = 0;
             for (const auto& b : series.bins)
             {

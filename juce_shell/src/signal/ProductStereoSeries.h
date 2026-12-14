@@ -32,7 +32,7 @@ inline void qualify (AutoSnapshot& out)
     auto& a = out.points[out.points.size()-2];
     auto& b = out.points.back();
     if (! adjacent (a, b)) return;
-    std::size_t valid = 0;
+    std::size_t valid = 0, observations = 0;
     std::optional<double> leakage;
     for (std::size_t i = 0; i < 31; ++i)
     {
@@ -41,8 +41,11 @@ inline void qualify (AutoSnapshot& out)
         if (! spectral::has (x, 3) || ! spectral::has (y, 3)) continue;
         ++valid;
         for (const auto* z : { &x, &y })
-            if (spectral::has (*z, 15) && std::isfinite ((*z)[6]) && (! leakage || (*z)[6] > *leakage))
-                leakage = (*z)[6];
+            if (spectral::has (*z, 15) && std::isfinite ((*z)[6]))
+            {
+                ++observations;
+                if (! leakage || (*z)[6] > *leakage) leakage = (*z)[6];
+            }
     }
     if (valid == 0) return;
     a.coherent = b.coherent = true;
@@ -50,7 +53,7 @@ inline void qualify (AutoSnapshot& out)
     row.reading = b.selection.recipeCode == 33 ? "L/R " : "M/S ";
     row.reading << juce::String (static_cast<int> (valid)) << "/31";
     if (leakage) row.reading << " XT " << juce::String (*leakage, 2) << " dB";
-    if (valid == 31 && leakage) row.state.clear();
+    if (valid == 31 && observations == 62 && leakage) row.state.clear();
 }
 inline void expose (const AutoSnapshot& src, SignalSnapshot& signal, const ObservedPoint& selected)
 {

@@ -39,6 +39,7 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
         || ! p.measured || p.measured > p.total || p.total > 16384 || p.missing > p.total - p.measured
         || ! std::isfinite (p.peak) || p.peak > 0 || ! std::isfinite (p.hz) || ! std::isfinite (p.value)
         || ! std::isfinite (p.low) || ! std::isfinite (p.high) || p.low > p.high || p.finished > 1
+        || (p.finished && p.missing != p.total - p.measured)
         || std::none_of (p.digest.begin(), p.digest.end(), [] (auto v) { return v != 0; })) return false;
     const bool waiting = p.kind >= 37 && p.kind <= 39;
     if ((p.gaps & ~31u) || (! waiting && p.projectionCount)) return false;
@@ -239,7 +240,9 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
     }
     out.measured = static_cast<int> (p.measured);
     out.decided = static_cast<int> (p.total);
-    out.stage = p.finished ? (p.missing ? SessionStage::stopped : SessionStage::complete)
+    // A terminal, fully accounted journey is distinct from a user stop.
+    // Keep the measured count and PARTIAL reasons; never select a gap.
+    out.stage = p.finished ? SessionStage::complete
                            : (p.kind == 15 ? SessionStage::history : SessionStage::measuring);
     out.status = p.finished ? (p.missing ? ("PARTIAL " + juce::String (p.missing)) : juce::String ("COMPLETE"))
                             : juce::String ("CHECKING");
