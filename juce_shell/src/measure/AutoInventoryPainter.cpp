@@ -48,7 +48,7 @@ juce::String missingLabel (const AutoSnapshot& a)
 }
 void card (juce::Graphics& g, const presentation::Context& c, Box area,
            const juce::String& name, const juce::String& reading,
-           const std::vector<float>& trend = {})
+           const std::vector<float>& trend = {}, bool hasFloorBound = false)
 {
     const auto box = area.toFloat();
     g.setGradientFill (juce::ColourGradient (juce::Colour (0xff241e16), box.getTopLeft(),
@@ -58,9 +58,20 @@ void card (juce::Graphics& g, const presentation::Context& c, Box area,
     g.drawRoundedRectangle (box.reduced (0.5f), 4, 1);
     auto r = area.reduced (7, 3);
     const bool graph = trend.size() >= 2 && r.getHeight() >= 42;
-    if (! graph && r.getHeight() > 41) r = r.withSizeKeepingCentre (r.getWidth(), 41);
-    label (g, c, name, r.removeFromTop (graph ? 14 : 17), muted, 12.5f);
-    label (g, c, reading, r.removeFromTop (graph ? 18 : 22), gold, 17.5f);
+    if (hasFloorBound)
+    {
+        const auto upper = i18n::current() == i18n::Language::japanese
+                         ? juce::String::fromUTF8 (u8"床 < −144 dBFS") : juce::String::fromUTF8 (u8"FLOOR < −144 dBFS");
+        label (g, c, name, r.removeFromTop (12), muted, 12.f);
+        label (g, c, reading, r.removeFromTop (15), gold, 15.f);
+        label (g, c, upper, r.removeFromTop (12), muted, 12.f);
+    }
+    else
+    {
+        if (! graph && r.getHeight() > 41) r = r.withSizeKeepingCentre (r.getWidth(), 41);
+        label (g, c, name, r.removeFromTop (graph ? 14 : 17), muted, 12.5f);
+        label (g, c, reading, r.removeFromTop (graph ? 18 : 22), gold, 17.5f);
+    }
     if (! graph) return;
     // InventoryEntry::trend is the worker's projection of this exact row's ResultSeries.
     // A gap is NaN, including at either edge. Do not invent isolated samples or bridge a gap.
@@ -126,8 +137,13 @@ void paintAuto (juce::Graphics& g, const presentation::Context& c, const Measure
         const auto* measured = a.lookup (entry.origin);
         const auto box = layout.row (i, count);
         if (measured != nullptr && entry.reading.isNotEmpty())
-            card (g, c, box, inventoryLabel (entry.title) + (entry.state.isEmpty() ? juce::String() : "   " + entry.state),
-                  entry.reading, entry.trend);
+        {
+            const auto bound = juce::String::fromUTF8 (u8"< −144 dBFS");
+            const auto limited = entry.state == bound || entry.state.endsWith (" " + bound);
+            const auto state = limited ? entry.state.dropLastCharacters (bound.length()).trimEnd() : entry.state;
+            card (g, c, box, inventoryLabel (entry.title) + (state.isEmpty() ? juce::String() : "   " + state),
+                  entry.reading, entry.trend, limited);
+        }
         else card (g, c, box, inventoryLabel (entry.title), juce::String::fromUTF8 (u8"—  ") + entry.state);
     }
 }

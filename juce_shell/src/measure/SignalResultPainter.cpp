@@ -77,8 +77,9 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
         label (g, c, i18n::tr (juce::String::fromUTF8 (u8"INPUT · dBFS")), area.removeFromBottom (19), muted, 12, juce::Justification::centred);
         label (g, c, i18n::tr (juce::String::fromUTF8 (u8"OUTPUT · dBFS")), area.withHeight (16).reduced (5, 0), gold, 12, juce::Justification::centredRight);
     }
-    const bool level = isStatic || series.metric == Metric::envelopeDb;
-    scale.linear = series.metric == Metric::impulse || level;
+    const bool stems = series.metric == Metric::imdDbc;
+    const bool level = isStatic || series.metric == Metric::envelopeDb || stems;
+    scale.linear = series.metric == Metric::impulse || (level && ! stems);
     if (scale.linear)
     {
         scale.first = 1.e9; scale.last = -1.e9;
@@ -98,7 +99,7 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
     const auto unit = series.metric == Metric::phaseRad ? 180. / juce::MathConstants<double>::pi : 1.;
     for (const auto& p : series.bins)
     {
-        if (! inRange (p, scale.linear)) continue;
+        if (! inRange (p, scale.linear || stems) || (stems && p.x <= 0.)) continue;
         for (const auto& v : { p.pre, p.post })
             if (validValue (v)) scale.absolute = std::max (scale.absolute, std::abs (*v * unit));
         if (validValue (p.delta)) scale.change = std::max (scale.change, std::abs (*p.delta * unit));
@@ -134,7 +135,23 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
                                         : mark (scale.absolute / 3., i);
         label (g, c, absoluteLabel, { box.getRight() + 5, int (y) - 9, 55, 18 }, gold, 12);
     }
-    if (scale.linear)
+    const auto centre = [&] (std::size_t bin) {
+        return float (box.getX()) + (float (bin) + 0.5f) * float (box.getWidth()) / float (series.bins.size());
+    };
+    if (stems)
+    {
+        int end = box.getX();
+        for (std::size_t i = 0; i < series.bins.size(); ++i)
+        {
+            const auto& bin = series.bins[i];
+            const int x = int (centre (i));
+            if (x < end || ! inRange (bin, true) || bin.x <= 0.) continue;
+            label (g, c, number (bin.x, 1), { x - 31, box.getBottom() + 3, 62, 19 },
+                   muted, 12, juce::Justification::centred);
+            end = x + 62;
+        }
+    }
+    else if (scale.linear)
     {
         const auto xUnit = isStatic ? "" : " ms";
         const int ticks = isStatic && scale.last - scale.first <= 96. ? std::max (1, int (std::round ((scale.last - scale.first) / 12.))) : 4;
@@ -156,13 +173,22 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
     }
     const auto draw = [&] (auto member, double extent, juce::Colour ink, float thickness, bool fill) {
         std::optional<Dot> last;
+        const auto baseline = scale.y (0., extent);
         for (const auto& p : series.bins)
         {
             const auto& v = p.*member;
-            if (! inRange (p, scale.linear) || ! validValue (v)) { last.reset(); continue; }
+            if (! inRange (p, scale.linear || stems) || (stems && p.x <= 0.) || ! validValue (v)) { last.reset(); continue; }
             const auto y = ! level || fill ? scale.y (*v * unit, extent)
                          : float (box.getY()) + float ((topDb - *v) / (topDb + scale.absolute)) * float (box.getHeight());
-            Dot here { scale.x (p.x), y };
+            Dot here { stems ? centre (std::size_t (&p - series.bins.data())) : scale.x (p.x), y };
+            if (stems)
+            {
+                here.x += fill ? 0.f : member == &SampleBin::pre ? -4.f : 4.f;
+                line (g, { here.x, fill ? baseline : float (box.getBottom()) }, here, ink, thickness);
+                g.setColour (ink);
+                g.fillEllipse (here.x - 1.6f, here.y - 1.6f, 3.2f, 3.2f);
+                continue;
+            }
             if (fill && validValue (p.low) && validValue (p.high) && *p.low <= *p.high)
                 line (g, { here.x, scale.y (*p.low * unit, extent) }, { here.x, scale.y (*p.high * unit, extent) },
                       cyan.withAlpha (0.42f), 3.f);
@@ -174,7 +200,7 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
             last = here;
         }
     };
-    deltaWash (g, series, scale.y (0., scale.change), [&] (const SampleBin& p) -> std::optional<Dot> {
+    if (! stems) deltaWash (g, series, scale.y (0., scale.change), [&] (const SampleBin& p) -> std::optional<Dot> {
         if (! inRange (p, scale.linear) || ! validValue (p.delta)) return std::nullopt;
         return Dot { scale.x (p.x), scale.y (*p.delta * unit, scale.change) };
     });
@@ -332,11 +358,12 @@ bool paintSeries (juce::Graphics& g, const presentation::Context& c, const Signa
     const auto shown = phase ? juce::String::fromUTF8 (u8"°") : s.unit;
     const bool envelope = s.metric == Metric::envelopeDb;
     const bool isStatic = s.metric == Metric::staticDb;
-    const bool level = isStatic || envelope;
+    const bool stems = s.metric == Metric::imdDbc;
+    const bool level = isStatic || envelope || stems;
     const bool linear = level || s.metric == Metric::impulse;
     const auto deltaUnit = level ? juce::String ("dB") : shown;
-    const auto xUnit = isStatic ? " dBFS" : linear ? " ms" : " Hz";
-    const auto heading = envelope ? "ATTACK / RELEASE" : level ? "STATIC" : linear ? "IMPULSE" : phase ? "PHASE" : s.metric == Metric::responseDb ? "RESPONSE" : "GROUP DELAY";
+    const auto xUnit = isStatic ? " dBFS" : linear && ! stems ? " ms" : " Hz";
+    const auto heading = stems ? "IMD" : envelope ? "ATTACK / RELEASE" : level ? "STATIC" : linear ? "IMPULSE" : phase ? "PHASE" : s.metric == Metric::responseDb ? "RESPONSE" : "GROUP DELAY";
     const double factor = phase ? 180. / juce::MathConstants<double>::pi : 1.;
     label (g, c, juce::String (heading) + juce::String::fromUTF8 (u8"  ·  ") + shown, head.removeFromLeft (envelope ? 236 : 178), gold, 16);
     if (hasMeasuredDelta (s)) label (g, c, juce::String::fromUTF8 (u8"Δ  ·  ") + deltaUnit, head.removeFromRight (layout.rail.getWidth()), cyan, 14);
@@ -344,7 +371,7 @@ bool paintSeries (juce::Graphics& g, const presentation::Context& c, const Signa
     frequencyCurve (g, c, s, layout.main);
     const auto& p = s.bins[s.focus];
     const auto read = [&] (const std::optional<double>& v, bool delta) {
-        if (! inRange (p, linear) || ! validValue (v)) return juce::String::fromUTF8 (u8"—");
+        if (! inRange (p, linear) || (stems && p.x <= 0.) || ! validValue (v)) return juce::String::fromUTF8 (u8"—");
         return number (*v * factor, 3) + " " + (delta ? deltaUnit : shown);
     };
     auto foot = layout.controls;
@@ -352,7 +379,7 @@ bool paintSeries (juce::Graphics& g, const presentation::Context& c, const Signa
         std::vector<float> trend;
         trend.reserve (s.bins.size());
         for (const auto& row : s.bins)
-            trend.push_back (inRange (row, linear) && validValue (row.*field)
+            trend.push_back (inRange (row, linear) && (! stems || row.x > 0.) && validValue (row.*field)
                            ? float (*(row.*field)) : std::numeric_limits<float>::quiet_NaN());
         card (g, c, layout.row (index, 3),
               index == 2 ? juce::String::fromUTF8 (u8"Δ POST − PRE") : name, read (p.*field, index == 2), trend);

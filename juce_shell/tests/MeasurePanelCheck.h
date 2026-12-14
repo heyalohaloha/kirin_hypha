@@ -89,6 +89,9 @@ inline void renderMeasurePanels (observatory::View& view)
                 example.points.push_back (std::move (p));
             }
         example.decided = int (example.points.size());
+        auto bounded = example;
+        for (auto& entry : bounded.rows) if (entry.title == "AMPLITUDE") entry.state = juce::String::fromUTF8 (u8"STABLE < −144 dBFS");
+        view.setAutoSnapshot (std::move (bounded)); save ("08-floor");
         view.setMeasurePath (true, false, true);
         std::uint64_t stopGeneration = 0;
         view.onSignalRequest = [&] (bool start, auto generation, auto) {
@@ -238,8 +241,7 @@ inline void renderMeasurePanels (observatory::View& view)
             bin.delta = *bin.post - *bin.pre;
             pulse.bins.push_back (bin);
         }
-        view.setSignalSnapshot (result);
-        save ("05-impulse");
+        view.setSignalSnapshot (result); save ("05-impulse");
         auto& curve = result.results.front();
         ++curve.revision;
         curve.metric = Metric::staticDb; curve.unit = "dBFS"; curve.bins.clear();
@@ -254,8 +256,7 @@ inline void renderMeasurePanels (observatory::View& view)
             if (i == -9) curve.focus = curve.bins.size();
             curve.bins.push_back (bin);
         }
-        view.setSignalSnapshot (result);
-        save ("06-static");
+        view.setSignalSnapshot (result); save ("06-static");
         auto& envelope = result.results.front();
         ++envelope.revision;
         envelope.metric = Metric::envelopeDb; envelope.unit = "dBFS"; envelope.focus = 58; envelope.bins.clear();
@@ -270,8 +271,25 @@ inline void renderMeasurePanels (observatory::View& view)
             bin.post = *bin.pre + *bin.delta;
             envelope.bins.push_back (bin);
         }
-        view.setSignalSnapshot (result);
-        save ("07-envelope");
+        view.setSignalSnapshot (result); save ("07-envelope");
+        auto& imd = result.results.front();
+        ++imd.revision;
+        imd.metric = Metric::imdDbc; imd.reference = "SMPTE"; imd.unit = "dBc"; imd.focus = 3; imd.bins.clear();
+        // Discrete line spectrum. No synthetic interpolation between lines.
+        for (int hz : { 60, 120, 6880, 6940, 7000, 7060, 7120, 14000 })
+        {
+            SampleBin bin;
+            bin.x = hz; bin.coherent = true;
+            const bool carrier = hz == 60 || hz == 7000;
+            bin.pre = carrier ? (hz == 60 ? 0. : -12.04) : -104.;
+            bin.post = carrier ? *bin.pre : (std::abs (hz - 7000) == 60 ? -58. : -82.);
+            bin.delta = *bin.post - *bin.pre;
+            imd.bins.push_back (bin);
+        }
+        view.setSignalSnapshot (result); save ("08-imd");
+        ++imd.revision; imd.band = "L"; imd.focus = 1; imd.bins = { imd.bins[2], imd.bins[3], imd.bins[5], imd.bins[6] };
+        for (auto& bin : imd.bins) { bin.pre.reset(); bin.delta.reset(); }
+        view.setSignalSnapshot (result); save ("08-post");
     }
 }
 
