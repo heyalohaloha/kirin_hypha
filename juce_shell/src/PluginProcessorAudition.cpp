@@ -101,7 +101,8 @@ void KirinHyphaProcessorBase::processComparisonPaths (
             clock.playing && hostTransportReport() == HostTransportReport::playing,
             nonRealtimeMode, bypassed, isHostRecording(),
             referenceRendered || referenceAttenuated || liveCompare.trace != nullptr
-                || formatChangeHeld.load (std::memory_order_acquire), states };
+                || formatChangeHeld.load (std::memory_order_acquire), states,
+            meterContextPreference() == hypha::meter_context::MeterContext::twoMix };
         // HAL capture ticks and the private receiver use uptime, including
         // after system sleep. Keep the injectable trial clock in native tests.
        #if defined (__APPLE__) && ! defined (KIRIN_HYPHA_TEST_WALL_CLOCK)

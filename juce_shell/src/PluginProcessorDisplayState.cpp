@@ -49,8 +49,11 @@ void KirinHyphaProcessorBase::setMeterContextPreference (
     if (! hypha::meter_context::drumAttackAvailable (value)
         && hypha::analysis::isAttack (requestedAnalysisDemand()))
         releaseAnalysisDemand (analysisDemandOwner.currentOwner());
-    const bool changed = preferredMeterContext.exchange (
-        encoded, std::memory_order_acq_rel) != encoded;
+    const bool changed = preferredMeterContext.exchange (encoded, std::memory_order_acq_rel) != encoded;
+   #if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+    if (changed && role == Role::Post && value != hypha::meter_context::MeterContext::twoMix)
+        appRefOutput.returnForTrack();
+   #endif
     if (changed)
     {
         {

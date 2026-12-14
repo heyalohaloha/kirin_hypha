@@ -202,10 +202,9 @@ void KirinHyphaProcessorBase::selectReferenceA()
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (referenceAuditionController != nullptr)
         referenceAuditionController->selectA (heartbeatLive(), true);
-   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
-    // A also ends the APP comparison: leaving REFERENCE hides its Stop (Astra 12-13 A-1).
-    // Off the message thread or with no APP session the request is refused and changes nothing.
-    (void) requestPostAppAction (hypha::app_compare::PostAppAction::returnToA);
+   #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    // Retain this choice and its verified match; Stop alone retires the comparison.
+    (void) requestPostAppAction (hypha::app_compare::PostAppAction::listenA);
    #endif
    #endif
 }

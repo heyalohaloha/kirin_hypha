@@ -1,10 +1,48 @@
 #pragma once
 #include "AppCompareRefFixture.h"
+#include "../src/HyphaReferenceAppEntry.h"
 #include <future>
 #include <thread>
 
 namespace hypha::tests::app_ref
 {
+// Optional offscreen proof. No picker, capture, project or active host.
+inline void renderAppComparisonStates()
+{
+    const auto output = juce::SystemStats::getEnvironmentVariable ("KIRIN_APP_PANELS", {});
+    if (output.isEmpty()) return;
+    const juce::File folder (output);
+    if (! folder.isDirectory()) throw std::runtime_error ("APP preview destination");
+    i18n::ScopedLanguage language (i18n::Language::japanese);
+    reference_ui::AppEntry entry;
+    entry.setSize (520, 28);
+    using Snapshot = app_compare::PostAppSnapshot;
+    using Phase = Snapshot::Phase;
+    Snapshot view;
+    const auto save = [&] (const juce::String& key) {
+        entry.display (view);
+        const auto rendered = entry.createComponentSnapshot (entry.getLocalBounds(), true, 2.f);
+        const auto file = folder.getChildFile (key + ".png");
+        if (file.exists()) throw std::runtime_error ("APP preview already exists");
+        juce::FileOutputStream stream (file);
+        if (! stream.openedOk() || ! juce::PNGImageFormat().writeImageToStream (rendered, stream))
+            throw std::runtime_error ("APP preview write");
+    };
+    view.phase = Phase::idle; view.hostLive = true;
+    save ("01-choose");
+    view.generation = 1; view.phase = Phase::matching; view.matchPercent = 64;
+    view.dawSignal = true; view.appSignal = true;
+    save ("02-matching");
+    view.phase = Phase::listening; view.matchPercent = 100; view.hearingApp = true;
+    save ("03-app");
+    view.hearingApp = false;
+    save ("04-daw");
+    view = {}; view.phase = Phase::unavailable; view.reason = app_compare::PostHelperLifecycle::Reason::permission;
+    save ("05-unavailable");
+    view = {}; view.phase = Phase::idle; view.twoMix = false;
+    save ("06-track");
+}
+
 inline void verifyProcessor (bool contendOwnership = false)
 {
     ProductTestClock clock;
@@ -31,6 +69,7 @@ inline void verifyProcessor (bool contendOwnership = false)
         throw std::runtime_error ("APP test requires the actual initialized Reference controller");
     auto* route = post.appRefTrialEndpoint();
     if (! route || ! arm (*route, clock.nanos())) throw std::runtime_error ("REF APP arm");
+    if (! contendOwnership) renderAppComparisonStates();
 
     juce::AudioBuffer<float> audio (2, frames);
     juce::MidiBuffer midi;
@@ -97,7 +136,20 @@ inline void verifyProcessor (bool contendOwnership = false)
     route->select (true); go (true);
     host.recording = true; go (false); host.recording = false;
     post.setNonRealtime (true); go (false); post.setNonRealtime (false);
-    host.playing = false; go (false); host.playing = true;
+    host.playing = false;
+    go (true); // stopped transport, but a live real-time processBlock
+    route->select (false); go (false);
+    route->select (true); go (true); // same matched scalar, no second measurement
+    host.recording = true; go (false); host.recording = false;
+    post.setNonRealtime (true); go (false); post.setNonRealtime (false);
+    route->confirmListening();
+    post.setMeterContextPreference (meter_context::MeterContext::trackStem, false);
+    go (false);
+    post.setMeterContextPreference (meter_context::MeterContext::twoMix, false);
+    go (false);
+    route->select (false); route->acknowledgeTrackReturn();
+    route->select (true); go (true);
+    host.playing = true;
     route->select (false); go (false);
     if (post.getLatencySamples() != 0) throw std::runtime_error ("REF APP added latency");
     post.releaseResources();
