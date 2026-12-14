@@ -3,6 +3,7 @@
 #include "HyphaLanguage.h"
 #include "HyphaTextButton.h"
 #include "HyphaTheme.h"
+#include "app_compare/PostAppIcon.h"
 #include "app_compare/PostHelperRefControl.h"
 
 namespace hypha::reference_ui
@@ -12,47 +13,47 @@ class AppEntry final : public juce::Component
 public:
     using Phase = app_compare::PostAppSnapshot::Phase;
     using Reason = app_compare::PostHelperLifecycle::Reason;
+    using Action = app_compare::PostAppAction;
+    using Snapshot = app_compare::PostAppSnapshot;
+    std::function<void (Action)> request;
 
     AppEntry()
     {
         setComponentID ("reference-app-entry");
-        choose.setComponentID ("reference-app-choose");
-        start.setComponentID ("reference-app-start");
-        stop.setComponentID ("reference-app-stop");
-        status.setComponentID ("reference-app-status");
-        status.setColour (juce::Label::textColourId, COL_TEXT_SECONDARY);
-        status.setJustificationType (juce::Justification::centredLeft);
-        status.setMinimumHorizontalScale (1.0f);
-        addAndMakeVisible (choose);
-        addAndMakeVisible (start);
-        addAndMakeVisible (stop);
-        addAndMakeVisible (status);
+        daw.setComponentID ("reference-app-daw");
+        app.setComponentID ("reference-app-app");
+        more.setComponentID ("reference-app-options");
+        addAndMakeVisible (daw);
+        addAndMakeVisible (app);
+        addAndMakeVisible (more);
+        daw.onClick = [this] { if (state.hearingApp) send (Action::listenA); };
+        app.onClick = [this] {
+            if (! state.twoMix) return;
+            if (state.phase == Phase::idle || state.phase == Phase::unavailable) send (Action::choose);
+            else if (state.phase == Phase::ready) send (Action::start);
+            else if (! state.hearingApp && state.matchPercent == 100) send (Action::listenApp);
+        };
+        more.onClick = [this] { menu(); };
     }
 
-    HyphaTextButton choose { "Choose app" };
-    HyphaTextButton start { "Start" };
-    HyphaTextButton stop { "Stop" };
-
-    // The text is English here; the buttons and the status line show it through the Japanese catalog.
-    void display (app_compare::PostAppSnapshot snapshot)
+    void display (const Snapshot& snapshot)
     {
-        const auto phase = snapshot.phase;
-        const bool idle = phase == Phase::idle || phase == Phase::unavailable;
-        const bool ready = snapshot.generation != 0 && phase == Phase::ready;
-        const bool active = snapshot.generation != 0 && (phase == Phase::matching || phase == Phase::listening);
-        const bool pending = phase == Phase::opening || phase == Phase::choosing;
-        choose.setEnabled (idle || ready);
-        start.setEnabled (ready);
-        stop.setEnabled (pending || ready || active);
-        const auto message = [&]
-        {
-            if (pending) return hypha::i18n::tr ("Select an app.");
-            if (ready) return readyMessage (snapshot.selectedName);
-            if (active && phase == Phase::matching) return hypha::i18n::tr ("Preparing comparison.");
-            if (active && phase == Phase::listening) return hypha::i18n::tr ("Playing comparison audio.");
-            if (phase == Phase::recovering)
-                return snapshot.aOutputConfirmed ? hypha::i18n::tr ("Returned to A.")
-                                                 : hypha::i18n::tr ("Ending comparison.");
+       #if defined (HYPHA_POST_APP_PRODUCT_SERVICE_TARGET)
+        // A test clock alone enables the route fixture, not the native icon service.
+        if (snapshot.selectedPid != state.selectedPid || snapshot.generation != state.generation)
+            icon = snapshot.selectedPid > 1 ? app_compare::postAppIcon (snapshot.selectedPid, 36) : juce::Image {};
+       #endif
+        state = snapshot;
+        const bool complete = state.matchPercent == 100 && state.generation != 0;
+        daw.setEnabled (complete && state.hearingApp);
+        app.setEnabled (state.twoMix && (state.phase == Phase::idle || state.phase == Phase::unavailable
+                        || state.phase == Phase::ready || (complete && ! state.hearingApp)));
+        more.setEnabled (active());
+        daw.setTooltip (hypha::i18n::tr (needPlayback() ? "Start DAW playback." : "Listen to DAW."));
+        more.setTooltip (hypha::i18n::tr ("Comparison options"));
+        more.setTitle (more.getTooltip());
+        const auto explanation = [&] {
+            if (! state.twoMix) return hypha::i18n::tr ("Compare whole songs with APP. Use POST in 2MIX.");
             switch (snapshot.reason)
             {
                 case Reason::permission: return hypha::i18n::tr ("Audio capture is not allowed.");
@@ -69,56 +70,126 @@ public:
                 case Reason::returned:
                 case Reason::stopped: break;
             }
-            return hypha::i18n::tr ("Choose an app to compare.");
+            if (state.phase == Phase::idle) return hypha::i18n::tr ("Choose an app to compare.");
+            if (state.phase == Phase::matching && ! complete) return hypha::i18n::tr ("Preparing comparison.");
+            if (state.phase == Phase::opening || state.phase == Phase::choosing) return hypha::i18n::tr ("Select an app.");
+            if (state.phase == Phase::recovering) return hypha::i18n::tr ("Ending comparison.");
+            const auto name = displayableText (juce::String::fromUTF8 (state.selectedName.data(),
+                                                               static_cast<int> (state.selectedName.size())).trim());
+            return name.isNotEmpty() ? name : hypha::i18n::tr ("Listen to APP.");
         };
-        const auto line = message();
-        status.setFont (displayTextFont (line, presentation::defaultContext(), typography::TextRole::body,
-                                         typography::Composition::information,
-                                         status.getLocalBounds().reduced (6, 2).toFloat()));
-        status.setText (line, juce::dontSendNotification);
-        status.setTooltip (line);
+        app.setTooltip (explanation());
+        app.setTitle (app.getTooltip());
+        daw.setTitle (daw.getTooltip());
+        repaint();
     }
 
     void resized() override
     {
-        auto row = getLocalBounds().reduced (4, 2);
-        const bool narrow = getWidth() < 500;
-        choose.setBounds (row.removeFromLeft (narrow ? 82 : 98));
-        row.removeFromLeft (4);
-        start.setBounds (row.removeFromLeft (narrow ? 42 : 50));
-        row.removeFromLeft (4);
-        stop.setBounds (row.removeFromLeft (narrow ? 42 : 50));
-        row.removeFromLeft (10);
-        status.setBounds (row);
+        auto row = getLocalBounds().withSizeKeepingCentre (juce::jmin (220, getWidth()), getHeight()).reduced (0, 1);
+        daw.setBounds (row.removeFromLeft ((row.getWidth() - 24) / 2));
+        more.setBounds (row.removeFromRight (24));
+        app.setBounds (row);
     }
 
 private:
-    juce::String readyMessage (const app_compare::PostAppSnapshot::DisplayName& label) const
+    bool active() const noexcept
     {
-        const auto name = displayableText (juce::String::fromUTF8 (label.data(), static_cast<int> (label.size())).trim());
-        const auto fits = [this] (const juce::String& text)
+        return state.generation && state.phase != Phase::hidden && state.phase != Phase::idle
+            && state.phase != Phase::unavailable && state.phase != Phase::recovering;
+    }
+    bool needPlayback() const noexcept
+    {
+        return state.twoMix && ! state.hostLive && (state.phase == Phase::matching || state.reason == Reason::deadline);
+    }
+    void send (Action action) { if (request) request (action); }
+    void menu()
+    {
+        if (! active()) return;
+        juce::PopupMenu items;
+        items.addItem (1, hypha::i18n::tr ("Choose another app"), state.twoMix);
+        items.addItem (2, hypha::i18n::tr ("End comparison"));
+        const auto owner = juce::Component::SafePointer<AppEntry> (this);
+        items.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&more),
+            [owner, generation = state.generation] (int item) {
+                if (! owner || ! owner->active() || owner->state.generation != generation) return;
+                if (item == 1 && owner->state.twoMix) owner->send (Action::change);
+                if (item == 2) owner->send (Action::stop);
+            });
+    }
+    class Side final : public juce::Button
+    {
+    public:
+        Side (AppEntry& parent, const char* text, int index)
+            : juce::Button (text), row (parent), side (index) {}
+        void paintButton (juce::Graphics& g, bool hover, bool pressed) override
         {
-            const auto font = displayTextFont (text, presentation::defaultContext(), typography::TextRole::body,
-                                               typography::Composition::information);
-            return font.getStringWidthFloat (text) <= static_cast<float> (status.getWidth()) - 12.0f;
-        };
-        if (name.isNotEmpty())
-        {
-            const auto full = hypha::i18n::tr ("Compare with %1. Press Start.").replace ("%1", name);
-            if (fits (full)) return full;
-            const auto compact = hypha::i18n::tr ("%1 - Press Start.");
-            const auto shortLine = compact.replace ("%1", name);
-            if (fits (shortLine)) return shortLine;
-            // Shorten only the name, preserving the next action.
-            for (int n = juce::jmin (name.length() - 1, 48); n > 0; --n)
+            const auto& s = row.state;
+            const bool locked = side == 1 && ! s.twoMix;
+            const bool lit = side == 1 ? s.twoMix && s.hearingApp
+                : side == 0 && ! s.hearingApp && s.hostLive
+                    && (s.phase != Phase::recovering || s.aOutputConfirmed);
+            const auto box = getLocalBounds().toFloat().reduced (0.75f);
+            const auto hue = side == 0 ? COL_FLORA_BR : COL_SPECTRUM_DELTA_BR;
+            g.setColour (BG.interpolatedWith (hue, pressed ? .26f : lit ? .16f : hover ? .09f : .035f));
+            g.fillRoundedRectangle (box, 5.f);
+            g.setColour (lit || hasKeyboardFocus (false) ? hue : COL_MUTED.withAlpha (.65f));
+            g.drawRoundedRectangle (box, 5.f, 1.f);
+            const auto y = box.getCentreY();
+            if (side == 2)
             {
-                const auto line = compact.replace ("%1", name.substring (0, n) + "...");
-                if (fits (line)) return line;
+                g.setColour (isEnabled() ? COL_NORMAL : COL_MUTED);
+                juce::Path marker;
+                marker.addTriangle (8.f, y - 2.f, 16.f, y - 2.f, 12.f, y + 2.f);
+                g.fillPath (marker);
+                return;
+            }
+            if (locked)
+            {
+                g.setColour (COL_TEXT_SECONDARY);
+                g.drawEllipse (11.f, y - 5.f, 10.f, 10.f, 1.1f);
+                g.drawLine (12.5f, y + 3.5f, 19.5f, y - 3.5f, 1.1f);
+            }
+            const bool failure = ! locked && side == 1 && s.phase == Phase::unavailable;
+            const bool ready = side == 1 && row.icon.isValid();
+            const bool matching = side == 1 && s.phase == Phase::matching && s.matchPercent < 100;
+            if (ready && ! failure && ! locked)
+                g.drawImage (row.icon, juce::Rectangle<float> (8, y - 8, 16, 16));
+            if (matching && ! locked)
+            {
+                g.setColour (COL_MUTED);
+                g.drawEllipse (6.f, y - 10.f, 20.f, 20.f, 1.4f);
+                juce::Path ring;
+                ring.addCentredArc (16.f, y, 10.f, 10.f, 0.f, 0.f,
+                    juce::MathConstants<float>::twoPi * float (s.matchPercent) / 100.f, true);
+                g.setColour (hue);
+                g.strokePath (ring, juce::PathStrokeType (1.7f));
+            }
+            g.setColour (locked ? COL_TEXT_SECONDARY : lit || failure ? hue : COL_NORMAL);
+            if (side == 0 && row.needPlayback())
+            {
+                juce::Path play;
+                play.addTriangle (12.f, y - 5.f, 12.f, y + 5.f, 20.f, y);
+                g.fillPath (play);
+            }
+            const juce::String text = side == 0 ? "DAW" : failure ? "!" :
+                s.phase == Phase::idle && ! locked ? "+" : "APP";
+            const auto area = getLocalBounds().withTrimmedLeft (20).withTrimmedRight (12);
+            g.setFont (displayTextFont (text, presentation::defaultContext(), typography::TextRole::body,
+                                        typography::Composition::information, area.toFloat()).withHeight (text.length() == 1 ? 18.f : 13.f));
+            g.drawText (text, area, juce::Justification::centred, false);
+            if (! failure && ! locked)
+            {
+                g.setColour ((side == 0 ? s.dawSignal : s.appSignal) ? hue : COL_MUTED);
+                g.fillEllipse (box.getRight() - 14.f, y - 2.5f, 5.f, 5.f);
             }
         }
-        return hypha::i18n::tr ("Press Start to compare.");
-    }
-
-    juce::Label status;
+    private:
+        AppEntry& row;
+        int side;
+    };
+    Snapshot state;
+    juce::Image icon;
+    Side daw { *this, "DAW", 0 }, app { *this, "APP", 1 }, more { *this, "Options", 2 };
 };
 }
