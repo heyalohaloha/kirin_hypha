@@ -1,5 +1,6 @@
 //! Off-RT finite continuation. Built before the first press; after a complete
 //! safety trial each piece consumes exactly one ticket and both receipts.
+use kirin_measure::measure_probe_response::{SweepNoiseFloor, QuietFloor};
 use super::{Arc, NonZeroU64 as Id, Prepared, ProbeRunBinding, ProbeStages, ProbeTable};
 use crate::measure_display_ffi::{
     post_capture::FinishedPostCapture,
@@ -105,6 +106,8 @@ pub(super) struct Series {
     repeat: ProbeRepeatSeries,
     issued: Option<ProbeRepeatMark>,
     takes: Vec<VerifiedTake>,
+    floors: [Option<[QuietFloor;2]>;3],
+    seen: usize,
     permit: RunPermit,
     armed: ArmedRun,
     press: Id,
@@ -151,6 +154,8 @@ impl Series {
             safety,
             stages,
             takes: vec![],
+            floors: [None;3],
+            seen: 0,
             deadline: Instant::now() + Duration::from_secs(180),
             last: p,
         })
@@ -191,6 +196,8 @@ impl Series {
         self.repeat = ProbeRepeatSeries::after_safety(self.safety, &self.stages, route)?;
         self.permit = Self::bound(&program, &self.armed, self.press)?;
         self.program = program;
+        self.floors = [None;3];
+        self.seen = 0;
         self.deadline = Instant::now() + Duration::from_secs(180);
         Some(())
     }
@@ -236,19 +243,19 @@ impl Series {
     pub(super) fn needs_floor(&self) -> bool {
         matches!(self.program.metric,MetricPlan::Sweep|MetricPlan::LogOrders|MetricPlan::Column(_))
     }
-    pub(super) fn set_floor(&mut self, floor:Option<kirin_measure::measure_probe_response::SweepNoiseFloor>) {
-        // Require a nonzero, independent reference from EVERY sweep. A
-        // later good measurement never overwrites a missing earlier one.
-        if !self.needs_floor() || self.issued.is_none(){return}
-        let old=self.program.controls.floor;
-        self.program.controls.floor=match (self.takes.len(),old,floor) {
-            (0, None, Some(x)) if x.is_usable()=>Some(x),
-            (1|2,Some(a),Some(z)) if a.is_usable()&&z.is_usable()=>
-                Some(kirin_measure::measure_probe_response::SweepNoiseFloor{
-                    source:a.source.max(z.source),capture:a.capture.max(z.capture)
-                }),
-            _=>None,
-        };
+    pub(super) fn set_floor(&mut self, floor:Option<[QuietFloor;2]>) {
+        // This series owns the same ticket, route and clock throughout.
+        // A later observation must never heal a missing or duplicated take.
+        self.program.controls.floor = None;
+        if !self.needs_floor() || self.issued.is_none() || self.seen != self.takes.len() || self.seen >= 3 {
+            self.seen = usize::MAX;
+            return;
+        }
+        self.floors[self.seen] = floor;
+        self.seen += 1;
+        if let [Some(a), Some(b), Some(c)] = self.floors {
+            self.program.controls.floor = SweepNoiseFloor::from_quiet([a,b,c]);
+        }
     }
     pub(super) fn consume(
         &mut self,

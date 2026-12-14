@@ -168,5 +168,12 @@ using PointId = measure_face::PointId;
 using SignalSelection = measure_face::SignalSelection;
 using ObservedMetric = measure_face::ObservedPoint;
 struct AutoSession { Word run {}; std::vector<RecipeTicket> recipes; };
-struct ResultSnapshot { measure_face::AutoSnapshot automatic; measure_face::SignalSnapshot signal; };
+// Private to this POST and this run. No measure_face or FFI layout change.
+struct FloorUse { PointId origin; Word trial; };
+struct ResultSnapshot
+{
+    measure_face::AutoSnapshot automatic;
+    measure_face::SignalSnapshot signal;
+    std::vector<FloorUse> upperBounds;
+};
 }

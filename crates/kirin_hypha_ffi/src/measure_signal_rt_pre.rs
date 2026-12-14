@@ -161,7 +161,7 @@ impl PreparedSignalPre {
 
     /// The returned command may yield its actual written span off RT.
     pub(crate) fn paired_reference(&self, written:&WrittenProbeSpan, post:&super::post::PreparedSignalPost,
-           rate:u32, start:i64)->Option<kirin_measure::measure_probe_response::SweepNoiseFloor>{
+           rate:u32, start:i64)->Option<[kirin_measure::measure_probe_response::QuietFloor;2]>{
         if !self.signals.independent_floor.load(Ordering::Acquire) || self.binding.trial()!=written.trial(){return None}
         self.quiet.pair(post.floor_for(self.binding)?,written.range().0,start,rate)
     }

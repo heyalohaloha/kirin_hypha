@@ -147,9 +147,11 @@ impl ProductCapture {
                 if series.complete() {
                     let metrics = series.finish()?;
                     if let Some(action) = &mut journey {
+                        let limited_floor = metrics.limited_floor;
                         let mut report = action.accept(self, metrics)?;
                         let following = action.next()?;
                         action.progress(&mut report)?;
+                        if limited_floor && matches!(report.kind,23|25|32..=35) { report.gaps |= 32; }
                         self.phase.report = Some(report);
                         if let Some(program) = following {
                             series.advance(program, &admission)?;

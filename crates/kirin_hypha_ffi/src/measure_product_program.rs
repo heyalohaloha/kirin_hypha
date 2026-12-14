@@ -469,6 +469,9 @@ fn read_result(owner: &KirinSignalTrialOwner) -> Option<ResultPoint> {
         }
         _ => return None,
     }
+    if metrics.limited_floor && matches!(out.kind, 13 | 15 | 32) {
+        out.gaps |= 32;
+    }
     [out.hz, out.value, out.low, out.high]
         .iter()
         .all(|x| x.is_finite())

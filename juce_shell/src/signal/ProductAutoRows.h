@@ -33,7 +33,7 @@ inline juce::String distortionLabel (const NativeResult& p)
 // No result data crosses the realtime callback. The native registry hands
 // the owner of this POST an immutable, consumed point from its exact run.
 inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::signal_product::NativeResult& p,
-                 const hypha::signal_product::HostEvidence& host)
+                 const hypha::signal_product::HostEvidence& host, std::vector<FloorUse>& upperBounds)
 {
     using namespace hypha::measure_face;
     if (! p.session || ! p.ordinal || ! p.plan || ! p.receipt || ! p.frames || ! p.count
@@ -43,12 +43,15 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
         || (p.finished && p.missing != p.total - p.measured)
         || std::none_of (p.digest.begin(), p.digest.end(), [] (auto v) { return v != 0; })) return false;
     const bool waiting = p.kind >= 37 && p.kind <= 39;
-    if ((p.gaps & ~31u) || (! waiting && p.projectionCount)) return false;
+    const bool limitedFloor = (p.gaps & 32u) != 0;
+    if (limitedFloor && p.kind != 23 && p.kind != 25 && ! matrix_read::axis (p.kind)) return false;
+    if ((p.gaps & ~63u) || (! waiting && p.projectionCount)) return false;
     const bool unsupported = waiting || p.kind == 18 || p.kind == 20 || p.kind == 22 || p.kind == 24 || p.kind == 31 || p.kind == 36;
     if (out.measured && (out.run != p.session || (unsupported ? p.measured != static_cast<std::uint32_t> (out.measured)
                                                             : p.measured <= static_cast<std::uint32_t> (out.measured)))) return false;
     if (! out.measured)
     {
+        upperBounds.clear();
         out.run = p.session;
         out.rows.clear();
         for (const auto* title : { "DELAY", "AMPLITUDE", "DYNAMICS", "DISTORTION", "STEREO", "LOUDNESS" })
@@ -249,6 +252,7 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
                 point.spectrum.assign (p.curve.begin(), p.curve.end());
             if (p.kind == 23) spectral::unpackBands (point, p);
             if ((p.kind == 11 || p.kind == 12) && std::isfinite (p.measuredInput)) point.measuredInput = p.measuredInput;
+            if (limitedFloor) upperBounds.push_back ({ point.selection.origin, point.trial });
             out.points.push_back (std::move (point));
             if (p.kind == 13) hypha::signal_product::spectral::qualify (out);
             if (matrix_read::axis (p.kind)) matrix_read::qualify (out);
@@ -280,7 +284,7 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
 
 // This is a display copy only. Never expand the six live state-machine
 // slots (which keep accepting further observations during a run).
-inline void resultLinks (measure_face::AutoSnapshot& view,
+inline void resultLinks (measure_face::AutoSnapshot& view, const std::vector<FloorUse>& upperBounds,
                          void (*expose) (const measure_face::AutoSnapshot&, measure_face::SignalSnapshot&))
 {
     using namespace measure_face;
@@ -323,6 +327,26 @@ inline void resultLinks (measure_face::AutoSnapshot& view,
         else if (p.varying) link.state = "VARYING";
         link.reading = juce::String (*focus.post, 3) + " " + line.unit;
         view.rows.push_back (std::move (link));
+    }
+    // Display copy only. Attach the upper limit to the measurement
+    // that used it, not to subsequent rows or a separate floor result.
+    const auto usedBound = [&] (const ObservedPoint& p) {
+        return std::any_of (upperBounds.begin(), upperBounds.end(), [&] (const FloorUse& stamp) {
+            return stamp.origin == p.selection.origin && stamp.trial && stamp.trial == p.trial;
+        });
+    };
+    for (auto& row : view.rows)
+    {
+        const auto* point = view.lookup (row.origin);
+        if (! point) continue;
+        bool limited = usedBound (*point);
+        if (matrix_read::axis (point->selection.recipeCode))
+            for (const auto& other : view.points)
+                if (usedBound (other) && (matrix_read::adjacent (other, *point) || matrix_read::adjacent (*point, other)))
+                    limited = true;
+        if (! limited) continue;
+        if (row.state.isNotEmpty()) row.state << " ";
+        row.state << juce::String::fromUTF8 (u8"< −144 dBFS");
     }
 }
 }

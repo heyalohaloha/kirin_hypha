@@ -159,6 +159,8 @@ pub struct ObservedMetrics {
     pub recipe_id: NonZeroU64,
     pub receipts: Box<[CaptureTrace]>,
     pub reading: Reading,
+    /// Admission used an upper limit; this is not measured noise power.
+    pub limited_floor: bool,
 }
 
 /// Consume the takes. No second metric can be attributed to the same receipt
@@ -191,5 +193,6 @@ pub fn analyse_recipe(
         receipts: takes.iter().map(|x|x.trace(recipe.metric)).collect::<Option<Box<[_]>>>()
             .ok_or(RunFailure::AnalysisFailed)?,
         reading,
+        limited_floor: controls.floor.is_some_and(|f| f.is_usable() && f.has_limit()),
     })
 }

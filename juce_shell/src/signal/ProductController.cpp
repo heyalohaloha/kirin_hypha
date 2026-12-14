@@ -260,7 +260,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
     NativeResult point {};
     if (valid && request.automatic && signalMeasureCallback.takeResult (point))
     {
-        if (point.plan == request.plan && point.generation == request.pair && appendAuto (result, point, h))
+        if (point.plan == request.plan && point.generation == request.pair && appendAuto (result, point, h, productSnapshot.upperBounds))
         {
             signal.status = result.status;
             result.revision = ++productSnapshotRevision;
@@ -280,6 +280,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             // One replayed axis by itself does not requalify the other three.
             result.stage = Stage::stopped;
             result.status = signal.status = point.kind == 36 ? "PARTIAL NO STEREO FLOOR" : "PARTIAL NEED MATCHED AXIS";
+            if (point.gaps & 32u) signal.status = result.status += juce::String::fromUTF8 (u8"  < −144 dBFS");
             result.revision = ++productSnapshotRevision;
             return;
         }
@@ -294,6 +295,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
         {
             result.stage = point.qualifier ? Stage::complete : Stage::stopped;
             result.status = signal.status = hypha::signal_product::spectral::order (point);
+            if (point.gaps & 32u) signal.status = result.status += juce::String::fromUTF8 (u8"  < −144 dBFS");
             result.revision = ++productSnapshotRevision;
             return;
         }
@@ -302,6 +304,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             result.stage = Stage::stopped;
             result.status = signal.status = point.kind == 14 ? juce::String ("PARTIAL NO INDEPENDENT FLOOR")
                 : juce::String ("PARTIAL NEED PINK");
+            if (point.gaps & 32u) signal.status = result.status += juce::String::fromUTF8 (u8"  < −144 dBFS");
             result.revision = ++productSnapshotRevision;
             return;
         }
@@ -466,6 +469,7 @@ bool KirinHyphaProcessorBase::requestProductMeasurement (const hypha::measure_fa
     if (! replay)
     {
         result = {};
+        productSnapshot.upperBounds.clear();
         result.run = productRequested;
         if (request.automatic && productPlan && productPlan->origin.valid() && ! productSnapshot.signal.plans.empty())
         {
@@ -487,7 +491,7 @@ bool KirinHyphaProcessorBase::readProductSnapshots (
     if (! messageThread() || role != Role::Post || productReadRevision == productSnapshot.automatic.revision)
         return false;
     automatic = productSnapshot.automatic;
-    hypha::signal_product::resultLinks (automatic, exposeStaticSeries);
+    hypha::signal_product::resultLinks (automatic, productSnapshot.upperBounds, exposeStaticSeries);
     signal = productSnapshot.signal;
     productReadRevision = automatic.revision;
     return true;
