@@ -86,7 +86,7 @@ pub enum Reading {
     ToneGroup(Option<Vec<tone::Harmonics>>),
     Column(Option<Vec<[f64;11]>>),
     AttackRelease(Option<timing_repeats::ObservedTiming>),
-    TimeStep(Option<([f64;3], Option<[f64;3]>)>),
+    TimeStep(Option<steps::StepRepeats>),
     Sync { lag_samples:f64 },
     Pink(response::pink::PinkResponse),
     Levels { trials:[[f64;4];3], true_peak:bool },
@@ -339,11 +339,11 @@ pub(super) fn analyse(recipe: &AnalysisRecipe<'_>, takes: &[VerifiedTake], c: &C
         }
         TimeBurst => {
             repeated()?;
-            Some(Reading::TimeStep(steps::burst(takes,rate).map(|v|(v.percent,v.milliseconds))))
+            Some(Reading::TimeStep(steps::burst(takes,rate)))
         }
         TimeStep => {
             repeated()?;
-            Some(Reading::TimeStep(steps::observe(takes,rate).map(|v|(v.percent,v.milliseconds))))
+            Some(Reading::TimeStep(steps::observe(takes,rate)))
         }
         Pink => {
             repeated()?;

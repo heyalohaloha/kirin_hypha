@@ -281,7 +281,18 @@ impl ResultPoint {
         self.qualifier = order[1] as u32;
         Some(())
     }
-    pub(super) fn time_step(&mut self, percent: [f64; 3], ms: Option<[f64; 3]>, kind: u32) -> Option<()> {
+    pub(super) fn time_step(
+        &mut self,
+        percent: [f64; 3],
+        ms: Option<[f64; 3]>,
+        curve: Option<&[[f64; 6]; 32]>,
+        kind: u32,
+    ) -> Option<()> {
+        if let Some(wave) = curve {
+            for (row, w) in self.curve.iter_mut().zip(wave) {
+                row[..6].copy_from_slice(w);
+            }
+        }
         if !percent.iter().all(|x| x.is_finite() && *x >= 0.) || percent[0] > percent[1] || percent[1] > percent[2] {
             return None;
         }
@@ -296,8 +307,7 @@ impl ResultPoint {
         }
         Some(())
     }
-}
-impl ResultPoint {
+
     pub(super) fn dynamic(&mut self, times: &[[f64; 4]; 3], rms: Option<&[[f64; 4]; 32]>, kind: u32) -> Option<()> {
         if let Some(rms) = rms {
             for (row, window) in self.curve.iter_mut().zip(rms) {
@@ -419,7 +429,9 @@ fn read_result(owner: &KirinSignalTrialOwner) -> Option<ResultPoint> {
                 out.qualifier = 1;
             }
         }
-        Reading::TimeStep(Some((percent, settling))) if out.count == 3 => out.time_step(*percent, *settling, 9)?,
+        Reading::TimeStep(Some(x)) if out.count == 3 => {
+            out.time_step(x.percent, x.milliseconds, x.waveform.as_deref(), 9)?
+        }
         Reading::TimeStep(None) if out.count == 3 => out.kind = 10,
         Reading::AttackRelease(Some(times)) if out.count == 3 => out.dynamic(&times.crossings, times.rms.as_deref(), 11)?,
         Reading::AttackRelease(None) if out.count == 3 => out.kind = 12,

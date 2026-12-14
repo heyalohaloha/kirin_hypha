@@ -104,6 +104,11 @@ void exposeStaticSeries (const hypha::measure_face::AutoSnapshot& source,
     if (plan.recipeCode == 10) return hypha::signal_product::measured::roundtrip (source, signal, *selected);
     if (plan.recipeCode >= 40 && plan.recipeCode <= 42) return hypha::signal_product::measured::residualSeries (source, signal, *selected);
     if (plan.recipeCode == 11) return hypha::signal_product::measured::levelGrid (source, signal, *selected);
+    if (plan.recipeCode == 19 || plan.recipeCode == 26)
+    {
+        hypha::signal_product::measured::timeSeries (source, signal, *selected);
+        return;
+    }
     if (plan.recipeCode == 21)
     {
         hypha::signal_product::measured::envelopeSeries (source, signal, *selected);
@@ -305,14 +310,10 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             result.revision = ++productSnapshotRevision;
             return;
         }
-        if ((point.kind == 11 || point.kind == 12) && point.count == 3 && point.plan == productPlan->plan)
+        auto publishTime = [&] (bool trusted, auto publish)
         {
-            result.stage = point.kind == 12 ? Stage::stopped : Stage::complete;
-            result.status = signal.status = point.kind == 12 ? juce::String ("PARTIAL NO RESOLVED TRANSITION") : dynamicsLabel (point);
-            result.revision = ++productSnapshotRevision;
             signal.results.clear();
-            if (point.kind == 11 && point.receipt && ! point.qualifier && point.generation == request.pair
-                && productPlan->recipeCode == 21 && sameSelection (signal.selection, *productPlan))
+            if (trusted && point.receipt && point.generation == request.pair && sameSelection (signal.selection, *productPlan))
             {
                 if (const auto* old = result.lookup (productPlan->origin);
                     old && old->trial != point.receipt && sameSelection (old->selection, *productPlan))
@@ -321,23 +322,34 @@ void KirinHyphaProcessorBase::serviceProductSignal()
                     observed.trial = point.receipt; observed.varying = false;
                     observed.low = point.low; observed.high = point.high; observed.delta = point.value;
                     observed.spectrum.assign (point.curve.begin(), point.curve.end());
-                    hypha::signal_product::measured::envelopeSeries (result, signal, observed);
+                    publish (result, signal, observed);
                 }
             }
+        };
+        if ((point.kind == 11 || point.kind == 12) && point.count == 3 && point.plan == productPlan->plan)
+        {
+            result.stage = point.kind == 12 ? Stage::stopped : Stage::complete;
+            result.status = signal.status = point.kind == 12 ? juce::String ("PARTIAL NO RESOLVED TRANSITION") : dynamicsLabel (point);
+            result.revision = ++productSnapshotRevision;
+            publishTime (point.kind == 11 && ! point.qualifier && productPlan->recipeCode == 21,
+                         hypha::signal_product::measured::envelopeSeries);
             return;
         }
         if ((point.kind == 9 || point.kind == 10) && point.count == 3 && point.plan == productPlan->plan)
         {
             result.stage = point.kind == 10 ? Stage::stopped : Stage::complete;
-            juce::String info = "PARTIAL NO STABLE STEP";
+            const bool burst = productPlan->recipeCode == 26;
+            juce::String info = burst ? "PARTIAL NO STABLE BURST" : "PARTIAL NO STABLE STEP";
             if (point.kind == 9)
             {
-                info = "STEP " + juce::String (point.value, 3) + " %";
+                info = juce::String (burst ? "BURST " : "STEP ") + juce::String (point.value, 3) + " %";
                 if (point.qualifier == 1) info << " / " << juce::String (point.levels[0][1], 3) << " ms";
                 else info << " UNSETTLED";
             }
             result.status = signal.status = info;
             result.revision = ++productSnapshotRevision;
+            publishTime (point.kind == 9 && (burst || productPlan->recipeCode == 19)
+                         && point.high - point.low <= 0.100000000001, hypha::signal_product::measured::timeSeries);
             return;
         }
         if (point.kind == 8 && point.count == 3 && point.plan == productPlan->plan && point.qualifier <= 1

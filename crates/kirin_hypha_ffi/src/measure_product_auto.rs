@@ -403,10 +403,11 @@ impl Journey {
                 out.sweep(observations, gain, 23)?;
                 super::spectral::sweep(&mut out, observations, gain, trace, *lag)?;
             }
-            (Reading::TimeStep(Some((overshoot, settling))), Cell::Single(Family::Step | Family::Burst)) => {
+            (Reading::TimeStep(Some(x)), Cell::Single(Family::Step | Family::Burst)) => {
                 out.time_step(
-                    *overshoot,
-                    *settling,
+                    x.percent,
+                    x.milliseconds,
+                    x.waveform.as_deref(),
                     if r.cell == Cell::Single(Family::Burst) { 26 } else { 19 },
                 )?;
             }

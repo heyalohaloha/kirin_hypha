@@ -195,6 +195,44 @@ inline void roundtrip (const AutoSnapshot& src, SignalSnapshot& dst, const Obser
     dst.results.push_back (std::move (s));
 }
 
+
+// The native worker supplies only the last accepted take, at exact sample
+// positions within its own plan. No invented quiet, interpolation or peak
+// estimates. A missing trace never takes its predecessor's place.
+inline void timeSeries (const AutoSnapshot& src, SignalSnapshot& dst, const ObservedPoint& p)
+{
+    const auto& plan = p.selection;
+    if (! p.selectable() || p.varying || ! p.trial || p.spectrum.size() != 32 || ! plan.locked
+        || plan.edited || plan.repeats != 3 || (plan.recipeCode != 19 && plan.recipeCode != 26)) return;
+    const bool burst = plan.recipeCode == 26;
+    const auto frames = plan.segments[plan.focus].frames;
+    const auto fs = plan.sampleRate;
+    if ((burst && (fs % 100 != 0 || frames != 21ULL * fs / 100)) || (! burst && frames != fs)) return;
+    auto wave = lineFor (p, src.revision, Metric::impulse, "FS", burst ? "BURST" : "STEP", "L");
+    auto env = lineFor (p, src.revision, Metric::impulse, "FS", "BURST ENVELOPE", "L");
+    auto add = [] (ResultSeries& series, const std::array<double, 11>& w, unsigned slot)
+    {
+        if (! std::isfinite (w[slot]) || ! std::isfinite (w[slot+1])
+            || ! std::isfinite (w[slot+1] - w[slot])) return false;
+        SampleBin bin;
+        bin.x = w[1]; bin.pre = w[slot]; bin.post = w[slot+1];
+        bin.delta = w[slot+1] - w[slot]; bin.coherent = true;
+        series.bins.push_back (std::move (bin));
+        return true;
+    };
+    for (const auto& w : p.spectrum)
+    {
+        if (w[0] != (burst ? 3. : 1.) || ! std::isfinite (w[1]) || w[1] < 0. || w[1] * fs >= 1000. * frames
+            || (! wave.bins.empty() && wave.bins.back().x >= w[1]) || ! add (wave, w, 2)
+            || (burst && (w[4] < 0. || w[5] < 0. || ! add (env, w, 4)))) return;
+    }
+    wave.focus = env.focus = burst ? 1 : 3;
+    wave.qualified = env.qualified = true;
+    if (! wave.matches (dst.selection) || (burst && ! env.matches (dst.selection))) return;
+    dst.results.push_back (std::move (wave));
+    if (burst) dst.results.push_back (std::move (env));
+}
+
 inline void harmonicSeries (const AutoSnapshot& src, SignalSnapshot& dst, const ObservedPoint& p)
 {
     if (! p.selectable() || ! p.trial || p.spectrum.size() != 32) return;

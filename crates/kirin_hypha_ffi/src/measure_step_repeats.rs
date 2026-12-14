@@ -1,7 +1,8 @@
 //! Measure time-domain overshoot and settling only when the actual
 //! baseline and plateau can be independently observed for each repeat.
 use super::{average, double, time, VerifiedTake};
-pub(crate) struct StepRepeats {
+pub struct StepRepeats {
+    pub(crate) waveform: Option<Box<[[f64; 6]; 32]>>,
     pub(crate) percent: [f64; 3],
     pub(crate) milliseconds: Option<[f64; 3]>,
 }
@@ -46,7 +47,11 @@ pub(super) fn observe(takes: &[VerifiedTake], rate: u32) -> Option<StepRepeats> 
     if let Some(v) = milliseconds.as_mut() {
         v.sort_by(f64::total_cmp);
     }
-    Some(StepRepeats { percent, milliseconds })
+    Some(StepRepeats {
+        percent,
+        milliseconds,
+        waveform: observed_wave(&takes[2], rate, edge, None, hold),
+    })
 }
 
 // Use only the observed envelope of a verified 10-cycle response, not the
@@ -111,5 +116,77 @@ pub(super) fn burst(takes: &[VerifiedTake], rate: u32) -> Option<StepRepeats> {
     Some(StepRepeats {
         percent,
         milliseconds: times,
+        waveform: observed_wave(&takes[2], rate, edge, Some(w.tone_body.end as usize), hold),
     })
+}
+
+// Native sample positions only, not a reconstruction or a source for
+// overshoot/settling. Source and return have the same trial id. Position
+// zero is the start of the body (i.e. after the sync, before quiet padding).
+fn observed_wave(
+    t: &VerifiedTake,
+    rate: u32,
+    edge: usize,
+    burst_end: Option<usize>,
+    hold: usize,
+) -> Option<Box<[[f64; 6]; 32]>> {
+    let fs = f64::from(rate);
+    let lag = t.pilot.lag_samples();
+    let pre = t.source();
+    if !t.live() || t.plan.channel != 0 || !lag.is_finite() || (lag - lag.round()).abs() > 0.01 || pre.len() != t.post.len()
+    {
+        return None;
+    }
+    // VerifiedTake already compensated the integer floor of the pilot lag.
+    let shift = (lag.round() - lag.floor()) as usize;
+    let mut samples = [0usize; 32];
+    let env = if let Some(stop) = burst_end {
+        // One pair of opposite peaks and a zero-crossing per commanded
+        // period. Read the actual nearest samples, not a sine template.
+        let length = stop.checked_sub(edge)?;
+        if length.checked_mul(100)? != rate as usize {
+            return None;
+        }
+        samples[0] = edge.checked_sub(hold)?;
+        for (i, x) in samples[1..31].iter_mut().enumerate() {
+            let quarter = i / 3 * 4 + [0, 1, 3][i % 3];
+            *x = edge + (quarter * length + 20) / 40;
+        }
+        samples[31] = stop.checked_add(hold)?;
+        let before = time::impulse_response(&double(pre), fs, hold).ok()?.envelope;
+        let after = time::impulse_response(&double(&t.post), fs, hold).ok()?.envelope;
+        Some((before, after))
+    } else {
+        let last = pre.len().checked_sub(edge + shift + 1)?;
+        samples[..4].copy_from_slice(&[
+            edge.checked_sub(hold)?,
+            edge.checked_sub(rate.div_ceil(1000) as usize)?,
+            edge.checked_sub(1)?,
+            edge,
+        ]);
+        // Dense through the transition, then spread into the plateau.
+        for (i, x) in samples[4..].iter_mut().enumerate() {
+            *x = edge + i + ((last.checked_sub(27)? as f64).powf(i as f64 / 27.)).round() as usize;
+        }
+        None
+    };
+    if samples.windows(2).any(|w| w[0] >= w[1]) {
+        return None;
+    }
+    let mut trace = Box::new([[0.; 6]; 32]);
+    for (row, k) in trace.iter_mut().zip(samples) {
+        row[0] = 1.;
+        row[1] = k as f64 * 1000. / fs;
+        row[2] = f64::from(*pre.get(k)?);
+        row[3] = f64::from(*t.post.get(k + shift)?);
+        if let Some((before, after)) = &env {
+            row[4] = *before.get(k)?;
+            row[5] = *after.get(k + shift)?;
+            row[0] = 3.;
+        }
+        if row.iter().any(|x| !x.is_finite()) {
+            return None;
+        }
+    }
+    t.live().then_some(trace)
 }
