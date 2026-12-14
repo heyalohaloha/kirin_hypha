@@ -350,10 +350,17 @@ inline void renderMeasurePanels (observatory::View& view)
             }
             loud.results.push_back (lane);
         }
-        auto peaks = loud; peaks.results.erase (peaks.results.begin());
-        loud.results.resize (2);
+        auto peaks = loud; peaks.results.erase (peaks.results.begin()); peaks.selection.recipeCode = 14;
+        loud.results.resize (2); loud.selection.recipeCode = 16;
         view.setSignalSnapshot (loud); save ("11-loudness");
         view.setSignalSnapshot (peaks); save ("11-peaks");
+        auto hardware = result; hardware.selection.recipeCode = 10; hardware.selection.family = "SYNC"; hardware.viewingPlan = true;
+        auto& hw = hardware.results.front(); hw.bins.clear(); hw.focus = 1;
+        hw.metric = Metric::loopback; hw.reference = "UNCALIBRATED"; hw.unit = "samples"; hw.band = "SYNC";
+        for (int n = 1; n <= 3; ++n)
+            hw.bins.push_back ({ double (n), {}, 368. + n * .06, {}, {}, {}, true, {} });
+        view.setSignalSnapshot (hardware);
+        save ("12-hardware");
     }
 }
 

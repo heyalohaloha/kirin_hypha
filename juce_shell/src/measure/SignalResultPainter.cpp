@@ -343,6 +343,8 @@ bool paintSeries (juce::Graphics& g, const presentation::Context& c, const Signa
     const auto& s = snap.results[snap.resultIndex()];
     if (! s.matches (snap.selection) || ! s.supportsPlot()) return false;
     auto head = layout.header;
+    if (! snap.phaseComparison && s.metric == Metric::loopback)
+        return measuredLoopback (g, c, snap, layout);
     if (! snap.phaseComparison && s.metric == Metric::loudness)
         return measuredLoudness (g, c, snap, layout);
     if (! snap.phaseComparison && s.metric == Metric::stereo)

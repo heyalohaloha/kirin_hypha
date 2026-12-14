@@ -348,3 +348,63 @@ bool measuredLoudness (juce::Graphics& g, const presentation::Context& c,
     label (g, c, juce::String::fromUTF8 (u8"Δ  POST − PRE       INTERSAMPLE  ·  POST TP − POST SP"), key, cyan, 13);
     return true;
 }
+
+bool measuredLoopback (juce::Graphics& g, const presentation::Context& c,
+                       const SignalSnapshot& snap, const MeasureLayout& layout)
+{
+    const auto& s = snap.results.front();
+    auto head = layout.header;
+    label (g, c, "HARDWARE    DELAY / ms", head.removeFromLeft (254), gold, 16);
+    const bool raw = s.reference == "UNCALIBRATED" && s.band == "SYNC" && ! s.loopCalibration;
+    const bool calibrated = s.reference == "LOOPBACK" && snap.selection.calibration
+                          && s.loopCalibration == snap.selection.calibration;
+    label (g, c, calibrated ? s.reference : "SYNC  /  UNCALIBRATED", head, muted, 14);
+    surface (g, layout.main);
+    const auto noData = [&] {
+        label (g, c, juce::String::fromUTF8 (u8"—"), layout.main, muted, 17, juce::Justification::centred);
+        return true;
+    };
+    if ((! raw && ! calibrated) || snap.results.size() != 1 || s.bins.size() != 3) return noData();
+    double lo = 1.e12, hi = -1.e12;
+    const double toMs = 1000. / snap.selection.sampleRate;
+    std::vector<float> trend;
+    for (const auto& bin : s.bins)
+    {
+        if (! inRange (bin, true) || ! validValue (bin.post) || *bin.post < 0.
+            || bin.x != double (trend.size() + 1)) return noData();
+        if (calibrated && (! validValue (bin.pre) || ! validValue (bin.delta))) return noData();
+        lo = std::min (lo, *bin.post);
+        hi = std::max (hi, *bin.post);
+        trend.push_back (float (*bin.post * toMs));
+    }
+    const bool unstable = hi - lo >= 1.;
+    if (unstable)
+        label (g, c, "DELAY UNSTABLE", head, gold, 14, juce::Justification::centredRight);
+    const auto area = layout.main.reduced (48, 28);
+    const auto ceiling = tickExtent (std::max (0.025, hi * toMs));
+    for (int i = 0; i <= 3; ++i)
+    {
+        const int y = area.getBottom() - i * area.getHeight() / 3;
+        line (g, { float (area.getX()), float (y) }, { float (area.getRight()), float (y) }, grid);
+        label (g, c, number (ceiling * i / 3., ceiling >= 300. ? 0 : ceiling >= 30. ? 1 : 2), { area.getX() - 46, y - 9, 44, 18 }, muted, 12);
+    }
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto& v = s.bins[std::size_t (i)];
+        const int x = area.getX() + (i * 2 + 1) * area.getWidth() / 6;
+        const auto y = float (area.getBottom()) - float (*v.post * toMs / ceiling) * float (area.getHeight());
+        line (g, { float (x), float (area.getBottom()) }, { float (x), y }, gold, 2.f);
+        g.setColour (cyan);
+        g.fillEllipse (float (x) - 3, y - 3, 6.f, 6.f);
+        label (g, c, number (*v.post * toMs, 3), { x - 40, int (y) - 22, 80, 18 }, gold, 13, juce::Justification::centred);
+        label (g, c, juce::String (i + 1), { x - 20, area.getBottom(), 40, 20 }, muted, 12, juce::Justification::centred);
+    }
+    const auto& focus = s.bins[s.focus];
+    card (g, c, layout.row (0, 3), "RETURN", number (*focus.post * toMs, 3) + " ms", trend);
+    card (g, c, layout.row (1, 3), "SPREAD", number (hi - lo, 2) + " smp");
+    card (g, c, layout.row (2, 3), "I/F CORRECTED", calibrated && ! unstable ? number (*focus.delta * toMs, 3) + " ms"
+                                                            : juce::String::fromUTF8 (u8"—"));
+    label (g, c, "SYNC   /   3 RETURNS     " + number (snap.selection.sampleRate, 0) + " Hz",
+           layout.controls, muted, 14);
+    return true;
+}

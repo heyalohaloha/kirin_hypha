@@ -78,11 +78,13 @@ public:
     {
         if (role != Role::post || measureDisclosureBlocked) return;
         if (next.selection.origin.valid() && next.selection.origin.run != measurement.automatic.run) return;
+        if (next.selection.passive()) next.viewingPlan = false;
         // A repeated poll must not invalidate a press between mouse-down and mouse-up.
         const auto same = [] (const auto& a, const auto& b) {
             return a.origin == b.origin && a.plan == b.plan && a.calibration == b.calibration
                 && a.sampleRate == b.sampleRate && a.buffer == b.buffer && a.repeats == b.repeats
                 && a.host == b.host && a.format == b.format && a.family == b.family
+                && a.programDigest == b.programDigest && a.recipeCode == b.recipeCode
                 && a.focus == b.focus && a.locked == b.locked && a.edited == b.edited
                 && std::equal (a.segments.begin(), a.segments.end(), b.segments.begin(), b.segments.end(),
                     [] (const auto& x, const auto& y) {
@@ -95,6 +97,7 @@ public:
         const auto sameResult = [] (const auto& a, const auto& b) {
             return a.origin == b.origin && a.plan == b.plan && a.revision == b.revision && a.trial == b.trial
                 && a.qualified == b.qualified && a.metric == b.metric && a.focus == b.focus && a.row == b.row
+                && a.loopCalibration == b.loopCalibration
                 && a.unit == b.unit && a.reference == b.reference && a.band == b.band;
         };
         if (old.phaseComparison.has_value() == next.phaseComparison.has_value()
@@ -120,6 +123,7 @@ public:
     bool selectResult (measure_face::PointId id)
     {
         if (! autoPresented() || ! measurement.selectResult (id)) return false;
+        if (selectedSignal().passive()) measurement.signal.viewingPlan = false;
         adoptMeasureChoice (2);
         if (onPlanChange) onPlanChange (measurement.signal.selection);
         return true;
@@ -210,9 +214,9 @@ private:
             attach (*button, ("measure-family-" + juce::String (i)).toRawUTF8());
             button->onClick = [this, i] {
                 if (! measureResponsePresented() || measureDisclosureBlocked || measureAbSelected()
-                    || ! measurement.signal.viewingPlan || selectedSignal().locked) return;
+                    || ! measurement.signal.viewingPlan || selectedSignal().locked || selectedSignal().passive()) return;
                 for (const auto& plan : measurement.signal.plans)
-                    if (plan.usable() && plan.family == measure_face::MeasureLayout::familyAt (i))
+                    if (plan.usable() && ! plan.passive() && plan.family == measure_face::MeasureLayout::familyAt (i))
                     {
                         measurement.signal.selection = plan;
                         updateSelectedPlan();
@@ -222,7 +226,7 @@ private:
         }
         attach (resultMode, "measure-series");
         resultMode.onClick = [this] {
-            if (! measureResponsePresented() || measureDisclosureBlocked || measureAbSelected() || ! hasResultSeries()) return;
+            if (! measureResponsePresented() || measureDisclosureBlocked || measureAbSelected() || selectedSignal().passive() || ! hasResultSeries()) return;
             ++measureFileModeRevision;
             measurement.signal.viewingPlan = ! measurement.signal.viewingPlan;
             layoutPlanControls (bodyArea, true);
@@ -255,7 +259,7 @@ private:
                 }
                 if (! onMeasureRequest || measureDisclosureBlocked || ! signalReady || measureBusy() || ! onSignalRequest
                     || offered.revision != measureFileModeRevision
-                    || (automatic ? ! autoPresented() : ! measureResponsePresented() || ! hasSelectedPlan())) return;
+                    || (automatic ? ! autoPresented() : ! measureResponsePresented() || ! hasSelectedPlan() || selectedSignal().passive())) return;
                 measure_face::ProductRequest request { offered.generation, offered.revision, automatic, std::nullopt };
                 if (! automatic) request.signal = selectedSignal();
                 signalReady = false;
@@ -285,6 +289,7 @@ private:
         lockPlan.onClick = [this] {
             if (! measureResponsePresented() || measureDisclosureBlocked || ! hasSelectedPlan()) return;
             auto& plan = measurement.signal.selection;
+            if (plan.passive()) return;
             plan.locked = ! plan.locked;
             updateSelectedPlan();
         };
@@ -307,7 +312,7 @@ private:
     void choosePlanValue (int field)
     {
         if (! measureResponsePresented() || measureDisclosureBlocked || ! hasSelectedPlan()
-            || selectedSignal().locked) return;
+            || selectedSignal().locked || selectedSignal().passive()) return;
         juce::PopupMenu menu;
         auto& data = measurement.signal;
         const auto& current = data.selection.segments[data.selection.focus];
@@ -320,7 +325,7 @@ private:
             for (const auto& plan : data.plans)
             {
                 ++i;
-                if (plan.usable()) menu.addItem (i, measure_face::MeasureLayout::displayFamily (plan.family), true, plan.plan == data.selection.plan);
+                if (plan.usable() && ! plan.passive()) menu.addItem (i, measure_face::MeasureLayout::displayFamily (plan.family), true, plan.plan == data.selection.plan);
             }
         }
         else if (field == 3)
@@ -348,11 +353,11 @@ private:
                     || ! safe->measureResponsePresented() || ! safe->hasSelectedPlan()) return;
                 auto& signal = safe->measurement.signal;
                 auto& plan = signal.selection;
-                if (plan.locked) return;
+                if (plan.locked || plan.passive()) return;
                 const auto index = std::size_t (result - 1);
                 if (field == 0)
                 {
-                    if (index >= signal.plans.size() || ! signal.plans[index].usable()) return;
+                    if (index >= signal.plans.size() || ! signal.plans[index].usable() || signal.plans[index].passive()) return;
                     plan = signal.plans[index];
                 }
                 else
@@ -409,7 +414,7 @@ private:
             measurement.disabledReason = reason;
             repaint (bodyArea);
         }
-        unavailable::set (repeatPlan, ready && hasSelectedPlan(), hasSelectedPlan() ? why : juce::String ("Select the measurement plan again"));
+        unavailable::set (repeatPlan, ready && hasSelectedPlan() && ! selectedSignal().passive(), hasSelectedPlan() ? why : juce::String ("Select the measurement plan again"));
     }
     void layoutPlanControls (juce::Rectangle<int> body, bool available)
     {
@@ -446,7 +451,7 @@ private:
                 show (nextResultPage, layout.controls.withRight (layout.rail.getRight()).withLeft (layout.rail.getX()));
             }
         }
-        if (available && measureResponsePresented() && ! measureDisclosureBlocked && ! measureAbSelected() && hasResultSeries())
+        if (available && measureResponsePresented() && ! measureDisclosureBlocked && ! measureAbSelected() && ! selectedSignal().passive() && hasResultSeries())
         {
             resultMode.setButtonText (signalVisible ? "RESULT" : "PLAN");
             show (resultMode, layout.controls.withLeft (layout.controls.getRight() - 106));
@@ -462,18 +467,18 @@ private:
             auto& button = familyButtons[std::size_t (i)];
             if (! button) continue;
             button->setVisible (false);
-            if (! signalVisible) continue;
+            if (! signalVisible || selectedSignal().passive()) continue;
             const auto name = measure_face::MeasureLayout::familyAt (i);
             const auto& plans = measurement.signal.plans;
             const bool offered = std::any_of (plans.begin(), plans.end(),
-                [name] (const auto& item) { return item.usable() && item.family == name; });
+                [name] (const auto& item) { return item.usable() && ! item.passive() && item.family == name; });
             button->context = presentationContext();
             button->setToggleState (selectedSignal().family == name, juce::dontSendNotification);
             unavailable::set (*button, offered && ! selectedSignal().locked,
                               selectedSignal().locked ? "Unlock the plan to edit" : "No other plan");
             show (*button, layout.familyRow (i));
         }
-        if (! signalVisible) return;
+        if (! signalVisible || selectedSignal().passive()) return;
         const auto& s = selectedSignal();
         const auto& step = s.segments[s.focus];
         auto bottom = layout.controls;

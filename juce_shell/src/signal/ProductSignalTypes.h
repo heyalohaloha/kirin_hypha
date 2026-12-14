@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cmath>
 #include <optional>
@@ -34,6 +35,9 @@ struct SignalSelection
     std::vector<Segment> segments;
     std::size_t focus {};
     bool locked { true }, edited {};
+    std::array<std::uint8_t, 32> programDigest {};
+    std::uint32_t recipeCode {};
+    bool passive() const noexcept { return recipeCode == 10 || recipeCode == 44 || family == "CPU" || family == "SYNC"; }
     bool usable() const noexcept
     {
         if (focus >= segments.size() || sampleRate == 0 || repeats == 0 || buffer == 0 || ! plan)
@@ -106,6 +110,7 @@ struct ResultSeries
     bool qualified {};
     // Physical row coordinate. An absent input level is not 0 dBFS.
     std::optional<double> row;
+    std::uint64_t loopCalibration {};
     bool supportsPlot() const noexcept
     {
         return (metric == Metric::responseDb && unit == "dB")
@@ -116,6 +121,7 @@ struct ResultSeries
                    (unit == "dBc" && ((band == "SWEEP" && (reference == "H2" || reference == "H3" || reference == "H4" || reference == "H5"))
                        || (band == "HARMONICS" && reference == "POST / FUNDAMENTAL")))
                 || (unit == "dB" && band == "LEVEL x FREQ" && reference == "THD")))
+            || (metric == Metric::loopback && unit == "samples")
             || (metric == Metric::loudness
                 && ((unit == "LUFS" && reference == "INTEGRATED")
                  || (unit == "dBTP" && reference == "TRUE PEAK")
