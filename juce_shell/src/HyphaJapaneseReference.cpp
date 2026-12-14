@@ -281,7 +281,7 @@ const Entry entries[] = {
 
     // Actions.
     { "RETRY PREPARATION", u8"準備をやり直す" },
-    { "OPEN REFERENCE", u8"Referenceを開く" },
+    { "OPEN REFERENCE", u8"Kirin OSのReferenceを開く" },
     { "CHOOSE SOURCE", u8"音源を選ぶ" },
     { "MEASURE SOURCE", u8"音源を計測" },
     { "TRY KIRIN OS AGAIN", u8"Kirin OSで再試行" },
