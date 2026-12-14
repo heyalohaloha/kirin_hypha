@@ -72,8 +72,17 @@ struct ProductSignalRegistry
                     {
                         auto& member = post->second;
                         member.recent = result;
-                        if (! nextRun && result.session && result.total && result.finished == 1
-                            && result.measured == result.total && ! result.missing && pair->verifiedThrough())
+                        // A terminal AUTO report can only cross the handoff
+                        // after the last safety stage and an uninterrupted
+                        // verified route. A missing observation (CPU timing,
+                        // independent control, etc.) is NOT a failed stage.
+                        // Reject inconsistent counts; never grant a second
+                        // explicit start or resurrect a closed action here.
+                        if (! nextRun && result.session && result.finished == 1
+                            && result.total && result.total <= 16384u && result.measured
+                            && result.measured <= result.total
+                            && result.missing == result.total - result.measured
+                            && pair->verifiedThrough() && pair->live())
                             member.passed = { pair->preToken, result.generation, result.plan,
                                               pair->verifiedThrough(), pair->actionId() };
                     }
