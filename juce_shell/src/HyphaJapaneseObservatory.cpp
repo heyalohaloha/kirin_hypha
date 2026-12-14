@@ -49,7 +49,7 @@ const Entry entries[] = {
     { "TAIL ACTIVE", u8"残響あり" },
     { "STOP", u8"停止" },
     { "POST MUTE", u8"POST消音" },
-    { "PRESS", u8"押して確認" },
+    { "PRESS", u8"押す" },
     { "STANDBY", u8"待機中" },
     { "SIGNAL PLAN", u8"測定計画" },
     { "PLAN", u8"計画" },
