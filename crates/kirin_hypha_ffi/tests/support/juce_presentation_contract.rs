@@ -236,8 +236,21 @@ fn post_pair_surface_selects_an_exact_pre_without_free_text() {
     let timeout = refresh
         .find("pairPreviewPressed.has_single && now - pairPreviewPressedAt >= 5.0")
         .unwrap();
-    let poll = refresh.find("kirin_hypha_pair_preview_poll").unwrap();
-    assert!(refresh[timeout..poll].contains("showCandidateMenu();"));
+    // D01TIME allows a background poll only when there is no manual press.
+    // An expired manual press must return to the menu before its own poll.
+    let manual = refresh.find("const bool manualPress = pairPreviewPressed.has_single != 0;").unwrap();
+    let unread = refresh.find("const bool unread = pairPreview && ! manualPress && kirin_hypha_pair_preview_poll (").unwrap();
+    let poll = refresh.find("if (unread || (manualPress && pairPreview && kirin_hypha_pair_preview_poll (").unwrap();
+    assert!(manual < unread && unread < timeout && timeout < poll);
+    assert_eq!(refresh.matches("kirin_hypha_pair_preview_poll (").count(), 2);
+    let expired = refresh[timeout..poll].split_once('{').unwrap().1
+        .split_once("\n    }").unwrap().0;
+    let rejected = expired.find("processorRef.noteFailedManualPair (juce::String::fromUTF8 (pairPreviewPressed.candidate.instance_id));").unwrap();
+    let reset = expired.find("pairPreviewPressed = {};").unwrap();
+    let menu = expired.find("showCandidateMenu();").unwrap();
+    let leave = expired.find("return;").unwrap();
+    assert!(rejected < reset && reset < menu && menu < leave);
+    assert!(!expired.contains("handleCandidateMenu ("));
     let fresh = refresh
         .find("pairPreviewPressed.has_single && value.generation != pairPreviewPressed.generation")
         .unwrap();
@@ -247,7 +260,7 @@ fn post_pair_surface_selects_an_exact_pre_without_free_text() {
         .unwrap();
     let connect = refresh.find("handleCandidateMenu (100, chosen);").unwrap();
     let fallback = refresh[connect..].find("showCandidateMenu();").unwrap() + connect;
-    assert!(fresh < exact && exact < same_id && same_id < connect && connect < fallback);
+    assert!(poll < fresh && fresh < exact && exact < same_id && same_id < connect && connect < fallback);
     assert!(refresh[connect..fallback].contains("else"));
     assert_eq!(
         refresh
