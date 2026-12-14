@@ -6,6 +6,7 @@
 #include "TestProcessorStorage.h"
 #include "PrecisionTraceTest.h"
 #include "DoublePrecisionLiveAuditionTest.h"
+#include "signal/ProductRenderClock.h"
 #include "SpaceLiveContract.h"
 #include "AppCompareRefProcessorTest.h"
 namespace
@@ -26,6 +27,124 @@ struct Host : juce::AudioPlayHead
     std::int64_t position = 0;
     int source = 1;
 };
+
+// The stopped pair window proves order and a relative sample count only.
+// It cannot be used as a VST3 continuous stamp, even after half a second.
+void verifyPairRelativeClock()
+{
+    using namespace hypha::signal_product;
+    using State = StoppedPairWindow::State;
+    PreparedRun run {};
+    run.preparation = 31; run.pair.generation = 77; run.pair.clock = 81;
+    run.pair.plan = 23; run.pair.run = 37; run.pair.take = 42;
+    run.pair.post.post = 1;
+    for (auto* endpoint : { &run.pair.pre, &run.pair.post })
+    {
+        auto& h = endpoint->host;
+        h.prepare = endpoint->post ? 19 : 17;
+        h.clockEpoch = endpoint->post ? 23 : 29;
+        h.rate = 48000; h.frames = 480; h.precision = 32; h.channels = 2; h.wrapper = 2;
+    }
+    const auto block = [] (Word turn, bool post, Word period = 10000000) {
+        NativeBlockFacts f {};
+        f.tick = 1000000000 + turn * period + (post ? 1000 : 0);
+        f.prepare = post ? 19 : 17;
+        f.position = 3072; f.positionValid = 1;
+        f.rate = 48000; f.frames = 480; f.channels = 2; f.wrapper = 2; f.precision = 32;
+        f.transport = 1; f.recording = 1;
+        f.render = post ? 914 : -189; // meaningless, must not become a position
+        return f;
+    };
+    StoppedPairWindow window (run);
+    for (Word n = 0; n < 54; ++n)
+    {
+        const auto worker = 17 + (n % 2);
+        const auto a = window.push (false, block (n, false), worker);
+        const auto z = window.push (true, block (n, true), worker);
+        require (a.state == (n < 51 ? State::gathering : State::relative)
+                 && a.state == z.state && a.offset == n * 480 && a.offset == z.offset,
+                 "both sides close the same stopped interval, with one worker per turn");
+    }
+    // Short elapsed time or too few complete frames cannot independently qualify.
+    for (const Word period : { 5000000u, 20000000u })
+    {
+        StoppedPairWindow shortRun (run);
+        const Word count = period == 5000000 ? 60 : 30;
+        for (Word n = 0; n < count; ++n)
+            for (bool post : { false, true })
+                require (shortRun.push (post, block (n, post, period), 1).state == State::gathering,
+                         "both elapsed time and sample count required");
+    }
+    auto moved = block (54, false);
+    ++moved.position;
+    require (window.push (false, moved, 1).state == State::unknown && window.failed()
+             && window.push (false, block (54, false), 1).state == State::unknown,
+             "seek rejects the whole generation, even on return");
+    const auto rejects = [&] (auto edit) {
+        StoppedPairWindow bad (run);
+        auto f = block (0, true);
+        edit (f);
+        require (bad.push (false, block (0, false), 7).state == State::gathering
+                 && bad.push (true, f, 7).state == State::unknown && bad.failed(),
+                 "reject invalid POST before closing the PRE interval");
+    };
+    rejects ([] (auto& f) { ++f.position; });
+    rejects ([] (auto& f) { f.positionValid = 0; });
+    rejects ([] (auto& f) { ++f.prepare; });
+    rejects ([] (auto& f) { f.transport = 0; });
+    rejects ([] (auto& f) { f.transport = 2; });
+    rejects ([] (auto& f) { f.recording = 2; });
+    rejects ([] (auto& f) { f.recording = 0; });
+    rejects ([] (auto& f) { f.offline = 1; });
+    rejects ([] (auto& f) { f.bypass = 1; });
+    rejects ([] (auto& f) { f.busy = 1; });
+    rejects ([] (auto& f) { f.source = 1; });
+    rejects ([] (auto& f) { --f.frames; });
+    rejects ([] (auto& f) { --f.rate; });
+    rejects ([] (auto& f) { --f.channels; });
+    rejects ([] (auto& f) { f.precision = 64; });
+    rejects ([] (auto& f) { f.wrapper = 1; });
+    rejects ([] (auto& f) { f.tick -= 1000; });
+    rejects ([] (auto& f) { f.tick += 99999000; });
+    StoppedPairWindow late (run), other (run), twice (run), reversed (run);
+    require (reversed.push (true, block (0, true), 1).state == State::unknown,
+             "POST cannot open a stopped interval");
+    require (twice.push (false, block (0, false), 1).state == State::gathering
+             && twice.push (false, block (1, false), 1).state == State::unknown,
+             "second PRE cannot cover an omitted POST");
+    require (other.push (false, block (0, false), 1).state == State::gathering
+             && other.push (true, block (0, true), 2).state == State::unknown,
+             "reject a worker change inside the pair");
+    require (late.push (false, block (0, false), 1).state == State::gathering
+             && late.push (true, block (0, true), 1).state == State::gathering
+             && late.push (false, block (10, false), 1).state == State::unknown,
+             "a 100 ms gap for either role is terminal");
+    ProductRenderClock authority (run);
+    hypha::HostProcessClock host;
+    host.positionSamples = 3072; host.hasPosition = true;
+    host.clockSource = KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE;
+    hypha::signal_measure::NativeRenderAuthority::Facts facts;
+    require (! authority.observe (false, host, facts) && ! authority.observe (true, host, facts)
+             && ! facts.source && ! facts.clockId, "relative counts do not impersonate native stamps");
+    run.pair.pre.host.clockSource = run.pair.post.host.clockSource = 1;
+    StoppedPairWindow legacy (run);
+    require (legacy.push (false, block (0, false), 1).state == State::unknown,
+             "losing a native stamp cannot convert an in-flight native preparation");
+    ProductRenderClock nativeClock (run);
+    host.auxiliary = { 48000, hypha::AuxiliaryClockSource::vst3Continuous, true };
+    for (bool post : { false, true })
+    {
+        auto native = block (0, post);
+        native.source = 1;
+        native.render = host.auxiliary.samples;
+        require (nativeClock.accept (post, native) && nativeClock.observe (post, host, facts)
+                 && facts.source == KIRIN_HYPHA_CLOCK_AUDIO_RENDER_TIMELINE
+                 && facts.position == host.auxiliary.samples && facts.clockId == run.pair.clock
+                 && facts.epoch == run.preparation, "continuous stamps keep their native provenance");
+    }
+    require (! nativeClock.accept (false, block (1, false)) && ! nativeClock.observe (false, host, facts),
+             "disappearance of continuous samples revokes PRE even on a stable playhead");
+}
 
 template <typename Float>
 void verifySpaceAaxChunkClock (Processor::Role role)
@@ -346,6 +465,7 @@ try
     hypha::tests::verifyBlindInterruptionStatus();
     for (auto role : { Processor::Role::Pre, Processor::Role::Post })
     { verifySpaceAuRenderClock<float> (role); verifySpaceAuRenderClock<double> (role); }
+    verifyPairRelativeClock();
     std::cout << "SPACE AU render-only clock: PRE/POST float/double, seek and continuous-clock Reset PASS\n";
     for (auto role : { Processor::Role::Pre, Processor::Role::Post })
         for (auto wrapper : { juce::AudioProcessor::wrapperType_AudioUnit, juce::AudioProcessor::wrapperType_VST3,

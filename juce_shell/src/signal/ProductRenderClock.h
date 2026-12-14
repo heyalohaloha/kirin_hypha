@@ -3,6 +3,81 @@
 #include "../HyphaSignalNativeCallback.h"
 namespace hypha::signal_product
 {
+// A pair-local coordinate, NOT an audio render stamp. It carries no host
+// clock source and cannot be passed to NativeRenderAuthority::observe.
+// Only a measured first sync mark can establish a sample origin. Every
+// preparation starts a new interval, regardless of the project position.
+class StoppedPairWindow final
+{
+public:
+    enum class State : std::uint8_t { gathering, relative, unknown };
+    struct Edge { State state { State::unknown }; Word offset {}; };
+
+    explicit StoppedPairWindow (const PreparedRun& definition) noexcept
+        : pre (definition.pair.pre.host), post (definition.pair.post.host),
+          bound (definition.preparation && definition.pair.generation && definition.pair.clock
+                 && definition.pair.run && definition.pair.take && definition.pair.plan
+                 && ! definition.pair.pre.post && definition.pair.post.post == 1
+                 && pre.wrapper == 2 && post.wrapper == 2 && pre.prepare && post.prepare
+                 && ! pre.clockSource && ! post.clockSource && pre.clockEpoch && post.clockEpoch
+                 && pre.rate == post.rate
+                 && pre.rate >= 8000 && pre.rate <= 384000 && pre.frames == post.frames
+                 && pre.frames && pre.frames <= 4096 && pre.channels == post.channels
+                 && (pre.channels == 1 || pre.channels == 2) && pre.precision == post.precision
+                 && (pre.precision == 32 || pre.precision == 64)) {}
+
+    // One nonblocking try per callback. Overlap, re-entry or a skipped
+    // peer invalidates this object permanently, including the in-flight turn.
+    Edge push (bool closing, const NativeBlockFacts& b, Word worker) noexcept
+    {
+        if (broken.load() || writing.test_and_set()) return reject();
+        struct Exit { std::atomic_flag& flag; ~Exit() { flag.clear(); } } exit { writing };
+        const auto& h = closing ? post : pre;
+        if (! bound || ! worker || b.source != 0 || b.wrapper != 2 || b.positionValid != 1
+            || b.transport != 1 || b.recording != 1 || b.offline || b.bypass || b.busy
+            || b.prepare != h.prepare || b.frames != h.frames || b.rate != h.rate
+            || b.channels != h.channels || b.precision != h.precision || ! b.tick
+            || (last && (b.tick <= last || b.tick - last >= 100000000 || position != b.position))
+            || (previous[closing] && b.tick - previous[closing] >= 100000000))
+            return reject();
+        const Word begin = closed;
+        if (begin > Word (INT64_MAX) - b.frames) return reject();
+        if (! closing)
+        {
+            if (opened != closed) return reject();
+            opened = begin + b.frames;
+            preWorker = worker;
+        }
+        else
+        {
+            if (opened != begin + b.frames || worker != preWorker) return reject();
+            closed = opened;
+        }
+        if (! last) position = b.position;
+        last = b.tick;
+        previous[closing] = last;
+        if (! first[closing]) first[closing] = last;
+        const bool enough = begin >= (h.rate + 1u) / 2u && last - first[closing] >= 500000000;
+        if (! closing) preEnough = enough;
+        // A PRE may not infer that POST has completed its observation
+        // window merely because the first PRE began half a second ago.
+        const bool ready = eligible;
+        if (closing) eligible = preEnough && enough;
+        return broken.load() ? Edge {} : Edge { ready ? State::relative : State::gathering, begin };
+    }
+
+    bool failed() const noexcept { return broken.load(); }
+private:
+    Edge reject() noexcept { broken.store (true); return {}; }
+    const HostEvidence pre, post;
+    const bool bound;
+    std::atomic_flag writing = ATOMIC_FLAG_INIT;
+    std::atomic<bool> broken { false };
+    Word opened {}, closed {}, preWorker {}, last {}, previous[2] {}, first[2] {};
+    std::int64_t position {};
+    bool eligible {}, preEnough {};
+};
+
 // PRE opens, POST closes the *observed* interval. A generated sequence number
 // may discriminate owners but must never substitute for a render position.
 class ProductRenderClock final : public signal_measure::NativeRenderAuthority
