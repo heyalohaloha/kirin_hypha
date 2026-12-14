@@ -25,6 +25,34 @@ bool validValue (const std::optional<double>& v)
 {
     return v && std::isfinite (*v) && std::abs (*v) < 1.e12;
 }
+// Close each measured run separately. Fade only the wash inside a valid edge.
+template <typename Position>
+void deltaWash (juce::Graphics& g, const ResultSeries& s, float zero, Position point)
+{
+    for (std::size_t n = 0; n < s.bins.size();)
+    {
+        const auto start = n;
+        const auto first = point (s.bins[n++]);
+        if (! first) continue;
+        juce::Path area;
+        area.startNewSubPath (first->x, zero); area.lineTo (*first);
+        float right = first->x;
+        while (n < s.bins.size())
+        {
+            const auto next = point (s.bins[n]);
+            if (! next || next->x <= right) break;
+            area.lineTo (*next); right = next->x; ++n;
+        }
+        if (right <= first->x) continue;
+        area.lineTo (right, zero); area.closeSubPath();
+        const auto ink = cyan.withAlpha (0.22f);
+        juce::ColourGradient wash (start ? ink.withAlpha (0.f) : ink, first->x, zero,
+                                    n < s.bins.size() ? ink.withAlpha (0.f) : ink, right, zero, false);
+        const double edge = std::min (0.45, 24. / (right - first->x));
+        wash.addColour (edge, ink); wash.addColour (1. - edge, ink);
+        g.setGradientFill (wash); g.fillPath (area);
+    }
+}
 void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
                      const ResultSeries& series, Box area, double sharedAbs = 0., double sharedDelta = 0.)
 {
@@ -63,7 +91,6 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
     }
     const auto draw = [&] (auto member, double extent, juce::Colour ink, float thickness, bool fill) {
         std::optional<Dot> last;
-        const auto baseline = scale.y (0., extent);
         for (const auto& p : series.bins)
         {
             const auto& v = p.*member;
@@ -74,20 +101,16 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
                       cyan.withAlpha (0.42f), 3.f);
             if (last && last->x < here.x)
             {
-                if (fill)
-                {
-                    juce::Path under;
-                    under.startNewSubPath (last->x, baseline);
-                    under.lineTo (*last); under.lineTo (here); under.lineTo (here.x, baseline);
-                    under.closeSubPath();
-                    g.setColour (ink.withAlpha (0.23f)); g.fillPath (under);
-                }
                 line (g, *last, here, ink, thickness);
             }
             else { g.setColour (ink); g.fillEllipse (here.x - 1, here.y - 1, 2.f, 2.f); }
             last = here;
         }
     };
+    deltaWash (g, series, scale.y (0., scale.change), [&] (const SampleBin& p) -> std::optional<Dot> {
+        if (! inRange (p) || ! validValue (p.delta)) return std::nullopt;
+        return Dot { scale.x (p.x), scale.y (*p.delta * unit, scale.change) };
+    });
     draw (&SampleBin::delta, scale.change, cyan, 1.4f, true);
     draw (&SampleBin::pre, scale.absolute, pre, 1.25f, false);
     draw (&SampleBin::post, scale.absolute, gold, 2.f, false);
@@ -161,7 +184,7 @@ void comparison (juce::Graphics& g, const presentation::Context& c, const Signal
         const juce::String tag (i ? "B" : "A");
         const auto series = [&] (auto member, int j, juce::Colour ink, juce::String name) {
             std::optional<Dot> last;
-            juce::Path path, area;
+            juce::Path path;
             std::optional<Dot> endpoint;
             const auto extent = j == 2 ? scale.change : scale.absolute;
             std::vector<float> trend;
@@ -177,26 +200,16 @@ void comparison (juce::Graphics& g, const presentation::Context& c, const Signal
                 }
                 trend.push_back (float (*v));
                 const Dot here { scale.x (p.x), scale.y (*v * degrees, extent) };
-                if (last && here.x > last->x)
-                {
-                    if (i == 0 && j == 2)
-                    {
-                        const auto zero = float (box.getCentreY());
-                        area.startNewSubPath (last->x, zero);
-                        area.lineTo (*last); area.lineTo (here); area.lineTo (here.x, zero);
-                        area.closeSubPath();
-                    }
-                    path.lineTo (here);
-                }
+                if (last && here.x > last->x) path.lineTo (here);
                 else path.startNewSubPath (here);
                 last = here;
                 endpoint = here;
             }
             if (i == 0 && j == 2)
-            {
-                g.setColour (ink.withAlpha (0.22f));
-                g.fillPath (area);
-            }
+                deltaWash (g, chain, float (box.getCentreY()), [&] (const SampleBin& p) -> std::optional<Dot> {
+                    if (! inRange (p) || ! validValue (p.delta)) return std::nullopt;
+                    return Dot { scale.x (p.x), scale.y (*p.delta * degrees, extent) };
+                });
             chainStroke (g, path, ink, i != 0);
             if (endpoint) tags[std::size_t (used++)] = { *endpoint, ink.withMultipliedAlpha (i ? 0.76f : 1.f), tag };
             const int k = 3 * i + j;
