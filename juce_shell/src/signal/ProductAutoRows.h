@@ -303,7 +303,7 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
             }
             if (p.kind >= 40 && p.kind <= 42 && ! measured::collectResidual (point, p)) return false;
             if (p.kind == 13 && p.levels[0][2] == 200.) point.levels = p.levels;
-            if (p.kind == 19 || p.kind == 26) measured::stepTime (point, p);
+            if (p.kind == 19 || p.kind == 26 || p.kind == 21) measured::timeEvidence (point, p);
             if (p.kind == 11)
             {
                 point.levels = p.levels; point.levelFocus = p.qualifier;
@@ -362,6 +362,14 @@ inline void resultLinks (measure_face::AutoSnapshot& view, const std::vector<Flo
     using namespace measure_face;
     if (view.stage != SessionStage::complete || ! view.revision || ! view.run || view.rows.size() != 6
         || ! view.measured || view.measured > view.decided) return;
+    // Later timing observations replace the six live summaries. Keep
+    // only one entry to the static curve, never one per measured level.
+    bool haveStatic = std::any_of (view.rows.begin(), view.rows.end(), [&] (const auto& row)
+    {
+        const auto* q = view.lookup (row.origin);
+        return q && q->selection.recipeCode == 12 && q->selection.locked && ! q->selection.edited && q->trial && ! q->varying
+            && q->measuredInput && std::isfinite (*q->measuredInput);
+    });
     for (const auto& p : view.points)
     {
         const auto& plan = p.selection;
@@ -370,6 +378,10 @@ inline void resultLinks (measure_face::AutoSnapshot& view, const std::vector<Flo
         switch (plan.recipeCode)
         {
             case 10: title = "SYNC"; break;
+            case 12:
+                if (haveStatic || p.varying || ! p.measuredInput || ! std::isfinite (*p.measuredInput)) continue;
+                title = "STATIC";
+                break;
             case 13: title = "H1"; break;
             case 19: title = "STEP"; break;
             case 21: title = "RMS"; break;
@@ -396,6 +408,12 @@ inline void resultLinks (measure_face::AutoSnapshot& view, const std::vector<Flo
         InventoryEntry link;
         link.origin = plan.origin;
         link.title = title;
+        if (plan.recipeCode == 12)
+        {
+            if (line.metric != Metric::staticDb || line.unit != "dBFS" || ! focus.pre
+                || *focus.pre != *p.measuredInput || ! focus.delta || *focus.delta != p.delta) continue;
+            haveStatic = true;
+        }
         if (plan.recipeCode == 44) link.state = "P50  n=200";
         else if (plan.recipeCode == 10) link.state = "UNCALIBRATED";
         else if (plan.recipeCode == 13)

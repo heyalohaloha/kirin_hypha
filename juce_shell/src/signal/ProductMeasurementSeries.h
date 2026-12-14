@@ -50,6 +50,16 @@ inline void envelopeSeries (const AutoSnapshot& src, SignalSnapshot& dst, const 
         || plan.edited || plan.repeats != 3 || plan.recipeCode != 21
         || plan.segments[plan.focus].frames != 6ULL * plan.sampleRate) return;
     auto series = lineFor (p, src.revision, Metric::envelopeDb, "dBFS", "RMS", "L");
+    if (p.levels)
+    {
+        const auto& med = (*p.levels)[1];
+        const auto ms = [&] (int i) {
+            if (med[i] < 0.1) return juce::String ("<0.1");
+            if (i >= 2 && med[i] >= 100.) return juce::String (juce::roundToInt (med[i]));
+            return juce::String (med[i], 1);
+        };
+        series.band << " MED3 63/10-90% A" << ms (0) << "/" << ms (1) << " R" << ms (2) << "/" << ms (3) << "ms";
+    }
     for (const auto& w : p.spectrum)
     {
         if ((w[0] != 0. && w[0] != 1.) || ! std::isfinite (w[1]) || w[1] <= 0. || w[1] >= 6000.
@@ -198,12 +208,22 @@ inline void roundtrip (const AutoSnapshot& src, SignalSnapshot& dst, const Obser
 
 // Settling is optional, including on a repeat whose predecessor settled.
 // The three sorted times may legitimately contain measured zero.
-inline void stepTime (ObservedPoint& dst, const NativeResult& n)
+inline void timeEvidence (ObservedPoint& dst, const NativeResult& n)
 {
     dst.levels.reset();
     const auto code = dst.selection.recipeCode;
-    if ((code != 19 && code != 26) || (n.kind != code && n.kind != 9) || n.qualifier != 1
-        || n.count != 3 || ! n.receipt || dst.trial != n.receipt || dst.selection.plan != n.plan) return;
+    if (n.count != 3 || ! n.receipt || dst.trial != n.receipt || dst.selection.plan != n.plan) return;
+    if (code == 21 && (n.kind == 21 || n.kind == 11) && ! n.qualifier)
+    {
+        for (std::size_t k = 0; k < 4; ++k)
+        {
+            const auto lo = n.levels[0][k], med = n.levels[1][k], hi = n.levels[2][k];
+            if (! (lo > 0. && lo <= med && med <= hi && hi <= 2000. && hi - lo <= (k < 2 ? 0.1 : 1.))) return;
+        }
+        if (n.value == n.levels[1][0]) dst.levels = n.levels;
+        return;
+    }
+    if ((code != 19 && code != 26) || (n.kind != code && n.kind != 9) || n.qualifier != 1) return;
     const auto& v = n.levels[0];
     if (v[0] >= 0. && v[0] <= v[1] && v[1] <= v[2] && std::isfinite (v[2])
         && v[2] <= (code == 26 ? 10. : 1000.)) dst.levels = n.levels;

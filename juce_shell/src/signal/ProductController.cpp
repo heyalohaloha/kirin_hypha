@@ -127,14 +127,13 @@ void exposeStaticSeries (const hypha::measure_face::AutoSnapshot& source,
         return;
     }
     ResultSeries series;
-    series.origin = plan.origin;
-    series.plan = plan.plan;
+    series.origin = plan.origin; series.plan = plan.plan;
     series.trial = selected->trial;
     series.revision = source.revision;
-    series.metric = Metric::staticDb;
-    series.unit = "dBFS";
+    series.metric = Metric::staticDb; series.unit = "dBFS";
     series.reference = "PRE";
-    series.band = "1 kHz";
+    const auto hz = plan.segments[plan.focus].hz;
+    series.band = hz == 1000. ? juce::String ("1 kHz") : juce::String (hz, 1) + " Hz";
     for (const auto& point : source.points)
     {
         const auto& s = point.selection;
@@ -178,6 +177,7 @@ void exposeStaticSeries (const hypha::measure_face::AutoSnapshot& source,
     if (i == series.bins.end()) return;
     series.focus = static_cast<std::size_t> (i - series.bins.begin());
     series.qualified = true;
+    series.band << hypha::signal_product::measured::transferFit (series);
     if (series.matches (plan)) signal.results.push_back (std::move (series));
 }
 
@@ -321,7 +321,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
                     observed.trial = point.receipt; observed.varying = false;
                     observed.low = point.low; observed.high = point.high; observed.delta = point.value;
                     observed.spectrum.assign (point.curve.begin(), point.curve.end());
-                    if (point.kind == 9) hypha::signal_product::measured::stepTime (observed, point);
+                    hypha::signal_product::measured::timeEvidence (observed, point);
                     publish (result, signal, observed);
                 }
             }
