@@ -394,9 +394,101 @@ inline void renderMeasurePanels (observatory::View& view)
     }
 }
 
+inline void verifyAutoInventorySizes()
+{
+    using ::require;
+    using namespace measure_face;
+    const auto output = juce::SystemStats::getEnvironmentVariable ("KIRIN_MEASURE_PANELS", {});
+    const auto loud = juce::String::fromUTF8 (u8"ラウドネス");
+    const auto reading = juce::String::fromUTF8 (u8"−18.969 LUFS");
+    bool allShown = true;
+    for (const auto lang : { i18n::Language::english, i18n::Language::japanese })
+    {
+        i18n::ScopedLanguage scoped (lang);
+        for (const int width : { 300, 375, 450 })
+        {
+            auto editor = std::make_unique<observatory::View> (observatory::Role::post);
+            auto& view = *editor;
+            view.setSize (width, width * 2 / 3);
+            view.setVisible (true);
+            view.setDomain (observatory::Domain::measure);
+            view.restoreMeasureMode (0);
+            MeasurePresentation data;
+            auto& a = data.automatic;
+            a.run = 1; a.revision = 1; a.stage = SessionStage::complete;
+            for (int i = 0; i < 6; ++i)
+                a.rows.push_back ({ MeasureLayout::inventoryTitle (i), {}, {}, {}, {} });
+            ObservedPoint p;
+            auto& s = p.selection;
+            s.origin = { 1, 7 }; s.plan = 8; s.sampleRate = 48000;
+            s.buffer = 512; s.repeats = 3; s.family = "LOUDNESS";
+            s.segments = { { Wave::sine, 1000., 1000., -18., 48000, 1, "L/R" } };
+            p.measured = p.coherent = true;
+            a.points.push_back (p);
+            a.rows.back() = { "LOUDNESS", "-18.969 LUFS", {}, s.origin, {} };
+            a.rows.push_back ({ "TRUE PEAK", "-4.875 dBTP", {}, s.origin, {} });
+            s.family = "LEVEL x FREQ";
+            s.origin.ordinal = 8; s.plan = 9;
+            a.points.push_back (p);
+            a.decided = a.measured = 2;
+            view.setAutoSnapshot (a);
+            auto* next = dynamic_cast<juce::Button*> (view.findChildWithID ("measure-results-next"));
+            KIRIN_REQUIRE (next && next->isVisible() && next->isEnabled());
+            const auto layout = MeasureLayout (MeasureLayout::content (view.bodyBounds())).inventory (a.rows.size());
+            KIRIN_REQUIRE (layout.pageSize() == 1);
+            data.page = 5;
+            for (int i = 0; i < data.page; ++i) next->onClick();
+            const auto card = layout.row (0, 1);
+            const auto centre = card.getCentre().toFloat();
+            text_style::ShownTextLog log;
+            const auto image = view.createComponentSnapshot (view.getLocalBounds());
+            KIRIN_REQUIRE (image.isValid());
+            if (output.isNotEmpty() && width < 450)
+            {
+                const auto root = juce::File (output).getChildFile ("autosmall");
+                KIRIN_REQUIRE (root.createDirectory().wasOk());
+                const auto path = root.getChildFile (juce::String (width == 300 ? "100" : "125")
+                    + (lang == i18n::Language::japanese ? "-jp.png" : "-en.png"));
+                KIRIN_REQUIRE (! path.exists());
+                juce::FileOutputStream stream (path);
+                KIRIN_REQUIRE (stream.openedOk() && juce::PNGImageFormat().writeImageToStream (image, stream));
+            }
+            // Record both sizes before reporting a missing caption on the unchanged baseline.
+            const auto name = log.texts().indexOf (lang == i18n::Language::japanese ? loud : juce::String ("LOUDNESS"));
+            const auto value = log.texts().indexOf (reading);
+            if (name < 0 || value < 0) { allShown = false; continue; }
+            const auto titleBox = log.areas()[std::size_t (name)];
+            const auto valueBox = log.areas()[std::size_t (value)];
+            KIRIN_REQUIRE (titleBox.getHeight() >= 12.f && valueBox.getHeight() >= 12.f);
+            KIRIN_REQUIRE (! titleBox.intersects (valueBox) && ! card.intersects (next->getBounds()));
+            KIRIN_REQUIRE (card.toFloat().contains (titleBox) && card.toFloat().contains (valueBox));
+            KIRIN_REQUIRE (data.hitTestResult (centre, layout) == a.rows[5].origin);
+            KIRIN_REQUIRE (! data.hitTestResult (next->getBounds().getCentre().toFloat(), layout));
+            const auto tiny = MeasureLayout ({ 0, 0, 200, 72 }).inventory (a.rows.size());
+            KIRIN_REQUIRE (! data.hitTestResult (tiny.row (0, 1).getCentre().toFloat(), tiny));
+            // A drawable card must not make a hidden projection selectable.
+            auto hidden = layout;
+            const auto origin = layout.main.getCentre();
+            hidden.chart = { origin.x, origin.y, 0, 0 };
+            KIRIN_REQUIRE (! data.hitTestResult (origin.toFloat(), hidden));
+            KIRIN_REQUIRE (data.hitTestResult (centre, hidden) == a.rows[5].origin);
+            data.page = 0;
+            KIRIN_REQUIRE (! data.hitTestResult (centre, layout));
+            data.page = 5;
+            a.rows[5].reading.clear();
+            KIRIN_REQUIRE (! data.hitTestResult (centre, layout));
+            a.rows[5].reading = reading;
+            a.points[0].measured = false;
+            KIRIN_REQUIRE (! data.hitTestResult (centre, layout));
+        }
+    }
+    KIRIN_REQUIRE (allShown);
+}
+
 inline void verifyMeasurePanel()
 {
     using ::require;
+    verifyAutoInventorySizes();
     if (juce::SystemStats::getEnvironmentVariable ("KIRIN_MEASURE_PANELS", {}).isNotEmpty())
     {
         auto preview = std::make_unique<observatory::View> (observatory::Role::post);

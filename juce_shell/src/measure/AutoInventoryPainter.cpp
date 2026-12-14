@@ -67,6 +67,15 @@ void card (juce::Graphics& g, const presentation::Context& c, Box area,
     g.drawRoundedRectangle (box.reduced (0.5f), 4, 1);
     auto r = area.reduced (7, 3);
     const bool graph = trend.size() >= 2 && r.getHeight() >= 42;
+    const auto valueLabel = [&] (const juce::String& value, Box slot, float preferred)
+    {
+        // Keep units visible on the compact rail, with the same 12 px floor as label().
+        const auto font = labelFont (c, typography::TextRole::readout, typography::Composition::visualization);
+        const auto shown = displaySigns (value);
+        while (preferred > 12.f && text_style::shownWidth (font.withHeight (preferred), shown) > float (slot.getWidth()))
+            preferred = juce::jmax (12.f, preferred - .5f);
+        label (g, c, value, slot, gold, preferred);
+    };
     const auto limit = juce::String::fromUTF8 (u8"   ≤");
     const bool titled = name.startsWith ("THD ") && name.contains (limit) && name.endsWith ("Hz");
     const bool gridThd = reading.startsWith ("THD ") && reading.contains (" / ") && reading.endsWith (" kHz");
@@ -84,7 +93,7 @@ void card (juce::Graphics& g, const presentation::Context& c, Box area,
             value = value.substring (4);
         }
         label (g, c, title, r.removeFromTop (12), muted, 12.f);
-        label (g, c, value.replace (" ... ", juce::String::fromUTF8 (u8"…")), r.removeFromTop (15), gold, value.contains (" ... ") ? 12.f : 15.f);
+        valueLabel (value.replace (" ... ", juce::String::fromUTF8 (u8"…")), r.removeFromTop (15), value.contains (" ... ") ? 12.f : 15.f);
         const auto prefix = toneThd ? juce::String::fromUTF8 (u8"20 Hz – ") : juce::String::fromUTF8 (u8"≤ ");
         label (g, c, prefix + upper, r.removeFromTop (12), muted, 12.f);
     }
@@ -93,16 +102,16 @@ void card (juce::Graphics& g, const presentation::Context& c, Box area,
         const auto upper = i18n::current() == i18n::Language::japanese
                          ? juce::String::fromUTF8 (u8"床 < −144 dBFS") : juce::String::fromUTF8 (u8"FLOOR < −144 dBFS");
         label (g, c, name, r.removeFromTop (12), muted, 12.f);
-        label (g, c, reading, r.removeFromTop (15), gold, 15.f);
+        valueLabel (reading, r.removeFromTop (15), 15.f);
         label (g, c, upper, r.removeFromTop (12), muted, 12.f);
     }
     else
     {
         if (! graph && r.getHeight() > 41) r = r.withSizeKeepingCentre (r.getWidth(), 41);
         label (g, c, name, r.removeFromTop (graph ? 14 : 17), muted, 12.5f);
-        label (g, c, reading, r.removeFromTop (graph ? 18 : 22), gold, 17.5f);
+        valueLabel (reading, r.removeFromTop (graph ? 18 : 22), 17.5f);
     }
-    if (! graph) return;
+    if (! graph || r.getHeight() < 4) return;
     // InventoryEntry::trend is the worker's projection of this exact row's ResultSeries.
     // A gap is NaN, including at either edge. Do not invent isolated samples or bridge a gap.
     auto lo = std::numeric_limits<float>::infinity(), hi = -lo;
@@ -131,9 +140,9 @@ void paintAuto (juce::Graphics& g, const presentation::Context& c, const Measure
                 const MeasureLayout& layout)
 {
     using namespace plot;
+    if (! layout.drawsInventory()) return;
     const auto& a = view.automatic;
     auto top = layout.header;
-    label (g, c, juce::String::fromUTF8 (u8"LEVEL × FREQ"), top.removeFromLeft (136), gold, 18);
     juce::String detail;
     if (a.extra > 0)
         detail = i18n::current() == i18n::Language::japanese
@@ -142,18 +151,35 @@ void paintAuto (juce::Graphics& g, const presentation::Context& c, const Measure
     const auto progress = a.decided > 0
         ? juce::String (a.measured) + " / " + juce::String (a.decided)
           + detail : juce::String();
-    label (g, c, stageLabel (a.stage), top.removeFromRight (layout.rail.getWidth()), gold, 14);
-    label (g, c, progress, top.removeFromRight (detail.isEmpty() ? 140 : 220).reduced (12, 0), cyan, 14, juce::Justification::centredRight);
     const auto path = view.pathState.isEmpty() ? i18n::tr ("DAW: UNKNOWN / PRE: UNKNOWN") : view.pathState;
     const auto missing = missingLabel (a);
-    if (missing.isNotEmpty())
-        label (g, c, missing, top, gold, 14, juce::Justification::centredRight);
+    const auto status = view.active() && a.status.isNotEmpty() ? localStatus (a.status) : path;
+    if (layout.compactInventory)
+    {
+        auto line = top.removeFromTop (12);
+        if (line.getWidth() >= 300)
+            label (g, c, juce::String::fromUTF8 (u8"LEVEL × FREQ"), line.removeFromLeft (96), gold, 12);
+        label (g, c, stageLabel (a.stage), line.removeFromLeft (74), gold, 12);
+        if (a.decided > 0)
+            label (g, c, juce::String (a.measured) + "/" + juce::String (a.decided), line,
+                   cyan, 12, juce::Justification::centredRight);
+        label (g, c, missing.isNotEmpty() ? missing : status, top, missing.isNotEmpty() ? gold : muted, 12);
+    }
     else
-        label (g, c, view.active() && a.status.isNotEmpty() ? localStatus (a.status) : path,
-               top, muted, 14, juce::Justification::centred);
-    if (layout.chart.getWidth() < 150 || layout.chart.getHeight() < 52) return;
-    surface (g, layout.main);
-    terrain (g, c, a, layout.chart);
+    {
+        label (g, c, juce::String::fromUTF8 (u8"LEVEL × FREQ"), top.removeFromLeft (136), gold, 18);
+        label (g, c, stageLabel (a.stage), top.removeFromRight (layout.rail.getWidth()), gold, 14);
+        label (g, c, progress, top.removeFromRight (detail.isEmpty() ? 140 : 220).reduced (12, 0), cyan, 14, juce::Justification::centredRight);
+        if (missing.isNotEmpty())
+            label (g, c, missing, top, gold, 14, juce::Justification::centredRight);
+        else
+            label (g, c, status, top, muted, 14, juce::Justification::centred);
+    }
+    if (layout.drawsTerrain())
+    {
+        surface (g, layout.main);
+        terrain (g, c, a, layout.chart, layout.compactInventory);
+    }
     const auto first = juce::jmax (0, view.page) * layout.pageSize();
     const auto count = juce::jmin (layout.pageSize(), int (a.rows.size()) - first);
     if (count <= 0)

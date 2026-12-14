@@ -86,7 +86,7 @@ struct Terrain
         return project (step.hz, step.peakDbfs, p.delta);
     }
 };
-void terrain (juce::Graphics& g, const presentation::Context& c, const AutoSnapshot& a, Box chart)
+void terrain (juce::Graphics& g, const presentation::Context& c, const AutoSnapshot& a, Box chart, bool compact)
 {
     const Terrain plane (chart, a);
     const auto axis = [&] (double hz, double level) { return plane.project (hz, level, 0.0); };
@@ -104,7 +104,7 @@ void terrain (juce::Graphics& g, const presentation::Context& c, const AutoSnaps
     {
         const auto left = axis (20, level);
         line (g, left, axis (20000, level), grid.withAlpha (0.7f));
-        if (level % 12 == 0)
+        if (! compact && level % 12 == 0)
             label (g, c, number (level, 0), { int (left.x) - 41, int (left.y) - 9, 35, 18 },
                    muted, 13, juce::Justification::centredRight);
     }
@@ -112,14 +112,26 @@ void terrain (juce::Graphics& g, const presentation::Context& c, const AutoSnaps
     {
         const auto bottom = axis (hz, 0);
         line (g, axis (hz, -60), bottom, grid.withAlpha (0.65f));
-        if (hz == 20 || hz == 100 || hz == 1000 || hz == 10000 || hz == 20000)
+        if (! compact && (hz == 20 || hz == 100 || hz == 1000 || hz == 10000 || hz == 20000))
             label (g, c, hz < 1000 ? juce::String (hz) : juce::String (hz / 1000) + "k",
                    { int (bottom.x) - 16, int (bottom.y) + 2, 32, 18 }, muted, 13, juce::Justification::centred);
     }
-    label (g, c, "dBFS", { chart.getX() - 34, chart.getY(), 55, 20 }, muted, 13);
-    label (g, c, "Hz", { chart.getRight() + 8, chart.getBottom() - 38, 30, 20 }, muted, 13);
-    label (g, c, juce::String::fromUTF8 (u8"|Δ|  ") + juce::String (plane.rangeDb) + " dB",
-           { chart.getRight() - 70, chart.getY(), 102, 20 }, cyan, 13, juce::Justification::centredRight);
+    if (compact)
+    {
+        // Outline both ranges outside the projection; no shrunken or overlapping ticks.
+        auto baseLine = Box { chart.getX() - 4, chart.getBottom() + 2, chart.getWidth() + 8, 13 };
+        label (g, c, juce::String::fromUTF8 (u8"20–20k Hz"), baseLine.removeFromLeft (55), muted, 12);
+        label (g, c, juce::String::fromUTF8 (u8"−60…0 dBFS"), baseLine, muted, 12, juce::Justification::centredRight);
+        label (g, c, juce::String::fromUTF8 (u8"|Δ| ") + juce::String (plane.rangeDb) + " dB",
+               { chart.getRight() - 55, chart.getY() - 15, 59, 13 }, cyan, 12, juce::Justification::centredRight);
+    }
+    else
+    {
+        label (g, c, "dBFS", { chart.getX() - 34, chart.getY(), 55, 20 }, muted, 13);
+        label (g, c, "Hz", { chart.getRight() + 8, chart.getBottom() - 38, 30, 20 }, muted, 13);
+        label (g, c, juce::String::fromUTF8 (u8"|Δ|  ") + juce::String (plane.rangeDb) + " dB",
+               { chart.getRight() - 70, chart.getY(), 102, 20 }, cyan, 13, juce::Justification::centredRight);
+    }
     if (chart.getHeight() >= 240 && chart.getWidth() >= 300)
     {
         const auto x = chart.getRight() + 4;
@@ -169,10 +181,11 @@ void terrain (juce::Graphics& g, const presentation::Context& c, const AutoSnaps
     }
     if (hasHoles)
     {
-        drawHole ({ float (chart.getX()) + 52.f, float (chart.getY()) - 6.f });
+        drawHole ({ float (chart.getX()) + (compact ? 0.f : 52.f), float (chart.getY()) - (compact ? 8.f : 6.f) });
         label (g, c, i18n::current() == i18n::Language::japanese ? juce::String::fromUTF8 (u8"未測定")
-                                                              : juce::String ("Unmeasured"),
-               { chart.getX() + 61, chart.getY() - 15, 114, 18 }, muted, 13);
+                                                              : juce::String (compact ? "Missing" : "Unmeasured"),
+               compact ? Box { chart.getX() + 6, chart.getY() - 15, chart.getWidth() - 61, 13 }
+                       : Box { chart.getX() + 61, chart.getY() - 15, 114, 18 }, muted, compact ? 12.f : 13.f);
     }
     // The illuminated slice is an observed row, not a fitted line or a new hit area.
     std::size_t ridgeRow = lattice.size();
@@ -279,6 +292,7 @@ void terrain (juce::Graphics& g, const presentation::Context& c, const AutoSnaps
 }
 std::optional<PointId> MeasurePresentation::hitTestResult (Dot pos, const MeasureLayout& layout) const
 {
+    if (! layout.drawsInventory()) return {};
     if (layout.rail.toFloat().contains (pos))
     {
         const auto first = juce::jmax (0, page) * layout.pageSize();
@@ -286,12 +300,12 @@ std::optional<PointId> MeasurePresentation::hitTestResult (Dot pos, const Measur
         for (int i = 0; i < count; ++i)
             if (layout.row (i, count).toFloat().contains (pos))
             {
-                const auto id = automatic.rows[std::size_t (first + i)].origin;
-                if (automatic.lookup (id)) return id;
+                const auto& entry = automatic.rows[std::size_t (first + i)];
+                if (entry.reading.isNotEmpty() && automatic.lookup (entry.origin)) return entry.origin;
                 return {};
             }
     }
-    if (! layout.main.toFloat().contains (pos)) return {};
+    if (! layout.drawsTerrain() || ! layout.main.toFloat().contains (pos)) return {};
     const plot::Terrain plane (layout.chart, automatic);
     float best = 4.0f;
     std::optional<PointId> hit;

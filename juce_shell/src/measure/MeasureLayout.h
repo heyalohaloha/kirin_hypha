@@ -64,17 +64,52 @@ struct MeasureLayout
     MeasureLayout inventory (std::size_t rows) const
     {
         auto result = *this;
+        // Freeze the page capacity before borrowing any empty header or control
+        // space. The next-page button still uses the original capacity.
+        result.inventoryPageSize = pageSize();
         if (rows <= std::size_t (pageSize())) result.rail = rail.withBottom (controls.getBottom());
         result.main = main.withBottom (controls.getBottom());
         result.chart = result.main.reduced (42, 21);
+        if (result.chart.getWidth() < 150 || result.chart.getHeight() < 52)
+        {
+            result.compactInventory = true;
+            // A 100% page has just 30 px above the pager. Borrow the right
+            // of the header, not the pager: 54 - 4 - 6 = 44 px for three lines.
+            result.rail = result.rail.withLeft (result.rail.getRight() - 128);
+            result.main = result.main.withRight (result.rail.getX() - 6);
+            if (result.rail.getHeight() < inventoryRowMinimum)
+            {
+                result.rail = result.rail.withTop (header.getY());
+                result.header = header.withRight (result.main.getRight());
+            }
+            result.chart = result.main.reduced (6, 16);
+        }
         return result;
+    }
+    // Shared by the AUTO painter and its hit test. SIGNAL keeps its own geometry.
+    static constexpr int inventoryRowMinimum = 4 + 6 + 12 + 15 + 12;
+    bool compactInventory {};
+    int inventoryPageSize {};
+    bool drawsInventory() const noexcept
+    {
+        return header.getHeight() >= 24 && header.getWidth() >= 128
+            && main.getWidth() >= 128 && rail.getWidth() >= 112
+            && rail.getHeight() / pageSize() >= inventoryRowMinimum;
+    }
+    bool drawsTerrain() const noexcept
+    {
+        return drawsInventory() && chart.getWidth() >= (compactInventory ? 116 : 150)
+            && chart.getHeight() >= (compactInventory ? 28 : 52);
     }
     static const char* inventoryTitle (int i)
     {
         static const char* names[] = { "DELAY", "AMPLITUDE", "DYNAMICS", "DISTORTION", "STEREO", "LOUDNESS" };
         return names[i];
     }
-    int pageSize() const noexcept { return juce::jlimit (1, 6, rail.getHeight() / 56); }
+    int pageSize() const noexcept
+    {
+        return inventoryPageSize ? inventoryPageSize : juce::jlimit (1, 6, rail.getHeight() / 56);
+    }
     Box row (int index, int count) const noexcept
     {
         if (count <= 0 || index < 0 || index >= count) return {};
