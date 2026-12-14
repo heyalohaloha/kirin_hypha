@@ -37,7 +37,16 @@ juce::String missingLabel (const AutoSnapshot& a)
     const bool jp = i18n::current() == i18n::Language::japanese;
     auto text = (jp ? juce::String::fromUTF8 (u8"欠測 ") : juce::String ("MISSING ")) + n;
     if (a.status.contains ("CPU STATE UNKNOWN"))
+    {
         text += jp ? juce::String::fromUTF8 (u8"   CPU 状態不明") : "   CPU UNKNOWN";
+        const auto reason = a.status.fromFirstOccurrenceOf ("CPU STATE UNKNOWN ", false, false)
+                                    .upToFirstOccurrenceOf (" ", false, false);
+        if (reason == "OFFLINE") text += jp ? juce::String::fromUTF8 (u8"  非実時間") : "  OFFLINE";
+        else if (reason == "THREAD") text += jp ? juce::String::fromUTF8 (u8"  別スレッド") : "  THREAD";
+        else if (reason == "LOOKAHEAD") text += jp ? juce::String::fromUTF8 (u8"  先読み疑い") : "  LOOKAHEAD";
+        else if (reason == "COUNT") text += jp ? juce::String::fromUTF8 (u8"  数不足") : "  COUNT";
+        else if (reason == "BLOCK") text += jp ? juce::String::fromUTF8 (u8"  照合不一致") : "  BLOCK";
+    }
     else if (a.status.contains ("HW UNCALIBRATED"))
         text += jp ? juce::String::fromUTF8 (u8"   未校正") : "   UNCALIBRATED";
     else if (a.status.contains ("BELOW PRE OR VARYING"))

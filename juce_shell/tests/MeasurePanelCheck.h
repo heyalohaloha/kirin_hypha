@@ -103,8 +103,9 @@ inline void renderMeasurePanels (observatory::View& view)
         finished.stage = SessionStage::complete;
         finished.status = "PARTIAL " + juce::String (finished.decided - finished.measured)
                           + "  CPU STATE UNKNOWN  HW UNCALIBRATED";
-        view.setAutoSnapshot (std::move (finished));
-        save ("01-missing");
+        view.setAutoSnapshot (finished); save ("01-missing");
+        finished.status = finished.status.replace ("UNKNOWN", "UNKNOWN LOOKAHEAD");
+        view.setAutoSnapshot (std::move (finished)); save ("14-missing");
         view.setAutoSnapshot (std::move (example));
         save ("01-progress");
         auto* stop = dynamic_cast<juce::Button*> (view.findChildWithID ("measure-auto-stop"));
@@ -377,6 +378,19 @@ inline void renderMeasurePanels (observatory::View& view)
         view.setSignalSnapshot (decay); save ("13-wide");
         if (pages && pages->isVisible() && pages->isEnabled()) pages->onClick();
         save ("13-decay");
+        auto cpu = result; cpu.results.clear(); cpu.selection.recipeCode = 44; cpu.selection.family = "CPU"; cpu.selection.buffer = 256; cpu.viewingPlan = true;
+        cpu.selection.repeats = 3; cpu.selection.focus = 0; cpu.selection.segments.resize (1); cpu.selection.segments[0].wave = Wave::pink;
+        for (auto key : { "P50", "P99" }) {
+            auto lane = series; lane.metric = Metric::load; lane.reference = key; lane.unit = "ms"; lane.band = "CHAIN"; lane.focus = 1; lane.bins.clear();
+            for (int n : { 128, 256, 512 }) {
+                const auto ms = (.225 + n * .00164) * (lane.reference == "P50" ? 1. : 2.47);
+                lane.bins.push_back ({ double (n), {}, ms, {}, {}, {}, true, {} });
+            }
+            cpu.results.push_back (lane);
+        }
+        view.setSignalSnapshot (cpu); save ("14-cpu");
+        for (auto& lane : cpu.results) { lane.bins = { lane.bins[1] }; lane.focus = 0; }
+        view.setSignalSnapshot (cpu); save ("14-block");
     }
 }
 

@@ -333,6 +333,92 @@ void comparison (juce::Graphics& g, const presentation::Context& c, const Signal
         label (g, c, t.name, { right + 17, y - 7, 14, 14 }, t.ink, 12);
     }
 }
+bool measuredLoad (juce::Graphics& g, const presentation::Context& c,
+                   const SignalSnapshot& snap, const MeasureLayout& layout)
+{
+    auto head = layout.header;
+    label (g, c, "PROCESSING LOAD   /   ms", head.removeFromLeft (278), gold, 16);
+    const auto& plan = snap.selection;
+    surface (g, layout.main);
+    const auto box = layout.main.reduced (38, 24);
+    const auto missing = juce::String::fromUTF8 (u8"—");
+    const auto invalid = [&] {
+        label (g, c, missing, box, muted, 17, juce::Justification::centred);
+        return true;
+    };
+    if (snap.results.size() != 2 || ! plan.locked || plan.recipeCode != 44 || plan.family != "CPU" || plan.repeats != 3
+        || plan.segments.size() != 1 || plan.segments.front().wave != Wave::pink) return invalid();
+    const auto& a = snap.results[snap.results.front().reference == "P50" ? 0 : 1];
+    const auto& b = snap.results[snap.results.front().reference == "P50" ? 1 : 0];
+    if (a.reference != "P50" || b.reference != "P99" || ! a.matches (snap.selection) || ! b.matches (snap.selection)
+        || ! a.supportsPlot() || ! b.supportsPlot() || a.metric != b.metric || a.trial != b.trial
+        || a.revision != b.revision || a.focus != b.focus || a.bins.size() != b.bins.size() || a.bins[a.focus].x != snap.selection.buffer
+        || box.getHeight() < 32 || a.bins.size() > static_cast<std::size_t> (box.getHeight() / 32)) return invalid();
+    const auto valid = [] (const SampleBin& low, const SampleBin& high) {
+        return inRange (low, true) && inRange (high, true) && validValue (low.post)
+            && validValue (high.post) && *low.post > 0. && *low.post <= *high.post;
+    };
+    label (g, c, "CHAIN   /   PINK 3/3   /   PASSIVE", head, muted, 14);
+    const auto budget = [&] (double n) { return 1000. * n / snap.selection.sampleRate; };
+    double limit {}, previous {};
+    for (std::size_t i = 0; i < a.bins.size(); ++i)
+    {
+        const auto& med = a.bins[i]; const auto& peak = b.bins[i];
+        if (! std::isfinite (med.x) || med.x <= previous || med.x > 1.e8 || med.x != peak.x || std::floor (med.x) != med.x)
+            return invalid();
+        previous = med.x;
+        limit = std::max (limit, budget (med.x));
+        if (valid (med, peak)) limit = std::max (limit, *peak.post);
+    }
+    limit = tickExtent (limit);
+    const auto x = [&] (double ms) { return float (box.getX()) + float (ms / limit * box.getWidth()); };
+    for (int k = 0; k <= 6; ++k)
+    {
+        const double t = limit * k / 6.;
+        line (g, { x (t), float (box.getY()) }, { x (t), float (box.getBottom()) }, grid);
+        label (g, c, number (t, limit < 6. ? 2 : 1), { int (x (t)) - 26, box.getBottom(), 52, 19 }, muted, 12, juce::Justification::centred);
+    }
+    const int count = int (a.bins.size());
+    const int height = box.getHeight() / count;
+    for (int i = 0; i < count; ++i)
+    {
+        const auto& med = a.bins[std::size_t (i)]; const auto& peak = b.bins[std::size_t (i)];
+        const auto block = number (med.x, 0);
+        const auto ms = budget (med.x);
+        const int y = box.getY() + i * height;
+        label (g, c, "BUFFER " + block, { box.getX(), y, 131, 16 }, muted, 12);
+        const float base = float (y + height - 5);
+        line (g, { x (0.), base }, { x (limit), base }, grid, 1.f);
+        line (g, { x (ms), base }, { x (ms), float (y + 17) }, muted, 1.f);
+        const auto ok = valid (med, peak);
+        if (ok)
+        {
+            line (g, { x (0.), base - 3 }, { x (*peak.post), base - 3 }, cyan, 3.f);
+            line (g, { x (0.), base - 8 }, { x (*med.post), base - 8 }, gold, 3.f);
+        }
+        const auto pct = ok ? number (*peak.post * 100. / ms, 1) + "%" : missing;
+        const auto both = ok ? number (*med.post, 2) + " / " + number (*peak.post, 2) : missing;
+        const auto medianPct = ok ? number (*med.post * 100. / ms, 1) + "%" : missing;
+        const auto stats = (count <= 3 ? juce::String() : both + " ms   ") + "P50  " + medianPct + "    P99  " + pct;
+        label (g, c, stats, { box.getX() + 114, y, box.getWidth() - 114, 16 }, cyan, 12, juce::Justification::centredRight);
+        if (count <= 3)
+        {
+            card (g, c, layout.row (2 * i, count * 2), block + "  P50 / P99", both);
+            card (g, c, layout.row (2 * i + 1, count * 2), block + "  BUDGET", number (ms, 2) + " ms");
+        }
+        else if (std::size_t (i) == a.focus)
+        {
+            card (g, c, layout.row (0, 3), block + "  P50 / P99", both);
+            card (g, c, layout.row (1, 3), "BUDGET", number (ms, 2) + " ms");
+            card (g, c, layout.row (2, 3), "P99", pct);
+        }
+    }
+    auto key = layout.controls;
+    label (g, c, "P50   median", key.removeFromLeft (145), gold, 14);
+    label (g, c, "P99   tail", key.removeFromLeft (130), cyan, 14);
+    label (g, c, "BUDGET   /   ms", key, muted, 14);
+    return true;
+}
 #include "SignalMapPainter.cpp"
 }
 bool paintSeries (juce::Graphics& g, const presentation::Context& c, const SignalSnapshot& snap,
@@ -343,6 +429,8 @@ bool paintSeries (juce::Graphics& g, const presentation::Context& c, const Signa
     const auto& s = snap.results[snap.resultIndex()];
     if (! s.matches (snap.selection) || ! s.supportsPlot()) return false;
     auto head = layout.header;
+    if (! snap.phaseComparison && s.metric == Metric::load)
+        return measuredLoad (g, c, snap, layout);
     if (! snap.phaseComparison && s.metric == Metric::decay)
         return measuredDecay (g, c, snap, layout);
     if (! snap.phaseComparison && s.metric == Metric::loopback)

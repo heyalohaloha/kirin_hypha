@@ -121,6 +121,7 @@ struct ResultSeries
                    (unit == "dBc" && ((band == "SWEEP" && (reference == "H2" || reference == "H3" || reference == "H4" || reference == "H5"))
                        || (band == "HARMONICS" && reference == "POST / FUNDAMENTAL")))
                 || (unit == "dB" && band == "LEVEL x FREQ" && reference == "THD")))
+            || (metric == Metric::load && unit == "ms" && band == "CHAIN" && (reference == "P50" || reference == "P99"))
             || (metric == Metric::decay && unit == "dB")
             || (metric == Metric::loopback && unit == "samples")
             || (metric == Metric::loudness
