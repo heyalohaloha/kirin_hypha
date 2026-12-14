@@ -64,13 +64,19 @@ public:
                 case Reason::startFailure: return hypha::i18n::tr ("Comparison could not start.");
                 case Reason::captureUnavailable: return hypha::i18n::tr ("Cannot get audio from the app.");
                 case Reason::level: return hypha::i18n::tr ("Cannot safely match the levels.");
-                case Reason::noSignal: return hypha::i18n::tr ("Play audio in both apps.");
+                case Reason::noSignal: return hypha::i18n::tr ("No audio source is available. Play the app on this computer and try again.");
                 case Reason::owner: return hypha::i18n::tr ("Comparison was interrupted.");
                 case Reason::none:
                 case Reason::returned:
                 case Reason::stopped: break;
             }
             if (state.phase == Phase::idle) return hypha::i18n::tr ("Choose an app to compare.");
+            // Waiting is not a permission error, a timed-out capture or proof
+            // of another device playing. Keep listening-time hints separate.
+            if (matching() && state.hostLive && state.selectedPid > 1 && ! state.appSignal)
+                return hypha::i18n::tr ("No audio from the selected app. Check whether it is playing here or on another device.");
+            if (matching() && ! state.dawSignal && state.appSignal)
+                return hypha::i18n::tr ("Start DAW playback.");
             if (needsAppPlayback()) return hypha::i18n::tr ("Start playback in the selected app.");
             if (matching()) return hypha::i18n::tr ("Preparing comparison.");
             if (state.phase == Phase::opening || state.phase == Phase::choosing) return hypha::i18n::tr ("Select an app.");
