@@ -27,7 +27,7 @@ void KirinHyphaEditor::configureReferenceAudition()
         referenceAccessView.setRecheckUnconfirmed (! processorRef.licenseIsOs());
     };
     scaleRoot.addChildComponent (referenceAccessView);
-   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+   #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
     scaleRoot.addChildComponent (referenceAppEntry);
     using AppAction = hypha::app_compare::PostAppAction;
     const auto requestApp = [this] (AppAction action)
@@ -36,16 +36,7 @@ void KirinHyphaEditor::configureReferenceAudition()
         if (processorRef.requestPostAppAction (action) != hypha::app_compare::PostAppRequestResult::accepted)
             showToast ("APP request not accepted. Try again.");
     };
-    referenceAppEntry.choose.onClick = [this, requestApp]
-    {
-        using Phase = hypha::reference_ui::AppEntry::Phase;
-        const auto phase = processorRef.postAppSnapshot().phase;
-        if (phase == Phase::ready) requestApp (AppAction::change);
-        else if (phase == Phase::idle || phase == Phase::unavailable) requestApp (AppAction::choose);
-        else showToast ("APP request not accepted. Try again.");
-    };
-    referenceAppEntry.start.onClick = [requestApp] { requestApp (AppAction::start); };
-    referenceAppEntry.stop.onClick = [requestApp] { requestApp (AppAction::stop); };
+    referenceAppEntry.request = requestApp;
    #endif
     referenceView.onSelectA = [this] { referenceRematchUntil = liveCompareStartAfterReturnUntil = 0.0; afterTail = {}; processorRef.selectReferenceA(); };
     referenceView.onSelectVisualSlot = [this] (int slot) { processorRef.selectReferenceVisualSlot (slot); };
@@ -219,7 +210,7 @@ void KirinHyphaEditor::layoutReferenceAudition()
 }
 void KirinHyphaEditor::layoutReferenceBody (juce::Rectangle<int> body)
 {
-   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+   #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
     const bool referenceVisible = referenceView.isVisible() || referenceAccessView.isVisible();
     const auto snapshot = referenceVisible && ! informationBlockedByBlind()
         ? processorRef.postAppSnapshot() : hypha::app_compare::PostAppSnapshot {};

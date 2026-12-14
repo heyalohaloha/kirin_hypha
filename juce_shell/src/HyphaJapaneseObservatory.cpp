@@ -7,6 +7,13 @@ namespace hypha::i18n::catalog
 namespace
 {
 const Entry entries[] = {
+    { "Compare whole songs with APP. Use POST in 2MIX.", u8"APP は曲全体と比べます。2MIX の POST で使ってください" },
+    { "Start DAW playback.", u8"DAW を再生してください" },
+    { "Listen to DAW.", u8"DAW を聴く" },
+    { "Comparison options", u8"比較のメニュー" },
+    { "Listen to APP.", u8"APP を聴く" },
+    { "Choose another app", u8"別の app を選ぶ" },
+    { "End comparison", u8"終える" },
    #if defined (KIRIN_HYPHA_U07Q)
     // U07Q: certification-only build (KIRIN_HYPHA_U07Q=ON). Compiled out of the distributed
     // product so its binary carries no U07Q marker (cmake/VerifyClosedKeep.cmake checks this).

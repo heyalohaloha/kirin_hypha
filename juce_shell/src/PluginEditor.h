@@ -41,7 +41,7 @@
 #include "HyphaVersionBlindScreen.h"
  #include "HyphaReferencePreparationWatch.h"
  #include "HyphaReferenceAccessPanel.h"
- #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+ #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
   #include "HyphaReferenceAppEntry.h"
  #endif
  #include "HyphaLocalBlindComponent.h"
@@ -381,7 +381,7 @@ private:
     hypha::reference_ui::Component referenceView; // POST-only Kirin OS prepared A/B
     hypha::reference_ui::AccessPanel referenceAccessView;
     void layoutReferenceBody (juce::Rectangle<int>);
-   #if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+   #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
     hypha::reference_ui::AppEntry referenceAppEntry;
    #endif
     hypha::local_blind_ui::Component localBlindView;
