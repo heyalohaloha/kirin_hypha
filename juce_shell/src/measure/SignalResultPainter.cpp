@@ -92,6 +92,150 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
     draw (&SampleBin::pre, scale.absolute, pre, 1.25f, false);
     draw (&SampleBin::post, scale.absolute, gold, 2.f, false);
 }
+// The two chains share both calibrated scales. A missing sample ends the path,
+// including its fill; it never paints over a valid sample from the other chain.
+double tickExtent (double peak)
+{
+    const double target = std::max (1.e-6, peak * 1.04 / 3.);
+    const double decade = std::pow (10., std::floor (std::log10 (target)));
+    for (double n : { 1., 1.5, 2., 2.5, 3., 4., 5., 6., 8., 10. })
+        if (n * decade >= target) return 3. * n * decade;
+    return 30. * decade;
+}
+void chainStroke (juce::Graphics& g, const juce::Path& path, juce::Colour ink, bool second)
+{
+    g.setColour (ink.withMultipliedAlpha (second ? 0.66f : 1.f));
+    g.strokePath (path, juce::PathStrokeType (second ? 1.f : 2.f));
+}
+void comparison (juce::Graphics& g, const presentation::Context& c, const SignalSnapshot& snap,
+                 const MeasureLayout& layout)
+{
+    surface (g, layout.main);
+    auto panel = layout.main;
+    auto legend = panel.removeFromBottom (26).reduced (36, 0);
+    FrequencyScale scale { panel.reduced (54, 25).withTrimmedRight (28) };
+    const auto box = scale.axes;
+    if (box.getWidth() < 150 || box.getHeight() < 84) return;
+    constexpr double degrees = 180. / juce::MathConstants<double>::pi;
+    for (const auto& chain : snap.results)
+        for (const auto& p : chain.bins)
+        {
+            if (! inRange (p)) continue;
+            for (const auto& v : { p.pre, p.post })
+                if (validValue (v)) scale.absolute = std::max (scale.absolute, std::abs (*v) * degrees);
+            for (const auto& v : { p.delta, p.low, p.high })
+                if (validValue (v)) scale.change = std::max (scale.change, std::abs (*v) * degrees);
+        }
+    scale.absolute = tickExtent (scale.absolute);
+    scale.change = tickExtent (scale.change);
+    label (g, c, juce::String::fromUTF8 (u8"Δ  ·  °"), panel.withHeight (17).withTrimmedLeft (12), cyan, 13);
+    label (g, c, juce::String::fromUTF8 (u8"PRE / POST  ·  °"), panel.withHeight (17).withTrimmedRight (12),
+           gold, 13, juce::Justification::centredRight);
+    const auto tick = [] (int i, double extent) {
+        const auto v = extent * i / 3.;
+        if (i == 0 || std::abs (v - std::round (v)) < 1.e-9) return number (v, 0);
+        return number (v, juce::jlimit (1, 7, 1 - int (std::floor (std::log10 (extent / 3.)))));
+    };
+    for (int i = -3; i <= 3; ++i)
+    {
+        const auto y = scale.y (double (i), 3.);
+        line (g, { float (box.getX()), y }, { float (box.getRight()), y }, i == 0 ? muted : grid);
+        label (g, c, tick (i, scale.change), { panel.getX(), int (y) - 9, 49, 18 }, cyan, 12, juce::Justification::centredRight);
+        label (g, c, tick (i, scale.absolute), { box.getRight() + 33, int (y) - 9, 49, 18 }, gold, 12);
+    }
+    for (const int hz : { 20, 100, 1000, 10000, 20000 })
+    {
+        const auto x = scale.x (hz);
+        line (g, { x, float (box.getY()) }, { x, float (box.getBottom()) }, grid);
+        const auto name = hz < 1000 ? juce::String (hz) : juce::String (hz / 1000) + (hz == 20000 ? "k Hz" : "k");
+        label (g, c, name, { int (x) - 24, box.getBottom() + 3, 48, 19 }, muted, 12, juce::Justification::centred);
+    }
+    struct Tag { Dot endpoint; juce::Colour ink; juce::String name; };
+    std::array<Tag, 6> tags {};
+    int used = 0;
+    const int stride = legend.getWidth() / 6;
+    for (int i = 0; i < 2; ++i)
+    {
+        const auto& chain = snap.results[std::size_t (i)];
+        const auto& focus = chain.bins[chain.focus];
+        const juce::String tag (i ? "B" : "A");
+        const auto series = [&] (auto member, int j, juce::Colour ink, juce::String name) {
+            std::optional<Dot> last;
+            juce::Path path, area;
+            std::optional<Dot> endpoint;
+            const auto extent = j == 2 ? scale.change : scale.absolute;
+            std::vector<float> trend;
+            trend.reserve (chain.bins.size());
+            for (const auto& p : chain.bins)
+            {
+                const auto& v = p.*member;
+                if (! inRange (p) || ! validValue (v))
+                {
+                    trend.push_back (std::numeric_limits<float>::quiet_NaN());
+                    last.reset();
+                    continue;
+                }
+                trend.push_back (float (*v));
+                const Dot here { scale.x (p.x), scale.y (*v * degrees, extent) };
+                if (last && here.x > last->x)
+                {
+                    if (i == 0 && j == 2)
+                    {
+                        const auto zero = float (box.getCentreY());
+                        area.startNewSubPath (last->x, zero);
+                        area.lineTo (*last); area.lineTo (here); area.lineTo (here.x, zero);
+                        area.closeSubPath();
+                    }
+                    path.lineTo (here);
+                }
+                else path.startNewSubPath (here);
+                last = here;
+                endpoint = here;
+            }
+            if (i == 0 && j == 2)
+            {
+                g.setColour (ink.withAlpha (0.22f));
+                g.fillPath (area);
+            }
+            chainStroke (g, path, ink, i != 0);
+            if (endpoint) tags[std::size_t (used++)] = { *endpoint, ink.withMultipliedAlpha (i ? 0.76f : 1.f), tag };
+            const int k = 3 * i + j;
+            const auto key = legend.withTrimmedLeft (k * stride).withWidth (stride);
+            juce::Path sample;
+            sample.startNewSubPath (float (key.getX()), float (key.getCentreY()));
+            sample.lineTo (float (key.getX() + 21), float (key.getCentreY()));
+            chainStroke (g, sample, ink, i != 0);
+            const auto title = tag + "  " + name;
+            label (g, c, title, key.withTrimmedLeft (26), ink, 13);
+            const auto& selected = focus.*member;
+            const auto reading = inRange (focus) && validValue (selected)
+                ? number (*selected * degrees, 2) + juce::String::fromUTF8 (u8" °")
+                : juce::String::fromUTF8 (u8"—");
+            card (g, c, layout.row (k, 6), title, reading, trend);
+        };
+        series (&SampleBin::delta, 2, cyan, juce::String::fromUTF8 (u8"Δ"));
+        series (&SampleBin::pre, 0, pre, "PRE");
+        series (&SampleBin::post, 1, gold, "POST");
+        label (g, c, tag + "   " + (inRange (focus) ? number (focus.x) + " Hz" : focus.missingReason),
+               layout.controls.withTrimmedLeft (i * 210).withWidth (200), muted, 14);
+    }
+    // Keep the six labels distinct even when the responses converge near zero.
+    std::stable_sort (tags.begin(), tags.begin() + used, [] (const Tag& a, const Tag& b) {
+        return a.endpoint.y < b.endpoint.y;
+    });
+    int floor = box.getY();
+    for (int index = 0; index < used; ++index)
+    {
+        const auto& t = tags[std::size_t (index)];
+        const auto right = box.getRight();
+        const int y = juce::jlimit (floor, box.getBottom() - 14 * (used - index - 1),
+                                    int (std::round (t.endpoint.y)) + 7 * (2 * index - used + 1));
+        floor = y + 14;
+        line (g, { float (right + 2), t.endpoint.y }, { float (right + 15), float (y) },
+              t.ink.withMultipliedAlpha (0.65f), 1.f);
+        label (g, c, t.name, { right + 17, y - 7, 14, 14 }, t.ink, 12);
+    }
+}
 }
 bool paintSeries (juce::Graphics& g, const presentation::Context& c, const SignalSnapshot& snap,
                   const MeasureLayout& layout)
@@ -111,38 +255,7 @@ bool paintSeries (juce::Graphics& g, const presentation::Context& c, const Signa
         label (g, c, juce::String::fromUTF8 (u8"PHASE  ·  A/B  ·  °"), head.removeFromLeft (180), gold, 16);
         label (g, c, juce::String::fromUTF8 (u8"Δ  POST − PRE"), head.removeFromRight (layout.rail.getWidth()), cyan, 14);
         label (g, c, s.reference + "  " + s.band, head, muted, 13, juce::Justification::centred);
-        // Compare the two chains on the same pair of axes, even if one has missing bins.
-        double sharedAbs = 0.01, sharedDelta = 0.01;
-        constexpr double paddedDegrees = 1.12 * 180. / juce::MathConstants<double>::pi;
-        for (const auto& chain : snap.results)
-            for (const auto& bin : chain.bins)
-            {
-                if (! inRange (bin)) continue;
-                for (const auto& v : { bin.pre, bin.post })
-                    if (validValue (v)) sharedAbs = std::max (sharedAbs, std::abs (*v) * paddedDegrees);
-                for (const auto& v : { bin.delta, bin.low, bin.high })
-                    if (validValue (v)) sharedDelta = std::max (sharedDelta, std::abs (*v) * paddedDegrees);
-            }
-        auto charts = layout.main;
-        for (int i = 0; i < 2; ++i)
-        {
-            const auto& chain = snap.results[std::size_t (i)];
-            const auto& focus = chain.bins[chain.focus];
-            const juce::String tag (i == 0 ? "A" : "B");
-            auto chart = charts.removeFromTop (layout.main.getHeight() / 2).reduced (0, 1);
-            label (g, c, tag, chart.removeFromLeft (18), gold, 16);
-            frequencyCurve (g, c, chain, chart, sharedAbs, sharedDelta);
-            const auto degrees = [&] (const std::optional<double>& value) {
-                return inRange (focus) && validValue (value)
-                    ? number (*value * (180. / juce::MathConstants<double>::pi), 2) + juce::String::fromUTF8 (u8" °")
-                    : juce::String::fromUTF8 (u8"—");
-            };
-            card (g, c, layout.row (i * 3, 6), tag + "   PRE", degrees (focus.pre));
-            card (g, c, layout.row (i * 3 + 1, 6), tag + "   POST", degrees (focus.post));
-            card (g, c, layout.row (i * 3 + 2, 6), tag + juce::String::fromUTF8 (u8"   Δ"), degrees (focus.delta));
-            label (g, c, tag + "   " + (inRange (focus) ? number (focus.x) + " Hz" : focus.missingReason),
-                   layout.controls.withTrimmedLeft (i * 210).withWidth (200), muted, 14);
-        }
+        comparison (g, c, snap, layout);
         return true;
     }
     label (g, c, juce::String::fromUTF8 (u8"PHASE  ·  °"), head.removeFromLeft (140), gold, 16);
