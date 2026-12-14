@@ -263,10 +263,99 @@ static void prepareProduct (float appLevel, PostAppMatch::Result expected)
     if (capped)
         check (raw.facts().peakDbtp > monitorCeilingDbtp && monitored.facts().peakDbtp <= monitorCeilingDbtp,
                "independent REF true peak before and after the limiter");
-    if (appLevel == 0.f) check (route.armed() && ! route.matchPercent() && route.wantsApp(), "silent E must remain selected, unadvanced");
+    if (appLevel == 0.f)
+        check (route.armed() && route.matchPercent() == 50 && route.wantsApp()
+               && route.dawSignal() && ! route.appSignal() && ! route.observedOutputEpoch(),
+               "silent E must stay selected; only the DAW half is complete");
     route.stop();
     route.releaseMatchInputQuiescent();
     check (worker.service (route, start) == Result::failed && ! route.observedOutputEpoch(), "retired match");
+}
+
+// Exercise separate sources through the product wire and output. Silent PCM is
+// present on the transport, not simulated by skipping packets or callbacks.
+enum class TickOrder { same, dawFirst, appFirst, alternating };
+static float prepareIndependent (TickOrder order)
+{
+    namespace wire = kirin::app_compare::wire;
+    using Result = PostAppMatch::Result;
+    constexpr PostHelperHello offer {PostHelperHelloKind::offer, 7, 11, 12};
+    constexpr unsigned frames = 2400;
+    constexpr auto permission = PostHelperRefCommands::CaptureAdmission::userPermitted;
+    constexpr RefOutput::Callback playback {true, false, false, false, false, 0};
+    mac::TapWireAdapter sender;
+    sender.identity = {11, 12, 7, 1};
+    sender.clockDomain = sender.tickNumerator = sender.tickDenominator = 1;
+    const RefOutput::Format format {sender.identity, 48000, 1, wire::Layout::stereoLR, 200000000};
+    RefOutput route (true);
+    check (route.armQuiescent (format, offer.epoch, true), "arm with measurement");
+    const PostAppMatch::Clock::time_point start {};
+    PostAppMatch worker (offer.epoch, start);
+    std::array<std::uint8_t, mac::TapWireAdapter::maxPacketBytes> bytes {};
+    float a[frames] {}, b[frames * 2] {}, left[frames] {}, right[frames] {};
+    float* output[] {left, right};
+    unsigned turn = 0;
+    const auto advance = [&] (float dawLevel, float appLevel, bool listen) {
+        ++turn;
+        for (unsigned i = 0; i < frames; ++i)
+        {
+            const auto sine = static_cast<float> (std::sin (i * 2.0 * std::acos (-1.0) / 48));
+            a[i] = dawLevel * sine;
+            b[2 * i] = b[2 * i + 1] = -appLevel * sine;
+            left[i] = right[i] = a[i];
+        }
+        const auto now = static_cast<std::uint64_t> (turn) * 50000000;
+        const auto size = sender.encode ({{48000, 2}, b, frames, now, offer.epoch}, bytes.data(), bytes.size());
+        check (forwardAdmittedPostHelperAudio (route, offer, format, permission, bytes.data(), size, now + 1)
+               == PostHelperAudioResult::forwarded, "independent tick ingress");
+        if (turn == 1) route.select (true);
+        bool claimed = false;
+        const bool rendered = route.render (output, 2, frames, 48000, now + 2, playback, [&] { claimed = true; });
+        check (rendered == listen && claimed == listen, "no output until both sides are ready");
+        if (! listen)
+            check (! route.observedOutputEpoch() && ! std::memcmp (left, a, sizeof a)
+                   && ! std::memcmp (right, a, sizeof a), "DAW unchanged during measurement");
+        return worker.service (route, start + std::chrono::milliseconds (50 * turn));
+    };
+    unsigned ac = 0, ec = 0;
+    const auto tick = [&] (float da, float app, bool countA, bool countE) {
+        check (advance (da, app, false) == Result::pending, "no half tick");
+        check (route.matchPercent() == (ac + ec) / 2, "no partial 100 ms tick");
+        if (countA && ac < 100) ++ac;
+        if (countE && ec < 100) ++ec;
+        const bool ready = ac == 100 && ec == 100;
+        check (advance (da, app, false) == (ready ? Result::matched : Result::pending), "exact completion");
+        check (route.matchPercent() == (ac + ec) / 2, "mean of capped DAW and APP counts");
+        if (! ready)
+            check (route.dawSignal() == countA && route.appSignal() == countE, "side-specific gate");
+    };
+    if (order == TickOrder::same)
+        for (int n = 0; n < 100; ++n) tick (.1f, .2f, true, true);
+    else if (order == TickOrder::alternating)
+        for (int n = 0; n < 100; ++n)
+        {
+            tick (.1f, .000001f, true, false);
+            tick (.000001f, .2f, false, true);
+        }
+    else
+    {
+        const bool first = order == TickOrder::dawFirst;
+        for (int n = 0; n < 100; ++n)
+            tick (first ? .1f : 0.f, first ? 0.f : .2f, first, ! first);
+        check (route.matchPercent() == 50 && ! route.observedOutputEpoch(), "one complete side cannot publish");
+        tick (0.f, 0.f, false, false);
+        // The first side has already contributed its exact 10 s. A louder
+        // passage before the other side catches up must not replace it.
+        for (int n = 0; n < 20; ++n)
+            tick (first ? .6f : 0.f, first ? 0.f : .6f, first, ! first);
+        for (int n = 0; n < 100; ++n)
+            tick (first ? 0.f : .1f, first ? .2f : 0.f, ! first, first);
+    }
+    check (advance (.1f, .2f, true) == Result::matched && route.observedOutputEpoch() == offer.epoch
+           && std::abs (left[12] + .1f) < .001f && left[12] == right[12], "linked measured output");
+    route.stop();
+    route.releaseMatchInputQuiescent();
+    return left[12];
 }
 
 static LatencyPulse pulse (unsigned rate, std::uint64_t i, std::uint64_t epoch = 1, std::uint64_t clock = 2)
@@ -323,6 +412,9 @@ int main (int argc, char** argv)
         checkPeakJoins();
         prepareProduct (0.2f, PostAppMatch::Result::matched);
         prepareProduct (0.05f, PostAppMatch::Result::matched);
+        const auto paired = prepareIndependent (TickOrder::same);
+        for (auto mode : {TickOrder::dawFirst, TickOrder::appFirst, TickOrder::alternating})
+            check (std::abs (prepareIndependent (mode) - paired) < .0001f, "same gain regardless of tick order");
         prepareProduct (0.0f, PostAppMatch::Result::pending);
     }
     else if (std::string (argv[1]) == "latency" && id >= 1 && id <= 8) latency (id);
