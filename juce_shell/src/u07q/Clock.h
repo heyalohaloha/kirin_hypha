@@ -115,8 +115,11 @@ struct StopProbe
             else if (clock.playing || ! clock.hasPosition
                      || clock.clockSource != KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE)
                 rejection = "transport or position";
-            else if (! worker || (used && rows[0].worker != worker))
-                rejection = "thread";
+            // A stopped host may move the whole chain to another worker
+            // between callbacks. Only the four roles of one callback must
+            // share a worker; StoppedOrder checks that per callback.
+            else if (! worker)
+                rejection = "thread: no worker id";
             else if (tick < since || (used && (tick <= rows[used-1].tick
                                           || tick - rows[used-1].tick >= 500000000)))
                 rejection = "callback gap";
@@ -167,7 +170,8 @@ struct StoppedOrder
             for (const auto* p : chain)
             {
                 const auto& v = p->rows[n];
-                if (! v.worker || v.worker != first.rows[0].worker) return "thread";
+                if (! v.worker) return "thread: no worker id";
+                if (v.worker != first.rows[n].worker) return "thread: roles differ in one callback";
                 if (v.project != first.rows[0].project) return "positions differ";
                 if (! v.tick || v.tick <= previous || v.local != Word (n) * first.pinned.frames)
                     return "order or offset";

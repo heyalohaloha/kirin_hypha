@@ -97,6 +97,8 @@ int main()
                 if (defect == 12 && n == 35) observation.auxiliary.valid = true;
                 if (defect == 13 && n >= 20) continue;
                 if (defect == 14 && k == 3 && n == 17) worker = 8;
+                if (defect == 18) worker = 73 + n % 3; // REAPER moves the chain between callbacks
+                if (defect == 19 && k == 0 && n == 40) worker = 75; // one role alone moved
                 probes[k].publish (shape, tick, worker, observation);
             }
         for (auto& p : probes) p.close();
@@ -114,5 +116,7 @@ int main()
         || ! unresolved.fault.load()) return 15;
     for (unsigned defect = 1; defect <= 17; ++defect)
         if (! check (defect)) return static_cast<int> (15 + defect);
+    if (check (18) != nullptr) return 33;
+    if (! check (19)) return 34;
     return 0;
 }
