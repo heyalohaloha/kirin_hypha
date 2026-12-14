@@ -42,9 +42,17 @@ namespace
         if (!file.setLastModificationTime (juce::Time::getCurrentTime() - juce::RelativeTime::days (7)))
             throw std::runtime_error ("could not seed stale PRE");
     }
-    for (int i = 0; i < 1546; ++i)
+    // D01: keep all 200 stale PREs and exactly 1,947 entries. Turn 301
+    // unrelated leaves into empty instance directories: the five commit
+    // scans must not spend the 2,048 JSON opens on missing PRE/POST files.
+    constexpr int shelves = 501;
+    for (int i = 200; i < shelves; ++i)
+        if (history.getChildFile ("cap-empty-" + juce::String (i)).createDirectory().failed())
+            throw std::runtime_error ("could not seed sparse candidate history");
+    for (int i = 0; i < 1947 - 1 - 200 - shelves; ++i)
         if (root.getChildFile ("cap-unused-" + juce::String (i)).create().failed())
             throw std::runtime_error ("could not seed historical entry");
+    std::cout << "D01 fixture: " << shelves << " shelves, 200 stale PRE, 1947 entries" << std::endl;
 }
 
 class AutomaticPairTest : private juce::Timer

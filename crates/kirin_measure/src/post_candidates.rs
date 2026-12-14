@@ -118,7 +118,7 @@ fn scan_post_candidates_in_mode(project_dir: &Path, include_bypassed: bool) -> V
             continue;
         }
         let post_file = path.join("post.json");
-        let Ok(bytes) = crate::pair_commit_budget::read(&post_file) else {
+        let Ok(bytes) = crate::pair_commit_budget::read_candidate(&post_file) else {
             continue;
         };
         let parsed: PostTmpJson = match serde_json::from_slice(&bytes) {

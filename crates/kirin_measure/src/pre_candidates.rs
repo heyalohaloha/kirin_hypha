@@ -104,7 +104,7 @@ fn scan_pre_candidates_in_mode(project_dir: &Path, include_bypassed: bool) -> Ve
             continue;
         }
         let pre_file = path.join("pre.json");
-        let Ok(bytes) = crate::pair_commit_budget::read(&pre_file) else {
+        let Ok(bytes) = crate::pair_commit_budget::read_candidate(&pre_file) else {
             continue;
         };
         // B-077: serde 失敗（破損 / 旧形式 pre.json）を無言 skip せずログに残す（沈黙をやめる）。
