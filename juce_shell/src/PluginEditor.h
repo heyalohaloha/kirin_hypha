@@ -270,7 +270,10 @@ private:
                                int pairStatus);
 #endif
 
+    // JUCE submenus return their leaf ID to the same operations callback.
     static constexpr int jungleModeMenuAction = 13;
+    static constexpr int languageEnglishAction = 30, languageJapaneseAction = 31;
+    static constexpr int signalStartAction = 50, signalStopAction = 51, signalReleaseAction = 52;
     static constexpr int chainFooterMenuAction = 690; // information menu, POST only
     juce::String chainFooterText; // the footer chain readout while it is turned on; POST only
     void refreshWatchSnapshot();
@@ -299,6 +302,7 @@ private:
     void showInformationMenu();
     juce::PopupMenu informationMenu();
     void handleInformationMenu (int result);
+    static constexpr int osTrialMenuFirst = 51073;
     enum class OsTrialMenuPlace { selectedKeep, allKeep, note, attach, guide, count };
     void addOsTrialMenuItem (juce::PopupMenu&, bool osOwned, OsTrialMenuPlace) const;
     bool handleOsTrialMenu (int result);
