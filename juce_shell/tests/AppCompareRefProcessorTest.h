@@ -75,6 +75,10 @@ inline void renderAppComparisonStates()
     indicators (true, true);
     view.phase = Phase::listening; view.matchPercent = 100; view.hearingApp = true;
     save ("03-app");
+    indicators (true, false);
+    if (entry.findChildWithID ("reference-app-app")->getTitle() != hypha::i18n::tr ("Start playback in the selected app."))
+        throw std::runtime_error ("APP playback prompt tooltip");
+    indicators (true, true);
     view.monitorLimited = true;
     save ("07-limited");
     view.monitorLimited = false;
@@ -106,10 +110,10 @@ inline void verifyInterruptedMatch()
     constexpr int ticks = 48000 * 10 / frames;
     static_assert (ticks * frames == 480000);
     std::uint64_t seq = 0, ns = 100;
-    const auto send = [&] (float a, bool heard, Status expected, bool silentApp = false)
+    const auto send = [&] (float a, bool heard, Status expected, bool silentApp = false, bool belowGate = false)
     {
         ++seq; ns += 1333333; now += std::chrono::nanoseconds (1333333);
-        const auto sample = silentApp ? 0u : (seq & 1) ? 0x3e800000u : 0xbe800000u; // ±0.25
+        const auto sample = silentApp ? 0u : belowGate ? ((seq & 1) ? 0x358637bdu : 0xb58637bdu) : (seq & 1) ? 0x3e800000u : 0xbe800000u; // ±0.25
         if (seq == 1)
         {
             constexpr auto bytes = wire::audioHeaderBytes + frames * 8;
@@ -136,7 +140,7 @@ inline void verifyInterruptedMatch()
         float* out[] { l.data(), r.data() };
         if (route.render (out, 2, frames, 48000, ns, { true, false, false, false, false, 0 }, [] {}) != heard)
             throw std::runtime_error ("APP interrupted output");
-        const float value = heard ? ((seq & 1) ? .125f : -.125f) : input;
+        const float value = heard ? (silentApp ? 0.f : (seq & 1) ? .125f : -.125f) : input;
         for (int i = 0; i < frames; ++i)
             if (std::abs (l[i] - value) > 0.0001f || std::abs (r[i] - value) > 0.0001f)
                 throw std::runtime_error ("APP stale gain or changed A");
@@ -147,10 +151,10 @@ inline void verifyInterruptedMatch()
     for (int i = 0; i < 1500; ++i) send (.0625f, false, Status::pending);
     if (route.matchPercent() != 20) throw std::runtime_error ("APP missing initial pairs");
     now += std::chrono::seconds (61);
-    for (int i = 0; i < 100; ++i) send (0.f, false, Status::pending);
+    for (int i = 0; i < 150; ++i) send (0.f, false, Status::pending);
     if (route.matchPercent() != 20 || route.dawSignal() || ! route.appSignal())
         throw std::runtime_error ("APP matching advanced without DAW");
-    for (int i = 0; i < 100; ++i) send (.0625f, false, Status::pending, true);
+    for (int i = 0; i < 150; ++i) send (.0625f, false, Status::pending, true);
     if (route.matchPercent() != 20 || ! route.dawSignal() || route.appSignal())
         throw std::runtime_error ("APP matching advanced without app");
     for (int i = 0; i < 750; ++i) send (.0625f, false, Status::pending);
@@ -185,14 +189,27 @@ inline void verifyInterruptedMatch()
         if (i == 3751)
         {
             now += std::chrono::seconds (70);
-            send (0.f, false, Status::pending);
-            send (.125f, false, Status::pending, true);
-            if (route.matchPercent() != 50) throw std::runtime_error ("APP lost half window");
+            for (int j = 0; j < ticks / 2; ++j) send (.75f, false, Status::pending, true);
+            if (route.matchPercent() != 50 || route.appSignal() || ! route.dawSignal())
+                throw std::runtime_error ("APP five silent seconds must not add loud DAW to the match");
+            for (int j = 0; j < 75; ++j) send (.75f, false, Status::pending, false, true);
+            if (route.matchPercent() != 50 || route.appSignal())
+                throw std::runtime_error ("APP nonzero E below absolute gate");
+            for (int j = 0; j < 75; ++j) send (.000001f, false, Status::pending);
+            if (route.matchPercent() != 50 || route.dawSignal() || ! route.appSignal())
+                throw std::runtime_error ("APP nonzero A below absolute gate");
         }
         send (.125f, false, Status::pending);
     }
     send (.125f, false, Status::matched);
     send (.0625f, true, Status::matched);
+    for (int i = 0; i < 749; ++i) send (.0625f, true, Status::matched, true);
+    if (! route.appSignal()) throw std::runtime_error ("APP playback prompt before one second");
+    send (.0625f, true, Status::matched, true);
+    if (route.appSignal() || ! route.wantsApp() || route.matchPercent() != 100)
+        throw std::runtime_error ("APP playback prompt lost selection or match");
+    send (.0625f, true, Status::matched);
+    if (! route.appSignal()) throw std::runtime_error ("APP playback prompt failed to clear");
     pending->selectReferenceA (false);
     pending->setReferenceViewPresented (false, &replacement);
     send (.0625f, true, Status::matched);

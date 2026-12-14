@@ -8,6 +8,7 @@ namespace
 {
 const Entry entries[] = {
     { "Compare whole songs with APP. Use POST in 2MIX.", u8"APP は曲全体と比べます。2MIX の POST で使ってください" },
+    { "Start playback in the selected app.", u8"選んだアプリで再生してください" },
     { "Start DAW playback.", u8"DAW を再生してください" },
     { "Listen to DAW.", u8"DAW を聴く" },
     { "Comparison options", u8"比較のメニュー" },

@@ -71,6 +71,7 @@ public:
                 case Reason::stopped: break;
             }
             if (state.phase == Phase::idle) return hypha::i18n::tr ("Choose an app to compare.");
+            if (needsAppPlayback()) return hypha::i18n::tr ("Start playback in the selected app.");
             if (matching()) return hypha::i18n::tr ("Preparing comparison.");
             if (state.phase == Phase::opening || state.phase == Phase::choosing) return hypha::i18n::tr ("Select an app.");
             if (state.phase == Phase::recovering) return hypha::i18n::tr ("Ending comparison.");
@@ -101,6 +102,11 @@ private:
     bool matching() const noexcept
     {
         return state.phase == Phase::matching && ! state.matchPaused && state.matchPercent < 100;
+    }
+    bool needsAppPlayback() const noexcept
+    {
+        return state.twoMix && ! state.appSignal && (matching()
+            || (state.phase == Phase::listening && state.hearingApp));
     }
     bool needPlayback() const noexcept
     {
@@ -169,7 +175,7 @@ private:
             const bool failure = ! locked && side == 1 && s.phase == Phase::unavailable;
             const bool ready = side == 1 && row.icon.isValid();
             const bool matching = side == 1 && row.matching();
-            const bool needsSource = matching && ! locked && ! s.appSignal;
+            const bool needsSource = side == 1 && row.needsAppPlayback();
             if (ready && ! failure && ! locked && ! needsSource)
                 g.drawImage (row.icon, juce::Rectangle<float> (8, y - 8, 16, 16));
             if (matching && ! locked)

@@ -32,7 +32,7 @@ public:
         canSwitch.store (false, std::memory_order_release);
         restart.store (false, std::memory_order_release);
         nextArmOnly.store (false, std::memory_order_release);
-        matchedFrames = 0;
+        tickSignals.store (0, std::memory_order_release);
         progress.store (0, std::memory_order_release);
         epoch = matchEpoch;
         rate = format.rateHz;
@@ -152,7 +152,7 @@ public:
         if (! access.owns || ! matchQueue) return false;
         matchQueue->consume ([] (const auto&) {});
         audioReader.reset();
-        matchedFrames = 0;
+        tickSignals.store (0, std::memory_order_release);
         progress.store (0, std::memory_order_release);
         gain.store (-1.f, std::memory_order_release);
         restart.store (false, std::memory_order_release);
@@ -176,10 +176,31 @@ public:
                         signal = std::isfinite (input[ch][i]) && input[ch][i] != 0.f;
         dawPresent.store (signal, std::memory_order_release);
     }
-    bool dawSignal() const noexcept { return dawPresent.load (std::memory_order_acquire); }
+    // Written by the sole worker after both sides of one 100 ms tick were
+    // considered. No count is inferred from packets, callbacks or wall time.
+    void noteMatchTick (bool a, bool e, unsigned accepted) noexcept
+    {
+        tickSignals.store (4u | (a ? 1u : 0u) | (e ? 2u : 0u), std::memory_order_release);
+        progress.store (std::min (99u, accepted * 100u / matchWindowTicks), std::memory_order_release);
+    }
+    unsigned pairedSignals() const noexcept
+    {
+        return armed() && canRender() && gain.load (std::memory_order_acquire) < 0.f
+            ? tickSignals.load (std::memory_order_acquire) : 0;
+    }
+    bool dawSignal() const noexcept
+    {
+        const auto tick = pairedSignals();
+        return tick ? (tick & 1u) != 0 : dawPresent.load (std::memory_order_acquire);
+    }
     bool monitorLimited() const noexcept
     { return observedOutputEpoch() != 0 && restricted.load (std::memory_order_acquire); }
-    bool appSignal() const noexcept { return armed() && appPresent.load (std::memory_order_acquire); }
+    bool appSignal() const noexcept
+    {
+        if (observedOutputEpoch()) return ! waitingForApp.load (std::memory_order_acquire);
+        const auto tick = pairedSignals();
+        return tick ? (tick & 2u) != 0 : armed() && appPresent.load (std::memory_order_acquire);
+    }
     bool frameExpired() const noexcept
     { return receiver->invalidReason() == kirin::app_compare::Invalid::deadline; }
 
@@ -286,23 +307,25 @@ public:
         {
             if (complete && matchQueue && ! matchViewHidden() && canRender() && armed()
                 && selectionRevision.load (std::memory_order_acquire) == revision
-                && bothAudible (out, frames, channels))
-            {
+                && validPair (out, frames, channels))
                 matchQueue->copy (out, audioReader, frames, channels, static_cast<int> (rate));
-                // Only complete, paired blocks count; only the published match earns 100%.
-                matchedFrames += static_cast<unsigned> (frames);
-                const auto goal = static_cast<unsigned> (rate) / 10 * matchWindowTicks;
-                if (goal) progress.store (unsigned (std::min<std::uint64_t> (99, matchedFrames * 100 / goal)),
-                                          std::memory_order_release);
-            }
             return noOutput();
         }
         // An underrun, ownership change or selection change must not reuse a prior
         // block's filter memory. Only the callback holding endpointBusy writes it.
-        if (! observedOutputEpoch()) monitor.reset();
+        if (! observedOutputEpoch()) { monitor.reset(); quietFrames = 0; }
+        // An actual second of consecutive silent E (not missing callbacks).
+        int trailing = 0;
+        for (; trailing < frames; ++trailing)
+        {
+            const auto first = (frames - trailing - 1) * channels;
+            if (audioReader.sample (first) != 0.f || (channels == 2 && audioReader.sample (first + 1) != 0.f)) break;
+        }
+        quietFrames = std::min (static_cast<unsigned> (rate),
+                                (trailing == frames ? quietFrames : 0u) + static_cast<unsigned> (trailing));
         const auto reducing = monitor.inspect (audioReader, frames, channels, attenuation,
                                                matchedEnergy.load (std::memory_order_relaxed),
-                                               capped.load (std::memory_order_relaxed));
+                                               capped.load (std::memory_order_relaxed), trailing != frames);
         beforeOutput(); // release the pre-audition observer before touching the buffer
         // Stop retires active first; the later selection/state changes are separate.
         if (! canRender() || pendingTrackReturn() || ! selected.load (std::memory_order_acquire)
@@ -314,6 +337,7 @@ public:
         for (int i = 0; i < frames; ++i)
             for (int ch = 0; ch < channels; ++ch)
                 out[ch][i] = monitor.output (audioReader.sample (i * channels + ch), i);
+        waitingForApp.store (quietFrames >= rate, std::memory_order_release);
         restricted.store (reducing, std::memory_order_release);
         noteOutput (epoch);
         if (observedRevision.load (std::memory_order_relaxed) != revision)
@@ -324,20 +348,15 @@ public:
 private:
     // Test only this identical, already-authorized A/E pair. The last packet's
     // indicator can refer to another block after split/merge or underflow.
-    bool bothAudible (float* const* input, int frames, int channels) noexcept
+    bool validPair (float* const* input, int frames, int channels) noexcept
     {
-        bool a = false, e = false;
         for (int i = 0; i < frames; ++i)
             for (int ch = 0; ch < channels; ++ch)
             {
                 const auto x = input[ch][i], y = audioReader.sample (i * channels + ch);
                 if (! std::isfinite (x) || ! std::isfinite (y)) return false;
-                a = a || x != 0.f;
-                e = e || y != 0.f;
             }
-        dawPresent.store (a, std::memory_order_release);
-        appPresent.store (e, std::memory_order_release);
-        return a && e;
+        return true;
     }
 
     void observePacket (const std::uint8_t* bytes, std::size_t size) noexcept
@@ -377,9 +396,11 @@ private:
     const std::unique_ptr<Capture> receiver;
     RefBlockReader audioReader;
     std::unique_ptr<PostAppMatchQueue> matchQueue;
-    std::uint64_t epoch = 0, matchedFrames = 0;
+    std::uint64_t epoch = 0;
     static_assert (std::atomic<unsigned>::is_always_lock_free);
-    std::atomic<unsigned> progress { 0 };
+    std::atomic<unsigned> progress { 0 }, tickSignals { 0 };
+    unsigned quietFrames = 0;
+    std::atomic<bool> waitingForApp { false };
     const void* presentingEditor = nullptr; // editor thread only; never dereferenced
     std::atomic<bool> matchHidden { false };
     std::atomic<bool> dawPresent { false }, appPresent { false };
