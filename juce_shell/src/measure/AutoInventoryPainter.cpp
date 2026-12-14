@@ -29,6 +29,23 @@ juce::String inventoryLabel (const juce::String& name)
     }
     return name;
 }
+juce::String missingLabel (const AutoSnapshot& a)
+{
+    if (a.stage != SessionStage::complete || ! a.status.startsWith ("PARTIAL ")) return {};
+    const auto n = a.status.substring (8).upToFirstOccurrenceOf (" ", false, false);
+    if (n.isEmpty() || ! n.containsOnly ("0123456789") || ! n.containsAnyOf ("123456789")) return {};
+    const bool jp = i18n::current() == i18n::Language::japanese;
+    auto text = (jp ? juce::String::fromUTF8 (u8"欠測 ") : juce::String ("MISSING ")) + n;
+    if (a.status.contains ("CPU STATE UNKNOWN"))
+        text += jp ? juce::String::fromUTF8 (u8"   CPU 状態不明") : "   CPU UNKNOWN";
+    else if (a.status.contains ("HW UNCALIBRATED"))
+        text += jp ? juce::String::fromUTF8 (u8"   未校正") : "   UNCALIBRATED";
+    else if (a.status.contains ("BELOW PRE OR VARYING"))
+        text += jp ? juce::String::fromUTF8 (u8"   PRE 以下／変動") : "   BELOW PRE OR VARYING";
+    else if (a.status.contains ("IMD") || a.status.contains ("ALIAS"))
+        text += jp ? juce::String::fromUTF8 (u8"   対照未確認") : "   UNCERTAIN";
+    return text;
+}
 void card (juce::Graphics& g, const presentation::Context& c, Box area,
            const juce::String& name, const juce::String& reading,
            const std::vector<float>& trend = {})
@@ -87,8 +104,12 @@ void paintAuto (juce::Graphics& g, const presentation::Context& c, const Measure
     label (g, c, stageLabel (a.stage), top.removeFromRight (layout.rail.getWidth()), gold, 14);
     label (g, c, progress, top.removeFromRight (detail.isEmpty() ? 140 : 220).reduced (12, 0), cyan, 14, juce::Justification::centredRight);
     const auto path = view.pathState.isEmpty() ? i18n::tr ("DAW: UNKNOWN / PRE: UNKNOWN") : view.pathState;
-    label (g, c, view.active() && a.status.isNotEmpty() ? localStatus (a.status) : path,
-           top, muted, 14, juce::Justification::centred);
+    const auto missing = missingLabel (a);
+    if (missing.isNotEmpty())
+        label (g, c, missing, top, gold, 14, juce::Justification::centredRight);
+    else
+        label (g, c, view.active() && a.status.isNotEmpty() ? localStatus (a.status) : path,
+               top, muted, 14, juce::Justification::centred);
     if (layout.chart.getWidth() < 150 || layout.chart.getHeight() < 52) return;
     surface (g, layout.main);
     terrain (g, c, a, layout.chart);

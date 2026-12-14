@@ -96,6 +96,12 @@ inline void renderMeasurePanels (observatory::View& view)
         };
         view.onMeasureRequest = [] (const auto&) { return false; };
         view.setSignalControls (71, false);
+        auto finished = example;
+        finished.stage = SessionStage::complete;
+        finished.status = "PARTIAL " + juce::String (finished.decided - finished.measured)
+                          + "  CPU STATE UNKNOWN  HW UNCALIBRATED";
+        view.setAutoSnapshot (std::move (finished));
+        save ("01-missing");
         view.setAutoSnapshot (std::move (example));
         save ("01-progress");
         auto* stop = dynamic_cast<juce::Button*> (view.findChildWithID ("measure-auto-stop"));
