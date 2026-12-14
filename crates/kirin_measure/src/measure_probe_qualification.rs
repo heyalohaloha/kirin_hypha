@@ -77,13 +77,35 @@ pub struct ApprovedProbeRoute {
     post: ProbeCallbackFormat,
 }
 
-struct QualifiedRow<'a> {
-    host: ExactHost<'a>,
-    format: QualifiedProbeFormat,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HostFamily {
+    LogicPro,
+    Cubase,
+    Reaper,
+    ProTools,
 }
 
-// No shipped route is approved until both independent U07 observations exist.
-const PROVEN_EXACT_ROWS: &[QualifiedRow<'static>] = &[];
+// Non-RT classification only. Never normalize the two identity observations
+// for their comparison with each other, nor for the U07Q qualification pin.
+fn host_family(executable: &str) -> Option<HostFamily> {
+    let name: String = executable
+        .to_lowercase()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    [
+        ("logicpro", HostFamily::LogicPro),
+        ("cubase", HostFamily::Cubase),
+        ("reaper", HostFamily::Reaper),
+        ("protools", HostFamily::ProTools),
+    ]
+    .into_iter()
+    .find_map(|(prefix, family)| name.starts_with(prefix).then_some(family))
+}
+
+// A pair may be listed only after U07 for that DAW family and wrapper.
+// Empty by design; neither a successful probe nor an observed host adds a row.
+const APPROVED_FAMILIES: &[(HostFamily, Wrapper)] = &[];
 
 /// Non-RT only. A prior call, a same-name host, or one matching side is not evidence.
 pub fn approved_probe_pair(
@@ -93,9 +115,37 @@ pub fn approved_probe_pair(
     post_host: ExactHost<'_>,
     post: ProbeCallbackFormat,
 ) -> Option<ApprovedProbeRoute> {
-    approved_pair_in_rows(PROVEN_EXACT_ROWS, route, pre_host, pre, post_host, post)
+    approved_pair_in_families(APPROVED_FAMILIES, route, pre_host, pre, post_host, post)
 }
 
+fn approved_pair_in_families(
+    families: &[(HostFamily, Wrapper)],
+    route: Route,
+    pre_host: ExactHost<'_>,
+    pre: ProbeCallbackFormat,
+    post_host: ExactHost<'_>,
+    post: ProbeCallbackFormat,
+) -> Option<ApprovedProbeRoute> {
+    if families.is_empty()
+        || !route.valid()
+        || !pre_host.matches(post_host)
+        || !pre.format.matches(post.format)
+        || !families.contains(&(host_family(pre_host.executable)?, pre.format.wrapper))
+    {
+        return None;
+    }
+    // Preparation epochs belong to their respective callbacks, not to a DAW family.
+    Some(ApprovedProbeRoute { route, pre, post })
+}
+
+// The isolated qualification lane still requires its entire exact pin.
+#[cfg(any(test, feature = "u07q"))]
+struct QualifiedRow<'a> {
+    host: ExactHost<'a>,
+    format: QualifiedProbeFormat,
+}
+
+#[cfg(any(test, feature = "u07q"))]
 fn approved_pair_in_rows(
     rows: &[QualifiedRow<'_>],
     route: Route,
