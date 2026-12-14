@@ -1,5 +1,11 @@
 #pragma once
 #include "../HostProcessClock.h"
+#include "kirin_hypha_capture_clock.h"
+#if defined (__APPLE__)
+ #include <pthread.h>
+#elif defined (_WIN32)
+extern "C" __declspec (dllimport) unsigned long __stdcall GetCurrentThreadId (void);
+#endif
 #include <array>
 #include <atomic>
 #include <memory>
@@ -40,6 +46,141 @@ inline bool nativeClock (const HostProcessClock& clock, const Format& f) noexcep
         && clock.auxiliary.samples <= std::numeric_limits<std::int64_t>::max() - f.frames;
 }
 
+// Hardware thread identity for the isolated qualification trace only. Do
+// not hash std::thread::id or infer a worker from an identical host timestamp.
+inline Word callbackWorker() noexcept
+{
+   #if defined (__APPLE__)
+    Word tid = 0;
+    return pthread_threadid_np (nullptr, &tid) == 0 ? tid : 0;
+   #elif defined (_WIN32)
+    return static_cast<Word> (::GetCurrentThreadId());
+   #else
+    return 0;
+   #endif
+}
+
+// A stopped REAPER position alone has no sample origin. Capture only a
+// bounded, non-audio observation on explicit Prepare. The control thread
+// binds four participants to one ticket. It never touches data being written.
+// No callback allocates, waits, acquires a mutex or writes to a file.
+struct StopProbe
+{
+    struct Entry
+    {
+        Word tick {}, worker {}, local {};
+        std::int64_t project {};
+    };
+    static constexpr unsigned capacity = 1024;
+    std::array<Entry, capacity> rows {};
+    std::atomic<Word> ticket { 0 };
+    std::atomic<bool> writing { false }, overlap { false };
+    static_assert (std::atomic<bool>::is_always_lock_free);
+    // Only the control thread changes binding. Never reuse a ticket.
+    Word id {}, since {};
+    unsigned role {};
+    Format pinned {};
+    // Only the serial audio writer changes the following while armed.
+    Word frames {};
+    unsigned used {};
+    const char* rejection = nullptr;
+
+    bool available() const noexcept { return ! id && ! ticket.load() && ! writing.load(); }
+    void open (Word trial, unsigned index, Format f, Word now) noexcept
+    {
+        id = trial; role = index; pinned = f; since = now;
+        used = 0; frames = 0; rejection = nullptr; overlap.store (false);
+        ticket.store (trial);
+    }
+
+    void publish (Format f, Word tick, Word worker, const HostProcessClock& clock) noexcept
+    {
+        const auto t = ticket.load();
+        if (! t) return;
+        if (writing.exchange (true))
+        {
+            overlap.store (true);
+            return;
+        }
+        // If control already closed the window, including between the two
+        // reads, there is no access to the reused storage.
+        if (ticket.load() == t && ! rejection)
+        {
+            if (! f.valid() || f.epoch != pinned.epoch || ! f.same (pinned))
+                rejection = "format or preparation changed";
+            else if (f.wrapper != 2 || clock.auxiliary.valid
+                     || (clock.auxiliary.source != AuxiliaryClockSource::unavailable
+                         && clock.auxiliary.source != AuxiliaryClockSource::vst3Continuous))
+                rejection = "clock changed";
+            else if (clock.playing || ! clock.hasPosition
+                     || clock.clockSource != KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE)
+                rejection = "transport or position";
+            else if (! worker || (used && rows[0].worker != worker))
+                rejection = "thread";
+            else if (tick < since || (used && (tick <= rows[used-1].tick
+                                          || tick - rows[used-1].tick >= 500000000)))
+                rejection = "callback gap";
+            else if (used && clock.positionSamples != rows[0].project)
+                rejection = "position changed";
+            else if (used == capacity)
+                rejection = "trace full";
+            else
+            {
+                rows[used++] = { tick, worker, frames, clock.positionSamples };
+                frames += f.frames;
+            }
+        }
+        writing.store (false);
+    }
+    void close() noexcept { ticket.store (0); }
+    bool readable() const noexcept { return ! ticket.load() && ! writing.load(); }
+    void release() noexcept { close(); id = 0; }
+};
+
+// The order of this array is the FX chain, NOT the numeric Side enum.
+// A matched quartet is observational only. The following PRE closes the
+// interval; neither its wall time nor a local count establishes render origin.
+struct StoppedOrder
+{
+    using Chain = std::array<const StopProbe*, 4>;
+    static const char* check (const Chain& chain, Word trial, Word now) noexcept
+    {
+        if (! trial) return "no trial";
+        for (const auto* p : chain)
+            if (! p || p->id != trial || ! p->readable()) return "incomplete trial";
+        const auto& first = *chain[0];
+        for (unsigned k = 0; k < chain.size(); ++k)
+        {
+            const auto& p = *chain[k];
+            if (p.overlap.load()) return "overlap";
+            if (p.rejection) return p.rejection;
+            if (p.role != k || p.since != first.since || ! p.since || ! p.pinned.valid()
+                || ! p.pinned.same (first.pinned) || p.pinned.wrapper != 2) return "role or format";
+            if (p.used < 2 || p.used != first.used || p.used > StopProbe::capacity)
+                return "missing or repeated role";
+            if (p.frames != Word (p.used) * p.pinned.frames) return "frame total";
+            if (now < p.rows[p.used-1].tick || now - p.rows[p.used-1].tick >= 500000000)
+                return "stale";
+        }
+        Word previous = 0;
+        for (unsigned n = 0; n < first.used; ++n)
+            for (const auto* p : chain)
+            {
+                const auto& v = p->rows[n];
+                if (! v.worker || v.worker != first.rows[0].worker) return "thread";
+                if (v.project != first.rows[0].project) return "positions differ";
+                if (! v.tick || v.tick <= previous || v.local != Word (n) * first.pinned.frames)
+                    return "order or offset";
+                previous = v.tick;
+            }
+        const auto closed = first.used - 1;
+        if (first.rows[closed].tick - first.rows[0].tick < 500000000
+            || Word (closed) * first.pinned.frames * 2 < first.pinned.rate)
+            return "short stop";
+        return nullptr; // order candidate only; never a native clock
+    }
+};
+
 // REAPERD: one publisher, one observer. A full ring overwrites the oldest
 // unread record, never the audio thread. Each payload word is atomic too:
 // an overwrite racing the copy is detected by the two sequence reads.
@@ -50,7 +191,7 @@ class ClockRing
     struct Slot
     {
         std::atomic<Word> stamp { 0 }, host { 0 }, callback { 0 }, count { 0 },
-                          length { 0 }, flags { 0 }, rate { 0 }, epoch { 0 };
+                          length { 0 }, flags { 0 }, rate { 0 }, epoch { 0 }, worker { 0 };
         std::atomic<std::int64_t> project { 0 };
     };
     static_assert (std::atomic<std::int64_t>::is_always_lock_free);
@@ -65,10 +206,11 @@ public:
         Word number, gap, dropped, local, length, callback, host, rate, epoch;
         std::int64_t project;
         bool hasPosition, playing, hasHost;
+        Word worker;
     };
 
     void publish (Format f, const HostProcessClock& clock, Word callback,
-                  bool hasHost, Word host) noexcept
+                  bool hasHost, Word host, Word worker = callbackWorker()) noexcept
     {
         const auto number = latest.load() + 1;
         auto& s = slots[(number - 1) % Capacity];
@@ -78,6 +220,7 @@ public:
         s.count.store (localFrames);
         s.length.store (f.frames);
         s.callback.store (callback);
+        s.worker.store (worker);
         s.host.store (hasHost ? host : 0);
         s.rate.store (f.rate);
         s.epoch.store (f.epoch);
@@ -97,7 +240,7 @@ public:
         const auto flags = s.flags.load();
         const Row row { next, gap, lost + gap, s.count.load(), s.length.load(),
                         s.callback.load(), s.host.load(), s.rate.load(), s.epoch.load(),
-                        s.project.load(), (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0 };
+                        s.project.load(), (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, s.worker.load() };
         if (s.stamp.load() != next) return false; // retry next writer tick, no partial row
         consumed = next;
         lost += gap;
@@ -135,6 +278,7 @@ struct PassiveTrace
 // simply cannot be used for the non-RT preparation.
 struct Passive
 {
+    StopProbe study;
     std::unique_ptr<PassiveTrace> trace; // never replaced after publication
     std::atomic<bool> tracing { false };
     bool checked = false; // control thread only
@@ -160,6 +304,7 @@ struct Passive
         shape.store (! f.valid() ? 0 : f.rate | (Word (f.frames) << 20) | (Word (f.wrapper) << 36)
                                       | (Word (f.channels) << 40) | (Word (f.precision) << 48) | (diagnostic << 56));
         sequence.fetch_add (1);
+        if (study.ticket.load()) study.publish (f, now, callbackWorker(), clock);
         if (tracing.load() && f.wrapper == 2) trace->observe (f, now, clock);
     }
 

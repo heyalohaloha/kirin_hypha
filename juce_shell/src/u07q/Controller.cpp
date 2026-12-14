@@ -132,7 +132,7 @@ void writeClock (PassiveTrace& trace, bool postSide)
     if (! fd) return;
     const std::unique_ptr<std::FILE, decltype (&std::fclose)> file (fd, std::fclose);
     if (std::fputs ("kind,seq,gap,dropped,local_frames,block_frames,callback_ns,host_ns,"
-                    "host_valid,rate_hz,prepare_epoch,project_samples,project_valid,playing\n", fd) < 0
+                    "host_valid,rate_hz,prepare_epoch,project_samples,project_valid,playing,thread_id\n", fd) < 0
         || std::fflush (fd) != 0) return;
     ClockRing<PassiveTrace::capacity>::Row row {};
     for (;;)
@@ -142,16 +142,82 @@ void writeClock (PassiveTrace& trace, bool postSide)
         {
             if (std::fprintf (fd, "block,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64
                              ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%d,%" PRIu64 ",%" PRIu64
-                             ",%" PRId64 ",%d,%d\n", row.number, row.gap, row.dropped, row.local,
+                             ",%" PRId64 ",%d,%d,%" PRIu64 "\n", row.number, row.gap, row.dropped, row.local,
                              row.length, row.callback, row.host, int (row.hasHost), row.rate,
-                             row.epoch, row.project, int (row.hasPosition), int (row.playing)) < 0) return;
+                             row.epoch, row.project, int (row.hasPosition), int (row.playing), row.worker) < 0) return;
         }
         if (last) break; // destructor after the last callback: drain the retained suffix
         if (std::fflush (fd) != 0) return;
         std::this_thread::sleep_for (std::chrono::milliseconds (50));
     }
-    std::fprintf (fd, "%s,%" PRIu64 ",0,%" PRIu64 ",,,,,,,,,,\n",
+    std::fprintf (fd, "%s,%" PRIu64 ",0,%" PRIu64 ",,,,,,,,,,,\n",
                   trace.cancelled.load() ? "cancelled" : "end", row.number, row.dropped);
+}
+
+// This branch never creates a trial session or a render authority. Explicit
+// Prepare on a pinned REAPER pair may inspect the four selected callbacks.
+// No prefix is silently aligned, no clock value is synthesized from their order.
+juce::String beginStudy (Registry& r, Participant* const* roles, const Participant& origin)
+{
+    static constexpr unsigned chain[] { pre, tapA, post, tapB };
+    std::array<Format, 4> shapes {};
+    for (unsigned k = 0; k < shapes.size(); ++k)
+    {
+        auto* p = roles[chain[k]];
+        Word render {};
+        if (! p || ! p->idle || p->assigned || p->current.hasStorage() || p->id.empty()
+            || ! p->passive.study.available() || p->os != origin.os || p->version != origin.version
+            || p->arch != origin.arch || p->executable != origin.executable
+            || ! p->passive.read (shapes[k], now(), render) || shapes[k].wrapper != 2
+            || ! shapes[k].same (shapes[0]) || render != UINT64_MAX)
+            return "U07Q | STATE UNKNOWN: four roles or mixed clock";
+        for (unsigned j = 0; j < k; ++j)
+            if (roles[chain[j]]->id == p->id) return "U07Q | STATE UNKNOWN: repeated identity";
+    }
+    if (r.serial == UINT64_MAX) return "U07Q | STATE UNKNOWN: trial";
+    const auto id = ++r.serial, since = now();
+    for (unsigned k = 0; k < shapes.size(); ++k)
+        roles[chain[k]]->passive.study.open (id, k, shapes[k], since);
+    return "U07Q | STATE UNKNOWN: observing order only";
+}
+
+// Registry lock held on the control thread. No lifetime is extended by a
+// diagnostic; disappearance, reprepare or reassignment voids the whole group.
+void releaseStudy (Registry& r, Word id)
+{
+    if (id)
+        for (auto* p : r.participants)
+            if (p->passive.study.id == id) p->passive.study.release();
+}
+
+void invalidateStudy (Registry& r, Participant& p)
+{
+    // If a tap or PRE vanishes, the POST must still see an incomplete set.
+    if (p.side.load() == post) releaseStudy (r, p.passive.study.id);
+    else p.passive.study.release();
+}
+
+juce::String inspectStudy (Registry& r, Participant& observer, Word time, bool samePair)
+{
+    const auto& study = observer.passive.study;
+    const auto id = study.id;
+    if (samePair && time >= study.since && time - study.since < 750000000) return {};
+    StoppedOrder::Chain blocks {};
+    static constexpr unsigned chain[] { pre, tapA, post, tapB };
+    for (auto* p : r.participants)
+    {
+        auto& probe = p->passive.study;
+        if (probe.id != id) continue;
+        probe.close();
+        if (probe.role >= blocks.size() || blocks[probe.role] || p->side.load() != chain[probe.role]
+            || ! p->idle || p->assigned || p->current.hasStorage()) samePair = false;
+        else blocks[probe.role] = &probe;
+    }
+    const auto* why = samePair ? StoppedOrder::check (blocks, id, time) : "binding changed";
+    const auto closed = why ? 0u : blocks[0]->used - 1;
+    releaseStudy (r, id);
+    if (why) return juce::String ("U07Q | STATE UNKNOWN: ") + why;
+    return juce::String ("U07Q | STATE UNKNOWN: no sample origin (") + juce::String (closed) + " ordered)";
 }
 
 void serviceClock (Participant& p, const KirinHyphaProcessorBase& processor, bool postSide)
@@ -195,6 +261,7 @@ Controller::~Controller()
     if (! registered) return;
     auto& r = registry();
     std::lock_guard<std::mutex> guard (r.lock);
+    invalidateStudy (r, self);
     if (auto run = self.assigned; run && ! run->finished)
     {
         run->abort();
@@ -212,7 +279,8 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
     const auto refusal = [choice] (const char* reason) {
         return juce::String (choice == 703 ? "U07Q | 703 NO: " : "U07Q | ") + reason;
     };
-    if (! registered || self.assigned || reserved() || pending.valid()) return refusal ("Busy");
+    if (! registered || self.assigned || reserved() || pending.valid() || self.passive.study.id)
+        return refusal ("Busy");
     if (! processor.isPostRole())
     {
         self.side.store (choice == 701 ? tapA : choice == 702 ? tapB : pre);
@@ -277,6 +345,7 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
         Passive::AuxReport aux {};
         const char* reason = ! p ? "not joined"
             : ! p->idle ? "not idle"
+            : p->passive.study.id ? "observing order"
             : p->assigned ? "already assigned"
             : p->current.hasStorage() ? "busy"
             : p->id.empty() ? "no id"
@@ -287,6 +356,15 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
               || p->executable != self.executable || p->arch != self.arch ? "build differs" : nullptr;
         if (reason != nullptr)
         {
+            if (aux.missing && shapes[i].wrapper == 2 && pair.valid()
+                && (self.executable == "REAPER" || self.executable == "reaper"))
+            {
+                // The pin and selected pair are known. Observation is not a
+                // positive control, Prepare, Start, or permission to output.
+                session.reset();
+                stage = 0;
+                return message = beginStudy (r, roles, self);
+            }
             message = juce::String ("U07Q | ") + names[i] + ": " + reason;
             if (aux.missing)
                 message << auxiliaryClockName (aux.source) << (aux.valid ? " valid" : " invalid")
@@ -486,6 +564,11 @@ void Controller::service (KirinHyphaProcessorBase& processor, signal_measure::Na
     const auto generation = revision.load();
     if (generation != seen)
     {
+        if (self.passive.study.id)
+        {
+            invalidateStudy (r, self);
+            message = "U07Q | STATE UNKNOWN: reprepare";
+        }
         seen = generation;
         if (self.assigned) self.assigned->abort();
         else { session.reset(); stage = 0; }
@@ -494,10 +577,31 @@ void Controller::service (KirinHyphaProcessorBase& processor, signal_measure::Na
     }
     if (! self.assigned)
     {
-        self.id = processor.instanceId().toStdString();
+        const auto currentId = processor.instanceId().toStdString();
+        if (self.passive.study.id && currentId != self.id)
+        {
+            invalidateStudy (r, self);
+            message = "U07Q | STATE UNKNOWN: identity changed";
+        }
+        self.id = currentId;
         Format format;
         Word render = 0;
         self.idle = self.passive.read (format, time, render) && processor.outputStates() == 0;
+        if (self.passive.study.id)
+        {
+            if (! self.idle || ! reported.load() || recording.load())
+            {
+                invalidateStudy (r, self);
+                message = "U07Q | STATE UNKNOWN: transport or output";
+            }
+            else if (isPost)
+            {
+                local_blind::ExactPairBinding current;
+                const bool same = processor.localBlindPairBinding (current) && current == pair;
+                const auto result = inspectStudy (r, self, time, same);
+                if (result.isNotEmpty()) message = result;
+            }
+        }
         if (self.idle && self.version.empty())
         {
             const auto host = host_identity::currentForMeasure (format.wrapper == 3);

@@ -34,13 +34,13 @@ int main()
     for (Word i = 0; i < 10; ++i)
     {
         clock.positionSamples = 4096 + static_cast<std::int64_t> (i * 256);
-        ring.publish (f, clock, 100 + i, true, 1000 + i);
+        ring.publish (f, clock, 100 + i, true, 1000 + i, 88 + i);
     }
     for (Word i = 6; i < 10; ++i)
     {
         if (! ring.take (r) || r.number != i + 1 || r.gap != (i == 6 ? 6 : 0)
             || r.dropped != 6 || r.local != i * 256 || r.length != 256
-            || r.callback != 100 + i || r.host != 1000 + i || ! r.hasHost
+            || r.worker != 88 + i || r.callback != 100 + i || r.host != 1000 + i || ! r.hasHost
             || r.project != 4096 + static_cast<std::int64_t> (i * 256)
             || ! r.hasPosition || ! r.playing || r.rate != 48000 || r.epoch != 2) return 10;
     }
@@ -56,5 +56,63 @@ int main()
     // Catch up during live overwrite. Previously consumed rows do not count as lost.
     for (Word i = 0; i < 4; ++i) ring.publish (f, clock, 300 + i, false, 0);
     if (! ring.take (r) || r.number != 16 || r.gap != 3 || r.dropped != 10) return 13;
+    // A ticket is an observation, never a replacement for a render clock.
+    std::array<StopProbe, 4> probes {};
+    const StoppedOrder::Chain chain { &probes[0], &probes[1], &probes[2], &probes[3] };
+    const Format base { 11, 48000, 480, 2, 2, 64 };
+    const Word start = 1000000000;
+    HostProcessClock stopped {};
+    stopped.hasPosition = true;
+    stopped.positionSamples = 240000;
+    stopped.clockSource = KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE;
+    stopped.auxiliary.source = AuxiliaryClockSource::vst3Continuous;
+    auto check = [&] (unsigned defect) {
+        const auto ticket = 100u + defect;
+        for (unsigned k = 0; k < probes.size(); ++k)
+        {
+            probes[k].release();
+            auto shape = base;
+            shape.epoch += k; // independent, fixed preparation generations
+            probes[k].open (ticket, k, shape, start);
+        }
+        for (unsigned n = 0; n < 52; ++n)
+            for (unsigned k = 0; k < probes.size(); ++k)
+            {
+                auto shape = probes[k].pinned;
+                auto observation = stopped;
+                Word worker = 73;
+                Word tick = start + 1 + n * 10000000 + k * 500;
+                if (defect == 1 && k == 2) worker = 74;
+                if (defect == 2 && k == 1) tick += 600;
+                if (defect == 3 && k == 1 && n == 27)
+                    probes[k].publish (shape, tick-1, worker, observation);
+                if (defect == 4 && k == 3 && n == 51) continue;
+                if (defect == 5 && k == 2) observation.positionSamples += 256;
+                if (defect == 6 && k == 0) observation.positionSamples -= 256;
+                if (defect == 7 && k == 3 && n == 5) shape.frames = 224;
+                if (defect == 8 && k == 0 && n == 12) ++shape.epoch;
+                if (defect == 9 && k == 1 && n == 43) observation.playing = true;
+                if (defect == 10 && k == 0 && n == 51) observation.hasPosition = false;
+                if (defect == 11 && k == 2 && n == 29) worker = 0;
+                if (defect == 12 && n == 35) observation.auxiliary.valid = true;
+                if (defect == 13 && n >= 20) continue;
+                if (defect == 14 && k == 3 && n == 17) worker = 8;
+                probes[k].publish (shape, tick, worker, observation);
+            }
+        for (auto& p : probes) p.close();
+        if (defect == 15) probes[2].release();
+        if (defect == 16) ++probes[1].rows[18].local;
+        if (defect == 17) probes[3].writing.store (true);
+        const auto* why = StoppedOrder::check (chain, ticket, start + 520000000);
+        probes[3].writing.store (false);
+        return why;
+    };
+    if (check (0) != nullptr) return 14;
+    // Even an exact order has no independent origin, route, or peak proof.
+    PairedClock unresolved;
+    if (nativeClock (stopped, base) || unresolved.observe (false, stopped, base)
+        || ! unresolved.fault.load()) return 15;
+    for (unsigned defect = 1; defect <= 17; ++defect)
+        if (! check (defect)) return static_cast<int> (15 + defect);
     return 0;
 }
