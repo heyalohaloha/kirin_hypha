@@ -104,8 +104,10 @@ fn host_family(executable: &str) -> Option<HostFamily> {
 }
 
 // A pair may be listed only after U07 for that DAW family and wrapper.
-// Empty by design; neither a successful probe nor an observed host adds a row.
-const APPROVED_FAMILIES: &[(HostFamily, Wrapper)] = &[];
+// 12-15: Logic Pro AU passed U07 (B71, 12-14). Owner decision (P136): open AUTO and SIGNAL
+// by the DAW family and wrapper that passed U07, not by exact OS, version or rate.
+// Neither a successful probe nor an observed host adds a row.
+const APPROVED_FAMILIES: &[(HostFamily, Wrapper)] = &[(HostFamily::LogicPro, Wrapper::Au)];
 
 /// Non-RT only. A prior call, a same-name host, or one matching side is not evidence.
 pub fn approved_probe_pair(
