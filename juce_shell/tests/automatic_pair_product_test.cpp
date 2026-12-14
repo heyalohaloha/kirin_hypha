@@ -1,5 +1,6 @@
 #include "../src/PluginProcessor.h"
 #include "../src/HyphaFeedbackStrip.h"
+#include "../src/HyphaPairLabels.h"
 #include "TestProcessorStorage.h"
 #include "AutomaticPairOffscreenEditor.h"
 #include "ReferenceValidationStorageSandbox.h"
@@ -87,6 +88,39 @@ private:
         stopTimer();
         juce::MessageManager::getInstance()->stopDispatchLoop();
     }
+    struct Host final : juce::AudioPlayHead
+    {
+        juce::Optional<PositionInfo> getPosition() const override
+        {
+            PositionInfo info;
+            info.setIsPlaying (recording);
+            info.setIsRecording (recording);
+            info.setTimeInSamples (0);
+            return info;
+        }
+        bool recording = true;
+    } host;
+
+    void setRecording (bool recording)
+    {
+        host.recording = recording;
+        post->setPlayHead (&host);
+        juce::AudioBuffer<float> audio (2, 512);
+        audio.clear();
+        juce::MidiBuffer midi;
+        post->processBlock (audio, midi);
+        post->setPlayHead (nullptr);
+    }
+    bool showsCandidate (juce::Component& component) const
+    {
+        if (auto* name = dynamic_cast<hypha::EditableName*> (&component))
+            if (name->isShowing() && (name->showsSelectionPreview (expectedBadge)
+                || name->showsSelectionPreview (hypha::pair_labels::candidateShort))) return true;
+        for (auto* child : component.getChildren())
+            if (showsCandidate (*child)) return true;
+        return false;
+    }
+
     void timerCallback() override
     {
         const auto elapsed = std::chrono::steady_clock::now() - start;
@@ -100,6 +134,8 @@ private:
         if (! seen && preview && kirin_hypha_pair_preview_poll (preview.get(), &value)
             && value.complete && value.has_single)
         {
+            expectedBadge = hypha::pair_labels::candidateLabel (
+                juce::String::fromUTF8 (value.candidate.name), juce::String::fromUTF8 (value.candidate.instance_id));
             seen = true;
             found = std::chrono::steady_clock::now();
             std::cout << "fixture: exactly one available PRE; editor closed" << std::endl;
@@ -111,6 +147,9 @@ private:
             if (post->pairedPreInstanceId() == pre->instanceId())
                 return finish ("FAIL: paired while editor is closed");
             if (std::chrono::steady_clock::now() - found < std::chrono::seconds (4)) return;
+            setRecording (true);
+            if (! post->isHostRecording() || post->automaticPairNeedsService())
+                return finish ("FAIL: recording did not inhibit pairing");
             editor.reset (makeAutomaticPairEditor (*post));
             editor->addToDesktop (0);
            #if defined (KIRIN_HYPHA_AUTO_PAIR_CONTENTION_FIXTURE)
@@ -118,6 +157,39 @@ private:
            #endif
             editor->setVisible (true);
             found = std::chrono::steady_clock::now();
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (stage == 0 && now - found > std::chrono::seconds (5))
+        {
+            std::cout << "D01: recording badge seen=" << badgeSeen << ", released=" << released
+                      << ", elapsed ms=" << std::chrono::duration_cast<std::chrono::milliseconds> (now - found).count()
+                      << std::endl;
+            reportAutomaticPairRefusal();
+            return finish ("FAIL: known single PRE not paired within 5s of editor open");
+        }
+        if (! released)
+        {
+            if (! post->isHostRecording() || post->automaticPairNeedsService()
+                || post->pairedPreInstanceId().isNotEmpty())
+                return finish ("FAIL: paired while host was recording");
+           #if defined (KIRIN_HYPHA_AUTO_PAIR_CONTENTION_FIXTURE)
+            if (kirin_hypha_test_auto_pair_contention_state() != 1)
+                return finish ("FAIL: selection attempted during recording");
+           #endif
+            if (! badgeSeen)
+            {
+                if (! showsCandidate (*editor)) return;
+                badgeSeen = true;
+                badgeAt = now;
+                std::cout << "D01: single PRE badge during host recording" << std::endl;
+            }
+            if (now - badgeAt < std::chrono::milliseconds (500)) return;
+            setRecording (false);
+            if (post->isHostRecording() || ! post->automaticPairNeedsService())
+                return finish ("FAIL: host recording did not release pairing");
+            released = true;
+            releasedAt = now;
             return;
         }
        #if defined (KIRIN_HYPHA_AUTO_PAIR_CONTENTION_FIXTURE)
@@ -134,6 +206,10 @@ private:
         {
             if (! contentionObserved || std::chrono::steady_clock::now() - contentionAt >= std::chrono::seconds (7))
                 return finish ("FAIL: no fresh selection inside the short retry window");
+            std::cout << "D01: badge to pair ms=" << std::chrono::duration_cast<std::chrono::milliseconds> (now - badgeAt).count()
+                      << ", eligible to conflict ms=" << std::chrono::duration_cast<std::chrono::milliseconds> (contentionAt - releasedAt).count()
+                      << ", conflict to pair ms=" << std::chrono::duration_cast<std::chrono::milliseconds> (now - contentionAt).count()
+                      << std::endl;
             passed = true;
             return finish ("PASS: real editor paired after one scoped ownership conflict");
         }
@@ -160,8 +236,9 @@ private:
         }
         if (stage == 2)
         {
-            if (post->pairedPreInstanceId().isNotEmpty()) return finish ("FAIL: unpaired POST reconnected");
-            if (std::chrono::steady_clock::now() - found < std::chrono::seconds (4)) return;
+            if (post->pairedPreInstanceId().isNotEmpty() || post->automaticPairNeedsService())
+                return finish ("FAIL: unpaired POST reconnected");
+            if (std::chrono::steady_clock::now() - found < std::chrono::seconds (5)) return;
             const auto foreignId = post->instanceId();
             if (foreignId.isEmpty()) return finish ("FAIL: foreign instance ID missing");
             editor.reset(); post->releaseResources(); post.reset();
@@ -179,13 +256,19 @@ private:
         }
         if (stage == 3)
         {
-            if (post->pairedPreInstanceId().isNotEmpty()) return finish ("FAIL: foreign state paired automatically");
-            if (std::chrono::steady_clock::now() - found < std::chrono::seconds (4)) return;
+            if (post->pairedPreInstanceId().isNotEmpty() || post->automaticPairNeedsService())
+                return finish ("FAIL: foreign state paired automatically");
+            if (std::chrono::steady_clock::now() - found < std::chrono::seconds (5)) return;
             passed = true;
             return finish ("PASS: self round trip, persistent unpair, foreign state");
         }
         if (post->pairedPreInstanceId() == pre->instanceId())
         {
+            std::cout << "D01: visible editor to paired ms="
+                      << std::chrono::duration_cast<std::chrono::milliseconds> (now - found).count()
+                      << ", badge to pair ms=" << std::chrono::duration_cast<std::chrono::milliseconds> (now - badgeAt).count()
+                      << ", eligible to pair ms=" << std::chrono::duration_cast<std::chrono::milliseconds> (now - releasedAt).count()
+                      << std::endl;
             auto findFeedback = [] (auto&& self, juce::Component& parent) -> hypha::FeedbackStrip*
             {
                 if (auto* strip = dynamic_cast<hypha::FeedbackStrip*> (&parent)) return strip;
@@ -229,13 +312,8 @@ private:
             button->triggerClick(); stage = 1; found = std::chrono::steady_clock::now();
             return;
         }
-        if (std::chrono::steady_clock::now() - found > std::chrono::seconds (12))
-        {
-            reportAutomaticPairRefusal();
-            return finish ("FAIL: no automatic pair with visible editor");
-        }
     }
-    // Diagnostic only, after the unchanged 12 s verdict above has already failed. Replays the
+    // Diagnostic only, after the five-second verdict above has already failed. Replays the
     // two lists the automatic commit reads, inside the product's own unchanged commit budget,
     // so the log tells an exhausted budget from a PRE that another POST owns.
     void reportAutomaticPairRefusal()
@@ -289,6 +367,9 @@ private:
     hypha::pair_preview::Ticket preview;
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now(), found, requested;
     bool demanded = false, seen = false;
+    juce::String expectedBadge;
+    bool badgeSeen = false, released = false;
+    std::chrono::steady_clock::time_point badgeAt, releasedAt;
    #if defined (KIRIN_HYPHA_AUTO_PAIR_CONTENTION_FIXTURE)
     bool contentionObserved = false;
     std::chrono::steady_clock::time_point contentionAt;

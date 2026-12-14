@@ -9,6 +9,9 @@ constexpr double firstRetrySeconds = 1.05; // The worker admits at most one dema
 constexpr double maximumRetrySeconds = 8.0;
 constexpr double resultWatchdogSeconds = 2.0;
 constexpr double exactCandidateRefreshSeconds = 8.0;
+// Empty-result backoff is always positive. Zero records an exact badge that
+// was ineligible, awaiting a change in the processor's own predicate.
+constexpr double awaitingEligibility = 0.0;
 }
 
 void KirinHyphaEditor::refreshPairPreview (bool demand)
@@ -48,8 +51,17 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
     // a newly-created PRE is still publishing its identity, so retry with bounded backoff rather
     // than making the user reopen the selector. A known exact candidate is checked occasionally;
     // the final pairing command always rechecks identity and ownership.
-    if (pairPreview && (demand || (pairPreviewNextDemandAt > 0 && now >= pairPreviewNextDemandAt)))
+    const bool manualPress = pairPreviewPressed.has_single != 0;
+    const bool recovered = pairPreview && ! manualPress && pairPreviewRetrySeconds <= awaitingEligibility
+        && processorRef.automaticPairNeedsService();
+    // Starting a request invalidates the previous generation. Consume any unread
+    // result first, except on a manual press which requires a new observation.
+    KirinPairPreviewValue value {};
+    const bool unread = pairPreview && ! manualPress && kirin_hypha_pair_preview_poll (pairPreview.get(), &value)
+        && value.generation != pairPreviewObservedGeneration;
+    if (pairPreview && ! unread && (demand || recovered || (pairPreviewNextDemandAt > 0 && now >= pairPreviewNextDemandAt)))
     {
+        if (pairPreviewRetrySeconds <= awaitingEligibility) pairPreviewRetrySeconds = firstRetrySeconds;
         pairPreviewNextDemandAt = now + (hypha::pair_preview::request (pairPreview)
             ? resultWatchdogSeconds : firstRetrySeconds);
     }
@@ -63,8 +75,7 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
         return;
     }
 
-    KirinPairPreviewValue value {};
-    if (pairPreview && kirin_hypha_pair_preview_poll (pairPreview.get(), &value))
+    if (unread || (manualPress && pairPreview && kirin_hypha_pair_preview_poll (pairPreview.get(), &value)))
     {
         if (pairPreviewPressed.has_single && value.generation != pairPreviewPressed.generation)
         {
@@ -94,6 +105,7 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
             if (nameField.paintedSelectionGeneration() == pairPreviewShown.generation)
                 pairPreviewPainted = pairPreviewShown;
             pairPreviewObservedGeneration = value.generation;
+            if (pairPreviewRetrySeconds <= awaitingEligibility) pairPreviewRetrySeconds = firstRetrySeconds;
             if (value.complete && value.has_single)
             {
                 const auto id = juce::String::fromUTF8 (value.candidate.instance_id);
@@ -132,13 +144,17 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
                 // offered as "+ name": one click is the user's own choice and the final pairing command
                 // rechecks identity and ownership (12-13: 1.1.59 paired this layout; the badge must not
                 // leave only NO PRE). The track scan is repeated slowly.
-                const auto refreshAfter = manualTrackChoice || ! processorRef.automaticPairNeedsService()
+                // A temporary veto must not cost eight seconds once eligibility
+                // returns. Keep the slow manual refresh while vetoed and require
+                // a fresh scan, never retry selection with the displayed receipt.
+                const bool waiting = ! manualTrackChoice && ! processorRef.automaticPairNeedsService();
+                const auto refreshAfter = manualTrackChoice || waiting
                     ? exactCandidateRefreshSeconds : firstRetrySeconds;
                 const auto text = hypha::pair_labels::candidateLabel (name, id);
                 if (nameField.setSelectionPreview (text, value.generation))
                 {
                     pairPreviewShown = value;
-                    pairPreviewRetrySeconds = firstRetrySeconds;
+                    pairPreviewRetrySeconds = waiting ? awaitingEligibility : firstRetrySeconds;
                     pairPreviewNextDemandAt = now + refreshAfter;
                     nameField.setEnabledTooltip ((manualTrackChoice ? juce::String (hypha::pair_labels::checkTrack) + "\n"
                         : juce::String()) + hypha::pair_labels::candidateTooltip (name, id));
@@ -149,7 +165,7 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
                 if (nameField.setSelectionPreview (hypha::pair_labels::candidateShort, 0))
                 {
                     pairPreviewShown = {};
-                    pairPreviewRetrySeconds = firstRetrySeconds;
+                    pairPreviewRetrySeconds = waiting ? awaitingEligibility : firstRetrySeconds;
                     pairPreviewNextDemandAt = now + refreshAfter;
                     // Hover names the exact PRE; the click opens PRE connection, never a blind pair.
                     nameField.setEnabledTooltip ((manualTrackChoice ? juce::String (hypha::pair_labels::checkTrack) + "\n"
