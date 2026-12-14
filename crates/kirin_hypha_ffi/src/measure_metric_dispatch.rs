@@ -36,7 +36,7 @@ pub enum MetricPlan<'a> {
     Grid(grid::GridKey),
     StaticTone(grid::GridKey),
     Harmonics { bin: u32, orders: u16 },
-    PairProjection(imd::ImdDesignRecipe),
+    PairProjection(imd::ImdDesignRecipe, f64),
     FoldProjection { peak:f64, ceiling:f64 },
     Imd { kind: imd::ImdDesignRecipe, peak: f64 },
     Fold { bin: u32, order: u32, peak: f64, ceiling: f64 },
@@ -81,7 +81,7 @@ mod axis;
 #[path = "measure_external_reference.rs"]
 mod external;
 pub enum Reading {
-    PendingReference(Option<u32>),
+    Excess(Option<external::Excess>),
     Quiet(Option<([f64;3],harmonics::HarmonicFloor)>),
     ToneGroup(Option<Vec<tone::Harmonics>>),
     Column(Option<Vec<[f64;11]>>),
@@ -408,13 +408,13 @@ pub(super) fn analyse(recipe: &AnalysisRecipe<'_>, takes: &[VerifiedTake], c: &C
             });
             grid::level_frequency_point(key,fs,inputs).ok().map(Reading::Grid)
         }
-        PairProjection(kind) => {
+        PairProjection(kind,peak) => {
             repeated()?;
-            Some(Reading::PendingReference(external::unresolved_pair(takes,rate,kind)))
+            Some(Reading::Excess(external::pair(takes,rate,kind,peak)))
         }
         FoldProjection{peak,ceiling} => {
             repeated()?;
-            Some(Reading::PendingReference(external::unresolved_alias(takes,rate,peak,ceiling)))
+            Some(Reading::Excess(external::folds(takes,rate,peak,ceiling)))
         }
         Imd { kind, peak } => {
             if treatments != [Main,LowerCarrier,UpperCarrier,Direct]{return None;}

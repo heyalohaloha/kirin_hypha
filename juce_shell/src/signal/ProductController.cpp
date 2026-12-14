@@ -40,7 +40,7 @@ Selection offeredPlan (const hypha::signal_product::HostEvidence& host, bool lev
 bool describe (const Selection& plan, const hypha::signal_product::HostEvidence& host,
                hypha::signal_product::RunSpec& request)
 {
-    if (! plan.usable() || plan.sampleRate != host.rate || plan.buffer != host.buffer
+    if (plan.recipeCode == 10 || ! plan.usable() || plan.sampleRate != host.rate || plan.buffer != host.buffer
         || plan.segments.size() != 1 || plan.focus || plan.calibration
         || plan.host != juce::String::fromUTF8 (host.executable)
         || plan.format != (host.wrapper == 1 ? "AU" : (host.wrapper == 2 ? "VST3" : "AAX"))) return false;
@@ -101,11 +101,9 @@ void exposeStaticSeries (const hypha::measure_face::AutoSnapshot& source,
     if (plan.edited || ! plan.locked || ! source.revision) return;
     const auto* selected = source.lookup (plan.origin);
     if (! selected || ! sameSelection (plan, selected->selection) || ! selected->trial) return;
-    if (plan.recipeCode == 11)
-    {
-        hypha::signal_product::measured::levelGrid (source, signal, *selected);
-        return;
-    }
+    if (plan.recipeCode == 10) return hypha::signal_product::measured::roundtrip (source, signal, *selected);
+    if (plan.recipeCode >= 40 && plan.recipeCode <= 42) return hypha::signal_product::measured::residualSeries (source, signal, *selected);
+    if (plan.recipeCode == 11) return hypha::signal_product::measured::levelGrid (source, signal, *selected);
     if (plan.recipeCode == 21)
     {
         hypha::signal_product::measured::envelopeSeries (source, signal, *selected);
@@ -272,6 +270,11 @@ void KirinHyphaProcessorBase::serviceProductSignal()
     }
     if (valid && ! request.automatic && productPlan && signalMeasureCallback.takeResult (point))
     {
+        if (point.kind >= 40 && point.kind <= 43 && point.count == 3 && point.plan == productPlan->plan && point.generation == request.pair)
+        {
+            result.revision = ++productSnapshotRevision;
+            return hypha::signal_product::measured::replayResidual (result, signal, point, *productPlan, sameSelection);
+        }
         if ((point.kind == 32 || point.kind == 36) && point.count == 3 && point.plan == productPlan->plan)
         {
             // One replayed axis by itself does not requalify the other three.
@@ -445,7 +448,7 @@ bool KirinHyphaProcessorBase::requestProductMeasurement (const hypha::measure_fa
 {
     if (! messageThread() || role != Role::Post || ! request.generation || productRequested
         || request.generation != signalUserGeneration() || request.automatic != (measureModePreference() == 0)
-        || (! request.automatic && (! request.signal || ! productPlan || ! sameSelection (*request.signal, *productPlan)))
+        || (! request.automatic && (! request.signal || ! productPlan || productPlan->recipeCode == 10 || ! sameSelection (*request.signal, *productPlan)))
         || (request.automatic && request.signal)) return false;
     if (! handleSignalUserAction (hypha::signal_measure::NativeCallback::UserAction::start, request.generation))
         return false;

@@ -52,18 +52,14 @@ impl Journey {
             count: 3,
             ..Default::default()
         };
-        if let Reading::PendingReference(count) = &m.reading {
-            let (kind, why) = match r.cell {
-                Cell::Single(Family::Smpte) => (37, "SMPTE: no verified single carrier controls and bypass"),
-                Cell::Single(Family::TwinTone) => (38, "Difference: no verified single carrier controls and bypass"),
-                Cell::Single(Family::Alias) => (39, "Fold: no independent direct and oversampled passes"),
+        if let Reading::Excess(None) = &m.reading {
+            let kind = match r.cell {
+                Cell::Single(Family::Smpte) => 37,
+                Cell::Single(Family::TwinTone) => 38,
+                Cell::Single(Family::Alias) => 39,
                 _ => return None,
             };
-            let why = if count.is_none() {
-                "No repeatable carrier evidence"
-            } else {
-                why
-            };
+            let why = "No repeatable result above the input floor";
             if !matches!(
                 self.session
                     .unavailable_after_capture(self.owner, ticket, &traces, why.into()),
@@ -74,8 +70,7 @@ impl Journey {
             self.missing = self.missing.checked_add(1)?;
             self.gaps |= reason(r.cell);
             out.kind = kind;
-            out.qualifier = u32::from(count.is_some());
-            out.projection_count = count.unwrap_or_default();
+
             return Some(out);
         }
         if let Reading::Quiet(Some((levels, floor))) = &m.reading {
@@ -177,6 +172,37 @@ pub(in super::super) fn pack(out: &mut ResultPoint, data: &[Harmonics], kind: u3
             row[0] += f64::from(1u32 << (i % 6));
             row[1 + i % 6] = db;
         }
+    }
+    Some(())
+}
+
+/// Same product summary for AUTO and a verified remeasurement. The latter
+/// cannot be used to update an old inventory or to create another receipt.
+pub(in super::super) fn excess(out: &mut ResultPoint, reading: &Reading, cell: Option<Cell>) -> Option<()> {
+    let Reading::Excess(Some(data)) = reading else { return None };
+    let (family, count) = match data.kind {
+        40 => (Family::Smpte, 4),
+        41 => (Family::TwinTone, 3),
+        42 => (Family::Alias, 16),
+        _ => return None,
+    };
+    if cell.is_some_and(|v| v != Cell::Single(family))
+        || out.count != 3
+        || data.rows.len() != count
+        || !data.totals.iter().all(|v| v.is_finite())
+        || data.totals[0] > data.totals[1]
+        || data.totals[1] > data.totals[2]
+        || !data.rows.iter().flatten().all(|x| x.is_finite())
+        || !data.map.iter().flatten().all(|x| x.is_finite())
+    {
+        return None;
+    }
+    out.kind = data.kind;
+    out.qualifier = count as u32;
+    [out.low, out.value, out.high] = data.totals;
+    out.curve[..count].copy_from_slice(&data.rows);
+    if data.kind == 42 {
+        out.folds.copy_from_slice(&data.map[..]);
     }
     Some(())
 }

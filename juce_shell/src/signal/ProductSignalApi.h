@@ -48,9 +48,12 @@ struct NativeResult
     // Cumulative unavailable controls, never permission to claim or emit
     // an extra result. Both consumers verify the exact size before reading.
     std::uint32_t gaps {}, projectionCount {};
+    // Non-RT only. A pair of rows per input, order 2..64; masks reside
+    // in curve[i][3:5]. No ABI change to SignalBridgeV1 or RenderSpec.
+    std::array<std::array<float, 32>, 32> folds {};
 
 };
-static_assert (sizeof (ProgramSpec) == 80 && sizeof (NativeResult) == 3112);
+static_assert (sizeof (ProgramSpec) == 80 && sizeof (NativeResult) == 7208);
 struct RunSpec
 {
     Word plan {}, revision {}, pair {};

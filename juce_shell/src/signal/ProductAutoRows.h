@@ -1,5 +1,6 @@
 #pragma once
 #include "ProductSignalApi.h"
+#include "ProductMeasurementSeries.h"
 #include <algorithm>
 
 namespace hypha::signal_product
@@ -70,15 +71,20 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
     auto wave = Wave::sine;
     switch (p.kind)
     {
+        case 40: case 41: case 42:
+            selected.family = p.kind == 42 ? "FOLD" : (p.kind == 40 ? "SMPTE" : "TWIN");
+            wave = p.kind == 42 ? Wave::sweep : Wave::twoTone;
+            row = 3; unit = " dBc";
+            break;
         case 37: case 38: case 39:
         {
             const auto bit = 4u << (p.kind-37);
-            const auto limit = p.kind == 37 ? 4u : (p.kind == 38 ? 3u : 16u*63u);
-            if (p.count != 3 || ! p.missing || !(bit & p.gaps)
-                || p.projectionCount > limit || p.qualifier > 1 || (! p.qualifier && p.projectionCount))
-                return false;
-            // A candidate is not a second measurement. Keep a previous
-            // qualified reading and its identity, not the projected values.
+            if (p.count != 3 || ! p.missing || !(bit & p.gaps) || p.projectionCount || p.qualifier) return false;
+            // No reproducible excess: do not present an obsolete result.
+            out.rows[3].origin = {};
+            out.rows[3].reading.clear();
+            out.rows[3].trend.clear();
+            out.rows[3].state = "BELOW PRE OR VARYING";
             break;
         }
         case 24:
@@ -162,11 +168,13 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
         if (! selected.usable() || out.lookup (selected.origin) != nullptr) return false;
         const bool varying = p.kind == 21 ? p.qualifier != 0 : p.kind != 10 && p.kind != 23 && p.high - p.low > 0.100000000001;
         auto& entry = out.rows[row];
-        // Safety/Sync are diagnostic, never selectable signal recipes.
-        if (p.kind != 10) entry.origin = selected.origin;
+        // SYNC is a read-only measured loopback view, never a replay.
+        const bool showDelay = p.kind == 10 && (p.gaps & 1u) != 0;
+        if (p.kind != 10 || showDelay) entry.origin = selected.origin;
         entry.state = varying ? "VARYING" : "";
         entry.reading = (varying ? (juce::String (p.low, 2) + " ... " + juce::String (p.high, 2))
                                   : juce::String (p.value, 2)) + unit;
+        if (p.kind >= 40 && p.kind <= 42) entry.reading = measured::residualLabel (p);
         if (p.kind == 27 || p.kind == 28)
         {
             entry.reading = hypha::signal_product::toneLabel (p);
@@ -212,11 +220,18 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
             entry.state = (p.qualifier & 1u) ? "NONLINEAR" : ((p.qualifier & 2u) ? "PARTIAL" : "");
             if (p.qualifier != 0) entry.origin = {};
         }
-        if (p.kind != 10)
+        if (p.kind != 10 || showDelay)
         {
             ObservedPoint point { selected, p.value, p.low, p.high, true, true, false, varying };
             if ((p.kind == 13 && p.qualifier) || p.kind == 23) point.coherent = false;
             point.trial = p.receipt;
+            if (showDelay)
+            {
+                if (p.count != 3 || selected.calibration || selected.segments.front().wave != Wave::chirp) return false;
+                entry.state = "UNCALIBRATED";
+                point.levels = p.levels;
+            }
+            if (p.kind >= 40 && p.kind <= 42 && ! measured::collectResidual (point, p)) return false;
             if (p.kind == 11)
             {
                 point.levels = p.levels; point.levelFocus = p.qualifier;
@@ -256,11 +271,8 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
             if (p.gaps & 12u) out.status << "IMD";
             if ((p.gaps & 12u) && (p.gaps & 16u)) out.status << "+";
             if (p.gaps & 16u) out.status << "ALIAS";
-            out.status << (p.finished ? " ?" : " NEED CONTROLS");
+            out.status << " BELOW PRE OR VARYING";
         }
-        if (waiting && p.qualifier && !p.finished)
-            out.status << (p.kind == 39 ? " / FOLD" : (p.kind == 37 ? " / SMPTE" : " / TWIN"))
-                       << " CANDIDATES " << static_cast<int> (p.projectionCount);
     }
     return true;
 }

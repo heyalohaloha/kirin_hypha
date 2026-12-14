@@ -33,6 +33,30 @@ pub fn analyze_folded_tone(
     bin: usize,
     max_order: usize,
 ) -> Result<AliasMapPoint, InvalidCapture> {
+    analyze_fold(pre,post,fs,bin,max_order,false)
+}
+
+/// Design §239–240. The legacy diagnostic above is root-sum-square.
+/// This product path uses the sum of amplitudes, on identical usable
+/// bins on both sides, normalized to the respective carrier, minus PRE.
+pub fn analyze_folds_above_pre(
+    pre: &[f64],
+    post: &[f64],
+    fs: f64,
+    bin: usize,
+    max_order: usize,
+) -> Result<AliasMapPoint, InvalidCapture> {
+    analyze_fold(pre,post,fs,bin,max_order,true)
+}
+
+fn analyze_fold(
+    pre: &[f64],
+    post: &[f64],
+    fs: f64,
+    bin: usize,
+    max_order: usize,
+    remove_input: bool,
+) -> Result<AliasMapPoint, InvalidCapture> {
     let n = pre.len();
     if n != post.len()
         || !supported_capture(pre)
@@ -70,6 +94,9 @@ pub fn analyze_folded_tone(
         occupied[folded_bin(h * bin)] += 1;
     }
     let mut powers = 0.0;
+    let (mut sent,mut returned) = (0.,0.);
+    let above = |y: f64,x: f64| db_ratio(y / output[bin] - x / input[bin], 1.);
+
     let mut usable = 0;
     let mut folds = Vec::new();
     for h in 2..=max_order {
@@ -83,7 +110,13 @@ pub fn analyze_folded_tone(
         } else {
             usable += 1;
             powers += output[k].powi(2);
-            db_ratio(output[k], output[bin])
+            if remove_input {
+                sent += input[k];
+                returned += output[k];
+                above(output[k],input[k])
+            } else {
+                db_ratio(output[k], output[bin])
+            }
         };
         folds.push(Fold {
             order: h,
@@ -96,6 +129,8 @@ pub fn analyze_folded_tone(
         folds,
         candidate_total_db: if usable == 0 {
             Level::OutOfRange
+        } else if remove_input {
+            above(returned,sent)
         } else {
             db_ratio(powers.sqrt(), output[bin])
         },

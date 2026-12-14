@@ -193,7 +193,7 @@ impl Journey {
         }
         if matches!(
             m.reading,
-            Reading::PendingReference(_) | Reading::Quiet(_) | Reading::ToneGroup(None) | Reading::Column(None)
+            Reading::Excess(None) | Reading::Quiet(_) | Reading::ToneGroup(None) | Reading::Column(None)
         ) {
             return self.accept_control(p, &ticket, &m);
         }
@@ -350,6 +350,9 @@ impl Journey {
         out.high = *db.last()?;
         out.value = db[db.len() / 2];
         match (&m.reading, r.cell) {
+            (Reading::Excess(Some(_)), Cell::Single(Family::Smpte | Family::TwinTone | Family::Alias)) => {
+                controls::excess(&mut out, &m.reading, Some(r.cell))?;
+            }
             (Reading::Column(Some(rows)), Cell::Single(f)) => {
                 let kind = match f {
                     Family::Left => 32,
@@ -369,6 +372,9 @@ impl Journey {
                 out.value = *lag_samples;
                 out.low = *lag_samples;
                 out.high = *lag_samples;
+                for (row, take) in out.levels.iter_mut().zip(&m.receipts) {
+                    row[0] = take.lag_samples;
+                }
             }
             (
                 Reading::ToneGroup(Some(tones)),

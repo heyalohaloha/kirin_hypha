@@ -111,6 +111,7 @@ struct ResultSeries
     juce::String unit, reference, band;
     std::uint64_t trial {};
     bool qualified {};
+    std::optional<double> row; // Folded sweep: measured input frequency (Hz).
     bool matches (const SignalSelection& s) const noexcept
     {
         return qualified && trial && unit.isNotEmpty() && reference.isNotEmpty() && band.isNotEmpty() && s.usable() && ! s.edited && origin.valid() && origin == s.origin

@@ -44,6 +44,9 @@ impl Descriptor {
                 Cell::Gain(x, peak)
             }
             12 => Cell::Static(peak),
+            40 => Cell::Single(Family::Smpte),
+            41 => Cell::Single(Family::TwinTone),
+            42 => Cell::Single(Family::Alias),
             19 => Cell::Single(Family::Step),
             26 => Cell::Single(Family::Burst),
             27 => Cell::Single(Family::Harmonics18),
@@ -191,6 +194,7 @@ pub struct ResultPoint {
     pub curve: [[f64; 11]; 32],
     pub gaps: u32,
     pub projection_count: u32,
+    pub folds: [[f32; 32]; 32],
 }
 
 impl ResultPoint {
@@ -208,8 +212,6 @@ impl ResultPoint {
         self.high = minimum;
         Some(())
     }
-}
-impl ResultPoint {
     // Publish only an inventory of actual response intervals at this step.
     // Gain and phase lines require their same-action coherence witness first.
     pub(super) fn sweep(
@@ -245,9 +247,7 @@ impl ResultPoint {
         self.qualifier = u32::from(measured != total || valid != total);
         Some(())
     }
-}
 
-impl ResultPoint {
     pub(super) fn levels(
         &mut self,
         trials: &[[f64; 4]; 3],
@@ -281,9 +281,6 @@ impl ResultPoint {
         self.qualifier = order[1] as u32;
         Some(())
     }
-}
-
-impl ResultPoint {
     pub(super) fn time_step(&mut self, percent: [f64; 3], ms: Option<[f64; 3]>, kind: u32) -> Option<()> {
         if !percent.iter().all(|x| x.is_finite() && *x >= 0.) || percent[0] > percent[1] || percent[1] > percent[2] {
             return None;
@@ -327,8 +324,6 @@ impl ResultPoint {
         }
         Some(())
     }
-}
-impl ResultPoint {
     // Same three captures as gain. A missing harmonic, a numerical floor and
     // a genuine observed 0 dB are different outcomes. No THD+N attribution.
     pub(super) fn distortion(&mut self, reading: &Repeatability, rate: u32) -> Option<()> {
@@ -406,6 +401,8 @@ fn read_result(owner: &KirinSignalTrialOwner) -> Option<ResultPoint> {
             }
             out.pink(rows, 7)?;
         }
+        Reading::Excess(Some(_)) if out.count == 3 => super::auto::controls::excess(&mut out, &metrics.reading, None)?,
+        Reading::Excess(None) if out.count == 3 => out.kind = 43,
         Reading::UnqualifiedSweep if out.count == 3 => out.kind = 14,
         Reading::Column(Some(rows)) if out.count == 3 => super::spectral::column(&mut out, rows, 32)?,
         Reading::Column(None) if out.count == 3 => out.kind = 36,

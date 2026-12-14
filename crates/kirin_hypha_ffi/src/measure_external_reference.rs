@@ -1,106 +1,172 @@
-//! Matched observations are necessary but never sufficient to identify an
-//! IMD product or alias. The repeated main path cannot fill any control slot.
-//! The caller owns the receipts and permits; there is no route switching here.
+//! Production measurements subtract the source floor of the actual
+//! verified input. Separate controlled experiments are still distinct;
+//! a product observation never authorizes or proves a path change.
 use super::{alias, double, fold_channel, imd, imd_channel, ControlEvidence, Reading, VerifiedTake};
 use kirin_measure::measure_offline::{
-    aliasing::{analyze_folded_tone, AliasMapPoint},
+    aliasing::{analyze_folded_tone, analyze_folds_above_pre},
     harmonics::{repeatability, Level, Repeatability},
-    intermodulation::{analyze_imd, Imd, ImdRecipe},
+    intermodulation::{analyze_imd, analyze_imd_above_pre, ImdRecipe},
 };
 
-fn tone_pair(t: &VerifiedTake, kind: imd::ImdDesignRecipe, rate: u32) -> Option<Imd> {
-    let n = u32::try_from(t.source().len()).ok()?;
-    // The peak is not inferred here and no table is emitted. Integer bins
-    // are derived solely from rate and aperture. The actual source is
-    // already bound to its immutable program and verified carrier digest.
-    let (bins, recipe) = match kind {
-        imd::ImdDesignRecipe::LowHighSidebands => ([60, 7000], ImdRecipe::Smpte),
-        imd::ImdDesignRecipe::ClosePairDifference => ([19000, 20000], ImdRecipe::Difference),
-    };
-    if rate != n {
-        return None;
+pub struct Excess {
+    pub kind: u32,
+    pub totals: [f64; 3],
+    pub rows: Vec<[f64; 11]>,
+    // Per dwell, slot order-2, as dBc. Only the two 32-bit masks in
+    // rows[i][3..=4] establish validity; silence is not 0 dBc.
+    pub map: Box<[[f32; 32]; 32]>,
+}
+fn measured(levels: [Level; 3]) -> Option<f64> {
+    match repeatability(levels.map(Some)) {
+        Repeatability::Measured { db, .. } if db.is_finite() => Some(db),
+        _ => None,
     }
-    analyze_imd(&double(t.source()), &double(&t.post), f64::from(rate), bins, recipe).ok()
 }
-fn settled(samples: [Level; 3]) -> bool {
-    matches!(repeatability(samples.map(Some)), Repeatability::Measured { .. })
+fn totals(levels: [Level; 3]) -> Option<[f64; 3]> {
+    measured(levels)?;
+    let mut values = [0.; 3];
+    for (x, dst) in levels.iter().zip(values.iter_mut()) {
+        let Level::ObservedDb(v) = x else { return None };
+        *dst = *v;
+    }
+    values.sort_by(f64::total_cmp);
+    Some(values)
 }
-/// Only the count of repeatable projected lines may be used as diagnostic
-/// information before controls. No unqualified amplitude leaves here.
-pub(super) fn unresolved_pair(takes: &[VerifiedTake], rate: u32, kind: imd::ImdDesignRecipe) -> Option<u32> {
+fn consistent(takes: &[VerifiedTake], fs: u32) -> Option<[&VerifiedTake; 3]> {
     let [a, b, c] = takes else { return None };
-    let [a, b, c] = [
-        tone_pair(a, kind, rate)?,
-        tone_pair(b, kind, rate)?,
-        tone_pair(c, kind, rate)?,
-    ];
-    if a.components.len() != b.components.len() || a.components.len() != c.components.len() {
+    if takes.iter().any(|t| {
+        !t.live()
+            || t.sealed.sample_rate_hz() != fs
+            || t.plan.channel != 0
+            || t.plan.digest != a.plan.digest
+            || t.source() != a.source()
+            || t.source().len() != t.post.len()
+    }) || a.id() == b.id()
+        || a.id() == c.id()
+        || b.id() == c.id()
+    {
         return None;
     }
-    let mut count = 0;
-    for (x, (y, z)) in a.components.iter().zip(b.components.iter().zip(&c.components)) {
-        if x.hz != y.hz || x.hz != z.hz {
+    Some([a, b, c])
+}
+pub(super) fn pair(takes: &[VerifiedTake], rate: u32, kind: imd::ImdDesignRecipe, peak: f64) -> Option<Excess> {
+    let [a, b, c] = consistent(takes, rate)?;
+    let plan = kind.prepare(rate, rate, peak).ok()?;
+    let expected = plan.render_offline(imd::ImdStimulus::BothCarriers);
+    if expected.len() != a.source().len()
+        || expected
+            .iter()
+            .zip(a.source())
+            .any(|(&x, &y)| (x as f32).to_bits() != y.to_bits())
+    {
+        return None;
+    }
+    let (code, bins, recipe) = match kind {
+        imd::ImdDesignRecipe::LowHighSidebands => (40, [60, 7000], ImdRecipe::Smpte),
+        imd::ImdDesignRecipe::ClosePairDifference => (41, [19000, 20000], ImdRecipe::Difference),
+    };
+    let input = double(a.source());
+    let eval = |t: &VerifiedTake| analyze_imd_above_pre(&input, &double(&t.post), f64::from(rate), bins, recipe).ok();
+    let (x, y, z) = (eval(a)?, eval(b)?, eval(c)?);
+    let totals = totals([x.total_db, y.total_db, z.total_db])?;
+    if x.components.len() != y.components.len() || y.components.len() != z.components.len() {
+        return None;
+    }
+    let mut rows = Vec::new();
+    for ((u, v), w) in x.components.iter().zip(&y.components).zip(&z.components) {
+        if u.hz != v.hz || u.hz != w.hz {
             return None;
         }
-        if settled([x.relative_db, y.relative_db, z.relative_db]) {
-            count += 1
+        let mut row = [0.; 11];
+        row[0] = u.hz;
+        if let Some(db) = measured([u.relative_db, v.relative_db, w.relative_db]) {
+            row[1] = 1.;
+            row[2] = db;
         }
+        rows.push(row)
     }
-    Some(count)
+    Some(Excess {
+        kind: code,
+        totals,
+        rows,
+        map: Box::new([[0.; 32]; 32]),
+    })
 }
-fn projection(t: &VerifiedTake, rate: u32, start: usize, bin: usize) -> Option<AliasMapPoint> {
-    let range = start..start.checked_add(8192)?;
-    analyze_folded_tone(
-        &double(t.source().get(range.clone())?),
-        &double(t.post.get(range)?),
-        rate as f64,
-        bin,
-        64,
-    )
-    .ok()
-}
-pub(super) fn unresolved_alias(takes: &[VerifiedTake], rate: u32, peak: f64, ceiling: f64) -> Option<u32> {
-    let [a, b, c] = takes else { return None };
+
+pub(super) fn folds(takes: &[VerifiedTake], rate: u32, peak: f64, ceiling: f64) -> Option<Excess> {
+    let [a, b, c] = consistent(takes, rate)?;
     if a.source().len() != 8192 * 16 {
         return None;
     }
-    let mut count = 0;
-    for i in 0..16 {
-        let start = i as usize * 8192;
-        let pre = a.source().get(start..start + 8192)?;
-        // Count positive-going crossings over the circular, integer-period
-        // input to identify the carrier, then verify the complete table.
+    let mut rows = Vec::new();
+    let mut map = Box::new([[0_f32; 32]; 32]);
+    let mut max = None;
+    let mut previous = 0;
+    for i in 0usize..16 {
+        let start = i * 8192;
+        let range = start..start + 8192;
+        let pre = a.source().get(range.clone())?;
         let bin = pre
             .iter()
             .zip(pre.iter().cycle().skip(1))
             .filter(|&(u, v)| *u <= 0. && *v > 0.)
             .count();
+        if bin <= previous {
+            return None;
+        }
+        previous = bin;
         let plan = alias::FoldStimulusPlan::prepare(rate, 8192, bin.try_into().ok()?, 64, peak, ceiling).ok()?;
         if plan.render_offline().ok()?.samples() != pre {
             return None;
         }
-        let [x, y, z] = [
-            projection(a, rate, start, bin)?,
-            projection(b, rate, start, bin)?,
-            projection(c, rate, start, bin)?,
-        ];
-        if x.input_hz != y.input_hz
-            || x.input_hz != z.input_hz
-            || x.folds.len() != y.folds.len()
-            || x.folds.len() != z.folds.len()
+        let input = double(pre);
+        let eval = |t: &VerifiedTake| {
+            analyze_folds_above_pre(&input, &double(t.post.get(range.clone())?), f64::from(rate), bin, 64).ok()
+        };
+        let (x, y, z) = (eval(a)?, eval(b)?, eval(c)?);
+        if x.folds.len() != y.folds.len()
+            || y.folds.len() != z.folds.len()
+            || x.input_hz != y.input_hz
+            || y.input_hz != z.input_hz
         {
             return None;
         }
-        for (p, (q, r)) in x.folds.iter().zip(y.folds.iter().zip(&z.folds)) {
-            if p.output_hz != q.output_hz || p.output_hz != r.output_hz || p.order != q.order || p.order != r.order {
-                return None;
-            }
-            if settled([p.relative_db, q.relative_db, r.relative_db]) {
-                count += 1
+        let mut row = [0.; 11];
+        row[0] = x.input_hz;
+        row[5] = bin as f64;
+        if let Some(total) = totals([x.candidate_total_db, y.candidate_total_db, z.candidate_total_db]) {
+            row[1] = 1.;
+            row[2] = total[1];
+            if max.is_none_or(|t: [f64; 3]| total[1] > t[1]) {
+                max = Some(total)
             }
         }
+        let mut masks = [0u32; 2];
+        for ((u, v), w) in x.folds.iter().zip(&y.folds).zip(&z.folds) {
+            if u.output_hz != v.output_hz
+                || u.output_hz != w.output_hz
+                || u.order != v.order
+                || u.order != w.order
+                || !(2..=64).contains(&u.order)
+            {
+                return None;
+            }
+            if let Some(db) = measured([u.relative_db, v.relative_db, w.relative_db]) {
+                let bit = u.order - 2;
+                masks[bit / 32] |= 1u32 << (bit % 32);
+                map[2 * i + bit / 32][bit % 32] = db as f32;
+            }
+        }
+        row[3] = f64::from(masks[0]);
+        row[4] = f64::from(masks[1]);
+        rows.push(row);
     }
-    Some(count)
+    Some(Excess {
+        kind: 42,
+        totals: max?,
+        rows,
+        map,
+    })
 }
 pub(super) fn qualified_pair(
     takes: &[VerifiedTake],

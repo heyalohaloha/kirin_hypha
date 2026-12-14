@@ -54,8 +54,8 @@ impl Journey {
             Single(Side) => MetricPlan::Column(Axis::Side),
             Single(Harmonics18 | Harmonics6) => MetricPlan::ToneGroup(false),
             Single(Thdn) => MetricPlan::ToneGroup(true),
-            Single(Smpte) => MetricPlan::PairProjection(ImdDesignRecipe::LowHighSidebands),
-            Single(TwinTone) => MetricPlan::PairProjection(ImdDesignRecipe::ClosePairDifference),
+            Single(Smpte) => MetricPlan::Level, // resolved below with the signed recipe peak
+            Single(TwinTone) => MetricPlan::Level, // resolved below with the signed recipe peak
             Single(Alias) => MetricPlan::Level, // replaced by exact sealed peak below
             Single(Cpu) => return Err("CPU STATE UNKNOWN"),
             Single(Hardware) => return Err("HARDWARE UNCALIBRATED"),
@@ -93,7 +93,14 @@ impl Journey {
         } else {
             kind
         };
-        let metric = if cell == Single(Alias) {
+        let metric = if matches!(cell, Single(Smpte | TwinTone)) {
+            let k = if cell == Single(Smpte) {
+                ImdDesignRecipe::LowHighSidebands
+            } else {
+                ImdDesignRecipe::ClosePairDifference
+            };
+            MetricPlan::PairProjection(k, f64::from(recipe.level_cdbfs) / 100.)
+        } else if cell == Single(Alias) {
             MetricPlan::FoldProjection {
                 peak: f64::from(recipe.level_cdbfs) / 100.,
                 ceiling,

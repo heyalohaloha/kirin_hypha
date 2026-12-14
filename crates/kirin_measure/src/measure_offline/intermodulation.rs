@@ -58,6 +58,30 @@ pub fn analyze_imd(
     bins: [usize; 2],
     recipe: ImdRecipe,
 ) -> Result<Imd, InvalidCapture> {
+    analyze_pair(pre,post,sample_rate_hz,bins,recipe,false)
+}
+
+/// Product mode: compare normalized AMPLITUDE sums in a single trial.
+/// Subtract PRE in the linear domain before converting to dBc. Do not
+/// subtract dB, silently reuse the POST carrier, or claim a zero residual.
+pub fn analyze_imd_above_pre(
+    pre: &[f64],
+    post: &[f64],
+    sample_rate_hz: f64,
+    bins: [usize; 2],
+    recipe: ImdRecipe,
+) -> Result<Imd, InvalidCapture> {
+    analyze_pair(pre,post,sample_rate_hz,bins,recipe,true)
+}
+
+fn analyze_pair(
+    pre: &[f64],
+    post: &[f64],
+    sample_rate_hz: f64,
+    bins: [usize; 2],
+    recipe: ImdRecipe,
+    remove_input: bool,
+) -> Result<Imd, InvalidCapture> {
     let n = pre.len();
     if n != post.len() || !supported_capture(pre) || !supported_capture(post) {
         return Err(InvalidCapture::Shape);
@@ -106,13 +130,22 @@ pub fn analyze_imd(
         ImdRecipe::Smpte => output[hi],
         ImdRecipe::Difference => output[lo] + output[hi],
     };
+    let sent = match recipe {
+        ImdRecipe::Smpte => input[hi],
+        ImdRecipe::Difference => input[lo] + input[hi],
+    };
+    let above = |observed: f64, floor: f64| {
+        if remove_input { db_ratio(observed / reference - floor / sent, 1.) }
+        else { db_ratio(observed, reference) }
+    };
+    let sum = |x: &[f64]| products.iter().map(|&k| x[k]).sum::<f64>();
     Ok(Imd {
-        total_db: db_ratio(products.iter().map(|&k| output[k]).sum(), reference),
+        total_db: above(sum(&output), sum(&input)),
         components: products
             .into_iter()
             .map(|k| ImdComponent {
                 hz: k as f64 * sample_rate_hz / n as f64,
-                relative_db: db_ratio(output[k], reference),
+                relative_db: above(output[k], input[k]),
             })
             .collect(),
     })
