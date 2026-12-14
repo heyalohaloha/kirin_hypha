@@ -25,6 +25,20 @@ bool validValue (const std::optional<double>& v)
 {
     return v && std::isfinite (*v) && std::abs (*v) < 1.e12;
 }
+double tickExtent (double peak)
+{
+    const double target = std::max (1.e-6, peak * 1.04 / 3.);
+    const double decade = std::pow (10., std::floor (std::log10 (target)));
+    for (double n : { 1., 1.5, 2., 2.5, 3., 4., 5., 6., 8., 10. })
+        if (n * decade >= target) return 3. * n * decade;
+    return 30. * decade;
+}
+bool hasMeasuredDelta (const ResultSeries& s)
+{
+    return std::any_of (s.bins.begin(), s.bins.end(), [] (const SampleBin& p) {
+        return p.coherent && p.missingReason.isEmpty() && std::isfinite (p.x) && validValue (p.delta);
+    });
+}
 // Close each measured run separately. Fade only the wash inside a valid edge.
 template <typename Position>
 void deltaWash (juce::Graphics& g, const ResultSeries& s, float zero, Position point)
@@ -69,18 +83,22 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
         if (validValue (p.low) && validValue (p.high) && *p.low <= *p.high)
             scale.change = std::max ({ scale.change, std::abs (*p.low * unit), std::abs (*p.high * unit) });
     }
-    scale.absolute = std::max (0.01, scale.absolute * 1.12);
-    scale.change = std::max (0.01, scale.change * 1.12);
+    scale.absolute = tickExtent (scale.absolute);
+    scale.change = tickExtent (scale.change);
     if (sharedAbs > 0.) scale.absolute = sharedAbs;
     if (sharedDelta > 0.) scale.change = sharedDelta;
     const auto box = scale.axes;
-    for (int i = -2; i <= 2; ++i)
+    const bool deltaVisible = hasMeasuredDelta (series);
+    const auto mark = [] (double step, int i) {
+        return number (step * i, juce::jlimit (0, 7, 1 - int (std::floor (std::log10 (step)))));
+    };
+    for (int i = -3; i <= 3; ++i)
     {
-        const auto y = scale.y (0.5 * i, 1.);
+        const auto y = scale.y (double (i), 3.);
         line (g, { float (box.getX()), y }, { float (box.getRight()), y }, i == 0 ? muted : grid);
-        label (g, c, number (0.5 * i * scale.absolute, 2), { area.getX(), int (y) - 9, 55, 18 },
-               muted, 12, juce::Justification::centredRight);
-        label (g, c, number (0.5 * i * scale.change, 2), { box.getRight() + 5, int (y) - 9, 55, 18 }, cyan, 12);
+        if (deltaVisible) label (g, c, mark (scale.change / 3., i), { area.getX(), int (y) - 9, 55, 18 },
+               cyan, 12, juce::Justification::centredRight);
+        label (g, c, mark (scale.absolute / 3., i), { box.getRight() + 5, int (y) - 9, 55, 18 }, gold, 12);
     }
     for (const auto hz : { 20, 100, 1000, 10000, 20000 })
     {
@@ -114,16 +132,6 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
     draw (&SampleBin::delta, scale.change, cyan, 1.4f, true);
     draw (&SampleBin::pre, scale.absolute, pre, 1.25f, false);
     draw (&SampleBin::post, scale.absolute, gold, 2.f, false);
-}
-// The two chains share both calibrated scales. A missing sample ends the path,
-// including its fill; it never paints over a valid sample from the other chain.
-double tickExtent (double peak)
-{
-    const double target = std::max (1.e-6, peak * 1.04 / 3.);
-    const double decade = std::pow (10., std::floor (std::log10 (target)));
-    for (double n : { 1., 1.5, 2., 2.5, 3., 4., 5., 6., 8., 10. })
-        if (n * decade >= target) return 3. * n * decade;
-    return 30. * decade;
 }
 void chainStroke (juce::Graphics& g, const juce::Path& path, juce::Colour ink, bool second)
 {
@@ -255,8 +263,8 @@ bool paintSeries (juce::Graphics& g, const presentation::Context& c, const Signa
 {
     using namespace plot;
     if (snap.viewingPlan || snap.results.empty()) return false;
-    const auto& s = snap.results.front();
-    if (! s.matches (snap.selection) || s.metric != Metric::phaseRad || s.unit != "rad") return false;
+    const auto& s = snap.results[snap.resultIndex()];
+    if (! s.matches (snap.selection) || ! s.supportsPlot()) return false;
     auto head = layout.header;
     if (snap.phaseComparison)
     {
@@ -271,22 +279,37 @@ bool paintSeries (juce::Graphics& g, const presentation::Context& c, const Signa
         comparison (g, c, snap, layout);
         return true;
     }
-    label (g, c, juce::String::fromUTF8 (u8"PHASE  ·  °"), head.removeFromLeft (140), gold, 16);
-    label (g, c, juce::String::fromUTF8 (u8"Δ  ·  °"), head.removeFromRight (layout.rail.getWidth()), cyan, 14);
+    const bool phase = s.metric == Metric::phaseRad;
+    const auto shown = phase ? juce::String::fromUTF8 (u8"°") : s.unit;
+    const auto heading = phase ? "PHASE" : s.metric == Metric::responseDb ? "RESPONSE" : "GROUP DELAY";
+    const double factor = phase ? 180. / juce::MathConstants<double>::pi : 1.;
+    label (g, c, juce::String (heading) + juce::String::fromUTF8 (u8"  ·  ") + shown, head.removeFromLeft (178), gold, 16);
+    if (hasMeasuredDelta (s)) label (g, c, juce::String::fromUTF8 (u8"Δ  ·  ") + shown, head.removeFromRight (layout.rail.getWidth()), cyan, 14);
     label (g, c, s.reference + "  " + s.band, head, muted, 13, juce::Justification::centred);
     frequencyCurve (g, c, s, layout.main);
     const auto& p = s.bins[s.focus];
     const auto read = [&] (const std::optional<double>& v) {
         if (! inRange (p) || ! validValue (v)) return juce::String::fromUTF8 (u8"—");
-        return number (*v * (180. / juce::MathConstants<double>::pi), 3) + juce::String::fromUTF8 (u8" °");
+        return number (*v * factor, 3) + " " + shown;
     };
-    card (g, c, layout.row (0, 3), "PRE", read (p.pre));
-    card (g, c, layout.row (1, 3), "POST", read (p.post));
-    card (g, c, layout.row (2, 3), juce::String::fromUTF8 (u8"Δ  POST − PRE"), read (p.delta));
     auto foot = layout.controls;
-    label (g, c, "PRE", foot.removeFromLeft (80), pre, 14);
-    label (g, c, "POST", foot.removeFromLeft (80), gold, 14);
-    label (g, c, juce::String::fromUTF8 (u8"Δ"), foot.removeFromLeft (60), cyan, 14);
+    const auto present = [&] (int index, auto field, const juce::String& name, juce::Colour colour, float thickness) {
+        std::vector<float> trend;
+        trend.reserve (s.bins.size());
+        for (const auto& row : s.bins)
+            trend.push_back (inRange (row) && validValue (row.*field)
+                           ? float (*(row.*field)) : std::numeric_limits<float>::quiet_NaN());
+        card (g, c, layout.row (index, 3),
+              index == 2 ? juce::String::fromUTF8 (u8"Δ POST − PRE") : name, read (p.*field), trend);
+        if (std::none_of (trend.begin(), trend.end(), [] (float v) { return std::isfinite (v); })) return;
+        const auto key = foot.removeFromLeft (80);
+        const auto y = float (key.getCentreY());
+        line (g, { float (key.getX()), y }, { float (key.getX() + 21), y }, colour, thickness);
+        label (g, c, name, key.withTrimmedLeft (26), colour, 14);
+    };
+    present (0, &SampleBin::pre, "PRE", pre, 1.25f);
+    present (1, &SampleBin::post, "POST", gold, 2.f);
+    present (2, &SampleBin::delta, juce::String::fromUTF8 (u8"Δ"), cyan, 1.4f);
     label (g, c, inRange (p) ? number (p.x) + " Hz" : p.missingReason, foot, muted, 14);
     return true;
 }

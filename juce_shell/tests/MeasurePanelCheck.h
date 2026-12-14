@@ -197,6 +197,27 @@ inline void renderMeasurePanels (observatory::View& view)
         KIRIN_REQUIRE (! incompatible.hasPhasePair());
         view.setSignalSnapshot (pair);
         save ("03b-phase");
+        auto& delay = result.results.front();
+        delay.metric = Metric::delayMs;
+        delay.unit = "ms";
+        for (auto& bin : delay.bins)
+        {
+            if (! bin.coherent) continue;
+            // Analytic negative derivative of the one-pole phases used in 03.
+            const auto tau = [&] (double pole) {
+                return (pole / (pole * pole + bin.x * bin.x) - 1100. / (1100. * 1100. + bin.x * bin.x))
+                    * 1000. / juce::MathConstants<double>::twoPi;
+            };
+            bin.pre = tau (1200.); bin.post = tau (1820.);
+            bin.delta = *bin.post - *bin.pre;
+            bin.low.reset(); bin.high.reset();
+        }
+        auto both = result;
+        both.results.insert (both.results.begin(), series);
+        view.setSignalSnapshot (both);
+        auto* pages = dynamic_cast<juce::Button*> (view.findChildWithID ("measure-results-next"));
+        if (pages && pages->isVisible() && pages->isEnabled()) pages->onClick();
+        save ("04-delay");
     }
 }
 

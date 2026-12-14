@@ -180,8 +180,8 @@ private:
     {
         const auto& s = measurement.signal;
         if (s.phaseComparison) return s.hasPhasePair();
-        return ! s.results.empty() && s.results.front().matches (s.selection)
-            && s.results.front().metric == measure_face::Metric::phaseRad && s.results.front().unit == "rad";
+        return ! s.results.empty() && s.results[s.resultIndex()].matches (s.selection)
+            && s.results[s.resultIndex()].supportsPlot();
     }
     Button runAuto { "AUTO MEASURE", false }, stopAuto { "Stop", false };
     Button nextResultPage { "More", true }, changePlan { "PLAN", false };
@@ -268,6 +268,15 @@ private:
         bind (repeatPlan, repeatStamp, false, false);
         bind (stopAuto, stopStamp, true, true);
         nextResultPage.onClick = [this] {
+            auto& sig = measurement.signal;
+            if (measureResponsePresented() && ! measureDisclosureBlocked && ! measureAbSelected()
+                && ! sig.viewingPlan && sig.hasPages())
+            {
+                sig.response.page = (sig.response.page + 1) % sig.responsePages();
+                layoutPlanControls (bodyArea, true);
+                repaint (bodyArea);
+                return;
+            }
             if (! autoPresented()) return;
             measurement.page = (measurement.page + 1) % resultPages (bodyArea);
             layoutPlanControls (bodyArea, true);
@@ -441,6 +450,12 @@ private:
         {
             resultMode.setButtonText (signalVisible ? "RESULT" : "PLAN");
             show (resultMode, layout.controls.withLeft (layout.controls.getRight() - 106));
+            const auto& sig = measurement.signal;
+            if (! sig.viewingPlan && sig.hasPages())
+            {
+                nextResultPage.setButtonText (juce::String (int (sig.response.page) + 1) + " / " + juce::String (int (sig.responsePages())) + "  >");
+                show (nextResultPage, layout.controls.withTrimmedRight (106).withLeft (layout.controls.getRight() - 210));
+            }
         }
         for (int i = 0; i < 8; ++i)
         {

@@ -86,7 +86,7 @@ struct AutoSnapshot
 };
 // Non-RT measured series, immutable at a given run/revision. Missing data is not zero.
 enum class Metric { phaseRad, delayMs, impulse, staticDb, envelopeDb, imdDbc, aliasDbc,
-                    stereo, loudness, loopback, decay, load };
+                    stereo, loudness, loopback, decay, load, responseDb, harmonicDbc };
 struct SampleBin
 {
     double x {};
@@ -104,6 +104,12 @@ struct ResultSeries
     juce::String unit, reference, band;
     std::uint64_t trial {};
     bool qualified {};
+    bool supportsPlot() const noexcept
+    {
+        return (metric == Metric::responseDb && unit == "dB")
+            || (metric == Metric::phaseRad && unit == "rad")
+            || (metric == Metric::delayMs && unit == "ms");
+    }
     bool matches (const SignalSelection& s) const noexcept
     {
         return qualified && trial && unit.isNotEmpty() && reference.isNotEmpty() && band.isNotEmpty() && s.usable() && ! s.edited && origin.valid() && origin == s.origin
@@ -119,6 +125,41 @@ struct SignalSnapshot
     std::vector<ResultSeries> results;
     // Worker supplies a separately pinned, verified chain. Never infer one from a neighbour.
     std::optional<SignalSelection> phaseComparison;
+    // UI-only response cursor; the immutable worker data never supplies a page.
+    struct ResponseView { std::size_t page {}; } response;
+    std::size_t responsePages (std::size_t* selected = nullptr) const noexcept
+    {
+        if (phaseComparison || results.size() < 2) return 0;
+        std::size_t count = 0;
+        bool inBands = false;
+        for (std::size_t i = 0; i < results.size(); ++i)
+        {
+            const auto& r = results[i];
+            if (! r.matches (selection) || r.trial != results.front().trial || r.revision != results.front().revision) return 0;
+            if (r.metric == Metric::decay)
+            {
+                if (inBands) continue;
+                inBands = true;
+            }
+            else if (inBands || (r.metric != Metric::phaseRad && r.metric != Metric::delayMs
+                                 && r.metric != Metric::impulse && r.metric != Metric::responseDb))
+                return 0;
+            if (! r.supportsPlot()) continue;
+            if (selected && count == response.page) *selected = i;
+            ++count;
+        }
+        return count;
+    }
+    bool hasPages() const noexcept
+    {
+        const auto total = responsePages();
+        return total > 1 && response.page < total;
+    }
+    std::size_t resultIndex() const noexcept
+    {
+        std::size_t index {};
+        return response.page < responsePages (&index) ? index : 0;
+    }
     bool hasPhasePair() const noexcept
     {
         if (! phaseComparison || results.size() != 2) return false;
