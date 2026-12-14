@@ -640,7 +640,7 @@ test('only deferred macOS POST can mount the explicitly linked product port', ()
 
 test('APP trial links its POST service and helper to the live native format', () => {
   const read = n => readFileSync(new URL('../juce_shell/' + n, import.meta.url), 'utf8');
-  assert.match(read('CMakeLists.txt'), /if\(APPLE\)\s*set\(_app_default ON\)\s*else\(\)\s*set\(_app_default OFF\)\s*endif\(\)\s*option\(KIRIN_HYPHA_APP_REF_TRIAL\s+"[^"]+" \$\{_app_default\}\)\s*include\(cmake\/AppProductTargets.cmake\)/);
+  assert.match(read('CMakeLists.txt'), /if\(APPLE OR WIN32\)\s*set\(_app_default ON\)\s*else\(\)\s*set\(_app_default OFF\)\s*endif\(\)\s*option\(KIRIN_HYPHA_APP_REF_TRIAL\s+"[^"]+" \$\{_app_default\}\)\s*include\(cmake\/AppProductTargets.cmake\)/);
   const targets = read('cmake/AppProductTargets.cmake');
   assert.match(targets, /if\(APPLE AND KIRIN_HYPHA_APP_REF_TRIAL\)[\s\S]*add_library\(hypha_mac_post_app_product_service STATIC[\s\S]*add_library\(hypha_app_native_admission STATIC/);
   const service = read('src/app_compare/PostHelperMacService.cpp');
