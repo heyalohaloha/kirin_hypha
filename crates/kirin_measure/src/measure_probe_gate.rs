@@ -98,11 +98,11 @@ impl PostMuteProof {
     }
 }
 
-/// The native rendering clock, separate from a stopped DAW playhead.
+/// Verified native render span or a stopped pair-local span, never the DAW playhead.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProbeRenderClock {
     pub source: crate::CaptureClockSource,
-    /// Shared physical clock authority, not a separate counter per instance.
+    /// One shared authority for both sides, never a separate counter per instance.
     pub clock_id: u64,
     pub epoch: u64,
     pub position: i64,
@@ -111,7 +111,8 @@ pub struct ProbeRenderClock {
 impl ProbeRenderClock {
     /// Reject a missing authority or overflow before using this render span.
     pub fn end(self, frames: u32) -> Option<i64> {
-        if self.source != crate::CaptureClockSource::AudioRenderTimeline
+        if !(self.source == crate::CaptureClockSource::AudioRenderTimeline
+            || (self.source == crate::CaptureClockSource::StoppedPair && self.position >= 0))
             || self.clock_id == 0
             || self.epoch == 0
             || frames == 0

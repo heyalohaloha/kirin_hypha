@@ -105,8 +105,17 @@ impl KirinSignalRtFacts {
         })
     }
     fn render(&self) -> Option<ProbeRenderClock> {
+        let source = CaptureClockSource::from_probe_abi(self.render_source);
+        if source == CaptureClockSource::StoppedPair
+            && (self.wrapper != 2 || self.position_valid != 1 || self.transport != 1
+                || self.recording != 1 || self.offline != 1 || self.bypassed != 1
+                || self.output_reserved != 0 || self.clock_epoch != self.route_prepare_epoch
+                || self.route().is_none() || self.callback_time().is_none())
+        {
+            return None;
+        }
         let clock = ProbeRenderClock {
-            source: CaptureClockSource::from_abi(self.render_source),
+            source,
             clock_id: self.clock_id,
             epoch: self.clock_epoch,
             position: self.render_position,
@@ -241,7 +250,7 @@ pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_block_f64(
     .unwrap_or(3)
 }
 
-unsafe fn native_pre_block<Sample: ProbeOutputSample>(
+unsafe fn native_pre_block<Sample: ProbeOutputSample+Into<f64>>(
     port: *mut KirinSignalPreRt,
     facts: *const KirinSignalRtFacts,
     first: *mut Sample,
