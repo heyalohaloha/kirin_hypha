@@ -77,9 +77,10 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
         label (g, c, i18n::tr (juce::String::fromUTF8 (u8"INPUT · dBFS")), area.removeFromBottom (19), muted, 12, juce::Justification::centred);
         label (g, c, i18n::tr (juce::String::fromUTF8 (u8"OUTPUT · dBFS")), area.withHeight (16).reduced (5, 0), gold, 12, juce::Justification::centredRight);
     }
-    const bool stems = series.metric == Metric::imdDbc;
-    const bool level = isStatic || series.metric == Metric::envelopeDb || stems;
-    scale.linear = series.metric == Metric::impulse || (level && ! stems);
+    const bool harmonic = series.metric == Metric::harmonicDbc;
+    const bool stems = series.metric == Metric::imdDbc || (harmonic && series.band == "HARMONICS");
+    const bool level = isStatic || series.metric == Metric::envelopeDb || stems || harmonic;
+    scale.linear = series.metric == Metric::impulse || (level && ! stems && ! harmonic);
     if (scale.linear)
     {
         scale.first = 1.e9; scale.last = -1.e9;
@@ -332,6 +333,7 @@ void comparison (juce::Graphics& g, const presentation::Context& c, const Signal
         label (g, c, t.name, { right + 17, y - 7, 14, 14 }, t.ink, 12);
     }
 }
+#include "SignalMapPainter.cpp"
 }
 bool paintSeries (juce::Graphics& g, const presentation::Context& c, const SignalSnapshot& snap,
                   const MeasureLayout& layout)
@@ -341,6 +343,8 @@ bool paintSeries (juce::Graphics& g, const presentation::Context& c, const Signa
     const auto& s = snap.results[snap.resultIndex()];
     if (! s.matches (snap.selection) || ! s.supportsPlot()) return false;
     auto head = layout.header;
+    if (! snap.phaseComparison && (s.metric == Metric::aliasDbc || (s.metric == Metric::harmonicDbc && s.band == "SWEEP")))
+        return measuredMap (g, c, snap, layout);
     if (snap.phaseComparison)
     {
         if (! snap.hasPhasePair())
@@ -358,12 +362,13 @@ bool paintSeries (juce::Graphics& g, const presentation::Context& c, const Signa
     const auto shown = phase ? juce::String::fromUTF8 (u8"°") : s.unit;
     const bool envelope = s.metric == Metric::envelopeDb;
     const bool isStatic = s.metric == Metric::staticDb;
-    const bool stems = s.metric == Metric::imdDbc;
+    const bool harmonic = s.metric == Metric::harmonicDbc;
+    const bool stems = s.metric == Metric::imdDbc || (harmonic && s.band == "HARMONICS");
     const bool level = isStatic || envelope || stems;
     const bool linear = level || s.metric == Metric::impulse;
     const auto deltaUnit = level ? juce::String ("dB") : shown;
     const auto xUnit = isStatic ? " dBFS" : linear && ! stems ? " ms" : " Hz";
-    const auto heading = stems ? "IMD" : envelope ? "ATTACK / RELEASE" : level ? "STATIC" : linear ? "IMPULSE" : phase ? "PHASE" : s.metric == Metric::responseDb ? "RESPONSE" : "GROUP DELAY";
+    const auto heading = harmonic ? (stems ? "HARMONICS" : "THD") : stems ? "IMD" : envelope ? "ATTACK / RELEASE" : level ? "STATIC" : linear ? "IMPULSE" : phase ? "PHASE" : s.metric == Metric::responseDb ? "RESPONSE" : "GROUP DELAY";
     const double factor = phase ? 180. / juce::MathConstants<double>::pi : 1.;
     label (g, c, juce::String (heading) + juce::String::fromUTF8 (u8"  ·  ") + shown, head.removeFromLeft (envelope ? 236 : 178), gold, 16);
     if (hasMeasuredDelta (s)) label (g, c, juce::String::fromUTF8 (u8"Δ  ·  ") + deltaUnit, head.removeFromRight (layout.rail.getWidth()), cyan, 14);

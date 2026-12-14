@@ -104,12 +104,19 @@ struct ResultSeries
     juce::String unit, reference, band;
     std::uint64_t trial {};
     bool qualified {};
+    // Physical row coordinate. An absent input level is not 0 dBFS.
+    std::optional<double> row;
     bool supportsPlot() const noexcept
     {
         return (metric == Metric::responseDb && unit == "dB")
             || (metric == Metric::phaseRad && unit == "rad")
             || (metric == Metric::delayMs && unit == "ms")
             || (metric == Metric::impulse && unit == "FS")
+            || (metric == Metric::harmonicDbc && (
+                   (unit == "dBc" && ((band == "SWEEP" && (reference == "H2" || reference == "H3" || reference == "H4" || reference == "H5"))
+                       || (band == "HARMONICS" && reference == "POST / FUNDAMENTAL")))
+                || (unit == "dB" && band == "LEVEL x FREQ" && reference == "THD")))
+            || (metric == Metric::aliasDbc && unit == "dBc")
             || (metric == Metric::imdDbc && unit == "dBc")
             || ((metric == Metric::staticDb || metric == Metric::envelopeDb) && unit == "dBFS");
     }
@@ -145,7 +152,9 @@ struct SignalSnapshot
                 inBands = true;
             }
             else if (inBands || (r.metric != Metric::phaseRad && r.metric != Metric::delayMs
-                                 && r.metric != Metric::impulse && r.metric != Metric::responseDb))
+                                 && r.metric != Metric::impulse && r.metric != Metric::responseDb
+                                 && ! (r.metric == Metric::harmonicDbc && r.band == "LEVEL x FREQ"
+                                       && results.front().band == r.band && r.supportsPlot())))
                 return 0;
             if (! r.supportsPlot()) continue;
             if (selected && count == response.page) *selected = i;

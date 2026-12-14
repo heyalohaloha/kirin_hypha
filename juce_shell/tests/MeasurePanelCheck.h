@@ -290,6 +290,32 @@ inline void renderMeasurePanels (observatory::View& view)
         ++imd.revision; imd.band = "L"; imd.focus = 1; imd.bins = { imd.bins[2], imd.bins[3], imd.bins[5], imd.bins[6] };
         for (auto& bin : imd.bins) { bin.pre.reset(); bin.delta.reset(); }
         view.setSignalSnapshot (result); save ("08-post");
+        auto heat = result; heat.results.clear();
+        for (int level = -3; level >= -60; level -= 3)
+        {
+            auto row = imd;
+            row.unit = "dBc"; row.reference = "H2-H4"; row.metric = Metric::aliasDbc;
+            row.row = level; row.focus = 88; row.bins.clear();
+            for (int i = 0; i <= 96; ++i)
+            {
+                SampleBin bin; bin.x = 20. * std::pow (1000., i / 96.);
+                bin.coherent = i != 63;
+                if (bin.coherent)
+                {
+                    bin.pre = -114.;
+                    bin.post = -40. + level + (bin.x > 8000. ? 12. : 0.);
+                }
+                row.bins.push_back (bin);
+            }
+            heat.results.push_back (row);
+        }
+        view.setSignalSnapshot (heat); save ("09-alias");
+        for (std::size_t j = 0; j < heat.results.size(); ++j)
+        {
+            auto& r = heat.results[j]; r.reference = "FOLD"; r.row = 13000. + 400. * double (j); r.band = "L";
+            r.focus = 0; r.bins = { { 48000. - 2. * *r.row, {}, -62. + double (j), {}, {}, {}, true, {} } };
+        }
+        view.setSignalSnapshot (heat); save ("09-fold");
     }
 }
 

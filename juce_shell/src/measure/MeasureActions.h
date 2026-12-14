@@ -94,7 +94,7 @@ public:
         const auto& old = measurement.signal;
         const auto sameResult = [] (const auto& a, const auto& b) {
             return a.origin == b.origin && a.plan == b.plan && a.revision == b.revision && a.trial == b.trial
-                && a.qualified == b.qualified && a.metric == b.metric && a.focus == b.focus
+                && a.qualified == b.qualified && a.metric == b.metric && a.focus == b.focus && a.row == b.row
                 && a.unit == b.unit && a.reference == b.reference && a.band == b.band;
         };
         if (old.phaseComparison.has_value() == next.phaseComparison.has_value()
