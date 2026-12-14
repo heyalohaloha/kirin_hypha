@@ -316,6 +316,20 @@ inline void renderMeasurePanels (observatory::View& view)
             r.focus = 0; r.bins = { { 48000. - 2. * *r.row, {}, -62. + double (j), {}, {}, {}, true, {} } };
         }
         view.setSignalSnapshot (heat); save ("09-fold");
+        auto matrix = result; matrix.results.clear();
+        for (auto path : { "L-R GAIN", "L-R PHASE", "R>L XT", "L>R XT", "L>L", "L>R", "R>R", "R>L" })
+        {
+            auto entry = series; entry.metric = Metric::stereo; entry.unit = juce::String (path).endsWith (" PHASE") ? "rad" : "dB"; entry.reference = path; entry.band = "L/R";
+            for (auto& v : entry.bins)
+            {
+                if (! v.coherent) continue;
+                v.pre.reset(); v.delta.reset(); v.low.reset(); v.high.reset();
+                v.post = (path[0] == path[2] || path[1] == '-' ? 0. : -42.) + (path[0] == 'R' ? -1. : 1.) * std::sin (std::log (v.x)) * 0.8;
+            }
+            matrix.results.push_back (entry);
+        }
+        view.setSignalSnapshot (matrix); save ("10-stereo");
+        if (pages && pages->isVisible() && pages->isEnabled()) { pages->onClick(); save ("10-detail"); }
     }
 }
 

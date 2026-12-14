@@ -343,6 +343,8 @@ bool paintSeries (juce::Graphics& g, const presentation::Context& c, const Signa
     const auto& s = snap.results[snap.resultIndex()];
     if (! s.matches (snap.selection) || ! s.supportsPlot()) return false;
     auto head = layout.header;
+    if (! snap.phaseComparison && s.metric == Metric::stereo)
+        return measuredMatrix (g, c, snap, layout);
     if (! snap.phaseComparison && (s.metric == Metric::aliasDbc || (s.metric == Metric::harmonicDbc && s.band == "SWEEP")))
         return measuredMap (g, c, snap, layout);
     if (snap.phaseComparison)

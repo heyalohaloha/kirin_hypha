@@ -116,6 +116,7 @@ struct ResultSeries
                    (unit == "dBc" && ((band == "SWEEP" && (reference == "H2" || reference == "H3" || reference == "H4" || reference == "H5"))
                        || (band == "HARMONICS" && reference == "POST / FUNDAMENTAL")))
                 || (unit == "dB" && band == "LEVEL x FREQ" && reference == "THD")))
+            || (metric == Metric::stereo && (unit == "dB" || (unit == "rad" && reference.endsWith (" PHASE"))))
             || (metric == Metric::aliasDbc && unit == "dBc")
             || (metric == Metric::imdDbc && unit == "dBc")
             || ((metric == Metric::staticDb || metric == Metric::envelopeDb) && unit == "dBFS");
@@ -140,6 +141,21 @@ struct SignalSnapshot
     std::size_t responsePages (std::size_t* selected = nullptr) const noexcept
     {
         if (phaseComparison || results.size() < 2) return 0;
+        const auto& first = results.front();
+        if (first.metric == Metric::stereo)
+        {
+            if (first.band != "L/R" && first.band != "M/S") return 0;
+            const bool ms = first.band == "M/S";
+            bool extra = false;
+            for (const auto& r : results)
+            {
+                if (! r.matches (selection) || r.trial != first.trial || r.revision != first.revision
+                    || r.metric != first.metric || r.band != first.band || ! r.supportsPlot()) return 0;
+                if (r.reference == (ms ? "M-S GAIN" : "L-R GAIN") || r.reference == (ms ? "M-S PHASE" : "L-R PHASE")
+                    || r.reference == (ms ? "M>S XT" : "L>R XT") || r.reference == (ms ? "S>M XT" : "R>L XT")) extra = true;
+            }
+            return extra ? 2 : 0;
+        }
         std::size_t count = 0;
         bool inBands = false;
         for (std::size_t i = 0; i < results.size(); ++i)
