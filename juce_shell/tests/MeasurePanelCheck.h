@@ -1,4 +1,5 @@
 #pragma once
+#include <initializer_list>
 #include "TestPathBudget.h"
 #include "TestTemporaryDirectory.h"
 #include "../src/HyphaMeasureLocalFile.h"
@@ -39,11 +40,33 @@ inline void renderMeasurePanels (observatory::View& view)
     for (const auto lang : { i18n::Language::english, i18n::Language::japanese })
     {
         i18n::ScopedLanguage scoped (lang);
-        const auto save = [&] (const juce::String& name) {
+        const auto save = [&] (const juce::String& name, std::initializer_list<const char*> axis = {}) {
             view.setSize (899, 600); view.setSize (900, 600);
             for (const auto scale : { 1, 2 })
             {
+                text_style::ShownTextLog shown;
                 const auto pixels = view.createComponentSnapshot (view.getLocalBounds(), true, float (scale));
+                if (axis.size() != 0)
+                {
+                    // Read the final screen text (after translation and ellipsis),
+                    // not the formatter. Exclude the cursor, legend and dB ticks.
+                    const auto plot = measure_face::MeasureLayout (
+                        measure_face::MeasureLayout::content (view.bodyBounds())).main.reduced (60, 25);
+                    auto expected = axis.begin();
+                    int right = 0;
+                    for (int i = 0; i < shown.texts().size(); ++i)
+                    {
+                        const auto box = shown.areas()[std::size_t (i)].toNearestInt();
+                        if (box.getY() != plot.getBottom() + 3 || box.getWidth() != 62
+                            || box.getHeight() != 19 || box.getCentreX() < plot.getX()
+                            || box.getCentreX() >= plot.getRight()) continue;
+                        KIRIN_REQUIRE (box.getX() >= right && expected != axis.end());
+                        KIRIN_REQUIRE (shown.texts()[i] == *expected);
+                        right = box.getRight();
+                        ++expected;
+                    }
+                    KIRIN_REQUIRE (expected == axis.end());
+                }
                 const auto file = name + (lang == i18n::Language::english ? "-en-" : "-jp-")
                                   + juce::String (scale) + "x.png";
                 juce::FileOutputStream stream (root.getChildFile (file));
@@ -278,17 +301,17 @@ inline void renderMeasurePanels (observatory::View& view)
             bin.delta = *bin.post - *bin.pre;
             imd.bins.push_back (bin);
         }
-        view.setSignalSnapshot (result); save ("08-imd");
+        view.setSignalSnapshot (result); save ("08-imd", { "60", "120", "6.88k", "6.94k", "7k", "7.06k", "7.12k", "14k" });
         ++imd.revision; imd.band = "L"; imd.focus = 1; imd.bins = { imd.bins[2], imd.bins[3], imd.bins[5], imd.bins[6] };
         for (auto& bin : imd.bins) { bin.pre.reset(); bin.delta.reset(); }
-        view.setSignalSnapshot (result); save ("08-post");
+        view.setSignalSnapshot (result); save ("08-post", { "6.88k", "6.94k", "7.06k", "7.12k" });
         auto noise = result; noise.selection.recipeCode = 30; noise.selection.family = "THD+N"; noise.viewingPlan = true;
         auto& harmonic = noise.results.front(); harmonic.metric = Metric::harmonicDbc;
         harmonic.reference = "POST / FUNDAMENTAL"; harmonic.band = "HARMONICS";
         noise.selection.sampleRate = 192000; harmonic.bins.clear(); harmonic.focus = 94;
         for (int k = 2; k <= 96; ++k)
             harmonic.bins.push_back ({ k * 1000., {}, -25. - k * .8, {}, {}, {}, true, {} });
-        view.setSignalSnapshot (noise); save ("09-thdn");
+        view.setSignalSnapshot (noise); save ("09-thdn", { "2k", "13k", "24k", "35k", "46k", "57k", "68k", "79k", "90k" });
         noise.results.clear(); view.setSignalSnapshot (noise); save ("09-passive-blank");
         auto grid = result; auto& thd = grid.results.front();
         thd.metric = Metric::harmonicDbc; thd.unit = "dB"; thd.reference = "THD"; thd.band = "LEVEL x FREQ";

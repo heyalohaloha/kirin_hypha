@@ -64,6 +64,17 @@ void deltaWash (juce::Graphics& g, const ResultSeries& s, float zero, Position p
         g.setGradientFill (wash); g.fillPath (area);
     }
 }
+// Shared by discrete IMD and harmonic axes only. Keep the former 0.1 Hz
+// resolution even in kHz; never strip a significant zero from an integer.
+juce::String stemHz (double hz)
+{
+    const auto tenths = std::llround (hz * 10.);
+    if (! tenths) return "<0.1";
+    const bool kilo = tenths >= 10000;
+    auto text = number (double (tenths) / (kilo ? 10000. : 10.), kilo ? 4 : 1);
+    if (text.containsChar ('.')) text = text.trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
+    return kilo ? text + "k" : text;
+}
 void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
                      const ResultSeries& series, Box area, double sharedAbs = 0., double sharedDelta = 0.)
 {
@@ -145,7 +156,7 @@ void frequencyCurve (juce::Graphics& g, const presentation::Context& c,
             const auto& bin = series.bins[i];
             const int x = int (centre (i));
             if (x < end || ! inRange (bin, true) || bin.x <= 0.) continue;
-            label (g, c, number (bin.x, 1), { x - 31, box.getBottom() + 3, 62, 19 },
+            label (g, c, stemHz (bin.x), { x - 31, box.getBottom() + 3, 62, 19 },
                    muted, 12, juce::Justification::centred);
             end = x + 62;
         }
