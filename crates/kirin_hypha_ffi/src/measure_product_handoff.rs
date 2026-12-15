@@ -13,6 +13,10 @@ use kirin_measure::{
     measure_probe_write::WrittenProbeSpan,
 };
 
+#[path = "measure_product_file.rs"]
+mod file;
+use kirin_measure::measure_auto_inventory::session::bundle::file::{Part, Receipt};
+
 pub(super) enum Schedule {
     Safety(Option<FixedProgram>),
     Body(Series),
@@ -54,6 +58,7 @@ pub(super) struct Phase {
     pub(super) repeat_until: Option<Instant>,
     pub(super) span: Option<WrittenProbeSpan>,
     pub(super) journey: Option<Box<super::auto::Journey>>,
+    file_part: Option<Box<(Part, Receipt)>>,
     pub(super) report: Option<super::program::ResultPoint>,
 }
 impl Phase {
@@ -68,6 +73,7 @@ impl Phase {
             repeat_until: None,
             span: None,
             journey: None,
+            file_part: None,
             report: None,
         }
     }
@@ -198,10 +204,13 @@ impl ProductCapture {
                     let metrics = series.finish()?;
                     if let Some(action) = &mut journey {
                         let limited_floor = metrics.limited_floor;
+                        let lags = metrics.receipts.iter().map(|t| t.lag_samples).collect();
+                        let alignment = file::sweep_alignment(&metrics);
                         let mut report = action.accept(self, metrics)?;
                         let following = action.next()?;
                         action.progress(&mut report)?;
                         if limited_floor && matches!(report.kind,23|25|32..=35) { report.gaps |= 32; }
+                        self.phase.file_part = action.accepted_rows().map(|part| file::packet(part, &report, lags, alignment));
                         self.phase.report = Some(report);
                         if let Some(program) = following {
                             series.advance(program, &admission)?;

@@ -73,6 +73,7 @@ void KirinHyphaEditor::chooseMeasureResultFile (std::uint64_t presentation)
     if (! isPost || ! showing || ! observatoryView.acceptsMeasureFilePresentation (presentation)
         || measureFileRequest != 0 || informationBlockedByBlind()) return;
     const auto modeGeneration = observatoryView.measureFileModeGeneration();
+    const bool automatic = observatoryView.autoPresented();
     std::uint64_t request = 0;
     const auto prepared = processorRef.prepareMeasureFile (presentation, request);
     if (prepared != KIRIN_MEASURE_FILE_PREPARED || request == 0)
@@ -91,11 +92,11 @@ void KirinHyphaEditor::chooseMeasureResultFile (std::uint64_t presentation)
     const auto destination = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
         .getNonexistentChildFile (name, ".json", true);
     measureFileChooser = std::make_unique<juce::FileChooser> (
-        hypha::i18n::tr ("Save the measurement result"), destination, "*.json", true);
+        hypha::i18n::tr (automatic ? "Save AUTO as JSON and CSV" : "Save the measurement result"), destination, "*.json", true);
     juce::Component::SafePointer<KirinHyphaEditor> safe (this);
     measureFileChooser->launchAsync (juce::FileBrowserComponent::saveMode
                                        | juce::FileBrowserComponent::canSelectFiles,
-                                    [safe, request, presentation, modeGeneration] (const juce::FileChooser& chooser)
+                                    [safe, request, presentation, modeGeneration, automatic] (const juce::FileChooser& chooser)
     {
         if (safe == nullptr || safe->measureFileRequest != request) return;
         const auto selected = chooser.getResult();
@@ -118,10 +119,11 @@ void KirinHyphaEditor::chooseMeasureResultFile (std::uint64_t presentation)
         }
         const auto result = safe->processorRef.writeMeasureFile (request, presentation, selected);
         if (result == KIRIN_MEASURE_FILE_WRITTEN)
-            safe->showActionNotice ("Measurement result saved locally");
+            safe->showActionNotice (automatic ? "AUTO saved as JSON and CSV" : "Measurement result saved locally");
         else if (result == KIRIN_MEASURE_FILE_STALE)
             safe->showActionNotice ("The displayed measurement is no longer available to save");
         else
-            safe->showActionNotice ("The result could not be saved. Choose a new JSON file");
+            safe->showActionNotice (automatic ? "Check both files and choose a new name for JSON and CSV"
+                                                : "The result could not be saved. Choose a new JSON file");
     });
 }

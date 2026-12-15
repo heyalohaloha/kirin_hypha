@@ -157,21 +157,25 @@ public:
 
     bool measureFilePresented() const noexcept
     {
-        return measurePanelVisible() && displayedMeasureMode != 0 && ! measureDisclosureBlocked && ! measureAbSelected()
+        const auto& a = measurement.automatic;
+        return measurePanelVisible() && (displayedMeasureMode != 0 || (a.run && a.measured > 0 && a.fileToken))
+            && ! measureDisclosureBlocked && ! measureAbSelected()
             && (displayedMeasureMode != 2 || ! hasSelectedPlan() || ! measurement.signal.viewingPlan);
     }
     std::uint64_t measureFileOverflowToken() const noexcept
     {
-        return measureFilePresented() && ! measureFileButton.isVisible() ? measureFileToken : 0;
+        return acceptsMeasureFilePresentation (measureFileToken) && ! measureFileButton.isVisible() ? measureFileToken : 0;
     }
     std::uint64_t measureFileModeGeneration() const noexcept { return measureFileModeRevision; }
     bool acceptsMeasureFilePresentation (std::uint64_t presented) const noexcept
     {
         return presented != 0 && measureFilePresented() && measureFileToken == presented
+            && (displayedMeasureMode != 0 || presented == measurement.automatic.fileToken)
             && measureFileBoundMode == displayedMeasureMode;
     }
     void setMeasureFilePresentation (std::uint64_t presented)
     {
+        if (displayedMeasureMode == 0 && presented != measurement.automatic.fileToken) presented = 0;
         // A still-current result is not a result of the newly displayed mode.
         // Remember the mode of its original presentation even when hidden.
         if (presented != 0 && presented != measureFileModeBoundToken)
@@ -186,7 +190,7 @@ public:
         if (measureFileToken != 0) ++measureFileModeRevision;
         const bool replacing = presented != 0 && measureFileToken != 0;
         measureFileToken = presented;
-        if (replacing) return; // A rolling SOUND value does not change the layout.
+        if (replacing && displayedMeasureMode != 0) return; // A rolling SOUND value does not change the layout.
         if (! measureFileControlReady)
         {
             measureFileControlReady = true;
@@ -195,7 +199,7 @@ public:
             measureFileButton.setComponentID ("measure-save-result");
             measureFileButton.onClick = [this]
             {
-                if (measureFilePresented() && measureFileToken != 0 && onMeasureSaveFile)
+                if (acceptsMeasureFilePresentation (measureFileToken) && onMeasureSaveFile)
                     onMeasureSaveFile (measureFileToken);
             };
         }
@@ -402,17 +406,37 @@ private:
     Button measureFileButton { "Save result", true };
     std::uint64_t measureFileToken {};
     bool measureFileControlReady {};
+    // Share only the existing pager strip. Keep Run and Stop at full size,
+    // including the separate safety prompt and the active POST tail.
+    bool compactAutoSave (juce::Rectangle<int> body) const
+    {
+        const auto w = body.reduced (8).getWidth();
+        return autoPresented() && acceptsMeasureFilePresentation (measureFileToken)
+            && w - measure_face::modeControlWidth (w) < 333 && resultPages (body) > 1;
+    }
     void layoutMeasureFile (juce::Rectangle<int> body, bool available)
     {
         if (! measureFileControlReady) return;
         auto row = body.reduced (8).removeFromTop (26);
         if (measureResponsePresented()) row.removeFromLeft (measure_face::signalActionWidth (row.getWidth()));
         const auto spare = row.getWidth() - measure_face::modeControlWidth (row.getWidth());
-        const bool fits = displayedMeasureMode == 1u ? spare >= 84 : row.getWidth() >= 442;
-        measureFileButton.setBounds (row.removeFromLeft (juce::jmin (105, spare)).reduced (1, 0));
+        const bool autoResult = displayedMeasureMode == 0;
+        const bool compact = compactAutoSave (body);
+        const bool fits = autoResult ? spare >= 333 || compact : displayedMeasureMode == 1u ? spare >= 84 : row.getWidth() >= 442;
+        if (autoResult && fits && ! compact) row.removeFromLeft (228);
+        auto box = row.removeFromLeft (juce::jlimit (0, 105, spare)).reduced (1, 0);
+        if (compact)
+        {
+            const auto layout = measure_face::MeasureLayout (measure_face::MeasureLayout::content (body))
+                                    .inventory (measurement.automatic.rows.size());
+            box = layout.controls.withLeft (layout.rail.getX()).withRight (layout.rail.getRight() - 54).reduced (1, 1);
+        }
+        if (autoResult) measureFileButton.setColour (juce::TextButton::textColourOffId, juce::Colour { 0xffedcf96 });
+        else measureFileButton.removeColour (juce::TextButton::textColourOffId);
+        measureFileButton.setBounds (box);
         measureFileButton.setPresentationContext (presentationContext());
-        measureFileButton.setTooltip (displayedMeasureMode == 1u ? "Save the latest 400 ms as JSON" : "Save result");
-        measureFileButton.setVisible (available && fits && measureFilePresented() && measureFileToken != 0);
+        measureFileButton.setTooltip (autoResult ? "Save AUTO as JSON and CSV" : displayedMeasureMode == 1u ? "Save the latest 400 ms as JSON" : "Save result");
+        measureFileButton.setVisible (available && fits && acceptsMeasureFilePresentation (measureFileToken));
     }
     void layoutMeasureAb (juce::Rectangle<int> body, bool available)
     {

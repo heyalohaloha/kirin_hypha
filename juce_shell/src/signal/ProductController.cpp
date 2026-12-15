@@ -1,6 +1,8 @@
 #include "../PluginProcessor.h"
 #include "HostBuffer.h"
 #include "ProductLevelSeries.h"
+#include "ProductFile.h"
+#include <set>
 #include "ProductToneGroup.h"
 #include "ProductStereoSeries.h"
 #include "ProductMeasurementSeries.h"
@@ -84,91 +86,10 @@ bool sameSelection (const hypha::measure_face::SignalSelection& a, const hypha::
     }
     return true;
 }
-// Publish only committed points of the same physical static sweep.
-// Missing bins are not filled from commanded levels or other runs.
-void exposeStaticSeries (const hypha::measure_face::AutoSnapshot& source,
-                         hypha::measure_face::SignalSnapshot& signal)
-{
-    using namespace hypha::measure_face;
-    signal.results.clear();
-    auto& plan = signal.selection;
-    if (plan.edited || ! plan.locked || ! source.revision) return;
-    const auto* selected = source.lookup (plan.origin);
-    if (! selected || ! sameSelection (plan, selected->selection) || ! selected->trial) return;
-    if (plan.recipeCode == 44) return hypha::signal_product::exposeLoad (source, signal, *selected);
-    if (plan.recipeCode == 23) return hypha::signal_product::spectral::expose (source, signal, *selected);
-    if (plan.recipeCode == 13) return hypha::signal_product::spectral::pinkSeries (source, signal, *selected);
-    if (plan.recipeCode == 10) return hypha::signal_product::measured::roundtrip (source, signal, *selected);
-    if (plan.recipeCode >= 40 && plan.recipeCode <= 42) return hypha::signal_product::measured::residualSeries (source, signal, *selected);
-    if (plan.recipeCode == 11) return hypha::signal_product::measured::levelGrid (source, signal, *selected);
-    if (plan.recipeCode == 19 || plan.recipeCode == 26)
-        return hypha::signal_product::measured::timeSeries (source, signal, *selected);
-    if (plan.recipeCode == 21)
-        return hypha::signal_product::measured::envelopeSeries (source, signal, *selected);
-    if (plan.recipeCode == 25 || plan.recipeCode == 27 || plan.recipeCode == 28 || plan.recipeCode == 30)
-        return hypha::signal_product::measured::harmonicSeries (source, signal, *selected);
-    if (hypha::signal_product::matrix_read::axis (plan.recipeCode))
-        return hypha::signal_product::matrix_read::expose (source, signal, *selected);
-    if (plan.recipeCode != 12)
-    {
-        if (! hypha::signal_product::appendLevelSeries (signal, *selected, source.revision))
-            signal.results.clear();
-        return;
-    }
-    ResultSeries series;
-    series.origin = plan.origin; series.plan = plan.plan;
-    series.trial = selected->trial;
-    series.revision = source.revision;
-    series.metric = Metric::staticDb; series.unit = "dBFS";
-    series.reference = "PRE";
-    const auto hz = plan.segments[plan.focus].hz;
-    series.band = hz == 1000. ? juce::String ("1 kHz") : juce::String (hz, 1) + " Hz";
-    for (const auto& point : source.points)
-    {
-        const auto& s = point.selection;
-        if (s.recipeCode == 18 && ! point.measured && point.trial && point.measuredInput && std::isfinite (*point.measuredInput)
-            && s.origin.run == plan.origin.run && s.plan == plan.plan && s.sampleRate == plan.sampleRate
-            && s.buffer == plan.buffer && s.host == plan.host && s.format == plan.format)
-        {
-            SampleBin missing;
-            missing.x = *point.measuredInput;
-            missing.missingReason = point.varying ? "UNSETTLED" : "NO QUIET REFERENCE";
-            series.bins.push_back (missing);
-            continue;
-        }
-        if (! point.selectable() || s.origin.run != plan.origin.run || s.recipeCode != 12 || s.plan != plan.plan
-            || ! point.measuredInput || ! std::isfinite (*point.measuredInput) || ! point.trial || s.edited
-            || s.sampleRate != plan.sampleRate || s.buffer != plan.buffer || s.host != plan.host || s.format != plan.format
-            || s.segments[s.focus].hz != plan.segments[plan.focus].hz) continue;
-        const double pre = *point.measuredInput;
-        SampleBin bin;
-        bin.x = pre;
-        bin.pre = pre;
-        bin.coherent = true;
-        bin.low = point.low;
-        bin.high = point.high;
-        if (! point.varying)
-        {
-            bin.delta = point.delta;
-            bin.post = pre + point.delta;
-        }
-        else
-        {
-            bin.coherent = false;
-            bin.missingReason = "VARYING";
-        }
-        series.bins.push_back (bin);
-    }
-    std::sort (series.bins.begin(), series.bins.end(), [] (const auto& a, const auto& b) { return a.x < b.x; });
-    if (! selected->measuredInput || series.bins.empty()) return;
-    const auto i = std::find_if (series.bins.begin(), series.bins.end(),
-                                [&] (const auto& b) { return b.x == *selected->measuredInput; });
-    if (i == series.bins.end()) return;
-    series.focus = static_cast<std::size_t> (i - series.bins.begin());
-    series.qualified = true;
-    series.band << hypha::signal_product::measured::transferFit (series);
-    if (series.matches (plan)) signal.results.push_back (std::move (series));
-}
+#include "ProductStaticSeries.h"
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+ #include "ProductAutoExport.h"
+#endif
 }
 void KirinHyphaProcessorBase::serviceProductSignal()
 {
@@ -256,6 +177,12 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             signal.status = result.status;
             result.revision = ++productSnapshotRevision;
             hypha::signal_product::measured::reportTrends (result, point.kind, exposeStaticSeries);
+           #if ! KIRIN_HYPHA_PRE_DISPLAY
+            auto file = takeFilePart (signalMeasureCallback.fileSerial());
+            if (kirin_hypha_auto_accept (measureDisplayOwner, file.release(), point.session, point.ordinal,
+                    point.run, point.plan, point.generation, point.receipt, point.finished) && point.finished)
+                freezeAutoFile (measureDisplayOwner, result, false);
+           #endif
         }
         return;
     }
@@ -363,6 +290,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             result.stage = Stage::complete;
             if (! productPlan->origin.valid() || ! result.lookup (productPlan->origin))
             {
+                result.fileToken = 0;
                 result.run = point.run;
                 result.points = { { observed, point.value, point.low, point.high, true, true, false, varying } };
                 result.measured = result.decided = 1;
@@ -398,6 +326,16 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             return;
         }
     }
+   #if ! KIRIN_HYPHA_PRE_DISPLAY
+    // A brief handoff with no active lease is not evidence of a stop.
+    const bool explicitStop = signalMeasureCallback.takeFileStop();
+    if (result.measured && ! result.fileToken && (explicitStop || state.revoked || ! valid
+        || (present && ! state.started && state.stage == 1 && state.generation != result.run)))
+    {
+        freezeAutoFile (measureDisplayOwner, result, true);
+        if (result.fileToken) result.revision = ++productSnapshotRevision;
+    }
+   #endif
     if (valid && result.stage == Stage::stopped && result.status.startsWith ("PARTIAL ")
         && (! present || (! state.started && ! state.revoked))) return;
     if (valid && result.stage == Stage::complete && (! present || (! state.started && ! state.revoked))) return;
@@ -468,8 +406,22 @@ bool KirinHyphaProcessorBase::requestProductMeasurement (const hypha::measure_fa
         || (! request.automatic && (! request.signal || ! productPlan || productPlan->passive()
                                    || ! sameSelection (*request.signal, *productPlan)))
         || (request.automatic && request.signal)) return false;
+   #if ! KIRIN_HYPHA_PRE_DISPLAY
+    hypha::signal_product::Status before {};
+    const bool first = request.automatic && signalMeasureCallback.inspectCurrent (before)
+        && before.stage == 1 && before.generation == request.generation;
+   #endif
     if (! handleSignalUserAction (hypha::signal_measure::NativeCallback::UserAction::start, request.generation))
         return false;
+   #if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (first)
+    {
+        signalMeasureCallback.takeFileStop();
+        const auto name = pairName();
+        hypha::signal_product::kirin_hypha_auto_begin (measureDisplayOwner, request.generation,
+                                                       name.toRawUTF8(), name.getNumBytesAsUTF8());
+    }
+   #endif
     productRequested = request.generation;
     auto& result = productSnapshot.automatic;
     const bool replay = ! request.automatic && productPlan && productPlan->origin.valid()
@@ -497,7 +449,8 @@ bool KirinHyphaProcessorBase::readProductSnapshots (
 {
     if (! messageThread() || role != Role::Post
         || (productReadRevision == productSnapshot.automatic.revision
-            && (automatic.revision == productReadRevision || ! productSnapshot.automatic.status.startsWith ("PRESS "))))
+            && (automatic.revision == productReadRevision || (! productSnapshot.automatic.fileToken
+                && ! productSnapshot.automatic.status.startsWith ("PRESS ")))))
         return false;
     automatic = productSnapshot.automatic;
     hypha::signal_product::resultLinks (automatic, productSnapshot.upperBounds, exposeStaticSeries);

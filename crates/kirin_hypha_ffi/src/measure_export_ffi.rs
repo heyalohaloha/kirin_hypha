@@ -36,7 +36,7 @@ pub(crate) fn next_measure_token(last: &AtomicU64) -> Option<u64> {
     }
 }
 
-fn next_presentation_id() -> Option<u64> {
+pub(crate) fn next_presentation_id() -> Option<u64> {
     static LAST: AtomicU64 = AtomicU64::new(0);
     next_measure_token(&LAST)
 }

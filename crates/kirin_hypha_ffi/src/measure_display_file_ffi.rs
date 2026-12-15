@@ -1,8 +1,6 @@
 //! U31: one confirmed *local* file write for the currently accepted POST result.
 use super::{KirinMeasureDisplayOwner, MeasureTicket, RunState, SelectedExportError};
-use kirin_measure::{
-    measure_export::ExportError, measure_result_owner::adapter::PrepareExportError,
-};
+use kirin_measure::{measure_export::ExportError, measure_result_owner::adapter::PrepareExportError};
 use std::{ffi::c_void, io};
 
 type LocalWriter = unsafe extern "C" fn(*mut c_void, *const u8, usize) -> u8;
@@ -18,9 +16,7 @@ fn displayed_ticket(owner: &KirinMeasureDisplayOwner) -> Option<MeasureTicket> {
 /// The POST owner must be live and used only on the message thread. A token is
 /// local presentation identity, not a permission to choose a destination.
 #[no_mangle]
-pub unsafe extern "C" fn kirin_hypha_measure_file_presentation(
-    owner: *mut KirinMeasureDisplayOwner,
-) -> u64 {
+pub unsafe extern "C" fn kirin_hypha_measure_file_presentation(owner: *mut KirinMeasureDisplayOwner) -> u64 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let Some(owner) = (unsafe { owner.as_mut() }) else {
             return 0;
@@ -42,13 +38,14 @@ pub unsafe extern "C" fn kirin_hypha_measure_file_presentation_for_mode(
         let Some(owner) = (unsafe { owner.as_mut() }) else {
             return 0;
         };
+        if mode == 0 {
+            return owner.auto_file.token;
+        }
         let source = owner
             .adapter
             .current_result()
             .map(|result| result.document().source);
         use kirin_measure::measure_export::Source;
-        // AUTO is not yet presenting its own accepted recipe output. Its pane
-        // must not adopt whichever individual SOUND / SIGNAL result was last saved.
         if !matches!(
             (mode, source),
             (1, Some(Source::Sound { .. })) | (2, Some(Source::Signal))
@@ -73,8 +70,10 @@ pub unsafe extern "C" fn kirin_hypha_measure_result_time_ms(
         let Some(owner) = (unsafe { owner.as_mut() }) else {
             return 0;
         };
-        if presentation == 0
-            || displayed_ticket(owner).map(|t| owner.files.presentation(t)) != Some(presentation)
+        if presentation != 0 && presentation == owner.auto_file.token {
+            return owner.auto_file.time;
+        }
+        if presentation == 0 || displayed_ticket(owner).map(|t| owner.files.presentation(t)) != Some(presentation)
         {
             return 0;
         }
@@ -118,6 +117,9 @@ pub unsafe extern "C" fn kirin_hypha_measure_file_prepare_checked(
         let Some(owner) = (unsafe { owner.as_mut() }) else {
             return 0;
         };
+        if presentation != 0 && presentation == owner.auto_file.token {
+            return owner.auto_file.prepare(request_out);
+        }
         let Some(ticket) = displayed_ticket(owner) else {
             return 0;
         };
@@ -148,6 +150,9 @@ pub unsafe extern "C" fn kirin_hypha_measure_file_cancel(
         let Some(owner) = (unsafe { owner.as_mut() }) else {
             return 0;
         };
+        if owner.auto_file.take(request_id).is_some() {
+            return 1;
+        }
         owner
             .files
             .take_bridge(request_id)
@@ -188,4 +193,211 @@ pub unsafe extern "C" fn kirin_hypha_measure_file_write(
         }
     }))
     .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod auto_tests {
+    use super::{
+        super::{
+            auto_file::*, kirin_hypha_measure_display_owner_create as create,
+            kirin_hypha_measure_display_owner_destroy as destroy,
+        },
+        *,
+    };
+    use kirin_measure::{
+        measure_auto_grid::GridGainTake,
+        measure_auto_inventory::session::{
+            self, bundle::file::*, Advance, CaptureProof, ObservedMetrics, RunContext,
+        },
+        measure_export::{Plan, SignalKind, Source, Wrapper},
+        measure_presentation::MeasureState,
+        measure_probe_signal::program::resolve_cell,
+        measure_result_owner::{MeasureResultOwner, MeasureRunContext},
+    };
+    use std::num::NonZeroU64 as Id;
+    fn id(value: u64) -> Id {
+        Id::new(value).unwrap()
+    }
+    fn packet() -> *mut c_void {
+        let mut origin = MeasureResultOwner::new().unwrap();
+        let ticket = origin
+            .begin(MeasureRunContext {
+                project_hash: "fixture-project".into(),
+                pre_instance_id: "fixture-pre".into(),
+                post_instance_id: "fixture-post".into(),
+                wrapper: Wrapper::Vst3,
+                sample_rate_hz: 48000,
+                buffer_frames: 256,
+                source: Source::Signal,
+                plan: Plan {
+                    id: "safety-91".into(),
+                    signal: Some(SignalKind::Sweep),
+                    seed: None,
+                    levels_dbfs: vec![-60.],
+                    frequencies_hz: vec![],
+                    step_frames: vec![],
+                    sync_prefix: None,
+                    duration_samples: 9600,
+                    repeats: 1,
+                    delay_samples: None,
+                    calibration_id: None,
+                },
+            })
+            .unwrap();
+        let mut s = session::begin_auto(RunContext {
+            ticket,
+            run: id(8),
+            pair_epoch: id(2),
+            host: "synthetic-host".into(),
+            hypha_version: "1.1.60".into(),
+            project_hash: "fixture-project".into(),
+            pre_instance_id: "fixture-pre".into(),
+            post_instance_id: "fixture-post".into(),
+            os: "fixture-os".into(),
+            daw_version: "fixture-version".into(),
+            wrapper: Wrapper::Vst3,
+            sample_rate: 48000,
+            buffer_frames: 256,
+            calibration: None,
+            delay_samples: 4.,
+        })
+        .unwrap();
+        let mut digest = [0; 32];
+        let mut n = 0;
+        for _ in 0..2 {
+            let r = resolve_cell(s.next_cell().unwrap(), 48000, id(91), 8, 0.)
+                .unwrap()
+                .recipe;
+            let t = s.next_recipe(r.clone()).unwrap();
+            digest = r.program_digest;
+            let mut takes = vec![];
+            let mut evidence = vec![];
+            for _ in 0..r.cell.repeats() {
+                n += 1;
+                takes.push(GridGainTake {
+                    receipt: id(n),
+                    gain_db: 0.0,
+                });
+                evidence.push(CaptureProof {
+                    point: t.point,
+                    receipt: id(n),
+                    plan: id(91),
+                    digest,
+                    first: n as i64 * 50000,
+                    clock: id(24),
+                    epoch: id(31),
+                    frames: r.frames,
+                });
+            }
+            assert_eq!(
+                s.accept(ObservedMetrics {
+                    owner: ticket,
+                    ticket: t,
+                    qualified: true,
+                    takes,
+                    evidence
+                }),
+                Advance::More
+            );
+        }
+        let part = Cursor::default().collect(&s).unwrap();
+        let r = Receipt {
+            session: 8,
+            ordinal: 2,
+            plan_id: 91,
+            pair_epoch: 2,
+            stage_run: 29,
+            last_take: n,
+            digest,
+            kind: 10,
+            qualifier: 0,
+            limited_floor: false,
+            lag_samples: vec![4.; 3],
+            sweep_alignment_samples: None,
+            measured: 2,
+            missing: 0,
+            total: s.counts().1 as u32,
+            finished: false,
+            metrics: vec![Metric {
+                name: "loopback",
+                unit: "samples",
+                value: Some(4.),
+                spread: None,
+                range: None,
+                basis: "raw",
+                state: MeasureState::Measured,
+            }],
+        };
+        Box::into_raw(Box::new((part, r))).cast()
+    }
+
+    type Output = (Vec<u8>, Vec<u8>);
+    unsafe extern "C" fn record(p: *mut c_void, a: *const u8, n: usize, b: *const u8, m: usize) -> u8 {
+        let out = unsafe { &mut *p.cast::<Output>() };
+        out.0 = unsafe { std::slice::from_raw_parts(a, n) }.to_vec();
+        out.1 = unsafe { std::slice::from_raw_parts(b, m) }.to_vec();
+        1
+    }
+    #[test]
+    fn auto_file_is_bound_to_the_first_press_and_one_confirmed_write() {
+        let p = create();
+        assert!(!p.is_null());
+        let mut name = b"Start pair".to_vec();
+        unsafe {
+            kirin_hypha_auto_begin(p, 8, name.as_ptr(), name.len());
+            name.fill(b'X');
+            assert_eq!(kirin_hypha_auto_accept(p, packet(), 8, 2, 29, 91, 2, 5, 0), 0);
+            assert_eq!(kirin_hypha_auto_seal(p, 8, 1), 0);
+            assert_eq!(kirin_hypha_auto_accept(p, packet(), 8, 2, 29, 91, 2, 4, 0), 1);
+            assert_eq!(kirin_hypha_measure_file_presentation_for_mode(p, 0), 0);
+            assert_eq!(kirin_hypha_auto_seal(p, 8, 0), 0);
+            assert_eq!(kirin_hypha_auto_seal(p, 7, 1), 0);
+            assert_eq!(kirin_hypha_auto_curves_begin(p, 8, 1), 1);
+            assert_eq!(sample_curve(p, 5), 0);
+            assert_eq!(kirin_hypha_auto_seal(p, 8, 1), 0);
+            assert_eq!(kirin_hypha_auto_curves_begin(p, 8, 1), 1);
+            assert_eq!(sample_curve(p, 4), 1);
+            let token = kirin_hypha_auto_seal(p, 8, 1);
+            assert_ne!(token, 0);
+            assert_eq!(kirin_hypha_auto_matches(p, token, 8), 1);
+            assert_eq!(kirin_hypha_auto_matches(p, token, 29), 0);
+            assert_eq!(kirin_hypha_auto_matches(p, token + 1, 8), 0);
+            assert_eq!(kirin_hypha_measure_file_presentation_for_mode(p, 0), token);
+            for mode in [1, 2, 3] {
+                assert_eq!(kirin_hypha_measure_file_presentation_for_mode(p, mode), 0);
+            }
+            let time = kirin_hypha_measure_result_time_ms(p, token);
+            assert_ne!(time, 0);
+            let mut out = Output::default();
+            let ctx = std::ptr::addr_of_mut!(out).cast();
+            let a = kirin_hypha_measure_file_prepare(p, token);
+            assert_ne!(a, 0);
+            assert_eq!(kirin_hypha_measure_file_cancel(p, a), 1);
+            assert_eq!(kirin_hypha_measure_auto_write(p, a, Some(record), ctx), 0);
+            let b = kirin_hypha_measure_file_prepare(p, token);
+            assert_ne!(a, b);
+            assert_eq!(kirin_hypha_measure_auto_write(p, b, Some(record), ctx), 1);
+            assert_eq!(kirin_hypha_measure_auto_write(p, b, Some(record), ctx), 0);
+            let data: serde_json::Value = serde_json::from_slice(&out.0).unwrap();
+            assert_eq!(data["pair_name"], "Start pair");
+            assert_eq!(data["measured_at_unix_ms"], time);
+            assert_eq!(data["context"]["run"], 8);
+            assert_eq!(data["reports"]["2"]["stage_run"], 29);
+            assert_eq!(data["stopped"], true);
+            assert_eq!(data["curves"][0]["basis"], "raw");
+            let bins = data["curves"][0]["bins"].as_array().unwrap();
+            assert_eq!(bins[0]["post"], 4.);
+            assert_eq!(bins[0]["state"], "measured");
+            assert_eq!(bins[1]["state"], "low_coherence");
+            assert!(bins[1]["post"].is_null());
+            assert!(out.1.starts_with(b"identity,ordinal,plan"));
+            let pending = kirin_hypha_measure_file_prepare(p, token);
+            kirin_hypha_auto_begin(p, 9, name.as_ptr(), name.len());
+            assert_eq!(kirin_hypha_measure_file_prepare(p, token), 0);
+            assert_eq!(kirin_hypha_measure_auto_write(p, pending, Some(record), ctx), 0);
+            assert_eq!(kirin_hypha_measure_result_time_ms(p, token), 0);
+            assert_eq!(kirin_hypha_auto_accept(p, packet(), 8, 2, 29, 91, 2, 4, 0), 0);
+            destroy(p);
+        }
+    }
 }

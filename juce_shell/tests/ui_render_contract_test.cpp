@@ -97,6 +97,44 @@ int main (int argc, char** argv)
     if (argc == 1 || (argc == 2 && std::string_view (argv[1]) == "--measure-only"))
     {
         hypha::tests::verifyMeasurePanel();
+        using namespace hypha;
+        observatory::View autoView (observatory::Role::post);
+        autoView.setVisible (true);
+        autoView.setDomain (observatory::Domain::measure);
+        measure_face::AutoSnapshot a;
+        a.run = 81; a.measured = 1; a.revision = 3; a.stage = measure_face::SessionStage::complete;
+        autoView.setAutoSnapshot (a);
+        autoView.setMeasureFilePresentation (100);
+        KIRIN_REQUIRE (! autoView.acceptsMeasureFilePresentation (100));
+        for (int i = 0; i < 6; ++i) a.rows.push_back ({ measure_face::MeasureLayout::inventoryTitle (i), {}, {}, {}, {} });
+        a.fileToken = 71;
+        autoView.setAutoSnapshot (a);
+        autoView.setMeasureFilePresentation (71);
+        std::uint64_t offered {};
+        autoView.onMeasureSaveFile = [&] (auto token) { offered = token; };
+        for (int w : { 300, 375, 450, 600, 750, 900 })
+        {
+            autoView.setSize (w, w * 2 / 3);
+            auto* save = dynamic_cast<juce::Button*> (autoView.findChildWithID ("measure-save-result"));
+            KIRIN_REQUIRE (autoView.acceptsMeasureFilePresentation (71) && save);
+            KIRIN_REQUIRE (save->isVisible() != (autoView.measureFileOverflowToken() == 71));
+            if (w == 300 || w == 900) KIRIN_REQUIRE (save->isVisible() && save->isEnabled());
+            if (save->isVisible()) {
+                KIRIN_REQUIRE (autoView.getComponentAt (save->getBounds().getCentre()) == save);
+                save->onClick(); KIRIN_REQUIRE (offered == 71); offered = 0;
+            }
+            if (save->isVisible())
+                for (auto* other : autoView.getChildren())
+                    if (other != save && other->isVisible() && other->getComponentID().startsWith ("measure-"))
+                        KIRIN_REQUIRE (! save->getBounds().intersects (other->getBounds()));
+        }
+        a.run++; a.revision++; a.fileToken = 72; a.stage = measure_face::SessionStage::stopped;
+        autoView.setAutoSnapshot (a);
+        KIRIN_REQUIRE (! autoView.acceptsMeasureFilePresentation (71));
+        autoView.setMeasureFilePresentation (72);
+        KIRIN_REQUIRE (autoView.acceptsMeasureFilePresentation (72));
+        autoView.setMeasureDisclosureBlocked (true);
+        KIRIN_REQUIRE (! autoView.acceptsMeasureFilePresentation (72));
         if (argc == 2) return 0;
     }
     if (argc == 2 && std::string_view (argv[1]) == "--reference-preparation-only")

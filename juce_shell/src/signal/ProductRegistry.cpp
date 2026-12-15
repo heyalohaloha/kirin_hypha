@@ -32,6 +32,7 @@ struct Participant
         Word pre {}, generation {}, plan {}, boundary {}, action {};
         WitnessBank::Epochs epochs {};
     } passed {};
+    FilePart recentFile {}, readFile {};
 };
 struct ProductSignalRegistry
 {
@@ -71,13 +72,15 @@ struct ProductSignalRegistry
                 {
                     const auto post = members.find (pair->postToken);
                     NativeResult result {};
+                    FilePart file;
                     if (post != members.end() && post->second.assignment == pair->prepared.pair.run
-                        && pair->readResult (result) && result.run == post->second.assignment
+                        && pair->readResult (result, file) && result.run == post->second.assignment
                         && result.receipt == pair->prepared.pair.take && result.plan == pair->prepared.pair.plan
                         && result.generation == pair->prepared.pair.generation && pair->live())
                     {
                         auto& member = post->second;
                         member.recent = result;
+                        member.recentFile = std::move (file);
                         // A terminal AUTO report can only cross the handoff
                         // after the last safety stage and an uninterrupted
                         // verified route. A missing observation (CPU timing,
@@ -360,6 +363,7 @@ std::uint32_t readResult (Word token, NativeResult* out, std::uint32_t size) noe
         if (it == r.members.end() || ! it->second.identity.post || ! it->second.recent.receipt) return 0;
         *out = it->second.recent;
         it->second.recent = {};
+        it->second.readFile = std::move (it->second.recentFile);
         return 1;
     }));
 }
@@ -375,6 +379,16 @@ const SignalBridgeV1 api {
     registerEndpoint, preparePair, acquireTrial, publish, process<float>, process<double>,
     control, revoke, detach, collectRetired, witnessIndex, readResult, observeInput
 };
+}
+FilePart takeFilePart (Word serial) noexcept
+{
+    FilePart output;
+    locked ([&] (auto& r) -> Word {
+        const auto it = r.members.find (serial);
+        if (it != r.members.end() && it->second.identity.post) output = std::move (it->second.readFile);
+        return 1;
+    });
+    return output;
 }
 }
 extern "C" HYPHA_SIGNAL_EXPORT const hypha::signal_product::SignalBridgeV1*

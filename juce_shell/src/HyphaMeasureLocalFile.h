@@ -31,4 +31,39 @@ inline std::uint8_t writeNewJson (void* context, const std::uint8_t* bytes, std:
     }
     catch (...) { return 0; }
 }
+
+// Both siblings must be fully staged before either final name appears.
+// Install without replacement, even after the chooser's last check. If a
+// concurrent creator wins the second name, report failure; never unlink
+// an already visible path that may now belong to somebody else.
+inline std::uint8_t writeNewAuto (void* context, const std::uint8_t* json, std::size_t n,
+                                  const std::uint8_t* csv, std::size_t m) noexcept
+{
+    if (! context || ! json || ! csv || ! n || ! m) return 0;
+    try
+    {
+        const auto& file = *static_cast<const juce::File*> (context);
+        const auto vacant = [] (const juce::File& f) {
+            return ! f.exists() && ! f.isSymbolicLink() && storage::write_guard::permitMutation (f);
+        };
+        if (file == juce::File {} || ! file.hasFileExtension ("json") || ! file.getParentDirectory().isDirectory()) return 0;
+        const auto table = file.withFileExtension ("csv");
+        if (! vacant (file) || ! vacant (table)) return 0;
+        const auto a = storage::temporarySibling (file), b = storage::temporarySibling (table);
+        if (a == b || ! vacant (a) || ! vacant (b)) return 0;
+        juce::TemporaryFile first (file, a), second (table, b);
+        const auto stage = [] (const juce::File& tmp, const std::uint8_t* bytes, std::size_t length) {
+            {
+                juce::FileOutputStream stream (tmp);
+                if (! stream.openedOk() || ! stream.write (bytes, length)) return false;
+                stream.flush();
+                if (stream.getStatus().failed()) return false;
+            }
+            return tmp.existsAsFile() && ! tmp.isSymbolicLink() && static_cast<std::uint64_t> (tmp.getSize()) == length;
+        };
+        return stage (a, json, n) && stage (b, csv, m) && vacant (file) && vacant (table)
+            && installWithoutReplace (a, file) && vacant (table) && installWithoutReplace (b, table) ? 1 : 0;
+    }
+    catch (...) { return 0; }
+}
 }

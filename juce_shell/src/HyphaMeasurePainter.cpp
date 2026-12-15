@@ -379,30 +379,7 @@ void paintSound (juce::Graphics& g, juce::Rectangle<int> panel,
 }
 
 }
-void attachControls (juce::Component& view, juce::TextButton& a, juce::TextButton& s, juce::TextButton& g)
-{
-    a.setComponentID ("measure-auto"); s.setComponentID ("measure-sound"); g.setComponentID ("measure-signal");
-    for (auto* b : { &a, &s, &g })
-    {
-        b->setRadioGroupId (24016, juce::dontSendNotification);
-        b->setClickingTogglesState (true);
-        b->onClick = [&view] { view.repaint(); };
-        view.addChildComponent (*b);
-    }
-    a.setToggleState (true, juce::dontSendNotification);
-}
-
-void layoutControls (juce::Rectangle<int> body, bool visible, juce::TextButton& a, juce::TextButton& s, juce::TextButton& g)
-{
-    auto row = body.reduced (8).removeFromTop (26);
-    row = row.removeFromRight (modeControlWidth (row.getWidth()));
-    const auto width = row.getWidth() / 3;
-    for (auto* b : { &a, &s, &g })
-    {
-        b->setBounds (row.removeFromLeft (width).reduced (1, 0));
-        b->setVisible (visible);
-    }
-}
+#include "HyphaMeasureModeControls.h"
 
 void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signal,
             const presentation::Context& context, const juce::String& caption,
@@ -437,7 +414,7 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     const auto& view = session != nullptr ? *session : empty;
     if (! disclosureBlocked && mode == Mode::automatic)
     {
-        actions.removeFromLeft (228);
+        actions.removeFromLeft (resultCanBeSaved && actions.getWidth() >= 333 ? 338 : 228);
         if (view.disabledReason.isNotEmpty() && ! view.active())
             drawLabel (g, context, TextRole::status, i18n::tr (view.disabledReason),
                        actions, juce::Justification::centredLeft, 2);
