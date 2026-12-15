@@ -1,4 +1,6 @@
 #include "u07q/Authority.h"
+#include <cstring>
+#include <iostream>
 
 static bool recoveredOutput (unsigned why, bool changedPair)
 {
@@ -110,6 +112,97 @@ static bool recoveredOutput (unsigned why, bool changedPair)
         && cycle (true, true) == KIRIN_SIGNAL_RT_PASSIVE && api.trial_reclaimed (owner);
 }
 
+// Through the actual U07Q provider, with independent synthetic A, B and M.
+// M's deliberately altered level below isn't a compressor emulation.
+static bool toneCrossing (bool hostZero, float scaleM)
+{
+    using namespace hypha;
+    using namespace hypha::u07q;
+    const std::string row = R"({"os_build":"macOS 22C1","architecture":"x86_64","executable":"REAPER",
+        "host_version":"7 / build 9","wrapper":2,"rate_hz":48000,"frames":512,
+        "buffer_frames":512,"precision":32,"channels":2})";
+    const auto json = R"({"project":"project","pre_id":"first","post_id":"second","tone":true,"peak_dbfs":-20,"clock_source":4,"pin":)"
+        + row + R"(,"pre":)" + row + R"(,"post":)" + row + "}";
+    std::unique_ptr<Session, decltype (api.destroy)> session (
+        api.create (reinterpret_cast<const std::uint8_t*> (json.data()), json.size(), 1, 1, 3, 8, 9),
+        api.destroy);
+    if (! session) return false;
+    const auto run = makeRun (session.get(), {1, 1, 3, 4, 1, 1}, 1);
+    if (! run) return false;
+    auto* owner = run->owner.get();
+    auto* prePort = api.trial_pre (owner);
+    auto* postPort = api.trial_post (owner);
+    KirinSignalRtFacts facts {};
+    facts.route_plan = facts.route_prepare_epoch = facts.clock_id = facts.clock_epoch = 1;
+    facts.exact_pair = 3; facts.frames = facts.buffer_frames = 512; facts.rate_hz = 48000;
+    facts.wrapper = 2; facts.precision = 32; facts.channels = 2;
+    facts.transport = facts.recording = facts.offline = facts.bypassed = 1;
+    facts.peak_valid = facts.position_valid = 1;
+    facts.render_source = KIRIN_HYPHA_CLOCK_STOPPED_PAIR;
+    constexpr std::int64_t overlap = 227840;
+    constexpr unsigned crossing = 512 + 4096 + 24;
+    facts.render_position = overlap - 101 * 512;
+    facts.callback_ns = 1;
+    std::vector<float> a, b;
+    const float* m = nullptr;
+    std::size_t count = 0;
+    std::int64_t origin = 0;
+    unsigned afterCapture = 0;
+    for (unsigned i = 0; i < 800; ++i)
+    {
+        float left[512] {}, right[512] {}, postInput[1024] {};
+        std::uint32_t written = 0;
+        facts.prepare_epoch = 8;
+        facts.callback_ns += 10666666;
+        facts.render_position += 512;
+        api.pre_rt_block (prePort, &facts, left, right, &written);
+        if (i == 100 && ! api.trial_start (owner, 1, 1500)) return false;
+        if (i == 109)
+        {
+            if (facts.render_position != overlap + 4608 || written != 512
+                || ! (left[24] > 0.f && left[24] < 1.e-17f && right[24] == left[24])
+                || ! (left[23] > 1.e-7f && left[25] < -1.e-7f)) return false;
+            std::uint32_t bits {};
+            std::memcpy (&bits, &left[24], sizeof bits);
+            std::cout << "Sine index 24, PRE table 4120, overlap 4632: " << left[24]
+                      << " bits " << std::hex << bits << std::dec << '\n';
+            if (hostZero) left[24] = right[24] = 0.f;
+        }
+        for (int frame = 0; frame < 512; ++frame)
+        {
+            if (i >= 100) { a.push_back (left[frame]); a.push_back (right[frame]); }
+            postInput[frame * 2] = left[frame] * scaleM;
+            postInput[frame * 2 + 1] = right[frame] * scaleM;
+        }
+        facts.prepare_epoch = 9;
+        ++facts.callback_ns;
+        const auto status = api.post_rt_block (postPort, &facts, postInput, left, right);
+        if (status & KIRIN_SIGNAL_RT_CAPTURED) facts.capture_offset += 512;
+        if (i >= 100)
+            for (int frame = 0; frame < 512; ++frame)
+            { b.push_back (left[frame]); b.push_back (right[frame]); }
+        api.trial_service (owner);
+        const auto polled = api.poll (session.get(), &m, &count, &origin);
+        if (! polled) return false;
+        if (polled == 2 && ++afterCapture == 3 && ! api.trial_release_tail (owner)) return false;
+        if (api.trial_reclaimed (owner)) break;
+    }
+    if (! api.trial_reclaimed (owner) || ! m || origin != overlap || count <= 2 * crossing
+        || count > a.size() || (hostZero && (a[2 * crossing] != 0 || a[2 * crossing + 1] != 0))) return false;
+    for (std::size_t i = 0; i < count; ++i)
+        if (m[i] != a[i] * scaleM) return false;
+    if (scaleM != 1.f && m[2 * (crossing - 1)] == a[2 * (crossing - 1)]) return false;
+    TapAudit audit;
+    const auto verdict = concludeWithAudit (session.get(), owner, a.data(), b.data(), a.size(),
+        origin, origin + static_cast<std::int64_t> (a.size() / 2), &audit);
+    std::cout << "hostZero=" << hostZero << " M scale=" << scaleM << " verdict=" << +verdict
+              << " A/B state=" << audit.state << ", frame=" << audit.frame
+              << ", channel=" << audit.channel << ", zeroSignChanges=" << audit.zeroSignChanges << '\n';
+    return audit.zeroSignChanges == 0 && (hostZero
+        ? verdict == 0 && audit.state == 3 && audit.frame == crossing && audit.channel == 0
+        : verdict == 1 && audit.state == 4);
+}
+
 // Exercise the actual DLL/dylib and Rust ABI without a host or an audio device.
 int main()
 {
@@ -162,5 +255,6 @@ int main()
         if (! recoveredOutput (why, false)) return 20 + static_cast<int> (why);
     if (! recoveredOutput (14, true)) return 40;
     if (! recoveredOutput (1, true)) return 41; // A7: generic revocation, not a resumable host interruption
+    if (! toneCrossing (false, 1.f) || ! toneCrossing (false, .5f) || ! toneCrossing (true, 1.f)) return 42;
     return 0;
 }
