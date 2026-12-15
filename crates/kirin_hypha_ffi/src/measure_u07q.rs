@@ -22,6 +22,13 @@ use std::{
     time::Duration,
 };
 
+/// # Safety
+/// Only the one native control thread may read this live, pinned owner.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_u07q_pre_stop_ack(owner: *const KirinSignalTrialOwner) -> u8 {
+    u8::from(unsafe { owner.as_ref() }.is_some_and(KirinSignalTrialOwner::interrupted_pre_stop_ack))
+}
+
 #[path = "measure_u07q_taps.rs"]
 mod taps;
 pub use taps::*;

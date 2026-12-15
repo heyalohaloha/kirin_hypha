@@ -159,6 +159,18 @@ public:
             && trial->lifetime->publishedTogether.load (std::memory_order_acquire) ? trial->uiGeneration : 0;
     }
 
+   #if defined (KIRIN_HYPHA_U07Q)
+    bool ownsQualificationRelease (const KirinSignalTrialOwner* owner, std::uint64_t run,
+                                    std::uint64_t generation) noexcept
+    {
+        auto trial = commands.borrowControl();
+        return owner && run && generation && trial != nullptr && trial->postSide
+            && trial->uiGeneration == generation && trial->receiptBinding.run == run
+            && trial->lifetime->owner.get() == owner
+            && trial->lifetime->publishedTogether.load (std::memory_order_acquire);
+    }
+   #endif
+
     bool controlReady() noexcept
     {
         auto trial = commands.borrowControl();

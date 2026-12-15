@@ -1,5 +1,7 @@
 #include "Controller.h"
 #include "../AtomicFile.h"
+#include "../PluginProcessor.h"
+#include "../HyphaLanguage.h"
 #include <algorithm>
 #include <juce_cryptography/juce_cryptography.h>
 
@@ -123,6 +125,13 @@ void describe (Run& run, juce::DynamicObject& data)
         data.setProperty ("relative_ticket", juce::int64 (run.relative.ticket));
         data.setProperty ("relative_base", juce::int64 (run.relative.base));
     }
+    if (run.needsInterruptedTail())
+    {
+        data.setProperty ("interrupted_release_only", true);
+        data.setProperty ("interrupted_release_pre_stopped", run.interruptedTail.preStopped.load());
+        data.setProperty ("interrupted_release_pair_lost", run.interruptedTail.pairLost.load());
+        data.setProperty ("interrupted_release_proved", run.releasedAt.load() != 0);
+    }
     data.setProperty ("fault_callback_ns", juce::int64 (run.interruptedAt.load()));
     const auto blocked = run.firstBlockedPre.load();
     if (blocked != UINT64_MAX) data.setProperty ("first_blocked_pre_frame", juce::int64 (blocked));
@@ -130,6 +139,53 @@ void describe (Run& run, juce::DynamicObject& data)
     data.setProperty ("last_mute_callback_ns", juce::int64 (run.lastMute.load()));
     data.setProperty ("mute_end_frame", juce::int64 (run.muteEnd.load()));
 }
+}
+
+juce::String Controller::interruptionStatus (Run& run, Word time)
+{
+    if (run.releasedAt.load())
+        return "U07Q | " + i18n::tr ("Output released. This take was interrupted; prepare a new series.");
+    if (run.interruptedTail.pairLost.load())
+        return "U07Q | " + i18n::tr ("Original connection lost. Keep the test isolated; output release is unverified.");
+    if (! run.interruptedTail.preStopped.load() && interruptedPreStopAck (run.owner.get()) != 0)
+        run.interruptedTail.preStopped.store (true);
+    if (! run.interruptedTail.ready (time))
+        return "U07Q | " + i18n::tr ("Stop playback, recording or render. Keep the original connection and wait for quiet.");
+    return "U07Q | " + i18n::tr ("Quiet confirmed. Press Release; if output remains held, press again after quiet.");
+}
+
+void Controller::serviceInterruptedRelease()
+{
+    std::lock_guard<std::mutex> guard (registry().lock);
+    const auto& run = self.assigned;
+    if (self.side.load() == post && run && ! run->finished
+        && (run->needsInterruptedTail() || run->interruptedTail.pairLost.load()))
+        message = interruptionStatus (*run, callbackStartNanos());
+}
+
+bool Controller::release (KirinHyphaProcessorBase& processor, signal_measure::NativeCallback& callback,
+                          Word generation) noexcept
+{
+    using Action = signal_measure::NativeCallback::UserAction;
+    std::lock_guard<std::mutex> guard (registry().lock);
+    const auto& pin = self.assigned;
+    if (! pin || generation == 0 || callback.currentUserGeneration() != generation) return false;
+    auto& run = *pin;
+    if (! run.failed.load()) return callback.userAction (Action::releaseQuietTail, 0);
+    local_blind::ExactPairBinding current;
+    if (! processor.localBlindPairBinding (current) || ! (current == pair))
+    {
+        run.abort (3);
+        return false;
+    }
+    if (run.interruptedTail.pairLost.load()) return false;
+    if (! run.needsInterruptedTail()) return callback.userAction (Action::releaseQuietTail, 0);
+    if (! started || run.relative.ticket != run.binding.run || ! callback.ownsPostOutput() || run.releasedAt.load()
+        || ! callback.ownsQualificationRelease (run.owner.get(), run.binding.run, generation)
+        || ! run.interruptedTail.ready (callbackStartNanos())) return false;
+    // The existing one-shot still needs another exact, quiet POST block. A
+    // press consumed on a bad block is not saved for another route or interval.
+    return callback.userAction (Action::releaseQuietTail, 0);
 }
 
 void Controller::publicationFailed (Run& run)
@@ -175,7 +231,8 @@ void Controller::finish()
         if (previous.valid()) previous.wait();
         const auto verdict = job.write();
         return Result { std::move (job.session), verdict, generation, job.pin->binding.plan,
-                        job.committedEnd, job.pin->relative.project.load(), job.stage };
+                        job.committedEnd, job.pin->relative.project.load(), job.stage,
+                        job.pin->needsInterruptedTail() && job.pin->releasedAt.load() != 0 };
     });
 }
 
@@ -299,6 +356,7 @@ void Controller::collectReport()
     if (! verdict) stage = 0;
     message = verdict == 2 ? "U07Q | 3 repeats saved. Review required"
             : verdict == 1 ? "U07Q | Saved. Prepare next"
-            : "U07Q | Incomplete. Check evidence";
+            : result.interruptedReleased ? "U07Q | " + i18n::tr ("Output released. This take was interrupted; prepare a new series.")
+                                         : juce::String ("U07Q | Incomplete. Check evidence");
 }
 }

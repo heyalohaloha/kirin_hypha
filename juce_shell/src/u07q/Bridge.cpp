@@ -5,6 +5,7 @@ namespace hypha::u07q
 {
 extern U07Q_API decltype (&kirin_u07q_conclude_with_audit) const concludeWithAudit
     = kirin_u07q_conclude_with_audit;
+extern U07Q_API decltype (&kirin_u07q_pre_stop_ack) const interruptedPreStopAck = kirin_u07q_pre_stop_ack;
 
 extern U07Q_API const Api api {
     kirin_u07q_create, kirin_u07q_prepare, kirin_u07q_poll, kirin_u07q_conclude, kirin_u07q_destroy,

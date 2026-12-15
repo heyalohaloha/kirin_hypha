@@ -64,6 +64,11 @@ impl SignalPostStopControl {
         Ok(())
     }
 
+    #[cfg(feature = "u07q")]
+    pub(super) fn has_pre_stop(&self) -> bool {
+        self.signals.pre_stop.load(Ordering::Acquire) != 0
+    }
+
     /// The explicit user release is tentative: a new exact, still-muted
     /// POST callback must itself confirm that the tail is quiet.
     pub fn request_quiet_release(&self) -> bool {

@@ -16,10 +16,12 @@ class Controller
 public:
     ~Controller();
     void service (KirinHyphaProcessorBase&, signal_measure::NativeCallback&);
+    void serviceInterruptedRelease();
     juce::String action (KirinHyphaProcessorBase&, int);
     juce::String status() const { return message; }
     bool ready() const noexcept;
     bool start (KirinHyphaProcessorBase&, signal_measure::NativeCallback&, Word);
+    bool release (KirinHyphaProcessorBase&, signal_measure::NativeCallback&, Word) noexcept;
     void stop() noexcept
     {
         cancellations.fetch_add (1);
@@ -49,6 +51,20 @@ public:
                 run.callbackFailed (reason, now, side, format, audio.getNumChannels(), kind, before);
             };
             if (fault) fail (fault, FailureKind::host);
+            if (run.needsInterruptedTail())
+            {
+                if (fault || ! isolate || run.releasedAt.load() || run.relative.ticket != run.binding.run
+                    || format.epoch != expected.epoch || ! format.same (expected)
+                    || audio.getNumChannels() != format.channels || ((side == post) != postSide))
+                { run.interruptedTail.invalidate(); return; }
+                bool quiet = true;
+                if (side == post)
+                    for (int ch = 0; ch < audio.getNumChannels() && quiet; ++ch)
+                        for (int i = 0; i < audio.getNumSamples() && quiet; ++i)
+                            quiet = std::abs (audio.getSample (ch, i)) < 1.0e-5f;
+                run.interruptedTail.observe (side, clock, format, now, quiet);
+                return; // neither carry on collecting nor extend the interrupted measurement
+            }
             if (run.havePosition[side] && clock.positionSamples != run.stoppedPosition[side])
                 fail (17, FailureKind::position);
             run.stoppedPosition[side] = clock.positionSamples;
@@ -123,10 +139,12 @@ public:
             if (outcome.postCleared)
             {
                 run->lastMute.store (now);
-                run->muteEnd.store (end);
+                if (! run->needsInterruptedTail()) run->muteEnd.store (end);
             }
             else if (self.side.load() == post && run->lastMute.load())
             {
+                if (run->interruptedTail.pairLost.load()
+                    || (run->needsInterruptedTail() && run->interruptedTail.usedPost.load() != now)) return;
                 Word unset = 0;
                 run->releasedAt.compare_exchange_strong (unset, now);
             }
@@ -171,6 +189,7 @@ private:
         Word generation, plan, closed;
         std::int64_t project;
         unsigned stage;
+        bool interruptedReleased;
     };
     std::future<Result> pending;
     std::future<void> partial;
@@ -184,6 +203,7 @@ private:
     bool savedInterruption = false;
     void snapshotInterruption (Run&);
     void publicationFailed (Run&);
+    juce::String interruptionStatus (Run&, Word);
     void finish();
     void monitor (KirinHyphaProcessorBase&, Run&, Word);
     bool attach (signal_measure::NativeCallback&, Run&);

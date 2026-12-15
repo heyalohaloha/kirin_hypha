@@ -19,16 +19,18 @@ public:
     {
         // After quiet release POST no longer calls observe. A further PRE
         // callback before control reclamation must not open a new interval.
-        if (run.releasedAt.load()) return false;
+        if (run.releasedAt.load() || run.interruptedTail.pairLost.load()) return false;
         if (post != isPost || ! reported.load (std::memory_order_acquire))
         { run.abort(); return false; }
         // A revoked run may only furnish fresh facts for POST quiet release.
         if (run.relative.ticket)
         {
-            if (run.relative.ticket != run.binding.run || ! run.relative.qualified.load()
-                || clockId != run.binding.plan || epoch != run.binding.preparation
-                || (! post && run.failed.load())
-                || ! run.relative.stamps[post ? 1 : 0].take (clock.callbackNanos, out.position))
+            const bool valid = run.relative.ticket == run.binding.run && run.relative.qualified.load()
+                && clockId == run.binding.plan && epoch == run.binding.preparation && (post || ! run.failed.load());
+            const bool stamped = valid && (run.needsInterruptedTail()
+                ? post && run.interruptedTail.take (clock.callbackNanos, out.position)
+                : run.relative.stamps[post ? 1 : 0].take (clock.callbackNanos, out.position));
+            if (! stamped)
             { run.abort(); return false; }
             out.source = KIRIN_HYPHA_CLOCK_STOPPED_PAIR;
         }

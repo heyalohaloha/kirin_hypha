@@ -357,6 +357,59 @@ int main()
     if (outcome != Step::invalid || workerDetail.kind != FailureKind::worker
         || workerDetail.before.sameWorker != 0 || workerDetail.before.expected != tapA
         || workerDetail.before.last != start || workerDetail.before.sameRole != 0) return 65;
+    // Release-only clock: a new frozen REAPER position is allowed after
+    // interruption, but neither one role nor old evidence can authorize it.
+    const auto recover = [&] (unsigned defect) {
+        Run run;
+        run.relative.ticket = run.binding.run = 27;
+        run.binding.plan = run.binding.epoch = 1;
+        run.relative.qualified.store (true);
+        if (defect == 0)
+            run.callbackFailed (14, start, pre, base, 2, FailureKind::host);
+        else if (defect == 1 || defect == 10)
+        {
+            Previous before;
+            before.expected = defect == 1 ? post : pre;
+            run.callbackFailed (8, start, tapB, base, 2, FailureKind::order, &before);
+        }
+        else run.callbackFailed (defect % 2 ? 11 : 12, start, post, base, 2, FailureKind::host);
+        if (defect == 10) return ! run.needsInterruptedTail();
+        if (! run.needsInterruptedTail() || run.reason.load() == 0) return false;
+        auto& tail = run.interruptedTail;
+        tail.preStopped.store (defect != 2);
+        tail.pairLost.store (defect == 3);
+        auto observation = stopped;
+        observation.positionSamples += 4096; // do not reuse the aborted project position
+        std::int64_t found = -1;
+        Word lastPost = 0;
+        const std::array<Side, count> order { pre, tapA, post, tapB };
+        for (unsigned n = 0; n <= 52; ++n)
+            for (unsigned k = 0; k < order.size(); ++k)
+            {
+                const auto side = order[k];
+                const auto tick = start + 1 + n * 10000000 + k * 500;
+                observation.callbackNanos = tick;
+                if (defect == 4 && side == tapA) continue;
+                if (defect == 5 && n == 31) ++observation.positionSamples;
+                if (defect == 6 && side == post) observation.playing = true;
+                tail.observe (side, observation, base, tick, defect != 7);
+                observation.playing = false;
+                if (side == post)
+                {
+                    if (n < 50 && tail.take (tick, found)) return false;
+                    lastPost = tick;
+                }
+            }
+        if (defect == 8) tail.invalidate(); // lost format observed after last good stamp
+        if (defect == 9) ++lastPost; // a different callback cannot borrow a stamp
+        if (defect <= 1 || defect == 11 || defect == 12)
+            return tail.ready (lastPost) && tail.take (lastPost, found)
+                && found == 52 * 480 && ! tail.take (lastPost, found)
+                && ! tail.ready (lastPost + InterruptedTail::freshness);
+        return ! tail.take (lastPost, found);
+    };
+    for (unsigned defect = 0; defect <= 12; ++defect)
+        if (! recover (defect)) return 66 + static_cast<int> (defect);
    #endif
     return 0;
 }

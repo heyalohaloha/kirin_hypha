@@ -37,6 +37,7 @@ std::uint8_t kirin_u07q_conclude (Session*, KirinSignalTrialOwner*, const float*
                                  std::size_t, std::int64_t, std::int64_t);
 std::uint8_t kirin_u07q_conclude_with_audit (Session*, KirinSignalTrialOwner*, const float*, const float*,
                                             std::size_t, std::int64_t, std::int64_t, TapAudit*);
+std::uint8_t kirin_u07q_pre_stop_ack (const KirinSignalTrialOwner*);
 void kirin_u07q_destroy (Session*);
 }
 
@@ -67,6 +68,7 @@ struct Api
 extern U07Q_API const Api api;
 // A separate symbol prevents a new client from indexing past an old API table.
 extern U07Q_API decltype (&kirin_u07q_conclude_with_audit) const concludeWithAudit;
+extern U07Q_API decltype (&kirin_u07q_pre_stop_ack) const interruptedPreStopAck;
 
 enum Side : unsigned { pre, post, tapA, tapB, count };
 
@@ -286,9 +288,12 @@ struct RelativeCycle
     }
 };
 
+#include "InterruptedTail.h"
+
 struct Run
 {
     RelativeCycle relative;
+    InterruptedTail interruptedTail;
     receipts::Binding binding {};
     std::shared_ptr<receipts::Exchange> exchange;
     std::shared_ptr<KirinSignalTrialOwner> owner;
@@ -311,6 +316,11 @@ struct Run
     std::atomic<bool> failurePublished { false };
     void abort (Word why = 1, Word when = 0, const Failure& detail = {}) noexcept
     {
+        if (why == 3)
+        {
+            interruptedTail.pairLost.store (true);
+            interruptedTail.invalidate();
+        }
         Word empty = 0;
         if (reason.compare_exchange_strong (empty, why))
         {
@@ -319,6 +329,17 @@ struct Run
             failurePublished.store (true, std::memory_order_release);
         }
         failed.store (true);
+    }
+    bool needsInterruptedTail() const noexcept
+    {
+        if (! relative.ticket || ! failed.load()) return false;
+        const auto why = reason.load();
+        if (why == 11 || why == 12 || why == 13 || why == 14) return true;
+        // A host bypass can skip POST entirely. Recognize the exact missing-
+        // POST shape without labelling all order faults as bypass.
+        return why == 8 && failurePublished.load (std::memory_order_acquire)
+            && firstFailure.kind == FailureKind::order
+            && firstFailure.before.expected == post && firstFailure.actual == tapB;
     }
     void preparationChanged (unsigned role, Word pinned, Word observed, Word when) noexcept
     {

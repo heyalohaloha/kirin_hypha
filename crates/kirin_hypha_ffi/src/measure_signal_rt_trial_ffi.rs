@@ -34,6 +34,11 @@ impl KirinSignalTrialOwner {
         self.returned_pre.take()
     }
 
+    #[cfg(feature = "u07q")]
+    pub(super) fn interrupted_pre_stop_ack(&self) -> bool {
+        self.control.stopped && self.control.post_control.has_pre_stop()
+    }
+
     fn service(&mut self) {
         self.control.service_real_mute();
         if !self.pre_reclaimed {

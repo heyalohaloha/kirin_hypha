@@ -238,6 +238,8 @@ bool KirinHyphaProcessorBase::handleSignalUserAction (
     }
    #if defined (KIRIN_HYPHA_U07Q)
     if (action == Action::stop) qualification.stop();
+    if (action == Action::releaseQuietTail)
+        return qualification.release (*this, signalMeasureCallback, expectedGeneration);
    #endif
     // Stop/release requests are allowed even while our output is held.
     return signalMeasureCallback.userAction (action, 0);
@@ -270,6 +272,7 @@ void KirinHyphaProcessorBase::timerCallback()
     // PRE variants also observe the shared reclaim and retire their own slot.
    #if defined (KIRIN_HYPHA_U07Q)
     qualification.service (*this, signalMeasureCallback);
+    if (role == Role::Post) qualification.serviceInterruptedRelease();
    #else
     if (signalMeasureCallback.hasPrepared()) signalMeasureCallback.serviceOwner();
    #endif

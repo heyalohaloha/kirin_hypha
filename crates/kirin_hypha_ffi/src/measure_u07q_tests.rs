@@ -69,6 +69,7 @@ fn press_requires_real_post_then_stop_preserves_the_quiet_fence() {
         let owner = kirin_u07q_prepare(session, 1);
         assert!(!owner.is_null());
         assert!(kirin_u07q_prepare(session, 2).is_null());
+        assert_eq!(kirin_u07q_pre_stop_ack(owner), 0);
         let pre = kirin_hypha_signal_trial_pre(owner);
         let post = kirin_hypha_signal_trial_post(owner);
         assert_eq!(kirin_hypha_signal_trial_start(owner, 1, 1500), 0);
@@ -76,7 +77,7 @@ fn press_requires_real_post_then_stop_preserves_the_quiet_fence() {
         let mut audio = [-0.0f32; 256];
         let input = [0.0f32; 256];
         let mut written = 0;
-        for i in 0..106 {
+        for i in 0..111 {
             f.callback_ns += 5_333_333;
             f.render_position += 256;
             f.prepare_epoch = 8;
@@ -103,6 +104,9 @@ fn press_requires_real_post_then_stop_preserves_the_quiet_fence() {
             }
             f.prepare_epoch = 9;
             f.callback_ns += 1;
+            if i == 104 {
+                f.exact_pair += 1;
+            }
             let r = kirin_hypha_signal_post_rt_block(
                 post,
                 &f,
@@ -110,6 +114,9 @@ fn press_requires_real_post_then_stop_preserves_the_quiet_fence() {
                 audio.as_mut_ptr(),
                 ptr::null_mut(),
             );
+            if i == 104 {
+                f.exact_pair -= 1;
+            }
             if i < 100 {
                 assert_eq!(r, PASSIVE);
             }
@@ -118,11 +125,12 @@ fn press_requires_real_post_then_stop_preserves_the_quiet_fence() {
                 assert!(audio.iter().all(|&x| x.to_bits() == 0));
                 f.capture_offset += 256;
             }
-            if i == 102 {
+            if (102..=106).contains(&i) {
                 assert_eq!(r & 3, TAIL_ACTIVE);
             }
             kirin_hypha_signal_trial_service(owner);
-            if i == 103 {
+            if i == 103 || i == 107 {
+                assert_eq!(kirin_u07q_pre_stop_ack(owner), 1);
                 assert_eq!(kirin_hypha_signal_trial_release_tail(owner), 1);
             }
         }
