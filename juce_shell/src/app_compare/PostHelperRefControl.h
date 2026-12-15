@@ -28,6 +28,7 @@ struct PostAppSnapshot
     bool twoMix = true, matchPaused = false;
     bool awaitingAOutput = false; // a display hint, never affirmative output evidence
     bool monitorLimited = false; // applies only to the current observed APP output
+    std::uint8_t dawTicks = 0, appTicks = 0; // accepted 100 ms windows, not present input flags
 };
 
 constexpr PostAppSnapshot::Phase presentPostAppPhase(PostHelperLifecycle::Phase phase,

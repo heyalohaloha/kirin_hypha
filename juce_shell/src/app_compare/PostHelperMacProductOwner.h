@@ -286,7 +286,12 @@ private:
         {
             snapshot.selectedName = child->displayName();
             if (route.productFrameAccepted(snapshot.generation))
-                snapshot.matchPercent = route.matchPercent();
+            {
+                const auto accepted = route.matchProgress();
+                snapshot.matchPercent = accepted.percent;
+                snapshot.dawTicks = accepted.dawTicks;
+                snapshot.appTicks = accepted.appTicks;
+            }
         }
         mailbox.publish(mailboxOwner, snapshot);
     }

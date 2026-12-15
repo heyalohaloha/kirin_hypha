@@ -158,12 +158,21 @@ public:
         restart.store (false, std::memory_order_release);
         return true;
     }
-    std::uint8_t matchPercent() const noexcept
+    // Display only. Read both accepted windows from one tick; a complete
+    // window on either side is not a published gain or an observed output.
+    struct Progress { std::uint8_t percent, dawTicks, appTicks; };
+    Progress matchProgress() const noexcept
     {
-        if (! armed() || mustRestartMatch()) return 0;
-        if (gain.load (std::memory_order_acquire) >= 0.f) return 100;
-        return static_cast<std::uint8_t> (progress.load (std::memory_order_acquire));
+        if (! armed() || mustRestartMatch()) return {};
+        const bool published = gain.load (std::memory_order_acquire) >= 0.f;
+        const auto pair = progress.load (std::memory_order_acquire);
+        const auto dawTicks = pair & 0xffu, appTicks = (pair >> 8) & 0xffu;
+        const auto accepted = (dawTicks + appTicks) / 2;
+        const auto percent = published ? 100u : std::min (99u, accepted * 100u / matchWindowTicks);
+        return {static_cast<std::uint8_t> (percent), static_cast<std::uint8_t> (dawTicks),
+                static_cast<std::uint8_t> (appTicks)};
     }
+    std::uint8_t matchPercent() const noexcept { return matchProgress().percent; }
     // Read the same DAW input before B/E can replace it. Do not use Watch's
     // three-second silence hold or retain any samples for a signal indicator.
     void noteDAW (const float* const* input, int channels, int frames, bool live) noexcept
@@ -178,10 +187,11 @@ public:
     }
     // Written by the sole worker after both sides of one 100 ms tick were
     // considered. No count is inferred from packets, callbacks or wall time.
-    void noteMatchTick (bool a, bool e, unsigned accepted) noexcept
+    void noteMatchTick (bool a, bool e, unsigned dawTicks, unsigned appTicks) noexcept
     {
         tickSignals.store (4u | (a ? 1u : 0u) | (e ? 2u : 0u), std::memory_order_release);
-        progress.store (std::min (99u, accepted * 100u / matchWindowTicks), std::memory_order_release);
+        static_assert (matchWindowTicks == 100, "Each displayed tick is one percent.");
+        progress.store (dawTicks | (appTicks << 8), std::memory_order_release);
     }
     unsigned pairedSignals() const noexcept
     {

@@ -87,7 +87,7 @@ public:
                 if (! feed(a, da.data(), hasA, dawTicks) || ! feed(e, app.data(), hasE, appTicks))
                 { clearTick(); result = Result::failed; return; }
                 clearTick();
-                route.noteMatchTick(hasA, hasE, (dawTicks + appTicks) / 2);
+                route.noteMatchTick(hasA, hasE, dawTicks, appTicks);
                 if (dawTicks != matchWindowTicks || appTicks != matchWindowTicks || (! hasA && ! hasE))
                     continue;
                 plan = planMatch(a.facts(), e.facts(), epoch);
