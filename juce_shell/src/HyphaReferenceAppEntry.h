@@ -250,7 +250,7 @@ public:
             level = tr ("Loud parts %1 dB quieter").replace ("%1", juce::String (state.peakShortfallDb, 1));
         }
         if (handedOff) {
-            title = tr (heard && state.directVolume == VolumeNote::confirmed ? "Playing at app volume" : "App volume changed");
+            title = tr (heard && state.directVolume == VolumeNote::confirmed ? "App sound is also playing directly" : "App volume changed");
             detail.clear();
             level = tr ("Reselect to rematch");
         }
