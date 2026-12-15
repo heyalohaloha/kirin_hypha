@@ -111,10 +111,10 @@ The lit side tells you which source you're hearing.
 Leaving REFERENCE keeps the app playing.
 After a second of silence from the app, **▶** appears beside **APP** without switching back to **DAW** or resetting the match.
 
-Hypha can turn the app down but never boosts it.
-When a passage gets too loud or approaches the true peak limit, Hypha turns it down without stopping playback, then gradually restores the level.
-An orange dot beside **APP** shows when Hypha is limiting the level.
-If a match would require a boost, the song still plays at the highest safe level with the orange dot, so it may sound quieter than your mix.
+Hypha raises or lowers the app in the comparison to match your mix, keeping its true peak at or below −1 dBTP.
+If that limit leaves the app more than 0.5 dB quieter, **Level match** shows the difference, for example **Matched (app 3.8 dB quieter)**.
+An orange dot beside **APP** indicates that Hypha is limiting the level.
+If a later passage exceeds the matched target by more than 10 LU over three seconds, Hypha reduces only the excess. It also catches sudden peaks without stopping playback, then restores the level gradually.
 
 Click **DAW** during matching to cancel it, then **APP** to start over with the same app.
 Switching to **TRACK** returns you to the DAW and disables **APP**.
