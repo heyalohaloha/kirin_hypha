@@ -273,8 +273,15 @@ std::vector<WinAppSource> winActiveAppSources()
             AudioSessionState state {};
             DWORD pid = 0;
             if (FAILED (sessions->GetSession (i, base.GetAddressOf())) || FAILED (base.As (&session))
-                || FAILED (session->GetState (&state)) || state != AudioSessionStateActive
-                || session->GetProcessId (&pid) != S_OK || session->IsSystemSoundsSession() == S_OK
+                || FAILED (session->GetState (&state)) || state != AudioSessionStateActive)
+                continue;
+            // A session shared by several processes answers AUDCLNT_S_NO_SINGLE_PROCESS with the
+            // process that created it (12-15 Windows: Media Player, Microsoft.Media.Player PID
+            // 22448, was never listed). Capture is limited to that process tree, so no other
+            // app's sound is taken in; a tree that renders nothing stays silent and unmatched.
+            const auto who = session->GetProcessId (&pid);
+            if ((who != S_OK && who != AUDCLNT_S_NO_SINGLE_PROCESS) || pid == 0
+                || session->IsSystemSoundsSession() == S_OK
                 || std::any_of (sources.begin(), sources.end(), [pid] (const auto& s) { return s.pid == pid; }))
                 continue;
             Handle process;
