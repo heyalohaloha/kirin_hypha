@@ -3,6 +3,13 @@
  #define NOMINMAX
 #endif
 #include "PostAppWinCapture.h"
+#include "PostAppWinRestore.h"
+#include "PostAppWinDirectPolicy.h"
+#include <thread>
+#include <memory>
+#include <map>
+#include <vector>
+#include <string>
 #include "AppCompareRefOutput.h"
 #include "../live_compare/CallbackWallClock.h"
 #include <windows.h>
@@ -185,7 +192,7 @@ struct Stream
         return false;
     }
 
-    bool submit (const BYTE* data, UINT32 frames, DWORD flags, UINT64 position, UINT64 qpc) noexcept
+    bool submit (const BYTE* data, UINT32 frames, DWORD flags, UINT64 position, UINT64 qpc, float factor) noexcept
     {
         const bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0;
         LARGE_INTEGER ticks {};
@@ -222,7 +229,8 @@ struct Stream
             p[42] = wire::pcmFloat32;
             auto* pcm = p + wire::audioHeaderBytes;
             if (silent) std::memset (pcm, 0, count * 8u);
-            else std::memcpy (pcm, data + static_cast<size_t> (offset) * 8u, count * 8u);
+            else if (! win_direct::correct (pcm, data + static_cast<size_t> (offset) * 8u, count, factor))
+                return false;
             const auto submitted = live_compare::callbackWallNanos();
             if (! (sequence == 1 ? route.inputFirstApprovedProductFrame (epoch, bytes.data(), total, submitted)
                                  : route.input (bytes.data(), total, submitted))) return false;
@@ -255,6 +263,10 @@ std::uint64_t appBirth (DWORD pid) noexcept
     std::uint64_t birth = 0;
     return win_running::thisSession (pid) && identify (pid, process, birth) ? birth : 0;
 }
+
+#include "PostAppWinDirectSessions.h"
+#include "PostAppWinDirectJournal.h"
+#include "PostAppWinDirectWorker.h"
 
 std::vector<win_running::Identity> activeForRanking()
 {
@@ -301,6 +313,16 @@ std::vector<win_running::Identity> activeForRanking()
     return active;
 }
 } // namespace
+
+void recoverWinAppVolume() noexcept
+{
+    try
+    {
+        Apartment apartment;
+        if (SUCCEEDED (apartment.result)) direct::recover();
+    }
+    catch (...) {} // no confirmed restoration: preserve the journal
+}
 
 std::vector<WinAppSource> winActiveAppSources()
 {
@@ -404,6 +426,9 @@ WinCaptureEnd runWinAppCapture (const WinAppSource& source, std::uint32_t rate, 
         || FAILED (client->GetService (IID_PPV_ARGS (capture.GetAddressOf())))) return End::unavailable;
     Stream stream { route, epoch };
     if (! stream.arm (rate, cancel) || cancel.load()) return End::unavailable;
+    // Only the dedicated control worker enumerates sessions, journals changes
+    // or writes individual levels. The capture path reads an atomic snapshot.
+    direct::Monitor monitor (source, cancel);
     Priority priority;
     if (! priority.task) return End::unavailable;
     hr = client->Start();
@@ -435,7 +460,7 @@ WinCaptureEnd runWinAppCapture (const WinAppSource& source, std::uint32_t rate, 
             if (hr == AUDCLNT_S_BUFFER_EMPTY) break;
             if (FAILED (hr)) return error (hr);
             const auto ok = ! cancel.load() && WaitForSingleObject (process.value, 0) == WAIT_TIMEOUT
-                         && stream.submit (pcm, frames, flags, position, qpc);
+                         && stream.submit (pcm, frames, flags, position, qpc, monitor.factor (qpc));
             hr = capture->ReleaseBuffer (frames);
             if (FAILED (hr)) return error (hr);
             if (! ok) return WaitForSingleObject (process.value, 0) == WAIT_TIMEOUT

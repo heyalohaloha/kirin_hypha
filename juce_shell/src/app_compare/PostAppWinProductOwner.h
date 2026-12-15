@@ -1,6 +1,7 @@
 #pragma once
 #if defined (_WIN32) && defined (HYPHA_POST_APP_PRODUCT_SERVICE_TARGET)
 #include "PostAppWinCapture.h"
+#include "PostAppWinRestore.h"
 #include "PostAppMatch.h"
 #include "PostHelperProcessorPort.h"
 #include "PostHelperRefCommands.h"
@@ -28,13 +29,18 @@ class PostAppWinProductOwner final : public PostHelperProcessorPort, private Win
 
 public:
     PostAppWinProductOwner (RefOutput& destination, std::function<double()> currentRate)
-        : route (destination), rate (std::move (currentRate)) {}
+        : route (destination), rate (std::move (currentRate))
+    {
+        try { recovery = std::thread (recoverWinAppVolume); }
+        catch (...) {} // no worker: leave any pending journal for the next admission
+    }
     ~PostAppWinProductOwner() override
     {
         pick.reset();
         cancel.store (true);
         route.select (false);
         if (worker.joinable()) worker.join();
+        if (recovery.joinable()) recovery.join();
         route.stop();
         route.releaseMatchInputQuiescent();
     }
@@ -87,7 +93,7 @@ private:
     PostAppHostFacts host {};
     std::uint64_t epoch {};
     Job job = Job::none;
-    std::thread worker;
+    std::thread worker, recovery;
     std::atomic<bool> cancel { false }, finished { false }, primed { false }, admitted { false };
     std::atomic<Match> measured { Match::pending };
     bool retiring = false;
@@ -132,7 +138,12 @@ private:
         {
             worker = std::thread ([this]
             {
-                try { sources = winActiveAppSources(); }
+                try
+                {
+                    // A first choice must not race recovery for the same session.
+                    if (recovery.joinable()) recovery.join();
+                    if (! cancel.load()) sources = winActiveAppSources();
+                }
                 catch (...) { sources.clear(); }
                 finished.store (true, std::memory_order_release);
             });

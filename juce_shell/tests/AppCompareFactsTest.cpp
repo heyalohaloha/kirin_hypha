@@ -1,4 +1,5 @@
 #include "../src/app_compare/PostHelperProductFacts.h"
+#include "../src/app_compare/PostAppWinDirectPolicy.h"
 #include "../src/app_compare/PostHelperNativeReady.h"
 #include "../src/app_compare/PostHelperRefCommands.h"
 
@@ -17,6 +18,31 @@ static_assert(nativeFormat(47999.9).rateHz == 0);
 int main()
 {
     using namespace hypha::app_compare;
+    {
+        using namespace win_direct;
+        constexpr Process original { 47, 800 };
+        if (! eligible (true, true, true, false, .35f)
+            || eligible (false, true, true, false, .35f)
+            || eligible (true, false, true, false, .35f)
+            || eligible (true, true, true, true, .35f)
+            || eligible (true, true, true, false, reduced)) return 7;
+        if (decision (original, original, true, true, false, reduced, .35f) != Recovery::restore) return 8;
+        if (decision (original, original, true, true, false, .6f, .35f) != Recovery::discard
+            || decision (original, original, true, true, true, reduced, .35f) != Recovery::discard) return 9;
+        if (decision (original, original, false, true, false, reduced, .35f) != Recovery::retain
+            || decision (original, original, true, false, false, reduced, .35f) != Recovery::retain
+            || decision (original, { 47, 801 }, true, true, false, reduced, .35f) != Recovery::retain) return 10;
+        const auto gain = inverse (reduced, false, 100, 100);
+        if (gain != 10000.f || inverse (reduced, false, 100, 99) != 1.f
+            || inverse (0.f, false, 100, 101) != 1.f || inverse (reduced, true, 100, 101) != 1.f
+            || inverse (.5f, false, 120, 121) != 2.f) return 11;
+        float in[] { reduced * .5f, -reduced * .25f }, out[2] {};
+        const auto copy = [&] { return correct (reinterpret_cast<unsigned char*> (out),
+                                                 reinterpret_cast<const unsigned char*> (in), 1, gain); };
+        if (! copy() || std::abs (out[0] - .5f) > .00001f || std::abs (out[1] + .25f) > .00001f) return 12;
+        in[0] = .9f;
+        if (copy()) return 13; // a queued buffer predating the adjustment
+    }
     const PostHelperHello offer {PostHelperHelloKind::offer, 1, 2, 3};
     NativeReceipt bytes {};
     PostHelperNativeReady ready {};
