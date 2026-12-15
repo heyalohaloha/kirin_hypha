@@ -3,6 +3,7 @@
 #include "../src/HyphaReferenceCueSummary.h"
 #include "../src/HyphaReferenceLegend.h"
 #include "../src/HyphaReferenceVisualLayout.h"
+#include "../src/HyphaReferenceRuntimeStatus.h"
 #include <algorithm>
 #include <limits>
 
@@ -328,5 +329,86 @@ inline void exportHeaderSnapshots (const juce::File& directory,
                 require (output && juce::PNGImageFormat().writeImageToStream (image, *output), "write the complete C page at its actual output size");
             }
     }
+}
+
+struct OpenReferenceProof
+{
+    juce::Image image;
+    bool containsWholeLabel {};
+    int buttonWidth {}, buttonTop {};
+    float labelWidth {};
+    bool clickReachesAction {};
+};
+
+inline OpenReferenceProof renderOpenReference (int width, i18n::Language lang, bool inCheck = true)
+{
+    const i18n::ScopedLanguage current (lang);
+    const auto height = width * 2 / 3;
+    observatory::View shell (observatory::Role::post);
+    shell.setSize (width, height);
+    shell.setDomain (observatory::Domain::reference);
+    shell.setExternalAnalysisBodyActive (true);
+    shell.setCompactReferenceNotices (width == 300);
+    reference_ui::Component panel;
+    panel.setPresentationContext (presentation::forEditor (width, height));
+    shell.addAndMakeVisible (panel);
+    panel.setBounds (shell.analysisBodyBounds());
+    auto state = a_direction::checkState();
+    state.comparisonSlot = inCheck ? 2 : 3;
+    state.osOnline = true;
+    state.viewBindings.clear();
+    reference_audition::Snapshot runtime;
+    if (inCheck) runtime.presetSelectionStatus = "preset_setup_required";
+    else runtime.candidatePreparationStatus = "request_invalid";
+    const auto shown = reference_ui::runtimeStatus (runtime, state);
+    reference_guide_contract::require (shown.action.kind == reference_ui::ActionKind::openReference,
+                                       "fixture uses the real Reference action");
+    state.action = shown.action;
+    state.actionText = shown.actionText;
+    state.status = shown.status;
+    state.kirinOsRequest = shown.request;
+    panel.setState (state);
+    if (!inCheck && !shell.statusStripFolded() && !shell.statusStripBounds().isEmpty())
+    {
+        panel.setStatusInFooter (true);
+        auto& strip = panel.footerStatusStrip();
+        shell.addAndMakeVisible (strip);
+        strip.setInFooter (true);
+        strip.setBounds (shell.statusStripBounds());
+    }
+    auto* button = dynamic_cast<juce::Button*> (panel.footerStatusStrip().findChildWithID ("reference-action"));
+    reference_guide_contract::require (button && button->isVisible() && button->getButtonText() == "OPEN REFERENCE",
+                                       "runtime opens Reference, not a different destination");
+    auto context = presentation::forEditor (width, height);
+    context.referenceCheck = inCheck;
+    context.referenceCompact = width == 300;
+    const auto font = labelFont (context, typography::TextRole::action, typography::Composition::information);
+    const auto expected = lang == i18n::Language::japanese
+        ? juce::String::fromUTF8 (u8"Kirin OSのReferenceを開く") : juce::String ("OPEN REFERENCE");
+    text_style::ShownTextLog log;
+    auto image = shell.createComponentSnapshot (shell.getLocalBounds());
+    int clicks = 0;
+    panel.onAction = [&clicks] { ++clicks; };
+    if (button->onClick) button->onClick();
+    return { std::move (image), log.texts().contains (expected), button->getWidth(), button->getY(),
+             text_style::shownWidth (font, button->getButtonText()), clicks == 1 };
+}
+
+inline void verifyOpenReferenceFits ()
+{
+    using reference_guide_contract::require;
+    for (const auto lang : { i18n::Language::japanese, i18n::Language::english })
+        for (const int width : { 300, 600, 900 })
+            for (const bool check : { true, false })
+            {
+                const auto row = renderOpenReference (width, lang, check);
+                require (row.image.isValid() && row.containsWholeLabel && row.clickReachesAction
+                         && row.labelWidth + 12 <= row.buttonWidth,
+                         "Open Reference fits its actual button at " + juce::String (width)
+                         + " px, label " + juce::String (row.labelWidth) + " vs button "
+                         + juce::String (row.buttonWidth) + " px");
+                if (width == 300 && !check && lang == i18n::Language::japanese)
+                    require (row.buttonTop >= 18, "the small Japanese action leaves a separate status line");
+            }
 }
 }

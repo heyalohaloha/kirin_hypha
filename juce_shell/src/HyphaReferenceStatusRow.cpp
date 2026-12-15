@@ -39,6 +39,19 @@ juce::String fittedSegments (const juce::String& shown, const juce::Font& font, 
     }
     return fitted.isNotEmpty() ? fitted : shown;
 }
+// A navigation action is sized for its displayed label, not a fixed approval share.
+bool opensReference (const State& state, const juce::String& label)
+{
+    return state.action.kind == ActionKind::openReference && label == "OPEN REFERENCE";
+}
+bool separateOpenReferenceRow (const presentation::Context& context, const State& state,
+                               const juce::TextButton& action, int width)
+{
+    if (context.logicalWidth > 300 || context.referenceCheck || ! action.isVisible()
+        || ! opensReference (state, action.getButtonText())) return false;
+    const auto font = labelFont (context, typography::TextRole::action, typography::Composition::information);
+    return text_style::shownWidth (font, action.getButtonText()) + 24.0f > width / 2.0f;
+}
 juce::String oneLineCApproval (const State& state, const juce::String& original)
 {
     if (state.action.kind != ActionKind::lowerAAndPlay
@@ -52,6 +65,7 @@ juce::String oneLineCApproval (const State& state, const juce::String& original)
 
 int Component::statusRowHeight() const noexcept
 {
+    if (separateOpenReferenceRow (presentationContext, current, actionButton, panelArea().getWidth())) return 36;
     if (chartFirstB()) return presentationContext.logicalWidth >= 900 ? 24 : 21;
     if (! presentationContext.referenceCheck || ! actionButton.isVisible())
         return detailedLayout() ? 24 : 18;
@@ -61,7 +75,8 @@ int Component::statusRowHeight() const noexcept
     const auto actionFont = labelFont (presentationContext, typography::TextRole::action, typography::Composition::information);
     const auto width = panelArea().getWidth();
     const int minimum = detailedLayout() ? 188 : 116;
-    const int limit = shortPanel() ? width : juce::jmax (minimum, width / 2);
+    const int limit = shortPanel() || opensReference (current, actionButton.getButtonText())
+        ? width : juce::jmax (minimum, width / 2);
     const auto actionWidth = juce::jlimit (minimum, juce::jmax (minimum, limit),
         juce::roundToInt (std::ceil (text_style::shownWidth (actionFont, actionButton.getButtonText()))) + 24);
     const auto original = referenceStatusLine (current, false).text;
@@ -117,14 +132,19 @@ void Component::layoutStatusRow (juce::Rectangle<int> row)
     }
     if (actionButton.isVisible())
     {
-        if (presentationContext.referenceCheck && statusRowHeight() > 24) row = row.removeFromBottom (18);
+        if ((presentationContext.referenceCheck && statusRowHeight() > 24)
+            || separateOpenReferenceRow (presentationContext, current, actionButton, panelArea().getWidth()))
+            row = row.removeFromBottom (18);
         // 承認のボタンは文字の幅に合わせる（量と鳴らす役まで言う。2026-10-05、300% で「Aを0.8 dB下げて
         // Bを…」と切れた。英語の「LOWER A 0.8 DB & PLAY B」も 188 に入らなかった）。最小は今までの幅、最大は行の半分。
         const int minimum = detailedLayout() ? 188 : 116;
         const auto font = labelFont (presentationContext, typography::TextRole::action, typography::Composition::information);
         const int fitted = juce::roundToInt (std::ceil (text_style::shownWidth (font, actionButton.getButtonText()))) + 24;
-        const int limit = presentationContext.referenceCheck && shortPanel() ? row.getWidth() : juce::jmax (minimum, row.getWidth() / 2);
-        actionButton.setBounds (row.removeFromRight (juce::jlimit (minimum, juce::jmax (minimum, limit), fitted)));
+        const bool fullWidth = (presentationContext.referenceCheck && shortPanel())
+                            || opensReference (current, actionButton.getButtonText());
+        const int limit = fullWidth ? row.getWidth() : juce::jmax (minimum, row.getWidth() / 2);
+        actionButton.setBounds (row.removeFromRight (juce::jmin (row.getWidth(),
+            juce::jlimit (minimum, juce::jmax (minimum, limit), fitted))));
     }
 }
 
@@ -204,7 +224,11 @@ Component::StatusTextLayout Component::statusTextLayout (juce::Rectangle<int> st
     if (blindButton.isVisible() && blindButton.getParentComponent() == &statusStrip)
         available.setRight (juce::jmin (available.getRight(), blindButton.getX() - 8));
     if (actionButton.isVisible() && actionButton.getParentComponent() == &statusStrip)
-        available.setRight (juce::jmin (available.getRight(), actionButton.getX() - 6));
+    {
+        if (separateOpenReferenceRow (presentationContext, current, actionButton, panelArea().getWidth()))
+            available = available.withHeight (18);
+        else available.setRight (juce::jmin (available.getRight(), actionButton.getX() - 6));
+    }
     // 鳴っている役の gain の読みは要るだけの幅（右）。残りを状態の文に渡す（C は MATCH の横に出す）。案内が出ている
     // あいだと Blind の間は出さない（Blind では gain がどちらが鳴っているかの手がかりになる）。
     const bool gainShown = detailedLayout() && current.bSelected && current.audibleHeard && std::isfinite (current.appliedGainDb) && current.comparisonSlot != 2
@@ -284,7 +308,8 @@ void Component::paintStatusRow (juce::Graphics& g, juce::Rectangle<int> statusAr
         const auto full = text_style::shownText (layout.line.text);
         const auto split = full.indexOfChar (juce::juce_wchar (0x3002));
         const auto englishSplit = full.indexOf (". ");
-        if (presentationContext.referenceCompact && presentationContext.referenceCheck && actionButton.isVisible())
+        if ((presentationContext.referenceCompact && presentationContext.referenceCheck && actionButton.isVisible())
+            || separateOpenReferenceRow (presentationContext, current, actionButton, panelArea().getWidth()))
             text_style::drawEllipsized (g, full, statusArea.removeFromTop (18).withTrimmedLeft (16), juce::Justification::centredLeft);
         else if (presentationContext.referenceCheck && actionButton.isVisible() && statusRowHeight() > 24 && (split >= 0 || englishSplit >= 0))
         {
