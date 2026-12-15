@@ -6,7 +6,6 @@
 #include "app_compare/PostAppIcon.h"
 #include "app_compare/PostHelperRefControl.h"
 #include <algorithm>
-
 namespace hypha::reference_ui
 {
 class AppEntry final : public juce::Component
@@ -44,7 +43,6 @@ private:
         const auto length = std::find (first, first + state.selectedName.size(), '\0') - first;
         return displayableText (juce::String::fromUTF8 (first, static_cast<int> (length)).trim());
     }
-
 public:
     void display (const Snapshot& snapshot)
     {
@@ -102,7 +100,6 @@ public:
         daw.setTitle (daw.getTooltip());
         repaint();
     }
-
     // A single geometry boundary for the editor and offscreen renderer. An active
     // Reference return control must not be covered, even by an APP explanation.
     juce::Rectangle<int> layoutIn (juce::Rectangle<int> body, const Snapshot& snapshot,
@@ -120,7 +117,6 @@ public:
         display (snapshot);
         return takeBody ? juce::Rectangle<int>{} : body;
     }
-
     void resized() override
     {
         const auto d = controls (getWidth());
@@ -132,7 +128,6 @@ public:
         app.setBounds (x + w + d.gap, y, w, h);
         more.setBounds (x + 2 * (w + d.gap), y, d.more, h);
     }
-
     void paint (juce::Graphics& g) override
     {
         g.fillAll (BG);
@@ -191,7 +186,6 @@ public:
         if (state.phase == Phase::recovering) return message (tr (state.awaitingAOutput ? "Waiting for DAW output" : "Ending comparison."));
         if (! active() || state.phase == Phase::opening || state.phase == Phase::choosing || state.selectedPid <= 1)
             return message (tr ("Choose an app to start"));
-
         const bool live = state.hostLive && ! state.awaitingAOutput;
         const bool signal = live && state.appSignal, dawInput = live && state.dawSignal;
         const bool ready = state.matchPercent == 100;
@@ -247,12 +241,18 @@ public:
                               : tr (needApp || needDaw ? "Waiting for input" : "Matching");
         }
         else title = level = tr ("Preparing comparison.");
-        const bool deficit = live && ready && state.generation && ! state.matchPaused && state.matchShortfallDb > 0.5f;
+        using VolumeNote = Snapshot::DirectVolume; const bool handedOff = live && state.generation && state.directVolume != VolumeNote::none;
+        const bool deficit = ! handedOff && live && ready && state.generation && ! state.matchPaused && state.matchShortfallDb > 0.5f;
         if (deficit) level = tr ("Matched (app %1 dB quieter)").replace ("%1", juce::String (state.matchShortfallDb, 1));
-        const bool peak = heard && state.peakShortfallDb > 0.5f;
+        const bool peak = ! handedOff && heard && state.peakShortfallDb > 0.5f;
         if (peak) {
             if (deficit) (wide ? detail : title) = level; // compact has no second heading line
             level = tr ("Loud parts %1 dB quieter").replace ("%1", juce::String (state.peakShortfallDb, 1));
+        }
+        if (handedOff) {
+            title = tr (heard && state.directVolume == VolumeNote::confirmed ? "Playing at app volume" : "App volume changed");
+            detail.clear();
+            level = tr ("Reselect to rematch");
         }
         const int headRoom = detail.isNotEmpty() && matching() ? 30 : 24;
         const auto rowH = juce::jlimit (15, large ? 50 : wide ? 34 : 24, (area.getHeight() - headRoom) / 4);
@@ -279,7 +279,7 @@ public:
             g.fillRoundedRectangle (row.toFloat(), 4.f);
             g.setColour (COL_MUTED.withAlpha (.45f)); g.fillRect (row.removeFromTop (1));
             auto pairs = row.reduced (wide ? 10 : 2, 0);
-            const bool amount = (deficit || peak) && value == level;
+            const bool amount = (deficit || peak || handedOff) && value == level;
             const auto split = amount ? (large ? 245 : wide ? 174 : 88) : large ? 300 : wide ? 214 : pairs.getWidth() / 2;
             auto left = pairs.removeFromLeft (value.length() <= 8 ? pairs.getWidth() - (wide ? 180 : 104) : split);
             auto iconArea = left.removeFromLeft (large ? 40 : wide ? 32 : 20);
@@ -322,7 +322,7 @@ public:
         step (tr ("DAW audio"), input (dawInput, false), dawDone || (ready && dawInput && state.dawTicks == 100),
               ! dawDone && ! dawInput && (matching() || ! live || dawSide), false,
               matching() && dawInput && ! dawDone);
-        const bool caution = limited || peak;
+        const bool caution = limited || peak || handedOff;
         step (tr ("Level match"), level, ready && live && ! caution,
               caution || (matching() && live && (dawInput || dawDone) && (signal || appDone)), caution);
     }

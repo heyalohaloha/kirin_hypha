@@ -43,6 +43,13 @@ inline float inverse (float verified, bool muted, std::uint64_t first, std::uint
     if (muted || ! first || stamp < first || ! (verified >= reduced && verified <= 1.f)) return 1.f;
     return 1.f / verified;
 }
+// A factor of one can be a fallback rather than a verified unity correction.
+inline bool observedCompensation (float current, std::uint64_t first, std::uint64_t last,
+                                  std::uint64_t packet, float applied) noexcept
+{
+    return first && packet >= first && packet <= last && current >= reduced && current <= 1.f
+        && applied == inverse (current, false, first, packet);
+}
 inline bool correct (unsigned char* destination, const unsigned char* source,
                      std::uint32_t frames, float factor) noexcept
 {

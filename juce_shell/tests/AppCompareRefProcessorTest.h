@@ -98,7 +98,9 @@ inline void renderAppComparisonStates()
         panel.setSize (300, 172);
         auto sample = view;
         sample.selectedPid = 333;
-        const auto draw = [&] (float shortfall, float peak = 0.f, bool app = true) {
+        using Volume = app_compare::PostAppSnapshot::DirectVolume;
+        const auto draw = [&] (float shortfall, float peak = 0.f, bool app = true, Volume volume = Volume::none) {
+            sample.directVolume = volume;
             sample.matchShortfallDb = shortfall;
             sample.peakShortfallDb = peak;
             sample.hearingApp = app;
@@ -130,6 +132,13 @@ inline void renderAppComparisonStates()
             throw std::runtime_error ("APP current peak loss or initial shortfall confused");
         writePreview ("12-sustained-peak", peaks);
         writePreview ("13-both-shortfalls", both);
+        const auto handoff = draw (0.f, 0.f, true, Volume::confirmed), mixed = draw (3.8f, .8f, true, Volume::confirmed);
+        const auto pending = draw (3.8f, .8f, true, Volume::handedOff);
+        const auto silent = draw (3.8f, .8f, false, Volume::confirmed);
+        if (! equal (handoff, mixed) || equal (pending, handoff) || equal (pending, both) || equal (silent, handoff))
+            throw std::runtime_error ("APP manual handoff was mixed with match or peak status");
+        writePreview ("14-app-handoff", handoff);
+        writePreview ("15-app-handoff-pending", pending);
     }
    #endif
     view.matchShortfallDb = 0.f;

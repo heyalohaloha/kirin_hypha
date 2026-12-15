@@ -437,10 +437,13 @@ WinCaptureEnd runWinAppCapture (const WinAppSource& source, std::uint32_t rate, 
     // The selection may precede playback. Keep cancellation, process lifetime
     // and route checks live without inventing frames during this wait.
     bool receivedPayload = false;
+    UINT64 qualifiedStamp = 0;
+    float qualifiedFactor = 1.f;
     auto lastPacket = GetTickCount64();
     while (! cancel.load())
     {
         if (WaitForSingleObject (process.value, 0) != WAIT_TIMEOUT) return End::sourceExited;
+        sink.directVolume (monitor.note (qualifiedStamp, qualifiedFactor));
         if (! sink.service (stream.sequence != 0)) return End::stopped;
         if (! route.armedForIngress (epoch)) return End::unavailable;
         if (receivedPayload && GetTickCount64() - lastPacket > 3000) return End::timeout;
@@ -459,13 +462,17 @@ WinCaptureEnd runWinAppCapture (const WinAppSource& source, std::uint32_t rate, 
             hr = capture->GetBuffer (&pcm, &frames, &flags, &position, &qpc);
             if (hr == AUDCLNT_S_BUFFER_EMPTY) break;
             if (FAILED (hr)) return error (hr);
+            float applied = 1.f;
             const auto ok = ! cancel.load() && WaitForSingleObject (process.value, 0) == WAIT_TIMEOUT
-                         && stream.submit (pcm, frames, flags, position, qpc, monitor.factor (qpc));
+                         && stream.submit (pcm, frames, flags, position, qpc, applied = monitor.factor (qpc));
             hr = capture->ReleaseBuffer (frames);
             if (FAILED (hr)) return error (hr);
             if (! ok) return WaitForSingleObject (process.value, 0) == WAIT_TIMEOUT
                                   ? End::unavailable : End::sourceExited;
             if (! (flags & AUDCLNT_BUFFERFLAGS_SILENT)) receivedPayload = true;
+            qualifiedStamp = qpc;
+            qualifiedFactor = applied;
+            sink.directVolume (monitor.note (qualifiedStamp, qualifiedFactor));
             lastPacket = GetTickCount64();
             if (! sink.service (true)) return End::stopped;
         }

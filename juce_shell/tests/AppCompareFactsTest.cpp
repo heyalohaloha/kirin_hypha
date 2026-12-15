@@ -36,6 +36,14 @@ int main()
         if (gain != 10000.f || inverse (reduced, false, 100, 99) != 1.f
             || inverse (0.f, false, 100, 101) != 1.f || inverse (reduced, true, 100, 101) != 1.f
             || inverse (.5f, false, 120, 121) != 2.f) return 11;
+        if (! observedCompensation (.5f, 120, 130, 120, 2.f)
+            || ! observedCompensation (.5f, 120, 130, 130, 2.f)
+            || ! observedCompensation (1.f, 120, 130, 121, 1.f)
+            || observedCompensation (.5f, 120, 130, 119, 2.f)
+            || observedCompensation (.5f, 120, 130, 121, 1.f)
+            || observedCompensation (.5f, 120, 130, 131, 2.f)
+            || observedCompensation (1.f, 0, 130, 0, 1.f)
+            || observedCompensation (0.f, 120, 130, 121, 1.f)) return 14;
         float in[] { reduced * .5f, -reduced * .25f }, out[2] {};
         const auto copy = [&] { return correct (reinterpret_cast<unsigned char*> (out),
                                                  reinterpret_cast<const unsigned char*> (in), 1, gain); };
@@ -76,7 +84,8 @@ int main()
         const auto expected = end == Ending::permissionDenied ? C::Reason::permission
             : end == Ending::protectedAudio ? C::Reason::protectedAudio
             : end == Ending::sourceExited ? C::Reason::closed : C::Reason::captureUnavailable;
-        if (shown.reason != expected || shown.phase != PostAppSnapshot::Phase::unavailable) return 6;
+        if (shown.reason != expected || shown.phase != PostAppSnapshot::Phase::unavailable
+            || shown.directVolume != PostAppSnapshot::DirectVolume::none) return 6;
     }
     return 0;
 }
