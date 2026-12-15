@@ -198,7 +198,7 @@ std::uint8_t KirinHyphaProcessorBase::writeMeasureFile (std::uint64_t request, s
             return hypha::signal_product::kirin_hypha_measure_auto_write (measureFileOwner(), request,
                                                         hypha::measure_file::writeNewAuto, &local);
         return kirin_hypha_measure_file_write (measureFileOwner(), request,
-                                              hypha::measure_file::writeNewJson, &local);
+                                              hypha::measure_file::writeNewMeasureResult, &local);
     }
 #else
     juce::ignoreUnused (request, presentation, destination);

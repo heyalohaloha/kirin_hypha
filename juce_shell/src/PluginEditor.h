@@ -17,6 +17,7 @@
 #include "HyphaEditorSizeConstrainer.h"
 #include "HyphaFeedbackStrip.h"
 #include "HyphaHelpLineBar.h"
+#include "HyphaMeasureOpen.h"
 #include "HyphaHoverHelpPreference.h"
 #include "HyphaKeysPanel.h"
 #include "HyphaObservatoryView.h"
@@ -351,6 +352,10 @@ private:
     hypha::FeedbackStrip      feedbackStrip;              // compact sizes: toast > persistent error > Keeping
     std::unique_ptr<juce::FileChooser> captureChooser, measureFileChooser;
     std::uint64_t measureFileRequest {}, measureFileChosenPresentation {};
+    hypha::measure_open::SavedResultNotice measureSavedNotice;
+    std::uint64_t measureSavedModeGeneration {};
+    void configureMeasureSavedNotice();
+    void layoutMeasureSavedNotice();
     void chooseMeasureResultFile (std::uint64_t presentation);
     void pinMeasureAbResult (std::uint64_t token, std::uint8_t slot);
     void cancelMeasureResultFile();

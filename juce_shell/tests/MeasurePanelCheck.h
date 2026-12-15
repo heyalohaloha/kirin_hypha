@@ -2,7 +2,8 @@
 #include <initializer_list>
 #include "TestPathBudget.h"
 #include "TestTemporaryDirectory.h"
-#include "../src/HyphaMeasureLocalFile.h"
+#include "../src/HyphaMeasureOpen.h"
+#include "../src/HyphaFeedbackStrip.h"
 #include "../src/HyphaLanguage.h"
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaTextStyle.h"
@@ -16,15 +17,173 @@ inline void verifyMeasureLocalWriter()
     // separately with a small payload, including preservation of an existing file.
     const auto dir = temporaryParent().getNonexistentChildFile ("measure-output", {}, false);
     KIRIN_REQUIRE (dir.createDirectory().wasOk());
-    auto path = dir.getChildFile ("Hypha-MEASURE-20000101-000000.json");
+    const auto unsuffixed = dir.getChildFile ("Hypha-MEASURE-20000101-000000");
+    auto legacy = unsuffixed.withFileExtension ("json");
+    auto path = measure_file::withResultExtension (unsuffixed);
+    KIRIN_REQUIRE (path.hasFileExtension (".hyphameasure"));
+    KIRIN_REQUIRE (measure_file::withResultExtension (path) == path);
+    KIRIN_REQUIRE (measure_file::withResultExtension (legacy) == legacy);
     auto wrong = path.withFileExtension ("txt");
     const juce::String sample ("{\"schema_version\":1}\n");
     const auto* bytes = reinterpret_cast<const std::uint8_t*> (sample.toRawUTF8());
     const auto size = sample.getNumBytesAsUTF8();
-    KIRIN_REQUIRE (measure_file::writeNewJson (&wrong, bytes, size) == 0 && ! wrong.exists());
-    KIRIN_REQUIRE (measure_file::writeNewJson (&path, bytes, size) == 1);
-    KIRIN_REQUIRE (measure_file::writeNewJson (&path, bytes, 1) == 0);
+    KIRIN_REQUIRE (measure_file::writeNewMeasureResult (&wrong, bytes, size) == 0 && ! wrong.exists());
+    KIRIN_REQUIRE (measure_file::writeNewMeasureResult (&legacy, bytes, size) == 0 && ! legacy.exists());
+    KIRIN_REQUIRE (measure_file::writeNewMeasureResult (&path, bytes, size) == KIRIN_MEASURE_FILE_WRITTEN);
+    KIRIN_REQUIRE (measure_file::writeNewMeasureResult (&path, bytes, 1) == 0);
     KIRIN_REQUIRE (path.loadFileAsString() == sample && dir.getNumberOfChildFiles (juce::File::findFiles) == 1);
+    auto autoPath = dir.getChildFile ("Hypha-AUTO-20000101-000000.hyphameasure");
+    auto autoCsv = autoPath.withFileExtension ("csv");
+    const juce::String autoSample ("{\"schema\":\"hypha.auto.v2\"}\n");
+    const juce::String csv ("value,unit\n-12,dB\n");
+    const auto* autoBytes = reinterpret_cast<const std::uint8_t*> (autoSample.toRawUTF8());
+    const auto* csvBytes = reinterpret_cast<const std::uint8_t*> (csv.toRawUTF8());
+    const auto writeAutoTo = [&] (juce::File& out)
+    {
+        return measure_file::writeNewAuto (&out, autoBytes, autoSample.getNumBytesAsUTF8(), csvBytes, csv.getNumBytesAsUTF8());
+    };
+    KIRIN_REQUIRE (writeAutoTo (legacy) == 0 && ! legacy.exists());
+    KIRIN_REQUIRE (writeAutoTo (autoPath) == KIRIN_MEASURE_FILE_WRITTEN);
+    KIRIN_REQUIRE (writeAutoTo (autoPath) == 0 && ! autoPath.withFileExtension ("json").exists());
+    KIRIN_REQUIRE (autoPath.loadFileAsString() == autoSample && autoCsv.loadFileAsString() == csv);
+    auto blocked = dir.getChildFile ("existing-csv.hyphameasure");
+    auto blockedCsv = blocked.withFileExtension ("csv");
+    KIRIN_REQUIRE (blockedCsv.replaceWithText ("existing companion"));
+    KIRIN_REQUIRE (writeAutoTo (blocked) == 0 && ! blocked.exists());
+    KIRIN_REQUIRE (blockedCsv.loadFileAsString() == "existing companion");
+    KIRIN_REQUIRE (juce::String (measure_file::writeNotice (KIRIN_MEASURE_FILE_JSON_ONLY, true))
+                   == "JSON saved. CSV could not be saved.");
+
+    // Render the product notice on its normal POST MEASURE surface with a local
+    // fixture, an injected launch, and the existing saved feedback as the before.
+    const auto output = juce::SystemStats::getEnvironmentVariable ("KIRIN_MEASURE_OPEN_PANELS", {});
+    using Notice = measure_open::SavedResultNotice;
+    for (const auto lang : { i18n::Language::english, i18n::Language::japanese })
+    {
+        i18n::ScopedLanguage scoped (lang);
+        for (const auto width : { 300, 900 })
+        for (const auto mode : { 0u, 1u, 2u })
+        {
+            const bool automatic = mode == 0;
+            const auto& fileForMode = automatic ? autoPath : path;
+            const auto& bytesForMode = automatic ? autoSample : sample;
+            const auto* savedText = automatic ? Notice::savedAutoText : Notice::savedText;
+            const auto* modeName = automatic ? "AUTO" : mode == 1u ? "SOUND" : "SIGNAL";
+            observatory::View view (observatory::Role::post);
+            view.setSize (width, width * 2 / 3);
+            view.setVisible (true);
+            view.setDomain (observatory::Domain::measure);
+            view.restoreMeasureMode (mode);
+            view.setMeasurePath (true, false, true);
+            if (mode == 1u)
+            {
+                KirinMeasureSoundView sound {};
+                sound.count = 1;
+                sound.points[0] = { 0., -20., -16., 4. };
+                view.setMeasureSound (sound, {}, "PRE -20.0   POST -16.0 LUFS-M");
+                view.setMeasureFilePresentation (71);
+            }
+            else if (automatic)
+            {
+                measure_face::AutoSnapshot data;
+                data.run = 11; data.revision = 4; data.fileToken = 71;
+                data.stage = measure_face::SessionStage::complete;
+                data.rows.push_back ({ "LOUDNESS", "-16.0 LUFS", {}, {}, {} });
+                view.setAutoSnapshot (data);
+                view.setMeasureFilePresentation (71);
+            }
+            FeedbackStrip baseline;
+            baseline.setPresentationContext (presentation::forEditor (width, width * 2 / 3));
+            view.addChildComponent (baseline);
+            Notice notice;
+            view.addChildComponent (notice);
+            notice.anchorWithin (view.getLocalBounds());
+            auto* open = dynamic_cast<juce::Button*> (notice.findChildWithID ("measure-open-in-kirin-os"));
+            auto* close = dynamic_cast<juce::Button*> (notice.findChildWithID ("measure-close-saved-notice"));
+            KIRIN_REQUIRE (open && close && ! notice.isVisible());
+            int launches = 0;
+            std::uint64_t ticket = 0;
+            notice.onOpen = [&] (const juce::File& file, std::uint64_t id) {
+                KIRIN_REQUIRE (file == fileForMode && file.loadFileAsString() == bytesForMode
+                               && file != autoCsv);
+                ++launches; ticket = id;
+            };
+            for (const std::uint8_t refused : std::array<std::uint8_t, 3> { KIRIN_MEASURE_FILE_STALE, KIRIN_MEASURE_FILE_JSON_ONLY, 0 })
+                KIRIN_REQUIRE (! notice.showForWrite (refused, automatic, fileForMode) && ! notice.isVisible());
+            KIRIN_REQUIRE (! notice.showForWrite (KIRIN_MEASURE_FILE_WRITTEN, automatic, legacy));
+            open->onClick();
+            KIRIN_REQUIRE (launches == 0);
+            const auto render = [&] (const char* stage)
+            {
+                text_style::ShownTextLog log;
+                const auto image = view.createComponentSnapshot (view.getLocalBounds());
+                KIRIN_REQUIRE (image.isValid());
+                if (output.isNotEmpty())
+                {
+                    const auto root = juce::File (output);
+                    KIRIN_REQUIRE (root.createDirectory().wasOk());
+                    const auto file = root.getChildFile (juce::String (lang == i18n::Language::japanese ? "JA-" : "EN-")
+                                                        + juce::String (width) + "-" + modeName + "-" + stage + ".png");
+                    KIRIN_REQUIRE (! file.exists());
+                    juce::FileOutputStream stream (file);
+                    KIRIN_REQUIRE (stream.openedOk() && juce::PNGImageFormat().writeImageToStream (image, stream));
+                }
+                return log.texts().joinIntoString (" ");
+            };
+            const auto renderToast = [&] (const char* text, const char* stage)
+            {
+                view.setFeedback (text);
+                baseline.setFeedback (view.feedback());
+                baseline.setBounds (baseline.boundsFor (view.statusStripBounds()));
+                baseline.setVisible (view.statusStripFolded() && baseline.text().isNotEmpty());
+                const auto words = render (stage);
+                view.setFeedback ({});
+                baseline.setVisible (false);
+                return words;
+            };
+            KIRIN_REQUIRE (renderToast (savedText, "before").contains (i18n::tr (savedText)));
+            if (automatic)
+            {
+                const auto* partial = measure_file::writeNotice (KIRIN_MEASURE_FILE_JSON_ONLY, true);
+                const auto words = renderToast (partial, "csv-unavailable");
+                KIRIN_REQUIRE (words.contains (i18n::tr (partial)) && ! notice.isVisible());
+            }
+            KIRIN_REQUIRE (notice.showForWrite (KIRIN_MEASURE_FILE_WRITTEN, automatic, fileForMode));
+            KIRIN_REQUIRE (notice.isVisible() && open->isVisible() && open->isEnabled());
+            KIRIN_REQUIRE (! open->getBounds().intersects (close->getBounds()));
+            KIRIN_REQUIRE (view.getLocalBounds().contains (notice.getBounds()));
+            const auto saved = render ("saved");
+            KIRIN_REQUIRE (saved.contains (i18n::tr (Notice::openText)));
+            KIRIN_REQUIRE (saved.contains (i18n::tr (savedText)));
+            KIRIN_REQUIRE (launches == 0); // A successful save does not launch any app.
+            open->onClick();
+            open->onClick();
+            KIRIN_REQUIRE (launches == 1 && ! open->isEnabled());
+            notice.complete (ticket + 1, false);
+            KIRIN_REQUIRE (open->isVisible()); // Another request cannot change this notice.
+            notice.complete (ticket, false);
+            KIRIN_REQUIRE (notice.isVisible() && ! open->isVisible());
+            const auto failed = render ("cannot-open");
+            KIRIN_REQUIRE (failed.contains (i18n::tr (savedText)));
+            KIRIN_REQUIRE (failed.contains (i18n::tr (Notice::launchFailedText)));
+            KIRIN_REQUIRE (failed.contains ("Lens") && failed.contains ("Hypha"));
+            KIRIN_REQUIRE (failed.contains (lang == i18n::Language::japanese
+                                              ? juce::String::fromUTF8 (u8"選べます。") : juce::String ("result.")));
+            close->onClick();
+            KIRIN_REQUIRE (! notice.isVisible());
+            KIRIN_REQUIRE (notice.showForWrite (KIRIN_MEASURE_FILE_WRITTEN, automatic, fileForMode));
+            open->onClick();
+            notice.complete (ticket, true);
+            KIRIN_REQUIRE (launches == 2 && ! notice.isVisible());
+            KIRIN_REQUIRE (notice.showForWrite (KIRIN_MEASURE_FILE_WRITTEN, false,
+                                                   dir.getChildFile ("missing.hyphameasure")));
+            open->onClick();
+            KIRIN_REQUIRE (launches == 2 && ! open->isVisible()); // Removed file never reaches platform.
+        }
+    }
+    KIRIN_REQUIRE (path.loadFileAsString() == sample && autoPath.loadFileAsString() == autoSample
+                   && autoCsv.loadFileAsString() == csv);
+    KIRIN_REQUIRE (dir.getNumberOfChildFiles (juce::File::findFiles) == 4);
     KIRIN_REQUIRE (removeFixtureDirectory (dir));
 }
 
