@@ -131,6 +131,9 @@ struct MeasurePresentation
         return stage == SessionStage::measuring || stage == SessionStage::refining
             || stage == SessionStage::history || stage == SessionStage::preparing;
     }
+    std::optional<Dot> terrainHover; // UI-only; never retained or sent with a plan.
+    std::optional<PointId> terrainHoverPoint (const MeasureLayout&) const;
+    void paintTerrainHover (juce::Graphics&, const MeasureLayout&) const;
     std::optional<PointId> hitTestResult (Dot, const MeasureLayout&) const;
     bool selectResult (PointId id)
     {

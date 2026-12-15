@@ -198,7 +198,7 @@ void paintAuto (juce::Graphics& g, const presentation::Context& c, const Measure
     if (layout.drawsTerrain())
     {
         surface (g, layout.main);
-        terrain (g, c, a, layout.chart, layout.compactInventory);
+        terrain (g, c, a, layout.chart, layout.compactInventory, view.signal.selection.origin);
     }
     const auto first = juce::jmax (0, view.page) * layout.pageSize();
     const auto count = juce::jmin (layout.pageSize(), int (a.rows.size()) - first);

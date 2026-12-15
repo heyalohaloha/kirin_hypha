@@ -161,6 +161,34 @@ private:
         View& owner;
         std::optional<measure_face::PointId> down;
         std::uint64_t revision {};
+        measure_face::MeasureLayout layout() const
+        {
+            return measure_face::MeasureLayout (getBounds()).inventory (owner.measurement.automatic.rows.size());
+        }
+        void updateTerrainHover (std::optional<measure_face::Dot> pointer)
+        {
+            const auto body = layout();
+            const auto before = owner.measurement.terrainHoverPoint (body);
+            owner.measurement.terrainHover = pointer;
+            if (! (before == owner.measurement.terrainHoverPoint (body))) repaint();
+        }
+        void mouseEnter (const juce::MouseEvent& e) override { mouseMove (e); }
+        void mouseMove (const juce::MouseEvent& e) override
+        {
+            updateTerrainHover (e.getEventRelativeTo (&owner).position);
+        }
+        void mouseExit (const juce::MouseEvent&) override { updateTerrainHover ({}); }
+        void visibilityChanged() override
+        {
+            if (! isVisible()) updateTerrainHover ({});
+        }
+        void paint (juce::Graphics& g) override
+        {
+            // An independent overlay; never changes hit targets or plot pixels.
+            const juce::Graphics::ScopedSaveState restore (g);
+            g.setOrigin (-getX(), -getY());
+            owner.measurement.paintTerrainHover (g, layout());
+        }
         std::optional<measure_face::PointId> locate (const juce::MouseEvent& e)
         {
             return owner.measurement.hitTestResult (e.getEventRelativeTo (&owner).position,
