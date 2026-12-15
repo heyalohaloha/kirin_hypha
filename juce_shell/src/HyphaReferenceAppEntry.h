@@ -220,12 +220,14 @@ private:
             const auto chosen = side == 1 ? row.selectedAppName() : juce::String();
             const juce::String text = side == 0 ? "DAW" : failure ? "!" :
                 s.phase == Phase::idle && ! locked ? "+" : chosen.isNotEmpty() ? chosen : "APP";
-            // Keep the chosen app name clear of its icon (12-15 photo: "Amazon Music" touched the icon).
-            const auto area = getLocalBounds().withTrimmedLeft (ready && ! failure && ! locked && ! needsSource ? 28 : 20).withTrimmedRight (12);
+            // Keep the chosen app name clear of its icon and of the signal dot (12-15 photos:
+            // "Amazon Music" touched the icon, then its last letter sat under the dot).
+            const bool dot = ! failure && ! locked;
+            const auto area = getLocalBounds().withTrimmedLeft (ready && ! failure && ! locked && ! needsSource ? 28 : 20).withTrimmedRight (dot ? 20 : 12);
             g.setFont (displayTextFont (text, presentation::defaultContext(), typography::TextRole::body,
                                         typography::Composition::information, area.toFloat()).withHeight (text.length() == 1 ? 18.f : 13.f));
             g.drawFittedText (text, area, juce::Justification::centred, 1, 0.85f);
-            if (! failure && ! locked)
+            if (dot)
             {
                 const bool limited = side == 1 && s.hearingApp && s.monitorLimited;
                 g.setColour (limited ? COL_COPPER : (side == 0 ? s.dawSignal : s.appSignal) ? hue : COL_MUTED);
