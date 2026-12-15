@@ -344,6 +344,13 @@ struct Run
         if (! relative.ticket || ! failed.load()) return false;
         const auto why = reason.load();
         if (why == 11 || why == 12 || why == 13 || why == 14) return true;
+        // Render restart and audio-device reprepare can revoke a live run
+        // before a role reports the specific host or geometry fault. A failed
+        // prepare which never started must not gain a release path.
+        if (why == 1 && capture.load()) return true;
+        if (why == 8 && capture.load() && failurePublished.load (std::memory_order_acquire)
+            && (firstFailure.kind == FailureKind::preparation || firstFailure.kind == FailureKind::epoch
+                || firstFailure.kind == FailureKind::format)) return true;
         // A host bypass can skip POST entirely. Recognize the exact missing-
         // POST shape without labelling all order faults as bypass.
         return why == 8 && failurePublished.load (std::memory_order_acquire)
@@ -390,7 +397,10 @@ struct Participant
     bool idle = false;
     void revoke() noexcept
     {
-        current.withRealtime ([] (auto& run) { run->abort(); });
+        current.withRealtime ([] (auto& run) {
+            run->interruptedTail.invalidate(); // never reuse a quiet interval across a native lifecycle edge
+            run->abort();
+        });
         invalidations.fetch_add (1);
         positive.store (0);
     }

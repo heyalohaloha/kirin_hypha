@@ -128,6 +128,8 @@ const Entry entries[] = {
     { "Stop SIGNAL measurement", u8"SIGNAL測定を停止" },
     { "Release SIGNAL output after quiet", u8"静音の確認後に出力を再開" },
     { "Original connection lost. Keep the test isolated; output release is unverified.", u8"元の組を確認できません。隔離を保ってください。出力再開は未確認です。" },
+    { "To return to ordinary playback, stop the DAW and remove the test plug-ins. Do not resume this take.",
+        u8"通常の再生に戻すには、DAWを停止して試験用プラグインを外してください。この測定は再開しないでください。" },
     { "Stop playback, recording or render. Keep the original connection and wait for quiet.", u8"再生・録音・書き出しを止め、元の組のまま静音を待ってください。" },
     { "Quiet confirmed. Press Release; if output remains held, press again after quiet.", u8"静音を確認しました。「静音の確認後に出力を再開」を押してください。戻らなければ静音後にもう一度。" },
     { "Output released. This take was interrupted; prepare a new series.", u8"出力を再開しました。この測定は中断したため、新しい系列を準備してください。" },

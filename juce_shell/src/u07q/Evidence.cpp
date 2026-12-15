@@ -146,9 +146,8 @@ juce::String Controller::interruptionStatus (Run& run, Word time)
     if (run.releasedAt.load())
         return "U07Q | " + i18n::tr ("Output released. This take was interrupted; prepare a new series.");
     if (run.interruptedTail.pairLost.load())
-        return "U07Q | " + i18n::tr ("Original connection lost. Keep the test isolated; output release is unverified.");
-    if (! run.interruptedTail.preStopped.load() && interruptedPreStopAck (run.owner.get()) != 0)
-        run.interruptedTail.preStopped.store (true);
+        return "U07Q | " + i18n::tr ("Original connection lost. Keep the test isolated; output release is unverified.")
+            + " " + i18n::tr ("To return to ordinary playback, stop the DAW and remove the test plug-ins. Do not resume this take.");
     if (! run.interruptedTail.ready (time))
         return "U07Q | " + i18n::tr ("Stop playback, recording or render. Keep the original connection and wait for quiet.");
     return "U07Q | " + i18n::tr ("Quiet confirmed. Press Release; if output remains held, press again after quiet.");
@@ -158,9 +157,17 @@ void Controller::serviceInterruptedRelease()
 {
     std::lock_guard<std::mutex> guard (registry().lock);
     const auto& run = self.assigned;
-    if (self.side.load() == post && run && ! run->finished
-        && (run->needsInterruptedTail() || run->interruptedTail.pairLost.load()))
-        message = interruptionStatus (*run, callbackStartNanos());
+    if (self.side.load() != post || ! run || run->finished
+        || (! run->needsInterruptedTail() && ! run->interruptedTail.pairLost.load())) return;
+    // Called after serviceOwner reclaimed the original PRE, not in a
+    // lifecycle callback and not from the host's transport indicator alone.
+    if (! run->interruptedTail.preStopped.load() && interruptedPreStopAck (run->owner.get()) != 0)
+        run->interruptedTail.preStopped.store (true);
+    if (savedInterruption && partial.valid() && partial.wait_for (std::chrono::seconds (0)) == std::future_status::ready
+        && (savedPreStopped != run->interruptedTail.preStopped.load()
+            || savedPairLost != run->interruptedTail.pairLost.load()))
+        snapshotInterruption (*run); // refresh evidence only on a state edge
+    message = interruptionStatus (*run, callbackStartNanos());
 }
 
 bool Controller::release (KirinHyphaProcessorBase& processor, signal_measure::NativeCallback& callback,
@@ -182,10 +189,12 @@ bool Controller::release (KirinHyphaProcessorBase& processor, signal_measure::Na
     if (! run.needsInterruptedTail()) return callback.userAction (Action::releaseQuietTail, 0);
     if (! started || run.relative.ticket != run.binding.run || ! callback.ownsPostOutput() || run.releasedAt.load()
         || ! callback.ownsQualificationRelease (run.owner.get(), run.binding.run, generation)
-        || ! run.interruptedTail.ready (callbackStartNanos())) return false;
-    // The existing one-shot still needs another exact, quiet POST block. A
-    // press consumed on a bad block is not saved for another route or interval.
-    return callback.userAction (Action::releaseQuietTail, 0);
+        || ! run.interruptedTail.request (callbackStartNanos())) return false;
+    // A stale press never grants a later recovered interval. Rust still
+    // consumes the explicit action on its exact muted quiet POST callback.
+    if (callback.userAction (Action::releaseQuietTail, 0)) return true;
+    run.interruptedTail.cancelRequest();
+    return false;
 }
 
 void Controller::publicationFailed (Run& run)
@@ -201,6 +210,8 @@ void Controller::publicationFailed (Run& run)
 void Controller::snapshotInterruption (Run& run)
 {
     auto* data = request.getDynamicObject();
+    savedPreStopped = run.interruptedTail.preStopped.load();
+    savedPairLost = run.interruptedTail.pairLost.load();
     data->setProperty ("pressed_ns", juce::int64 (openedAt));
     data->setProperty ("status", "interrupted, no release proof");
     data->setProperty ("interrupted", run.failed.load());

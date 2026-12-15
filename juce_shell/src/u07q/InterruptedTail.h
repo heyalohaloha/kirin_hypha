@@ -10,6 +10,12 @@ struct InterruptedTail
 
     void invalidate() noexcept { revision.fetch_add (1); }
 
+    static bool sameGeometry (Format actual, Format pinned, Word declared, Word original) noexcept
+    {
+        return actual.valid() && actual.same (pinned)
+            && (actual.epoch == pinned.epoch || (original && declared == original));
+    }
+
     void observe (Side side, const HostProcessClock& clock, Format f, Word time, bool quiet) noexcept
     {
         const auto id = callbackWorker();
@@ -26,6 +32,7 @@ struct InterruptedTail
         {
             since = last = first = 0;
             lastByRole.fill (0);
+            epochByRole.fill (0);
             next = pre;
             seen = version;
         }
@@ -36,6 +43,7 @@ struct InterruptedTail
             since = time;
         }
         if (side != next || clock.positionSamples != project || (side != pre && worker != id)
+            || (epochByRole[side] && f.epoch != epochByRole[side])
             || (last && (time <= last || time - last >= freshness))
             || (lastByRole[side] && time - lastByRole[side] >= freshness))
         { invalidate(); return; }
@@ -54,6 +62,7 @@ struct InterruptedTail
             publishedRevision.store (version);
         }
         next = side == pre ? tapA : side == tapA ? post : side == post ? tapB : pre;
+        epochByRole[side] = f.epoch;
         lastByRole[side] = last = time;
     }
 
@@ -63,6 +72,23 @@ struct InterruptedTail
         const auto t = publishedAt.load();
         return preStopped.load() && ! pairLost.load() && t && now >= t && now - t < freshness
             && publishedRevision.load() == v && revision.load() == v;
+    }
+
+    bool request (Word now) noexcept
+    {
+        const auto v = revision.load();
+        if (! ready (now) || revision.load() != v) return false;
+        requestedRevision.store (v);
+        return true;
+    }
+
+    void cancelRequest() noexcept { requestedRevision.store (0); }
+
+    bool canPass (Word time) const noexcept
+    {
+        const auto v = revision.load();
+        return time != 0 && requestedRevision.load() == v && usedPost.load() == time
+            && ready (time) && revision.load() == v;
     }
 
     bool take (Word time, std::int64_t& frames) noexcept
@@ -77,9 +103,9 @@ struct InterruptedTail
 private:
     RelativeCycle::Stamp stamp;
     std::atomic_flag writing = ATOMIC_FLAG_INIT;
-    std::atomic<Word> revision { 1 }, publishedRevision { 0 }, publishedAt { 0 };
+    std::atomic<Word> revision { 1 }, publishedRevision { 0 }, publishedAt { 0 }, requestedRevision { 0 };
     Word seen = 0, since = 0, last = 0, first = 0, worker = 0;
     std::int64_t project = 0;
     Side next = pre;
-    std::array<Word, count> lastByRole {};
+    std::array<Word, count> lastByRole {}, epochByRole {};
 };

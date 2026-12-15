@@ -1,8 +1,13 @@
+// Exercise the qualification-only native adapter contract in this bridge test.
+#ifndef KIRIN_HYPHA_U07Q
+ #define KIRIN_HYPHA_U07Q 1
+#endif
 #include "u07q/Authority.h"
 #include <cstring>
 #include <iostream>
 
-static bool recoveredOutput (unsigned why, bool changedPair)
+static bool recoveredOutput (unsigned why, bool changedPair, bool reprepare = false,
+                             bool delayPreReceipt = false)
 {
     using namespace hypha;
     using namespace hypha::u07q;
@@ -37,7 +42,8 @@ static bool recoveredOutput (unsigned why, bool changedPair)
         facts.render_position += 256;
         if (i == 100 && ! api.trial_start (owner, 1, 1500)) return false;
         std::uint32_t frames = 0;
-        api.pre_rt_block (prePort, &facts, pcm.data(), nullptr, &frames);
+        if (! delayPreReceipt || ! wrote)
+            api.pre_rt_block (prePort, &facts, pcm.data(), nullptr, &frames);
         if (frames)
         {
             wrote = true;
@@ -51,16 +57,19 @@ static bool recoveredOutput (unsigned why, bool changedPair)
         sawClear |= (verdict & KIRIN_SIGNAL_RT_CONFIRMED_CLEAR) != 0;
         api.trial_service (owner);
     }
-    if (! sawClear || ! wrote || ! interruptedPreStopAck (owner) || api.trial_start (owner, 2, 1500)) return false;
+    if (! sawClear || ! wrote || api.trial_start (owner, 2, 1500)) return false;
+    if (delayPreReceipt == (interruptedPreStopAck (owner) != 0)) return false;
     run->relative.ticket = run->binding.run;
     run->relative.qualified.store (true);
+    run->capture.store (true);
     const Format format {9, 48000, 256, 2, 1, 32};
+    const Format actual {reprepare ? 15u : 9u, 48000, 256, 2, 1, 32};
     Previous previous;
     previous.expected = post;
     run->callbackFailed (why, facts.callback_ns, why == 8 ? tapB : pre, format, 1,
                          why == 8 ? FailureKind::order : FailureKind::host, &previous);
-    if (run->needsInterruptedTail() != (why != 1)) return false;
-    run->interruptedTail.preStopped.store (true);
+    if (! run->needsInterruptedTail()) return false;
+    run->interruptedTail.preStopped.store (interruptedPreStopAck (owner) != 0);
     if (changedPair) run->abort (3);
     std::atomic<bool> recording { false }, reported { true };
     Authority authority (true, 1, 1, format, run, recording, reported);
@@ -77,12 +86,14 @@ static bool recoveredOutput (unsigned why, bool changedPair)
             // Our side enum is not callback order.
             if (side == tapA) clock.callbackNanos = baseTime + 500;
             if (side == post) clock.callbackNanos = baseTime + 1000;
-            run->interruptedTail.observe (side, clock, format, clock.callbackNanos, quiet);
+            run->interruptedTail.observe (side, clock, actual, clock.callbackNanos, quiet);
             if (side != post) continue;
             facts.callback_ns = clock.callbackNanos;
             facts.exact_pair = exactPair ? 3 : 99;
             signal_measure::NativeRenderAuthority::Facts fresh {};
             const bool stamp = authority.observe (true, clock, fresh);
+            if (stamp && fresh.releasePrepareEpoch != format.epoch) return std::uint8_t {255};
+            facts.prepare_epoch = stamp ? fresh.releasePrepareEpoch : actual.epoch;
             facts.render_source = stamp ? fresh.source : 0;
             facts.render_position = stamp ? fresh.position : 0;
             pcm.fill (quiet ? 0.f : 1.0e-5f);
@@ -94,6 +105,18 @@ static bool recoveredOutput (unsigned why, bool changedPair)
         baseTime += 5333334;
         return std::uint8_t (verdict & KIRIN_SIGNAL_RT_STATUS_MASK);
     };
+    if (delayPreReceipt)
+    {
+        // Time passing, the renderer going away and POST silence still
+        // cannot manufacture PRE's native stop receipt.
+        for (unsigned i = 0; i < 101; ++i)
+            if (cycle (true, true) != KIRIN_SIGNAL_RT_TAIL_ACTIVE) return false;
+        if (run->interruptedTail.request (facts.callback_ns) || api.trial_release_tail (owner)) return false;
+        api.pre_rt_invalidate (prePort); // original PRE callback, not a new owner
+        api.trial_service (owner);
+        if (! interruptedPreStopAck (owner)) return false;
+        run->interruptedTail.preStopped.store (true);
+    }
     for (unsigned i = 0; i < 101; ++i)
         if (cycle (true, true) != KIRIN_SIGNAL_RT_TAIL_ACTIVE) return false;
     if (changedPair)
@@ -107,9 +130,17 @@ static bool recoveredOutput (unsigned why, bool changedPair)
         || run->interruptedTail.ready (facts.callback_ns)) return false;
     for (unsigned i = 0; i < 101; ++i)
         if (cycle (true, true) != KIRIN_SIGNAL_RT_TAIL_ACTIVE) return false; // no replay of either failed press
-    return run->interruptedTail.ready (facts.callback_ns) && api.trial_release_tail (owner)
-        && cycle (true, true) == KIRIN_SIGNAL_RT_TAIL_ACTIVE
-        && cycle (true, true) == KIRIN_SIGNAL_RT_PASSIVE && api.trial_reclaimed (owner);
+    if (! run->interruptedTail.request (facts.callback_ns) || ! api.trial_release_tail (owner)
+        || cycle (true, true) != KIRIN_SIGNAL_RT_TAIL_ACTIVE
+        || cycle (true, true) != KIRIN_SIGNAL_RT_PASSIVE
+        || ! authority.permitsQualificationPass (facts.callback_ns) || ! api.trial_reclaimed (owner))
+        return false;
+    // Ordinary nonzero input is unchanged after the proven release. This
+    // is a provider-level continuation, not a DAW playback observation.
+    pcm.fill (.001f);
+    const auto ordinary = pcm;
+    return api.post_rt_block (postPort, &facts, ordinary.data(), pcm.data(), nullptr) == KIRIN_SIGNAL_RT_PASSIVE
+        && pcm == ordinary;
 }
 
 // Through the actual U07Q provider, with independent synthetic A, B and M.
@@ -277,7 +308,10 @@ int main()
     for (unsigned why : {8u, 11u, 12u, 14u})
         if (! recoveredOutput (why, false)) return 20 + static_cast<int> (why);
     if (! recoveredOutput (14, true)) return 40;
-    if (! recoveredOutput (1, true)) return 41; // A7: generic revocation, not a resumable host interruption
+    if (! recoveredOutput (1, true)) return 41; // A7: generic first reason cannot unstick pair loss
+    if (! recoveredOutput (1, false, true, true)) return 44; // A3: render lifecycle + late original PRE
+    if (! recoveredOutput (14, false, true, true)) return 45; // A4: transport + late original PRE
+    if (! recoveredOutput (1, false, true)) return 46; // A6: old owner, restored shape, new epoch
     if (! toneCrossing (false, 1.f) || ! toneCrossing (false, .5f) || ! toneCrossing (true, 1.f)) return 42;
     if (! toneCrossing (true, .5f) || ! toneCrossing (true, 1.f, true)
         || ! toneCrossing (true, 1.f, false, true) || ! toneCrossing (true, 32.f)) return 43;

@@ -33,9 +33,16 @@ public:
         std::uint64_t clockId = 0, epoch = 0;
         std::int64_t position = 0;
         std::uint8_t source = 0, recording = 0;
+       #if defined (KIRIN_HYPHA_U07Q)
+        std::uint64_t releasePrepareEpoch = 0; // old route key, never capture authority
+       #endif
     };
     virtual ~NativeRenderAuthority() = default;
     virtual bool observe (bool post, const HostProcessClock&, Facts&) const noexcept = 0;
+   #if defined (KIRIN_HYPHA_U07Q)
+    virtual bool qualificationFence() const noexcept { return false; }
+    virtual bool permitsQualificationPass (std::uint64_t) const noexcept { return false; }
+   #endif
 };
 
 // Created by the non-RT safety controller, not by an editor view or this adapter.
@@ -91,7 +98,6 @@ public:
                                   command.receiptWriter);
         });
     }
-
     bool canPrepare (NativeCommand& next, bool nativeAax) noexcept
     {
         commands.collect();
@@ -160,15 +166,8 @@ public:
     }
 
    #if defined (KIRIN_HYPHA_U07Q)
-    bool ownsQualificationRelease (const KirinSignalTrialOwner* owner, std::uint64_t run,
-                                    std::uint64_t generation) noexcept
-    {
-        auto trial = commands.borrowControl();
-        return owner && run && generation && trial != nullptr && trial->postSide
-            && trial->uiGeneration == generation && trial->receiptBinding.run == run
-            && trial->lifetime->owner.get() == owner
-            && trial->lifetime->publishedTogether.load (std::memory_order_acquire);
-    }
+    bool ownsQualificationRelease (const KirinSignalTrialOwner*, std::uint64_t, std::uint64_t) noexcept;
+    void acknowledgeInterruptedPre() noexcept;
    #endif
 
     bool controlReady() noexcept
@@ -376,6 +375,9 @@ public:
                 facts.clock_epoch = render.epoch;
                 facts.render_position = render.position;
                 facts.recording = render.recording;
+               #if defined (KIRIN_HYPHA_U07Q)
+                if (! qualifyReleaseKey (render, post && oldFence, facts)) return;
+               #endif
             }
             const auto publishNativeReceipt = [&] (native_receipts::Event event, std::uint32_t written) {
                 if (auto* exchange = command.nativeReceipts.get())
@@ -442,7 +444,11 @@ public:
             if ((result & KIRIN_SIGNAL_RT_CAPTURED) != 0)
                 command.captureOffset += static_cast<std::uint64_t> (frames);
             const auto status = result & KIRIN_SIGNAL_RT_STATUS_MASK;
-            if (status == KIRIN_SIGNAL_RT_INVALID_BUFFER)
+            if (status == KIRIN_SIGNAL_RT_INVALID_BUFFER
+               #if defined (KIRIN_HYPHA_U07Q)
+                || (status == KIRIN_SIGNAL_RT_PASSIVE && oldFence && holdQualificationFence (command, render, callbackNanos))
+               #endif
+                )
             {
                 preserveFence();
                 return;
@@ -463,6 +469,10 @@ public:
         return outcome;
     }
 private:
+   #if defined (KIRIN_HYPHA_U07Q)
+    static bool qualifyReleaseKey (const NativeRenderAuthority::Facts&, bool, KirinSignalRtFacts&) noexcept;
+    static bool holdQualificationFence (const NativeCommand&, const NativeRenderAuthority::Facts&, std::uint64_t) noexcept;
+   #endif
     template <typename Sample>
     static void suppressPreOutput (juce::AudioBuffer<Sample>& audio, NativeCommand& command,
                                    BlockOutcome& outcome) noexcept

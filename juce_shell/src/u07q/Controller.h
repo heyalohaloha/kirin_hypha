@@ -34,7 +34,7 @@ public:
 
     template<class Buffer>
     bool observe (const Buffer& audio, const HostProcessClock& clock, Format format, Word now,
-                  Word fault, bool postSide, Word& observedEnd) noexcept
+                  Word fault, bool postSide, Word declaredBuffer, Word& observedEnd) noexcept
     {
         // Reject an interrupted setup even between two explicit takes.
         if (fault) self.invalidations.fetch_add (1);
@@ -54,8 +54,12 @@ public:
             if (run.needsInterruptedTail())
             {
                 if (fault || ! isolate || run.releasedAt.load() || run.relative.ticket != run.binding.run
-                    || format.epoch != expected.epoch || ! format.same (expected)
-                    || audio.getNumChannels() != format.channels || ((side == post) != postSide))
+                    // Same four published participants and original geometry,
+                    // but each may have a fresh host prepare epoch. The tail
+                    // independently requires those epochs to stay unchanged.
+                    || ! InterruptedTail::sameGeometry (format, expected, declaredBuffer, run.buffer)
+                    || audio.getNumChannels() != format.channels
+                    || ((side == post) != postSide))
                 { run.interruptedTail.invalidate(); return; }
                 bool quiet = true;
                 if (side == post)
@@ -144,7 +148,7 @@ public:
             else if (self.side.load() == post && run->lastMute.load())
             {
                 if (run->interruptedTail.pairLost.load()
-                    || (run->needsInterruptedTail() && run->interruptedTail.usedPost.load() != now)) return;
+                    || (run->needsInterruptedTail() && ! run->interruptedTail.canPass (now))) return;
                 Word unset = 0;
                 run->releasedAt.compare_exchange_strong (unset, now);
             }
@@ -200,7 +204,7 @@ private:
     std::size_t samples = 0;
     std::int64_t measureStart = 0;
     unsigned stage = 0;
-    bool savedInterruption = false;
+    bool savedInterruption = false, savedPreStopped = false, savedPairLost = false;
     void snapshotInterruption (Run&);
     void publicationFailed (Run&);
     juce::String interruptionStatus (Run&, Word);

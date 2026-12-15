@@ -32,10 +32,14 @@ bool KirinHyphaProcessorBase::processSignalNative (juce::AudioBuffer<Sample>& bu
         : (bypassParam && bypassParam->get()) ? 13u : (transport != 1 || processClock.playing) ? 14u : foreignOutputStates ? 15u
         : ! processClock.hasPosition || processClock.clockSource != KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE ? 16u : 0u;
     hypha::u07q::Word observedEnd = 0;
+    const auto declared = static_cast<hypha::u07q::Word> (juce::jmax (0, getBlockSize()));
     const bool isolated = qualification.observe (buffer, processClock, actual, signalNanos, fault,
-                                                 role == Role::Post, observedEnd);
-    if (qualification.failed() && (role == Role::Pre || ! signalMeasureCallback.ownsPostOutput()))
-        signalMeasureCallback.invalidateForNativeRelease();
+                                                 role == Role::Post, declared, observedEnd);
+    if (qualification.failed())
+    {
+        if (role == Role::Pre) signalMeasureCallback.acknowledgeInterruptedPre();
+        else if (! signalMeasureCallback.ownsPostOutput()) signalMeasureCallback.invalidateForNativeRelease();
+    }
     if (! isolated && ! signalMeasureCallback.hasPrepared()) return false;
    #endif
     const auto signal = signalMeasureCallback.process (buffer, processClock, signalNanos, prepareEpoch, exactRate,

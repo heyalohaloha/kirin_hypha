@@ -410,6 +410,64 @@ int main()
     };
     for (unsigned defect = 0; defect <= 12; ++defect)
         if (! recover (defect)) return 66 + static_cast<int> (defect);
+
+    // A live generic revoke takes the release-only path; neither a
+    // never-started prepare nor an arbitrary order fault gains that path.
+    Run interrupted;
+    interrupted.relative.ticket = interrupted.binding.run = 29;
+    interrupted.abort();
+    if (interrupted.needsInterruptedTail()) return 79;
+    interrupted.capture.store (true);
+    if (! interrupted.needsInterruptedTail() || interrupted.reason.load() != 1) return 80;
+    Format original512 = base;
+    original512.frames = 512;
+    Format changed256 = original512;
+    ++changed256.epoch;
+    changed256.frames = 256;
+    Format returned512 = original512;
+    returned512.epoch += 2;
+    if (! InterruptedTail::sameGeometry (returned512, original512, 512, 512)
+        || InterruptedTail::sameGeometry (returned512, original512, 256, 512)
+        || InterruptedTail::sameGeometry (returned512, original512, 0, 512)) return 81;
+    if (InterruptedTail::sameGeometry (changed256, original512, 256, 512)
+        || InterruptedTail::sameGeometry (changed256, original512, 512, 512)) return 82;
+    Format restored = base;
+    restored.epoch += 2;
+    auto& tail = interrupted.interruptedTail;
+    tail.preStopped.store (true);
+    auto observation = stopped;
+    auto ticks = start;
+    const std::array<Side, count> order { pre, tapA, post, tapB };
+    const auto tailCycle = [&] (Format preFormat)
+    {
+        Word postTime = 0;
+        for (unsigned k = 0; k < order.size(); ++k)
+        {
+            const auto role = order[k];
+            observation.callbackNanos = ticks + 500 * k;
+            tail.observe (role, observation, role == pre ? preFormat : restored,
+                          observation.callbackNanos, true);
+            if (role == post) postTime = observation.callbackNanos;
+        }
+        ticks += 10000000;
+        return postTime;
+    };
+    Word t = 0;
+    for (unsigned n = 0; n < 52; ++n) t = tailCycle (restored);
+    std::int64_t found = 0;
+    if (! tail.take (t, found) || tail.canPass (t) || ! tail.request (t)) return 83;
+    t = tailCycle (restored);
+    if (! tail.take (t, found) || ! tail.canPass (t)) return 84;
+    Format changed = restored;
+    ++changed.epoch;
+    t = tailCycle (changed);
+    if (tail.ready (t) || tail.canPass (t)) return 85;
+    for (unsigned n = 0; n < 52; ++n) t = tailCycle (changed);
+    if (! tail.take (t, found) || tail.canPass (t) || ! tail.request (t)) return 86;
+    interrupted.abort (3);
+    t = tailCycle (changed);
+    if (tail.take (t, found) || tail.canPass (t) || tail.request (t)
+        || interrupted.reason.load() != 1 || ! tail.pairLost.load()) return 87;
    #endif
     return 0;
 }
