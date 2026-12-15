@@ -22,6 +22,8 @@ public:
     bool start (KirinHyphaProcessorBase&, signal_measure::NativeCallback&, Word);
     void stop() noexcept
     {
+        cancellations.fetch_add (1);
+        self.invalidations.fetch_add (1);
         self.current.withRealtime ([] (auto& run) { run->abort (2, live_compare::callbackWallNanos()); });
     }
     void invalidate() noexcept { self.revoke(); revision.fetch_add (1); }
@@ -30,13 +32,16 @@ public:
 
     template<class Buffer>
     bool observe (const Buffer& audio, const HostProcessClock& clock, Format format, Word now,
-                  Word fault, bool postSide) noexcept
+                  Word fault, bool postSide, Word& observedEnd) noexcept
     {
+        // Reject an interrupted setup even between two explicit takes.
+        if (fault) self.invalidations.fetch_add (1);
         self.passive.publish (format, now, clock, fault);
         const auto side = self.side.load();
         bool isolate = false;
         const bool active = self.current.withRealtime ([&] (auto& ptr) {
             auto& run = *ptr;
+            if (run.relative.ticket && run.relative.sealed.load()) return;
             const auto& expected = run.expected[side];
             isolate = run.capture.load();
             if (fault) run.abort (fault, now);
@@ -44,22 +49,46 @@ public:
                 run.abort (17, now);
             run.stoppedPosition[side] = clock.positionSamples;
             run.havePosition[side] = true;
-            const bool consistent = format.epoch == expected.epoch && format.same (expected)
-                && audio.getNumChannels() == format.channels && nativeClock (clock, format)
-                && ((side == post) == postSide);
-            if (! consistent) run.abort (8, now);
-            if (side == pre && run.failed.load() && nativeClock (clock, format))
+            if (format.epoch != expected.epoch || ! format.same (expected)
+                || audio.getNumChannels() != format.channels || ((side == post) != postSide))
+            {
+                run.abort (8, now);
+                return;
+            }
+            auto position = clock.auxiliary.samples;
+            if (run.relative.ticket)
+            {
+                const auto released = run.releasedAt.load();
+                const auto step = run.relative.advance (side, clock, format, now, position,
+                                                         released, run.muteEnd.load());
+                if (step == RelativeCycle::Step::complete) { isolate = false; return; }
+                if (step == RelativeCycle::Step::waiting) return;
+                if (step != RelativeCycle::Step::valid || run.relative.ticket != run.binding.run)
+                {
+                    run.abort (8, now);
+                    return;
+                }
+            }
+            else if (! nativeClock (clock, format))
+            {
+                run.abort (8, now);
+                return;
+            }
+            observedEnd = static_cast<Word> (position) + format.frames;
+            if (side == pre && run.failed.load())
             {
                 Word empty = UINT64_MAX;
-                run.firstBlockedPre.compare_exchange_strong (empty, static_cast<Word> (clock.auxiliary.samples));
+                run.firstBlockedPre.compare_exchange_strong (empty, static_cast<Word> (position));
             }
             // Preserve the first interrupted block at both passive taps
-            // while their actual format and native timeline remain usable.
-            if (consistent && (side == tapA || side == tapB))
+            // only on the validated position for this callback.
+            if (side == tapA || side == tapB)
             {
                 auto& tap = side == tapA ? run.a : run.b;
-                if (! isolate) tap.baseline (audio, format, clock.auxiliary.samples, now);
-                else if (! tap.append (audio, format, clock.auxiliary.samples, side == tapB)) run.abort (side == tapA ? 9 : 10, now);
+                if (! isolate) tap.baseline (audio, format, position, now);
+                else if (! tap.append (audio, format, position, side == tapB)) run.abort (side == tapA ? 9 : 10, now);
+                else if (run.relative.ticket)
+                    (side == tapA ? run.relative.aEnd : run.relative.bEnd).store (observedEnd);
             }
         });
         if (! active && (side == tapA || side == tapB) && format.valid())
@@ -80,6 +109,7 @@ public:
     void recordOutput (const signal_measure::BlockOutcome& outcome, Word now, Word end) noexcept
     {
         self.current.withRealtime ([&] (auto& run) {
+            if (run->relative.ticket && run->relative.sealed.load()) return;
             if (outcome.preWrittenFrames) run->lastWrite.store (now);
             if (outcome.postCleared)
             {
@@ -96,7 +126,9 @@ public:
 private:
     Participant self;
     std::atomic<Word> revision { 1 };
-    Word seen = 0, issued = 0, openedAt = 0, plan = 0;
+    std::atomic<Word> cancellations { 0 };
+    Word seen = 0, issued = 0, openedAt = 0, plan = 0, stopGeneration = 0, nextBase = 0;
+    std::int64_t projectSample = 0;
     bool registered = false, started = false;
     juce::String message = "U07Q | NOT FOR DISTRIBUTION";
     juce::File directory;
@@ -120,9 +152,17 @@ private:
         Word openedAt;
         unsigned stage;
         bool started;
+        Word committedEnd = 0;
         int write();
     };
-    struct Result { Owner session; int verdict; Word generation; };
+    struct Result
+    {
+        Owner session;
+        int verdict;
+        Word generation, plan, closed;
+        std::int64_t project;
+        unsigned stage;
+    };
     std::future<Result> pending;
     std::future<void> partial;
     void collectReport();

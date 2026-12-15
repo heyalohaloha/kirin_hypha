@@ -109,8 +109,99 @@ struct Tap
     }
 };
 
+// Qualification only. A serial four-role cycle has no host sample origin.
+// Positions are provisional until the following PRE closes the full quartet.
+// Binding and base are fixed before publication; never reuse a previous ticket.
+struct RelativeCycle
+{
+    Word ticket = 0, base = 0;
+    std::atomic<bool> armed { false }, qualified { false };
+    std::atomic<Word> closed { 0 }, sealed { 0 };
+    std::atomic<Word> aEnd { 0 }, bEnd { 0 }; // published only after successful append
+    std::atomic<std::int64_t> project { 0 };
+    std::atomic_flag writing = ATOMIC_FLAG_INIT;
+    Word since = 0, last = 0, worker = 0, first = 0;
+    Word lastByRole[count] {}; // fixed ticket, same serialized writer as last
+    Side next = pre;
+    struct Stamp
+    {
+        std::atomic<Word> tick { 0 }, frame { 0 };
+        void put (Word time, Word offset) noexcept
+        {
+            tick.store (0);
+            frame.store (offset);
+            tick.store (time);
+        }
+        bool take (Word time, std::int64_t& out) noexcept
+        {
+            if (! time || tick.load() != time) return false;
+            const auto index = frame.load();
+            if (! tick.compare_exchange_strong (time, 0)) return false;
+            out = static_cast<std::int64_t> (index);
+            return true;
+        }
+    } stamps[2]; // PRE and POST only
+
+    enum class Step { waiting, valid, invalid, complete };
+    Step advance (Side side, const HostProcessClock& clock, Format f, Word tick,
+                  std::int64_t& position, Word released, Word mutedEnd) noexcept
+    {
+        if (writing.test_and_set()) return Step::invalid;
+        struct Exit { std::atomic_flag& flag; ~Exit() { flag.clear(); } } release { writing };
+        if (sealed.load()) return Step::complete;
+        const auto id = callbackWorker();
+        const auto& aux = clock.auxiliary;
+        if (! id || ! tick || clock.callbackNanos != tick || f.wrapper != 2
+            || ! clock.hasPosition || clock.clockSource != KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE
+            || clock.playing || aux.valid || (aux.source != AuxiliaryClockSource::unavailable
+                && aux.source != AuxiliaryClockSource::vst3Continuous)) return Step::invalid;
+        if (! armed.load()) return Step::waiting;
+        if (! since)
+        {
+            if (side != pre) return Step::waiting; // publication may straddle a callback
+            since = tick;
+            first = base;
+            if (base == 0) project.store (clock.positionSamples);
+        }
+        if (side != next || project.load() != clock.positionSamples
+            || (last && (tick <= last || tick - last >= 500000000))) return Step::invalid;
+        // Global strict order above prevents underflow; retain the StopProbe
+        // per-role freshness bound even if neighbouring roles are all fresh.
+        if (lastByRole[side] && tick - lastByRole[side] >= 500000000) return Step::invalid;
+        if (side == pre)
+        {
+            if (last)
+            {
+                first += f.frames; // prior iteration reserved this increment
+                // The PRE after the released POST closes its quartet. Do
+                // not open or stamp another interval for this ticket.
+                if (released)
+                {
+                    if (! qualified.load() || ! mutedEnd || first < mutedEnd || tick <= released
+                        || aEnd.load() != first || bEnd.load() != first) return Step::invalid;
+                    Word unset = 0;
+                    if (! sealed.compare_exchange_strong (unset, first)) return Step::invalid;
+                    return Step::complete;
+                }
+                closed.store (first);
+                if (tick - since >= 500000000 && first - base >= (Word (f.rate) + 1) / 2)
+                    qualified.store (true);
+            }
+            worker = id;
+        }
+        if (worker != id || first > Word (INT64_MAX) - f.frames) return Step::invalid;
+        position = static_cast<std::int64_t> (first);
+        if (side == pre || side == post) stamps[side].put (tick, first);
+        next = side == pre ? tapA : side == tapA ? post : side == post ? tapB : pre;
+        lastByRole[side] = tick;
+        last = tick;
+        return Step::valid;
+    }
+};
+
 struct Run
 {
+    RelativeCycle relative;
     receipts::Binding binding {};
     std::shared_ptr<receipts::Exchange> exchange;
     std::shared_ptr<KirinSignalTrialOwner> owner;
@@ -138,7 +229,8 @@ struct Participant
 {
     // Accessed by the local callback only through a pinned RT publication.
     Passive passive;
-    std::atomic<Word> positive { 0 };
+    std::atomic<Word> positive { 0 }, invalidations { 0 };
+    Word incarnation = 0; // assigned once under the registry lock
     local_blind::RtPublicationSlot<std::shared_ptr<Run>> current;
     // Shared control fields are protected by Registry::lock. No JUCE object
     // or processor pointer is visible across PRE and POST modules.
@@ -151,6 +243,7 @@ struct Participant
     void revoke() noexcept
     {
         current.withRealtime ([] (auto& run) { run->abort(); });
+        invalidations.fetch_add (1);
         positive.store (0);
     }
 };

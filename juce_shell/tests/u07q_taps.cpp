@@ -100,5 +100,123 @@ int main()
     last = next;
     ++next.stage;
     if (MarkerCheck::compare (next, &last) != Result::unknown) return 30;
+
+    // Commit a real Tap prefix before sealing. No product audio or host involved.
+   #if defined (__APPLE__) || defined (_WIN32)
+    struct Block
+    {
+        int hot = -1;
+        int getNumChannels() const { return 2; }
+        int getNumSamples() const { return 480; }
+        double getSample (int ch, int i) const { return 2*i+ch == hot ? 1.0e-7 : 0.; }
+    };
+    const Format shape { 11, 48000, 480, 2, 2, 64 };
+    using Step = RelativeCycle::Step;
+    auto exercise = [&] (Word origin, Word id, int hot, bool omitA, bool omitB) -> Word {
+        RelativeCycle c;
+        c.ticket = id;
+        c.base = origin;
+        c.project.store (240000);
+        c.armed.store (true);
+        Tap proofA, proofB;
+        proofA.pcm.resize (960);
+        proofB.pcm.resize (960);
+        hypha::HostProcessClock state {};
+        state.hasPosition = true;
+        state.positionSamples = 240000;
+        state.clockSource = KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE;
+        state.auxiliary.source = hypha::AuxiliaryClockSource::vst3Continuous;
+        const Word since = id * 1000000000ULL, muted = origin + 50 * shape.frames;
+        // POST readback is an independent requirement: drain/current alone
+        // cannot distinguish a missing publication from an empty queue.
+        const receipts::Binding binding { 73, 73, 5, id, 73, 73 };
+        receipts::Exchange exchange (123, binding);
+        receipts::Cursor cursor;
+        using Read = receipts::Cursor::Read;
+        using Producer = receipts::Producer;
+        if (! exchange.claim (Producer::pre, 1, 123, binding)
+            || ! exchange.claim (Producer::post, 2, 123, binding)) return UINT64_MAX;
+        Word released = 0;
+        std::int64_t at = -1;
+        for (unsigned n = 0; n <= 50; ++n)
+        {
+            Word tick = since + n * 10000000ULL;
+            for (auto side : { pre, tapA, post, tapB })
+            {
+                state.callbackNanos = tick;
+                if (c.advance (side, state, shape, tick, at, released, muted) != Step::valid
+                    || Word (at) != origin + n * shape.frames || c.sealed.load()) return UINT64_MAX;
+                if (n == 50)
+                {
+                    if (side == tapA && ! omitA && proofA.append (Block {}, shape, at, false))
+                        c.aEnd.store (Word (at) + shape.frames);
+                    if (side == post)
+                    {
+                        // Inject an already-classified event; no Rust call or PCM claim.
+                        const receipts::Receipt proof { 73, 73, 5, id, 73, 73, tick, at,
+                                                        shape.frames, 0, receipts::Event::postClearAndCaptured };
+                        receipts::Receipt got;
+                        if (exchange.publish (Producer::post, 3, proof)
+                            || ! exchange.currentBinding (Producer::post, 2, binding)
+                            || cursor.next (exchange, Producer::pre, 1, got) != Read::unavailable
+                            || ! exchange.publish (Producer::post, 2, proof)
+                            || cursor.next (exchange, Producer::pre, 1, got) != Read::observation
+                            || ! binding.includes (got) || ! got.exact (Producer::post)
+                            || got.tickNanos != tick || got.position != at || got.frames != shape.frames
+                            || got.event != receipts::Event::postClearAndCaptured
+                            || cursor.next (exchange, Producer::pre, 1, got) != Read::unavailable)
+                            return UINT64_MAX;
+                        released = tick;
+                    }
+                    if (side == tapB && ! omitB && proofB.append (Block { hot }, shape, at, true))
+                        c.bEnd.store (Word (at) + shape.frames);
+                }
+                tick += 500;
+            }
+        }
+        state.callbackNanos = since + 510000000;
+        const auto result = c.advance (pre, state, shape, state.callbackNanos, at, released, muted);
+        if (omitA || omitB || hot >= 0)
+            return result == Step::invalid && ! c.sealed.load() ? 0 : UINT64_MAX;
+        const auto end = c.sealed.load();
+        if (result != Step::complete || end != origin + 51 * shape.frames
+            || c.aEnd.load() != end || c.bEnd.load() != end) return UINT64_MAX;
+        // Late A cannot move the sealed boundary. Controller-level invalidation is separate.
+        state.callbackNanos += 500;
+        auto late = shape;
+        ++late.epoch;
+        if (c.advance (tapA, state, late, state.callbackNanos, at, released, muted) != Step::complete
+            || c.sealed.load() != end) return UINT64_MAX;
+        return end;
+    };
+    Word origin = 0;
+    MarkerCheck::Evidence previous {};
+    for (unsigned s = 0; s != 7; ++s)
+    {
+        const Word id = 100 + s;
+        const receipts::Binding binding { 73, 73, 5, id, 73, 73 };
+        receipts::Receipt proof { 73, 73, 5, id, 73, 73, id * 1000000000ULL,
+                                  static_cast<std::int64_t> (origin), 480, 480 };
+        if (! proof.exact (receipts::Producer::pre) || ! binding.includes (proof)) return 31;
+        auto staleProof = proof;
+        --staleProof.epoch;
+        if (binding.includes (staleProof)) return 32;
+        staleProof = proof;
+        --staleProof.run;
+        if (binding.includes (staleProof)) return 33;
+        staleProof = proof;
+        ++staleProof.preparation;
+        if (binding.includes (staleProof)) return 34;
+        auto item = mark;
+        item.stage = s;
+        if (MarkerCheck::compare (item, s ? &previous : nullptr) != Result::consistent) return 35;
+        previous = item;
+        origin = exercise (origin, id, -1, false, false);
+        if (origin != Word (s+1) * 51 * shape.frames) return 36;
+    }
+    if (exercise (0, 107, -1, true, false) || exercise (0, 108, -1, false, true)) return 37;
+    for (int hot = 0; hot < 960; ++hot)
+        if (exercise (0, Word (109+hot), hot, false, false)) return 38;
+   #endif
     return 0;
 }

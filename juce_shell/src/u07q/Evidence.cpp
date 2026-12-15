@@ -17,6 +17,13 @@ void describe (Run& run, juce::DynamicObject& data)
     };
     const auto code = run.reason.load();
     data.setProperty ("stop_reason", code < 18 ? reasons[code] : "unknown");
+    if (run.relative.ticket)
+    {
+        data.setProperty ("clock", "stopped-relative");
+        data.setProperty ("clock_epoch", juce::int64 (run.binding.epoch));
+        data.setProperty ("relative_ticket", juce::int64 (run.relative.ticket));
+        data.setProperty ("relative_base", juce::int64 (run.relative.base));
+    }
     data.setProperty ("fault_callback_ns", juce::int64 (run.interruptedAt.load()));
     const auto blocked = run.firstBlockedPre.load();
     if (blocked != UINT64_MAX) data.setProperty ("first_blocked_pre_frame", juce::int64 (blocked));
@@ -59,7 +66,8 @@ void Controller::finish()
                                                previous = std::move (partial)] () mutable {
         if (previous.valid()) previous.wait();
         const auto verdict = job.write();
-        return Result { std::move (job.session), verdict, generation };
+        return Result { std::move (job.session), verdict, generation, job.pin->binding.plan,
+                        job.committedEnd, job.pin->relative.project.load(), job.stage };
     });
 }
 
@@ -72,14 +80,34 @@ int Controller::Report::write()
     const auto b = sizeB ? run.b.first : 0;
     const auto channels = run.expected[post].channels;
     const auto first = std::max (a, b);
-    const auto end = std::min (a + static_cast<std::int64_t> (sizeA / channels),
-                               b + static_cast<std::int64_t> (sizeB / channels));
+    auto end = std::min (a + static_cast<std::int64_t> (sizeA / channels),
+                         b + static_cast<std::int64_t> (sizeB / channels));
+    if (run.relative.ticket)
+    {
+        const auto closed = run.relative.sealed.load();
+        if (run.relative.ticket != run.binding.run || run.binding.plan != run.binding.clock
+            || run.binding.preparation != run.binding.epoch || run.binding.plan != run.binding.epoch
+            || ! run.relative.qualified.load() || closed <= run.relative.base
+            || first < static_cast<std::int64_t> (run.relative.base)
+            || (stage == 0) != (run.relative.base == 0)) run.abort();
+        end = std::min (end, static_cast<std::int64_t> (closed));
+        if (end <= first || end != static_cast<std::int64_t> (closed)
+            || run.relative.aEnd.load() != closed || run.relative.bEnd.load() != closed) run.abort();
+        // Carry the observed boundary, not a shortened overlap of saved buffers.
+        committedEnd = closed;
+    }
     auto* data = request.getDynamicObject();
     data->setProperty ("a_first_frame", juce::int64 (a));
     data->setProperty ("b_first_frame", juce::int64 (b));
     data->setProperty ("m_first_frame", juce::int64 (measureStart));
     describe (run, *data);
-    data->setProperty ("clock", run.expected[post].wrapper == 1 ? "AU render"
+    if (run.relative.ticket)
+    {
+        data->setProperty ("relative_closed", juce::int64 (committedEnd));
+        data->setProperty ("relative_overlap_end", juce::int64 (end));
+    }
+    data->setProperty ("clock", run.relative.ticket ? "stopped-relative"
+                                    : run.expected[post].wrapper == 1 ? "AU render"
                                     : run.expected[post].wrapper == 2 ? "VST3 continuous" : "AAX DAE");
     data->setProperty ("pressed_ns", juce::int64 (openedAt));
     data->setProperty ("released_ns", juce::int64 (run.releasedAt.load()));
@@ -94,7 +122,8 @@ int Controller::Report::write()
     bool saved = save ("A.f32", run.a.pcm.data(), sizeA);
     saved &= save ("B.f32", run.b.pcm.data(), sizeB);
     saved &= save ("M.f32", measured, samples);
-    juce::String log ("event,tick_ns,render,frames,written\n");
+    juce::String log (run.relative.ticket ? "event,tick_ns,relative_frame,frames,written\n"
+                                          : "event,tick_ns,render,frames,written\n");
     bool wrote = false, cleared = false;
     for (auto& receipt : trace)
     {
@@ -128,8 +157,16 @@ void Controller::collectReport()
 {
     if (! pending.valid() || pending.wait_for (std::chrono::seconds (0)) != std::future_status::ready) return;
     auto result = pending.get();
-    const auto verdict = result.generation == revision.load() ? result.verdict : 0;
-    if (verdict == 1) session = std::move (result.session);
+    const auto verdict = result.generation == revision.load() && cancellations.load() == stopGeneration
+        && result.plan == plan && result.stage == stage
+        && result.verdict == (stage == 6 ? 2 : 1) ? result.verdict : 0;
+    if (verdict == 1)
+    {
+        session = std::move (result.session);
+        nextBase = result.closed;
+        projectSample = result.project;
+    }
+    else nextBase = 0;
     if (verdict) ++stage;
     if (verdict != 1) session.reset();
     if (! verdict) stage = 0;

@@ -20,15 +20,28 @@ public:
         // After quiet release POST no longer calls observe. A further PRE
         // callback before control reclamation must not open a new interval.
         if (run.releasedAt.load()) return false;
-        if (post != isPost || ! reported.load (std::memory_order_acquire)
-            || ! nativeClock (clock, expected)) { run.abort(); return false; }
-        // A revoked run may only furnish fresh facts for POST quiet release.
-        if (run.failed.load() ? ! post : ! run.clock.observe (post, clock, expected))
+        if (post != isPost || ! reported.load (std::memory_order_acquire))
         { run.abort(); return false; }
+        // A revoked run may only furnish fresh facts for POST quiet release.
+        if (run.relative.ticket)
+        {
+            if (run.relative.ticket != run.binding.run || ! run.relative.qualified.load()
+                || clockId != run.binding.plan || epoch != run.binding.preparation
+                || (! post && run.failed.load())
+                || ! run.relative.stamps[post ? 1 : 0].take (clock.callbackNanos, out.position))
+            { run.abort(); return false; }
+            out.source = KIRIN_HYPHA_CLOCK_STOPPED_PAIR;
+        }
+        else
+        {
+            if (! nativeClock (clock, expected)
+                || (run.failed.load() ? ! post : ! run.clock.observe (post, clock, expected)))
+            { run.abort(); return false; }
+            out.position = clock.auxiliary.samples;
+            out.source = KIRIN_HYPHA_CLOCK_AUDIO_RENDER_TIMELINE;
+        }
         out.clockId = clockId;
         out.epoch = epoch;
-        out.position = clock.auxiliary.samples;
-        out.source = KIRIN_HYPHA_CLOCK_AUDIO_RENDER_TIMELINE;
         out.recording = recording.load (std::memory_order_acquire) ? 2 : 1;
         return true;
     }

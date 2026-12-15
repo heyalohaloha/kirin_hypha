@@ -5,7 +5,7 @@ use crate::measure_display_ffi::post_capture::{
 };
 use kirin_measure::{
     measure_export::{self, Plan, SignalKind, Source, SyncPrefix},
-    measure_probe_delay::estimate_pilot_delay,
+    measure_probe_delay::estimate_pilot_delay_with_bin,
     measure_probe_gate::{
         qualification::*, ProbeRenderClock, ProbeRepeatMark, ProbeRepeatSeries,
         ProbeSpanExpectation, Route, Wrapper,
@@ -36,6 +36,11 @@ pub struct Session {
     sequence: u64,
     watermark: Arc<AtomicU64>,
     prior: Option<(ProbeRenderClock, i64)>,
+    route: Route,
+    source: kirin_measure::CaptureClockSource,
+    prior_bins: Option<[usize; 2]>,
+    prior_closed: i64,
+    accepted: u8,
 }
 
 struct Take {
@@ -91,6 +96,17 @@ fn create(v: &Value, route: Route, epochs: [u64; 2]) -> Option<Session> {
         (identity(&v["post"])?, post),
     )?;
     let f = pre.format;
+    use kirin_measure::CaptureClockSource;
+    let source = match v.get("clock_source") {
+        None => CaptureClockSource::AudioRenderTimeline, // legacy native caller
+        Some(value) => CaptureClockSource::from_probe_abi(value.as_u64()?.try_into().ok()?),
+    };
+    match source {
+        CaptureClockSource::AudioRenderTimeline => {}
+        CaptureClockSource::StoppedPair
+            if f.wrapper == Wrapper::Vst3 && route.plan == route.prepare_epoch => {}
+        _ => return None,
+    }
     let tone = v["tone"].as_bool()?;
     // A compressor experiment may explicitly select the next 6 dB step.
     // Never raise a sweep or an unspecified level implicitly.
@@ -147,12 +163,17 @@ fn create(v: &Value, route: Route, epochs: [u64; 2]) -> Option<Session> {
         sequence: 0,
         watermark: Arc::new(AtomicU64::new(0)),
         prior: None,
+        route,
+        source,
+        prior_bins: None,
+        prior_closed: 0,
+        accepted: 0,
     })
 }
 
 impl Session {
     fn prepare(&mut self, id: NonZeroU64) -> Option<Box<KirinSignalTrialOwner>> {
-        if self.take.is_some() || id.get() <= self.sequence {
+        if self.accepted >= 7 || self.take.is_some() || id.get() <= self.sequence {
             return None;
         }
         self.sequence = id.get();
@@ -165,6 +186,9 @@ impl Session {
         let StageState::AwaitingPress(trial) = stages.state() else {
             return None;
         };
+        if trial.route != self.route || trial.ordinal != (self.accepted + 1).min(4) {
+            return None;
+        }
         let binding = ProbeRunBinding::new(self.ticket, trial);
         let rate = self.pre.format.rate_hz;
         let peak_dbfs = f64::from(trial.peak_cdbfs) / 100.;
@@ -229,6 +253,17 @@ impl Session {
         let take = self.take.take()?;
         let capture = take.capture?;
         let span = capture.host_span()?;
+        let relative = self.source == kirin_measure::CaptureClockSource::StoppedPair;
+        if span.source != self.source
+            || span.clock_id != self.route.plan
+            || span.epoch != self.route.prepare_epoch
+            || (self.accepted == 0) != self.prior.is_none()
+            || (self.accepted == 0) != self.prior_bins.is_none()
+            || (self.accepted >= 4) != take.mark.is_some()
+            || (relative && (first < self.prior_closed || span.start < self.prior_closed))
+        {
+            return None;
+        }
         let pcm = capture.samples()?;
         let mut pre = owner.take_returned_pre()?;
         let written = pre.take_written_span()?;
@@ -248,8 +283,11 @@ impl Session {
                 position: span.start,
             },
         )?;
-        self.prior = Some(written.range());
         let channels = capture.channels();
+        if !(1..=2).contains(&channels) {
+            return None;
+        }
+        let mut bins = [0usize; 2];
         if end <= first
             || first > span.start
             || end < span.end
@@ -280,16 +318,20 @@ impl Session {
                 .skip(offset)
                 .map(|f| f[channel])
                 .collect();
-            let delay = estimate_pilot_delay(
+            let (delay, bin) = estimate_pilot_delay_with_bin(
                 &reference[..SYNC_FRAMES as usize],
                 &input,
                 rate,
                 rate as usize,
             )
             .ok()?;
+            bins[channel] = bin;
             if delay.lag_samples.ceil() as usize + reference.len() > input.len() {
                 return None;
             }
+        }
+        if relative && self.prior_bins.is_some_and(|previous| bins != previous) {
+            return None; // even one integer sample of change invalidates this series
         }
         let stages = (*pre).conclude(VerdictEvidence {
             trial: take.binding.trial(),
@@ -298,25 +340,35 @@ impl Session {
             heard_by_other_instance: Some(false),
             peak_gain_db: Some(gain),
         })?;
-        if let Some(mark) = take.mark {
+        let accepted_span = written.range();
+        let verdict = if let Some(mark) = take.mark {
             self.repeats
                 .as_mut()?
                 .accept_repeat(mark, &stages, &written)?;
             self.measured += 1;
-            return Some(if self.measured == 3 { 2 } else { 1 });
-        }
-        match stages.state() {
-            StageState::AwaitingPress(_) => self.next = Some(stages),
-            StageState::Complete => {
-                self.repeats = Some(ProbeRepeatSeries::after_safety(
-                    take.binding,
-                    &stages,
-                    &self.admission,
-                )?)
+            if self.measured == 3 { 2 } else { 1 }
+        } else {
+            match stages.state() {
+                StageState::AwaitingPress(_) if self.accepted < 3 => self.next = Some(stages),
+                StageState::Complete if self.accepted == 3 => {
+                    self.repeats = Some(ProbeRepeatSeries::after_safety(
+                        take.binding,
+                        &stages,
+                        &self.admission,
+                    )?)
+                }
+                _ => return None,
             }
-            _ => return None,
+            1
+        };
+        if (self.accepted == 6) != (verdict == 2) {
+            return None;
         }
-        Some(1)
+        self.prior = Some(accepted_span);
+        self.prior_bins = Some(bins);
+        self.prior_closed = end;
+        self.accepted += 1;
+        Some(verdict)
     }
 }
 

@@ -22,15 +22,18 @@ bool KirinHyphaProcessorBase::processSignalNative (juce::AudioBuffer<Sample>& bu
         & ~hypha::output_owner::bit (hypha::output_owner::State::signalMeasure);
    #if defined (KIRIN_HYPHA_U07Q)
     qualification.reported.store (transport != 0);
-    qualification.recording.store (isHostRecording());
+    const bool u07Recording = isHostRecording();
+    qualification.recording.store (u07Recording);
     const auto frames = buffer.getNumSamples();
     const hypha::u07q::Format actual { prepareEpoch, exactRate,
         static_cast<std::uint32_t> (frames > 0 ? frames : 0), wrapper,
         static_cast<std::uint8_t> (channels), static_cast<std::uint8_t> (sizeof (Sample) * 8) };
-    const unsigned fault = isHostRecording() ? 11u : isNonRealtime() ? 12u
-        : (bypassParam && bypassParam->get()) ? 13u : transport != 1 ? 14u : foreignOutputStates ? 15u
+    const unsigned fault = u07Recording ? 11u : isNonRealtime() ? 12u
+        : (bypassParam && bypassParam->get()) ? 13u : (transport != 1 || processClock.playing) ? 14u : foreignOutputStates ? 15u
         : ! processClock.hasPosition || processClock.clockSource != KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE ? 16u : 0u;
-    const bool isolated = qualification.observe (buffer, processClock, actual, signalNanos, fault, role == Role::Post);
+    hypha::u07q::Word observedEnd = 0;
+    const bool isolated = qualification.observe (buffer, processClock, actual, signalNanos, fault,
+                                                 role == Role::Post, observedEnd);
     if (qualification.failed() && (role == Role::Pre || ! signalMeasureCallback.ownsPostOutput()))
         signalMeasureCallback.invalidateForNativeRelease();
     if (! isolated && ! signalMeasureCallback.hasPrepared()) return false;
@@ -39,8 +42,7 @@ bool KirinHyphaProcessorBase::processSignalNative (juce::AudioBuffer<Sample>& bu
         wrapper, role == Role::Post, channels, transport,
         isNonRealtime(), bypassParam != nullptr && bypassParam->get(), foreignOutputStates != 0);
    #if defined (KIRIN_HYPHA_U07Q)
-    qualification.recordOutput (signal, signalNanos, hypha::u07q::nativeClock (processClock, actual)
-        ? static_cast<std::uint64_t> (processClock.auxiliary.samples) + actual.frames : 0);
+    qualification.recordOutput (signal, signalNanos, observedEnd);
     if (! isolated && ! signal.isolated) return false;
    #else
     if (! signal.isolated) return false;

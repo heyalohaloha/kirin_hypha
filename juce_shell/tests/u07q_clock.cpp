@@ -1,4 +1,6 @@
 #include "u07q/Clock.h"
+#include "u07q/Bridge.h"
+#include "u07q/Authority.h"
 #include <string>
 using namespace hypha;
 using namespace hypha::u07q;
@@ -164,6 +166,129 @@ int main()
                 if (! sample (role, at, code) || span.ticket || span.closed || span.end) return 41;
                 if (sample (role, at, 0) || span.ticket != serial || span.closed != 51) return 42;
             }
+   #endif
+
+    // Exercise RelativeCycle itself, not just StoppedOrder::RelativeSpan.
+   #if defined (__APPLE__) || defined (_WIN32)
+    using Step = RelativeCycle::Step;
+    auto cycle = [&] (unsigned defect, Word period) {
+        RelativeCycle c;
+        c.ticket = 901;
+        c.armed.store (true);
+        std::int64_t at = -1;
+        const Side roles[] { pre, tapA, post, tapB, pre };
+        for (unsigned i = 0; i != 5; ++i)
+        {
+            auto state = stopped;
+            auto fmt = base;
+            auto role = roles[i];
+            const Word tick = start + (i == 4 ? period : 125000000ULL * i);
+            state.callbackNanos = tick;
+            if (i == 4)
+            {
+                if (defect == 1) state.playing = true;
+                if (defect == 2) ++state.positionSamples;
+                if (defect == 3) state.auxiliary.valid = true;
+                if (defect == 4) fmt.wrapper = 3;
+                if (defect == 5) role = tapA;
+                if (defect == 6) state.hasPosition = false;
+                if (defect == 7) ++state.callbackNanos;
+            }
+            const auto step = c.advance (role, state, fmt, tick, at, 0, 0);
+            if (i != 4 && step != Step::valid) return false;
+            if (i == 4 && (defect || period >= 500000000))
+                return step == Step::invalid && ! c.sealed.load();
+            if (step != Step::valid || at != (i == 4 ? 480 : 0)) return false;
+        }
+        return c.closed.load() == 480 && ! c.sealed.load();
+    };
+    for (unsigned defect = 1; defect <= 7; ++defect)
+        if (! cycle (defect, 499999999)) return 43;
+    if (! cycle (0, 499999999)) return 44;
+    // Red on the current proposal: same-role gap = 500 ms, adjacent gaps = 125 ms.
+    if (! cycle (0, 500000000)) return 45;
+
+    // Each role must meet the original StopProbe gap bound. The preceding
+    // roles in lap two still have 499999999 ns gaps. No other guard can
+    // explain a rejection on the target role.
+    auto gapAt = [&] (unsigned target, Word period) {
+        RelativeCycle c;
+        c.ticket = 902;
+        c.armed.store (true);
+        std::int64_t at = -1;
+        const Side roles[] { pre, tapA, post, tapB };
+        for (unsigned i = 0; i <= 4 + target; ++i)
+        {
+            auto state = stopped;
+            const auto offset = i < 4 ? 0ULL : i == 4 + target ? period : 499999999ULL;
+            const Word tick = start + (i % 4) * 125000000ULL + offset;
+            state.callbackNanos = tick;
+            const auto actual = c.advance (roles[i % 4], state, base, tick, at, 0, 0);
+            const auto expected = i == 4 + target && period >= 500000000
+                ? Step::invalid : Step::valid;
+            if (actual != expected || c.sealed.load()) return false;
+        }
+        return true;
+    };
+    for (unsigned k = 0; k < 4; ++k)
+        for (Word period : { 499999999ULL, 500000000ULL, 500000001ULL })
+            if (! gapAt (k, period)) return 46 + static_cast<int> (k);
+    // Adjacent-role order is strict but a positive 1ns gap is legal.
+    for (const Word dt : { 0ULL, 1ULL, 500000000ULL })
+    {
+        RelativeCycle c;
+        c.ticket = 903;
+        c.armed.store (true);
+        auto state = stopped;
+        std::int64_t at = -1;
+        state.callbackNanos = start;
+        if (c.advance (pre, state, base, start, at, 0, 0) != Step::valid) return 50;
+        state.callbackNanos += dt;
+        const auto expected = dt == 1 ? Step::valid : Step::invalid;
+        if (c.advance (tapA, state, base, start + dt, at, 0, 0) != expected) return 51;
+    }
+
+    // Call the proposed Authority::observe on stamps actually published by advance.
+    // Every rejection poisons its own fresh run; no recovery by editing that run.
+    auto consume = [&] (bool isPost, unsigned fault) {
+        auto run = std::make_shared<Run>();
+        run->binding = { 701, 701, 32, 904, 701, 701 };
+        auto& c = run->relative;
+        c.ticket = fault == 4 ? 903 : 904;
+        c.armed.store (true);
+        const std::atomic<bool> recording { false }, transport { true };
+        Authority auth (fault == 1 ? ! isPost : isPost, 701, fault == 2 ? 700 : 701, base, run, recording, transport);
+        const Side roles[] { pre, tapA, post, tapB };
+        auto state = stopped;
+        std::int64_t position = -1;
+        const Side side = isPost ? post : pre;
+        for (unsigned lap = 0; lap <= 50; ++lap)
+            for (unsigned k = 0; k != 4; ++k)
+            {
+                state.callbackNanos = start + lap * 10000000ULL + k * 500;
+                if (c.advance (roles[k], state, base, state.callbackNanos, position, 0, 0)
+                    != Step::valid) return false;
+                if (lap == 50 && roles[k] == side) break;
+            }
+        const auto tick = state.callbackNanos;
+        if (! c.qualified.load() || position != 24000 || c.stamps[side].tick.load() != tick) return false;
+        if (fault == 3) ++state.callbackNanos;
+        Authority::Facts out {};
+        out.position = -1;
+        const auto ok = auth.observe (isPost, state, out);
+        if (fault) return ! ok && run->failed.load() && c.stamps[side].tick.load() == tick
+                      && out.position == -1 && ! out.source;
+        if (! ok || run->failed.load() || c.stamps[side].tick.load() || out.position != 24000
+            || out.source != KIRIN_HYPHA_CLOCK_STOPPED_PAIR || out.clockId != 701 || out.epoch != 701)
+            return false;
+        out = {};
+        out.position = -1;
+        return ! auth.observe (isPost, state, out) && run->failed.load()
+            && out.position == -1 && ! out.source;
+    };
+    for (bool isPost : { false, true })
+        for (unsigned fault = 0; fault <= 4; ++fault)
+            if (! consume (isPost, fault)) return 52 + (isPost ? 5 : 0) + static_cast<int> (fault);
    #endif
     return 0;
 }

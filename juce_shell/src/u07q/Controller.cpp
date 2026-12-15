@@ -165,11 +165,14 @@ juce::String beginStudy (Registry& r, Participant* const* roles, const Participa
     {
         auto* p = roles[chain[k]];
         Word render {};
+        Passive::AuxReport aux {};
         if (! p || ! p->idle || p->assigned || p->current.hasStorage() || p->id.empty()
             || ! p->passive.study.available() || p->os != origin.os || p->version != origin.version
             || p->arch != origin.arch || p->executable != origin.executable
-            || ! p->passive.read (shapes[k], now(), render) || shapes[k].wrapper != 2
-            || ! shapes[k].same (shapes[0]) || render != UINT64_MAX)
+            || ! p->passive.read (shapes[k], now(), render, &aux) || shapes[k].wrapper != 2
+            || ! shapes[k].same (shapes[0]) || ! aux.missing || aux.valid
+            || (aux.source != AuxiliaryClockSource::unavailable
+                && aux.source != AuxiliaryClockSource::vst3Continuous))
             return "U07Q | STATE UNKNOWN: four roles or mixed clock";
         for (unsigned j = 0; j < k; ++j)
             if (roles[chain[j]]->id == p->id) return "U07Q | STATE UNKNOWN: repeated identity";
@@ -284,6 +287,7 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
     if (! processor.isPostRole())
     {
         self.side.store (choice == 701 ? tapA : choice == 702 ? tapB : pre);
+        self.invalidations.fetch_add (1);
         self.positive.store (0);
         return message = choice == 701 ? "U07Q | Passive A" : choice == 702 ? "U07Q | Passive B" : "U07Q | PRE";
     }
@@ -309,7 +313,18 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
         return localChild (observed) && writeJson (observed, data)
             ? juce::String ("U07Q | 703 OK: observed.json saved") : refusal ("Write failed");
     }
-    if (choice != 704 || stage >= 7 || processor.outputStates() != 0
+    if (choice != 704 || stage >= 7) return "U07Q | Check pair or output";
+    // A failed explicit Prepare must not leave a reusable partial series,
+    // even if the caller subsequently restores the earlier pin or pair.
+    struct Attempt
+    {
+        Owner& owner;
+        unsigned& step;
+        Word& base;
+        bool retained = false;
+        ~Attempt() { if (! retained) { owner.reset(); step = 0; base = 0; } }
+    } attempt { session, stage, nextBase };
+    if (processor.outputStates() != 0
         || ! processor.localBlindPairBinding (pair)) return "U07Q | Check pair or output";
     Participant* roles[count] { nullptr, &self, nullptr, nullptr };
     for (auto* p : r.participants)
@@ -339,6 +354,11 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
     data->setProperty ("source", HYPHA_SOURCE_STATE);
     data->setProperty ("buffer_source", "operator-confirmed DAW setting");
     const char* names[] { "pre", "post", "tap_a", "tap_b" };
+    Word invalidations[count] {};
+    const bool relative = render[post] == UINT64_MAX && shapes[post].wrapper == 2 && pair.valid()
+        && (self.executable == "REAPER" || self.executable == "reaper" || self.executable == "Cubase 16");
+    data->setProperty ("clock_source", int (relative ? KIRIN_HYPHA_CLOCK_STOPPED_PAIR
+                                                    : KIRIN_HYPHA_CLOCK_AUDIO_RENDER_TIMELINE));
     for (unsigned i = 0; i < count; ++i)
     {
         auto* p = roles[i];
@@ -352,22 +372,14 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
             : p->current.hasStorage() ? "busy"
             : p->id.empty() ? "no id"
             : ! p->passive.read (shapes[i], now(), render[i], &aux) ? "no native clock: stale"
-            : render[i] == UINT64_MAX ? "no native clock: aux "
+            : relative != aux.missing || (relative && (aux.valid
+                || (aux.source != AuxiliaryClockSource::unavailable
+                    && aux.source != AuxiliaryClockSource::vst3Continuous))) ? "mixed or invalid clock"
             : ! shapes[post].same (shapes[i]) ? "shape differs from post"
             : p->os != self.os || p->version != self.version
               || p->executable != self.executable || p->arch != self.arch ? "build differs" : nullptr;
         if (reason != nullptr)
         {
-            if (aux.missing && shapes[i].wrapper == 2 && pair.valid()
-                && (self.executable == "REAPER" || self.executable == "reaper"
-                    || self.executable == "Cubase 16"))
-            {
-                // The pin and selected pair are known. Observation is not a
-                // positive control, Prepare, Start, or permission to output.
-                session.reset();
-                stage = 0;
-                return message = beginStudy (r, roles, self);
-            }
             message = juce::String ("U07Q | ") + names[i] + ": " + reason;
             if (aux.missing)
                 message << auxiliaryClockName (aux.source) << (aux.valid ? " valid" : " invalid")
@@ -376,20 +388,42 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
         }
         for (unsigned k = 0; k < i; ++k)
             if (roles[k]->id == p->id) return "U07Q | Repeated identity";
+        invalidations[i] = p->invalidations.load();
         const auto positive = p->positive.load();
         const auto checkedAt = now();
         if (i >= tapA && (! positive || positive > checkedAt || checkedAt - positive > 600000000000ULL))
+        {
+            // Preserve the passive diagnostic, never promote its closed span.
+            if (relative && ! session && ! stage)
+                return message = beginStudy (r, roles, self);
             return "U07Q | Check A/B positive controls";
+        }
         const juce::String name (names[i]);
         data->setProperty (name, row (*p, shapes[i], buffer));
+        if (relative)
+        {
+            data->setProperty (name + "_instance", juce::String (juce::uint64 (p->incarnation)));
+            data->setProperty (name + "_revision", juce::String (juce::uint64 (invalidations[i])));
+        }
         if (i >= tapA) data->setProperty (name + "_positive_ns", juce::int64 (positive));
         data->setProperty (name + "_id", juce::String (p->id));
         data->setProperty (name + "_prepare", juce::String (juce::uint64 (shapes[i].epoch)));
     }
     const auto text = juce::JSON::toString (request, true).toStdString();
+    // Never manufacture a new series in the middle of a take chain.
+    // Reserve one run id now, plus a plan id only for a new preparation.
+    if (r.serial > UINT64_MAX - (session ? 1u : 2u)
+        || (! session && stage != 0) || (session && (! plan || fixed != text
+            || stopGeneration != cancellations.load() || (relative && stage && ! nextBase))))
+    {
+        return "U07Q | STATE UNKNOWN: series changed; prepare again";
+    }
     if (! session)
     {
         plan = ++r.serial;
+        stopGeneration = cancellations.load();
+        nextBase = 0;
+        projectSample = 0;
         fixed = text;
         session.reset (api.create (reinterpret_cast<const std::uint8_t*> (text.data()), text.size(),
                                    plan, plan, pair.generation, shapes[pre].epoch, shapes[post].epoch));
@@ -409,14 +443,26 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
     data->setProperty ("process", juce::int64 (process));
     data->setProperty ("plan", juce::int64 (plan));
     data->setProperty ("run", juce::int64 (id));
+    if (relative)
+    {
+        data->setProperty ("clock", "stopped-relative");
+        data->setProperty ("clock_epoch", juce::int64 (plan));
+        data->setProperty ("relative_base", juce::int64 (nextBase));
+    }
     data->setProperty ("status", "prepared");
     if (! localChild (directory) || directory.exists() || ! directory.createDirectory().wasOk()
         || ! localChild (directory)
         || ! writeJson (directory.getChildFile ("evidence.json"), request)) return "U07Q | Write failed";
-    // One continuously prepared native timeline for all seven runs. Only
-    // the take ID changes. Reprepare discards the whole clock epoch.
+    // One immutable series binding; only the run id advances. The relative
+    // base is a previously committed boundary, not a reused interval.
     auto run = makeRun (session.get(), { plan, plan, pair.generation, id, plan, plan }, process);
-    if (! run) { session.reset(); return "U07Q | Unsupported trial"; }
+    if (! run) { session.reset(); stage = 0; return "U07Q | Unsupported trial"; }
+    if (relative)
+    {
+        run->relative.ticket = id;
+        run->relative.base = nextBase;
+        run->relative.project.store (projectSample);
+    }
     run->buffer = static_cast<std::uint32_t> (buffer);
     const auto capacity = std::size_t (shapes[post].rate) * 24 * shapes[post].channels;
     run->a.pcm.resize (capacity);
@@ -428,12 +474,19 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
         p->assigned = run;
         if (! p->current.publish (std::make_unique<std::shared_ptr<Run>> (run))) run->abort();
     }
+    if (relative)
+    {
+        for (unsigned i = 0; i < count; ++i)
+            if (roles[i]->invalidations.load() != invalidations[i]) run->abort (8, now());
+        run->relative.armed.store (true);
+    }
     cursors[0] = {}; cursors[1] = {};
     trace.clear();
     measured = nullptr; samples = 0; measureStart = 0;
     issued = time;
     openedAt = 0;
     savedInterruption = started = false;
+    attempt.retained = true;
     const int level = stage == 0 ? -60 : stage == 1 ? -40 : stage == 2 ? -20 : int (pin["peak_dbfs"]);
     return message = "U07Q | Prepared " + juce::String (int (stage + 1)) + "/7  "
         + juce::String (level) + " dBFS";
@@ -469,7 +522,9 @@ bool Controller::ready() const noexcept
 {
     auto* run = self.assigned.get();
     const auto tick = now();
-    return run && run->ready && ! started && ! run->failed.load() && run->clock.closed.load() != 0
+    return run && run->ready && ! started && ! run->failed.load()
+        && seen == revision.load() && cancellations.load() == stopGeneration
+        && (run->relative.ticket ? run->relative.qualified.load() : run->clock.closed.load() != 0)
         && run->a.witnessed (tick, run->expected[post].rate) && run->b.witnessed (tick, run->expected[post].rate);
 }
 
@@ -510,6 +565,7 @@ void Controller::monitor (KirinHyphaProcessorBase& processor, Run& run, Word tim
 {
     local_blind::ExactPairBinding current;
     if (! processor.localBlindPairBinding (current) || ! (current == pair)) run.abort (3);
+    if (cancellations.load() != stopGeneration) run.abort (2, time);
     if (time - issued > 170000000000ULL || (started && time - openedAt > 23000000000ULL)) run.abort (4);
     if (! drain (run)) run.abort (5);
     if (! run.ready)
@@ -522,10 +578,14 @@ void Controller::monitor (KirinHyphaProcessorBase& processor, Run& run, Word tim
             run.abort();
             run.finished = true;
             session.reset();
+            stage = 0;
             message = "U07Q | Publication failed";
             return;
         }
         if (! roles[pre] || ! roles[pre]->publish || ! self.publish || ! roles[tapA] || ! roles[tapB]) return;
+        // No trial publication until a fresh half second of four-role
+        // callbacks has closed; the passive diagnostic is not authority.
+        if (run.relative.ticket && ! run.relative.qualified.load()) return;
         run.ready = true;
         self.publish->store (true);
         roles[pre]->publish->store (true);
@@ -557,6 +617,8 @@ void Controller::service (KirinHyphaProcessorBase& processor, signal_measure::Na
     if (! registered)
     {
         self.side.store (isPost ? post : pre);
+        if (r.serial == UINT64_MAX) return;
+        self.incarnation = ++r.serial;
         r.participants.push_back (&self);
         registered = true;
     }
@@ -627,6 +689,11 @@ void Controller::service (KirinHyphaProcessorBase& processor, signal_measure::Na
             if (lifetime->detached.load()) run.abort();
             if (isPost && lifetime->reclaimed.load() && ! callback.ownsPostOutput())
             {
+                // Keep all four observers published until the final B and
+                // closing PRE have committed. Never wait on the audio thread.
+                // monitor() still enforces cancellation and the 23 s deadline.
+                if (run.relative.ticket && started && ! run.failed.load()
+                    && ! run.relative.sealed.load()) return;
                 run.capture.store (false);
                 if (! drain (run)) run.abort();
                 finish();
