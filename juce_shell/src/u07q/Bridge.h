@@ -23,12 +23,20 @@ namespace hypha::u07q
 {
 namespace receipts = signal_measure::native_receipts;
 struct Session;
+// Only in the qualification bridge. Keep the old u8 verdict ABI unchanged.
+struct TapAudit
+{
+    Word state = 0, frame = 0, channel = 0, zeroSignChanges = 0;
+};
+static_assert (sizeof (TapAudit) == 4 * sizeof (Word));
 extern "C" {
 Session* kirin_u07q_create (const std::uint8_t*, std::size_t, Word, Word, Word, Word, Word);
 KirinSignalTrialOwner* kirin_u07q_prepare (Session*, Word);
 std::uint8_t kirin_u07q_poll (Session*, const float**, std::size_t*, std::int64_t*);
 std::uint8_t kirin_u07q_conclude (Session*, KirinSignalTrialOwner*, const float*, const float*,
                                  std::size_t, std::int64_t, std::int64_t);
+std::uint8_t kirin_u07q_conclude_with_audit (Session*, KirinSignalTrialOwner*, const float*, const float*,
+                                            std::size_t, std::int64_t, std::int64_t, TapAudit*);
 void kirin_u07q_destroy (Session*);
 }
 
@@ -57,6 +65,8 @@ struct Api
     decltype (&kirin_hypha_signal_trial_stop) trial_stop;
 };
 extern U07Q_API const Api api;
+// A separate symbol prevents a new client from indexing past an old API table.
+extern U07Q_API decltype (&kirin_u07q_conclude_with_audit) const concludeWithAudit;
 
 enum Side : unsigned { pre, post, tapA, tapB, count };
 

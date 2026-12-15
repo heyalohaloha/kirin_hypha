@@ -141,11 +141,30 @@ int Controller::Report::write()
         data->setProperty (juce::String (name) + "_sha256", juce::SHA256 (file).toHexString());
     }
     int verdict = 0;
+    TapAudit audit;
+    data->setProperty ("tap_inputs_saved", saved);
+    data->setProperty ("conclude_called", false);
     if (saved && wrote && cleared && started && ! run.failed.load() && first < end
         && run.releasedAt.load() != 0 && run.muteEnd.load() != 0 && static_cast<Word> (end) >= run.muteEnd.load())
-        verdict = api.conclude (session.get(), run.owner.get(), run.a.pcm.data() + (first - a) * channels,
+    {
+        data->setProperty ("conclude_called", true);
+        verdict = concludeWithAudit (session.get(), run.owner.get(), run.a.pcm.data() + (first - a) * channels,
             run.b.pcm.data() + (first - b) * channels, static_cast<std::size_t> (end - first) * channels,
-            first, end);
+            first, end, &audit);
+        static constexpr const char* states[] { "not reached", "invalid span", "B not silent",
+                                                "A mismatch", "taps match" };
+        data->setProperty ("tap_check", audit.state < 5 ? states[audit.state] : "unknown");
+        if (audit.state >= 2 && audit.state <= 4)
+        {
+            data->setProperty ("tap_overlap_first_frame", juce::int64 (first));
+            data->setProperty ("a_zero_sign_changes", juce::int64 (audit.zeroSignChanges));
+        }
+        if (audit.state == 2 || audit.state == 3)
+        {
+            data->setProperty ("mismatch_frame_from_overlap_0", juce::int64 (audit.frame));
+            data->setProperty ("mismatch_channel_0", juce::int64 (audit.channel));
+        }
+    }
     data->setProperty ("status", verdict == 2 ? "series captured, review required"
         : verdict == 1 ? "take captured" : "incomplete or interrupted");
     if (! storage::writeText (directory.getChildFile ("evidence.json"),

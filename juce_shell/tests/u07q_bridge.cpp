@@ -20,6 +20,12 @@ int main()
     auto* owner = run->owner.get();
     if (! api.trial_pre (owner) || ! api.trial_post (owner)) return 4;
     if (api.trial_ready (owner) || api.trial_start (owner, 1, 1500)) return 5;
+    // Invalid inputs must not retain evidence from another attempt.
+    TapAudit audit { 4, 9, 1, 2 };
+    if (concludeWithAudit (session.get(), owner, nullptr, nullptr, 0, 0, 0, &audit) != 0
+        || audit.state || audit.frame || audit.channel || audit.zeroSignChanges) return 6;
+    if (concludeWithAudit (session.get(), owner, nullptr, nullptr, 0, 0, 0, nullptr) != 0
+        || api.conclude (session.get(), owner, nullptr, nullptr, 0, 0, 0) != 0) return 7;
     api.trial_stop (owner);
     return 0;
 }

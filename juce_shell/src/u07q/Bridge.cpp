@@ -3,6 +3,9 @@
 
 namespace hypha::u07q
 {
+extern U07Q_API decltype (&kirin_u07q_conclude_with_audit) const concludeWithAudit
+    = kirin_u07q_conclude_with_audit;
+
 extern U07Q_API const Api api {
     kirin_u07q_create, kirin_u07q_prepare, kirin_u07q_poll, kirin_u07q_conclude, kirin_u07q_destroy,
     kirin_hypha_signal_post_rt_block,

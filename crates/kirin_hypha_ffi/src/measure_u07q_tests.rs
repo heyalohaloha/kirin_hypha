@@ -145,6 +145,9 @@ fn seven_fresh_presses_and_independent_taps_are_required() {
             let session = kirin_u07q_create(bytes.as_ptr(), bytes.len(), 1, 2, 3, 8, 9);
             assert!(!session.is_null());
             let mut f = block();
+            // Match the native route bound by create. The old fixture used
+            // unrelated clock 5; that cannot exercise a successful conclusion.
+            f.clock_id = f.route_plan;
             for take in 1..=7 {
                 let owner = kirin_u07q_prepare(session, take);
                 assert!(!owner.is_null());
@@ -296,5 +299,187 @@ fn double_callback_cannot_borrow_a_float_pin_even_after_press() {
         assert_eq!(output.map(f64::to_bits), before);
         kirin_hypha_signal_trial_destroy(owner);
         kirin_u07q_destroy(session);
+    }
+}
+
+// A fresh, entirely synthetic take per mutation. Neither a DAW
+// capture nor a reason to reclassify old evidence. Test the saving ABI itself.
+#[test]
+fn stereo_512_only_signed_zeros_may_change() {
+    enum Change {
+        Unchanged,
+        Zero,
+        OneUlp,
+        Tiny,
+        Nan,
+        Inf,
+        Leak,
+        Loud,
+        BadB,
+        Late,
+        ForeignClock,
+        NativeLeading,
+    }
+    use Change::*;
+    for change in [
+        Unchanged,
+        Zero,
+        OneUlp,
+        Tiny,
+        Nan,
+        Inf,
+        Leak,
+        Loud,
+        BadB,
+        Late,
+        ForeignClock,
+        NativeLeading,
+    ] {
+        let mut v = request();
+        for role in ["pin", "pre", "post"] {
+            v[role]["frames"] = json!(512);
+            v[role]["buffer_frames"] = json!(512);
+            v[role]["channels"] = json!(2);
+        }
+        let source = if matches!(change, NativeLeading) {
+            CaptureClockSource::AudioRenderTimeline
+        } else {
+            CaptureClockSource::StoppedPair
+        };
+        v["clock_source"] = json!(source as u8);
+        let bytes = v.to_string();
+        let mut f = block();
+        f.route_prepare_epoch = 1;
+        f.clock_epoch = 1;
+        f.clock_id = if matches!(change, ForeignClock) { 5 } else { 1 };
+        f.render_source = source as u8;
+        f.frames = 512;
+        f.buffer_frames = 512;
+        f.channels = 2;
+        f.render_position = 282112 - 101 * 512;
+        unsafe {
+            let session = kirin_u07q_create(bytes.as_ptr(), bytes.len(), 1, 1, 3, 8, 9);
+            assert!(!session.is_null());
+            let owner = kirin_u07q_prepare(session, 1);
+            assert!(!owner.is_null());
+            let pre = kirin_hypha_signal_trial_pre(owner);
+            let post = kirin_hypha_signal_trial_post(owner);
+            let (mut a, mut b) = (Vec::new(), Vec::new());
+            let (mut m, mut len, mut origin) = (ptr::null(), 0, 0);
+            let mut release = 0;
+            for i in 0..800 {
+                let (mut l, mut r) = ([0.0f32; 512], [0.0f32; 512]);
+                f.prepare_epoch = 8;
+                f.callback_ns += 10_666_666;
+                f.render_position += 512;
+                let mut written = 0;
+                kirin_hypha_signal_pre_rt_block(
+                    pre,
+                    &f,
+                    l.as_mut_ptr(),
+                    r.as_mut_ptr(),
+                    &mut written,
+                );
+                if i == 100 {
+                    assert_eq!(kirin_hypha_signal_trial_start(owner, 1, 1500), 1);
+                }
+                let input: Vec<_> = l.iter().zip(&r).flat_map(|(&l, &r)| [l, r]).collect();
+                f.prepare_epoch = 9;
+                f.callback_ns += 1;
+                let status = kirin_hypha_signal_post_rt_block(
+                    post,
+                    &f,
+                    input.as_ptr(),
+                    l.as_mut_ptr(),
+                    r.as_mut_ptr(),
+                );
+                if status & CAPTURED != 0 {
+                    f.capture_offset += 512;
+                }
+                if i >= 100 {
+                    a.extend(input);
+                    b.extend(l.iter().zip(&r).flat_map(|(&l, &r)| [l, r]));
+                }
+                kirin_hypha_signal_trial_service(owner);
+                let poll = kirin_u07q_poll(session, &mut m, &mut len, &mut origin);
+                assert_ne!(poll, 0);
+                if poll == 2 {
+                    release += 1;
+                    if release == 3 {
+                        assert_eq!(kirin_hypha_signal_trial_release_tail(owner), 1);
+                    }
+                }
+                if kirin_hypha_signal_trial_reclaimed(owner) != 0 {
+                    break;
+                }
+            }
+            assert_eq!(kirin_hypha_signal_trial_reclaimed(owner), 1);
+            assert_eq!(origin, 282112);
+            assert!(len > 0 && len <= a.len() && !m.is_null());
+            assert_eq!(slice::from_raw_parts(m, len), &a[..len]);
+            let tail = 135679 * 2;
+            assert_eq!(a[tail].to_bits(), (-0.0f32).to_bits());
+            assert_eq!(a[tail + 1].to_bits(), (-0.0f32).to_bits());
+            if !matches!(change, Unchanged | NativeLeading) {
+                a[tail..=tail + 1].fill(0.);
+            }
+            let i = 514 * 2 + 1;
+            match change {
+                Unchanged | Zero => {}
+                OneUlp => a[i] = f32::from_bits(a[i].to_bits() ^ 1),
+                Tiny => a[1024] = f32::from_bits(1),
+                Nan => a[i] = f32::NAN,
+                Inf => a[i] = f32::NEG_INFINITY,
+                Leak => b[1] = 1e-7,
+                Loud => b[1] = -1.01e-7,
+                BadB => b[1] = f32::NAN,
+                Late => origin += 1,
+                ForeignClock => {}
+                NativeLeading => {
+                    // Comparable native-clock tap shape: 960 leading frames,
+                    // unchanged -0 endpoint and nonzero B below threshold.
+                    origin -= 448;
+                    a.splice(0..0, [0.; 896]);
+                    b.splice(0..0, [1e-10; 896]);
+                    assert_eq!(a[136127 * 2].to_bits(), (-0.0f32).to_bits());
+                }
+            }
+            let mut audit = TapAudit::default();
+            let verdict = kirin_u07q_conclude_with_audit(
+                session,
+                owner,
+                a.as_ptr(),
+                b.as_ptr(),
+                a.len(),
+                origin,
+                origin + (a.len() / 2) as i64,
+                &mut audit,
+            );
+            kirin_hypha_signal_trial_destroy(owner);
+            kirin_u07q_destroy(session);
+            assert_eq!(
+                verdict,
+                u8::from(matches!(change, Unchanged | Zero | NativeLeading)),
+                "{audit:?}"
+            );
+            let expected = match change {
+                Unchanged | NativeLeading => (4, 0, 0, 0),
+                Zero => (4, 0, 0, 2),
+                OneUlp | Nan | Inf => (3, 514, 1, 2),
+                Tiny => (3, 512, 0, 2),
+                Leak | Loud | BadB => (2, 0, 1, 2),
+                Late => (1, 0, 0, 0),
+                ForeignClock => (0, 0, 0, 0),
+            };
+            assert_eq!(
+                (
+                    audit.state,
+                    audit.frame,
+                    audit.channel,
+                    audit.zero_sign_changes
+                ),
+                expected
+            );
+        }
     }
 }

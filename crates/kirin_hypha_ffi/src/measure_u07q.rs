@@ -22,6 +22,10 @@ use std::{
     time::Duration,
 };
 
+#[path = "measure_u07q_taps.rs"]
+mod taps;
+pub use taps::*;
+
 pub struct Session {
     admission: Arc<ApprovedProbeRoute>,
     ticket: MeasureTicket,
@@ -249,6 +253,7 @@ impl Session {
         b: &[f32],
         first: i64,
         end: i64,
+        audit: &mut TapAudit,
     ) -> Option<u8> {
         let take = self.take.take()?;
         let capture = take.capture?;
@@ -288,27 +293,18 @@ impl Session {
             return None;
         }
         let mut bins = [0usize; 2];
+        audit.state = 1;
         if end <= first
             || first > span.start
             || end < span.end
             || first < 0
             || usize::try_from(end - first).ok()?.checked_mul(channels)? != a.len()
             || a.len() != b.len()
-            || b.iter().any(|s| !s.is_finite() || s.abs() >= 1e-7)
         {
             return None;
         }
         let start = usize::try_from(written.range().0.position.checked_sub(first)?).ok()?;
-        let emitted = a
-            .get(start.checked_mul(channels)?..)?
-            .get(..reference.len() * channels)?;
-        if !emitted
-            .chunks_exact(channels)
-            .zip(reference)
-            .all(|(frame, expected)| frame.iter().all(|s| s.to_bits() == expected.to_bits()))
-        {
-            return None;
-        }
+        audit.compare(a, b, reference, channels, start)?;
         let rate = capture.sample_rate_hz();
         let peak = |samples: &[f32]| samples.iter().fold(0.0_f32, |p, x| p.max(x.abs()));
         let gain = 20. * (peak(pcm) / peak(reference)).log10();
@@ -461,40 +457,6 @@ pub unsafe extern "C" fn kirin_u07q_poll(
             return 2;
         }
         0
-    }))
-    .unwrap_or(0)
-}
-
-/// # Safety
-/// Reclaimed live owner/unique session, two distinct continuous calibrated tap buffers.
-#[no_mangle]
-pub unsafe extern "C" fn kirin_u07q_conclude(
-    s: *mut Session,
-    owner: *mut KirinSignalTrialOwner,
-    a: *const f32,
-    b: *const f32,
-    samples: usize,
-    first: i64,
-    end: i64,
-) -> u8 {
-    // A panic must not cross the C ABI; it reads as the same failure value.
-    catch_unwind(AssertUnwindSafe(|| {
-        if a.is_null() || b.is_null() || ptr::eq(a, b) || !(1..=32_000_000).contains(&samples) {
-            return 0;
-        }
-        let (Some(s), Some(owner)) = (unsafe { s.as_mut() }, unsafe { owner.as_mut() }) else {
-            return 0;
-        };
-        unsafe {
-            s.conclude(
-                owner,
-                slice::from_raw_parts(a, samples),
-                slice::from_raw_parts(b, samples),
-                first,
-                end,
-            )
-        }
-        .unwrap_or(0)
     }))
     .unwrap_or(0)
 }
