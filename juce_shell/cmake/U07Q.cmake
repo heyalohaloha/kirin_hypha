@@ -55,4 +55,5 @@ foreach(case IN ITEMS clock taps bridge)
     add_test(NAME kirin_u07q_${case} COMMAND kirin_u07q_${case})
 endforeach()
 target_link_libraries(kirin_u07q_clock PRIVATE juce::juce_core)
-target_link_libraries(kirin_u07q_bridge PRIVATE KirinU07QBridge)
+# Authority.h includes the native callback, whose public headers need audio_basics.
+target_link_libraries(kirin_u07q_bridge PRIVATE KirinU07QBridge juce::juce_audio_basics)
