@@ -289,6 +289,74 @@ int main()
     for (bool isPost : { false, true })
         for (unsigned fault = 0; fault <= 4; ++fault)
             if (! consume (isPost, fault)) return 52 + (isPost ? 5 : 0) + static_cast<int> (fault);
+
+    // The diagnostic must describe the same losing callback, not a later
+    // cancellation, silence check or rejection in an unrelated participant.
+    auto diagnose = [&] (FailureKind expected, Word delta) {
+        Run run;
+        run.expected[pre] = base;
+        run.relative.ticket = 13;
+        run.relative.armed.store (true);
+        auto& cycleUnderTest = run.relative;
+        std::int64_t position = -1;
+        auto state = stopped;
+        Word tick = start;
+        for (auto side : { pre, tapA, post, tapB })
+        {
+            state.callbackNanos = tick;
+            if (cycleUnderTest.advance (side, state, base, tick, position, 0, 0) != Step::valid)
+                return false;
+            tick += 125000000;
+        }
+        const auto role = expected == FailureKind::order ? tapA : pre;
+        tick = start + delta;
+        state.callbackNanos = tick;
+        if (expected == FailureKind::timestamp) ++state.callbackNanos;
+        if (expected == FailureKind::project) ++state.positionSamples;
+        if (expected == FailureKind::auxiliary) state.auxiliary.valid = true;
+        if (expected == FailureKind::playing) state.playing = true;
+        if (expected == FailureKind::overlap) cycleUnderTest.writing.test_and_set();
+        Failure diagnostic;
+        const auto result = cycleUnderTest.advance (role, state, base, tick, position, 0, 0, &diagnostic);
+        if (expected == FailureKind::overlap) cycleUnderTest.writing.clear();
+        if (result != Step::invalid || diagnostic.kind != expected) return false;
+        run.callbackFailed (8, tick, role, base, 2, diagnostic.kind, &diagnostic.before);
+        run.abort (2, tick + 1);
+        run.preparationChanged (tapB, 3, 4, tick + 2);
+        if (! run.failurePublished.load() || ! run.failed.load()) return false;
+        const auto& first = run.firstFailure;
+        const auto& before = first.before;
+        return run.reason.load() == 8 && run.interruptedAt.load() == tick
+            && first.kind == expected && first.actual == role && before.expected == pre
+            && before.last == start + 375000000 && before.sameWorker == 1
+            && before.sameRole == start + (role == tapA ? 125000000 : 0)
+            && first.observed.same (base) && first.observed.epoch == base.epoch;
+    };
+    if (! diagnose (FailureKind::roleGap, 500000000)
+        || ! diagnose (FailureKind::adjacentGap, 875000000)
+        || ! diagnose (FailureKind::notIncreasing, 375000000)
+        || ! diagnose (FailureKind::notIncreasing, 374999999)) return 62;
+    for (const auto kind : { FailureKind::timestamp, FailureKind::project, FailureKind::auxiliary,
+                             FailureKind::playing, FailureKind::order, FailureKind::overlap })
+        if (! diagnose (kind, 499999999)) return 63;
+
+    // Change actual execution thread *within* the quartet, not between PREs.
+    RelativeCycle shifted;
+    shifted.armed.store (true);
+    auto state = stopped;
+    state.callbackNanos = start;
+    std::int64_t at = -1;
+    if (shifted.advance (pre, state, base, start, at, 0, 0) != Step::valid) return 64;
+    Failure workerDetail;
+    Step outcome = Step::valid;
+    std::thread other ([&] {
+        state.callbackNanos = start + 1;
+        outcome = shifted.advance (tapA, state, base, start + 1, at, 0, 0, &workerDetail);
+    });
+    other.join();
+    if (outcome != Step::invalid || workerDetail.kind != FailureKind::worker
+        || workerDetail.before.sameWorker != 0 || workerDetail.before.expected != tapA
+        || workerDetail.before.last != start || workerDetail.before.sameRole != 0) return 65;
    #endif
     return 0;
 }

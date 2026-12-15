@@ -474,10 +474,10 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
         p->assigned = run;
         if (! p->current.publish (std::make_unique<std::shared_ptr<Run>> (run))) run->abort();
     }
-    if (relative)
-    {
+    if (relative) {
         for (unsigned i = 0; i < count; ++i)
-            if (roles[i]->invalidations.load() != invalidations[i]) run->abort (8, now());
+            if (const auto seenRevision = roles[i]->invalidations.load(); seenRevision != invalidations[i])
+                run->preparationChanged (i, invalidations[i], seenRevision, now());
         run->relative.armed.store (true);
     }
     cursors[0] = {}; cursors[1] = {};
@@ -575,7 +575,7 @@ void Controller::monitor (KirinHyphaProcessorBase& processor, Run& run, Word tim
             if (p->assigned.get() == &run) roles[p->side.load()] = p;
         if (time - issued > 2000000000 || run.failed.load())
         {
-            run.abort();
+            publicationFailed (run);
             run.finished = true;
             session.reset();
             stage = 0;

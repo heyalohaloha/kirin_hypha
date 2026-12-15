@@ -27,5 +27,26 @@ int main()
     if (concludeWithAudit (session.get(), owner, nullptr, nullptr, 0, 0, 0, nullptr) != 0
         || api.conclude (session.get(), owner, nullptr, nullptr, 0, 0, 0) != 0) return 7;
     api.trial_stop (owner);
+    // First writer wins, including the metadata. No sleep or simulated
+    // callback identifiers. Join both writers before inspecting the record.
+    for (int i = 0; i < 64; ++i)
+    {
+        Run race;
+        std::thread callback ([&] {
+            race.callbackFailed (8, 333, tapB, Format { 5, 48000, 512, 2, 2, 32 },
+                                 2, FailureKind::format);
+        });
+        race.preparationChanged (pre, 7, 9, 111);
+        callback.join();
+        if (! race.failed.load() || ! race.failurePublished.load() || race.reason.load() != 8) return 8;
+        const auto& why = race.firstFailure;
+        if (race.interruptedAt.load() == 111)
+        {
+            if (why.kind != FailureKind::preparation || why.actual != pre
+                || why.pinnedRevision != 7 || why.seenRevision != 9 || why.observed.epoch) return 9;
+        }
+        else if (race.interruptedAt.load() != 333 || why.kind != FailureKind::format
+                 || why.actual != tapB || why.observed.epoch != 5 || why.pinnedRevision) return 10;
+    }
     return 0;
 }

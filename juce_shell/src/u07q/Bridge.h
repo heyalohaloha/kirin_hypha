@@ -119,6 +119,61 @@ struct Tap
     }
 };
 
+// These observations are diagnostic only. The admission clock below never
+// consults them. A missing predecessor is distinct from a zero-length gap.
+enum class FailureKind : unsigned
+{
+    general, host, position, epoch, format, channels, role, nativeClock, overlap,
+    invalidWorker, timestamp, wrapper, timeline, playing, auxiliary, order, project,
+    notIncreasing, adjacentGap, roleGap, release, seal, worker, overflow, ticket,
+    tap, preparation, publication
+};
+
+struct Previous
+{
+    Side expected = count;
+    Word last = 0, sameRole = 0;
+    int sameWorker = -1;
+};
+
+struct Failure
+{
+    FailureKind kind = FailureKind::general;
+    Side actual = count;
+    Previous before;
+    Format observed;
+    int bufferChannels = -1;
+    Word pinnedRevision = 0, seenRevision = 0;
+};
+
+// Read-only mirror for failures *before* the cycle's writing guard. Never
+// read another callback's unprotected counters and never acquire that guard
+// for diagnostics. A concurrent update means unknown, not a guessed role.
+struct PriorCycle
+{
+    std::atomic<Word> sequence { 0 }, worker { 0 }, last { 0 }, byRole[count] {};
+    std::atomic<Side> next { pre };
+    void put (Side side, Side expected, Word tick, Word id) noexcept
+    {
+        const auto n = sequence.load();
+        sequence.store (n + 1);
+        last.store (tick);
+        byRole[side].store (tick);
+        next.store (expected);
+        worker.store (id);
+        sequence.store (n + 2);
+    }
+    Previous get (Side side, Word id) const noexcept
+    {
+        const auto n = sequence.load();
+        if (n & 1) return {};
+        const auto prior = worker.load();
+        const Previous value { next.load(), last.load(), byRole[side].load(),
+                               ! prior || ! id ? -1 : int (prior == id) };
+        return n == sequence.load() ? value : Previous {};
+    }
+};
+
 // Qualification only. A serial four-role cycle has no host sample origin.
 // Positions are provisional until the following PRE closes the full quartet.
 // Binding and base are fixed before publication; never reuse a previous ticket.
@@ -152,19 +207,36 @@ struct RelativeCycle
         }
     } stamps[2]; // PRE and POST only
 
+    PriorCycle prior;
     enum class Step { waiting, valid, invalid, complete };
     Step advance (Side side, const HostProcessClock& clock, Format f, Word tick,
-                  std::int64_t& position, Word released, Word mutedEnd) noexcept
+                  std::int64_t& position, Word released, Word mutedEnd,
+                  Failure* diagnostic = nullptr) noexcept
     {
-        if (writing.test_and_set()) return Step::invalid;
+        const auto reject = [diagnostic] (FailureKind kind) noexcept {
+            if (diagnostic) diagnostic->kind = kind;
+            return Step::invalid;
+        };
+        if (writing.test_and_set())
+        {
+            if (diagnostic) diagnostic->before = prior.get (side, callbackWorker());
+            return reject (FailureKind::overlap);
+        }
         struct Exit { std::atomic_flag& flag; ~Exit() { flag.clear(); } } release { writing };
         if (sealed.load()) return Step::complete;
         const auto id = callbackWorker();
         const auto& aux = clock.auxiliary;
-        if (! id || ! tick || clock.callbackNanos != tick || f.wrapper != 2
-            || ! clock.hasPosition || clock.clockSource != KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE
-            || clock.playing || aux.valid || (aux.source != AuxiliaryClockSource::unavailable
-                && aux.source != AuxiliaryClockSource::vst3Continuous)) return Step::invalid;
+        if (diagnostic)
+            diagnostic->before = { next, last, lastByRole[side], ! id || ! worker ? -1 : int (worker == id) };
+        if (! id) return reject (FailureKind::invalidWorker);
+        if (! tick || clock.callbackNanos != tick) return reject (FailureKind::timestamp);
+        if (f.wrapper != 2) return reject (FailureKind::wrapper);
+        if (! clock.hasPosition || clock.clockSource != KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE)
+            return reject (FailureKind::timeline);
+        if (clock.playing) return reject (FailureKind::playing);
+        if (aux.valid || (aux.source != AuxiliaryClockSource::unavailable
+                       && aux.source != AuxiliaryClockSource::vst3Continuous))
+            return reject (FailureKind::auxiliary);
         if (! armed.load()) return Step::waiting;
         if (! since)
         {
@@ -173,11 +245,14 @@ struct RelativeCycle
             first = base;
             if (base == 0) project.store (clock.positionSamples);
         }
-        if (side != next || project.load() != clock.positionSamples
-            || (last && (tick <= last || tick - last >= 500000000))) return Step::invalid;
+        if (side != next) return reject (FailureKind::order);
+        if (project.load() != clock.positionSamples) return reject (FailureKind::project);
+        if (last && tick <= last) return reject (FailureKind::notIncreasing);
+        if (last && tick - last >= 500000000) return reject (FailureKind::adjacentGap);
         // Global strict order above prevents underflow; retain the StopProbe
         // per-role freshness bound even if neighbouring roles are all fresh.
-        if (lastByRole[side] && tick - lastByRole[side] >= 500000000) return Step::invalid;
+        if (lastByRole[side] && tick - lastByRole[side] >= 500000000)
+            return reject (FailureKind::roleGap);
         if (side == pre)
         {
             if (last)
@@ -188,9 +263,9 @@ struct RelativeCycle
                 if (released)
                 {
                     if (! qualified.load() || ! mutedEnd || first < mutedEnd || tick <= released
-                        || aEnd.load() != first || bEnd.load() != first) return Step::invalid;
+                        || aEnd.load() != first || bEnd.load() != first) return reject (FailureKind::release);
                     Word unset = 0;
-                    if (! sealed.compare_exchange_strong (unset, first)) return Step::invalid;
+                    if (! sealed.compare_exchange_strong (unset, first)) return reject (FailureKind::seal);
                     return Step::complete;
                 }
                 closed.store (first);
@@ -199,12 +274,14 @@ struct RelativeCycle
             }
             worker = id;
         }
-        if (worker != id || first > Word (INT64_MAX) - f.frames) return Step::invalid;
+        if (worker != id) return reject (FailureKind::worker);
+        if (first > Word (INT64_MAX) - f.frames) return reject (FailureKind::overflow);
         position = static_cast<std::int64_t> (first);
         if (side == pre || side == post) stamps[side].put (tick, first);
         next = side == pre ? tapA : side == tapA ? post : side == post ? tapB : pre;
         lastByRole[side] = tick;
         last = tick;
+        prior.put (side, next, tick, id);
         return Step::valid;
     }
 };
@@ -227,11 +304,42 @@ struct Run
     std::atomic<Word> lastWrite { 0 }, lastMute { 0 }, muteEnd { 0 };
     std::atomic<Word> reason { 0 }, interruptedAt { 0 }, firstBlockedPre { UINT64_MAX };
     bool ready = false, finished = false; // control only
-    void abort (Word why = 1, Word when = 0) noexcept
+    // Only the original reason-CAS winner writes the fixed-size payload.
+    // Racing aborts still invalidate the run immediately. Only the non-RT
+    // evidence writer reads the record, after the matching release.
+    Failure firstFailure;
+    std::atomic<bool> failurePublished { false };
+    void abort (Word why = 1, Word when = 0, const Failure& detail = {}) noexcept
     {
         Word empty = 0;
-        if (reason.compare_exchange_strong (empty, why)) interruptedAt.store (when);
+        if (reason.compare_exchange_strong (empty, why))
+        {
+            interruptedAt.store (when);
+            firstFailure = detail;
+            failurePublished.store (true, std::memory_order_release);
+        }
         failed.store (true);
+    }
+    void preparationChanged (unsigned role, Word pinned, Word observed, Word when) noexcept
+    {
+        Failure detail;
+        detail.kind = FailureKind::preparation;
+        detail.actual = static_cast<Side> (role);
+        detail.pinnedRevision = pinned;
+        detail.seenRevision = observed;
+        abort (8, when, detail);
+    }
+    void callbackFailed (Word why, Word when, Side side, Format actual, int channels,
+                         FailureKind kind, const Previous* before = nullptr) noexcept
+    {
+        Failure detail;
+        detail.kind = kind;
+        detail.actual = side;
+        detail.observed = actual;
+        detail.bufferChannels = channels;
+        if (before) detail.before = *before;
+        else if (relative.ticket) detail.before = relative.prior.get (side, callbackWorker());
+        abort (why, when, detail);
     }
 };
 

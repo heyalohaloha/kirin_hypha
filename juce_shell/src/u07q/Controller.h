@@ -44,15 +44,22 @@ public:
             if (run.relative.ticket && run.relative.sealed.load()) return;
             const auto& expected = run.expected[side];
             isolate = run.capture.load();
-            if (fault) run.abort (fault, now);
+            Failure diagnostic;
+            const auto fail = [&] (Word reason, FailureKind kind, const Previous* before = nullptr) {
+                run.callbackFailed (reason, now, side, format, audio.getNumChannels(), kind, before);
+            };
+            if (fault) fail (fault, FailureKind::host);
             if (run.havePosition[side] && clock.positionSamples != run.stoppedPosition[side])
-                run.abort (17, now);
+                fail (17, FailureKind::position);
             run.stoppedPosition[side] = clock.positionSamples;
             run.havePosition[side] = true;
             if (format.epoch != expected.epoch || ! format.same (expected)
                 || audio.getNumChannels() != format.channels || ((side == post) != postSide))
             {
-                run.abort (8, now);
+                fail (8, format.epoch != expected.epoch ? FailureKind::epoch
+                         : ! format.same (expected) ? FailureKind::format
+                         : audio.getNumChannels() != format.channels ? FailureKind::channels
+                         : FailureKind::role);
                 return;
             }
             auto position = clock.auxiliary.samples;
@@ -60,18 +67,19 @@ public:
             {
                 const auto released = run.releasedAt.load();
                 const auto step = run.relative.advance (side, clock, format, now, position,
-                                                         released, run.muteEnd.load());
+                                                         released, run.muteEnd.load(), &diagnostic);
                 if (step == RelativeCycle::Step::complete) { isolate = false; return; }
                 if (step == RelativeCycle::Step::waiting) return;
                 if (step != RelativeCycle::Step::valid || run.relative.ticket != run.binding.run)
                 {
-                    run.abort (8, now);
+                    fail (8, step != RelativeCycle::Step::valid ? diagnostic.kind : FailureKind::ticket,
+                          &diagnostic.before);
                     return;
                 }
             }
             else if (! nativeClock (clock, format))
             {
-                run.abort (8, now);
+                fail (8, FailureKind::nativeClock);
                 return;
             }
             observedEnd = static_cast<Word> (position) + format.frames;
@@ -86,7 +94,8 @@ public:
             {
                 auto& tap = side == tapA ? run.a : run.b;
                 if (! isolate) tap.baseline (audio, format, position, now);
-                else if (! tap.append (audio, format, position, side == tapB)) run.abort (side == tapA ? 9 : 10, now);
+                else if (! tap.append (audio, format, position, side == tapB))
+                    fail (side == tapA ? 9 : 10, FailureKind::tap, &diagnostic.before);
                 else if (run.relative.ticket)
                     (side == tapA ? run.relative.aEnd : run.relative.bEnd).store (observedEnd);
             }
@@ -174,6 +183,7 @@ private:
     unsigned stage = 0;
     bool savedInterruption = false;
     void snapshotInterruption (Run&);
+    void publicationFailed (Run&);
     void finish();
     void monitor (KirinHyphaProcessorBase&, Run&, Word);
     bool attach (signal_measure::NativeCallback&, Run&);

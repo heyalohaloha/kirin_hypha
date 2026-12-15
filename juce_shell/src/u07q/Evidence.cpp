@@ -7,6 +7,104 @@ namespace hypha::u07q
 {
 namespace
 {
+// Only used by the non-realtime evidence writer. No worker identifiers,
+// process handles, or callback-owned storage are serialized.
+const char* failureName (FailureKind k)
+{
+    switch (k)
+    {
+        case FailureKind::general:       return "run";
+        case FailureKind::host:          return "host_state";
+        case FailureKind::position:      return "project_position_changed";
+        case FailureKind::epoch:         return "format_generation";
+        case FailureKind::format:        return "format";
+        case FailureKind::channels:      return "buffer_channels";
+        case FailureKind::role:          return "processor_role";
+        case FailureKind::nativeClock:   return "native_clock";
+        case FailureKind::overlap:       return "concurrent_callback";
+        case FailureKind::invalidWorker: return "worker_unavailable";
+        case FailureKind::timestamp:     return "callback_timestamp";
+        case FailureKind::wrapper:       return "wrapper";
+        case FailureKind::timeline:      return "project_clock";
+        case FailureKind::playing:       return "transport_playing";
+        case FailureKind::auxiliary:     return "auxiliary_clock";
+        case FailureKind::order:         return "role_order";
+        case FailureKind::project:       return "relative_project_position";
+        case FailureKind::notIncreasing: return "non_increasing_time";
+        case FailureKind::adjacentGap:   return "adjacent_gap";
+        case FailureKind::roleGap:       return "same_role_gap";
+        case FailureKind::release:       return "release_boundary";
+        case FailureKind::seal:          return "duplicate_seal";
+        case FailureKind::worker:        return "worker_changed";
+        case FailureKind::overflow:      return "frame_overflow";
+        case FailureKind::ticket:        return "ticket_changed";
+        case FailureKind::tap:           return "tap_rejected";
+        case FailureKind::preparation:   return "preparation_invalidated";
+        case FailureKind::publication:   return "publication_timeout";
+    }
+    return "unknown";
+}
+
+juce::var shapeOf (Format f)
+{
+    auto* out = new juce::DynamicObject();
+    juce::var value (out);
+    out->setProperty ("prepare_epoch", juce::String (juce::uint64 (f.epoch)));
+    out->setProperty ("rate_hz", juce::int64 (f.rate));
+    out->setProperty ("frames", juce::int64 (f.frames));
+    out->setProperty ("channels", int (f.channels));
+    out->setProperty ("precision", int (f.precision));
+    out->setProperty ("wrapper", int (f.wrapper));
+    return value;
+}
+
+void describeFailure (Run& run, juce::DynamicObject& data, Word code)
+{
+    if (! code) return;
+    // A competing abort can already have marked the take failed. The CAS
+    // winner only does a fixed-size copy, without locks or calls into the host.
+    while (! run.failurePublished.load (std::memory_order_acquire)) std::this_thread::yield();
+    const auto& why = run.firstFailure;
+    const auto& before = why.before;
+    const Word now = run.interruptedAt.load();
+    auto* detail = new juce::DynamicObject();
+    data.setProperty ("first_failure", juce::var (detail));
+    detail->setProperty ("code", juce::int64 (code));
+    detail->setProperty ("kind", failureName (why.kind));
+    static constexpr const char* roles[] { "pre", "post", "tap_a", "tap_b" };
+    if (before.expected != count) detail->setProperty ("expected_role", roles[before.expected]);
+    if (why.actual != count)
+    {
+        detail->setProperty ("actual_role", roles[why.actual]);
+        // Compare against this participant's own pinned epoch, not a
+        // different participant's epoch when the order itself changed.
+        detail->setProperty ("expected_format", shapeOf (run.expected[why.actual]));
+    }
+    if (why.kind == FailureKind::preparation)
+    {
+        detail->setProperty ("expected_revision", juce::String (juce::uint64 (why.pinnedRevision)));
+        detail->setProperty ("actual_revision", juce::String (juce::uint64 (why.seenRevision)));
+    }
+    if (why.bufferChannels >= 0)
+    {
+        detail->setProperty ("actual_format", shapeOf (why.observed));
+        detail->setProperty ("buffer_channels", why.bufferChannels);
+    }
+    // Missing, simultaneous and reversed timestamps must remain distinguishable.
+    if (before.last)
+    {
+        detail->setProperty ("previous_ns", juce::int64 (before.last));
+        if (now >= before.last) detail->setProperty ("gap_ns", juce::int64 (now - before.last));
+    }
+    if (before.sameRole)
+    {
+        detail->setProperty ("previous_role_ns", juce::int64 (before.sameRole));
+        if (now >= before.sameRole)
+            detail->setProperty ("same_role_gap_ns", juce::int64 (now - before.sameRole));
+    }
+    if (before.sameWorker != -1) detail->setProperty ("same_worker", before.sameWorker != 0);
+}
+
 void describe (Run& run, juce::DynamicObject& data)
 {
     static constexpr const char* reasons[] {
@@ -16,6 +114,7 @@ void describe (Run& run, juce::DynamicObject& data)
         "transport", "other output", "missing project position", "project position changed"
     };
     const auto code = run.reason.load();
+    describeFailure (run, data, code);
     data.setProperty ("stop_reason", code < 18 ? reasons[code] : "unknown");
     if (run.relative.ticket)
     {
@@ -33,16 +132,25 @@ void describe (Run& run, juce::DynamicObject& data)
 }
 }
 
+void Controller::publicationFailed (Run& run)
+{
+    Failure timeout;
+    timeout.kind = FailureKind::publication;
+    run.abort (1, 0, timeout); // an earlier callback reason always wins
+    snapshotInterruption (run);
+}
+
 // A changed buffer or removed plug-in may prevent the old tail from
 // ever releasing. Preserve partial evidence without declaring completion.
 void Controller::snapshotInterruption (Run& run)
 {
     auto* data = request.getDynamicObject();
-    describe (run, *data);
     data->setProperty ("pressed_ns", juce::int64 (openedAt));
     data->setProperty ("status", "interrupted, no release proof");
+    data->setProperty ("interrupted", run.failed.load());
     partial = std::async (std::launch::async, [pin = self.assigned, dir = directory,
                                                metadata = request.clone()] () mutable {
+        describe (*pin, *metadata.getDynamicObject());
         auto save = [&] (Tap& tap, const char* name, const char* key)
         {
             const auto length = tap.committed.load();

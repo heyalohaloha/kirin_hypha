@@ -217,6 +217,36 @@ int main()
     if (exercise (0, 107, -1, true, false) || exercise (0, 108, -1, false, true)) return 37;
     for (int hot = 0; hot < 960; ++hot)
         if (exercise (0, Word (109+hot), hot, false, false)) return 38;
+    // Format rejection happens before advance. Keep the last accepted
+    // predecessor, the expected role and each participant's *own* epoch.
+    Run invalid;
+    invalid.relative.ticket = 101;
+    invalid.relative.armed.store (true);
+    invalid.expected[tapA] = shape;
+    hypha::HostProcessClock state {};
+    state.hasPosition = true;
+    state.clockSource = KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE;
+    state.callbackNanos = 100;
+    std::int64_t position = -1;
+    if (invalid.relative.advance (pre, state, shape, 100, position, 0, 0) != Step::valid) return 39;
+    auto changed = shape;
+    ++changed.epoch;
+    invalid.callbackFailed (8, 120, tapA, changed, 2, FailureKind::epoch);
+    invalid.callbackFailed (10, 130, tapB, shape, 2, FailureKind::tap);
+    if (! invalid.failurePublished.load() || invalid.reason.load() != 8
+        || invalid.interruptedAt.load() != 120) return 40;
+    const auto& first = invalid.firstFailure;
+    if (first.kind != FailureKind::epoch || first.actual != tapA || first.before.expected != tapA
+        || first.before.last != 100 || first.before.sameRole || first.before.sameWorker != 1
+        || first.observed.epoch != 12 || invalid.expected[tapA].epoch != 11) return 41;
+    Run prepared;
+    prepared.preparationChanged (tapB, 5, 6, 400);
+    prepared.abort (1, 0);
+    if (! prepared.failurePublished.load() || prepared.reason.load() != 8
+        || prepared.interruptedAt.load() != 400 || prepared.firstFailure.actual != tapB
+        || prepared.firstFailure.kind != FailureKind::preparation
+        || prepared.firstFailure.pinnedRevision != 5 || prepared.firstFailure.seenRevision != 6
+        || prepared.firstFailure.before.expected != count) return 42;
    #endif
     return 0;
 }
