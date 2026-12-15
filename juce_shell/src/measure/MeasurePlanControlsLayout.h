@@ -1,4 +1,6 @@
-// Included in the View class, immediately after the AUTO offer checks.
+#pragma once
+
+// Included only by MeasureActions.h.
     void refreshPlanControls()
     {
         const auto& status = autoPresented() ? measurement.automatic.status : measurement.signal.status;

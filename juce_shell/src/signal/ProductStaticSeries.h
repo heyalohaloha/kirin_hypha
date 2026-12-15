@@ -1,4 +1,6 @@
-// Included in the anonymous namespace of ProductController.cpp.
+#pragma once
+
+// Included only by ProductController.cpp.
 // Publish only committed points of the same physical static sweep.
 // Missing bins are not filled from commanded levels or other runs.
 void exposeStaticSeries (const hypha::measure_face::AutoSnapshot& source,

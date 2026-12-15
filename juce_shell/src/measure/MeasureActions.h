@@ -441,4 +441,4 @@ private:
             && ! (state.stage == measure_face::SessionStage::preparing
                   && (state.status == "PRESS" || state.status.startsWith ("PRESS ")));
     }
-#include "MeasurePlanControls.h"
+#include "MeasurePlanControlsLayout.h"

@@ -87,7 +87,7 @@ inline bool presentProductPickerSheet(NSWindow* owner, std::uint64_t epoch,
     auto* cancel = [NSButton buttonWithTitle:NSLocalizedString(@"Cancel", nil) target:target action:@selector(choose:)];
     cancel.frame = NSMakeRect(width - inset - 112, 10, 112, 32);
     cancel.tag = -1;
-    cancel.keyEquivalent = @"\033";
+    cancel.keyEquivalent = @"\x1b";
     [panel.contentView addSubview:cancel];
     panel.initialFirstResponder = cancel;
     panel.defaultButtonCell = nil;
