@@ -1,5 +1,4 @@
 #pragma once
-
 #include "HyphaKirinPopupMenu.h"
 #include "HyphaLanguage.h"
 #include "HyphaTextButton.h"
@@ -18,7 +17,6 @@ public:
     using Action = app_compare::PostAppAction;
     using Snapshot = app_compare::PostAppSnapshot;
     std::function<void (Action)> request;
-
     AppEntry()
     {
         setComponentID ("reference-app-entry");
@@ -37,7 +35,6 @@ public:
         };
         more.onClick = [this] { menu(); };
     }
-
 private:
     // The chosen app's own name, shown on the APP side and ticked in the menu (owner 12-15:
     // "どのAPPが選択されているのか分かる表示が必要").
@@ -250,9 +247,13 @@ public:
                               : tr (needApp || needDaw ? "Waiting for input" : "Matching");
         }
         else title = level = tr ("Preparing comparison.");
-
         const bool deficit = live && ready && state.generation && ! state.matchPaused && state.matchShortfallDb > 0.5f;
         if (deficit) level = tr ("Matched (app %1 dB quieter)").replace ("%1", juce::String (state.matchShortfallDb, 1));
+        const bool peak = heard && state.peakShortfallDb > 0.5f;
+        if (peak) {
+            if (deficit) (wide ? detail : title) = level; // compact has no second heading line
+            level = tr ("Loud parts %1 dB quieter").replace ("%1", juce::String (state.peakShortfallDb, 1));
+        }
         const int headRoom = detail.isNotEmpty() && matching() ? 30 : 24;
         const auto rowH = juce::jlimit (15, large ? 50 : wide ? 34 : 24, (area.getHeight() - headRoom) / 4);
         if (area.getHeight() < 4 * rowH + 16) return message (title);
@@ -278,7 +279,7 @@ public:
             g.fillRoundedRectangle (row.toFloat(), 4.f);
             g.setColour (COL_MUTED.withAlpha (.45f)); g.fillRect (row.removeFromTop (1));
             auto pairs = row.reduced (wide ? 10 : 2, 0);
-            const bool amount = deficit && value == level;
+            const bool amount = (deficit || peak) && value == level;
             const auto split = amount ? (large ? 245 : wide ? 174 : 88) : large ? 300 : wide ? 214 : pairs.getWidth() / 2;
             auto left = pairs.removeFromLeft (value.length() <= 8 ? pairs.getWidth() - (wide ? 180 : 104) : split);
             auto iconArea = left.removeFromLeft (large ? 40 : wide ? 32 : 20);
@@ -321,10 +322,10 @@ public:
         step (tr ("DAW audio"), input (dawInput, false), dawDone || (ready && dawInput && state.dawTicks == 100),
               ! dawDone && ! dawInput && (matching() || ! live || dawSide), false,
               matching() && dawInput && ! dawDone);
-        step (tr ("Level match"), level, ready && live && ! limited,
-              limited || (matching() && live && (dawInput || dawDone) && (signal || appDone)), limited);
+        const bool caution = limited || peak;
+        step (tr ("Level match"), level, ready && live && ! caution,
+              caution || (matching() && live && (dawInput || dawDone) && (signal || appDone)), caution);
     }
-
 private:
     struct Dimensions { int width, height, more, gap, pad; float text; };
     static Dimensions controls (int width) noexcept

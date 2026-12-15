@@ -6,6 +6,7 @@
 #include "../src/app_compare/PostHelperAudioFormatAgreement.h"
 #include "../src/app_compare/PostHelperAudioLease.h"
 #include "../src/app_compare/PostHelperAReturnWitness.h"
+#include "../tools/app_compare_mac/TapWireAdapter.h"
 #include <iostream>
 
 namespace
@@ -218,6 +219,101 @@ bool reblock()
 }
 }
 
+static bool peakLoss()
+{
+    using namespace hypha::app_compare;
+    namespace wire = kirin::app_compare::wire;
+    for (const unsigned rate : {44100u, 48000u, 96000u})
+    {
+        const auto fail = [rate] (int line) {
+            std::cerr << "APP peak case " << rate << " Hz, line " << line << '\n';
+            return false;
+        };
+        // Unequal energy per period; verify power weighting, not average dB.
+        AppPeakLoss<4096> meter;
+        const auto tick = rate / 100;
+        meter.configure (rate);
+        for (unsigned t = 0; t < 300; ++t)
+        {
+            for (unsigned i = 0; i < tick; ++i)
+                meter.frame (t < 150 ? 4.0 : 1.0, 1., 1., 1., 1., true);
+            meter.endBlock (t < 150 ? .8 : 1.);
+            if (t < 299 && meter.powerRatio() != 1.f) return fail (__LINE__);
+        }
+        if (std::abs (meter.powerRatio() - .712f) > 1e-6f) return fail (__LINE__);
+        meter.reset();
+        for (unsigned t = 0; t < 301; ++t)
+        {
+            for (unsigned i = 0; i < tick; ++i)
+                meter.frame (t == 298 ? 100000.0 : 1.0, 1., 1., 1., 1., true);
+            meter.endBlock (t == 298 ? .1 : 1.);
+        }
+        if (meter.powerRatio() != 1.f) return fail (__LINE__); // one very loud transient
+        meter.reset();
+        for (unsigned t = 0; t < 300; ++t)
+        {
+            for (unsigned i = 0; i < tick; ++i) meter.frame (1.0, .8, .8, .8, 1., true);
+            meter.endBlock (1.);
+        }
+        if (meter.powerRatio() != 1.f) return fail (__LINE__); // pre-existing loudness guard alone
+        mac::TapWireAdapter sender;
+        constexpr unsigned frames = 1024;
+        constexpr std::uint64_t epoch = 91;
+        sender.identity = {11, 12, epoch, 1};
+        sender.clockDomain = sender.tickNumerator = sender.tickDenominator = 1;
+        RefOutput route (true);
+        if (! route.armQuiescent ({sender.identity, rate, 1, wire::Layout::stereoLR, 100000000}, epoch))
+            return fail (__LINE__);
+        route.publishMatch (planMatch ({-5, -3, 100, 100, epoch}, {-5, -3, 100, 100, epoch}, epoch));
+        std::array<std::uint8_t, mac::TapWireAdapter::maxPacketBytes> bytes {};
+        float interleaved[frames * 2] {}, left[frames] {}, right[frames] {};
+        float* out[] {left, right};
+        const auto feed = [&] (unsigned block, float volume) {
+            for (unsigned i = 0; i < frames; ++i)
+            {
+                const auto v = volume * static_cast<float> (std::sin ((block * frames + i) * (2.0 * std::acos (-1.) * 1000 / rate)));
+                interleaved[2 * i] = interleaved[2 * i + 1] = v;
+            }
+            const auto time = (static_cast<std::uint64_t> (block) * frames * 1000000000 / rate) + 1000;
+            const auto size = sender.encode ({{rate, 2}, interleaved, frames, time, epoch}, bytes.data(), bytes.size());
+            if (block == 0)
+            {
+                if (! route.inputFirstApprovedProductFrame (epoch, bytes.data(), size, time + 1)) return fail (__LINE__);
+                route.select (true);
+            }
+            else if (! route.input (bytes.data(), size, time + 1)) return fail (__LINE__);
+            if (! route.render (out, 2, frames, rate, time + 2, {true, false, false, false, false, 0}, [] {}))
+                return fail (__LINE__);
+            for (unsigned i = 0; i < frames; ++i)
+                if (left[i] != right[i] || std::abs (left[i]) > .891251f) return fail (__LINE__);
+            return true;
+        };
+        const unsigned blocks = (rate * 4 + frames - 1) / frames;
+        for (unsigned j = 0; j < blocks; ++j)
+            if (! feed (j, .99f)) return fail (__LINE__);
+        if (route.peakShortfallDb (epoch) < .6f || route.peakShortfallDb (epoch) > 3.f
+            || route.peakShortfallDb (epoch + 1) != 0.f || route.matchShortfallDb (epoch) != 0.f)
+        {
+            std::cerr << "loss " << route.peakShortfallDb (epoch)
+                      << ", base gap " << route.matchShortfallDb (epoch)
+                      << ", limited " << route.monitorLimited() << '\n';
+            return fail (__LINE__);
+        }
+        std::cout << "peak-only display " << rate << " Hz: " << route.peakShortfallDb (epoch) << " dB\n";
+        for (unsigned j = blocks; j < 2 * blocks; ++j)
+            if (! feed (j, .10f)) return fail (__LINE__);
+        if (route.peakShortfallDb (epoch) != 0.f) return fail (__LINE__);
+        for (unsigned j = 2 * blocks; j < 3 * blocks; ++j)
+            if (! feed (j, .99f)) return fail (__LINE__);
+        if (route.peakShortfallDb (epoch) <= .5f) return fail (__LINE__);
+        route.select (false);
+        route.select (true);
+        if (route.peakShortfallDb (epoch) != 0.f || ! feed (3 * blocks, .99f)
+            || route.peakShortfallDb (epoch) != 0.f) return fail (__LINE__);
+    }
+    return true;
+}
+
 int main()
 {
     using namespace hypha;
@@ -391,5 +487,6 @@ int main()
     if (! reblock()) return 6;
     if (! productIngress()) return 7;
     if (! productFraming()) return 8;
+    if (! peakLoss()) { std::cerr << "display-only APP true-peak shortfall\n"; return 33; }
     std::cout << "REF APP: E positive, bit-identical A fallback, bounded split/merge/underflow/expiry\n";
 }

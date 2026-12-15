@@ -28,6 +28,7 @@ struct PostAppSnapshot
     bool twoMix = true, matchPaused = false;
     bool awaitingAOutput = false; // a display hint, never affirmative output evidence
     float matchShortfallDb = 0.f; // only the published, same-generation match
+    float peakShortfallDb = 0.f; // recently heard APP, same selection and generation
     bool monitorLimited = false; // applies only to the current observed APP output
     std::uint8_t dawTicks = 0, appTicks = 0; // accepted 100 ms windows, not present input flags
 };

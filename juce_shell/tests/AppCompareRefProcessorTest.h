@@ -98,8 +98,10 @@ inline void renderAppComparisonStates()
         panel.setSize (300, 172);
         auto sample = view;
         sample.selectedPid = 333;
-        const auto draw = [&] (float shortfall) {
+        const auto draw = [&] (float shortfall, float peak = 0.f, bool app = true) {
             sample.matchShortfallDb = shortfall;
+            sample.peakShortfallDb = peak;
+            sample.hearingApp = app;
             panel.display (sample);
             return panel.createComponentSnapshot (panel.getLocalBounds(), true);
         };
@@ -115,6 +117,19 @@ inline void renderAppComparisonStates()
             }
         if (! changed) throw std::runtime_error ("APP deficit hidden");
         writePreview ("11-shortfall-body", partial);
+        const auto peaks = draw (0.f, .8f), both = draw (3.80178f, .8f), edge = draw (0.f, .5f);
+        const auto away = draw (0.f, .8f, false), awayWithout = draw (0.f, 0.f, false);
+        const auto equal = [] (const juce::Image& a, const juce::Image& b) {
+            for (int y = 0; y < a.getHeight(); ++y)
+                for (int x = 0; x < a.getWidth(); ++x)
+                    if (a.getPixelAt (x, y) != b.getPixelAt (x, y)) return false;
+            return true;
+        };
+        if (! equal (edge, normal) || ! equal (away, awayWithout)
+            || equal (peaks, normal) || equal (both, peaks) || equal (both, partial))
+            throw std::runtime_error ("APP current peak loss or initial shortfall confused");
+        writePreview ("12-sustained-peak", peaks);
+        writePreview ("13-both-shortfalls", both);
     }
    #endif
     view.matchShortfallDb = 0.f;

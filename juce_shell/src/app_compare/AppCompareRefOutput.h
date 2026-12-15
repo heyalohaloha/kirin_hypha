@@ -122,6 +122,16 @@ public:
             && gain.load (std::memory_order_acquire) > 0.f
             && matchDisplayEpoch.load (std::memory_order_acquire) == candidate ? deficit : 0.f;
     }
+    float peakShortfallDb (std::uint64_t candidate) const noexcept
+    {
+        const auto revision = selectionRevision.load (std::memory_order_acquire);
+        if (! candidate || matchDisplayEpoch.load (std::memory_order_acquire) != candidate
+            || observedOutputEpoch() != candidate || ! appSignal()) return 0.f;
+        const auto power = peakPower.load (std::memory_order_relaxed);
+        return selectionRevision.load (std::memory_order_acquire) == revision
+            && observedOutputEpoch() == candidate && power > 0.f && power < 1.f
+                ? -10.f * std::log10 (power) : 0.f;
+    }
     // Message thread: leave E synchronously, even while the asynchronous owner
     // is preparing the source or the control mailbox is busy. Do not clear an
     // already published, verified match. Re-enter only on an explicit request.
@@ -362,6 +372,7 @@ public:
                 out[ch][i] = monitor.output (audioReader.sample (i * channels + ch), i);
         waitingForApp.store (quietFrames >= rate, std::memory_order_release);
         restricted.store (reducing, std::memory_order_release);
+        peakPower.store (monitor.peakPowerRatio(), std::memory_order_relaxed);
         noteOutput (epoch);
         if (observedRevision.load (std::memory_order_relaxed) != revision)
             observedRevision.store (revision, std::memory_order_release);
@@ -414,7 +425,7 @@ private:
     }
     bool noOutput() noexcept { noteOutput (0); return false; }
     AppMonitor<RefBlockReader::maxFrames> monitor;
-    std::atomic<float> matchedEnergy { 0 }, matchDeficit { 0 };
+    std::atomic<float> matchedEnergy { 0 }, matchDeficit { 0 }, peakPower { 1 };
     std::atomic<std::uint64_t> matchDisplayEpoch { 0 };
     std::atomic<bool> capped { false }, restricted { false };
     const std::unique_ptr<Capture> receiver;
