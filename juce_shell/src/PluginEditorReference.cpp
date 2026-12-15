@@ -214,16 +214,19 @@ void KirinHyphaEditor::layoutReferenceBody (juce::Rectangle<int> body)
     const bool referenceVisible = referenceView.isVisible() || referenceAccessView.isVisible();
     const auto snapshot = referenceVisible && ! informationBlockedByBlind()
         ? processorRef.postAppSnapshot() : hypha::app_compare::PostAppSnapshot {};
-    const bool shown = snapshot.phase != hypha::reference_ui::AppEntry::Phase::hidden
-        && body.getWidth() >= 366 && body.getHeight() >= 160;
-    const bool wasShown = referenceAppEntry.isVisible();
-    if (shown)
-    {
-        referenceAppEntry.setBounds (body.removeFromBottom (28));
-        referenceAppEntry.display (snapshot);
-    }
-    referenceAppEntry.setVisible (shown);
-    if (shown && ! wasShown) referenceAppEntry.toFront (false);
+    const auto& ref = referenceView.state();
+    const bool keepReference = ref.libraryReceived || ref.osOnline || ref.bSelected
+        || ref.kirinOsRequest || ref.audibleComparisonSlot != 0 || ref.switchingSlot != 0
+        || ref.versionBlindArmed || ref.heldAttenuationDb < 0.0 || ref.targetSelected;
+    const bool returnControl = ref.bSelected || ref.heldAttenuationDb < 0.0 || ref.versionBlindArmed;
+    body = referenceAppEntry.layoutIn (body, snapshot, keepReference, referenceAccessView.isVisible(), returnControl);
+    // A covered Reference must not be reachable by keyboard behind APP.
+    referenceView.setEnabled (! body.isEmpty());
+    referenceAccessView.setEnabled (! body.isEmpty());
+    if (referenceAppEntry.isVisible()
+        && (scaleRoot.getIndexOfChildComponent (&referenceAppEntry) < scaleRoot.getIndexOfChildComponent (&referenceView)
+            || scaleRoot.getIndexOfChildComponent (&referenceAppEntry) < scaleRoot.getIndexOfChildComponent (&referenceAccessView)))
+        referenceAppEntry.toFront (false);
    #endif
     referenceView.setBounds (body);
     referenceAccessView.setBounds (body);

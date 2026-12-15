@@ -62,7 +62,12 @@ public:
         {
             selected.name.copyToUTF8 (state.selectedName.data(), state.selectedName.size());
             if (route.productFrameAccepted (epoch))
-                state.matchPercent = route.matchPercent();
+            {
+                const auto accepted = route.matchProgress();
+                state.matchPercent = accepted.percent;
+                state.dawTicks = accepted.dawTicks;
+                state.appTicks = accepted.appTicks;
+            }
         }
         return state;
     }
