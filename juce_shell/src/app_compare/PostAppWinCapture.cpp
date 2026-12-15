@@ -176,6 +176,7 @@ struct Stream
         format.clockDomain = 1; // QPC mapped to the same steady clock as POST.
         format.layout = wire::Layout::stereoLR;
         format.maximumAgeNs = 200000000ull;
+        format.discardWindowsBacklog = true; // missing host callback, not a gap in WASAPI
         for (int i = 0; i < 100 && ! cancelled.load(); ++i)
         {
             if (route.readerFenced() && route.armQuiescent (format, epoch, true)) return true;

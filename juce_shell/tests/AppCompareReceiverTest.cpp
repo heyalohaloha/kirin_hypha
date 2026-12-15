@@ -55,8 +55,53 @@ bool check(std::string_view test) {
         return r.invalidReason() == why && !r.acquire(next, 104)
             && !r.authorizeOutput(prior, 105, true, true) && !push(2);
     };
-    if (test == "fail_full")
-        return push(2) && push(3) && !push(4) && stopped(I::full);
+    if (test == "fail_full") {
+        if (!(push(2) && push(3) && !push(4) && stopped(I::full))) return false;
+        // Windows live capture alone can span a stopped host. A validated drop
+        // is not a new arm and cannot forgive bad input while waiting for ACK.
+        f.discardWindowsBacklog = true;
+        auto backlog = [&] {
+            ++f.id.generation;
+            return r.armQuiescent(f) && push(1) && r.acquire(prior, 103)
+                && push(2) && push(3) && push(4) && r.invalidReason() == I::none
+                && !r.authorizeOutput(prior, 104, true, true);
+        };
+        if (!backlog() || !push(5) || r.acquire(next, 105) || next.frames || next.lease
+            || r.acquire(next, 105) || !push(6) || !r.acquire(next, 106)
+            || prior.lease == next.lease || r.authorizeOutput(prior, 106, true, true)
+            || !r.authorizeOutput(next, 106, true, true)) return false;
+
+        // Fresh input arrives after the queued head expired, before full.
+        ++f.id.generation;
+        if (!r.armQuiescent(f) || !push(1)) return false;
+        const auto late = make(packet, 2, f);
+        wire::store64(packet.data() + audio + 16, 121);
+        if (!r.submit(packet.data(), late, 121) || r.acquire(next, 121)
+            || r.invalidReason() != I::none) return false;
+        const auto resume = make(packet, 3, f);
+        wire::store64(packet.data() + audio + 16, 122);
+        if (!r.submit(packet.data(), resume, 122) || !r.acquire(next, 122)
+            || next.captureNs != 122) return false;
+
+        if (!backlog() || push(6) || !stopped(I::sequence)) return false;
+        if (!backlog() || push(5, 105, true) || !stopped(I::gap)) return false;
+        if (!backlog() || push(5, 121) || !stopped(I::deadline)) return false;
+        if (!backlog() || push(5, 99) || !stopped(I::deadline)) return false;
+        if (!backlog()) return false;
+        const auto size = make(packet, 5, f);
+        wire::store32(packet.data() + audio + wire::audioHeaderBytes, 0x7fc00000u);
+        if (r.submit(packet.data(), size, 105) || !stopped(I::stale)) return false;
+        if (!backlog()) return false;
+        r.invalidate(I::protectedAudio);
+        if (!stopped(I::protectedAudio)) return false;
+        if (!backlog()) return false;
+        r.invalidate(I::disconnected);
+        if (!stopped(I::disconnected)) return false;
+
+        ++f.id.generation;
+        if (!r.armQuiescent(f) || !push(1) || !r.acquire(next, 120)) return false;
+        return !r.authorizeOutput(next, 121, true, true) && stopped(I::deadline);
+    }
     if (test == "fail_sequence") {
         if (push(1) || !stopped(I::sequence)) return false; // duplicate
         ++f.id.generation;

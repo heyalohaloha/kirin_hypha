@@ -26,6 +26,8 @@ public:
         std::uint32_t rateHz{}, clockDomain{};
         wire::Layout layout{};
         std::uint64_t maximumAgeNs{};
+        // Only the live Windows product source may span a missing host callback.
+        bool discardWindowsBacklog{};
     };
     struct OutputBlock {
         std::array<float, wire::maxFrames * 2u> samples{};
@@ -50,7 +52,9 @@ public:
         sequence_ = 0; nextFrame_ = 0;
         write_.store(0, std::memory_order_relaxed);
         read_.store(0, std::memory_order_relaxed);
-        state_.store(++epoch_ << reasonBits, std::memory_order_release);
+        const auto lease = ++epoch_ << reasonBits;
+        windowsLease_.store(lease, std::memory_order_relaxed);
+        state_.store(lease, std::memory_order_release);
         return true;
     }
 
@@ -119,20 +123,39 @@ public:
             || (sequence_ != 0 && block.firstFrame != nextFrame_)) return reject(Invalid::sequence);
         if (!fresh(block.captureNs, nowNs)) return reject(Invalid::deadline);
         const auto w = write_.load(std::memory_order_relaxed);
-        if (w - read_.load(std::memory_order_acquire) >= Slots) return reject(Invalid::full);
-        auto& slot = slots_[w % Slots];
-        slot.frames = block.frames;
-        slot.channels = block.layout == wire::Layout::mono ? 1u : 2u;
-        slot.captureNs = block.captureNs;
-        const auto sampleCount = slot.frames * slot.channels;
+        const bool pending = config_.discardWindowsBacklog
+            && (windowsLease_.load(std::memory_order_acquire) & drainBit) != 0;
+        const auto r = read_.load(std::memory_order_acquire);
+        const bool full = w - r >= Slots;
+        if (full && !config_.discardWindowsBacklog) return reject(Invalid::full);
+        // Only the producer writes slots. The consumer may advance r after our
+        // snapshot; an extra drain is safe, overwriting an unread slot is not.
+        const bool discard = full || pending || (config_.discardWindowsBacklog && w != r
+            && nowNs >= slots_[r % Slots].captureNs && nowNs - slots_[r % Slots].captureNs > config_.maximumAgeNs);
+        const auto channels = block.layout == wire::Layout::mono ? 1u : 2u;
+        auto* slot = discard ? nullptr : &slots_[w % Slots];
+        if (slot) {
+            slot->frames = block.frames;
+            slot->channels = channels;
+            slot->captureNs = block.captureNs;
+        }
+        const auto sampleCount = block.frames * channels;
         for (std::size_t i = 0; i < sampleCount; ++i) {
             const auto bits = wire::load32(block.pcm + i * 4u);
             if ((bits & 0x7f800000u) == 0x7f800000u) return reject(Invalid::stale);
-            std::memcpy(&slot.samples[i], &bits, sizeof(bits));
+            if (slot) std::memcpy(&slot->samples[i], &bits, sizeof(bits));
         }
         if (state_.load(std::memory_order_acquire) != state) return false;
         sequence_ = block.sequence; nextFrame_ = block.firstFrame + block.frames;
-        write_.store(w + 1u, std::memory_order_release);
+        if (slot) {
+            write_.store(w + 1u, std::memory_order_release);
+        } else if (!pending) {
+            // No missing source sequence is excused: even discarded input has
+            // passed every wire, timestamp, continuity and finite-sample test.
+            // Revoke all cached tails without changing the arm or its gain.
+            if (epoch_ == maxEpoch) return reject(Invalid::full);
+            windowsLease_.store((++epoch_ << reasonBits) | drainBit, std::memory_order_release);
+        }
         return state_.load(std::memory_order_acquire) == state;
     }
 
@@ -143,18 +166,29 @@ public:
         scratch.frames = 0; scratch.lease = 0;
         const auto state = state_.load(std::memory_order_acquire); // before reading
         if (!enabled(state)) return false;
+        const auto lease = config_.discardWindowsBacklog ? windowsLease_.load(std::memory_order_acquire) : state;
+        if ((lease & drainBit) != 0) {
+            // Sole consumer owns read_. No producer publication until this ACK.
+            // Leave A untouched this turn. Only newly published PCM may follow.
+            read_.store(write_.load(std::memory_order_acquire), std::memory_order_release);
+            windowsLease_.store(lease & ~drainBit, std::memory_order_release);
+            return false;
+        }
         const auto r = read_.load(std::memory_order_relaxed);
         if (r == write_.load(std::memory_order_acquire)) return false;
         const auto& slot = slots_[r % Slots];
-        if (!fresh(slot.captureNs, nowNs)) return reject(Invalid::deadline);
+        if (!fresh(slot.captureNs, nowNs)) {
+            if (!currentLease(lease)) return false;
+            return reject(Invalid::deadline);
+        }
         const auto frames = slot.frames;
         const auto channels = slot.channels;
         const auto capture = slot.captureNs;
         const auto count = frames * channels;
         for (std::size_t i = 0; i < count; ++i) scratch.samples[i] = slot.samples[i];
         read_.store(r + 1u, std::memory_order_release);
-        if (state_.load(std::memory_order_acquire) != state) return false; // after reading
-        scratch.captureNs = capture; scratch.frames = frames; scratch.channels = channels; scratch.lease = state;
+        if (!currentLease(lease)) return false; // after reading
+        scratch.captureNs = capture; scratch.frames = frames; scratch.channels = channels; scratch.lease = lease;
         return true;
     }
 
@@ -170,9 +204,9 @@ public:
 
     // An assembled output carries the original lease and oldest source timestamp.
     bool authorizeTransientOutput(std::uint32_t lease, std::uint64_t captureNs, std::uint64_t nowNs) noexcept {
-        if (lease == 0 || state_.load(std::memory_order_acquire) != lease) return false;
+        if (!currentLease(lease)) return false;
         if (!fresh(captureNs, nowNs)) return reject(Invalid::deadline);
-        return state_.load(std::memory_order_acquire) == lease; // immediately before output
+        return currentLease(lease); // immediately before output
     }
 
 private:
@@ -181,10 +215,18 @@ private:
         std::uint64_t captureNs{};
         std::uint32_t frames{}, channels{};
     };
+    // The pending bit belongs to windowsLease_, never to the first-cause state.
+    static constexpr std::uint32_t drainBit = 1;
     static constexpr std::uint32_t reasonBits = 4;
     static constexpr std::uint32_t reasonMask = (1u << reasonBits) - 1u;
     static constexpr std::uint32_t maxEpoch = std::numeric_limits<std::uint32_t>::max() >> reasonBits;
     static bool enabled(std::uint32_t s) noexcept { return s != 0 && (s & reasonMask) == 0; }
+    bool currentLease(std::uint32_t lease) const noexcept {
+        if (!enabled(lease)) return false;
+        if (!config_.discardWindowsBacklog) return state_.load(std::memory_order_acquire) == lease;
+        return windowsLease_.load(std::memory_order_acquire) == lease
+            && enabled(state_.load(std::memory_order_acquire));
+    }
     static bool same(const wire::Identity& a, const wire::Identity& b) noexcept {
         return a.sessionLow == b.sessionLow && a.sessionHigh == b.sessionHigh
             && a.generation == b.generation && a.formatGeneration == b.formatGeneration;
@@ -201,5 +243,6 @@ private:
     std::array<Slot, Slots> slots_{};
     alignas(64) std::atomic<std::uint32_t> state_{static_cast<std::uint32_t>(Invalid::disconnected)};
     alignas(64) std::atomic<std::uint32_t> write_{}, read_{};
+    alignas(64) std::atomic<std::uint32_t> windowsLease_{};
 };
 } // namespace kirin::app_compare
