@@ -109,6 +109,56 @@ static void measureSyntheticWindows()
            "format movement invalidates the previous window");
 }
 
+// The matched base is unity; no step reaches the intersample peak ceiling.
+// Calibrate the input with the independent REF K filter, not a dBFS shortcut.
+static void checkShortTermFollow()
+{
+    constexpr int frames = 480;
+    struct Source
+    {
+        float pcm[frames] {};
+        float sample (int i) const noexcept { return pcm[i / 2]; }
+    };
+    Source low;
+    for (int i = 0; i < frames; ++i)
+        low.pcm[i] = static_cast<float> (0.075 * std::sin (2.0 * std::acos (-1.0) * i / 48));
+    hypha::reference_audition::KWeighting filter;
+    hypha::reference_audition::KWeighting::State state {};
+    filter.configure (48000);
+    double target = 0;
+    for (int t = 0; t < 100; ++t)
+        for (float x : low.pcm)
+        {
+            const auto k = filter.filter (x, state);
+            if (t == 99) target += 2.0 * k * k / frames;
+        }
+
+    for (int rise : {3, 6, 9, 12, 20})
+    {
+        Source high = low;
+        for (auto& x : high.pcm) x = static_cast<float> (x * std::pow (10.0, rise / 20.0));
+        AppMonitor<frames> guard;
+        guard.configure (48000);
+        double in = 0, out = 0;
+        for (int tick = 0; tick < 3000; ++tick)
+        {
+            const auto& block = tick < 1000 ? low : high;
+            const bool limited = guard.inspect (block, frames, 2, 1.f, target, false);
+            if (rise == 12 && (tick == 1099 || tick == 1199))
+                check (limited == (tick == 1199), "three-second energy, not a momentary clamp");
+            for (int i = 0; i < frames; ++i)
+            {
+                const auto x = block.pcm[i], y = guard.output (x, i);
+                if (tick < 1000 || rise <= 10)
+                    check (x == y, "preserve dynamics within 10 LU");
+                if (tick >= 2900) { in += x * x; out += y * y; }
+            }
+        }
+        const auto db = 10.0 * std::log10 (out / in);
+        check (std::abs (db + std::max (0, rise - 10)) < 0.01, "only the excess above 10 LU is reduced");
+    }
+}
+
 // Compare the callback limiter with the independent REF worker at all product rates.
 // Use callbacks shorter than the FIR as well as odd and long blocks.
 static void checkPeakJoins()
@@ -248,8 +298,8 @@ static void prepareProduct (float appLevel, PostAppMatch::Result expected)
                 }
                 check (monitored.push (b, frames, 48000, 2, offer.epoch), "audible reference probe");
                 if (! capped && turn == 221)
-                    check (route.monitorLimited() && std::abs (left[12] + 0.1f) < 0.002f,
-                           "louder passage turns amber and lowers to target");
+                    check (! route.monitorLimited() && std::abs (left[12] + 0.3f) < 0.002f,
+                           "a 9.54 dB rise retains the approved match gain");
                 if (turn == 300 || turn == 401)
                     check (! route.monitorLimited() && std::abs (left[12] + 0.1f) < 0.001f,
                            "level returned without reselecting APP");
@@ -409,6 +459,7 @@ int main (int argc, char** argv)
     else if (std::string (argv[1]) == "match" && id == 6)
     {
         measureSyntheticWindows();
+        checkShortTermFollow();
         checkPeakJoins();
         prepareProduct (0.2f, PostAppMatch::Result::matched);
         prepareProduct (0.05f, PostAppMatch::Result::matched);

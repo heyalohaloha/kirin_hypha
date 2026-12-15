@@ -104,7 +104,7 @@ struct MatchSlew
     double gainDb = 0.0;
 };
 
-// Render-thread monitor. Fixed state only: 400 ms of K-weighted energies,
+// Render-thread monitor. Fixed state only: 3 s of K-weighted energies,
 // the finite tail of the TP interpolator and one block of gain coefficients.
 // No PCM history or extra delay. A is never changed.
 template<int maxFrames>
@@ -118,7 +118,7 @@ class AppMonitor final
     Tail tail {};
     std::array<Filter, 2> filters {};
     std::array<double, 48> fir {};
-    std::array<double, 40> energy {};
+    std::array<double, 300> energy {}; // 300 consecutive 10 ms sums, no loudness gate
     std::array<double, maxFrames> envelope {};
     double b0 {}, b1 {}, b2 {}, a1 {}, a2 {}, r1 {}, r2 {};
     double bucket = 0, attenuation = 1, desired = 1, up = 1, down = 1;
@@ -177,9 +177,8 @@ public:
         if (! primed) { limited = capped; primed = true; }
         for (int i = 0; i < frames; ++i)
         {
-            // Quiet time must not unwind the previous reduction. Still account
-            // for every sample in the intersample-peak pass below.
-            if (! follow) { envelope[i] = base * attenuation; continue; }
+            // Real quiet frames still age the rectangular window. Hold the
+            // applied gain through silence; the true-peak pass always runs.
             for (int ch = 0; ch < channels; ++ch)
             {
                 auto& f = filters[ch];
@@ -198,17 +197,18 @@ public:
                 index = (index + 1) % energy.size();
                 elapsed = 0; bucket = 0;
                 if (filled < energy.size()) ++filled;
-                // Start with the first actual 10 ms, not a 400 ms blind interval.
                 // Re-sum to avoid cancellation after a single very large input.
                 double total = 0;
                 for (auto e : energy) total += e;
-                const double projected = total * base * base / (tick * filled);
-                // One LU up: lower to matched loudness, never raise above the approved base.
-                desired = projected >= 1.2589254117941673 * targetEnergy
-                    ? std::sqrt (targetEnergy / projected) : 1.0;
-                if (capped) limited = projected < 0.8912509381337456 * targetEnergy;
+                const double scaled = total * base * base;
+                // +10 LU means ten times the matched energy. During startup
+                // react only if observed energy alone exceeds the full 3 s budget.
+                const double budget = 10.0 * targetEnergy * (tick * energy.size());
+                desired = scaled > budget ? std::sqrt (budget / scaled) : 1.0;
+                if (follow && capped)
+                    limited = scaled / (tick * filled) < 0.8912509381337456 * targetEnergy;
             }
-            attenuation = std::clamp (desired, attenuation * down, attenuation * up);
+            if (follow) attenuation = std::clamp (desired, attenuation * down, attenuation * up);
             envelope[i] = base * attenuation;
         }
 
