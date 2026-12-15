@@ -113,6 +113,80 @@ struct MatchSlew
     double gainDb = 0.0;
 };
 
+// Display-only true-peak loss, using the same K-weighted frame energies.
+// The shadow gain follows the existing loudness guard but never the peak
+// rescue. A and the render envelope are neither read back nor changed here.
+template<int maxFrames>
+class AppPeakLoss final
+{
+    struct Energy { double withoutPeak {}, withPeak {}; unsigned frames {}; };
+    static constexpr double lossThreshold = 0.8912509381337456; // 0.5 dB power ratio
+    // On the three supported rates a block spans at most this many 10 ms bins.
+    std::array<Energy, maxFrames / 441 + 2> segments {};
+    std::array<Energy, 300> window {};
+    Energy partial {};
+    unsigned tick {}, elapsed {}, segment {}, filled {}, index {};
+    double shadow = 1;
+    float power = 1;
+public:
+    void configure (unsigned rate) noexcept
+    {
+        tick = rate == 44100 || rate == 48000 || rate == 96000 ? rate / 100 : 0;
+        reset();
+    }
+    void reset() noexcept
+    {
+        window = {};
+        partial = {};
+        elapsed = segment = filled = index = 0;
+        shadow = power = 1;
+    }
+    void frame (double weight, double applied, double desired, double down, double up, bool follow) noexcept
+    {
+        if (! tick) return;
+        if (follow) shadow = std::clamp (desired, shadow * down, shadow * up);
+        auto& bin = segments[segment];
+        if (! bin.frames) bin = {};
+        bin.withoutPeak += weight * shadow * shadow;
+        bin.withPeak += weight * applied * applied;
+        ++bin.frames;
+        if (++elapsed == tick) { ++segment; elapsed = 0; }
+    }
+    void endBlock (double peakScale) noexcept
+    {
+        bool updates = false;
+        for (auto& bin : segments)
+        {
+            if (! bin.frames) continue;
+            partial.withoutPeak += bin.withoutPeak;
+            partial.withPeak += bin.withPeak * (peakScale * peakScale);
+            partial.frames += bin.frames;
+            bin.frames = 0;
+            if (partial.frames != tick) continue;
+            window[index] = partial;
+            index = (index + 1) % window.size();
+            filled = std::min (filled + 1, static_cast<unsigned> (window.size()));
+            partial = {};
+            updates = true;
+        }
+        segment = 0;
+        if (! updates || filled != window.size()) return;
+        double noPeak = 0, withPeak = 0;
+        unsigned limitedBins = 0;
+        for (const auto& bin : window)
+        {
+            noPeak += bin.withoutPeak;
+            withPeak += bin.withPeak;
+            limitedBins += bin.withPeak < lossThreshold * bin.withoutPeak;
+        }
+        // Avoid presenting an isolated transient as a sustained deficit;
+        // at least 300 ms of limited signal must contribute to the 3 s window.
+        power = limitedBins >= 30 && noPeak > 0 && withPeak < lossThreshold * noPeak
+            ? static_cast<float> (std::max (withPeak / noPeak, 1e-12)) : 1.f;
+    }
+    float powerRatio() const noexcept { return power; }
+};
+
 // Render-thread monitor. Fixed state only: 3 s of K-weighted energies,
 // the finite tail of the TP interpolator and one block of gain coefficients.
 // No PCM history or extra delay. A is never changed.
@@ -125,6 +199,7 @@ class AppMonitor final
     };
     using Tail = std::array<std::array<double, 48>, 2>;
     Tail tail {};
+    AppPeakLoss<maxFrames> peakLoss;
     std::array<Filter, 2> filters {};
     std::array<double, 48> fir {};
     std::array<double, 300> energy {}; // 300 consecutive 10 ms sums, no loudness gate
@@ -140,6 +215,7 @@ public:
     void configure (unsigned rate) noexcept
     {
         reset();
+        peakLoss.configure (rate);
         if (! rate) return;
         const auto pi = std::acos (-1.0);
         const auto k = std::tan (pi * 1681.974450955533 / rate), q = 0.7071752369554196;
@@ -170,6 +246,7 @@ public:
     void reset() noexcept
     {
         if (! primed) return;
+        peakLoss.reset();
         filters = {};
         energy = {};
         tail = {};
@@ -186,6 +263,7 @@ public:
         if (! primed) { limited = capped; primed = true; }
         for (int i = 0; i < frames; ++i)
         {
+            double weight = 0;
             // Real quiet frames still age the rectangular window. Hold the
             // applied gain through silence; the true-peak pass always runs.
             for (int ch = 0; ch < channels; ++ch)
@@ -199,6 +277,7 @@ public:
                 f.rlb1 = -2 * s - r1 * y + f.rlb2;
                 f.rlb2 = s - r2 * y;
                 bucket += y * y;
+                weight += y * y;
             }
             if (++elapsed == tick)
             {
@@ -219,6 +298,7 @@ public:
             }
             if (follow) attenuation = std::clamp (desired, attenuation * down, attenuation * up);
             envelope[i] = base * attenuation;
+            peakLoss.frame (weight, attenuation, desired, down, up, follow);
         }
 
         // Solve |previous + scale * this block| <= ceiling for every phase.
@@ -261,9 +341,11 @@ public:
             for (int i = 0; i < frames; ++i) envelope[i] *= scale;
             attenuation *= scale;
         }
+        peakLoss.endBlock (scale);
         return limited || attenuation < 0.999999;
     }
 
+    float peakPowerRatio() const noexcept { return peakLoss.powerRatio(); }
     float output (float sample, int i) const noexcept { return static_cast<float> (sample * envelope[i]); }
 };
 }
