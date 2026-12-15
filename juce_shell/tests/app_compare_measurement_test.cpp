@@ -34,7 +34,20 @@ static void match (int which)
         const auto p = planMatch (a,e,1,3);
         check (p.status == MatchStatus::ready && p.targetDb == -1 && p.safeMaximumDb == -1, "peak clamp");
         e.lufs = -21;
-        check (planMatch (a,e,1).status == MatchStatus::insufficientHeadroom, "cannot boost E to A");
+        check (planMatch (a,e,1).status == MatchStatus::insufficientHeadroom, "no room to boost E");
+        // Test assumptions only: the observed sample peaks are used as if
+        // they were measured true peaks. Actual admission uses measured dBTP.
+        const auto probe = [] (double daw, double app, double peak) {
+            return planMatch ({daw, -2, 100, 100, 1}, {app, 20 * std::log10 (peak), 100, 100, 1}, 1);
+        };
+        const auto full = probe (-18.14576, -19.51216, 0.577745);
+        check (admissiblePlan (full, 1) && std::abs (full.targetDb - 1.36640) < 1e-5
+               && full.shortfallDb() == 0.0, "the measured difference fits");
+        const auto partial = probe (-11.44528, -20.95811, 0.461793);
+        check (admissiblePlan (partial, 1) && std::abs (partial.targetDb - 5.71105) < 1e-5
+               && std::abs (partial.shortfallDb() - 3.80178) < 1e-5, "only safe gain, explicit deficit");
+        const auto boundary = planMatch ({-20,-2,100,100,1}, {-21.5,-2,100,100,1}, 1);
+        check (boundary.targetDb == 1 && boundary.shortfallDb() == 0, "no notice at 0.5 dB");
     }
     if (which == 3)
     {
@@ -80,7 +93,7 @@ static void match (int which)
         const auto originalA = a;
         check (planMatch (a,e,1,-100).targetDb == -7, "bounded local manual trim");
         check (a.lufs == originalA.lufs && a.peakDbtp == originalA.peakDbtp, "A is not altered");
-        check (planMatch (a,e,1,100).targetDb == -1, "trim cannot amplify E");
+        check (planMatch (a,e,1,100).targetDb == -1, "local trim stays within three dB");
     }
 }
 
@@ -244,18 +257,18 @@ static void prepareProduct (float appLevel, PostAppMatch::Result expected)
     RefMeasurement monitored, raw;
     monitored.reset (offer.epoch);
     raw.reset (offer.epoch);
-    const bool capped = appLevel == 0.05f;
+    const bool boosted = appLevel == 0.05f;
     const int last = expected == Result::matched ? 401 : 201;
     for (int turn = 1; turn <= last; ++turn)
     {
         if (turn > 201)
         {
-            const float level = capped ? 0.1f : turn <= 221 ? 0.6f : appLevel;
+            const float level = ! boosted && turn <= 221 ? 0.6f : appLevel;
             for (unsigned i = 0; i < frames; ++i)
             {
                 // Two callbacks with sample peaks below -1 dBFS but intersample
                 // peaks above the limit at unity. Include the join and return.
-                const float x = capped && (turn == 301 || turn == 302)
+                const float x = boosted && (turn == 301 || turn == 302)
                     ? ((i & 2u) ? -0.8f : 0.8f) : -level * (a[i] / 0.1f);
                 b[2 * i] = b[2 * i + 1] = x;
             }
@@ -285,34 +298,35 @@ static void prepareProduct (float appLevel, PostAppMatch::Result expected)
             check (rendered && claimed && route.observedOutputEpoch() == offer.epoch
                    && left[12] != 0.f && right[12] == left[12], "continuous measured APP output");
             if (turn == 201)
-                check (std::abs (left[12] + (capped ? appLevel : 0.1f)) < 0.001f
-                       && route.monitorLimited() == capped, "match or capped admission, never boost");
+                check (std::abs (left[12] + 0.1f) < 0.001f && ! route.monitorLimited(),
+                       "full measured match for louder and quieter sources");
             if (turn > 201)
             {
                 for (unsigned i = 0; i < frames; ++i)
                 {
-                    check (left[i] == right[i] && std::abs (left[i]) <= std::abs (b[2 * i]),
-                           "linked attenuation, never amplify");
+                    check (left[i] == right[i] && std::abs (left[i]) <= 0.891251f
+                           && std::abs (left[i]) <= std::abs (b[2 * i]) * (boosted ? 2.001f : 1.f),
+                           "linked output stays below the ceiling and approved gain");
                     b[2 * i] = left[i];
                     b[2 * i + 1] = right[i];
                 }
                 check (monitored.push (b, frames, 48000, 2, offer.epoch), "audible reference probe");
-                if (! capped && turn == 221)
+                if (! boosted && turn == 221)
                     check (! route.monitorLimited() && std::abs (left[12] + 0.3f) < 0.002f,
                            "a 9.54 dB rise retains the approved match gain");
                 if (turn == 300 || turn == 401)
                     check (! route.monitorLimited() && std::abs (left[12] + 0.1f) < 0.001f,
                            "level returned without reselecting APP");
-                if (capped && turn == 301)
+                if (boosted && turn == 301)
                     check (route.monitorLimited(), "intersample overshoot lights amber now");
             }
         }
         check (worker.service (route, start + std::chrono::milliseconds (50 * turn))
                == (turn < 200 ? Result::pending : expected), "ten-second result");
     }
-    if (capped)
+    if (boosted)
         check (raw.facts().peakDbtp > monitorCeilingDbtp && monitored.facts().peakDbtp <= monitorCeilingDbtp,
-               "independent REF true peak before and after the limiter");
+               "independent REF true peak remains safe even after positive initial gain");
     if (appLevel == 0.f)
         check (route.armed() && route.matchPercent() == 50 && route.wantsApp()
                && route.dawSignal() && ! route.appSignal() && ! route.observedOutputEpoch(),

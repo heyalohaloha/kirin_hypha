@@ -29,6 +29,13 @@ struct MatchPlan
     double safeMaximumDb = 0.0;
     std::uint64_t measuredEpoch = 0;
     double referenceLufs = std::numeric_limits<double>::quiet_NaN();
+    MatchFacts reference {}, source {};
+    double trimDb = 0.0;
+    double shortfallDb() const noexcept
+    {
+        return status == MatchStatus::insufficientHeadroom
+            ? std::max (0.0, referenceLufs - source.lufs - targetDb) : 0.0;
+    }
 };
 
 inline constexpr unsigned matchWindowTicks = 100; // REF 10 s, 100 ms ticks
@@ -48,24 +55,26 @@ inline MatchPlan planMatch (const MatchFacts& a, const MatchFacts& e, std::uint6
     };
     if (! valid (a) || ! valid (e) || ! std::isfinite (monitorTrimDb))
         return {};
-    const auto safe = std::min (0.0, monitorCeilingDbtp - e.peakDbtp);
+    const auto safe = monitorCeilingDbtp - e.peakDbtp;
     const auto exact = a.lufs - e.lufs;
     const auto automatic = std::min (exact, safe);
     if (std::abs (automatic - exact) > matchToleranceLu)
-        return { MatchStatus::insufficientHeadroom, safe, safe, epoch, a.lufs };
+        return { MatchStatus::insufficientHeadroom, safe, safe, epoch, a.lufs, a, e, monitorTrimDb };
     // Physical A, recording and export never receive this trim. Its caller
     // may show a nonzero manual offset separately, not as automatic equality.
-    return { MatchStatus::ready, std::min (safe, automatic + std::clamp (monitorTrimDb, -3.0, 3.0)), safe, epoch, a.lufs };
+    return { MatchStatus::ready, std::min (safe, automatic + std::clamp (monitorTrimDb, -3.0, 3.0)),
+             safe, epoch, a.lufs, a, e, monitorTrimDb };
 }
 
 inline bool admissiblePlan (const MatchPlan& plan, std::uint64_t epoch) noexcept
 {
-    // A limited monitor can be safe without claiming loudness equality.
-    const bool limited = plan.status == MatchStatus::insufficientHeadroom && plan.targetDb == plan.safeMaximumDb;
-    return epoch != 0 && plan.measuredEpoch == epoch && (plan.status == MatchStatus::ready || limited)
-        && std::isfinite (plan.referenceLufs) && plan.referenceLufs >= -70 && plan.referenceLufs <= 24
-        && std::isfinite (plan.targetDb) && std::isfinite (plan.safeMaximumDb)
-        && plan.safeMaximumDb <= 0.0 && plan.targetDb <= plan.safeMaximumDb;
+    // Do not admit positive gain merely because a caller supplied a matching
+    // maximum. Re-derive both numbers from the measured facts of this epoch.
+    if (plan.measuredEpoch != epoch || plan.status == MatchStatus::waiting) return false;
+    const auto checked = planMatch (plan.reference, plan.source, epoch, plan.trimDb);
+    return checked.status == plan.status && checked.referenceLufs == plan.referenceLufs
+        && checked.targetDb == plan.targetDb && checked.safeMaximumDb == plan.safeMaximumDb
+        && plan.targetDb <= plan.safeMaximumDb;
 }
 
 struct MatchSlew

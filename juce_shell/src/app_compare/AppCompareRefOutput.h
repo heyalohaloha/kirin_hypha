@@ -308,7 +308,7 @@ public:
         if (! canRender() || pendingTrackReturn() || ! selected.load (std::memory_order_acquire) || ! allowed (callback)
             || state.load (std::memory_order_acquire) != State::audioValid
             || ! out || channels < 1 || channels > 2 || frames < 1 || hostRate != rate
-            || ! ((attenuation >= 0.0f && attenuation <= 1.0f) || (attenuation < 0.0f && matchQueue)))
+            || ! std::isfinite (attenuation) || ! (attenuation > 0.0f || (attenuation == -1.0f && matchQueue)))
         { audioReader.drain (*receiver, nowNs); return noOutput(); }
         for (int ch = 0; ch < channels; ++ch)
             if (! out[ch]) { audioReader.reset(); return noOutput(); }

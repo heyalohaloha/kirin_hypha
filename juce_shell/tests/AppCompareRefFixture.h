@@ -25,7 +25,11 @@ inline bool arm (app_compare::RefOutput& route, std::uint64_t now)
         || ! state (route, wire::State::audioValid, now)) return false;
     const auto match = app_compare::planMatch ({ -23, -12, 100, 100, epoch },
                                                { -29, -18, 100, 100, epoch }, epoch);
-    if (match.status != app_compare::MatchStatus::insufficientHeadroom) return false;
+    if (match.status != app_compare::MatchStatus::ready || match.targetDb != 6.0) return false;
+    const auto limited = app_compare::planMatch ({ -23, -12, 100, 100, epoch },
+                                                 { -29, -2, 100, 100, epoch }, epoch);
+    if (limited.status != app_compare::MatchStatus::insufficientHeadroom || limited.targetDb != 1.0
+        || limited.shortfallDb() != 5.0 || ! app_compare::admissiblePlan (limited, epoch)) return false;
     route.publishMatch (app_compare::planMatch ({ -23, -12, 100, 100, epoch },
                                                 { -17, -6, 100, 100, epoch }, epoch));
     return true;
