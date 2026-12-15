@@ -18,6 +18,8 @@
 #include <climits>
 #include <cstring>
 #include <cwchar>
+#include "PostHelperRefControl.h"
+#include "PostAppWinAppIdentity.h"
 
 namespace hypha::app_compare
 {
@@ -84,7 +86,7 @@ juce::String localPath (HANDLE h)
     if (drive != DRIVE_FIXED && drive != DRIVE_REMOVABLE) return {};
     return juce::String (path.data(), static_cast<size_t> (length));
 }
-juce::String displayName (const juce::String& path)
+juce::String displayName (const juce::String& path, bool desktop)
 {
     DWORD ignored = 0;
     const auto size = GetFileVersionInfoSizeW (path.toWideCharPointer(), &ignored);
@@ -112,7 +114,9 @@ juce::String displayName (const juce::String& path)
             }
         }
     }
-    return path.fromLastOccurrenceOf ("\\", false, false);
+    const auto file = path.fromLastOccurrenceOf ("\\", false, false);
+    return desktop && file.length() > 4 && file.endsWithIgnoreCase (".exe")
+         ? file.dropLastCharacters (4) : file;
 }
 
 // The OS completes asynchronously, sometimes before the initiating call returns.
@@ -291,7 +295,13 @@ std::vector<WinAppSource> winActiveAppSources()
             std::uint64_t birth {};
             if (! identify (pid, process, birth)) continue;
             auto path = localPath (process.value);
-            if (path.isNotEmpty()) sources.push_back ({ pid, birth, displayName (path) });
+            if (path.isEmpty()) continue;
+            const auto app = win_identity::resolve (process.value, pid, birth);
+            const auto name = app.title.isNotEmpty() ? app.title : displayName (path, app.desktop);
+            // Use the same complete UTF-8 prefix for the menu and selected button.
+            PostAppSnapshot::DisplayName label {};
+            name.copyToUTF8 (label.data(), label.size());
+            sources.push_back ({ pid, birth, juce::String::fromUTF8 (label.data()) });
         }
     }
     return sources;

@@ -7,12 +7,14 @@
 #include <shellapi.h>
 #include <algorithm>
 #include <cstring>
+#include "PostAppWinAppIdentity.h"
 
 namespace hypha::app_compare
 {
 juce::Image postAppIcon (std::int64_t pid, int size)
 {
     if (size < 1 || size > 256) return {};
+    if (auto icon = win_identity::cachedIcon (pid, size); icon.isValid()) return icon;
     const auto path = winAppPath (pid);
     if (path.isEmpty()) return {};
     SHFILEINFOW native {};
