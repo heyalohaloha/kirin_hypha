@@ -74,6 +74,14 @@ struct InventoryEntry
     juce::String title, reading, state;
     PointId origin;
     std::vector<float> trend;
+    bool displayOnlySummary() const
+    {
+        if (origin.valid() || ! reading.endsWith (" dB")) return false;
+        // Accepted history/THD summaries are evidence, not replayable points.
+        if (title == "DISTORTION") return state.startsWith ("THD ") && reading.contains (" ... ");
+        return (title == "AMPLITUDE" || title == "DYNAMICS")
+            && (state == "STABLE" || state == "HISTORY" || state == "VARYING");
+    }
 };
 enum class SessionStage { idle, preparing, measuring, refining, history, complete, stopped, failed };
 struct AutoSnapshot

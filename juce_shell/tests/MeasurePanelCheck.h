@@ -7,6 +7,12 @@
 #include "../src/HyphaLanguage.h"
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaTextStyle.h"
+#include "../src/signal/ProductLevelSeries.h"
+#include "../src/signal/ProductToneGroup.h"
+#include "../src/signal/ProductStereoSeries.h"
+#include "../src/signal/ProductMeasurementSeries.h"
+#include "../src/signal/ProductAutoRows.h"
+#include "../src/signal/ProductSpectralSeries.h"
 
 namespace hypha::tests
 {
@@ -51,6 +57,10 @@ inline void verifyMeasureLocalWriter()
     KIRIN_REQUIRE (blockedCsv.replaceWithText ("existing companion"));
     KIRIN_REQUIRE (writeAutoTo (blocked) == 0 && ! blocked.exists());
     KIRIN_REQUIRE (blockedCsv.loadFileAsString() == "existing companion");
+    // The validly named CSV companion alone is never an alternate result.
+    auto unlinkedResult = dir.getChildFile ("missing-with-csv.hyphameasure");
+    auto unlinkedCsv = unlinkedResult.withFileExtension ("csv");
+    KIRIN_REQUIRE (unlinkedCsv.replaceWithText (csv, false, false, "\n"));
     KIRIN_REQUIRE (juce::String (measure_file::writeNotice (KIRIN_MEASURE_FILE_JSON_ONLY, true))
                    == "JSON saved. CSV could not be saved.");
 
@@ -179,15 +189,75 @@ inline void verifyMeasureLocalWriter()
                                                    dir.getChildFile ("missing.hyphameasure")));
             open->onClick();
             KIRIN_REQUIRE (launches == 2 && ! open->isVisible()); // Removed file never reaches platform.
+            if (automatic)
+            {
+                KIRIN_REQUIRE (! notice.showForWrite (KIRIN_MEASURE_FILE_WRITTEN, true, unlinkedCsv));
+                KIRIN_REQUIRE (notice.showForWrite (KIRIN_MEASURE_FILE_WRITTEN, true, unlinkedResult));
+                open->onClick();
+                KIRIN_REQUIRE (launches == 2 && ! open->isVisible()
+                               && ! unlinkedResult.exists() && unlinkedCsv.loadFileAsString() == csv);
+                KIRIN_REQUIRE (render ("missing-json-only-csv").contains (i18n::tr (Notice::launchFailedText)));
+            }
         }
     }
     KIRIN_REQUIRE (path.loadFileAsString() == sample && autoPath.loadFileAsString() == autoSample
                    && autoCsv.loadFileAsString() == csv);
-    KIRIN_REQUIRE (dir.getNumberOfChildFiles (juce::File::findFiles) == 4);
+    KIRIN_REQUIRE (dir.getNumberOfChildFiles (juce::File::findFiles) == 5);
     KIRIN_REQUIRE (removeFixtureDirectory (dir));
 }
 
 #include "MeasurePanelRenderCases.h"
+
+inline void verifyAutoCardSources()
+{
+    using ::require;
+    using namespace measure_face;
+    using namespace signal_product;
+    AutoSnapshot a; std::vector<FloorUse> floor;
+    HostEvidence host {}; host.rate = 48000; host.buffer = 128; host.wrapper = 2;
+    const auto add = [&] (std::uint32_t kind, std::uint32_t ordinal, double peak, double value, std::uint32_t qualifier) {
+        NativeResult p {};
+        p.session = 10; p.ordinal = ordinal; p.plan = 100 + ordinal;
+        p.receipt = 200 + ordinal; p.frames = 65536; p.digest[0] = 1;
+        p.count = kind == 15 ? 6 : 3; p.total = 10; p.measured = ordinal;
+        p.peak = peak; p.hz = 1000.; p.value = p.low = p.high = value;
+        p.kind = kind; p.qualifier = qualifier; p.levels[0][2] = 20000.;
+        KIRIN_REQUIRE (appendAuto (a, p, host, floor));
+    };
+    add (14, 1, -18., -2.16, 1);
+    KIRIN_REQUIRE (! a.rows[5].origin.valid() && ! a.rows[5].reading.endsWith (" dB"));
+    add (16, 2, -18., -1.54, 1);
+    const auto loudness = a.rows[5].origin;
+    const auto reading = a.rows[5].reading;
+    add (17, 3, -18., -1.83, 1);
+    KIRIN_REQUIRE (loudness.ordinal == 2 && reading == "-1.54 LU");
+    KIRIN_REQUIRE (a.rows[5].origin == loudness && a.rows[5].reading == reading);
+    const auto* peak = a.lookup ({ 10, 3 });
+    KIRIN_REQUIRE (peak && peak->selection.recipeCode == 17 && peak->delta == -1.83);
+
+    add (15, 4, -1.50, -2.20, 0);
+    KIRIN_REQUIRE (a.rows[1].displayOnlySummary() && a.rows[1].reading == "-2.20 dB"
+                   && ! a.lookup (a.rows[1].origin));
+    add (27, 5, -18., -64.95, 1);
+    add (28, 6, -6., -40.71, 1);
+    add (11, 7, 0., -2.50, 4);
+    KIRIN_REQUIRE (a.rows[3].reading.startsWith ("THD OUT OF RANGE"));
+    auto corrected = a;
+    const auto expose = +[] (const AutoSnapshot&, SignalSnapshot&) {};
+    corrected.stage = SessionStage::complete; corrected.revision = 1;
+    resultLinks (corrected, floor, expose);
+    KIRIN_REQUIRE (corrected.rows[3].origin.ordinal == 6 && corrected.rows[3].reading == "-40.71 dB"
+                   && corrected.rows[3].state == "THD -6 dBFS");
+    corrected = a; corrected.stage = SessionStage::complete; corrected.revision = 1;
+    corrected.points[4].levelFocus = 4; // Out-of-range result cannot displace the -18 dBFS witness.
+    resultLinks (corrected, floor, expose);
+    KIRIN_REQUIRE (corrected.rows[3].origin.ordinal == 5 && corrected.rows[3].reading == "-64.95 dB");
+    corrected = a; corrected.stage = SessionStage::complete; corrected.revision = 1;
+    corrected.points[4].selection.origin.run = 11; // Another run is never backfilled.
+    corrected.points[3].trial = 0;
+    resultLinks (corrected, floor, expose);
+    KIRIN_REQUIRE (corrected.rows[3].reading == a.rows[3].reading && ! corrected.rows[3].origin.valid());
+}
 
 inline void verifyAutoInventorySizes()
 {
@@ -283,6 +353,7 @@ inline void verifyAutoInventorySizes()
 inline void verifyMeasurePanel()
 {
     using ::require;
+    verifyAutoCardSources();
     verifyAutoInventorySizes();
     if (juce::SystemStats::getEnvironmentVariable ("KIRIN_MEASURE_PANELS", {}).isNotEmpty())
     {

@@ -29,23 +29,24 @@ juce::String inventoryLabel (const juce::String& name)
     }
     return name;
 }
-juce::String missingLabel (const AutoSnapshot& a)
+juce::String missingLabel (const AutoSnapshot& a, bool compact)
 {
     if (a.stage != SessionStage::complete || ! a.status.startsWith ("PARTIAL ")) return {};
     const auto n = a.status.substring (8).upToFirstOccurrenceOf (" ", false, false);
     if (n.isEmpty() || ! n.containsOnly ("0123456789") || ! n.containsAnyOf ("123456789")) return {};
     const bool jp = i18n::current() == i18n::Language::japanese;
-    auto text = (jp ? juce::String::fromUTF8 (u8"欠測 ") : juce::String ("MISSING ")) + n;
+    auto text = (jp ? juce::String::fromUTF8 (u8"欠測 ") : juce::String (compact ? "GAPS " : "MISSING ")) + n;
     if (a.status.contains ("CPU STATE UNKNOWN"))
     {
-        text += jp ? juce::String::fromUTF8 (u8"   CPU 状態不明") : "   CPU UNKNOWN";
+        text += jp ? juce::String::fromUTF8 (compact ? u8"  CPU不明" : u8"   CPU 状態不明") : "  CPU UNKNOWN";
         const auto reason = a.status.fromFirstOccurrenceOf ("CPU STATE UNKNOWN ", false, false)
                                     .upToFirstOccurrenceOf (" ", false, false);
+        if (compact) return text;
         if (reason == "OFFLINE") text += jp ? juce::String::fromUTF8 (u8"  非実時間") : "  OFFLINE";
         else if (reason == "THREAD") text += jp ? juce::String::fromUTF8 (u8"  別スレッド") : "  THREAD";
         else if (reason == "LOOKAHEAD") text += jp ? juce::String::fromUTF8 (u8"  先読み疑い") : "  LOOKAHEAD";
         else if (reason == "COUNT") text += jp ? juce::String::fromUTF8 (u8"  数不足") : "  COUNT";
-        else if (reason == "BLOCK") text += jp ? juce::String::fromUTF8 (u8"  照合不一致") : "  BLOCK";
+        else if (reason == "BLOCK") text += "  " + i18n::tr ("Block mismatch");
     }
     else if (a.status.contains ("HW UNCALIBRATED"))
         text += jp ? juce::String::fromUTF8 (u8"   未校正") : "   UNCALIBRATED";
@@ -57,7 +58,8 @@ juce::String missingLabel (const AutoSnapshot& a)
 }
 void card (juce::Graphics& g, const presentation::Context& c, Box area,
            const juce::String& name, const juce::String& reading,
-           const std::vector<float>& trend = {}, bool hasFloorBound = false)
+           const std::vector<float>& trend = {}, bool hasFloorBound = false,
+           const juce::String& state = {}, const juce::String& detail = {})
 {
     const auto box = area.toFloat();
     g.setGradientFill (juce::ColourGradient (juce::Colour (0xff241e16), box.getTopLeft(),
@@ -65,8 +67,9 @@ void card (juce::Graphics& g, const presentation::Context& c, Box area,
     g.fillRoundedRectangle (box, 4);
     g.setColour (grid);
     g.drawRoundedRectangle (box.reduced (0.5f), 4, 1);
-    auto r = area.reduced (7, 3);
-    const bool graph = trend.size() >= 2 && r.getHeight() >= 42;
+    const bool threeLines = state.isNotEmpty() || detail.isNotEmpty();
+    auto r = area.reduced (7, threeLines ? 2 : 3);
+    const bool graph = trend.size() >= 2 && r.getHeight() >= (threeLines ? 48 : 42);
     const auto valueLabel = [&] (const juce::String& value, Box slot, float preferred)
     {
         // Keep units visible on the compact rail, with the same 12 px floor as label().
@@ -80,7 +83,16 @@ void card (juce::Graphics& g, const presentation::Context& c, Box area,
     const bool titled = name.startsWith ("THD ") && name.contains (limit) && name.endsWith ("Hz");
     const bool gridThd = reading.startsWith ("THD ") && reading.contains (" / ") && reading.endsWith (" kHz");
     const bool toneThd = reading.startsWith ("THD ") && reading.contains (" 20 Hz - ") && reading.endsWith (" kHz");
-    if (! hasFloorBound && (titled || gridThd || toneThd))
+    if (detail.isNotEmpty())
+    {
+        const auto font = labelFont (c, typography::TextRole::readout, typography::Composition::visualization).withHeight (12.f);
+        const auto heading = state.isEmpty() || text_style::shownWidth (font, name + "  " + state) > float (r.getWidth())
+                           ? name : name + "  " + state;
+        label (g, c, heading, r.removeFromTop (12), muted, 12);
+        valueLabel (reading.replace (" ... ", juce::String::fromUTF8 (u8"…")), r.removeFromTop (15), 15);
+        label (g, c, detail, r.removeFromTop (12), muted, 12);
+    }
+    else if (! hasFloorBound && (titled || gridThd || toneThd))
     {
         const auto divider = gridThd ? " / " : " 20 Hz - ";
         auto title = titled ? name.upToFirstOccurrenceOf (limit, false, false) : name;
@@ -104,6 +116,13 @@ void card (juce::Graphics& g, const presentation::Context& c, Box area,
         label (g, c, name, r.removeFromTop (12), muted, 12.f);
         valueLabel (reading, r.removeFromTop (15), 15.f);
         label (g, c, upper, r.removeFromTop (12), muted, 12.f);
+    }
+    else if (state.isNotEmpty())
+    {
+        if (! graph && r.getHeight() > 40) r = r.withSizeKeepingCentre (r.getWidth(), 40);
+        label (g, c, name, r.removeFromTop (12), muted, 12);
+        valueLabel (reading.replace (" ... ", juce::String::fromUTF8 (u8"…")), r.removeFromTop (15), 16);
+        label (g, c, state, r.removeFromTop (12), muted, 12);
     }
     else
     {
@@ -152,14 +171,15 @@ void paintAuto (juce::Graphics& g, const presentation::Context& c, const Measure
         ? juce::String (a.measured) + " / " + juce::String (a.decided)
           + detail : juce::String();
     const auto path = view.pathState.isEmpty() ? i18n::tr ("DAW: UNKNOWN / PRE: UNKNOWN") : view.pathState;
-    const auto missing = missingLabel (a);
+    const auto missing = missingLabel (a, layout.compactInventory);
     const auto status = view.active() && a.status.isNotEmpty() ? localStatus (a.status) : path;
     if (layout.compactInventory)
     {
         auto line = top.removeFromTop (12);
         if (line.getWidth() >= 300)
             label (g, c, juce::String::fromUTF8 (u8"LEVEL × FREQ"), line.removeFromLeft (96), gold, 12);
-        label (g, c, stageLabel (a.stage), line.removeFromLeft (74), gold, 12);
+        const auto stage = a.stage == SessionStage::complete ? i18n::tr ("Results") : stageLabel (a.stage);
+        label (g, c, stage, line.removeFromLeft (74), gold, 12);
         if (a.decided > 0)
             label (g, c, juce::String (a.measured) + "/" + juce::String (a.decided), line,
                    cyan, 12, juce::Justification::centredRight);
@@ -192,15 +212,15 @@ void paintAuto (juce::Graphics& g, const presentation::Context& c, const Measure
         const auto& entry = a.rows[std::size_t (first + i)];
         const auto* measured = a.lookup (entry.origin);
         const auto box = layout.row (i, count);
-        if (measured != nullptr && entry.reading.isNotEmpty())
-        {
-            const auto bound = juce::String::fromUTF8 (u8"< −144 dBFS");
-            const auto limited = entry.state == bound || entry.state.endsWith (" " + bound);
-            const auto state = limited ? entry.state.dropLastCharacters (bound.length()).trimEnd() : entry.state;
-            card (g, c, box, inventoryLabel (entry.title) + (state.isEmpty() ? juce::String() : "   " + state),
-                  entry.reading, entry.trend, limited);
-        }
-        else card (g, c, box, inventoryLabel (entry.title), juce::String::fromUTF8 (u8"—  ") + entry.state);
+        const bool show = (measured != nullptr || entry.displayOnlySummary()) && entry.reading.isNotEmpty();
+        const auto bound = juce::String::fromUTF8 (u8"< −144 dBFS");
+        const auto limited = show && (entry.state == bound || entry.state.endsWith (" " + bound));
+        const auto state = limited ? entry.state.dropLastCharacters (bound.length()).trimEnd() : entry.state;
+        const bool tone = show && entry.title == "DISTORTION" && state.startsWith ("THD ") && state.endsWith (" dBFS");
+        const auto title = inventoryLabel (entry.title);
+        card (g, c, box, limited && state.isNotEmpty() ? title + "   " + i18n::tr (state) : title,
+              show ? entry.reading : juce::String::fromUTF8 (u8"—"), show ? entry.trend : std::vector<float> {},
+              limited, limited || tone ? juce::String() : i18n::tr (state), tone ? state : juce::String());
     }
 }
 }

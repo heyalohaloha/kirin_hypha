@@ -158,11 +158,13 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
             break;
         }
         case 24:
+        {
             if (p.count != 3 || ! p.missing) return false;
-            out.rows[p.qualifier == 1 ? 3 : 1].origin = {};
-            out.rows[p.qualifier == 1 ? 3 : 1].reading.clear();
-            out.rows[p.qualifier == 1 ? 3 : 1].state = "NO INDEPENDENT FLOOR";
+            auto& entry = out.rows[p.qualifier == 1 ? 3 : 1];
+            entry.origin = {}; entry.reading.clear(); entry.trend.clear();
+            entry.state = "NO INDEPENDENT FLOOR";
             break;
+        }
         case 32: case 33: case 34: case 35:
             if (p.frames != 131072 || p.peak != -18. || p.count != 3 || ! p.qualifier || p.qualifier > 31) return false;
             channel = p.kind == 32 ? "L" : p.kind == 33 ? "R" : p.kind == 34 ? "M" : "S";
@@ -184,7 +186,7 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
         {
             if (p.count != 6 || p.qualifier > 6 || (p.qualifier & 3u) == 3u) return false;
             auto& entry = out.rows[(p.qualifier & 4u) ? 2 : 1];
-            entry.origin = {};
+            entry.origin = {}; entry.trend.clear();
             const bool spread = (p.qualifier & 2u) != 0;
             entry.state = spread ? "VARYING" : ((p.qualifier & 1u) ? "HISTORY" : "STABLE");
             entry.reading = (spread ? (juce::String (p.low, 2) + " ... " + juce::String (p.high, 2))
@@ -244,7 +246,10 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
         selected.segments.push_back ({ wave, p.hz, 0., p.peak, p.frames, p.seed, channel });
         if (! selected.usable() || out.lookup (selected.origin) != nullptr) return false;
         const bool varying = p.kind == 21 ? p.qualifier != 0 : p.kind != 10 && p.kind != 23 && p.high - p.low > 0.100000000001;
-        auto& entry = out.rows[row];
+        // True peak is retained in its own observation and saved result, never on the LU card.
+        InventoryEntry nonLoudness;
+        auto& entry = (p.kind == 14 || p.kind == 17) ? nonLoudness : out.rows[row];
+
         // SYNC is a read-only measured loopback view, never a replay.
         const bool showDelay = p.kind == 10 && (p.gaps & 1u) != 0;
         if (p.kind != 10 || showDelay) entry.origin = selected.origin;
@@ -328,7 +333,11 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
                 point.levelFocus = p.qualifier;
             }
             if (p.kind == 25 && ! p.qualifier) point.coherent = false;
-            if ((p.kind == 27 || p.kind == 28) && p.qualifier != 1) point.coherent = false;
+            if (p.kind == 27 || p.kind == 28)
+            {
+                point.levelFocus = p.qualifier;
+                if (p.qualifier != 1) point.coherent = false;
+            }
             if (matrix_read::axis (p.kind)) point.coherent = false;
             if (p.kind == 19 || p.kind == 26 || p.kind == 21 || p.kind == 23 || p.kind == 13 || p.kind == 25 || p.kind == 27 || p.kind == 28 || matrix_read::axis (p.kind))
                 point.spectrum.assign (p.curve.begin(), p.curve.end());
@@ -375,6 +384,7 @@ inline void resultLinks (measure_face::AutoSnapshot& view, const std::vector<Flo
     using namespace measure_face;
     if (view.stage != SessionStage::complete || ! view.revision || ! view.run || view.rows.size() != 6
         || ! view.measured || view.measured > view.decided) return;
+    preferMeasuredToneCard (view);
     // Later timing observations replace the six live summaries. Keep
     // only one entry to the static curve, never one per measured level.
     bool haveStatic = std::any_of (view.rows.begin(), view.rows.end(), [&] (const auto& row)
