@@ -1,6 +1,7 @@
 #pragma once
 #if defined (_WIN32)
 #include "PostAppIcon.h"
+#include "PostHelperRefControl.h"
 #include <atomic>
 #include <cstdint>
 #include <vector>
@@ -25,6 +26,7 @@ struct WinCaptureSink
     virtual ~WinCaptureSink() = default;
     // Called on the sole background producer, never on a host audio callback.
     virtual bool service (bool primed) noexcept = 0;
+    virtual void directVolume (PostAppSnapshot::DirectVolume) noexcept = 0;
 };
 
 WinCaptureEnd runWinAppCapture (const WinAppSource&, std::uint32_t rate, std::uint64_t epoch,

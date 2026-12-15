@@ -16,6 +16,8 @@ struct Bridge
     const std::shared_ptr<std::atomic<Time>> revision = std::make_shared<std::atomic<Time>> (1);
     std::atomic<Time> published { 0 }, validFrom { 0 }, validUntil { 0 };
     std::atomic<float> scalar { 0.f };
+    std::atomic<bool> handedOff { false };
+    std::atomic<Time> releasedRevision { 0 };
 
     void reset() noexcept { published.store (0); }
     void publish (float value, Time token) noexcept
@@ -37,6 +39,16 @@ struct Bridge
         if (! token || token != revision->load() || stamp > validUntil.load()) return 1.f;
         const auto value = inverse (scalar.load(), false, validFrom.load(), stamp);
         return token == published.load() && token == revision->load() ? value : 1.f;
+    }
+    PostAppSnapshot::DirectVolume note (Time stamp, float applied) const noexcept
+    {
+        using Note = PostAppSnapshot::DirectVolume;
+        if (! handedOff.load()) return Note::none;
+        const auto token = published.load();
+        const auto current = scalar.load();
+        return token && releasedRevision.load() == token
+            && observedCompensation (current, validFrom.load(), validUntil.load(), stamp, applied)
+            && token == published.load() && token == revision->load() ? Note::confirmed : Note::handedOff;
     }
 };
 
@@ -146,7 +158,7 @@ struct Group
     {
         const auto token = bridge.revision->load();
         float common {};
-        bool valid = true, rewrite = false;
+        bool valid = true, rewrite = false, allReleased = true;
         for (auto& item : entries)
         {
             auto& lease = *item.second;
@@ -157,7 +169,11 @@ struct Group
             // The user owns any new slider position. Stop restoring that field
             // and follow readbacks; never turn it down again in this selection.
             if (! lease.relinquished && (lease.events->external.load() || current.level != reduced))
+            {
                 lease.relinquished = userMoved = rewrite = true;
+                bridge.handedOff.store (true);
+            }
+            allReleased &= lease.relinquished;
             if (current.mute || (common != 0.f && common != current.level)) valid = false;
             if (current.level < reduced) valid = false;
             common = current.level;
@@ -169,7 +185,11 @@ struct Group
                 if (! item.second->relinquished) owned.push_back (item.second->row);
             if (! journal.write (owned)) return false;
         }
-        if (valid && ! watch.scope->changed.load() && token == bridge.revision->load()) bridge.publish (common, token);
+        if (valid && ! watch.scope->changed.load() && token == bridge.revision->load())
+        {
+            bridge.publish (common, token);
+            bridge.releasedRevision.store (allReleased ? token : 0);
+        }
         else bridge.reset();
         return true;
     }
@@ -237,6 +257,7 @@ public:
         for (int i = 0; i < 300 && ! initialized.load() && ! stop(); ++i) Sleep (1);
     }
     float factor (Time stamp) const noexcept { return bridge.factor (stamp); }
+    PostAppSnapshot::DirectVolume note (Time stamp, float applied) const noexcept { return bridge.note (stamp, applied); }
     ~Monitor()
     {
         closing.store (true);

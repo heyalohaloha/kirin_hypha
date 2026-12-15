@@ -24,6 +24,7 @@ class PostAppWinProductOwner final : public PostHelperProcessorPort, private Win
     using Phase = Commands::Phase;
     using Request = Commands::Request;
     using Match = PostAppMatch::Result;
+    using VolumeNote = PostAppSnapshot::DirectVolume;
     enum class Job { none, listing, capturing };
     struct Pick { std::atomic<int> item { -1 }; };
 
@@ -73,6 +74,7 @@ public:
                 state.matchPercent = accepted.percent;
                 state.dawTicks = accepted.dawTicks;
                 state.appTicks = accepted.appTicks;
+                state.directVolume = volumeNote.load (std::memory_order_acquire);
             }
         }
         return state;
@@ -96,6 +98,7 @@ private:
     std::thread worker, recovery;
     std::atomic<bool> cancel { false }, finished { false }, primed { false }, admitted { false };
     std::atomic<Match> measured { Match::pending };
+    std::atomic<VolumeNote> volumeNote { VolumeNote::none };
     bool retiring = false;
     std::shared_ptr<Pick> pick;
     std::vector<WinAppSource> sources;
@@ -131,6 +134,7 @@ private:
         const auto d = commands.request (PostAppAction::choose, epoch + 1, PostHelperBundleAdmission::verified);
         if (d.result != Request::accepted) return d.result;
         ++epoch;
+        volumeNote.store (VolumeNote::none);
         cancel.store (false);
         finished.store (false);
         sources.clear();
@@ -209,6 +213,8 @@ private:
         });
         job = Job::capturing;
     }
+
+    void directVolume (VolumeNote note) noexcept override { volumeNote.store (note, std::memory_order_release); }
 
     // WASAPI thread: no JUCE popup, processor access, command or lifetime change.
     bool service (bool hasFirstPacket) noexcept override
