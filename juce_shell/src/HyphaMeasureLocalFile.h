@@ -1,7 +1,16 @@
 #pragma once
 #include "AtomicFile.h"
+#include "kirin_hypha_measure_display_ffi.h"
 namespace hypha::measure_file
 {
+inline const char* writeNotice (std::uint8_t result, bool automatic) noexcept
+{
+    if (result == KIRIN_MEASURE_FILE_STALE) return "The displayed measurement is no longer available to save";
+    if (result == KIRIN_MEASURE_FILE_WRITTEN) return automatic ? "AUTO saved as JSON and CSV" : "Measurement result saved locally";
+    if (result == KIRIN_MEASURE_FILE_JSON_ONLY && automatic) return "JSON saved. CSV could not be saved.";
+    return automatic ? "Check both files and choose a new name for JSON and CSV"
+                     : "The result could not be saved. Choose a new JSON file";
+}
 bool installWithoutReplace (const juce::File& stage, const juce::File& target);
 
 inline std::uint8_t writeNewJson (void* context, const std::uint8_t* bytes, std::size_t length) noexcept
@@ -40,6 +49,7 @@ inline std::uint8_t writeNewAuto (void* context, const std::uint8_t* json, std::
                                   const std::uint8_t* csv, std::size_t m) noexcept
 {
     if (! context || ! json || ! csv || ! n || ! m) return 0;
+    bool jsonPublished = false;
     try
     {
         const auto& file = *static_cast<const juce::File*> (context);
@@ -61,9 +71,12 @@ inline std::uint8_t writeNewAuto (void* context, const std::uint8_t* json, std::
             }
             return tmp.existsAsFile() && ! tmp.isSymbolicLink() && static_cast<std::uint64_t> (tmp.getSize()) == length;
         };
-        return stage (a, json, n) && stage (b, csv, m) && vacant (file) && vacant (table)
-            && installWithoutReplace (a, file) && vacant (table) && installWithoutReplace (b, table) ? 1 : 0;
+        if (! stage (a, json, n) || ! stage (b, csv, m) || ! vacant (file) || ! vacant (table)
+            || ! installWithoutReplace (a, file)) return 0;
+        jsonPublished = true;
+        if (vacant (table) && installWithoutReplace (b, table)) return KIRIN_MEASURE_FILE_WRITTEN;
     }
-    catch (...) { return 0; }
+    catch (...) {}
+    return jsonPublished ? KIRIN_MEASURE_FILE_JSON_ONLY : 0;
 }
 }

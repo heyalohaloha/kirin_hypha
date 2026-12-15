@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "HyphaLanguage.h"
+#include "HyphaMeasureLocalFile.h"
 
 void KirinHyphaEditor::showToast (const juce::String& msg)
 {
@@ -118,12 +119,6 @@ void KirinHyphaEditor::chooseMeasureResultFile (std::uint64_t presentation)
             return;
         }
         const auto result = safe->processorRef.writeMeasureFile (request, presentation, selected);
-        if (result == KIRIN_MEASURE_FILE_WRITTEN)
-            safe->showActionNotice (automatic ? "AUTO saved as JSON and CSV" : "Measurement result saved locally");
-        else if (result == KIRIN_MEASURE_FILE_STALE)
-            safe->showActionNotice ("The displayed measurement is no longer available to save");
-        else
-            safe->showActionNotice (automatic ? "Check both files and choose a new name for JSON and CSV"
-                                                : "The result could not be saved. Choose a new JSON file");
+        safe->showActionNotice (hypha::measure_file::writeNotice (result, automatic));
     });
 }

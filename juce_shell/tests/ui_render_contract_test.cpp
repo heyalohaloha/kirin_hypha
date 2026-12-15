@@ -96,7 +96,7 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
     if (argc == 1 || (argc == 2 && std::string_view (argv[1]) == "--measure-only"))
     {
-        hypha::tests::verifyMeasurePanel();
+        hypha::tests::verifyMeasurePanel(); hypha::tests::verifyAutoFileLabels (require);
         using namespace hypha;
         observatory::View autoView (observatory::Role::post);
         autoView.setVisible (true);

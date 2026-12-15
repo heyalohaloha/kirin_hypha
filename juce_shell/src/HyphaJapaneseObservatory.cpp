@@ -178,6 +178,7 @@ const Entry entries[] = {
     { "Waiting for the quiet tail to clear", u8"残響が静まったことを確認しています" },
     { "Save AUTO as JSON and CSV", u8"AUTOの結果を同名のJSONとCSVに保存" },
     { "AUTO saved as JSON and CSV", u8"AUTOの結果をJSONとCSVに保存しました" },
+    { "JSON saved. CSV could not be saved.", u8"JSONは保存しました。CSVは保存できませんでした。" },
     { "Check both files and choose a new name for JSON and CSV", u8"JSONとCSVの保存先を確認し、新しい名前を選んでください" },
     { "Save the measurement result", u8"測定結果を保存" },
     { "The displayed measurement is no longer available to save", u8"表示していた測定結果は保存できなくなりました" },

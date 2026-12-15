@@ -406,13 +406,13 @@ private:
     Button measureFileButton { "Save result", true };
     std::uint64_t measureFileToken {};
     bool measureFileControlReady {};
-    // Share only the existing pager strip. Keep Run and Stop at full size,
-    // including the separate safety prompt and the active POST tail.
+    // Compact results share the pager strip so the controls and their guidance
+    // keep the full action row above the plot.
     bool compactAutoSave (juce::Rectangle<int> body) const
     {
         const auto w = body.reduced (8).getWidth();
         return autoPresented() && acceptsMeasureFilePresentation (measureFileToken)
-            && w - measure_face::modeControlWidth (w) < 333 && resultPages (body) > 1;
+            && w - measure_face::modeControlWidth (w) < 440 && resultPages (body) > 1;
     }
     void layoutMeasureFile (juce::Rectangle<int> body, bool available)
     {
@@ -422,14 +422,16 @@ private:
         const auto spare = row.getWidth() - measure_face::modeControlWidth (row.getWidth());
         const bool autoResult = displayedMeasureMode == 0;
         const bool compact = compactAutoSave (body);
-        const bool fits = autoResult ? spare >= 333 || compact : displayedMeasureMode == 1u ? spare >= 84 : row.getWidth() >= 442;
-        if (autoResult && fits && ! compact) row.removeFromLeft (228);
-        auto box = row.removeFromLeft (juce::jlimit (0, 105, spare)).reduced (1, 0);
+        const auto autoTop = measure_face::AutoActionStrip (row.withWidth (spare), true).save;
+        const bool fits = autoResult ? !autoTop.isEmpty() || compact : displayedMeasureMode == 1u ? spare >= 84 : row.getWidth() >= 442;
+        auto box = (autoResult ? autoTop : row.withWidth (juce::jlimit (0, 105, spare))).reduced (1, 0);
         if (compact)
         {
             const auto layout = measure_face::MeasureLayout (measure_face::MeasureLayout::content (body))
                                     .inventory (measurement.automatic.rows.size());
-            box = layout.controls.withLeft (layout.rail.getX()).withRight (layout.rail.getRight() - 54).reduced (1, 1);
+            auto strip = measure_face::autoPagerStrip (layout, true);
+            strip.removeFromRight (54);
+            box = strip.reduced (1, 1);
         }
         if (autoResult) measureFileButton.setColour (juce::TextButton::textColourOffId, juce::Colour { 0xffedcf96 });
         else measureFileButton.removeColour (juce::TextButton::textColourOffId);

@@ -85,13 +85,15 @@
         };
         if (autoVisible)
         {
-            show (runAuto, row.removeFromLeft (juce::jmin (160, row.getWidth() - 62)));
-            show (stopAuto, row.removeFromLeft (62));
+            const auto strip = measure_face::AutoActionStrip (row, false);
+            show (runAuto, strip.run);
+            show (stopAuto, strip.stop);
             if (pages > 1)
             {
                 nextResultPage.setButtonText (juce::String (measurement.page + 1) + " / " + juce::String (pages) + "  >");
-                auto pager = layout.controls.withRight (layout.rail.getRight()).withLeft (layout.rail.getX());
-                if (compactAutoSave (body)) pager = pager.removeFromRight (54);
+                const bool compact = compactAutoSave (body);
+                auto pager = measure_face::autoPagerStrip (layout, compact);
+                if (compact) pager = pager.removeFromRight (54);
                 show (nextResultPage, pager);
             }
         }

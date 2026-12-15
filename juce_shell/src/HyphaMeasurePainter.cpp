@@ -414,10 +414,20 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
     const auto& view = session != nullptr ? *session : empty;
     if (! disclosureBlocked && mode == Mode::automatic)
     {
-        actions.removeFromLeft (resultCanBeSaved && actions.getWidth() >= 333 ? 338 : 228);
-        if (view.disabledReason.isNotEmpty() && ! view.active())
-            drawLabel (g, context, TextRole::status, i18n::tr (view.disabledReason),
-                       actions, juce::Justification::centredLeft, 2);
+        const auto room = AutoActionStrip (actions, resultCanBeSaved).help.withHeight (30);
+        if (view.disabledReason.isNotEmpty() && ! view.active() && room.getWidth() >= 124)
+        {
+            auto font = labelFont (context, TextRole::status, typography::Composition::visualization);
+            const auto width = text_style::shownWidth (font, view.disabledReason);
+            const auto fit = font.getHeight() * (room.getWidth() - 2.0f) / juce::jmax (1.0f, width);
+            const bool wrap = fit < 12.5f;
+            font.setHeight (juce::jmin (font.getHeight(), wrap ? 11.0f : fit));
+            g.setFont (font);
+            if (! wrap)
+                text_style::drawText (g, view.disabledReason, room, juce::Justification::centredLeft, false);
+            else if (text_style::shownWrappedHeight (view.disabledReason, font, room.getWidth()) <= room.getHeight())
+                text_style::drawLines (g, view.disabledReason, room, juce::Justification::centredLeft, 2);
+        }
         return paintAuto (g, context, view, MeasureLayout (area).inventory (view.automatic.rows.size()));
     }
     if (! disclosureBlocked && mode == Mode::signal && ! compare

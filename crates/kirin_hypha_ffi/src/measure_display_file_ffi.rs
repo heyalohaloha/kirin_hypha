@@ -338,6 +338,9 @@ mod auto_tests {
         out.1 = unsafe { std::slice::from_raw_parts(b, m) }.to_vec();
         1
     }
+    unsafe extern "C" fn partial(_: *mut c_void, _: *const u8, _: usize, _: *const u8, _: usize) -> u8 {
+        3
+    }
     #[test]
     fn auto_file_is_bound_to_the_first_press_and_one_confirmed_write() {
         let p = create();
@@ -374,8 +377,20 @@ mod auto_tests {
             assert_ne!(a, 0);
             assert_eq!(kirin_hypha_measure_file_cancel(p, a), 1);
             assert_eq!(kirin_hypha_measure_auto_write(p, a, Some(record), ctx), 0);
+            let collision = kirin_hypha_measure_file_prepare(p, token);
+            assert_ne!(collision, 0);
+            assert_eq!(
+                kirin_hypha_measure_auto_write(p, collision, Some(partial), ctx),
+                3
+            );
+            assert_eq!(
+                kirin_hypha_measure_auto_write(p, collision, Some(partial), ctx),
+                0
+            );
+            assert_eq!(kirin_hypha_measure_file_presentation_for_mode(p, 0), token);
             let b = kirin_hypha_measure_file_prepare(p, token);
             assert_ne!(a, b);
+            assert_ne!(b, collision);
             assert_eq!(kirin_hypha_measure_auto_write(p, b, Some(record), ctx), 1);
             assert_eq!(kirin_hypha_measure_auto_write(p, b, Some(record), ctx), 0);
             let data: serde_json::Value = serde_json::from_slice(&out.0).unwrap();

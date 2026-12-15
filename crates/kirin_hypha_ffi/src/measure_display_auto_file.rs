@@ -328,7 +328,12 @@ pub(super) unsafe extern "C" fn kirin_hypha_measure_auto_write(
                 data.csv.len(),
             )
         };
-        Some(if rc == 1 { 1 } else { 2 })
+        // Match the C write-result codes. A callback's generic failure is not a stale request.
+        Some(match rc {
+            1 => 1, // both written
+            3 => 3, // JSON written, CSV not written
+            _ => 2, // neither written
+        })
     })
 }
 
