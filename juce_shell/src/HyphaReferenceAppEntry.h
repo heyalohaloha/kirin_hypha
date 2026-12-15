@@ -177,7 +177,20 @@ public:
             line (g, text, area, juce::jmin (heading, float (area.getHeight()) - 2.f), COL_NORMAL, centre);
         };
         if (state.phase == Phase::idle) return message (tr ("Compare with an app: press APP to choose"));
-        if (state.phase == Phase::unavailable) return message (app.getTooltip());
+        if (state.phase == Phase::unavailable)
+        {
+            // Retiring a route clears its choice. Never suggest that a previous
+            // name, playback position or level can be used to resume it.
+            const auto why = state.reason;
+            if (why != Reason::closed && why != Reason::captureUnavailable && why != Reason::helperExited
+                && why != Reason::startFailure && why != Reason::owner) return message (app.getTooltip());
+            const auto step = tr (why == Reason::closed ? "Reopen the app and choose it with !." : "Press ! to choose the app again.");
+            if (area.getHeight() < int (heading + label + 4.f)) return message (step);
+            auto block = area.withSizeKeepingCentre (area.getWidth(), int (heading + label + (wide ? 24 : 6)));
+            line (g, app.getTooltip(), block.removeFromTop (int (heading + 2.f)), heading, COL_NORMAL, centre);
+            line (g, step, block, label, COL_FLORA_BR, centre);
+            return;
+        }
         if (state.phase == Phase::recovering) return message (tr (state.awaitingAOutput ? "Waiting for DAW output" : "Ending comparison."));
         if (! active() || state.phase == Phase::opening || state.phase == Phase::choosing || state.selectedPid <= 1)
             return message (tr ("Choose an app to start"));
@@ -220,7 +233,7 @@ public:
         else if (ready)
         {
             title = signal ? named ("Checking %1 output", true) : playApp;
-            if (! signal) detail = named ("Check that %1 is playing on this computer.");
+            if (! signal) detail = tr ("Your level match is still available.");
             level = tr ("Level measured");
         }
         else if (matching())
@@ -289,7 +302,9 @@ public:
             if (matching() && ticks > 0 && ticks <= 100)
                 return tr (present ? "Received" : "Collected") + "  " + juce::String (ticks) + "%";
             if (present) return tr ("Received");
-            if (matching() || (ready && appSide != dawSide))
+            if (ready && appSide)
+                return wide ? named ("Not yet: play in %1") : tr ("Not yet");
+            if (matching() || (ready && dawSide))
                 return wide ? (appSide ? playApp : playDaw) : tr ("Not yet");
             return tr ("No input");
         };
@@ -338,7 +353,9 @@ private:
     bool needsAppPlayback() const noexcept
     {
         return state.twoMix && ! state.appSignal && ((matching() && state.appTicks != 100)
-            || (state.phase == Phase::listening && state.hearingApp));
+            || (state.phase == Phase::listening && state.hearingApp)
+            || (state.phase == Phase::matching && state.matchPercent == 100 && state.generation
+                && state.selectedPid > 1 && state.hostLive && ! state.awaitingAOutput));
     }
     bool needPlayback() const noexcept
     {
