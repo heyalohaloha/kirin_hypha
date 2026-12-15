@@ -106,9 +106,21 @@ public:
         const auto scalar = admissiblePlan (plan, epoch)
             ? static_cast<float> (std::pow (10.0, plan.targetDb * 0.05)) : -1.0f;
         const auto energy = scalar < 0 ? 0.f : static_cast<float> (std::pow (10.0, (plan.referenceLufs + 0.691) / 10));
+        matchDisplayEpoch.store (0, std::memory_order_release);
+        matchDeficit.store (scalar > 0.f ? static_cast<float> (plan.shortfallDb()) : 0.f, std::memory_order_release);
         matchedEnergy.store (energy, std::memory_order_relaxed);
         capped.store (plan.status == MatchStatus::insufficientHeadroom, std::memory_order_relaxed);
         gain.store (scalar, std::memory_order_release);
+        if (scalar > 0.f) matchDisplayEpoch.store (epoch, std::memory_order_release);
+    }
+    // Display only: the initial match deficit, not momentary peak attenuation.
+    float matchShortfallDb (std::uint64_t candidate) const noexcept
+    {
+        if (! candidate || matchDisplayEpoch.load (std::memory_order_acquire) != candidate) return 0.f;
+        const auto deficit = matchDeficit.load (std::memory_order_acquire);
+        return armed() && ! mustRestartMatch() && ! nextArmOnly.load (std::memory_order_acquire)
+            && gain.load (std::memory_order_acquire) > 0.f
+            && matchDisplayEpoch.load (std::memory_order_acquire) == candidate ? deficit : 0.f;
     }
     // Message thread: leave E synchronously, even while the asynchronous owner
     // is preparing the source or the control mailbox is busy. Do not clear an
@@ -266,6 +278,7 @@ public:
     void stop() noexcept
     {
         active.store (false, std::memory_order_release);
+        matchDisplayEpoch.store (0, std::memory_order_release);
         dawPresent.store (false, std::memory_order_release);
         appPresent.store (false, std::memory_order_release);
         productPrimed.store (false, std::memory_order_release);
@@ -401,7 +414,8 @@ private:
     }
     bool noOutput() noexcept { noteOutput (0); return false; }
     AppMonitor<RefBlockReader::maxFrames> monitor;
-    std::atomic<float> matchedEnergy { 0 };
+    std::atomic<float> matchedEnergy { 0 }, matchDeficit { 0 };
+    std::atomic<std::uint64_t> matchDisplayEpoch { 0 };
     std::atomic<bool> capped { false }, restricted { false };
     const std::unique_ptr<Capture> receiver;
     RefBlockReader audioReader;

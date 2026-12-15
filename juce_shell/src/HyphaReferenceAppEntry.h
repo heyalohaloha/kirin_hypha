@@ -251,6 +251,8 @@ public:
         }
         else title = level = tr ("Preparing comparison.");
 
+        const bool deficit = live && ready && state.generation && ! state.matchPaused && state.matchShortfallDb > 0.5f;
+        if (deficit) level = tr ("Matched (app %1 dB quieter)").replace ("%1", juce::String (state.matchShortfallDb, 1));
         const int headRoom = detail.isNotEmpty() && matching() ? 30 : 24;
         const auto rowH = juce::jlimit (15, large ? 50 : wide ? 34 : 24, (area.getHeight() - headRoom) / 4);
         if (area.getHeight() < 4 * rowH + 16) return message (title);
@@ -276,7 +278,8 @@ public:
             g.fillRoundedRectangle (row.toFloat(), 4.f);
             g.setColour (COL_MUTED.withAlpha (.45f)); g.fillRect (row.removeFromTop (1));
             auto pairs = row.reduced (wide ? 10 : 2, 0);
-            const auto split = large ? 300 : wide ? 214 : pairs.getWidth() / 2;
+            const bool amount = deficit && value == level;
+            const auto split = amount ? (large ? 245 : wide ? 174 : 88) : large ? 300 : wide ? 214 : pairs.getWidth() / 2;
             auto left = pairs.removeFromLeft (value.length() <= 8 ? pairs.getWidth() - (wide ? 180 : 104) : split);
             auto iconArea = left.removeFromLeft (large ? 40 : wide ? 32 : 20);
             const auto c = iconArea.getCentre().toFloat();
@@ -295,7 +298,8 @@ public:
                 if (focus || progressing) g.fillEllipse (c.x - r * .5f, c.y - r * .5f, r, r);
             }
             line (g, caption, left, label, focus ? ice : grey, juce::Justification::centredLeft);
-            line (g, value, pairs, label, done || focus || progressing ? COL_NORMAL : grey, juce::Justification::centredRight);
+            line (g, value, pairs, amount && ! wide ? 11.f : label, done || focus || progressing ? COL_NORMAL : grey,
+                  juce::Justification::centredRight);
         };
         const auto input = [&] (bool present, bool appSide) {
             if (! live) return tr ("Input unconfirmed");

@@ -79,6 +79,8 @@ hypha::app_compare::PostAppSnapshot KirinHyphaProcessorBase::postAppSnapshot() c
         view.hearingApp = view.phase == hypha::app_compare::PostAppSnapshot::Phase::listening
             && view.twoMix && facts.hostLive && heard != 0 && heard == view.generation;
         view.monitorLimited = view.hearingApp && appRefOutput.monitorLimited();
+        view.matchShortfallDb = view.matchPercent == 100 && view.twoMix && view.hostLive && ! view.awaitingAOutput
+            ? appRefOutput.matchShortfallDb (view.generation) : 0.f;
         view.dawSignal = facts.hostLive && appRefOutput.dawSignal();
         view.appSignal = facts.hostLive && view.selectedPid > 1 && appRefOutput.appSignal();
         return view;

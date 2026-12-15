@@ -38,11 +38,12 @@ inline void renderAppComparisonStates()
         };
         const auto daw = fill ("reference-app-daw");
         const auto app = fill ("reference-app-app");
-        const bool hearsApp = key == "03-app" || key == "07-limited";
+        const bool limited = key == "07-limited" || key == "10-shortfall";
+        const bool hearsApp = key == "03-app" || limited;
         auto* appSide = entry.findChildWithID ("reference-app-app");
         const auto bounds = appSide->getBounds();
         const auto dot = rendered.getPixelAt (2 * bounds.getRight() - 25, 2 * bounds.getCentreY());
-        if ((dot == hypha::COL_COPPER) != (key == "07-limited"))
+        if ((dot == hypha::COL_COPPER) != limited)
             throw std::runtime_error ("APP limited monitor dot");
         if (hearsApp ? app.getBlue() <= app.getRed() + 12 || app.getBlue() <= daw.getBlue() + 12
                      : daw.getRed() <= daw.getBlue() + 10 || daw.getRed() <= app.getRed() + 12)
@@ -89,6 +90,34 @@ inline void renderAppComparisonStates()
     indicators (true, true);
     view.monitorLimited = true;
     save ("07-limited");
+    view.matchShortfallDb = 3.80178f;
+    save ("10-shortfall");
+   #if ! defined (HYPHA_POST_APP_PRODUCT_SERVICE_TARGET)
+    {
+        reference_ui::AppEntry panel;
+        panel.setSize (300, 172);
+        auto sample = view;
+        sample.selectedPid = 333;
+        const auto draw = [&] (float shortfall) {
+            sample.matchShortfallDb = shortfall;
+            panel.display (sample);
+            return panel.createComponentSnapshot (panel.getLocalBounds(), true);
+        };
+        const auto normal = draw (0.f), threshold = draw (.5f), partial = draw (3.80178f);
+        bool changed = false;
+        for (int y = 0; y < normal.getHeight(); ++y)
+            for (int x = 0; x < normal.getWidth(); ++x)
+            {
+                const auto pixel = normal.getPixelAt (x, y);
+                if (pixel != threshold.getPixelAt (x, y))
+                    throw std::runtime_error ("APP deficit shown at threshold");
+                changed |= pixel != partial.getPixelAt (x, y);
+            }
+        if (! changed) throw std::runtime_error ("APP deficit hidden");
+        writePreview ("11-shortfall-body", partial);
+    }
+   #endif
+    view.matchShortfallDb = 0.f;
     view.monitorLimited = false;
     view.hearingApp = false;
     save ("04-daw");

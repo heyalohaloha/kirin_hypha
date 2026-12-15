@@ -44,6 +44,7 @@ const Entry entries[] = {
     { "Match paused", u8"合わせを中断中" },
     { "Matching %1%", u8"合わせ中 %1%" },
     { "Matched", u8"合わせ済み" },
+    { "Matched (app %1 dB quieter)", u8"合わせ済み（アプリが %1 dB 小さい）" },
     { "Output limited", u8"制限あり" },
     { "Input unconfirmed", u8"確認待ち" },
     { "%1 and DAW: matching", u8"%1 と DAW の音量合わせ" },
