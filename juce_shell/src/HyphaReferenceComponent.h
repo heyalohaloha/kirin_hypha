@@ -303,11 +303,11 @@ public:
     juce::String stepTab (int direction);
     juce::String stepCue (int direction);
     juce::String stepSet (int direction);
-
     void setState (State);
     // 状態の行は、足元の段があるとき（150% 以上）はどの画面でも足元の左に出す（エディターが決めて置く。
     // 2026-10-04）。足元の段が無い 100%・125% は REF の一番下（同じ左下）。
     bool statusInFooter() const noexcept { return statusFooterMode; }
+    bool wantsReferenceStatusInPanel() const noexcept;
     // 状態の行に押せるボタン（承認・VERSION BLIND）があるか。知らせと重なるときは行を REF の中へ戻す。
     bool statusRowHasControls() const noexcept;
     // Blind の開始・比較中・中断のあいだは状態の行を出さない（Blind の画面が自分の段に出す。状態の文や gain は
