@@ -20,6 +20,7 @@
 #include <cwchar>
 #include "PostHelperRefControl.h"
 #include "PostAppWinAppIdentity.h"
+#include "PostAppWinRunningApps.h"
 
 namespace hypha::app_compare
 {
@@ -245,20 +246,26 @@ bool winCurrentSource (const WinAppSource& source) noexcept
     return identify (source.pid, process, birth) && birth == source.birth100ns;
 }
 
-std::vector<WinAppSource> winActiveAppSources()
+namespace
 {
-    std::vector<WinAppSource> sources;
-    Apartment apartment;
+std::uint64_t appBirth (DWORD pid) noexcept
+{
+    Handle process;
+    std::uint64_t birth = 0;
+    return win_running::thisSession (pid) && identify (pid, process, birth) ? birth : 0;
+}
+
+std::vector<win_running::Identity> activeForRanking()
+{
+    std::vector<win_running::Identity> active;
     ComPtr<IMMDeviceEnumerator> devices;
     ComPtr<IMMDeviceCollection> speakers;
     UINT speakerCount = 0;
-    if (FAILED (apartment.result)
-        || FAILED (CoCreateInstance (__uuidof (MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                                     IID_PPV_ARGS (devices.GetAddressOf())))
+    if (FAILED (CoCreateInstance (__uuidof (MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                  IID_PPV_ARGS (devices.GetAddressOf())))
         || FAILED (devices->EnumAudioEndpoints (eRender, DEVICE_STATE_ACTIVE, speakers.GetAddressOf()))
-        || FAILED (speakers->GetCount (&speakerCount))) return sources;
-    // An app may play to any active output, not only the default one (12-15: Amazon Music
-    // set to a named Realtek output was not listed). Capture itself is per process.
+        || FAILED (speakers->GetCount (&speakerCount))) return active;
+    // A session on a non-default output should also rank its app first.
     for (UINT out = 0; out < speakerCount; ++out)
     {
         ComPtr<IMMDevice> speaker;
@@ -279,31 +286,59 @@ std::vector<WinAppSource> winActiveAppSources()
             if (FAILED (sessions->GetSession (i, base.GetAddressOf())) || FAILED (base.As (&session))
                 || FAILED (session->GetState (&state)) || state != AudioSessionStateActive)
                 continue;
-            // A session shared by several processes answers AUDCLNT_S_NO_SINGLE_PROCESS with the
-            // process that created it (12-15 Windows: Media Player, Microsoft.Media.Player PID
-            // 22448, was never listed). Capture is limited to that process tree, so no other
-            // app's sound is taken in; a tree that renders nothing stays silent and unmatched.
-            // AUDCLNT_S_NO_SINGLE_PROCESS = AUDCLNT_SUCCESS (0x00d); the Windows SDK on the
-            // build machine does not define the name (12-15 error C2065), so spell the value.
+            // For a shared session this PID names its creator only. This is a
+            // sort hint, not proof for taking ownership of any session setting.
             constexpr HRESULT noSingleProcess = 0x0889000D;
             const auto who = session->GetProcessId (&pid);
-            if ((who != S_OK && who != noSingleProcess) || pid == 0
-                || session->IsSystemSoundsSession() == S_OK
-                || std::any_of (sources.begin(), sources.end(), [pid] (const auto& s) { return s.pid == pid; }))
+            if ((who != S_OK && who != noSingleProcess) || pid <= 1
+                || session->IsSystemSoundsSession() != S_FALSE
+                || std::any_of (active.begin(), active.end(), [pid] (const auto& s) { return s.pid == pid; }))
                 continue;
-            Handle process;
-            std::uint64_t birth {};
-            if (! identify (pid, process, birth)) continue;
-            auto path = localPath (process.value);
-            if (path.isEmpty()) continue;
-            const auto app = win_identity::resolve (process.value, pid, birth);
-            const auto name = app.title.isNotEmpty() ? app.title : displayName (path, app.desktop);
-            // Use the same complete UTF-8 prefix for the menu and selected button.
-            PostAppSnapshot::DisplayName label {};
-            name.copyToUTF8 (label.data(), label.size());
-            sources.push_back ({ pid, birth, juce::String::fromUTF8 (label.data()) });
+            if (const auto birth = appBirth (pid)) active.push_back ({ pid, birth });
         }
     }
+    return active;
+}
+} // namespace
+
+std::vector<WinAppSource> winActiveAppSources()
+{
+    // Called on the existing listing worker. A visible app need not yet have
+    // opened a render session; endpoint failures only remove the ranking hint.
+    Apartment apartment;
+    const bool com = SUCCEEDED (apartment.result);
+    const win_running::Exclusions excluded;
+    std::vector<win_running::Row> rows;
+    for (const auto& window : win_running::visibleWindows())
+    {
+        const auto pid = window.pid;
+        if (! win_running::thisSession (pid)
+            || std::any_of (rows.begin(), rows.end(), [pid] (const auto& row) { return row.source.pid == pid; }))
+            continue;
+        Handle process;
+        std::uint64_t birth {};
+        if (! identify (pid, process, birth)) continue;
+        const auto path = localPath (process.value);
+        if (excluded.excludes (pid, path)) continue;
+        if (window.child)
+        {
+            UINT32 length = 0;
+            if (GetPackageFullName (process.value, &length, nullptr) != ERROR_INSUFFICIENT_BUFFER
+                || length < 2) continue;
+        }
+        const auto app = com ? win_identity::resolve (process.value, pid, birth) : win_identity::Identity {};
+        const auto name = app.title.isNotEmpty() ? app.title : displayName (path, app.desktop);
+        PostAppSnapshot::DisplayName label {};
+        name.copyToUTF8 (label.data(), label.size());
+        if (! label[0] || ! window.current() || WaitForSingleObject (process.value, 0) != WAIT_TIMEOUT)
+            continue;
+        rows.push_back ({ { pid, birth, juce::String::fromUTF8 (label.data()) }, window, false });
+    }
+    if (com && ! rows.empty()) win_running::rank (rows, activeForRanking(), excluded.shell, appBirth);
+    std::vector<WinAppSource> sources;
+    sources.reserve (rows.size());
+    for (auto& row : rows)
+        if (row.window.current() && winCurrentSource (row.source)) sources.push_back (std::move (row.source));
     return sources;
 }
 
@@ -373,14 +408,17 @@ WinCaptureEnd runWinAppCapture (const WinAppSource& source, std::uint32_t rate, 
     hr = client->Start();
     if (FAILED (hr)) return error (hr);
     struct Stopper { IAudioClient* client; ~Stopper() { client->Stop(); } } stop { client };
+    // The selection may precede playback. Keep cancellation, process lifetime
+    // and route checks live without inventing frames during this wait.
+    bool receivedPayload = false;
     auto lastPacket = GetTickCount64();
     while (! cancel.load())
     {
         if (WaitForSingleObject (process.value, 0) != WAIT_TIMEOUT) return End::sourceExited;
         if (! sink.service (stream.sequence != 0)) return End::stopped;
         if (! route.armedForIngress (epoch)) return End::unavailable;
-        if (GetTickCount64() - lastPacket > 3000) return End::timeout;
-        const auto waited = WaitForSingleObject (event.value, 1);
+        if (receivedPayload && GetTickCount64() - lastPacket > 3000) return End::timeout;
+        const auto waited = WaitForSingleObject (event.value, receivedPayload ? 1 : 16);
         if (waited == WAIT_TIMEOUT) continue;
         if (waited != WAIT_OBJECT_0) return End::unavailable;
         while (! cancel.load())
@@ -401,6 +439,7 @@ WinCaptureEnd runWinAppCapture (const WinAppSource& source, std::uint32_t rate, 
             if (FAILED (hr)) return error (hr);
             if (! ok) return WaitForSingleObject (process.value, 0) == WAIT_TIMEOUT
                                   ? End::unavailable : End::sourceExited;
+            if (! (flags & AUDCLNT_BUFFERFLAGS_SILENT)) receivedPayload = true;
             lastPacket = GetTickCount64();
             if (! sink.service (true)) return End::stopped;
         }
