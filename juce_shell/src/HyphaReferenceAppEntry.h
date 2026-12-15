@@ -222,19 +222,19 @@ public:
             title = named ("Listening to %1", true);
             detail = limited ? named ("%1 output is limited for safety. Levels may differ.")
                              : tr ("Switch to the DAW with the DAW button.");
-            level = tr (limited ? "Output limited" : "Adjusted");
+            level = tr (limited ? "Output limited" : "Matched");
         }
         else if (dawSide)
         {
             title = dawInput ? tr ("DAW selected") : playDaw;
             detail = signal ? named ("Press %1 to switch to it.") : playApp;
-            level = tr ("Level measured");
+            level = tr ("Matched");
         }
         else if (ready)
         {
             title = signal ? named ("Checking %1 output", true) : playApp;
             if (! signal) detail = tr ("Your level match is still available.");
-            level = tr ("Level measured");
+            level = tr ("Matched");
         }
         else if (matching())
         {
@@ -268,7 +268,8 @@ public:
             line (g, detail, lines, label, matching() ? COL_FLORA_BR : grey, centre);
         }
         else line (g, title, area, juce::jmin (heading, float (area.getHeight() - 1)), tint, centre);
-        const auto step = [&] (const juce::String& caption, const juce::String& value, bool done, bool focus, bool caution) {
+        const auto step = [&] (const juce::String& caption, const juce::String& value,
+                               bool done, bool focus, bool caution, bool progressing = false) {
             auto row = steps.removeFromTop (rowH);
             const auto accent = caution ? COL_COPPER : COL_SPECTRUM_DELTA;
             g.setColour (focus ? BG.interpolatedWith (accent, .09f) : BG);
@@ -280,7 +281,7 @@ public:
             auto iconArea = left.removeFromLeft (large ? 40 : wide ? 32 : 20);
             const auto c = iconArea.getCentre().toFloat();
             const float r = float (juce::jmin (rowH, iconArea.getWidth())) * .29f;
-            g.setColour (done || focus ? accent : COL_MUTED);
+            g.setColour (done || focus || progressing ? accent : COL_MUTED);
             if (done)
             {
                 juce::Path tick;
@@ -291,10 +292,10 @@ public:
             else
             {
                 g.drawEllipse (c.x - r, c.y - r, r * 2, r * 2, 1.f);
-                if (focus) g.fillEllipse (c.x - r * .5f, c.y - r * .5f, r, r);
+                if (focus || progressing) g.fillEllipse (c.x - r * .5f, c.y - r * .5f, r, r);
             }
             line (g, caption, left, label, focus ? ice : grey, juce::Justification::centredLeft);
-            line (g, value, pairs, label, done || focus ? COL_NORMAL : grey, juce::Justification::centredRight);
+            line (g, value, pairs, label, done || focus || progressing ? COL_NORMAL : grey, juce::Justification::centredRight);
         };
         const auto input = [&] (bool present, bool appSide) {
             if (! live) return tr ("Input unconfirmed");
@@ -309,10 +310,13 @@ public:
             return tr ("No input");
         };
         step (tr ("Selected app"), name, true, false, false);
-        step (named ("%1 audio"), input (signal, true), appDone || signal,
-              ! appDone && ! signal && live && ! dawSide && ! state.matchPaused, false);
-        step (tr ("DAW audio"), input (dawInput, false), dawDone || dawInput,
-              ! dawDone && ! dawInput && (matching() || ! live || dawSide), false);
+        // Receiving audio is not finishing the side's 100 accepted intervals.
+        step (named ("%1 audio"), input (signal, true), appDone || (ready && signal && state.appTicks == 100),
+              ! appDone && ! signal && live && ! dawSide && ! state.matchPaused, false,
+              matching() && signal && ! appDone);
+        step (tr ("DAW audio"), input (dawInput, false), dawDone || (ready && dawInput && state.dawTicks == 100),
+              ! dawDone && ! dawInput && (matching() || ! live || dawSide), false,
+              matching() && dawInput && ! dawDone);
         step (tr ("Level match"), level, ready && live && ! limited,
               limited || (matching() && live && (dawInput || dawDone) && (signal || appDone)), limited);
     }
