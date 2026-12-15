@@ -114,7 +114,7 @@ static bool recoveredOutput (unsigned why, bool changedPair)
 
 // Through the actual U07Q provider, with independent synthetic A, B and M.
 // M's deliberately altered level below isn't a compressor emulation.
-static bool toneCrossing (bool hostZero, float scaleM)
+static bool toneCrossing (bool hostZero, float scaleM, bool legacy = false, bool bLeak = false)
 {
     using namespace hypha;
     using namespace hypha::u07q;
@@ -166,7 +166,7 @@ static bool toneCrossing (bool hostZero, float scaleM)
             std::memcpy (&bits, &left[24], sizeof bits);
             std::cout << "Sine index 24, PRE table 4120, overlap 4632: " << left[24]
                       << " bits " << std::hex << bits << std::dec << '\n';
-            if (hostZero) left[24] = right[24] = 0.f;
+            if (hostZero) { left[24] = 0.f; right[24] = -0.f; }
         }
         for (int frame = 0; frame < 512; ++frame)
         {
@@ -192,15 +192,30 @@ static bool toneCrossing (bool hostZero, float scaleM)
     for (std::size_t i = 0; i < count; ++i)
         if (m[i] != a[i] * scaleM) return false;
     if (scaleM != 1.f && m[2 * (crossing - 1)] == a[2 * (crossing - 1)]) return false;
-    TapAudit audit;
-    const auto verdict = concludeWithAudit (session.get(), owner, a.data(), b.data(), a.size(),
-        origin, origin + static_cast<std::int64_t> (a.size() / 2), &audit);
-    std::cout << "hostZero=" << hostZero << " M scale=" << scaleM << " verdict=" << +verdict
-              << " A/B state=" << audit.state << ", frame=" << audit.frame
-              << ", channel=" << audit.channel << ", zeroSignChanges=" << audit.zeroSignChanges << '\n';
-    return audit.zeroSignChanges == 0 && (hostZero
-        ? verdict == 0 && audit.state == 3 && audit.frame == crossing && audit.channel == 0
-        : verdict == 1 && audit.state == 4);
+    if (bLeak) b[1] = 1e-7f; // a real B rejection, before the A tone
+    TinyTapAudit info;
+    auto& audit = info.taps;
+    const auto end = origin + static_cast<std::int64_t> (a.size() / 2);
+    const auto verdict = legacy
+        ? concludeWithAudit (session.get(), owner, a.data(), b.data(), a.size(), origin, end, &audit)
+        : concludeWithTinyAudit (session.get(), owner, a.data(), b.data(), a.size(), origin, end, &info);
+    std::cout << "hostZero=" << hostZero << " legacy=" << legacy << " B leak=" << bLeak
+              << " M scale=" << scaleM << " verdict=" << +verdict << " A/B state=" << audit.state
+              << ", frame=" << audit.frame << ", channel=" << audit.channel
+              << ", zeroSignChanges=" << audit.zeroSignChanges << ", tinyFlushCount=" << info.tinyFlushCount
+              << ", first=" << info.tinyFlushFirstFrame << '/' << info.tinyFlushFirstChannel << '\n';
+    if (audit.zeroSignChanges != 0) return false;
+    if (hostZero && ! legacy)
+    {
+        if (info.tinyFlushCount != 2 || info.tinyFlushFirstFrame != crossing || info.tinyFlushFirstChannel != 0)
+            return false;
+    }
+    else if (info.tinyFlushCount || info.tinyFlushFirstFrame || info.tinyFlushFirstChannel) return false;
+    if (bLeak) return verdict == 0 && audit.state == 2 && audit.frame == 0 && audit.channel == 1;
+    if (legacy && hostZero)
+        return verdict == 0 && audit.state == 3 && audit.frame == crossing && audit.channel == 0;
+    if (scaleM >= 10.f) return verdict == 0 && audit.state == 4; // A matches but M still rejects excessive gain
+    return verdict == 1 && audit.state == 4;
 }
 
 // Exercise the actual DLL/dylib and Rust ABI without a host or an audio device.
@@ -229,6 +244,14 @@ int main()
         || audit.state || audit.frame || audit.channel || audit.zeroSignChanges) return 6;
     if (concludeWithAudit (session.get(), owner, nullptr, nullptr, 0, 0, 0, nullptr) != 0
         || api.conclude (session.get(), owner, nullptr, nullptr, 0, 0, 0) != 0) return 7;
+    TinyTapAudit tiny {{4, 9, 1, 2}, 31, 30, 1};
+    if (concludeWithTinyAudit (session.get(), owner, nullptr, nullptr, 0, 0, 0, &tiny) != 0
+        || tiny.taps.state || tiny.taps.frame || tiny.taps.channel || tiny.taps.zeroSignChanges
+        || tiny.tinyFlushCount || tiny.tinyFlushFirstFrame || tiny.tinyFlushFirstChannel) return 11;
+    tiny.tinyFlushCount = 7;
+    if (concludeWithAudit (session.get(), owner, nullptr, nullptr, 0, 0, 0, &tiny.taps) != 0
+        || tiny.tinyFlushCount != 7) return 12; // an old audit must not overwrite a following word
+    if (concludeWithTinyAudit (session.get(), owner, nullptr, nullptr, 0, 0, 0, nullptr) != 0) return 13;
     api.trial_stop (owner);
     // First writer wins, including the metadata. No sleep or simulated
     // callback identifiers. Join both writers before inspecting the record.
@@ -256,5 +279,7 @@ int main()
     if (! recoveredOutput (14, true)) return 40;
     if (! recoveredOutput (1, true)) return 41; // A7: generic revocation, not a resumable host interruption
     if (! toneCrossing (false, 1.f) || ! toneCrossing (false, .5f) || ! toneCrossing (true, 1.f)) return 42;
+    if (! toneCrossing (true, .5f) || ! toneCrossing (true, 1.f, true)
+        || ! toneCrossing (true, 1.f, false, true) || ! toneCrossing (true, 32.f)) return 43;
     return 0;
 }

@@ -260,7 +260,8 @@ impl Session {
         b: &[f32],
         first: i64,
         end: i64,
-        audit: &mut TapAudit,
+        audit: &mut TinyTapAudit,
+        count_tiny_flush: bool,
     ) -> Option<u8> {
         let take = self.take.take()?;
         let capture = take.capture?;
@@ -300,7 +301,7 @@ impl Session {
             return None;
         }
         let mut bins = [0usize; 2];
-        audit.state = 1;
+        audit.taps.state = 1;
         if end <= first
             || first > span.start
             || end < span.end
@@ -311,7 +312,7 @@ impl Session {
             return None;
         }
         let start = usize::try_from(written.range().0.position.checked_sub(first)?).ok()?;
-        audit.compare(a, b, reference, channels, start)?;
+        audit.compare(a, b, reference, channels, start, count_tiny_flush)?;
         let rate = capture.sample_rate_hz();
         let peak = |samples: &[f32]| samples.iter().fold(0.0_f32, |p, x| p.max(x.abs()));
         let gain = 20. * (peak(pcm) / peak(reference)).log10();

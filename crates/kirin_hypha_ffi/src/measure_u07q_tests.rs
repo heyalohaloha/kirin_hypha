@@ -225,7 +225,8 @@ fn seven_fresh_presses_and_independent_taps_are_required() {
                 if leak {
                     b[512] = 0.01;
                 }
-                let verdict = kirin_u07q_conclude(
+                let mut audit = TinyTapAudit::default();
+                let verdict = kirin_u07q_conclude_with_tiny_audit(
                     session,
                     owner,
                     a.as_ptr(),
@@ -233,7 +234,9 @@ fn seven_fresh_presses_and_independent_taps_are_required() {
                     a.len(),
                     origin,
                     origin + a.len() as i64,
+                    &mut audit,
                 );
+                assert_eq!(audit.tiny_flush_count, 0);
                 kirin_hypha_signal_trial_destroy(owner);
                 if leak {
                     assert_eq!(verdict, 0);

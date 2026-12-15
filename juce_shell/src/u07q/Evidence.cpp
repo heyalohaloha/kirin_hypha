@@ -306,16 +306,17 @@ int Controller::Report::write()
         data->setProperty (juce::String (name) + "_sha256", juce::SHA256 (file).toHexString());
     }
     int verdict = 0;
-    TapAudit audit;
+    TinyTapAudit tinyAudit;
+    const auto& audit = tinyAudit.taps;
     data->setProperty ("tap_inputs_saved", saved);
     data->setProperty ("conclude_called", false);
     if (saved && wrote && cleared && started && ! run.failed.load() && first < end
         && run.releasedAt.load() != 0 && run.muteEnd.load() != 0 && static_cast<Word> (end) >= run.muteEnd.load())
     {
         data->setProperty ("conclude_called", true);
-        verdict = concludeWithAudit (session.get(), run.owner.get(), run.a.pcm.data() + (first - a) * channels,
+        verdict = concludeWithTinyAudit (session.get(), run.owner.get(), run.a.pcm.data() + (first - a) * channels,
             run.b.pcm.data() + (first - b) * channels, static_cast<std::size_t> (end - first) * channels,
-            first, end, &audit);
+            first, end, &tinyAudit);
         static constexpr const char* states[] { "not reached", "invalid span", "B not silent",
                                                 "A mismatch", "taps match" };
         data->setProperty ("tap_check", audit.state < 5 ? states[audit.state] : "unknown");
@@ -323,6 +324,12 @@ int Controller::Report::write()
         {
             data->setProperty ("tap_overlap_first_frame", juce::int64 (first));
             data->setProperty ("a_zero_sign_changes", juce::int64 (audit.zeroSignChanges));
+            data->setProperty ("a_tiny_flush_count", juce::int64 (tinyAudit.tinyFlushCount));
+            if (tinyAudit.tinyFlushCount != 0)
+            {
+                data->setProperty ("a_tiny_flush_first_frame_from_overlap_0", juce::int64 (tinyAudit.tinyFlushFirstFrame));
+                data->setProperty ("a_tiny_flush_first_channel_0", juce::int64 (tinyAudit.tinyFlushFirstChannel));
+            }
         }
         if (audit.state == 2 || audit.state == 3)
         {

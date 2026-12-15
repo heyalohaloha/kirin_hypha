@@ -29,6 +29,12 @@ struct TapAudit
     Word state = 0, frame = 0, channel = 0, zeroSignChanges = 0;
 };
 static_assert (sizeof (TapAudit) == 4 * sizeof (Word));
+struct TinyTapAudit
+{
+    TapAudit taps;
+    Word tinyFlushCount = 0, tinyFlushFirstFrame = 0, tinyFlushFirstChannel = 0;
+};
+static_assert (sizeof (TinyTapAudit) == 7 * sizeof (Word));
 extern "C" {
 Session* kirin_u07q_create (const std::uint8_t*, std::size_t, Word, Word, Word, Word, Word);
 KirinSignalTrialOwner* kirin_u07q_prepare (Session*, Word);
@@ -37,6 +43,8 @@ std::uint8_t kirin_u07q_conclude (Session*, KirinSignalTrialOwner*, const float*
                                  std::size_t, std::int64_t, std::int64_t);
 std::uint8_t kirin_u07q_conclude_with_audit (Session*, KirinSignalTrialOwner*, const float*, const float*,
                                             std::size_t, std::int64_t, std::int64_t, TapAudit*);
+std::uint8_t kirin_u07q_conclude_with_tiny_audit (Session*, KirinSignalTrialOwner*, const float*, const float*,
+                                                 std::size_t, std::int64_t, std::int64_t, TinyTapAudit*);
 std::uint8_t kirin_u07q_pre_stop_ack (const KirinSignalTrialOwner*);
 void kirin_u07q_destroy (Session*);
 }
@@ -68,6 +76,7 @@ struct Api
 extern U07Q_API const Api api;
 // A separate symbol prevents a new client from indexing past an old API table.
 extern U07Q_API decltype (&kirin_u07q_conclude_with_audit) const concludeWithAudit;
+extern U07Q_API decltype (&kirin_u07q_conclude_with_tiny_audit) const concludeWithTinyAudit;
 extern U07Q_API decltype (&kirin_u07q_pre_stop_ack) const interruptedPreStopAck;
 
 enum Side : unsigned { pre, post, tapA, tapB, count };
