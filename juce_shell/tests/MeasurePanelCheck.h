@@ -52,15 +52,18 @@ inline void verifyMeasureLocalWriter()
     KIRIN_REQUIRE (writeAutoTo (autoPath) == KIRIN_MEASURE_FILE_WRITTEN);
     KIRIN_REQUIRE (writeAutoTo (autoPath) == 0 && ! autoPath.withFileExtension ("json").exists());
     KIRIN_REQUIRE (autoPath.loadFileAsString() == autoSample && autoCsv.loadFileAsString() == csv);
+    // native_path_budget.test.mjs forbids replaceWithText in owned tests: write new fixtures with one stream.
+    const auto writeNew = [] (const juce::File& f, const juce::String& text)
+    { juce::FileOutputStream s (f); return ! f.getSize() && s.openedOk() && s.writeText (text, false, false, "\n") && (s.flush(), s.getStatus().wasOk()); };
     auto blocked = dir.getChildFile ("existing-csv.hyphameasure");
     auto blockedCsv = blocked.withFileExtension ("csv");
-    KIRIN_REQUIRE (blockedCsv.replaceWithText ("existing companion"));
+    KIRIN_REQUIRE (writeNew (blockedCsv, "existing companion"));
     KIRIN_REQUIRE (writeAutoTo (blocked) == 0 && ! blocked.exists());
     KIRIN_REQUIRE (blockedCsv.loadFileAsString() == "existing companion");
     // The validly named CSV companion alone is never an alternate result.
     auto unlinkedResult = dir.getChildFile ("missing-with-csv.hyphameasure");
     auto unlinkedCsv = unlinkedResult.withFileExtension ("csv");
-    KIRIN_REQUIRE (unlinkedCsv.replaceWithText (csv, false, false, "\n"));
+    KIRIN_REQUIRE (writeNew (unlinkedCsv, csv));
     KIRIN_REQUIRE (juce::String (measure_file::writeNotice (KIRIN_MEASURE_FILE_JSON_ONLY, true))
                    == "JSON saved. CSV could not be saved.");
 
