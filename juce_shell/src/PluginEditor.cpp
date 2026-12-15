@@ -116,7 +116,7 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     };
    #endif
     scaleRoot.addAndMakeVisible (observatoryView);
-
+    configureMeasureSavedNotice();
     scaleRoot.addAndMakeVisible (led);
     observatoryView.onLoudnessChange = [this] (bool shortTerm)
     {
@@ -446,8 +446,6 @@ void KirinHyphaEditor::layoutBodyAndFeedback()
    #endif
     const auto stripBounds = observatoryView.statusStripBounds();
     feedbackStrip.setBounds ((automaticPairNotice && nowSecs() < toastUntil) ? stripBounds.withTop (juce::jmin (stripBounds.getY(), stripBounds.getBottom() - 20)) : feedbackStrip.boundsFor (stripBounds));
-   #if ! KIRIN_HYPHA_PRE_DISPLAY
-   #endif
     feedbackStrip.setVisible (shown);
     // Raise the strip only when a visible body has overtaken it.
     if (shown)
@@ -461,6 +459,7 @@ void KirinHyphaEditor::layoutBodyAndFeedback()
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     placeReferenceStatus();
    #endif
+    layoutMeasureSavedNotice();
 }
 
 #if ! KIRIN_HYPHA_PRE_DISPLAY

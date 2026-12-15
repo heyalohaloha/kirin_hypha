@@ -150,6 +150,7 @@ void KirinHyphaEditor::timerCallback()
         observatoryView.clearMeasureAbPresentation();
         observatoryView.setMeasureFilePresentation (0);
         if (measureFileRequest != 0) cancelMeasureResultFile();
+        measureSavedNotice.clear();
         return;
     }
     if (! isPost)
@@ -168,6 +169,7 @@ void KirinHyphaEditor::timerCallback()
     if (measureShown) observatoryView.restoreMeasureMode (processorRef.measureModePreference());
     const bool measureMayDisclose = measureShown && ! informationBlockedByBlind();
     observatoryView.setMeasureDisclosureBlocked (measureShown && ! measureMayDisclose);
+    layoutMeasureSavedNotice();
     observatoryView.syncProductPanel (measureMayDisclose);
     if (measureMayDisclose && isPost)
         observatoryView.setMeasurePath (processorRef.heartbeatLive(), processorRef.isPlaying(),

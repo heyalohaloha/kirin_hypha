@@ -392,6 +392,16 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
         ${MAIN_SRC})
 
     target_compile_definitions(${TARGET} PRIVATE KIRIN_HYPHA_GUIDE_TRANSPORT=1)
+    if(APPLE)
+        # Keep JUCE's .mm units on CXX; Clang selects ObjC++ from this bridge's suffix.
+        target_sources(${TARGET} PRIVATE src/HyphaMeasureOpenMac.mm)
+        target_link_libraries(${TARGET} PRIVATE "-framework AppKit")
+    else()
+        target_sources(${TARGET} PRIVATE src/HyphaMeasureOpenDesktop.cpp)
+        if(WIN32)
+            target_link_libraries(${TARGET} PRIVATE shell32 shlwapi)
+        endif()
+    endif()
     hypha_add_update_checking(${TARGET})
     target_link_libraries(${TARGET} PRIVATE juce::juce_cryptography)
 
