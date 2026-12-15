@@ -10,6 +10,7 @@
 #include "JapanesePhraseContract.h"
 #include "KeepPreparationNoticeContract.h"
 #include "AnalysisSlotOwnersContract.h"
+#include "ReferenceHeaderFitTest.h"
 #include "../src/HyphaComparisonPresentation.h"
 #include "../src/HyphaHoverHelpPreference.h"
 #include "../src/HyphaJapaneseCatalog.h"
@@ -212,6 +213,11 @@ inline void verifyWidths()
         {
             const auto english = utf8 (section.entries[index].english);
             const auto translation = utf8 (section.entries[index].japanese);
+            if (english == "OPEN REFERENCE")
+            {
+                reference_text_repairs::verifyOpenReferenceFits(); // adaptive action: actual bounds, not the fixed status cap
+                continue;
+            }
             if (translation.containsChar ('\n'))
                 continue;
             const auto width = japaneseFont.getStringWidthFloat (translation);
