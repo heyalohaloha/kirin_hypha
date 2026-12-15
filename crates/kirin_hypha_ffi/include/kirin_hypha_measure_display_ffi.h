@@ -83,6 +83,7 @@ uint8_t kirin_hypha_measure_ab_response_view(const KirinMeasureDisplayOwner *own
 #define KIRIN_MEASURE_FILE_STALE 0u
 #define KIRIN_MEASURE_FILE_WRITTEN 1u
 #define KIRIN_MEASURE_FILE_IO_FAILED 2u
+#define KIRIN_MEASURE_FILE_JSON_ONLY 3u /* AUTO only; CSV was not published. */
 typedef uint8_t (*KirinMeasureLocalWriter)(void *destination, const uint8_t *bytes, size_t len);
 uint64_t kirin_hypha_measure_file_presentation(KirinMeasureDisplayOwner *owner);
 uint64_t kirin_hypha_measure_file_presentation_for_mode(KirinMeasureDisplayOwner *owner, uint8_t mode);

@@ -60,6 +60,8 @@ mod sound_result;
 pub(crate) use sound_result::SoundHost;
 #[path = "measure_display_file_ffi.rs"]
 mod file_ffi;
+#[path = "measure_display_auto_file.rs"]
+mod auto_file;
 pub use cancel::LocalMeasureCancellation;
 type TerminalResult = Result<Box<MeasureDocument>, RunFailure>;
 type PendingResult = (MeasureTicket, Receiver<TerminalResult>, Arc<AtomicBool>);
@@ -116,6 +118,7 @@ impl MeasureCompletion {
 pub struct KirinMeasureDisplayOwner {
     adapter: MeasureResultAdapter,
     files: MeasureFileRequests,
+    auto_file: auto_file::AutoFile,
     ab_slots: ab::AbViewState,
     pending: Option<PendingResult>,
     sound_key: Option<(std::time::Instant, u64, u64)>,

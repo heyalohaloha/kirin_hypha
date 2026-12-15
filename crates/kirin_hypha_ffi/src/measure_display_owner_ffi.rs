@@ -9,6 +9,7 @@ pub extern "C" fn kirin_hypha_measure_display_owner_create() -> *mut KirinMeasur
             Box::into_raw(Box::new(KirinMeasureDisplayOwner {
                 adapter,
                 files: MeasureFileRequests::default(),
+                auto_file: Default::default(),
                 ab_slots: Default::default(),
                 pending: None,
                 sound_key: None,

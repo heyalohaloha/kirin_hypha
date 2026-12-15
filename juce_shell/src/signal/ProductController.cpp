@@ -1,6 +1,8 @@
 #include "../PluginProcessor.h"
 #include "HostBuffer.h"
 #include "ProductLevelSeries.h"
+#include "ProductFile.h"
+#include <set>
 #include "ProductToneGroup.h"
 #include "ProductStereoSeries.h"
 #include "ProductMeasurementSeries.h"
@@ -85,6 +87,9 @@ bool sameSelection (const hypha::measure_face::SignalSelection& a, const hypha::
     return true;
 }
 #include "ProductStaticSeries.h"
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+ #include "ProductAutoExport.h"
+#endif
 }
 void KirinHyphaProcessorBase::serviceProductSignal()
 {
@@ -172,6 +177,12 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             signal.status = result.status;
             result.revision = ++productSnapshotRevision;
             hypha::signal_product::measured::reportTrends (result, point.kind, exposeStaticSeries);
+           #if ! KIRIN_HYPHA_PRE_DISPLAY
+            auto file = takeFilePart (signalMeasureCallback.fileSerial());
+            if (kirin_hypha_auto_accept (measureDisplayOwner, file.release(), point.session, point.ordinal,
+                    point.run, point.plan, point.generation, point.receipt, point.finished) && point.finished)
+                freezeAutoFile (measureDisplayOwner, result, false);
+           #endif
         }
         return;
     }
@@ -279,6 +290,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             result.stage = Stage::complete;
             if (! productPlan->origin.valid() || ! result.lookup (productPlan->origin))
             {
+                result.fileToken = 0;
                 result.run = point.run;
                 result.points = { { observed, point.value, point.low, point.high, true, true, false, varying } };
                 result.measured = result.decided = 1;
@@ -314,6 +326,16 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             return;
         }
     }
+   #if ! KIRIN_HYPHA_PRE_DISPLAY
+    // A brief handoff with no active lease is not evidence of a stop.
+    const bool explicitStop = signalMeasureCallback.takeFileStop();
+    if (result.measured && ! result.fileToken && (explicitStop || state.revoked || ! valid
+        || (present && ! state.started && state.stage == 1 && state.generation != result.run)))
+    {
+        freezeAutoFile (measureDisplayOwner, result, true);
+        if (result.fileToken) result.revision = ++productSnapshotRevision;
+    }
+   #endif
     if (valid && result.stage == Stage::stopped && result.status.startsWith ("PARTIAL ")
         && (! present || (! state.started && ! state.revoked))) return;
     if (valid && result.stage == Stage::complete && (! present || (! state.started && ! state.revoked))) return;
@@ -384,8 +406,22 @@ bool KirinHyphaProcessorBase::requestProductMeasurement (const hypha::measure_fa
         || (! request.automatic && (! request.signal || ! productPlan || productPlan->passive()
                                    || ! sameSelection (*request.signal, *productPlan)))
         || (request.automatic && request.signal)) return false;
+   #if ! KIRIN_HYPHA_PRE_DISPLAY
+    hypha::signal_product::Status before {};
+    const bool first = request.automatic && signalMeasureCallback.inspectCurrent (before)
+        && before.stage == 1 && before.generation == request.generation;
+   #endif
     if (! handleSignalUserAction (hypha::signal_measure::NativeCallback::UserAction::start, request.generation))
         return false;
+   #if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (first)
+    {
+        signalMeasureCallback.takeFileStop();
+        const auto name = pairName();
+        hypha::signal_product::kirin_hypha_auto_begin (measureDisplayOwner, request.generation,
+                                                       name.toRawUTF8(), name.getNumBytesAsUTF8());
+    }
+   #endif
     productRequested = request.generation;
     auto& result = productSnapshot.automatic;
     const bool replay = ! request.automatic && productPlan && productPlan->origin.valid()
@@ -413,7 +449,8 @@ bool KirinHyphaProcessorBase::readProductSnapshots (
 {
     if (! messageThread() || role != Role::Post
         || (productReadRevision == productSnapshot.automatic.revision
-            && (automatic.revision == productReadRevision || ! productSnapshot.automatic.status.startsWith ("PRESS "))))
+            && (automatic.revision == productReadRevision || (! productSnapshot.automatic.fileToken
+                && ! productSnapshot.automatic.status.startsWith ("PRESS ")))))
         return false;
     automatic = productSnapshot.automatic;
     hypha::signal_product::resultLinks (automatic, productSnapshot.upperBounds, exposeStaticSeries);

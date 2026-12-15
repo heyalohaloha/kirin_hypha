@@ -1,10 +1,10 @@
 //! Immutable, non-RT AUTO v2 export. Capture authority never crosses this boundary.
-use super::{Advance, AutoSession, Cell, Observation, PointId, RunContext};
-use crate::measure_export::MAX_LOCAL_JSON_BYTES;
+use super::{Advance, AutoSession, Cell, Id, Observation, PointId, RunContext};
+#[path = "measure_auto_file.rs"]
+pub mod file;
 use crate::measure_presentation::repeats::subtraction_roundoff;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fmt::Write};
+use std::collections::BTreeMap;
 
 #[derive(Serialize)]
 struct Snapshot<'a> {
@@ -28,48 +28,18 @@ pub struct Comparison<'a> {
 }
 impl AutoSession {
     pub fn export(&self) -> Option<Export> {
-        if self.completed.is_empty() || !matches!(self.state, Advance::Stopped | Advance::Complete)
-        {
+        if self.completed.is_empty() || !matches!(self.state, Advance::Stopped | Advance::Complete) {
             return None;
         }
-        let json = serde_json::to_vec(&Snapshot {
+        let snapshot = Snapshot {
             schema: "hypha.auto.v2",
             context: &self.context,
             plan: &self.queue,
             completed: &self.completed,
             unavailable: &self.unavailable,
             stopped: self.state == Advance::Stopped,
-        })
-        .ok()?;
-        if json.len() > MAX_LOCAL_JSON_BYTES {
-            return None;
-        }
-        let identity = format!(
-            "hypha.auto.v2:{}:{}:{:x}",
-            self.context.hypha_version,
-            self.context.run,
-            Sha256::digest(&json)
-        );
-        let mut csv =
-            String::from("identity,ordinal,plan,frequency_hz,level_cdbfs,take,receipt,gain_db\r\n");
-        for (ordinal, o) in &self.completed {
-            for (i, (id, value)) in o.receipts.iter().zip(&o.values).enumerate() {
-                write!(
-                    csv,
-                    "{identity},{ordinal},{},{},{},{},{id},{value}\r\n",
-                    o.recipe.plan,
-                    o.recipe.actual_hz,
-                    o.recipe.level_cdbfs,
-                    i + 1
-                )
-                .ok()?;
-            }
-        }
-        Some(Export {
-            json,
-            csv,
-            png_identity: ("Hypha-Result", identity),
-        })
+        };
+        file::encode(snapshot, "", 0, &BTreeMap::new(), &[])
     }
     pub fn comparison<'a>(
         &'a self,
@@ -172,5 +142,328 @@ impl Export {
         output.extend_from_slice(&png_crc(&chunk).to_be_bytes());
         output.extend_from_slice(&encoded[at..]);
         Some(output)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::*, file::*};
+    use crate::measure_export::{Plan, SignalKind, Source};
+    use crate::measure_presentation::MeasureState;
+    use crate::measure_probe_signal::program::resolve_cell;
+    use crate::measure_result_owner::{MeasureResultOwner, MeasureRunContext};
+    use serde_json::Value;
+
+    fn id(x: u64) -> Id {
+        Id::new(x).unwrap()
+    }
+    fn session(run: u64) -> AutoSession {
+        let source = MeasureRunContext {
+            project_hash: "fixture-project".into(),
+            pre_instance_id: "fixture-pre".into(),
+            post_instance_id: "fixture-post".into(),
+            wrapper: Wrapper::Vst3,
+            sample_rate_hz: 48000,
+            buffer_frames: 128,
+            source: Source::Signal,
+            plan: Plan {
+                id: "safety-91".into(),
+                signal: Some(SignalKind::Sweep),
+                seed: None,
+                levels_dbfs: vec![-60.],
+                frequencies_hz: vec![],
+                step_frames: vec![],
+                sync_prefix: None,
+                duration_samples: 9600,
+                repeats: 1,
+                delay_samples: None,
+                calibration_id: None,
+            },
+        };
+        let ticket = MeasureResultOwner::new().unwrap().begin(source.clone()).unwrap();
+        begin_auto(RunContext {
+            ticket,
+            run: id(run),
+            pair_epoch: id(101),
+            project_hash: source.project_hash,
+            pre_instance_id: source.pre_instance_id,
+            post_instance_id: source.post_instance_id,
+            os: "test-os".into(),
+            daw_version: "test-version".into(),
+            host: "test-host".into(),
+            hypha_version: "1.1.60".into(),
+            wrapper: source.wrapper,
+            sample_rate: source.sample_rate_hz,
+            buffer_frames: source.buffer_frames,
+            calibration: None,
+            delay_samples: 4.,
+        })
+        .unwrap()
+    }
+    // Use real bounded recipe definitions but anonymous numerical observations.
+    fn accept(s: &mut AutoSession, first: u64) -> Receipt {
+        let run = s.context.run;
+        let r = resolve_cell(s.next_cell().unwrap(), 48000, id(91), run.get(), 0.)
+            .unwrap()
+            .recipe;
+        let ticket = s.next_recipe(r.clone()).unwrap();
+        let ordinal = ticket.point.ordinal;
+        let takes: Vec<_> = (0..r.cell.repeats())
+            .map(|j| GridGainTake {
+                receipt: id(first + j as u64),
+                gain_db: 0.0,
+            })
+            .collect();
+        let evidence = takes
+            .iter()
+            .map(|t| CaptureProof {
+                point: ticket.point,
+                receipt: t.receipt,
+                plan: r.plan,
+                digest: r.program_digest,
+                first: 1_000_000 * t.receipt.get() as i64,
+                epoch: id(33),
+                clock: id(90),
+                frames: r.frames,
+            })
+            .collect();
+        let last_take = takes.last().unwrap().receipt.get();
+        assert_ne!(
+            s.accept(ObservedMetrics {
+                ticket,
+                owner: s.context.ticket,
+                qualified: true,
+                takes,
+                evidence
+            }),
+            Advance::Rejected
+        );
+        Receipt {
+            session: run.get(),
+            ordinal,
+            plan_id: 91,
+            pair_epoch: 101,
+            stage_run: last_take + 45,
+            last_take,
+            digest: r.program_digest,
+            kind: 10,
+            qualifier: 0,
+            limited_floor: false,
+            lag_samples: vec![4.; 3],
+            sweep_alignment_samples: None,
+            measured: s.completed.len() as u32,
+            missing: s.unavailable.len() as u32,
+            total: s.queue.len() as u32,
+            finished: s.state == Advance::Complete,
+            metrics: vec![Metric {
+                name: "loopback",
+                unit: "samples",
+                value: Some(4.),
+                spread: None,
+                range: None,
+                basis: "raw",
+                state: MeasureState::Measured,
+            }],
+        }
+    }
+    #[test]
+    fn stopped_only_exports_accepted_rows_and_keeps_the_original_run() {
+        let mut s = session(21);
+        let mut cursor = Cursor::default();
+        assert!(cursor.collect(&s).is_none());
+        accept(&mut s, 1);
+        let mut point = accept(&mut s, 2);
+        let gap = s.next_cell().unwrap();
+        assert_eq!(
+            s.unavailable_before_prepare(gap, "no witness".into()),
+            Advance::More
+        );
+        point.missing = 1;
+        let part = cursor.collect(&s).unwrap();
+        assert!(cursor.collect(&s).is_none());
+        let mut file = part.begin().unwrap();
+        file.append(part, point).unwrap();
+        assert!(!file.can_present(21, false));
+        assert!(!file.can_present(22, true));
+        assert!(file.can_present(21, true));
+        s.context.project_hash = "later-project".into();
+        let data = file.export("試験の組, =1", 1, &[]).unwrap();
+        let doc: Value = serde_json::from_slice(&data.json).unwrap();
+        assert_eq!(doc["schema"], "hypha.auto.v2");
+        assert_eq!(doc["context"]["run"], 21);
+        assert_eq!(doc["context"]["project_hash"], "fixture-project");
+        assert_eq!(doc["context"]["pre_instance_id"], "fixture-pre");
+        assert_eq!(doc["context"]["post_instance_id"], "fixture-post");
+        assert!(doc["context"].get("ticket").is_none());
+        assert_eq!(doc["pair_name"], "試験の組, =1");
+        assert_eq!(doc["reports"]["2"]["stage_run"], 49);
+        assert_eq!(doc["reports"]["2"]["last_take"], 4);
+        assert_eq!(doc["stopped"], true);
+        assert_eq!(doc["completed"].as_object().unwrap().len(), 2);
+        assert_eq!(doc["unavailable"]["3"], "no witness");
+        assert_eq!(doc["states"][2], "not_measured");
+        assert_eq!(doc["states"][3], "not_measured");
+        assert!(!data.csv.contains("試験"));
+        assert!(data.csv.lines().all(|line| line.split(',').count() == 24));
+        assert!(data
+            .csv
+            .lines()
+            .skip(1)
+            .all(|line| line.starts_with(&data.png_identity.1)));
+        assert!(data.csv.contains(",0,measured,capture_gain,dB,0,"));
+        assert!(data.csv.contains(",3,,,,,,,not_measured,"));
+        assert!(!data.csv.contains("later-project"));
+        assert!(file.export("no time", 0, &[]).is_none());
+        assert!(s.export().is_none());
+        s.stop();
+        assert!(s.export().is_some());
+    }
+    #[test]
+    fn reject_cross_run_skipped_or_changed_receipt() {
+        for n in 0..7 {
+            let mut s = session(21);
+            accept(&mut s, 1);
+            let mut point = accept(&mut s, 2);
+            let part = Cursor::default().collect(&s).unwrap();
+            let mut file = part.begin().unwrap();
+            match n {
+                0 => point.last_take += 1,
+                1 => point.pair_epoch += 1,
+                2 => point.plan_id += 1,
+                3 => point.session += 1,
+                4 => point.digest[0] ^= 1,
+                5 => point.finished = true,
+                _ => point.total += 1,
+            }
+            assert!(file.append(part, point).is_none());
+            assert!(!file.can_present(21, true));
+        }
+    }
+    #[test]
+    fn grid_reports_are_incremental_and_keep_the_whole_frequency_axis() {
+        // A single action; no audio. 31 frequencies × 11 target levels.
+        // Use the resolved frequency and the original identity on every receipt.
+        let mut s = session(37);
+        let mut cursor = Cursor::default();
+        accept(&mut s, 1);
+        let mut first = accept(&mut s, 2);
+        while let Some(cell @ Cell::Single(Family::Sweep | Family::Pink)) = s.next_cell() {
+            assert_eq!(
+                s.unavailable_before_prepare(cell, "fixture gap".into()),
+                Advance::More
+            );
+        }
+        first.missing = s.unavailable.len() as u32;
+        let part = cursor.collect(&s).unwrap();
+        let mut file = part.begin().unwrap();
+        file.append(part, first).unwrap();
+        let mut count = 0;
+        while let Some(Cell::Gain(..)) = s.next_cell() {
+            let mut point = accept(&mut s, 5 + 3 * count);
+            point.kind = 11;
+            point.metrics = vec![Metric {
+                name: "gain",
+                unit: "dB",
+                value: Some(0.),
+                spread: Some(0.),
+                range: None,
+                basis: "aligned",
+                state: MeasureState::Measured,
+            }];
+            count += 1;
+            if count == 341 {
+                while let Some(cell) = s.next_cell() {
+                    assert_ne!(
+                        s.unavailable_before_prepare(cell, "fixture gap".into()),
+                        Advance::Rejected
+                    );
+                }
+                point.finished = true;
+                point.total = s.counts().1 as u32;
+                point.missing = point.total - point.measured;
+            }
+            file.append(cursor.collect(&s).unwrap(), point).unwrap();
+        }
+        assert_eq!(count, 341);
+        assert!(file.can_present(37, false));
+        let saved = file.export("grid fixture", 1, &[]).unwrap();
+        let doc: Value = serde_json::from_slice(&saved.json).unwrap();
+        assert_eq!(doc["completed"].as_object().unwrap().len(), 343);
+        assert_eq!(doc["reports"].as_object().unwrap().len(), 342);
+        assert_eq!(doc["reports"]["345"]["last_take"], 1027);
+        assert_eq!(doc["states"][2], "not_measured");
+        assert_eq!(doc["states"][344], "measured");
+        assert_eq!(doc["states"][345], "not_measured");
+        assert_eq!(
+            saved
+                .csv
+                .lines()
+                .filter(|line| line.contains(",measured,gain,dB,0,0,aligned,"))
+                .count(),
+            341
+        );
+    }
+
+    #[test]
+    fn finished_with_gaps_includes_only_the_original_series() {
+        let mut s = session(34);
+        let mut cursor = Cursor::default();
+        accept(&mut s, 5);
+        let first = accept(&mut s, 6);
+        let part = cursor.collect(&s).unwrap();
+        let mut file = part.begin().unwrap();
+        file.append(part, first).unwrap();
+        let mut end = accept(&mut s, 9);
+        while let Some(cell) = s.next_cell() {
+            assert_ne!(
+                s.unavailable_before_prepare(cell, "fixture gap".into()),
+                Advance::Rejected
+            );
+        }
+        assert_eq!(s.state, Advance::Complete);
+        end.finished = true;
+        end.total = s.counts().1 as u32;
+        end.missing = end.total - end.measured;
+        end.kind = 23;
+        end.limited_floor = true;
+        end.metrics.clear();
+        let p = cursor.collect(&s).unwrap();
+        assert!(p.begin().is_none());
+        file.append(p, end).unwrap();
+        assert!(file.can_present(34, false));
+        assert!(!file.can_present(34, true));
+        let mut line = Curve {
+            ordinal: 3,
+            plan_id: 91,
+            trial: 11,
+            row: None,
+            reference: "H1".into(),
+            band: "L".into(),
+            unit: "dB".into(),
+            delta_unit: None,
+            axis: "Hz",
+            basis: "raw",
+            bins: vec![Bin {
+                x: 1000.,
+                pre: None,
+                post: None,
+                delta: None,
+                low: None,
+                high: None,
+                state: MeasureState::LowCoherence,
+                reason: "LOW COHERENCE".into(),
+            }],
+        };
+        let export = file.export("fixture", 1, std::slice::from_ref(&line)).unwrap();
+        assert!(export.csv.lines().all(|line| line.split(',').count() == 24));
+        assert!(export.csv.contains(",low_coherence,plot,dB,,,raw,1,1000,,,,,"));
+        let json: Value = serde_json::from_slice(&export.json).unwrap();
+        assert_eq!(json["stopped"], false);
+        assert_eq!(json["reports"]["3"]["control_state"], "verified_digital_zero");
+        assert!(export.csv.contains(",verified_digital_zero,control,,,,"));
+        assert!(export.csv.contains(",1000,,,,,,Hz,,"));
+        assert_eq!(json["curves"][0]["bins"][0]["post"], Value::Null);
+        line.trial = 10;
+        assert!(file.export("fixture", 1, &[line]).is_none());
     }
 }

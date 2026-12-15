@@ -3,6 +3,7 @@
 #include "../src/HyphaAbsoluteComponent.h"
 #include "../src/HyphaAttackComponent.h"
 #include "../src/HyphaLanguage.h"
+#include "../src/HyphaMeasureLocalFile.h"
 #include "LanguageMisses.h"
 #include "../src/HyphaMaterialCache.h"
 #include "../src/HyphaObservatoryView.h"
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <memory>
+#include <iostream>
 #include <vector>
 
 // Look review renders of every page as the editor composes it, with steady data, at DPI 2: the
@@ -397,5 +399,58 @@ inline bool writeCompactReview()
     }
     language_misses::report ("pages");
     return written;
+}
+
+inline void verifyAutoFileLabels (void (*check) (bool, const char*, int))
+{
+#define HYPHA_AUTOFILE_REQUIRE(expr) check ((expr), #expr, __LINE__)
+    const juce::String reason ("This DAW setup is not yet verified");
+    for (const auto lang : { i18n::Language::english, i18n::Language::japanese })
+    {
+        i18n::ScopedLanguage language (lang);
+        for (int width : { 300, 600, 900 })
+        {
+            observatory::View view (observatory::Role::post);
+            view.setSize (width, width * 2 / 3);
+            view.setVisible (true);
+            view.setDomain (observatory::Domain::measure);
+            view.restoreMeasureMode (0);
+            view.setMeasurePath (true, false, true);
+            measure_face::AutoSnapshot a;
+            a.run = 81; a.revision = 1; a.fileToken = 71; a.stage = measure_face::SessionStage::stopped;
+            a.status = "PARTIAL 5"; a.measured = 1; a.decided = 6;
+            for (int i=0; i<6; ++i) a.rows.push_back ({ measure_face::MeasureLayout::inventoryTitle (i), {}, {}, {}, {} });
+            view.setAutoSnapshot (a);
+            view.setMeasureFilePresentation (71);
+            auto* run = view.findChildWithID ("measure-auto-run");
+            auto* save = view.findChildWithID ("measure-save-result");
+            HYPHA_AUTOFILE_REQUIRE (run && run->isVisible() && save && save->isVisible() && save->isEnabled());
+            HYPHA_AUTOFILE_REQUIRE (! run->getBounds().intersects (save->getBounds()));
+            text_style::ShownTextLog painted;
+            const auto image = view.createComponentSnapshot (view.getLocalBounds());
+            HYPHA_AUTOFILE_REQUIRE (image.isValid());
+            HYPHA_AUTOFILE_REQUIRE (painted.texts().contains (i18n::tr ("AUTO MEASURE")));
+            HYPHA_AUTOFILE_REQUIRE (painted.texts().contains (i18n::tr ("Save result")));
+            if (width >= 600)
+            {
+                const auto expected = i18n::tr (reason).removeCharacters (" ");
+                const auto full = painted.texts().joinIntoString ({}).removeCharacters (" ").contains (expected);
+                if (! full) std::cerr << width << " / " << expected << ": " << painted.texts().joinIntoString (" | ") << '\n';
+                HYPHA_AUTOFILE_REQUIRE (full);
+            }
+            if (width == 900)
+            {
+                const auto* notice = measure_file::writeNotice (KIRIN_MEASURE_FILE_JSON_ONLY, true);
+                HYPHA_AUTOFILE_REQUIRE (juce::String (notice) == "JSON saved. CSV could not be saved.");
+                HYPHA_AUTOFILE_REQUIRE (i18n::tr (notice) == (lang == i18n::Language::japanese
+                    ? juce::String::fromUTF8 (u8"JSONは保存しました。CSVは保存できませんでした。") : juce::String (notice)));
+                view.setFeedback (notice);
+                painted.clear();
+                HYPHA_AUTOFILE_REQUIRE (view.createComponentSnapshot (view.getLocalBounds()).isValid());
+                HYPHA_AUTOFILE_REQUIRE (painted.texts().contains (i18n::tr (notice)));
+            }
+        }
+    }
+#undef HYPHA_AUTOFILE_REQUIRE
 }
 }

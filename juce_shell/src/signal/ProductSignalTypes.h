@@ -84,6 +84,7 @@ struct AutoSnapshot
     juce::String status;
     std::vector<ObservedPoint> points;
     std::vector<InventoryEntry> rows;
+    std::uint64_t fileToken {}; // POST presentation only; never grants a measurement
     const ObservedPoint* lookup (PointId id) const noexcept
     {
         if (! id.valid() || id.run != run) return nullptr;

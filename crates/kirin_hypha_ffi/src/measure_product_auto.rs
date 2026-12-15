@@ -21,6 +21,7 @@ mod resolver;
 
 pub(super) struct Journey {
     session: AutoSession,
+    file_cursor: session::bundle::file::Cursor,
     owner: MeasureTicket,
     first: Prepared,
     pending: Option<RecipeTicket>,
@@ -66,6 +67,11 @@ impl Journey {
             ticket: owner,
             run: id,
             pair_epoch: Id::new(p.spec.pair.generation)?,
+            project_hash: read(&p.spec.pair.pre.project)?.to_owned(),
+            pre_instance_id: read(&p.spec.pair.pre.instance)?.to_owned(),
+            post_instance_id: read(&p.spec.pair.post.instance)?.to_owned(),
+            os: read(&h.os)?.to_owned(),
+            daw_version: read(&h.version)?.to_owned(),
             host: read(&h.executable)?.to_owned(),
             hypha_version: read(&p.spec.pair.pre.build)?.rsplit_once(':')?.1.to_owned(),
             wrapper: match h.wrapper {
@@ -118,6 +124,7 @@ impl Journey {
             session,
             owner,
             first: p.spec,
+            file_cursor: Default::default(),
             pending: None,
             ceiling,
             baseline: p.observed_delay?,
@@ -451,6 +458,9 @@ impl Journey {
             }
         }
         Some(out)
+    }
+    pub(super) fn accepted_rows(&mut self) -> Option<session::bundle::file::Part> {
+        self.file_cursor.collect(&self.session)
     }
     pub(super) fn progress(&self, out: &mut ResultPoint) -> Option<()> {
         let (done, total) = self.session.counts();

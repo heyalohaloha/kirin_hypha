@@ -1,5 +1,6 @@
 #pragma once
 #include "PassiveObservation.h"
+#include <utility>
 #include "../HyphaSignalNativeCallback.h"
 #include "../live_compare/CallbackWallClock.h"
 namespace hypha::signal_product
@@ -35,6 +36,7 @@ class ProductEndpoint final
     std::atomic<bool> output {};
     std::atomic<Word> invalidation {}, hostEvidenceAt {};
     Word lastInvalidation {};
+    bool acceptedFileStop {}; // POST message thread; not a transport command
     void forgetEndpoint() noexcept;
     bool status (Status&, std::uint32_t = inspect, Word = 0, Word = 0) noexcept;
 public:
@@ -52,6 +54,9 @@ public:
         invalidation.fetch_add (1);
         active.withRealtime ([] (Publication& p) { p.module->api->revoke (&p.lease); });
     }
+    void rememberFileStop() noexcept { acceptedFileStop = true; }
+    bool takeFileStop() noexcept { return std::exchange (acceptedFileStop, false); }
+    Word fileSerial() const noexcept { return registered.post ? serial : 0; }
     bool takeResult (NativeResult& out) noexcept
     {
         return registered.post && serial && module && module->api->readResult (serial, &out, sizeof (out))

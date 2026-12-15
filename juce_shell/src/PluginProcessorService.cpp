@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "HyphaMeasureLocalFile.h"
+#include "signal/ProductFile.h"
 #include "reference_audition/ReferenceTrackingGain.h"
 #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) \
     && defined (HYPHA_POST_APP_PRODUCT_SERVICE_TARGET) && ! KIRIN_HYPHA_PRE_DISPLAY
@@ -120,7 +121,13 @@ std::uint64_t KirinHyphaProcessorBase::measureFilePresentation() noexcept
             || soundFormat != liveCompare.formatGeneration.load (std::memory_order_acquire)
             || candidateMeasurementIsolated() || measurementFormatHeld()))
             return 0;
-        return kirin_hypha_measure_file_presentation_for_mode (measureFileOwner(), mode);
+        const auto token = kirin_hypha_measure_file_presentation_for_mode (measureFileOwner(), mode);
+       #if ! defined (KIRIN_HYPHA_U07Q)
+        const auto& view = productSnapshot.automatic;
+        if (mode == 0u && (! view.run || ! view.measured || view.fileToken != token
+            || ! hypha::signal_product::kirin_hypha_auto_matches (measureFileOwner(), token, view.run))) return 0;
+       #endif
+        return token;
     }
 #endif
     return 0;
@@ -187,6 +194,9 @@ std::uint8_t KirinHyphaProcessorBase::writeMeasureFile (std::uint64_t request, s
             return KIRIN_MEASURE_FILE_STALE;
         }
         auto local = destination;
+        if (measureModePreference() == 0u)
+            return hypha::signal_product::kirin_hypha_measure_auto_write (measureFileOwner(), request,
+                                                        hypha::measure_file::writeNewAuto, &local);
         return kirin_hypha_measure_file_write (measureFileOwner(), request,
                                               hypha::measure_file::writeNewJson, &local);
     }
@@ -249,7 +259,11 @@ bool KirinHyphaProcessorBase::handleSignalUserAction (
     if (action == Action::stop) qualification.stop();
    #endif
     // Stop/release requests are allowed even while our output is held.
-    return signalMeasureCallback.userAction (action, 0);
+    const auto accepted = signalMeasureCallback.userAction (action, 0);
+   #if ! defined (KIRIN_HYPHA_U07Q) && ! KIRIN_HYPHA_PRE_DISPLAY
+    if (accepted && action == Action::stop && measureModePreference() == 0u) signalMeasureCallback.rememberFileStop();
+   #endif
+    return accepted;
 }
 
 void KirinHyphaProcessorBase::timerCallback()

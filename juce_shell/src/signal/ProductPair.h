@@ -1,5 +1,6 @@
 #pragma once
 #include "ProductRenderClock.h"
+#include "ProductFile.h"
 #include "ProductLoadWindow.h"
 #include "LeakWitness.h"
 #include "../live_compare/CallbackWallClock.h"
@@ -228,11 +229,13 @@ public:
         }
         return retiring.load();
     }
-    bool readResult (NativeResult& out)
+    bool readResult (NativeResult& out, FilePart& file)
     {
         std::lock_guard<std::mutex> lock (ownerService);
-        return retiring.load() && live() && lifetime->reclaimed.load() && ! preGone && ! postGone
-            && ! sides[1].ownsPostOutput() && kirin_hypha_product_result (lifetime->owner.get(), &out, sizeof (out));
+        if (! retiring.load() || ! live() || ! lifetime->reclaimed.load() || preGone || postGone
+            || sides[1].ownsPostOutput() || ! kirin_hypha_product_result (lifetime->owner.get(), &out, sizeof (out))) return false;
+        if (out.session) file.reset (kirin_hypha_auto_take_part (lifetime->owner.get()));
+        return true;
     }
     std::unique_ptr<ProductPair> nextStage (Word run, Word take, std::uint32_t slot)
     {
