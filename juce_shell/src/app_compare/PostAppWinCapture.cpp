@@ -279,8 +279,11 @@ std::vector<WinAppSource> winActiveAppSources()
             // process that created it (12-15 Windows: Media Player, Microsoft.Media.Player PID
             // 22448, was never listed). Capture is limited to that process tree, so no other
             // app's sound is taken in; a tree that renders nothing stays silent and unmatched.
+            // AUDCLNT_S_NO_SINGLE_PROCESS = AUDCLNT_SUCCESS (0x00d); the Windows SDK on the
+            // build machine does not define the name (12-15 error C2065), so spell the value.
+            constexpr HRESULT noSingleProcess = 0x0889000D;
             const auto who = session->GetProcessId (&pid);
-            if ((who != S_OK && who != AUDCLNT_S_NO_SINGLE_PROCESS) || pid == 0
+            if ((who != S_OK && who != noSingleProcess) || pid == 0
                 || session->IsSystemSoundsSession() == S_OK
                 || std::any_of (sources.begin(), sources.end(), [pid] (const auto& s) { return s.pid == pid; }))
                 continue;
