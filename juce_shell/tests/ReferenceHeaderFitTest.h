@@ -4,6 +4,7 @@
 #include "../src/HyphaReferenceLegend.h"
 #include "../src/HyphaReferenceVisualLayout.h"
 #include "../src/HyphaReferenceRuntimeStatus.h"
+#include "../src/HyphaReferenceStatusModel.h"
 #include <algorithm>
 #include <limits>
 
@@ -334,7 +335,7 @@ inline void exportHeaderSnapshots (const juce::File& directory,
 struct OpenReferenceProof
 {
     juce::Image image;
-    bool containsWholeLabel {};
+    bool containsWholeLabel {}, containsWholeStatus {}, statusInPanel {};
     int buttonWidth {}, buttonTop {};
     float labelWidth {};
     bool clickReachesAction {};
@@ -368,7 +369,8 @@ inline OpenReferenceProof renderOpenReference (int width, i18n::Language lang, b
     state.status = shown.status;
     state.kirinOsRequest = shown.request;
     panel.setState (state);
-    if (!inCheck && !shell.statusStripFolded() && !shell.statusStripBounds().isEmpty())
+    if (!inCheck && !shell.statusStripFolded() && !shell.statusStripBounds().isEmpty()
+        && !panel.wantsReferenceStatusInPanel())
     {
         panel.setStatusInFooter (true);
         auto& strip = panel.footerStatusStrip();
@@ -383,6 +385,7 @@ inline OpenReferenceProof renderOpenReference (int width, i18n::Language lang, b
     context.referenceCheck = inCheck;
     context.referenceCompact = width == 300;
     const auto font = labelFont (context, typography::TextRole::action, typography::Composition::information);
+    const auto status = text_style::shownText (reference_ui::referenceStatusLine (panel.state(), panel.statusInFooter()).text);
     const auto expected = lang == i18n::Language::japanese
         ? juce::String::fromUTF8 (u8"Kirin OSのReferenceを開く") : juce::String ("OPEN REFERENCE");
     text_style::ShownTextLog log;
@@ -390,7 +393,8 @@ inline OpenReferenceProof renderOpenReference (int width, i18n::Language lang, b
     int clicks = 0;
     panel.onAction = [&clicks] { ++clicks; };
     if (button->onClick) button->onClick();
-    return { std::move (image), log.texts().contains (expected), button->getWidth(), button->getY(),
+    return { std::move (image), log.texts().contains (expected), status.isNotEmpty() && log.texts().contains (status),
+             !panel.statusInFooter(), button->getWidth(), button->getY(),
              text_style::shownWidth (font, button->getButtonText()), clicks == 1 };
 }
 
@@ -409,6 +413,9 @@ inline void verifyOpenReferenceFits ()
                          + juce::String (row.buttonWidth) + " px");
                 if (width == 300 && !check && lang == i18n::Language::japanese)
                     require (row.buttonTop >= 18, "the small Japanese action leaves a separate status line");
+                if (width == 600 && !check)
+                    require (row.statusInPanel && row.buttonTop >= 18 && row.containsWholeStatus,
+                             "600 px B shows its entire status above its unchanged Open Reference button");
             }
 }
 }

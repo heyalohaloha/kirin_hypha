@@ -44,9 +44,16 @@ bool opensReference (const State& state, const juce::String& label)
 {
     return state.action.kind == ActionKind::openReference && label == "OPEN REFERENCE";
 }
+bool middleBReferenceStatus (const presentation::Context& context, const State& state,
+                             const juce::TextButton& action)
+{
+    return context.logicalWidth == 600 && state.separateComparisons && state.comparisonSlot == 3
+        && action.isVisible() && opensReference (state, action.getButtonText());
+}
 bool separateOpenReferenceRow (const presentation::Context& context, const State& state,
                                const juce::TextButton& action, int width)
 {
+    if (middleBReferenceStatus (context, state, action)) return true;
     if (context.logicalWidth > 300 || context.referenceCheck || ! action.isVisible()
         || ! opensReference (state, action.getButtonText())) return false;
     const auto font = labelFont (context, typography::TextRole::action, typography::Composition::information);
@@ -61,6 +68,11 @@ juce::String oneLineCApproval (const State& state, const juce::String& original)
     return i18n::tr ("C level at its %1 dB limit (%2 dB below A)").replace ("%1", gain).replace ("%2", below);
 }
 
+}
+
+bool Component::wantsReferenceStatusInPanel() const noexcept
+{
+    return middleBReferenceStatus (presentationContext, current, actionButton);
 }
 
 int Component::statusRowHeight() const noexcept

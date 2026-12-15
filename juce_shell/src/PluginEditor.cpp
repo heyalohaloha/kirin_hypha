@@ -475,7 +475,7 @@ void KirinHyphaEditor::placeReferenceStatus()
     auto& strip = referenceView.footerStatusStrip();
     const auto footer = observatoryView.statusStripBounds();
     const bool feedbackShown = observatoryView.feedback().isNotEmpty();
-    const bool footerMode = ! observatoryView.statusStripFolded() && ! footer.isEmpty()
+    const bool footerMode = ! observatoryView.statusStripFolded() && ! footer.isEmpty() && ! referenceView.wantsReferenceStatusInPanel()
                          && ! (referenceView.state().separateComparisons && (referenceView.state().comparisonSlot == 1
                                                                         || referenceView.state().comparisonSlot == 2))
                          && ! (feedbackShown && referenceView.statusRowHasControls());
