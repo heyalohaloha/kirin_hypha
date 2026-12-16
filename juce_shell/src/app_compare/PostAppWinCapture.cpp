@@ -443,6 +443,9 @@ WinCaptureEnd runWinAppCapture (const WinAppSource& source, std::uint32_t rate, 
     while (! cancel.load())
     {
         if (WaitForSingleObject (process.value, 0) != WAIT_TIMEOUT) return End::sourceExited;
+        const bool directGainKnown = monitor.gainVerified();
+        // Worker trouble is not capture failure or permission to boost.
+        if (! directGainKnown) { qualifiedStamp = 0; qualifiedFactor = 1.f; }
         sink.directVolume (monitor.note (qualifiedStamp, qualifiedFactor));
         if (! sink.service (stream.sequence != 0)) return End::stopped;
         if (! route.armedForIngress (epoch)) return End::unavailable;
@@ -470,7 +473,7 @@ WinCaptureEnd runWinAppCapture (const WinAppSource& source, std::uint32_t rate, 
             if (! ok) return WaitForSingleObject (process.value, 0) == WAIT_TIMEOUT
                                   ? End::unavailable : End::sourceExited;
             if (! (flags & AUDCLNT_BUFFERFLAGS_SILENT)) receivedPayload = true;
-            qualifiedStamp = qpc;
+            qualifiedStamp = monitor.gainVerified() ? qpc : 0;
             qualifiedFactor = applied;
             sink.directVolume (monitor.note (qualifiedStamp, qualifiedFactor));
             lastPacket = GetTickCount64();

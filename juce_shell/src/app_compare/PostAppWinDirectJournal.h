@@ -144,6 +144,14 @@ inline bool restore (const Record& row, Target& target, Events* events)
     if (target.volume->SetMasterVolume (row.before.level, &context) != S_OK) return false;
     return target.read (current) && current.level == row.before.level;
 }
+inline bool definitelyGone (const Process& leaf)
+{
+    Handle live (OpenProcess (PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, leaf.pid));
+    if (! live.value && GetLastError() == ERROR_INVALID_PARAMETER) return true;
+    if (live.value && WaitForSingleObject (live.value, 0) == WAIT_OBJECT_0) return true;
+    const auto created = appBirth (leaf.pid);
+    return created && leaf.birth != created;
+}
 inline bool reconcile (Journal& journal)
 {
     Records pending, unresolved;
@@ -156,11 +164,7 @@ inline bool reconcile (Journal& journal)
             && restore (row, present.begin()->second, nullptr)) continue;
         // A confirmed dead or reused PID cannot ever own this old instance.
         // Access failure, disconnection and sharing are NOT proof of death.
-        Handle live (OpenProcess (PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, row.leaf.pid));
-        if (! live.value && GetLastError() == ERROR_INVALID_PARAMETER) continue;
-        if (live.value && WaitForSingleObject (live.value, 0) == WAIT_OBJECT_0) continue;
-        const auto created = appBirth (row.leaf.pid);
-        if (created && row.leaf.birth != created) continue;
+        if (definitelyGone (row.leaf)) continue;
         unresolved.push_back (row);
     }
     return journal.write (unresolved) && unresolved.empty();

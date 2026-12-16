@@ -114,7 +114,8 @@ struct Group
             for (auto& item : entries)
             {
                 auto& lease = *item.second;
-                if (lease.wrote && ! lease.relinquished && ! restore (lease.row, lease.target, lease.events.Get()))
+                if (lease.wrote && ! lease.relinquished && ! definitelyGone (lease.row.leaf)
+                    && ! restore (lease.row, lease.target, lease.events.Get()))
                     unresolved.push_back (lease.row);
             }
             ok = journal.write (unresolved) && unresolved.empty();
@@ -133,25 +134,65 @@ struct Group
         }
         return true;
     }
-    template <class Stop>
-    bool start (Process source, const Targets& targets, Stop stop)
+    bool writeOwned()
     {
-        if (targets.empty() || targets.size() > 32 || userMoved) return false;
-        Records records;
+        Records rows;
+        for (const auto& item : entries)
+            if (item.second->wrote && ! item.second->relinquished) rows.push_back (item.second->row);
+        return journal.write (rows);
+    }
+    template <class Stop>
+    bool update (Process source, const Targets& targets, Stop stop)
+    {
+        bridge.reset(); // mixed/unverified gain never authorizes an inverse
+        if (targets.size() > 32) return false;
+        bool unresolved = false;
+        for (auto it = entries.begin(); it != entries.end();)
+        {
+            const auto found = targets.find (it->first);
+            auto& lease = *it->second;
+            if (found != targets.end() && found->second.leaf.same (lease.row.leaf))
+            {
+                ++it; continue; // never lift a surviving lease merely to enumerate
+            }
+            if (lease.wrote && ! lease.relinquished && ! definitelyGone (lease.row.leaf)
+                    && ! restore (lease.row, lease.target, lease.events.Get()))
+            {
+                unresolved = true;
+                ++it; continue; // preserve the durable baseline on uncertain disappearance
+            }
+            it = entries.erase (it);
+        }
+        if (unresolved) return false;
+        std::map<Key, std::unique_ptr<Lease>> additions;
         for (const auto& item : targets)
         {
-            auto& entry = entries[item.first];
-            entry = std::make_unique<Lease>();
-            if (! entry->prepare (source, item.first, item.second, bridge)) return false;
-            records.push_back (entry->row);
+            if (entries.find (item.first) != entries.end()) continue;
+            if (userMoved) return false;
+            auto lease = std::make_unique<Lease>();
+            if (! lease->prepare (source, item.first, item.second, bridge)) return false;
+            additions.emplace (item.first, std::move (lease));
         }
-        if (stop() || ! journal.write (records)) return false;
-        recorded = true;
-        Targets fresh;
-        if (! scan (source, fresh, nullptr, &watch) || watch.scope->changed.load() || ! same (fresh)) return false;
-        const auto aborted = [&] { return stop() || watch.scope->changed.load(); };
-        for (auto& item : entries)
-            if (aborted() || ! item.second->apply (aborted)) return false;
+        if (stop() || watch.scope->changed.load() || entries.size() + additions.size() > 32) return false;
+        Records rows;
+        for (const auto& item : entries) if (! item.second->relinquished) rows.push_back (item.second->row);
+        for (const auto& item : additions) rows.push_back (item.second->row);
+        if (! journal.write (rows)) return false;
+        recorded = ! rows.empty(); // journal precedes only the newly owned writes
+        for (auto& item : additions)
+        {
+            const auto aborted = [&] { return stop() || watch.scope->changed.load(); };
+            if (! item.second->apply (aborted))
+            {
+                // Undo only this attempted batch, not the retained set.
+                for (auto& pending : additions)
+                    if (pending.second->wrote && ! restore (pending.second->row, pending.second->target, pending.second->events.Get()))
+                        entries.emplace (pending.first, std::move (pending.second));
+                writeOwned(); // a failed journal update leaves previous recovery rows authoritative
+                return false;
+            }
+        }
+        entries.merge (additions);
         return true;
     }
     bool refresh()
@@ -199,7 +240,7 @@ class Monitor
 {
     const Process source;
     const std::atomic<bool>& cancelled;
-    std::atomic<bool> closing { false }, initialized { false };
+    std::atomic<bool> closing { false }, initialized { false }, verified { false };
     Bridge bridge;
     std::thread worker;
     bool stop() const noexcept { return cancelled.load() || closing.load(); }
@@ -211,7 +252,6 @@ class Monitor
         if (! journal.acquire (false) || ! reconcile (journal)) return;
         Group group (journal, bridge);
         Time nextScan {};
-        int retries = 0;
         while (! stop())
         {
             const auto now = GetTickCount64();
@@ -220,25 +260,25 @@ class Monitor
                 Targets active;
                 group.watch.scope->changed.store (false);
                 group.watch.scope->unlisted = false;
-                if (! scan (source, active, nullptr, &group.watch))
+                if (! scan (source, active, nullptr, &group.watch) || group.watch.scope->changed.load()
+                    || (! group.same (active) && ! group.update (source, active, [this] { return stop(); })))
                 {
+                    verified.store (false);
                     bridge.reset();
-                    // The callback can arrive before the list catches up.
-                    if (! group.watch.scope->unlisted || ++retries > 5) return;
-                    nextScan = 0;
+                    nextScan = now + 100;
+                    initialized.store (true);
                     Sleep (10);
-                    continue;
-                }
-                retries = 0;
-                if (group.watch.scope->changed.load()) { bridge.reset(); continue; }
-                if (! group.same (active))
-                {
-                    if (! group.release()) return;
-                    if (! active.empty() && ! group.start (source, active, [this] { return stop(); })) return;
+                    continue; // retained sessions keep their exact attenuation
                 }
                 nextScan = now + 200;
+                verified.store (! group.entries.empty());
             }
-            if (! group.entries.empty() && ! group.refresh()) return;
+            if (verified.load() && ! group.refresh())
+            {
+                verified.store (false);
+                bridge.reset();
+                nextScan = 0;
+            }
             initialized.store (true);
             Sleep (10);
         }
@@ -256,7 +296,12 @@ public:
         // A session may not yet exist when a running app is selected.
         for (int i = 0; i < 300 && ! initialized.load() && ! stop(); ++i) Sleep (1);
     }
-    float factor (Time stamp) const noexcept { return bridge.factor (stamp); }
+    bool gainVerified() const noexcept
+    {
+        const auto token = bridge.published.load();
+        return verified.load() && token != 0 && token == bridge.revision->load();
+    }
+    float factor (Time stamp) const noexcept { return gainVerified() ? bridge.factor (stamp) : 1.f; }
     PostAppSnapshot::DirectVolume note (Time stamp, float applied) const noexcept { return bridge.note (stamp, applied); }
     ~Monitor()
     {
