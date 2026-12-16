@@ -6,6 +6,12 @@
 namespace hypha
 {
 // Raw host observations. Optional presentation values are not qualified PDC authority.
+struct Vst3RawBlockTiming
+{
+    int processMode = -1; // raw Steinberg ProcessModes; -1 means not reported
+    std::uint64_t systemTimeNs {};
+    bool systemTimeValid {};
+};
 struct HostProcessClock
 {
     bool playing = false;
@@ -25,5 +31,6 @@ struct HostProcessClock
     // POST only: the wall clock as its callback began, for the chain timing display
     // (LiveCompareChainTiming.h). Zero for PRE, which reads its clock after its own work.
     std::uint64_t callbackNanos = 0;
+    Vst3RawBlockTiming vst3BlockTiming {};
 };
 }

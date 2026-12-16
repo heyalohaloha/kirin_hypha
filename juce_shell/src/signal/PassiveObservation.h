@@ -1,5 +1,6 @@
 #pragma once
 #include "ProductSignalApi.h"
+#include "../HostProcessClock.h"
 #include <atomic>
 namespace hypha::signal_product
 {
@@ -14,6 +15,7 @@ class PassiveObservation
     Word generation {}, since {}, priorFrames {};
    #if JUCE_WINDOWS
     std::atomic<Word> cubaseWatch {}, cubaseRunBlocks {}, cubaseRenderEnd {}, cubasePosition {};
+    std::atomic<Word> cubaseSystemTime {}, cubaseSystemTimeValid {};
     Word stoppedRenderBlocks {};
    #endif
 public:
@@ -22,8 +24,12 @@ public:
         const auto wrapper = (shape.load() >> 36) & 15;
         return ! revision.load() || (wrapper >= 1 && wrapper <= 3);
     }
-    bool observeNativeBlock (const NativeBlockFacts& f) noexcept
+    bool observeNativeBlock (const NativeBlockFacts& f,
+                             const Vst3RawBlockTiming& vst3 = {}) noexcept
     {
+       #if ! JUCE_WINDOWS
+        (void) vst3;
+       #endif
         const auto required = f.wrapper == 1 ? 2 : f.wrapper == 2 ? 1 : 3;
         const bool relative = f.wrapper == 2 && f.source == 0;
         const bool valid = f.wrapper >= 1 && f.wrapper <= 3 && (relative || f.source == required)
@@ -52,14 +58,19 @@ public:
        #if JUCE_WINDOWS
         // Only a genuinely reported continuous native clock; the relative
         // stopped-pair marker is not a shared render position.
-        if (cubaseWatch.load() && valid && f.wrapper == 2 && f.source == required && f.position >= 0)
+        // Steinberg kRealtime is 0. Unknown, prefetch and offline cannot
+        // contribute even when the host also supplied a continuous clock.
+        if (cubaseWatch.load() && valid && f.wrapper == 2 && f.source == required && f.position >= 0
+            && vst3.processMode == 0)
         {
             stoppedRenderBlocks = continues && stoppedRenderBlocks
                 ? std::min (ObservedStoppedGeometryV1::requiredBlocks, stoppedRenderBlocks + 1) : 1;
             cubaseRenderEnd.store (static_cast<Word> (f.render) + f.frames);
             cubasePosition.store (static_cast<Word> (f.position));
+            cubaseSystemTime.store (vst3.systemTimeValid ? vst3.systemTimeNs : 0);
+            cubaseSystemTimeValid.store (vst3.systemTimeValid ? 1 : 0);
         }
-        else stoppedRenderBlocks = 0;
+        else { stoppedRenderBlocks = 0; cubaseSystemTimeValid.store (0); }
         cubaseRunBlocks.store (stoppedRenderBlocks);
        #endif
         tick.store (stable ? f.tick : 0);
@@ -87,7 +98,8 @@ public:
     void armCubaseGeometryObservation() noexcept { cubaseWatch.store (1); }
 
     bool readCubaseGeometry (const HostEvidence& expected, std::uint32_t pid,
-                             Word now, ObservedStoppedGeometryV1& result) const noexcept
+                             Word now, ObservedStoppedGeometryV1& result,
+                             Vst3RawBlockTiming* timing = nullptr) const noexcept
     {
         const auto start = revision.load();
         HostEvidence current {};
@@ -95,14 +107,15 @@ public:
             || current.prepare != expected.prepare || current.clockEpoch != expected.clockEpoch) return false;
         const auto blocks = cubaseRunBlocks.load(), end = cubaseRenderEnd.load();
         const auto position = cubasePosition.load(), at = tick.load();
+        const auto systemTime = cubaseSystemTime.load(), hostTimeValid = cubaseSystemTimeValid.load();
         const auto span = Word (current.frames) * ObservedStoppedGeometryV1::requiredBlocks;
         if (revision.load() != start || blocks != ObservedStoppedGeometryV1::requiredBlocks
             || ! span || end < span || ! at || now < at || now - at >= 100000000) return false;
         result = { current.prepare, current.clockEpoch, at, end - span, end, position,
                    pid, current.rate, current.frames, current.clockSource, current.channels, current.precision,
-                   CubaseSchedulingMode::unknown, true };
-        // VST3's wrapper only transports kContTimeValid here. !offline
-        // cannot distinguish realtime from prefetch; leave mode unknown.
+                   CubaseSchedulingMode::realtime, true };
+        // Host nanoseconds are observational only, not a shared clock ID.
+        if (timing) *timing = { 0, hostTimeValid ? systemTime : 0, hostTimeValid != 0 };
         return true;
     }
    #endif

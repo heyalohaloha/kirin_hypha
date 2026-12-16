@@ -132,7 +132,7 @@ public:
             && (clock.playing || (clock.auxiliary.source != AuxiliaryClockSource::unavailable
                                   && clock.auxiliary.source != AuxiliaryClockSource::vst3Continuous)))
             f.source = 255;
-        const bool stable = passiveBlocks.observeNativeBlock (f);
+        const bool stable = passiveBlocks.observeNativeBlock (f, clock.vst3BlockTiming);
         if (! stable && hostEvidenceAt.exchange (0)) invalidation.fetch_add (1);
         // Only instance-local input, before any mute, write or audition.
         // No retained PCM or IO, even when the instance is not measuring.

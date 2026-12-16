@@ -30,6 +30,7 @@ hypha::HostProcessClock KirinHyphaProcessorBase::readHostProcessClock() const
     uint32_t outputPresentationSamples = 0;
     bool looping = false;
     hypha::HostAuxiliaryClock auxiliary;
+    hypha::Vst3RawBlockTiming vst3BlockTiming;
     hypha::live_compare::LoopContext loop;
     if (auto* ph = getPlayHead())
         if (const auto pos = ph->getPosition())
@@ -71,6 +72,17 @@ hypha::HostProcessClock KirinHyphaProcessorBase::readHostProcessClock() const
                #endif
             }
            #if KIRIN_HYPHA_PRESENTATION_CLOCK
+           #if JUCE_WINDOWS
+            if (wrapperType == juce::AudioProcessor::wrapperType_VST3)
+            {
+                vst3BlockTiming.processMode = pos->getKirinVst3ProcessMode();
+                if (const auto systemTime = pos->getHostTimeNs())
+                {
+                    vst3BlockTiming.systemTimeNs = *systemTime;
+                    vst3BlockTiming.systemTimeValid = true;
+                }
+            }
+           #endif
             const auto auxiliarySource = pos->getKirinAuxiliaryClockSource();
             if (auxiliarySource >= 1 && auxiliarySource <= 3)
             {
@@ -111,7 +123,7 @@ hypha::HostProcessClock KirinHyphaProcessorBase::readHostProcessClock() const
     const hypha::HostProcessClock clock { playing, hasPosition, clockSource, positionSamples, hasClockEnd,
              clockStartSamples, clockEndSamples, presentationSource,
              inputPresentationValid, inputPresentationSamples,
-             outputPresentationValid, outputPresentationSamples, loop, auxiliary, callbackNanos };
+             outputPresentationValid, outputPresentationSamples, loop, auxiliary, callbackNanos, vst3BlockTiming };
     // Release PRE never issues a capture request. Keep its Audio Thread free of an otherwise
     // unused snapshot write while retaining both-role clock diagnostics in Debug validation.
    #if JUCE_DEBUG
