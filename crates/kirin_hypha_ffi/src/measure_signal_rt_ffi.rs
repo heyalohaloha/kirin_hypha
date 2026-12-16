@@ -268,6 +268,10 @@ unsafe fn native_pre_block<Sample: ProbeOutputSample+Into<f64>>(
         invalidate_pre_block(&mut port.0);
         return INVALID_BUFFER;
     };
+    if tri(facts.offline) == Some(true) {
+        invalidate_pre_block(&mut port.0);
+        return PASSIVE;
+    }
     let Some(observed) = facts
         .observed()
         .filter(|observed| observed.format.precision == expected_precision)
@@ -373,6 +377,10 @@ unsafe fn native_post_block<Sample: ProbeOutputSample>(
     let Some(facts) = (unsafe { facts.as_ref() }) else {
         return reject_post(port);
     };
+    if tri(facts.offline) == Some(true) {
+        invalidate_post_block(&mut port.port);
+        return PASSIVE;
+    }
     let Some(observed) = facts
         .observed()
         .filter(|observed| observed.format.precision == expected_precision)

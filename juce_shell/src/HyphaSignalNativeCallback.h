@@ -298,6 +298,11 @@ public:
         static_assert (std::is_same_v<NativeSample, float> || std::is_same_v<NativeSample, double>);
         constexpr std::uint8_t nativePrecision = std::is_same_v<NativeSample, double> ? 64 : 32;
         BlockOutcome outcome;
+        if (offline)
+        {
+            invalidateForNativeRelease();
+            return outcome;
+        }
         commands.withRealtime ([&] (NativeCommand& command) {
             if (! post) command.publishPreReadout (0);
             const auto frames = audio.getNumSamples();

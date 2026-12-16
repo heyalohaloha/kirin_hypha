@@ -2,6 +2,12 @@ template <typename Sample>
 bool KirinHyphaProcessorBase::processSignalNative (juce::AudioBuffer<Sample>& buffer,
     const hypha::HostProcessClock& processClock) noexcept
 {
+    if (isNonRealtime())
+    {
+        // Offline renders A as supplied; it is not a live capture or tail observation.
+        signalMeasureCallback.invalidateForNativeRelease();
+        return true;
+    }
     const auto hostTransport = hostTransportReport();
     const auto transport = static_cast<std::uint8_t> (hostTransport == HostTransportReport::stopped ? 1
         : hostTransport == HostTransportReport::playing ? 2 : 0);
@@ -74,6 +80,12 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
     // only after the canonical A measurement transaction at the end of this callback.
     for (int ch = numCh; ch < juce::jmin (numOut, actual); ++ch)
         buffer.clear (ch, 0, numFrames);
+
+    if (isNonRealtime())
+    {
+        signalMeasureCallback.invalidateForNativeRelease();
+        return;
+    }
 
     // Not locked on the audio thread: JUCE suspends processing around prepare/release,
     // so hyphaHandle is stable here. (The editor poll and create/destroy use handleLock.)
