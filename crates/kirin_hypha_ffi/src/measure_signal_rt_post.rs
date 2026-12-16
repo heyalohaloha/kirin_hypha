@@ -34,8 +34,6 @@ struct StopSignals {
     start_requested: AtomicU64,
     pre_stop: AtomicU8,
     quiet_release: AtomicBool,
-    // Zero is unknown (explicit quiet release only). MAX means that the
-    // product worker is still proving a lag. N+1 encodes a proven N samples.
     measured_delay: AtomicU64,
 }
 pub struct SignalPostStopControl {
@@ -56,7 +54,6 @@ impl SignalPostStopControl {
             Ordering::AcqRel, Ordering::Acquire,
         );
     }
-    /// Prepare alone and restoring a view do not authorize output suppression.
     pub fn request_capture(&self, press: &SignalExplicitPress) -> bool {
         let Some(sequence) = press.sequence_for(self.binding) else {
             return false;
@@ -73,7 +70,6 @@ impl SignalPostStopControl {
         self.signals.native_epoch.store(epoch, Ordering::Relaxed);
         self.signals.native_end.store(end, Ordering::Release);
     }
-    /// Non-RT, only after the PRE callback acknowledged this same trial.
     pub fn note_pre_stopped(&self, stopped: SignalPreStopped) -> Result<(), SignalPreStopped> {
         let Some((completed, attempted, candidate_end)) = stopped.output_evidence(self.binding) else {
             return Err(stopped);
@@ -126,11 +122,6 @@ impl StopSignals {
             && clock.clock_id == self.native_clock.load(Ordering::Relaxed)
             && clock.epoch == self.native_epoch.load(Ordering::Relaxed)).then_some(end)
     }
-    fn confirmed_previous_drain(&self, clock_id: u64) -> Option<()> {
-        let epoch = self.candidate_epoch.load(Ordering::Acquire);
-        let source = kirin_measure::CaptureClockSource::AudioRenderTimeline;
-        self.confirmed_drain(ProbeRenderClock { source, clock_id, epoch, position: 0 }).map(|_| ())
-    }
     fn clear_stopped_tail<Sample: ProbeOutputSample>(
         &self,
         mute: &mut PostMute,
@@ -169,7 +160,8 @@ pub struct PreparedSignalPost {
     signals: Arc<StopSignals>,
     quiet: super::pre::noise::QuietInput,
     stopping: bool,
-    protected_drain: Option<(i64, i64)>,
+    protected_drain: Option<(u64, u64, i64, i64)>, // clock, epoch, first, end
+    drain_tick: u64,
     formats: (ProbeCallbackFormat, ProbeCallbackFormat, bool), // admitted, drain, rebased
     begun: bool,
 }
@@ -207,7 +199,7 @@ impl PreparedSignalPost {
                 signals,
                 quiet: super::pre::noise::QuietInput::default(),
                 stopping: false, protected_drain: None,
-                formats: (observed, observed, false),
+                drain_tick: 0, formats: (observed, observed, false),
                 begun: false,
             },
             control,
@@ -229,6 +221,10 @@ pub(super) fn invalidate_post_block(port: &mut SignalAudioPort<PreparedSignalPos
         }
     }
 }
+pub(super) fn post_release_render_allowed(port: &mut SignalAudioPort<PreparedSignalPost>) -> bool {
+    port.current_for_post_drain().is_some_and(|(command, live)| !live && command.begun
+        && command.signals.product.load(Ordering::Acquire) && command.signals.pre_stop.load(Ordering::Acquire) != 0)
+}
 /// POST takes original input only after physically clearing the same output.
 /// It does not run if no command exists and rejects a wrong representation.
 pub fn apply_post_block<Sample: ProbeOutputSample>(
@@ -246,21 +242,19 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
         return (passive, false);
     };
     let route = command.binding.trial().route;
-    let valid_block = !output_reserved_elsewhere
+    let usable_shape = !output_reserved_elsewhere && (1..=4096).contains(&block.frames)
         && block.binding == command.binding
         && block.route == Some(route)
         && block.sample_rate_hz == Some(observed.format.rate_hz)
         && block.frames == observed.format.callback_frames
         && block.channels == usize::from(observed.format.channels)
         && block.callback_ns.is_some_and(|ns| ns != 0)
-        && block
-            .clock
-            .is_some_and(|clock| clock.end(block.frames).is_some())
         && output.len() == block.channels
         && output
             .iter()
             .all(|channel| channel.len() == block.frames as usize)
         && block.input.len() == block.frames as usize * block.channels;
+    let valid_block = usable_shape && block.clock.is_some_and(|c| c.end(block.frames).is_some());
     let matching = valid_block && command.admission.admits_post(route, observed);
     let pre_stop = command.signals.pre_stop.load(Ordering::Acquire);
     if pre_stop != 0 {
@@ -305,14 +299,14 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
             command.stopping = true;
             command.mute.pre_stopped(route, delay);
         }
-        // An invalidated POST may only consume an explicit release and
         // returned audio, never issue another proof to PRE or start ingress.
         let changed_format = command.formats.2 || observed.prepare_epoch != command.formats.0.prepare_epoch
             || !command.admission.same_tail_format(route, observed);
         let (old, new) = (command.formats.0.format, observed.format);
-        let release_only = !live && valid_block && changed_format && (8000..=384000).contains(&new.rate_hz)
-            && new.wrapper == old.wrapper && new.precision == old.precision && new.channels == old.channels && command.signals.product.load(Ordering::Acquire)
-            && block.clock.is_some_and(|c| c.epoch == observed.prepare_epoch.get());
+        let bounded = command.signals.product.load(Ordering::Acquire) && usable_shape
+            && (8000..=384000).contains(&new.rate_hz) && new.wrapper == old.wrapper
+            && new.precision == old.precision && new.channels == old.channels;
+        let release_only = !live && bounded && changed_format;
         if release_only && command.formats.1 != observed {
             let mut fence = PostMute::default(); // Still muted; the old coordinate is not its origin.
             if fence.begin_exact(route, new.rate_hz) && fence.pre_stopped(route, None) {
@@ -323,8 +317,8 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
                 command.signals.forget_release();
             }
         }
-        let drain = matching || (!live && valid_block
-            && (!changed_format || (release_only && command.formats.1 == observed)));
+        let drain = matching || (!live && !changed_format && valid_block);
+        let count_shape = bounded && (!changed_format || (release_only && command.formats.1 == observed));
         if !live || !matching {
             command.mute.hold_without_release(route);
         }
@@ -335,31 +329,37 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
         let has_measured = estimate.checked_sub(1)
             .is_some_and(|lag| lag <= u64::from(observed.format.rate_hz) * 2);
         if changed_format || pre_stop == STOP_WITH_PRODUCT_OUTPUT_UNPROVEN
+            || (bounded && !valid_block)
             || (pre_stop == PRODUCT_WAVEFORM_COMPLETED && !(live && matching && has_measured))
         {
             let rate = observed.format.rate_hz;
-            let confirmed = block.clock.filter(|_| drain).and_then(|clock| {
-                let last_sent = if changed_format {
-                    // Prove the prior emission, not a coordinate in the new epoch.
-                    if pre_stop != STOP_INTERRUPTED { command.signals.confirmed_previous_drain(clock.clock_id)?; }
-                    clock.position
-                } else {
-                    command.signals.confirmed_drain(clock)?
-                };
+            let clock = block.clock.filter(|c| count_shape && (!changed_format || c.epoch == observed.prepare_epoch.get()));
+            let confirmed = clock.and_then(|clock| {
                 let end = clock.end(block.frames)?;
-                let prior = command.protected_drain.filter(|(_, prior_end)| *prior_end == clock.position);
-                let start = prior.map_or(clock.position.max(last_sent), |(start, _)| start);
-                Some((start, end))
+                let prior = command.protected_drain.filter(|(id, epoch, _, prior_end)|
+                    (*id, *epoch, *prior_end) == (clock.clock_id, clock.epoch, clock.position));
+                // The first post-ack block is fully muted. Missing native proof,
+                // new epoch or a seek may only anchor a new conservative drain.
+                let first = prior.map_or_else(|| {
+                    if !changed_format && command.signals.confirmed_drain(clock).is_some_and(|last| last <= clock.position) {
+                        clock.position
+                    } else { end }
+                }, |(_, _, first, _)| first);
+                Some((clock.clock_id, clock.epoch, first, end))
+            }).or_else(|| {
+                let tick = block.callback_ns.filter(|t| count_shape && *t > command.drain_tick)?;
+                command.drain_tick = tick;
+                let prior = command.protected_drain.filter(|(id, _, _, _)| *id == 0);
+                Some((0, 0, 0, prior.map_or(0, |(_, _, _, n)| n.saturating_add(i64::from(block.frames)))))
             });
             let old = u64::from(command.formats.0.format.rate_hz);
             let lag = estimate.checked_sub(1).filter(|lag| *lag <= old * 2)
                 .map_or(u64::from(rate) * 2, |lag| (lag * u64::from(rate) + old - 1) / old);
-            let settled = confirmed.is_some_and(|(start, end)| end.saturating_sub(start) >= i64::from(rate) + lag as i64);
+            let settled = confirmed.is_some_and(|(_, _, start, end)| end.saturating_sub(start) >= i64::from(rate) + lag as i64);
             if ! settled { command.signals.forget_release(); }
             command.signals.protected_ready.store(settled, Ordering::Release);
             command.protected_drain = confirmed;
-            // Early callbacks may drain and be muted, but cannot consume a request.
-            release_drain &= settled;
+            release_drain = count_shape && settled;
         }
         let receipt = command.signals.clear_stopped_tail(
             &mut command.mute,

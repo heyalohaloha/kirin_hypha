@@ -132,7 +132,7 @@ public:
             const bool usable = b.positionValid && b.source == host.clockSource && b.prepare
                 && b.frames > 0 && b.frames <= 4096 && b.rate >= 8000 && b.rate <= 384000
                 && b.channels == host.channels && b.precision == host.precision && b.wrapper == host.wrapper
-                && b.render >= 0 && b.render <= INT64_MAX - b.frames && b.transport == 1
+                && b.render >= 0 && b.render <= INT64_MAX - b.frames && (b.transport == 1 || b.transport == 2)
                 && b.recording == 1 && ! b.bypass && ! b.offline && ! b.busy;
             drainingClock = usable && drainPrepare == b.prepare && drainTick && b.tick > drainTick
                 && drainFrames == b.frames && drainRate == b.rate
@@ -165,12 +165,18 @@ public:
     }
     bool observe (bool post, const HostProcessClock& clock, Facts& f) const noexcept override
     {
+        const auto recordingOnly = [&] {
+            if (! post || ! fault.load() || recording[1] != 1) return false;
+            f = {}; // Not a native clock, epoch, position or an admission observation.
+            f.recording = 1;
+            return true;
+        };
         if (relative)
         {
             if (! pending[post].exchange (false) || fault.load() || relative->failed()
                 || clock.auxiliary.valid || clock.playing || ! clock.hasPosition
                 || clock.clockSource != KIRIN_HYPHA_CLOCK_PROJECT_TIMELINE
-                || clock.positionSamples != projects[post]) return false;
+                || clock.positionSamples != projects[post]) return recordingOnly();
             f.clockId = prepared.pair.clock;
             f.epoch = prepared.preparation;
             f.position = static_cast<std::int64_t> (edges[post].offset);
@@ -178,7 +184,7 @@ public:
             f.recording = recording[post];
             return true;
         }
-        if (! clock.auxiliary.valid || (fault.load() && (! post || ! drainingClock))) return false;
+        if (! clock.auxiliary.valid || (fault.load() && (! post || ! drainingClock))) return recordingOnly();
         f.clockId = prepared.pair.clock;
         f.epoch = fault.load() && post ? drainPrepare : prepared.preparation;
         f.position = clock.auxiliary.samples;

@@ -412,6 +412,9 @@ unsafe fn native_post_block<Sample: ProbeOutputSample>(
         return reject_post(port);
     };
     let original = unsafe { slice::from_raw_parts(original, samples) };
+    let release_only = (facts.transport == 2 || (facts.transport == 1 && facts.position_valid != 1))
+        && super::post::post_release_render_allowed(&mut port.port);
+
     let (receipt, captured) = apply_post_block(
         &mut port.port,
         observed,
@@ -427,8 +430,7 @@ unsafe fn native_post_block<Sample: ProbeOutputSample>(
             input: original,
         },
         facts.output_reserved != 0
-            || facts.transport != 1
-            || facts.position_valid != 1
+            || (!release_only && (facts.transport != 1 || facts.position_valid != 1))
             || tri(facts.recording) != Some(false)
             || tri(facts.offline) != Some(false)
             || tri(facts.bypassed) != Some(false),
