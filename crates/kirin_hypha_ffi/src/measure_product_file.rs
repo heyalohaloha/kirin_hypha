@@ -25,6 +25,32 @@ pub(super) fn packet(
     lag_samples: Vec<f64>,
     sweep_alignment_samples: Option<f64>,
 ) -> Box<(Part, Receipt)> {
+    let metrics = metrics(p);
+    let receipt = Receipt {
+        session: p.session,
+        ordinal: p.ordinal,
+        plan_id: p.plan,
+        pair_epoch: p.generation,
+        stage_run: p.run,
+        last_take: p.receipt,
+        digest: p.digest,
+        measured: p.measured,
+        missing: p.missing,
+        total: p.total,
+        finished: p.finished == 1,
+        metrics,
+        kind: p.kind,
+        qualifier: p.qualifier,
+        limited_floor: p.gaps & 32 != 0,
+        lag_samples,
+        sweep_alignment_samples,
+    };
+    Box::new((part, receipt))
+}
+
+/// The metrics of one row. A cell recorded as unavailable carries none: the
+/// file accepts an unavailable ordinal only with an empty metric list.
+fn metrics(p: &ResultPoint) -> Vec<Metric> {
     let mut metrics = vec![];
     let mut put = |name, unit, v, spread, basis, state| {
         metrics.push(Metric {
@@ -54,7 +80,11 @@ pub(super) fn packet(
         })
     };
     let span = p.high - p.low;
-    let status = if span > 0.100000000001 { Varying } else { Measured };
+    let status = if span > 0.100000000001 {
+        Varying
+    } else {
+        Measured
+    };
     let tone = match p.qualifier {
         1 => Measured,
         2 => Varying,
@@ -65,9 +95,14 @@ pub(super) fn packet(
     let a = p.levels[0];
     match p.kind {
         10 => put("loopback", "samples", p.value, None, "raw", Measured),
-        11 | 12 => {
+        // Missing gain takes are an unavailable cell (measure_product_auto.rs).
+        11 | 12 if p.levels[2][3] != 1. => {
             let gain_state = match p.levels[2][4] {
-                0. => Measured, 1. => Varying, 3. => BelowFloor, 4. => OutOfRange, _ => NotMeasured,
+                0. => Measured,
+                1. => Varying,
+                3. => BelowFloor,
+                4. => OutOfRange,
+                _ => NotMeasured,
             };
             let gain_spread = matches!(gain_state, Measured | Varying).then_some(span);
             put("gain", "dB", p.value, gain_spread, "aligned", gain_state);
@@ -89,7 +124,11 @@ pub(super) fn packet(
         }
         13 => put("min_coherence", "ratio", p.value, None, "aligned", Measured),
         14 | 16 | 17 => put(
-            if p.kind == 16 { "loudness" } else { "true_peak" },
+            if p.kind == 16 {
+                "loudness"
+            } else {
+                "true_peak"
+            },
             if p.kind == 16 { "LU" } else { "dB" },
             p.value,
             Some(span),
@@ -103,11 +142,21 @@ pub(super) fn packet(
             (p.qualifier & 8 == 0).then_some(span),
             "aligned",
             match p.qualifier & 11 {
-                0 => Measured, 1 => History, 2 => Varying, _ => NotMeasured,
+                0 => Measured,
+                1 => History,
+                2 => Varying,
+                _ => NotMeasured,
             },
         ),
         19 | 26 => {
-            put("overshoot", "percent", p.value, Some(span), "aligned", status);
+            put(
+                "overshoot",
+                "percent",
+                p.value,
+                Some(span),
+                "aligned",
+                status,
+            );
             let settled = p.qualifier == 1;
             put(
                 "settle",
@@ -119,9 +168,14 @@ pub(super) fn packet(
             );
         }
         21 => {
-            for (n, key) in ["attack_63", "attack_10_to_90", "release_63", "release_10_to_90"]
-                .into_iter()
-                .enumerate()
+            for (n, key) in [
+                "attack_63",
+                "attack_10_to_90",
+                "release_63",
+                "release_10_to_90",
+            ]
+            .into_iter()
+            .enumerate()
             {
                 put(
                     key,
@@ -157,7 +211,14 @@ pub(super) fn packet(
                 "raw",
                 qualified,
             );
-            put("harmonic_input", "Hz", p.measured_input, None, "raw", qualified);
+            put(
+                "harmonic_input",
+                "Hz",
+                p.measured_input,
+                None,
+                "raw",
+                qualified,
+            );
         }
         27 | 28 | 30 => put(
             if p.kind == 30 { "thdn" } else { "thd" },
@@ -168,30 +229,18 @@ pub(super) fn packet(
             tone,
         ),
         29 => put("noise_floor", "dBFS", p.value, Some(span), "raw", Measured),
-        32..=35 => put("direct", "count", f64::from(p.qualifier), None, "raw", Measured),
+        32..=35 => put(
+            "direct",
+            "count",
+            f64::from(p.qualifier),
+            None,
+            "raw",
+            Measured,
+        ),
         40..=42 => put("excess", "dBc", p.value, Some(span), "aligned", status),
         _ => (), // an unavailable cell has its own reason, never a default 0
     };
-    let receipt = Receipt {
-        session: p.session,
-        ordinal: p.ordinal,
-        plan_id: p.plan,
-        pair_epoch: p.generation,
-        stage_run: p.run,
-        last_take: p.receipt,
-        digest: p.digest,
-        measured: p.measured,
-        missing: p.missing,
-        total: p.total,
-        finished: p.finished == 1,
-        metrics,
-        kind: p.kind,
-        qualifier: p.qualifier,
-        limited_floor: p.gaps & 32 != 0,
-        lag_samples,
-        sweep_alignment_samples,
-    };
-    Box::new((part, receipt))
+    metrics
 }
 
 // Private to this POST binary, never a SignalBridgeV1 or PRE handle.
@@ -200,7 +249,11 @@ pub(super) fn packet(
 unsafe extern "C" fn kirin_hypha_auto_take_part(owner: *mut KirinSignalTrialOwner) -> *mut c_void {
     catch_unwind(AssertUnwindSafe(|| {
         let capture = unsafe { owner.as_mut() }?.product.as_mut()?;
-        capture.phase.file_part.take().map(|p| Box::into_raw(p).cast())
+        capture
+            .phase
+            .file_part
+            .take()
+            .map(|p| Box::into_raw(p).cast())
     }))
     .ok()
     .flatten()
@@ -210,5 +263,42 @@ unsafe extern "C" fn kirin_hypha_auto_take_part(owner: *mut KirinSignalTrialOwne
 unsafe extern "C" fn kirin_hypha_auto_free_part(p: *mut c_void) {
     if !p.is_null() {
         drop(unsafe { Box::from_raw(p.cast::<(Part, Receipt)>()) });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(p: &ResultPoint) -> Vec<&'static str> {
+        metrics(p).iter().map(|m| m.name).collect()
+    }
+
+    #[test]
+    fn missing_gain_takes_leave_the_unavailable_row_without_metrics() {
+        for kind in [11, 12] {
+            let mut p = ResultPoint {
+                kind,
+                ..Default::default()
+            };
+            for state in [2., 3., 4.] {
+                p.levels[2][3] = 1.;
+                p.levels[2][4] = state;
+                assert!(metrics(&p).is_empty(), "kind {kind} gain state {state}");
+            }
+            p.levels[2] = [0.; 5];
+            let full: &[&str] = if kind == 11 {
+                &["gain", "input", "thd"]
+            } else {
+                &["gain", "input"]
+            };
+            assert_eq!(names(&p), full, "kind {kind} with every take");
+            p.levels[2][4] = 3.;
+            assert_eq!(
+                names(&p),
+                full,
+                "kind {kind} below floor with every take keeps its row"
+            );
+        }
     }
 }

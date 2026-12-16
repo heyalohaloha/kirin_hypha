@@ -317,7 +317,7 @@ impl Journey {
             out.kind = if matches!(r.cell, Cell::Gain(..)) { 11 } else { 12 };
             out.measured_input = g.measured_pre_peak_dbfs;
             out.levels[2][3] = 1.; out.levels[2][4] = missing_gain;
-            if !matches!(self.session.unavailable(&ticket, "GAIN NOT MEASURED".into()), Advance::More | Advance::Complete) { return None; }
+            if !matches!(self.session.unavailable(&ticket, if missing_gain == 3. { "GAIN BELOW FLOOR" } else if missing_gain == 4. { "GAIN OUT OF RANGE" } else { "GAIN NOT MEASURED" }.into()), Advance::More | Advance::Complete) { return None; }
             self.missing = self.missing.checked_add(1)?;
             return Some(out);
         }
