@@ -39,6 +39,9 @@ class ProductPair final
     Word continuityBoundary {}, lastVerifiedBoundary {};
     std::atomic<bool> bodyWait {};
     Word bodyPress {}, bodyPressTime {};
+    // One ProductPair per issued take; only the serialized PRE callback owns this timestamp.
+    Word firstSentTick {};
+    static constexpr Word takeOutputLimit = 23000000000ULL;
     std::atomic<Word> ticks[2] {};
     std::atomic<std::int64_t> positions[2] {};
     bool freshCallbacks (Word now) const noexcept
@@ -404,6 +407,17 @@ public:
         // Never skip an existing POST owner or mute/release fence.
         if (live() && clock->gathering (post) && ! sides[1].ownsPostOutput()) return passive;
         if (observingOnly) return passive; // reclaimed ports, no writer and no successor
+        if (! post && live())
+        {
+            if (! f.tick || f.rate < 8000 || f.rate > 384000) revoke();
+            else if (firstSentTick)
+            {
+                const Word span = (Word { f.frames } * 1000000000ULL + f.rate - 1) / f.rate;
+                if (f.tick < firstSentTick || f.tick - firstSentTick >= takeOutputLimit
+                    || span > takeOutputLimit - (f.tick - firstSentTick))
+                    revoke(); // Abort the old PRE before write. POST retains its own drain.
+            }
+        }
         if (post && ! action->closed.load()) timing.post (f);
         HostProcessClock observed;
         observed.positionSamples = f.position;
@@ -416,6 +430,7 @@ public:
             f.wrapper, post, f.channels, f.transport, f.offline != 0, f.bypass != 0, f.busy != 0);
         if (! post && outcome.preWrittenFrames && ! live())
         { audio.clear(); return isolated | revoked; }
+        if (! post && outcome.preWrittenFrames && ! firstSentTick) firstSentTick = f.tick;
         if (! post && outcome.isolated && outcome.preWrittenFrames == f.frames) timing.expect (f);
         if (outcome.postCleared) return muted;
         return outcome.isolated ? isolated : passive;
