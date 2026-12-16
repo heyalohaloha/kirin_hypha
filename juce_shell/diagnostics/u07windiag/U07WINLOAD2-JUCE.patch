@@ -1,0 +1,159 @@
+--- a/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp
++++ b/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp
+@@ -54,6 +54,35 @@
+ #include <juce_audio_processors/format_types/juce_LegacyAudioParameter.cpp>
+ #include <juce_audio_processors/utilities/juce_FlagCache.h>
+ #include <juce_audio_processors/format_types/juce_VST3Common.h>
++
++#if JUCE_WINDOWS
++ #include <windows.h>
++ #include <cstdio>
++namespace {
++void kirinU07Diag (const char* stage) noexcept
++{
++    wchar_t enabled[2] {};
++    if (::GetEnvironmentVariableW (L"KIRIN_U07Q_DIAG", enabled, 2) != 1 || enabled[0] != L'1') return;
++    wchar_t path[MAX_PATH] {};
++    constexpr wchar_t leaf[] = L"kirin-u07q-diag.txt";
++    const auto len = ::GetTempPathW (MAX_PATH, path);
++    if (len == 0 || len >= MAX_PATH || len + sizeof (leaf) / sizeof (*leaf) > MAX_PATH) return;
++    for (unsigned i = 0; i < sizeof (leaf) / sizeof (*leaf); ++i) path[len + i] = leaf[i];
++    const auto f = ::CreateFileW (path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                 nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
++    if (f == INVALID_HANDLE_VALUE) return;
++    char line[128] {};
++    const auto n = std::snprintf (line, sizeof (line), "U07Q pid=%lu tid=%lu %s\r\n",
++                                  ::GetCurrentProcessId(), ::GetCurrentThreadId(), stage);
++    DWORD written = 0;
++    if (n > 0 && n < (int) sizeof (line))
++        (void) ::WriteFile (f, line, static_cast<DWORD> (n), &written, nullptr);
++    ::CloseHandle (f);
++}
++}
++#else
++static void kirinU07Diag (const char*) noexcept {}
++#endif
+ 
+ #ifndef JUCE_VST3_CAN_REPLACE_VST2
+  #define JUCE_VST3_CAN_REPLACE_VST2 1
+@@ -2557,13 +2586,14 @@
+     //==============================================================================
+     tresult PLUGIN_API initialize (FUnknown* hostContext) override
+     {
++        kirinU07Diag ("initialize:enter");
+         if (host.get() != hostContext)
+             host.loadFrom (hostContext);
+ 
+         processContext.sampleRate = processSetup.sampleRate;
+         preparePlugin (processSetup.sampleRate, (int) processSetup.maxSamplesPerBlock, CallPrepareToPlay::no);
+ 
+-        return kResultTrue;
++        { kirinU07Diag ("initialize:kResultTrue"); return kResultTrue; }
+     }
+ 
+     tresult PLUGIN_API terminate() override
+@@ -2619,6 +2649,7 @@
+     //==============================================================================
+     tresult PLUGIN_API setActive (TBool state) override
+     {
++        kirinU07Diag (state ? "set-active:on-enter" : "set-active:off-enter");
+         const FLStudioDIYSpecificationEnforcementLock lock (flStudioDIYSpecificationEnforcementMutex);
+ 
+         const auto willBeActive = (state != 0);
+@@ -2650,7 +2681,7 @@
+             getPluginInstance().releaseResources();
+         }
+ 
+-        return kResultOk;
++        { kirinU07Diag ("set-active:kResultOk"); return kResultOk; }
+     }
+ 
+     tresult PLUGIN_API setIoMode (Vst::IoMode) override                                 { return kNotImplemented; }
+@@ -3517,10 +3548,11 @@
+ 
+     tresult PLUGIN_API setupProcessing (Vst::ProcessSetup& newSetup) override
+     {
++        kirinU07Diag ("setup-processing:enter");
+         ScopedInSetupProcessingSetter inSetupProcessingSetter (juceVST3EditController.get());
+ 
+         if (canProcessSampleSize (newSetup.symbolicSampleSize) != kResultTrue)
+-            return kResultFalse;
++            { kirinU07Diag ("setup-processing:kResultFalse"); return kResultFalse; }
+ 
+         processSetup = newSetup;
+         processContext.sampleRate = processSetup.sampleRate;
+@@ -3532,7 +3564,7 @@
+ 
+         preparePlugin (processSetup.sampleRate, processSetup.maxSamplesPerBlock, CallPrepareToPlay::no);
+ 
+-        return kResultTrue;
++        { kirinU07Diag ("setup-processing:kResultTrue"); return kResultTrue; }
+     }
+ 
+     tresult PLUGIN_API setProcessing (TBool state) override
+@@ -3974,7 +4006,13 @@
+ #if JUCE_WINDOWS
+  JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Wmissing-prototypes")
+ 
+- extern "C" __declspec (dllexport) bool InitDll()   { return initModule(); }
++ extern "C" __declspec (dllexport) bool InitDll()
++ {
++     kirinU07Diag ("init-dll:enter");
++     const auto ok = initModule();
++     kirinU07Diag (ok ? "init-dll:ok" : "init-dll:false");
++     return ok;
++ }
+  extern "C" __declspec (dllexport) bool ExitDll()   { return shutdownModule(); }
+ 
+  JUCE_END_IGNORE_WARNINGS_GCC_LIKE
+@@ -4199,6 +4237,7 @@
+ 
+     tresult PLUGIN_API createInstance (FIDString cid, FIDString sourceIid, void** obj) override
+     {
++        kirinU07Diag ("create-instance:enter");
+         ScopedJuceInitialiser_GUI libraryInitialiser;
+ 
+        #if JUCE_LINUX || JUCE_BSD
+@@ -4220,7 +4259,7 @@
+         if (cid == nullptr || sourceIid == nullptr || ! sourceFuid.isValid())
+         {
+             jassertfalse; // The host you're running in has severe implementation issues!
+-            return kInvalidArgument;
++            { kirinU07Diag ("create-instance:kInvalidArgument"); return kInvalidArgument; }
+         }
+ 
+         TUID iidToQuery;
+@@ -4230,17 +4269,19 @@
+         {
+             if (doUIDsMatch (entry.infoW.cid, cid))
+             {
++                kirinU07Diag ("processor-create:enter");
+                 if (auto instance = becomeVSTComSmartPtrOwner (entry.createFunction (host.get())))
+                 {
++                    kirinU07Diag ("processor-create:return");
+                     if (instance->queryInterface (iidToQuery, obj) == kResultOk)
+-                        return kResultOk;
++                        { kirinU07Diag ("create-instance:kResultOk"); return kResultOk; }
+                 }
+ 
+                 break;
+             }
+         }
+ 
+-        return kNoInterface;
++        { kirinU07Diag ("create-instance:kNoInterface"); return kNoInterface; }
+     }
+ 
+     tresult PLUGIN_API setHostContext (FUnknown* context) override
+@@ -4402,7 +4443,10 @@
+     #pragma comment(linker, "/EXPORT:GetPluginFactory=_GetPluginFactory@0")
+    #endif
+ 
+-    return new JucePluginFactory();
++    kirinU07Diag ("factory:enter");
++    auto* factory = new JucePluginFactory();
++    kirinU07Diag ("factory:return");
++    return factory;
+ }
+ 
+ //==============================================================================
