@@ -343,7 +343,7 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
             if (p.kind == 11)
             {
                 point.levels = p.levels; point.levelFocus = p.qualifier;
-                point.levels[2][4] = 0.; // consumed protocol state, not a THD observation
+                (*point.levels)[2][4] = 0.; // consumed protocol state, not a THD observation
             }
             if (p.kind == 14 || p.kind == 16 || p.kind == 17)
             {
