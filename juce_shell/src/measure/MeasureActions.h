@@ -432,6 +432,7 @@ private:
             }
         }
         const auto revision = measureFileModeRevision;
+        if (menu.getNumItems() < 2) return; // The current value remains visible; there is no choice.
         auto* anchor = field == 0 ? &changePlan : field == 1 ? &changeFrequency : field == 2 ? &changeLevel : &changeWave;
         juce::Component::SafePointer<View> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (anchor),
