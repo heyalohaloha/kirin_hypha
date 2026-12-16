@@ -1,3 +1,4 @@
+// Windows implementation fragment, included only from the owning .cpp file(s).
 #pragma once
 // Private fragment of PostAppWinCapture.cpp. This thread, not the audio or
 // message thread, owns all session interfaces and the compensation journal.

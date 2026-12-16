@@ -1,3 +1,4 @@
+// Windows implementation fragment, included only from the owning .cpp file(s).
 #pragma once
 #if defined (_WIN32)
 #ifndef NOMINMAX

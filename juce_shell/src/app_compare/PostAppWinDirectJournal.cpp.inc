@@ -1,3 +1,4 @@
+// Windows implementation fragment, included only from the owning .cpp file(s).
 #pragma once
 // Private fragment of PostAppWinCapture.cpp. No audio, application names or
 // executable paths go in the per-user restoration journal.

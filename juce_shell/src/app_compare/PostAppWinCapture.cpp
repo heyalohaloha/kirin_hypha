@@ -26,8 +26,8 @@
 #include <cstring>
 #include <cwchar>
 #include "PostHelperRefControl.h"
-#include "PostAppWinAppIdentity.h"
-#include "PostAppWinRunningApps.h"
+#include "PostAppWinAppIdentity.cpp.inc"
+#include "PostAppWinRunningApps.cpp.inc"
 
 namespace hypha::app_compare
 {
@@ -265,9 +265,9 @@ std::uint64_t appBirth (DWORD pid) noexcept
     return win_running::thisSession (pid) && identify (pid, process, birth) ? birth : 0;
 }
 
-#include "PostAppWinDirectSessions.h"
-#include "PostAppWinDirectJournal.h"
-#include "PostAppWinDirectWorker.h"
+#include "PostAppWinDirectSessions.cpp.inc"
+#include "PostAppWinDirectJournal.cpp.inc"
+#include "PostAppWinDirectWorker.cpp.inc"
 
 std::vector<win_running::Identity> activeForRanking()
 {

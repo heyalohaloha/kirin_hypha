@@ -7,7 +7,7 @@
 #include <shellapi.h>
 #include <algorithm>
 #include <cstring>
-#include "PostAppWinAppIdentity.h"
+#include "PostAppWinAppIdentity.cpp.inc"
 
 namespace hypha::app_compare
 {

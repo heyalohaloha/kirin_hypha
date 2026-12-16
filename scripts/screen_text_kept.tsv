@@ -153,14 +153,11 @@ Choose an app	アプリを選んでください（補助バンドルの ja.lproj
 
 # Existing APP/AUTO boundaries: identifiers, invariant legends, and strings localized before this layer.
 Pro Audio	Windows MMCSS task identifier, passed to AvSetMmThreadCharacteristicsW, not screen text
-fl64 (scaled)	lower-case selection/identity match key, not app row label
-fl (scaled)	lower-case selection/identity match key, not app row label
 pro tools	lower-case selection/identity match key, not app row label
 studio one	lower-case selection/identity match key, not app row label
 ableton live	lower-case selection/identity match key, not app row label
 bitwig studio	lower-case selection/identity match key, not app row label
 logic pro	lower-case selection/identity match key, not app row label
-adobe audition	lower-case selection/identity match key, not app row label
 kirin hypha	lower-case selection/identity match key, not app row label
 logic pro x	lower-case selection/identity match key, not app row label
 fl studio	lower-case selection/identity match key, not app row label
