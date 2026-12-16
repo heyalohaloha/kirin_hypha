@@ -482,3 +482,7 @@ mod stopped_pair_checks {
         assert!(fresh.changed);
     }
 }
+
+#[cfg(test)]
+#[path = "measure_pair_storage_tests.rs"]
+mod measure_pair_storage_tests;
