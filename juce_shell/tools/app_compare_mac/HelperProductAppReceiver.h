@@ -38,14 +38,14 @@ public:
                 return unavailable;
             [application setActivationPolicy:NSApplicationActivationPolicyAccessory];
             auto* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 420, 125)
-                styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable)
+                styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView)
                 backing:NSBackingStoreBuffered defer:NO];
             if (window == nil)
                 return unavailable;
-            window.title = @"Hypha APP";
+            window.title = @"";
+            window.titlebarAppearsTransparent = YES;
+            window.titleVisibility = NSWindowTitleHidden;
             window.releasedWhenClosed = NO;
-            [window center];
-            [window makeKeyAndOrderFront:nil];
 
             {
                 HelperProductControlLifetime lifetime(fd, parent, offer, native);
@@ -54,6 +54,8 @@ public:
                     [window close];
                     return unavailable;
                 }
+                [window center];
+                [window makeKeyAndOrderFront:nil];
                 // Closing the picker cancels. After confirmation the control
                 // channel owns the lifetime even though the window is hidden.
                 bool hiddenAfterChoice = false, capturing = false;
@@ -77,8 +79,7 @@ public:
                     }
                 }
                 lifetime.stop();
-                if (window.attachedSheet != nil)
-                    [window endSheet:window.attachedSheet returnCode:NSModalResponseCancel];
+                retireProductPicker(window);
             }
             [window close];
         }

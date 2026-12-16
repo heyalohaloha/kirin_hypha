@@ -26,13 +26,15 @@ public:
     ProductPickerRows(const ProductPickerRows&) = delete;
     ProductPickerRows& operator=(const ProductPickerRows&) = delete;
 
-    bool open(std::uint64_t epoch, int helper, int host,
+    enum class OpenResult { rejected, empty, populated };
+
+    OpenResult open(std::uint64_t epoch, int helper, int host,
               NSArray<NSRunningApplication*>* regularApps,
               bool explicitChoose, bool currentAuthenticatedPeer)
     {
         if (! [NSThread isMainThread] || ! explicitChoose || ! currentAuthenticatedPeer
             || epoch <= lastEpoch || helper <= 1 || host <= 1 || helper == host)
-            return false;
+            return OpenResult::rejected;
         retire();
         lastEpoch = epoch;
         helperPid = helper;
@@ -50,13 +52,13 @@ public:
                 rows.push_back({app, name, shown, runningOutput(shown.pid)});
         }
         if (rows.empty())
-            return false;
+            return OpenResult::empty; // valid offer, but never open a selection token
         std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
             if (a.outputActive != b.outputActive) return a.outputActive;
             return [a.displayName localizedStandardCompare:b.displayName] == NSOrderedAscending;
         });
         selection.open(epoch);
-        return true;
+        return OpenResult::populated;
     }
 
     std::size_t size() const noexcept { return [NSThread isMainThread] ? rows.size() : 0; }
@@ -69,6 +71,11 @@ public:
                 return [NSString stringWithFormat:@"%@ (%d)", choice.displayName, choice.shown.pid];
         return choice.displayName;
     }
+    bool outputActive(std::size_t row) const noexcept
+    {
+        return [NSThread isMainThread] && row < rows.size() && rows[row].outputActive;
+    }
+
     NSImage* icon(std::size_t row) const
     {
         if (! [NSThread isMainThread] || row >= rows.size()) return nil;
