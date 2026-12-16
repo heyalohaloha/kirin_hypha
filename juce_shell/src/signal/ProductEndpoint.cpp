@@ -108,7 +108,9 @@ void ProductEndpoint::service (const EndpointIdentity& id, const RunSpec* spec)
     {
         if (changed) current->module->api->revoke (&current->lease);
         Status state {};
-        if (status (state)) return; // Even after revoke we retain a real POST tail.
+        // Keep the old POST lease solely for a fenced drain. Registering the
+        // new format first would discard the only owner of the muted output.
+        if (status (state)) return;
         active.retire();
     }
     if (changed && serial) forgetEndpoint();

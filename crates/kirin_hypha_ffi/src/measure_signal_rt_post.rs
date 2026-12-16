@@ -16,12 +16,10 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicU8, Ordering},
     Arc,
 };
-
 const STOP_INTERRUPTED: u8 = 1;
 const STOP_AFTER_WAVEFORM: u8 = 2;
 const STOP_WITH_PRODUCT_OUTPUT_UNPROVEN: u8 = 3;
 const PRODUCT_WAVEFORM_COMPLETED: u8 = 4;
-
 #[derive(Default)]
 struct StopSignals {
     independent_floor: AtomicBool,
@@ -40,12 +38,10 @@ struct StopSignals {
     // product worker is still proving a lag. N+1 encodes a proven N samples.
     measured_delay: AtomicU64,
 }
-
 pub struct SignalPostStopControl {
     binding: ProbeRunBinding,
     signals: Arc<StopSignals>,
 }
-
 impl SignalPostStopControl {
     pub(super) fn request_floor_before_publication(&self) {
         self.signals.independent_floor.store(true, Ordering::Release);
@@ -54,14 +50,12 @@ impl SignalPostStopControl {
         self.signals.product.store(true, Ordering::Release);
         self.signals.measured_delay.store(u64::MAX, Ordering::Release);
     }
-
     pub(super) fn finish_product_delay(&self, measured: Option<u32>) {
         let _ = self.signals.measured_delay.compare_exchange(
             u64::MAX, measured.map_or(0, |n| u64::from(n) + 1),
             Ordering::AcqRel, Ordering::Acquire,
         );
     }
-
     /// Prepare alone and restoring a view do not authorize output suppression.
     pub fn request_capture(&self, press: &SignalExplicitPress) -> bool {
         let Some(sequence) = press.sequence_for(self.binding) else {
@@ -72,7 +66,6 @@ impl SignalPostStopControl {
             .compare_exchange(0, sequence, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
     }
-
     pub(crate) fn note_native_pre_end(&self, clock: u64, epoch: u64, end: i64) {
         // The sole control owner receives receipts in order. A later missing
         // or suppressed Rust write cannot match an older native end.
@@ -80,7 +73,6 @@ impl SignalPostStopControl {
         self.signals.native_epoch.store(epoch, Ordering::Relaxed);
         self.signals.native_end.store(end, Ordering::Release);
     }
-
     /// Non-RT, only after the PRE callback acknowledged this same trial.
     pub fn note_pre_stopped(&self, stopped: SignalPreStopped) -> Result<(), SignalPreStopped> {
         let Some((completed, attempted, candidate_end)) = stopped.output_evidence(self.binding) else {
@@ -108,29 +100,24 @@ impl SignalPostStopControl {
         }
         Ok(())
     }
-
     /// The explicit user release is tentative: a new exact, still-muted
     /// POST callback must itself confirm that the tail is quiet.
     pub fn request_quiet_release(&self) -> bool {
         self.signals.request_release()
     }
-
     pub(super) fn forget_release(&self) {
         self.signals.forget_release();
     }
 }
-
 impl StopSignals {
     fn request_release(&self) -> bool {
         (matches!(self.pre_stop.load(Ordering::Acquire), STOP_INTERRUPTED | STOP_AFTER_WAVEFORM)
             || self.protected_ready.load(Ordering::Acquire))
             && !self.quiet_release.swap(true, Ordering::AcqRel)
     }
-
     fn forget_release(&self) {
         self.quiet_release.store(false, Ordering::Release);
     }
-
     fn confirmed_drain(&self, clock: ProbeRenderClock) -> Option<i64> {
         let end = self.candidate_end.load(Ordering::Acquire);
         (end > 0 && end == self.native_end.load(Ordering::Acquire)
@@ -139,7 +126,11 @@ impl StopSignals {
             && clock.clock_id == self.native_clock.load(Ordering::Relaxed)
             && clock.epoch == self.native_epoch.load(Ordering::Relaxed)).then_some(end)
     }
-
+    fn confirmed_previous_drain(&self, clock_id: u64) -> Option<()> {
+        let epoch = self.candidate_epoch.load(Ordering::Acquire);
+        let source = kirin_measure::CaptureClockSource::AudioRenderTimeline;
+        self.confirmed_drain(ProbeRenderClock { source, clock_id, epoch, position: 0 }).map(|_| ())
+    }
     fn clear_stopped_tail<Sample: ProbeOutputSample>(
         &self,
         mute: &mut PostMute,
@@ -169,7 +160,6 @@ impl StopSignals {
         receipt
     }
 }
-
 pub struct PreparedSignalPost {
     admission: Arc<ApprovedProbeRoute>,
     binding: ProbeRunBinding,
@@ -180,9 +170,9 @@ pub struct PreparedSignalPost {
     quiet: super::pre::noise::QuietInput,
     stopping: bool,
     protected_drain: Option<(i64, i64)>,
+    formats: (ProbeCallbackFormat, ProbeCallbackFormat, bool), // admitted, drain, rebased
     begun: bool,
 }
-
 impl PreparedSignalPost {
     pub(super) fn floor_for(&self, binding:ProbeRunBinding)->Option<&super::pre::noise::QuietInput>{
         (self.begun && binding==self.binding && self.signals.independent_floor.load(Ordering::Acquire)).then_some(&self.quiet)
@@ -217,13 +207,13 @@ impl PreparedSignalPost {
                 signals,
                 quiet: super::pre::noise::QuietInput::default(),
                 stopping: false, protected_drain: None,
+                formats: (observed, observed, false),
                 begun: false,
             },
             control,
         ))
     }
 }
-
 /// Even if the native block cannot be mapped to safe slices, the old mute
 /// receipt must not authorize any more PRE samples.
 pub(super) fn invalidate_post_block(port: &mut SignalAudioPort<PreparedSignalPost>) {
@@ -239,7 +229,6 @@ pub(super) fn invalidate_post_block(port: &mut SignalAudioPort<PreparedSignalPos
         }
     }
 }
-
 /// POST takes original input only after physically clearing the same output.
 /// It does not run if no command exists and rejects a wrong representation.
 pub fn apply_post_block<Sample: ProbeOutputSample>(
@@ -318,8 +307,24 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
         }
         // An invalidated POST may only consume an explicit release and
         // returned audio, never issue another proof to PRE or start ingress.
+        let changed_format = command.formats.2 || observed.prepare_epoch != command.formats.0.prepare_epoch
+            || !command.admission.same_tail_format(route, observed);
+        let (old, new) = (command.formats.0.format, observed.format);
+        let release_only = !live && valid_block && changed_format && (8000..=384000).contains(&new.rate_hz)
+            && new.wrapper == old.wrapper && new.precision == old.precision && new.channels == old.channels && command.signals.product.load(Ordering::Acquire)
+            && block.clock.is_some_and(|c| c.epoch == observed.prepare_epoch.get());
+        if release_only && command.formats.1 != observed {
+            let mut fence = PostMute::default(); // Still muted; the old coordinate is not its origin.
+            if fence.begin_exact(route, new.rate_hz) && fence.pre_stopped(route, None) {
+                command.mute = fence;
+                command.formats = (command.formats.0, observed, true);
+                command.protected_drain = None;
+                command.signals.protected_ready.store(false, Ordering::Release);
+                command.signals.forget_release();
+            }
+        }
         let drain = matching || (!live && valid_block
-            && command.admission.same_tail_format(route, observed));
+            && (!changed_format || (release_only && command.formats.1 == observed)));
         if !live || !matching {
             command.mute.hold_without_release(route);
         }
@@ -329,19 +334,26 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
         let estimate = command.signals.measured_delay.load(Ordering::Acquire);
         let has_measured = estimate.checked_sub(1)
             .is_some_and(|lag| lag <= u64::from(observed.format.rate_hz) * 2);
-        if pre_stop == STOP_WITH_PRODUCT_OUTPUT_UNPROVEN
+        if changed_format || pre_stop == STOP_WITH_PRODUCT_OUTPUT_UNPROVEN
             || (pre_stop == PRODUCT_WAVEFORM_COMPLETED && !(live && matching && has_measured))
         {
             let rate = observed.format.rate_hz;
             let confirmed = block.clock.filter(|_| drain).and_then(|clock| {
-                let last_sent = command.signals.confirmed_drain(clock)?;
+                let last_sent = if changed_format {
+                    // Prove the prior emission, not a coordinate in the new epoch.
+                    if pre_stop != STOP_INTERRUPTED { command.signals.confirmed_previous_drain(clock.clock_id)?; }
+                    clock.position
+                } else {
+                    command.signals.confirmed_drain(clock)?
+                };
                 let end = clock.end(block.frames)?;
                 let prior = command.protected_drain.filter(|(_, prior_end)| *prior_end == clock.position);
                 let start = prior.map_or(clock.position.max(last_sent), |(start, _)| start);
                 Some((start, end))
             });
-            let lag = estimate.checked_sub(1).filter(|lag| *lag <= u64::from(rate) * 2)
-                .unwrap_or(u64::from(rate) * 2);
+            let old = u64::from(command.formats.0.format.rate_hz);
+            let lag = estimate.checked_sub(1).filter(|lag| *lag <= old * 2)
+                .map_or(u64::from(rate) * 2, |lag| (lag * u64::from(rate) + old - 1) / old);
             let settled = confirmed.is_some_and(|(start, end)| end.saturating_sub(start) >= i64::from(rate) + lag as i64);
             if ! settled { command.signals.forget_release(); }
             command.signals.protected_ready.store(settled, Ordering::Release);
@@ -405,7 +417,6 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
         .record_post(command.binding, receipt.ready);
     (receipt, captured)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

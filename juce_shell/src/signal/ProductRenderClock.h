@@ -93,6 +93,7 @@ class ProductRenderClock final : public signal_measure::NativeRenderAuthority
     std::atomic<bool> fault {};
     bool drainingClock {};
     Word drainPrepare {}, drainEnd {}, drainTick {};
+    std::uint32_t drainFrames {}, drainRate {};
     std::uint8_t recording[2] {}; // one serial writer & reader per role
 public:
     explicit ProductRenderClock (const PreparedRun& definition,
@@ -129,12 +130,15 @@ public:
             // A revoked POST can establish fresh render continuity solely
             // for a quiet-release request. It cannot re-arm the old PRE.
             const bool usable = b.positionValid && b.source == host.clockSource && b.prepare
-                && b.frames == host.frames && b.rate == host.rate && b.channels == host.channels
-                && b.precision == host.precision && b.wrapper == host.wrapper
+                && b.frames > 0 && b.frames <= 4096 && b.rate >= 8000 && b.rate <= 384000
+                && b.channels == host.channels && b.precision == host.precision && b.wrapper == host.wrapper
                 && b.render >= 0 && b.render <= INT64_MAX - b.frames && b.transport == 1
                 && b.recording == 1 && ! b.bypass && ! b.offline && ! b.busy;
             drainingClock = usable && drainPrepare == b.prepare && drainTick && b.tick > drainTick
+                && drainFrames == b.frames && drainRate == b.rate
                 && drainEnd == static_cast<Word> (b.render);
+            drainFrames = usable ? b.frames : 0;
+            drainRate = usable ? b.rate : 0;
             drainPrepare = usable ? b.prepare : 0;
             drainEnd = usable ? static_cast<Word> (b.render) + b.frames : 0;
             drainTick = usable ? b.tick : 0;
