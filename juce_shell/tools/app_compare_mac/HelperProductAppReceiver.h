@@ -2,9 +2,54 @@
 
 #include "HelperProductControlLifetime.h"
 #include "HelperProductEntry.h"
+#import <CoreGraphics/CoreGraphics.h>
+#include <algorithm>
 
 namespace hypha::app_compare::mac
 {
+// Choose the display covering the frontmost on-screen window of the
+// authenticated host. CG window/display rectangles share a coordinate space;
+// use AppKit's frame only for final window placement.
+inline NSScreen* pickerHostScreen(pid_t authenticatedParent)
+{
+    if (authenticatedParent <= 1 || authenticatedParent != ::getppid()) return nil;
+    NSArray* windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    for (NSDictionary* info in windows)
+    {
+        NSNumber* pid = info[(__bridge NSString*) kCGWindowOwnerPID];
+        NSNumber* layer = info[(__bridge NSString*) kCGWindowLayer];
+        if (pid.intValue != authenticatedParent || !layer || layer.intValue != 0) continue;
+        NSDictionary* bounds = info[(__bridge NSString*) kCGWindowBounds];
+        CGRect host {};
+        if (!bounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds, &host)
+            || CGRectIsEmpty(host)) continue;
+        NSScreen* best = nil;
+        CGFloat area = 0;
+        for (NSScreen* screen in NSScreen.screens)
+        {
+            NSNumber* display = screen.deviceDescription[@"NSScreenNumber"];
+            if (!display) continue;
+            const auto overlap = CGRectIntersection(host, CGDisplayBounds(display.unsignedIntValue));
+            if (CGRectIsNull(overlap) || CGRectIsEmpty(overlap)) continue;
+            const auto covered = overlap.size.width * overlap.size.height;
+            if (covered > area) { best = screen; area = covered; }
+        }
+        if (best) return best;
+    }
+    return nil;
+}
+
+inline void positionHostPicker(NSWindow* window, pid_t authenticatedParent)
+{
+    NSScreen* screen = pickerHostScreen(authenticatedParent);
+    if (!screen) { [window center]; return; }
+    const auto visible = screen.visibleFrame;
+    const auto size = window.frame.size;
+    [window setFrameOrigin:NSMakePoint(visible.origin.x + std::max<CGFloat>(0, (visible.size.width - size.width) / 2),
+                                      visible.origin.y + std::max<CGFloat>(0, (visible.size.height - size.height) / 2))];
+}
+
 // Only the product target holding the native audio owner can supply this
 // receiver. Neither the QA delegate nor an absent provider may advertise
 // readiness. The child alone drives AppKit; the host never fabricates clicks.
@@ -54,8 +99,24 @@ public:
                     [window close];
                     return unavailable;
                 }
-                [window center];
+                // Only after the authenticated chooser is ready. Remember
+                // the host to restore only if it was actually frontmost.
+                NSRunningApplication* prior = NSWorkspace.sharedWorkspace.frontmostApplication;
+                const bool restoreHost = prior.processIdentifier == parent;
+                positionHostPicker(window, parent);
+                window.level = NSFloatingWindowLevel;
+                if (@available(macOS 14.0, *))
+                    [application activate];
+                else
+                    [application activateIgnoringOtherApps:YES];
                 [window makeKeyAndOrderFront:nil];
+                [window orderFrontRegardless];
+                const auto hidePicker = [&] {
+                    const bool mayRestore = restoreHost && application.isActive
+                        && ::getppid() == parent && !prior.terminated;
+                    [window orderOut:nil];
+                    if (mayRestore) [prior activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+                };
                 // Closing the picker cancels. After confirmation the control
                 // channel owns the lifetime even though the window is hidden.
                 bool hiddenAfterChoice = false, capturing = false;
@@ -73,13 +134,14 @@ public:
                         if (! hiddenAfterChoice && lifetime.selectionReported())
                         {
                             hiddenAfterChoice = true;
-                            [window orderOut:nil];
+                            hidePicker();
                         }
                         [application updateWindows];
                     }
                 }
                 lifetime.stop();
                 retireProductPicker(window);
+                if (window.isVisible) hidePicker();
             }
             [window close];
         }
