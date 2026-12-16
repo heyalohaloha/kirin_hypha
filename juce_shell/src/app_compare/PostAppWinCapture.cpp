@@ -192,7 +192,7 @@ struct Stream
         return false;
     }
 
-    bool submit (const BYTE* data, UINT32 frames, DWORD flags, UINT64 position, UINT64 qpc, float factor) noexcept
+    bool submit (const BYTE* data, UINT32 frames, DWORD flags, UINT64 position, UINT64 qpc, float& factor) noexcept
     {
         const bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0;
         LARGE_INTEGER ticks {};
@@ -208,6 +208,7 @@ struct Stream
         // WASAPI process loopback reports a device position that stays 0 (12-15 Windows: pos1=pos2=0),
         // so the receiver refused the second block as out of sequence. DATA_DISCONTINUITY is refused
         // above, so count the delivered frames ourselves.
+        factor = silent ? 1.f : win_direct::safePacketFactor (data, frames, factor);
         if (sequence == 0) streamFrame = position;
         for (UINT32 offset = 0; offset < frames;)
         {
@@ -465,9 +466,11 @@ WinCaptureEnd runWinAppCapture (const WinAppSource& source, std::uint32_t rate, 
             hr = capture->GetBuffer (&pcm, &frames, &flags, &position, &qpc);
             if (hr == AUDCLNT_S_BUFFER_EMPTY) break;
             if (FAILED (hr)) return error (hr);
-            float applied = 1.f;
+            // Take a fresh revision check at the original packet timestamp;
+            // submit can return a safer actual gain for the entire packet.
+            float applied = monitor.factor (qpc);
             const auto ok = ! cancel.load() && WaitForSingleObject (process.value, 0) == WAIT_TIMEOUT
-                         && stream.submit (pcm, frames, flags, position, qpc, applied = monitor.factor (qpc));
+                         && stream.submit (pcm, frames, flags, position, qpc, applied);
             hr = capture->ReleaseBuffer (frames);
             if (FAILED (hr)) return error (hr);
             if (! ok) return WaitForSingleObject (process.value, 0) == WAIT_TIMEOUT

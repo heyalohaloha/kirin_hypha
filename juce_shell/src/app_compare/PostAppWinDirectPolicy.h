@@ -50,6 +50,24 @@ inline bool observedCompensation (float current, std::uint64_t first, std::uint6
     return first && packet >= first && packet <= last && current >= reduced && current <= 1.f
         && applied == inverse (current, false, first, packet);
 }
+// Select one gain for the whole packet before any chunk is written. A
+// stale or excessive inverse is neutralized, never replaced by clipping.
+inline float safePacketFactor (const unsigned char* source, std::uint32_t frames, float requested) noexcept
+{
+    if (! source || ! (requested > 1.f && requested <= 1.f / reduced)) return 1.f;
+    for (std::uint32_t i = 0; i < frames; ++i)
+    {
+        float pair[2];
+        std::memcpy (pair, source, sizeof pair);
+        for (const float sample : pair)
+        {
+            const float corrected = sample * requested;
+            if (! std::isfinite (corrected) || std::abs (corrected) > 1.25f) return 1.f;
+        }
+        source += sizeof pair;
+    }
+    return requested;
+}
 inline bool correct (unsigned char* destination, const unsigned char* source,
                      std::uint32_t frames, float factor) noexcept
 {
@@ -62,8 +80,8 @@ inline bool correct (unsigned char* destination, const unsigned char* source,
         for (auto& x : pair)
         {
             x *= factor;
-            // Reject a stale multiplier rather than clipping or forwarding a
-            // possibly unrelated burst. Normal monitoring TP protection follows.
+            // The capture producer already chose a packet-wide fallback.
+            // Reject non-finite origin PCM; downstream still owns TP protection.
             if (! std::isfinite (x) || (factor > 1.f && std::abs (x) > 1.25f)) return false;
         }
         std::memcpy (destination, pair, sizeof pair);
