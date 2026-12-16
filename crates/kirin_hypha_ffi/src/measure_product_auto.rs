@@ -67,7 +67,7 @@ impl Journey {
             ticket: owner,
             run: id,
             pair_epoch: Id::new(p.spec.pair.generation)?,
-            project_hash: read(&p.spec.pair.pre.project)?.to_owned(),
+            project_hash: super::measure_pair_storage_project(&p.spec.pair)?.to_owned(),
             pre_instance_id: read(&p.spec.pair.pre.instance)?.to_owned(),
             post_instance_id: read(&p.spec.pair.post.instance)?.to_owned(),
             os: read(&h.os)?.to_owned(),

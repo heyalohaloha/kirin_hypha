@@ -3,7 +3,7 @@
 //! No fresh UI press is manufactured here.
 use super::{
     body::{FixedProgram, Series},
-    post_capture, read, Arc, AtomicBool, AtomicU64, Duration, Instant, KirinSignalTrialOwner, MeasureResultOwner,
+    post_capture, Arc, AtomicBool, AtomicU64, Duration, Instant, KirinSignalTrialOwner, MeasureResultOwner,
     NonZeroU64 as Id, PostCaptureSpec, Prepared, ProbeRunBinding, ProbeStages, ProbeTable, ProductCapture, SignalTrialParts,
     StageState,
 };
@@ -265,7 +265,7 @@ pub(super) fn build_capture(
     let (_, z) = p.post.host.observed()?;
     let id = Id::new(p.take)?;
     let rate = a.format.rate_hz;
-    if table.rate_hz() != rate || binding.trial().route.plan != p.plan || read(&p.pre.project)? != read(&p.post.project)? {
+    if table.rate_hz() != rate || binding.trial().route.plan != p.plan || super::measure_pair_storage_project(p).is_none() {
         return None;
     }
     let frames = u64::try_from(table.samples().len()).ok()?;
