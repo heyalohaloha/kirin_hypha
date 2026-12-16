@@ -46,6 +46,29 @@ that 400 ms window. The six-second graph and the audio stay out of the file. You
 file in Kirin OS. Hypha waits for you to choose where to save each result.
 
 
+### AUTO and SIGNAL
+
+Stop DAW playback before starting a measurement. In POST, open **MEASURE** and select the PRE
+that feeds it. For **AUTO**, wait for **PRESS**, then choose **AUTO MEASURE**. If Hypha shows
+**PRESS BODY**, confirm that step before continuing.
+
+You can read the results as they appear. **NOT MEASURED**, **BELOW FLOOR**, **OUT OF RANGE**,
+or **UNSETTLED** means there is no confirmed value for that item. AUTO continues with the next
+eligible item. You can resume playback after AUTO finishes without losing its results.
+The time to finish depends on what the signal does and whether AUTO adds measurements.
+
+For **SIGNAL**, choose a **PLAN**. **WAVE** and **Hz** offer only choices that work with the current
+plan and sample rate. If there is nothing to choose, the field shows the current value without
+opening a menu. A previously measured, locked plan keeps its original settings. When ready, use
+**REMEASURE** or choose **Start SIGNAL measurement** from **MENU**.
+
+If you use **Stop** during a test tone, POST may show **TAIL ACTIVE** while its output is still
+muted. With the monitoring level set safely, resume playback. Wait for the measured delay plus
+one second, or three seconds if there is no delay measurement. When the signal has gone quiet,
+choose **Release SIGNAL output after quiet** from **MENU**. The wait is counted while the host
+processes audio, not while it is idle.
+
+
 ## Keys
 
 Click the Hypha window and its keys work there. Hover a control to see its key, or press **F**
