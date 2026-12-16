@@ -8,19 +8,21 @@ diff --git a/modules/juce_audio_basics/audio_play_head/juce_AudioPlayHead.h b/mo
 +        void setKirinAuxiliaryClockSource (int value) { kirinAuxiliaryClockSource = value; }
 +        Optional<int64_t> getKirinAuxiliaryClockSamples() const { return getOptional (flagKirinAuxiliaryClock, kirinAuxiliaryClockSamples); }
 +        void setKirinAuxiliaryClockSamples (Optional<int64_t> value) { setOptional (flagKirinAuxiliaryClock, kirinAuxiliaryClockSamples, value); }
-@@ -430,0 +437,4 @@
+@@ -430,0 +437,6 @@
 +
++       #if KIRIN_HYPHA_PRESENTATION_CLOCK
 +        // Raw per-block VST3 scheduling only; unknown outside that wrapper.
 +        int getKirinVst3ProcessMode() const noexcept { return kirinVst3ProcessMode; }
 +        void setKirinVst3ProcessMode (int mode) noexcept { kirinVst3ProcessMode = mode; }
-@@ -450,0 +461,2 @@
++       #endif
+@@ -450,0 +463,2 @@
 +                                        i.getKirinAuxiliaryClockSource(),
 +                                        i.getKirinAuxiliaryClockSamples(),
-@@ -512 +524,2 @@
+@@ -512 +526,2 @@
 -            flagKirinOutputPresentationLatency = 1 << 16
 +            flagKirinOutputPresentationLatency = 1 << 16,
 +            flagKirinAuxiliaryClock = 1 << 17
-@@ -530,0 +544,3 @@
+@@ -530,0 +546,3 @@
 +        int kirinAuxiliaryClockSource = 0;
 +        int64_t kirinAuxiliaryClockSamples = 0;
 +        int kirinVst3ProcessMode = -1;
