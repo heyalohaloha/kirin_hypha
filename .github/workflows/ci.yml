@@ -127,7 +127,7 @@ jobs:
           - phase: checks
             minutes: 25
           - phase: rust
-            minutes: 30
+            minutes: 50
           - phase: ffi
             minutes: 30
           - phase: native1
