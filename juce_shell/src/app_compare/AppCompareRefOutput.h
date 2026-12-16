@@ -344,9 +344,15 @@ public:
                 matchQueue->copy (out, audioReader, frames, channels, static_cast<int> (rate));
             return noOutput();
         }
-        // An underrun, ownership change or selection change must not reuse a prior
-        // block's filter memory. Only the callback holding endpointBusy writes it.
-        if (! observedOutputEpoch()) { monitor.reset(); quietFrames = 0; }
+        // No PCM filter state may bridge an underrun; keep the conservative
+        // volume envelope and 3s energy while this exact MATCH still owns E.
+        if (monitorEpoch != epoch || monitorRevision != revision || monitorChannels != channels)
+        {
+            monitor.reset();
+            monitorEpoch = epoch; monitorRevision = revision; monitorChannels = channels;
+            quietFrames = 0;
+        }
+        else if (! observedOutputEpoch()) { monitor.discontinuePcm(); quietFrames = 0; }
         // An actual second of consecutive silent E (not missing callbacks).
         int trailing = 0;
         for (; trailing < frames; ++trailing)
@@ -425,6 +431,8 @@ private:
     }
     bool noOutput() noexcept { noteOutput (0); return false; }
     AppMonitor<RefBlockReader::maxFrames> monitor;
+    std::uint64_t monitorEpoch = 0, monitorRevision = 0; // endpointBusy, or quiescent
+    int monitorChannels = 0;
     std::atomic<float> matchedEnergy { 0 }, matchDeficit { 0 }, peakPower { 1 };
     std::atomic<std::uint64_t> matchDisplayEpoch { 0 };
     std::atomic<bool> capped { false }, restricted { false };

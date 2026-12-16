@@ -256,6 +256,14 @@ public:
         elapsed = index = filled = 0;
     }
 
+    // PCM continuity is shorter-lived than the selected MATCH. A missing
+    // block resets only filter/tail memory, not measured energy or safe gain.
+    void discontinuePcm() noexcept
+    {
+        filters = {};
+        tail = {};
+    }
+
     template<class Reader>
     bool inspect (const Reader& reader, int frames, int channels, float base,
                   double targetEnergy, bool capped, bool follow = true) noexcept
