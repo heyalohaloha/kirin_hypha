@@ -45,7 +45,7 @@ cargo clippy --locked -p kirin_hypha_ffi --all-targets --features u07q
 cargo clippy --workspace --locked
 cargo test --workspace --locked
 cargo test -p kirin_hypha_ffi --test parity --locked --features keep-starts-test-open -- --ignored --test-threads=1
-cargo test -p kirin_hypha_ffi --test pairing_candidates --locked -- --ignored --test-threads=1
+cargo test -p kirin_hypha_ffi --test pairing_candidates --locked --features keep-starts-test-open -- --ignored --test-threads=1
 node --test scripts/updates/update_binary_slices.test.mjs
 bash scripts/test_lightweight_contract.sh
 ```
