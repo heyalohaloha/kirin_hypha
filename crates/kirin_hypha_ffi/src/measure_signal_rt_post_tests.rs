@@ -143,9 +143,10 @@ fn ordinary_stop_keeps_the_existing_quiet_press() {
         signals.pre_stop.store(stop, Ordering::Release);
         assert!(signals.request_release(), "stop {stop}");
     }
+    // A settled protected drain (for example after a format change) may release
+    // without a PRE stop; with neither, the quiet press never releases.
     let idle = StopSignals::default();
-    idle.protected_ready.store(true, Ordering::Release);
-    assert!(!idle.request_release(), "no PRE stop yet");
+    assert!(!idle.request_release(), "no PRE stop and no settled drain");
 }
 
 #[test]
