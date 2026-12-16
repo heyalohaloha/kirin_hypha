@@ -29,6 +29,7 @@ CubaseGeometryProof compareCubaseStoppedGeometry (const CubaseGeometryRegistrati
     const auto fresh = [now] (Word when) { return when && now >= when && now - when < 100000000; };
     const auto spanValid = [&] (const ObservedStoppedGeometryV1& side) {
         return side.prepare && side.clockEpoch && side.clockSource == 1
+            && side.hostContinuousTimeValid && side.blockMode == CubaseSchedulingMode::realtime
             && side.rate >= 8000 && side.rate <= 384000 && side.frames && side.frames <= 4096
             && (side.channels == 1 || side.channels == 2) && (side.precision == 32 || side.precision == 64)
             && side.endRender > side.firstRender && fresh (side.observedAt)
@@ -36,7 +37,9 @@ CubaseGeometryProof compareCubaseStoppedGeometry (const CubaseGeometryRegistrati
     };
     if (! proof.pid || pre.pid != proof.pid || post.pid != proof.pid || ! proof.pairEpoch
         || ! proof.preSerial || ! proof.postSerial || proof.preSerial == proof.postSerial
-        || ! proof.sharedClockOrigin || ! proof.verifiedBundles || ! fresh (proof.observedAt)
+        || ! proof.sharedClockOrigin || ! proof.verifiedBundles || ! proof.orderedNativePair
+        || ! fresh (proof.observedAt) || proof.orderedBegin != pre.firstRender
+        || proof.orderedEnd != pre.endRender
         || proof.prePrepare != pre.prepare || proof.postPrepare != post.prepare
         || proof.preClockEpoch != pre.clockEpoch || proof.postClockEpoch != post.clockEpoch
         || ! spanValid (pre) || ! spanValid (post)

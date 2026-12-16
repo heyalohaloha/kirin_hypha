@@ -20,6 +20,7 @@ enum class WitnessObservation : std::uint8_t
 };
 // Local, read-only geometry. This does not extend SignalBridgeV1 or
 // substitute for a configured buffer, device identity, or a start grant.
+enum class CubaseSchedulingMode : std::uint8_t { unknown, realtime, prefetch, offline };
 struct ObservedStoppedGeometryV1
 {
     static constexpr Word requiredBlocks = 8;
@@ -29,6 +30,9 @@ struct ObservedStoppedGeometryV1
     Word stoppedPosition {};
     std::uint32_t pid {}, rate {}, frames {};
     std::uint8_t clockSource {}, channels {}, precision {};
+    // Not populated from !offline or from callback arrival time.
+    CubaseSchedulingMode blockMode { CubaseSchedulingMode::unknown };
+    bool hostContinuousTimeValid {};
 };
 
 struct CubasePairedRouteEvidenceV1
@@ -40,6 +44,10 @@ struct CubasePairedRouteEvidenceV1
     std::uint8_t preRoute {}, postRoute {};
     Word prePrepare {}, postPrepare {}, preClockEpoch {}, postClockEpoch {};
     Word downstreamBegin {}, downstreamEnd {}, observedAt {};
+    // Only an independent native observer can bind the same ordered
+    // PRE→POST sequence to the compared range and clock origin.
+    Word orderedBegin {}, orderedEnd {};
+    bool orderedNativePair {};
     std::uint32_t pid {};
     bool verifiedBundles {}, independentDownstreamQuiet {};
 };

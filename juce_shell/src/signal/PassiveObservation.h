@@ -99,7 +99,10 @@ public:
         if (revision.load() != start || blocks != ObservedStoppedGeometryV1::requiredBlocks
             || ! span || end < span || ! at || now < at || now - at >= 100000000) return false;
         result = { current.prepare, current.clockEpoch, at, end - span, end, position,
-                   pid, current.rate, current.frames, current.clockSource, current.channels, current.precision };
+                   pid, current.rate, current.frames, current.clockSource, current.channels, current.precision,
+                   CubaseSchedulingMode::unknown, true };
+        // VST3's wrapper only transports kContTimeValid here. !offline
+        // cannot distinguish realtime from prefetch; leave mode unknown.
         return true;
     }
    #endif
