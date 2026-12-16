@@ -50,7 +50,7 @@ impl PinkResponse {
 pub fn pink_response(takes: [PinkInput<'_>; 3], rate: u32) -> Result<PinkResponse, ResponseError> {
     let invalid = ResponseError::Invalid;
     let n = rate as usize;
-    if !(8000..=384000).contains(&rate) || n % 2 != 0 {
+    if !(8000..=384000).contains(&rate) || !n.is_multiple_of(2) {
         return Err(invalid);
     }
     let first = takes[0];

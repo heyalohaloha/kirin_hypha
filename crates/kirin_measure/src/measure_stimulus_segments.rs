@@ -176,7 +176,7 @@ fn single_table(id: NonZeroU64, t: ProbeTable) -> StimulusProgram {
     StimulusProgram {
         recipe_id: id,
         digest: t.program_digest(),
-        parts: vec![0..t.samples().len()].into_boxed_slice(),
+        parts: Box::from([0..t.samples().len()]),
         table: t,
     }
 }
@@ -381,7 +381,7 @@ pub fn resolve_cell(
         }
         Cell::Single(Step | NoiseFloor | TruePeakPair) => {
             let mut data = vec![0f32; rate as usize];
-            let mut ranges = vec![0..data.len()];
+            let mut ranges = Vec::from([0..data.len()]);
             let name = match cell {
                 Cell::Single(Step) => {
                     peak = -12.;

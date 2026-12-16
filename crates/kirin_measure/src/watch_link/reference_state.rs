@@ -121,7 +121,7 @@ impl ReferenceStateInput {
                     continue;
                 }
                 check_views.push(CheckView {
-                    id: *id,
+                    id,
                     view_ready: match readiness {
                         1 => Some(false),
                         2 => Some(true),
@@ -182,12 +182,10 @@ impl ReferenceStateInput {
                 },
                 follow_offset_s: (matches!(self.follow_mode, 1 | 2)
                     && (-600.0..=600.0).contains(&self.follow_offset_s))
-                .then(|| {
-                    if self.follow_offset_s == 0.0 {
-                        0.0
-                    } else {
-                        self.follow_offset_s
-                    }
+                .then_some(if self.follow_offset_s == 0.0 {
+                    0.0
+                } else {
+                    self.follow_offset_s
                 }),
             },
             a_window: (1..=6000)

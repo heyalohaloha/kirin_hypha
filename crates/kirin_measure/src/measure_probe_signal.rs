@@ -81,7 +81,7 @@ impl ProbeTable {
         if !(8_000..=MAX_RATE).contains(&rate_hz) {
             return Err(ProbeError::InvalidRate);
         }
-        if rate_hz % 5 != 0 {
+        if !rate_hz.is_multiple_of(5) {
             return Err(ProbeError::InvalidFrames);
         }
         if !(-12_000..=0).contains(&peak_cdbfs) {

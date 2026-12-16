@@ -130,7 +130,7 @@ impl ReferenceMatchInput {
             },
         };
         let blind_handoff = match (self.handoff_source, self.handoff_phase) {
-            (source @ (1 | 2), phase @ (1 | 2 | 3)) => Some(Handoff {
+            (source @ (1 | 2), phase @ 1..=3) => Some(Handoff {
                 from_role: if source == 1 { "B" } else { "C" },
                 to: "VersionBlind",
                 stage: match phase {

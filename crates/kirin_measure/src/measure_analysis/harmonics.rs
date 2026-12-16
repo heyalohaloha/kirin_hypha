@@ -139,7 +139,7 @@ pub fn coherent_harmonics(
 // impulse tail or a true digital zero cannot stand in for measured noise.
 pub fn silent_rms(pre: &[f32], post: &[f32], rate: u32) -> Option<HarmonicFloor> {
     if rate <= 40_000
-        || rate % 4 != 0
+        || !rate.is_multiple_of(4)
         || pre.len() != rate as usize
         || post.len() != pre.len()
         || pre.iter().any(|&v| v != 0.)

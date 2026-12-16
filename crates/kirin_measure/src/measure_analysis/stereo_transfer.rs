@@ -11,6 +11,9 @@ pub struct StereoCapturedPass<'a> {
     pub post: &'a [[f32; 2]],
 }
 
+/// One grid frequency with its transfer cells, two PRE channels by three POST takes.
+pub type StereoTransferRow = (f64, [[Option<StereoTransferCell>; 3]; 2]);
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StereoTransferCell {
     pub gain_db: f64,
@@ -148,7 +151,7 @@ impl StereoSweepPlan {
         lag: f64,
         floor: crate::measure_probe_response::SweepNoiseFloor,
         grid: &[f64],
-    ) -> Option<Vec<(f64, [[Option<StereoTransferCell>; 3]; 2])>> {
+    ) -> Option<Vec<StereoTransferRow>> {
         let n = self.source.samples().len();
         let fs = f64::from(self.source.rate_hz());
         if n == 0

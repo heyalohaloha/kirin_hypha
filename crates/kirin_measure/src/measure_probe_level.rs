@@ -72,7 +72,7 @@ pub fn capture_integrated_level(
         _ => return None,
     };
     if !(8_000..=384_000).contains(&rate_hz)
-        || interleaved.len() % channels != 0
+        || !interleaved.len().is_multiple_of(channels)
         || !(rate_hz.div_ceil(10) as usize * 4..=rate_hz as usize * 10)
             .contains(&(interleaved.len() / channels))
         || !interleaved.iter().all(|x| x.is_finite())
