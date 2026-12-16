@@ -21,6 +21,7 @@ bool KirinHyphaProcessorBase::processSignalNative (juce::AudioBuffer<Sample>& bu
     const auto foreignOutputStates = outputStatesRealtime (false)
         & ~hypha::output_owner::bit (hypha::output_owner::State::signalMeasure);
    #if defined (KIRIN_HYPHA_U07Q)
+    if (! hypha::u07q::bridgeReady()) return false; // U07 only; ordinary processing continues
     qualification.reported.store (transport != 0);
     const bool u07Recording = isHostRecording();
     qualification.recording.store (u07Recording);

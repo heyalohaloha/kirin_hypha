@@ -43,4 +43,13 @@ std::shared_ptr<Run> makeRun (Session* session, const receipts::Binding& binding
     run->owner.reset (api.prepare (session, binding.run), kirin_hypha_signal_trial_destroy);
     return run->owner ? run : nullptr;
 }
+
+#if defined(_WIN32)
+extern "C" __declspec(dllexport) const BridgeExportsV1* kirin_u07q_get_bridge_v1() noexcept
+{
+    static const BridgeExportsV1 table { bridgeAbiV1, static_cast<std::uint32_t>(sizeof(BridgeExportsV1)),
+        api, concludeWithAudit, concludeWithTinyAudit, interruptedPreStopAck, registry, makeRun };
+    return &table;
+}
+#endif
 }

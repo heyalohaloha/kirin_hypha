@@ -169,7 +169,7 @@ private:
     juce::String confirmation;
     std::shared_ptr<signal_measure::NativeTrialLifetime> lifetime;
     using Owner = std::unique_ptr<Session, decltype (&kirin_u07q_destroy)>;
-    Owner session { nullptr, api.destroy };
+    Owner session { nullptr, destroyBridgeSession };
     struct Report
     {
         std::shared_ptr<Run> pin;

@@ -12,6 +12,8 @@
 #if defined (_WIN32)
  #ifdef U07Q_PROVIDER
   #define U07Q_API __declspec(dllexport)
+ #elif defined(U07Q_RUNTIME_BRIDGE)
+  #define U07Q_API
  #else
   #define U07Q_API __declspec(dllimport)
  #endif
@@ -73,11 +75,13 @@ struct Api
     decltype (&kirin_hypha_signal_trial_start) trial_start;
     decltype (&kirin_hypha_signal_trial_stop) trial_stop;
 };
+#if !defined(U07Q_RUNTIME_BRIDGE)
 extern U07Q_API const Api api;
 // A separate symbol prevents a new client from indexing past an old API table.
 extern U07Q_API decltype (&kirin_u07q_conclude_with_audit) const concludeWithAudit;
 extern U07Q_API decltype (&kirin_u07q_conclude_with_tiny_audit) const concludeWithTinyAudit;
 extern U07Q_API decltype (&kirin_u07q_pre_stop_ack) const interruptedPreStopAck;
+#endif
 
 enum Side : unsigned { pre, post, tapA, tapB, count };
 
@@ -412,6 +416,39 @@ struct Registry
     std::vector<Participant*> participants;
     Word serial = 0;
 };
+#if !defined(U07Q_RUNTIME_BRIDGE)
 U07Q_API Registry& registry();
 U07Q_API std::shared_ptr<Run> makeRun (Session*, const receipts::Binding&, std::uint32_t process);
+#endif
+
+#if defined(_WIN32)
+inline constexpr std::uint32_t bridgeAbiV1 = 1;
+struct BridgeExportsV1
+{
+    std::uint32_t abi, size;
+    Api calls;
+    decltype (&kirin_u07q_conclude_with_audit) audit;
+    decltype (&kirin_u07q_conclude_with_tiny_audit) tinyAudit;
+    decltype (&kirin_u07q_pre_stop_ack) stopAck;
+    Registry& (*registry)();
+    std::shared_ptr<Run> (*makeRun)(Session*, const receipts::Binding&, std::uint32_t);
+};
+#endif
+
+#if defined(U07Q_RUNTIME_BRIDGE)
+bool ensureBridge() noexcept; // control thread only
+bool bridgeReady() noexcept;  // atomic read only, never invokes the loader
+const Api& bridgeApi() noexcept;
+void destroyBridgeSession(Session*) noexcept;
+Registry& registry();
+std::shared_ptr<Run> makeRun(Session*, const receipts::Binding&, std::uint32_t);
+std::uint8_t interruptedPreStopAck(const KirinSignalTrialOwner*);
+std::uint8_t concludeWithTinyAudit(Session*, KirinSignalTrialOwner*, const float*, const float*,
+                                  std::size_t, std::int64_t, std::int64_t, TinyTapAudit*);
+#else
+inline bool ensureBridge() noexcept { return true; }
+inline bool bridgeReady() noexcept { return true; }
+inline const Api& bridgeApi() noexcept { return api; }
+inline void destroyBridgeSession(Session* session) noexcept { api.destroy(session); }
+#endif
 }

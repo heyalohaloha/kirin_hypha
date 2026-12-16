@@ -155,6 +155,7 @@ juce::String Controller::interruptionStatus (Run& run, Word time)
 
 void Controller::serviceInterruptedRelease()
 {
+    if (! bridgeReady()) return;
     std::lock_guard<std::mutex> guard (registry().lock);
     const auto& run = self.assigned;
     if (self.side.load() != post || ! run || run->finished
@@ -173,6 +174,7 @@ void Controller::serviceInterruptedRelease()
 bool Controller::release (KirinHyphaProcessorBase& processor, signal_measure::NativeCallback& callback,
                           Word generation) noexcept
 {
+    if (! bridgeReady()) return false;
     using Action = signal_measure::NativeCallback::UserAction;
     std::lock_guard<std::mutex> guard (registry().lock);
     const auto& pin = self.assigned;

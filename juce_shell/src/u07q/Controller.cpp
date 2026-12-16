@@ -276,6 +276,7 @@ Controller::~Controller()
 
 juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
 {
+    if (! ensureBridge()) return "U07Q | Bridge unavailable";
     auto& r = registry();
     std::lock_guard<std::mutex> guard (r.lock);
     // Report the actual verdict of 703 without changing message (live state).
@@ -425,7 +426,7 @@ juce::String Controller::action (KirinHyphaProcessorBase& processor, int choice)
         nextBase = 0;
         projectSample = 0;
         fixed = text;
-        session.reset (api.create (reinterpret_cast<const std::uint8_t*> (text.data()), text.size(),
+        session.reset (bridgeApi().create (reinterpret_cast<const std::uint8_t*> (text.data()), text.size(),
                                    plan, plan, pair.generation, shapes[pre].epoch, shapes[post].epoch));
         stage = 0;
     }
@@ -530,6 +531,7 @@ bool Controller::ready() const noexcept
 
 bool Controller::start (KirinHyphaProcessorBase& processor, signal_measure::NativeCallback& callback, Word seq)
 {
+    if (! bridgeReady()) return false;
     std::lock_guard<std::mutex> guard (registry().lock);
     local_blind::ExactPairBinding current;
     if (! ready() || ! processor.localBlindPairBinding (current) || ! (current == pair)) return false;
@@ -595,14 +597,14 @@ void Controller::monitor (KirinHyphaProcessorBase& processor, Run& run, Word tim
         snapshotInterruption (run);
         savedInterruption = true;
     }
-    const auto capture = api.poll (session.get(), &measured, &samples, &measureStart);
+    const auto capture = bridgeApi().poll (session.get(), &measured, &samples, &measureStart);
     if (capture == 0) { measured = nullptr; samples = 0; }
     if (capture == 0 || lifetime->detached.load()) run.abort (6);
     if (started && capture == 1 && time - openedAt > 500000000 && ! run.lastWrite.load())
         run.abort (7);
     if (run.failed.load())
     {
-        api.trial_stop (run.owner.get());
+        bridgeApi().trial_stop (run.owner.get());
         message = "U07Q | Interrupted. Release after quiet";
     }
     else if (capture == 2) message = "U07Q | Captured. Release after quiet";
@@ -611,6 +613,7 @@ void Controller::monitor (KirinHyphaProcessorBase& processor, Run& run, Word tim
 
 void Controller::service (KirinHyphaProcessorBase& processor, signal_measure::NativeCallback& callback)
 {
+    if (! ensureBridge()) return;
     auto& r = registry();
     std::lock_guard<std::mutex> guard (r.lock);
     const bool isPost = processor.isPostRole();
