@@ -4,9 +4,12 @@ bool KirinHyphaProcessorBase::processSignalNative (juce::AudioBuffer<Sample>& bu
 {
     if (isNonRealtime())
     {
-        // Offline renders A as supplied; it is not a live capture or tail observation.
+        // Do not consume the normal offline Record/Keep callback or prove release.
         signalMeasureCallback.invalidateForNativeRelease();
-        return true;
+       #if defined (KIRIN_HYPHA_U07Q)
+        signalMeasureCallback.withoutUsableNativePath (buffer, role == Role::Post, true);
+       #endif
+        return false;
     }
     const auto hostTransport = hostTransportReport();
     const auto transport = static_cast<std::uint8_t> (hostTransport == HostTransportReport::stopped ? 1
@@ -81,11 +84,7 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
     for (int ch = numCh; ch < juce::jmin (numOut, actual); ++ch)
         buffer.clear (ch, 0, numFrames);
 
-    if (isNonRealtime())
-    {
-        signalMeasureCallback.invalidateForNativeRelease();
-        return;
-    }
+    const bool nonRealtimeMode = isNonRealtime();
 
     // Not locked on the audio thread: JUCE suspends processing around prepare/release,
     // so hyphaHandle is stable here. (The editor poll and create/destroy use handleLock.)
@@ -94,7 +93,13 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
    #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
         noteHostBlockWithoutPostAppOutput();
    #endif
-        signalMeasureCallback.withoutUsableNativePath (buffer, role == Role::Post);
+       #if defined (KIRIN_HYPHA_U07Q)
+        if (nonRealtimeMode) signalMeasureCallback.invalidateForNativeRelease();
+        signalMeasureCallback.withoutUsableNativePath (buffer, role == Role::Post, nonRealtimeMode);
+       #else
+        if (nonRealtimeMode) signalMeasureCallback.invalidateForNativeRelease();
+        else signalMeasureCallback.withoutUsableNativePath (buffer, role == Role::Post);
+       #endif
         return;
     }
 
@@ -116,7 +121,7 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
           outputPresentationSamples, looping, auxiliaryClock, callbackNanos] = processClock;
     juce::ignoreUnused (looping, callbackNanos); // Used by the comparison paths below.
     lastPlaying.store (playing, std::memory_order_release); // POST pair lock reads this
-    const bool measurementIsolated = role == Role::Post && candidateMeasurementIsolated();
+    const bool measurementIsolated = ! nonRealtimeMode && role == Role::Post && candidateMeasurementIsolated();
     if (! signalFromNativeDouble && processSignalNative (buffer, processClock)) return;
     if (role == Role::Post)
     {
@@ -175,7 +180,6 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
         recordStartWindowLatched = false;
         recordNativeRangeLatched = false;
     }
-    const bool nonRealtimeMode = isNonRealtime();
     // Some AU hosts omit the optional transport callback. A valid AudioUnit render timestamp is
     // still an exact processing timeline, so non-silent Watch audio and an already-started Record
     // can advance on it. Clock availability alone is not transport authority: otherwise silent

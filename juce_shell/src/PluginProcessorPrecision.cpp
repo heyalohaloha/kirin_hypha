@@ -26,24 +26,27 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<double>& buffer, j
     const int channels = getTotalNumInputChannels(), frames = buffer.getNumSamples();
     const int outputs = getTotalNumOutputChannels(), actual = buffer.getNumChannels();
     for (int ch = channels; ch < juce::jmin (actual, outputs); ++ch) buffer.clear (ch, 0, frames);
-    if (isNonRealtime())
-    {
-        // A remains in native double precision, including unprepared scratch.
-        signalMeasureCallback.invalidateForNativeRelease();
-        return;
-    }
+    const bool offline = isNonRealtime();
+    const auto unavailable = [&] {
+        if (offline) signalMeasureCallback.invalidateForNativeRelease();
+       #if defined (KIRIN_HYPHA_U07Q)
+        return signalMeasureCallback.withoutUsableNativePath (buffer, role == Role::Post, offline);
+       #else
+        return ! offline && signalMeasureCallback.withoutUsableNativePath (buffer, role == Role::Post);
+       #endif
+    };
     if (hyphaHandle == nullptr || actual < juce::jmax (channels, outputs))
     {
    #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
         noteHostBlockWithoutPostAppOutput();
    #endif
-        signalMeasureCallback.withoutUsableNativePath (buffer, role == Role::Post);
+        unavailable();
         return;
     }
     if (channels < 1 || channels > 2 || channels != precisionScratchChannels
         || frames > precisionScratchFrames)
     {
-        if (signalMeasureCallback.hasPrepared() && signalMeasureCallback.withoutUsableNativePath (buffer, role == Role::Post))
+        if ((offline || signalMeasureCallback.hasPrepared()) && unavailable())
         {
             kirin_hypha_set_signal_state (hyphaHandle, KIRIN_SIGNAL_STATE_INACTIVE);
             feedNoMeasurement (static_cast<std::uint32_t> (channels > 0 ? channels : 0));
@@ -75,6 +78,7 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<double>& buffer, j
     processBlock (precisionView, midi);
     signalFromNativeDouble = false;
     signalDoubleClock.reset();
+    if (offline) return; // Metering uses the float view, never the exported native samples.
     for (int ch = 0; ch < channels; ++ch)
         for (int frame = 0; frame < frames; ++frame)
         {

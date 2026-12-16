@@ -265,7 +265,7 @@ public:
     }
 
     template <typename Sample>
-    bool withoutUsableNativePath (juce::AudioBuffer<Sample>& audio, bool post) noexcept
+    bool withoutUsableNativePath (juce::AudioBuffer<Sample>& audio, bool post, bool offline = false) noexcept
     {
         bool isolated = false;
         commands.withRealtime ([&] (NativeCommand& command) {
@@ -273,7 +273,7 @@ public:
             if (post && command.post != nullptr)
             {
                 kirin_hypha_signal_post_rt_invalidate (command.post);
-                if (command.postFence.load (std::memory_order_relaxed))
+                if (! offline && command.postFence.load (std::memory_order_relaxed))
                 {
                     audio.clear(); // Do not round tiny original doubles through float first.
                     isolated = true;
@@ -301,6 +301,7 @@ public:
         if (offline)
         {
             invalidateForNativeRelease();
+            withoutUsableNativePath (audio, post, true);
             return outcome;
         }
         commands.withRealtime ([&] (NativeCommand& command) {
