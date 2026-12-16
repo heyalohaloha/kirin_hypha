@@ -49,8 +49,9 @@ file in Kirin OS. Hypha waits for you to choose where to save each result.
 ### AUTO and SIGNAL
 
 Stop DAW playback before starting a measurement. In POST, open **MEASURE** and select the PRE
-that feeds it. For **AUTO**, wait for **PRESS**, then choose **AUTO MEASURE**. If Hypha shows
-**PRESS BODY**, confirm that step before continuing.
+that feeds it. For **AUTO**, choose **AUTO MEASURE** when it is ready. When Hypha asks for confirmation,
+the button label can change to **Start measurement** or **Check -60 dBFS**. Before pressing
+the displayed confirmation button, check that the master meter is silent.
 
 You can read the results as they appear. **NOT MEASURED**, **BELOW FLOOR**, **OUT OF RANGE**,
 or **UNSETTLED** means there is no confirmed value for that item. AUTO continues with the next
