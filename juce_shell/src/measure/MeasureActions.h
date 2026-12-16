@@ -392,6 +392,15 @@ private:
         juce::PopupMenu menu;
         auto& data = measurement.signal;
         const auto& current = data.selection.segments[data.selection.focus];
+        using Wave = measure_face::Wave;
+        const auto allowsHz = [] (const auto& plan, double hz) {
+            const auto& step = plan.segments[plan.focus];
+            if (step.wave != Wave::sine || ! std::isfinite (hz) || hz <= 0.) return false;
+            if (plan.family == "LEVEL") return hz <= plan.sampleRate * 0.45;
+            if (plan.family != "LEVEL x FREQ" || hz >= plan.sampleRate * 0.45 || ! plan.sampleRate) return false;
+            const auto cycles = hz * double (step.frames) / double (plan.sampleRate);
+            return cycles >= 1. && std::abs (cycles - std::round (cycles)) <= 1e-9;
+        };
         const std::vector<double> freqs { 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 };
         const std::vector<double> peaks { -60, -48, -36, -30, -24, -18, -12, -9, -6, -3, 0 };
         const auto& values = field == 1 ? freqs : peaks;
@@ -406,8 +415,10 @@ private:
         }
         else if (field == 3)
         {
-            int i = 0;
-            for (auto name : { "SINE", "SWEEP", "2-TONE", "PINK" }) menu.addItem (++i, name);
+            if (data.selection.family == "LEVEL" || data.selection.family == "LEVEL x FREQ")
+                menu.addItem (1, "SINE", true, current.wave == Wave::sine);
+            if (data.selection.family == "LEVEL")
+                menu.addItem (4, "PINK", true, current.wave == Wave::pink);
         }
         else
         {
@@ -415,7 +426,7 @@ private:
             for (auto n : values)
             {
                 ++i;
-                if (field == 1 && 2.0 * n >= data.selection.sampleRate) continue;
+                if (field == 1 && ! allowsHz (data.selection, n)) continue;
                 menu.addItem (i, juce::String (n, 0) + (field == 1 ? " Hz" : " dBFS"), true,
                     std::abs (n - (field == 1 ? current.hz : current.peakDbfs)) < 0.00001);
             }
@@ -424,7 +435,7 @@ private:
         auto* anchor = field == 0 ? &changePlan : field == 1 ? &changeFrequency : field == 2 ? &changeLevel : &changeWave;
         juce::Component::SafePointer<View> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (anchor),
-            [safe, revision, field, values] (int result) {
+            [safe, revision, field, values, allowsHz] (int result) {
                 if (! safe || result <= 0 || safe->measureFileModeRevision != revision || safe->measureDisclosureBlocked
                     || ! safe->measureResponsePresented() || ! safe->hasSelectedPlan()) return;
                 auto& signal = safe->measurement.signal;
@@ -441,13 +452,23 @@ private:
                     auto& step = plan.segments[plan.focus];
                     if (field == 3)
                     {
-                        if (result > 4) return;
-                        step.wave = static_cast<measure_face::Wave> (index);
+                        if (result == 4 && plan.family == "LEVEL") { step.wave = Wave::pink; step.hz = 0.; }
+                        else if (result == 1 && (plan.family == "LEVEL" || plan.family == "LEVEL x FREQ"))
+                        {
+                            step.wave = Wave::sine;
+                            if (! allowsHz (plan, step.hz)) step.hz = 1000.;
+                            if (! allowsHz (plan, step.hz)) return;
+                        }
+                        else return;
                     }
                     else
                     {
                         if (index >= values.size()) return;
-                        if (field == 1) step.hz = values[index];
+                        if (field == 1)
+                        {
+                            if (! allowsHz (plan, values[index])) return;
+                            step.hz = values[index];
+                        }
                         else step.peakDbfs = values[index];
                     }
                     plan.edited = true;

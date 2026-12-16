@@ -37,7 +37,8 @@ Selection offeredPlan (const hypha::signal_product::HostEvidence& host, bool lev
     out.sampleRate = host.rate;
     out.repeats = level ? 1 : 3;
     out.family = level ? "LEVEL" : "LEVEL x FREQ";
-    out.segments.push_back ({ Wave::sine, 1000., 0., -18., host.rate, 1, "L/R" });
+    const auto frames = level ? 10u * ((host.rate + 5u) / 10u) : host.rate;
+    out.segments.push_back ({ Wave::sine, 1000., 0., -18., frames, 1, "L/R" });
     return out;
 }
 bool isNoiseResult (const Selection& p) { return p.recipeCode == 30 || p.family == "THD+N"; }
@@ -64,7 +65,19 @@ bool describe (const Selection& plan, const hypha::signal_product::HostEvidence&
         || (part.wave != Wave::sine && part.wave != Wave::pink)
         || part.peakDbfs < -60. || part.peakDbfs > 0. || ! std::isfinite (part.peakDbfs)) return false;
     const auto purpose = plan.family == "LEVEL x FREQ" ? 1u : (plan.family == "LEVEL" ? 2u : 0u);
-    if (! purpose) return false;
+    if (! purpose || ! host.rate || ! part.frames || part.frames > host.rate * 6u || ! std::isfinite (part.hz)) return false;
+    if (purpose == 1u)
+    {
+        const auto cycles = part.hz * double (part.frames) / host.rate;
+        if (part.wave != Wave::sine || plan.repeats != 3 || part.hz >= host.rate * 0.45
+            || cycles < 1. || std::abs (cycles - std::round (cycles)) > 1e-9) return false;
+    }
+    else
+    {
+        const auto quantum = (host.rate + 5u) / 10u;
+        if (! quantum || plan.repeats != 1 || part.frames < quantum * 4u || part.frames % quantum
+            || (part.wave == Wave::pink ? part.hz != 0. : (part.hz <= 0. || part.hz > host.rate * 0.45))) return false;
+    }
     request.plan = plan.plan;
     request.program = { plan.plan, part.seed, part.hz, part.peakDbfs, static_cast<std::uint32_t> (part.frames),
                         plan.repeats, part.wave == Wave::sine ? 1u : 2u, purpose };
