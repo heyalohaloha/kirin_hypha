@@ -43,6 +43,14 @@ use handoff::{build_capture, Phase, Schedule};
 
 include!("measure_product_capture.rs");
 
+// Both endpoint identities are independently valid. A measurement and every
+// successor/AUTO record use the explicitly selected PRE storage namespace.
+fn measure_pair_storage_project(pair: &Pair) -> Option<&str> {
+    let pre = read(&pair.pre.project)?;
+    let post = read(&pair.post.project)?;
+    (kirin_measure::is_path_safe_component(pre) && kirin_measure::is_path_safe_component(post)).then_some(pre)
+}
+
 fn prepare(
     spec: &Prepared,
     limit: i16,
@@ -66,8 +74,7 @@ fn prepare(
         || pre.process != post.process
         || read(&pre.build)? != read(&post.build)?
         || read(&pre.instance)? == read(&post.instance)?
-        || read(&pre.project)? != read(&post.project)?
-        || !kirin_measure::is_path_safe_component(read(&post.project)?)
+        || measure_pair_storage_project(p).is_none()
     {
         return None;
     }
@@ -131,7 +138,7 @@ fn prepare(
     } else {
         let mut owner = MeasureResultOwner::new()?;
         let ticket = owner.begin(MeasureRunContext {
-            project_hash: read(&pre.project)?.to_owned(),
+            project_hash: measure_pair_storage_project(p)?.to_owned(),
             pre_instance_id: read(&pre.instance)?.to_owned(),
             post_instance_id: read(&post.instance)?.to_owned(),
             wrapper: match format.wrapper {

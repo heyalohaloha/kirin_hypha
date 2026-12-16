@@ -136,6 +136,8 @@ void KirinHyphaProcessorBase::serviceProductSignal()
         if (mode != 0 && mode != 2) return false;
         reason = "BLOCKED PAIR";
         hypha::local_blind::ExactPairBinding binding;
+        // request.project identifies the chosen PRE. Keep e.project as
+        // the independent local endpoint identity for registry retirement.
         if (! localBlindPairBinding (binding) || ! put (request.project, juce::String (binding.projectHash))
             || ! put (request.preId, juce::String (binding.preInstanceId))) return false;
         request.pair = binding.generation;

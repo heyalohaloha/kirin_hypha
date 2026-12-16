@@ -118,6 +118,17 @@ struct ProductSignalRegistry
             s.collect();
         }
     }
+    void clearProofsFor (const char* project) noexcept
+    {
+        for (auto& [serial, member] : members)
+        {
+            (void) serial;
+            const auto source = members.find (member.passed.pre);
+            if (! std::strcmp (member.identity.project, project)
+                || (source != members.end() && ! std::strcmp (source->second.identity.project, project)))
+                member.passed = {};
+        }
+    }
     Word registerEndpoint (const EndpointIdentity& id)
     {
         if (id.post > 1 || ! observed (id.host) || ! complete (id.build)
@@ -141,12 +152,12 @@ struct ProductSignalRegistry
                 for (auto& s : slots)
                     if (auto* pair = s.control(); pair && pair->owns (item.first)) pair->revoke();
         }
-        for (auto& item : members)
-            if (! std::strcmp (item.second.identity.project, id.project)) item.second.passed = {};
+        clearProofsFor (id.project);
         // A new observer changes the set on which a quiet verdict relies.
         // Re-qualify instead of silently measuring against a stale topology.
         for (auto& s : slots)
-            if (auto* pair = s.control(); pair && ! std::strcmp (pair->prepared.pair.pre.project, id.project))
+            if (auto* pair = s.control(); pair && (! std::strcmp (pair->prepared.pair.pre.project, id.project)
+                                                || ! std::strcmp (pair->prepared.pair.post.project, id.project)))
                 pair->revoke();
         const auto cell = bank.install (serial);
         if (cell == WitnessBank::missing) return 0;
@@ -181,8 +192,10 @@ struct ProductSignalRegistry
         post->second.passed = {}; // consume exactly once, including on prepare failure
         const auto& a = pre->second.identity;
         admission_diag::observedPre (a);
-        if (! sameHost (a.host, z.host) || std::strcmp (a.project, z.project)
-            || ! std::strcmp (a.instance, z.instance)
+        // The request already resolved the exact selected PRE by its own
+        // project and instance. POST's local project is a storage identity,
+        // not another source-selection rule.
+        if (! sameHost (a.host, z.host) || ! std::strcmp (a.instance, z.instance)
             || std::strcmp (a.build, z.build) || a.process != z.process) return admission_diag::reject ("HOST_FORMAT_OR_IDENTITY");
         WitnessBank::Group witnesses;
         witnesses.relative = a.host.clockSource == KIRIN_HYPHA_CLOCK_STOPPED_PAIR;
@@ -190,7 +203,8 @@ struct ProductSignalRegistry
         {
             if (serial == token || serial == pre->first) continue;
             const auto& w = member.identity;
-            if (std::strcmp (w.project, a.project) || w.process != a.process) continue;
+            if (w.process != a.process
+                || (std::strcmp (w.project, a.project) && std::strcmp (w.project, z.project))) continue;
             if (! sameHost (a.host, w.host) || ! std::strcmp (w.instance, a.instance)
                 || ! std::strcmp (w.instance, z.instance)) return admission_diag::reject ("HOST_WITNESS_OR_IDENTITY");
             witnesses.observed.emplace_back (member.witness, serial);
@@ -342,8 +356,7 @@ void detach (Word token) noexcept
         const auto it = r.members.find (token);
         if (it != r.members.end())
         {
-            for (auto& item : r.members)
-                if (! std::strcmp (item.second.identity.project, it->second.identity.project)) item.second.passed = {};
+            r.clearProofsFor (it->second.identity.project);
             r.bank.remove ({ it->second.witness, token });
             r.members.erase (it);
         }
