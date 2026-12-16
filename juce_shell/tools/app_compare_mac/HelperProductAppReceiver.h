@@ -105,9 +105,13 @@ public:
                 const bool restoreHost = prior.processIdentifier == parent;
                 positionHostPicker(window, parent);
                 window.level = NSFloatingWindowLevel;
+                // An older SDK has no -activate declaration; the runtime
+                // branch stays the same where the SDK can name it.
+               #if defined (__MAC_14_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_14_0
                 if (@available(macOS 14.0, *))
                     [application activate];
                 else
+               #endif
                     [application activateIgnoringOtherApps:YES];
                 [window makeKeyAndOrderFront:nil];
                 [window orderFrontRegardless];
