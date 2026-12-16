@@ -12,6 +12,8 @@ const Entry entries[] = {
     { "OUT OF RANGE", u8"測定範囲外" },
     { "UNSETTLED", u8"安定せず" },
     { "BELOW FLOOR", u8"ノイズ床未満" },
+    { "SINE", u8"正弦波" },
+    { "PINK", u8"ピンクノイズ" },
     { "BELOW PRE OR VARYING", u8"PRE以下、または変動あり" },
     { "NO INDEPENDENT FLOOR", u8"ノイズ床を単独で確認できません" },
     { "NO QUALIFIED AXIS", u8"条件を満たす測定軸がありません" },
