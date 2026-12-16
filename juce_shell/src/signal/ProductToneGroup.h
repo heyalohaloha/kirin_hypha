@@ -36,10 +36,10 @@ inline void preferMeasuredToneCard (measure_face::AutoSnapshot& view)
         if (plan.origin.run != view.run || ! plan.origin.valid() || ! p.measured || ! p.trial
             || ! plan.locked || plan.edited || ! plan.usable() || plan.repeats != 3
             || (plan.recipeCode != 27 && plan.recipeCode != 28)
-            || ! std::isfinite (p.delta) || ! std::isfinite (p.low) || ! std::isfinite (p.high)
-            || p.low > p.delta || p.delta > p.high) continue;
-        const bool exact = p.levelFocus == 1 && ! p.varying && view.lookup (plan.origin) == &p;
-        const bool range = p.levelFocus == 2 && p.varying;
+            || ! std::isfinite (p.low) || ! std::isfinite (p.high) || p.low > p.high) continue;
+        const bool exact = p.levelFocus == 1 && ! p.varying && std::isfinite (p.delta)
+            && p.low <= p.delta && p.delta <= p.high && view.lookup (plan.origin) == &p;
+        const bool range = p.levelFocus == 2 && p.varying; // no point value is needed for a range
         if (! exact && ! range) continue;
         const auto input = plan.segments[plan.focus].peakDbfs;
         if (input != (plan.recipeCode == 28 ? -6. : -18.)) continue;

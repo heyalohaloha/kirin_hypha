@@ -154,8 +154,11 @@ pub(in super::super) fn pack(out: &mut ResultPoint, data: &[Harmonics], kind: u3
             1
         }
         Repeatability::Varying { min_db, max_db } => {
+            let mut actual = [db(values[0]?)?, db(values[1]?)?, db(values[2]?)?];
+            actual.sort_by(f64::total_cmp);
             out.low = min_db;
             out.high = max_db;
+            out.value = actual[1]; // observed THD/THD+N, not the unrelated gain median
             2
         }
         Repeatability::BelowFloor => 3,

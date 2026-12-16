@@ -108,8 +108,7 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
     const bool waiting = p.kind >= 37 && p.kind <= 39;
     const bool limitedFloor = (p.gaps & 32u) != 0;
     if (limitedFloor && p.kind != 23 && p.kind != 25 && ! matrix_read::axis (p.kind)) return false;
-    const auto loadOrdinal = p.gaps >> 9;
-    const auto reason = (p.gaps >> 6) & 7u;
+    const auto loadOrdinal = p.gaps >> 9; const auto reason = (p.gaps >> 6) & 7u;
     if (reason > 5u || (reason != 0) != ((p.gaps & 2u) != 0)
         || (loadOrdinal && (reason || loadOrdinal <= p.ordinal || loadOrdinal > p.total))
         || (! waiting && p.projectionCount)) return false;
@@ -260,6 +259,7 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
         if (grid && gainState != 0. && gainState != 1. && gainState != 2. && gainState != 3. && gainState != 4.) return false;
         const bool missingGain = grid && gainState >= 2.;
         const bool varying = grid ? gainState == 1. : p.kind == 21 ? p.qualifier != 0
+            : (p.kind == 27 || p.kind == 28 || p.kind == 30) ? p.qualifier == 2
             : p.kind != 10 && p.kind != 23 && p.high - p.low > 0.100000000001;
         // True peak is retained in its own observation and saved result, never on the LU card.
         InventoryEntry nonLoudness; auto& entry = (p.kind == 14 || p.kind == 17) ? nonLoudness : out.rows[row];
