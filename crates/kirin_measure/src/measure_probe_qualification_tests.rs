@@ -383,9 +383,12 @@ fn qualification_requires_a_pin_and_never_changes_shipped_admission() {
     let pin = (host, FORMAT);
     let pre = (host, callback(FORMAT, 3));
     let post = (host, callback(FORMAT, 4));
+    // The shipped answer is whatever the approval table says today (REAPER
+    // VST3 may be approved later); qualifying must not change it.
+    let shipped = approved_probe_pair(ROUTE, host, pre.1, host, post.1).is_some();
     let admission = qualification_pair(pin, ROUTE, pre, post).unwrap();
     assert!(!admission.admits_pre(ROUTE, post.1));
-    assert!(approved_probe_pair(ROUTE, host, pre.1, host, post.1).is_none());
+    assert_eq!(approved_probe_pair(ROUTE, host, pre.1, host, post.1).is_some(), shipped);
     let wrong = ExactHost {
         version: "7.1",
         ..host
