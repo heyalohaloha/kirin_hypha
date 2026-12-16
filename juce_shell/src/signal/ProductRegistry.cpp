@@ -1,4 +1,5 @@
 #include "ProductPair.h"
+#include "ProductAdmissionDiag.h"
 #include "HyphaBuildIdentity.h"
 #include <mutex>
 #include <map>
@@ -12,8 +13,8 @@ namespace hypha::signal_product
 {
 // Implemented by POST's Rust static library. The factory, owner and both
 // native ports remain inside POST, including during revoke and retirement.
-extern "C" KirinSignalTrialOwner* kirin_hypha_product_prepare (
-    const PreparedRun*, std::uint32_t, std::int16_t, std::uint8_t, const ProgramSpec*, std::uint32_t, std::uint8_t) noexcept;
+extern "C" KirinSignalTrialOwner* kirin_hypha_product_prepare_diagnostic_v1 (
+    const PreparedRun*, std::uint32_t, std::int16_t, std::uint8_t, const ProgramSpec*, std::uint32_t, std::uint8_t, std::uint8_t*) noexcept;
 
 namespace
 {
@@ -157,9 +158,9 @@ struct ProductSignalRegistry
     {
         if (! spec.pair || ! spec.plan || ! spec.revision || ! complete (spec.project)
             || ! complete (spec.preId) || spec.automatic > 1
-            || spec.peakCentidB > 0 || spec.peakCentidB < -6000) return 0;
+            || spec.peakCentidB > 0 || spec.peakCentidB < -6000) return admission_diag::reject ("PAIR_SPEC");
         auto post = members.find (token);
-        if (post == members.end() || ! post->second.identity.post) return 0;
+        if (post == members.end() || ! post->second.identity.post) return admission_diag::reject ("PAIR_POST");
         const auto& z = post->second.identity;
         auto pre = members.end();
         for (auto it = members.begin(); it != members.end(); ++it)
@@ -168,20 +169,21 @@ struct ProductSignalRegistry
             if (a.post)
             {
                 if (it != post && ! std::strcmp (a.instance, z.instance)
-                    && ! std::strcmp (a.project, z.project)) return 0;
+                    && ! std::strcmp (a.project, z.project)) return admission_diag::reject ("PAIR_DUPLICATE_POST");
                 continue;
             }
             if (std::strcmp (a.instance, spec.preId) || std::strcmp (a.project, spec.project)) continue;
-            if (pre != members.end()) return 0; // ambiguous PRE, even if one is busy
+            if (pre != members.end()) return admission_diag::reject ("PAIR_DUPLICATE_PRE"); // ambiguous PRE, even if one is busy
             pre = it;
         }
-        if (pre == members.end() || pre->second.assignment || post->second.assignment || post->second.recent.receipt) return 0;
+        if (pre == members.end() || pre->second.assignment || post->second.assignment || post->second.recent.receipt) return admission_diag::reject ("PAIR_MISSING_OR_BUSY");
         const auto proof = post->second.passed;
         post->second.passed = {}; // consume exactly once, including on prepare failure
         const auto& a = pre->second.identity;
+        admission_diag::observedPre (a);
         if (! sameHost (a.host, z.host) || std::strcmp (a.project, z.project)
             || ! std::strcmp (a.instance, z.instance)
-            || std::strcmp (a.build, z.build) || a.process != z.process) return 0;
+            || std::strcmp (a.build, z.build) || a.process != z.process) return admission_diag::reject ("HOST_FORMAT_OR_IDENTITY");
         WitnessBank::Group witnesses;
         witnesses.relative = a.host.clockSource == KIRIN_HYPHA_CLOCK_STOPPED_PAIR;
         for (const auto& [serial, member] : members)
@@ -190,7 +192,7 @@ struct ProductSignalRegistry
             const auto& w = member.identity;
             if (std::strcmp (w.project, a.project) || w.process != a.process) continue;
             if (! sameHost (a.host, w.host) || ! std::strcmp (w.instance, a.instance)
-                || ! std::strcmp (w.instance, z.instance)) return 0;
+                || ! std::strcmp (w.instance, z.instance)) return admission_diag::reject ("HOST_WITNESS_OR_IDENTITY");
             witnesses.observed.emplace_back (member.witness, serial);
             // Only a different, live master-track input can provide the
             // required downstream assertion. An arbitrary quiet track cannot.
@@ -201,7 +203,7 @@ struct ProductSignalRegistry
         // Unknown on both ends is a one-session route, never a reusable
         // qualification. Mixed generations and known non-track roles stop.
         if (a.route != z.route || a.topology != z.topology
-            || ! (a.route == 1 || (a.route == 0 && ! a.topology))) return 0;
+            || ! (a.route == 1 || (a.route == 0 && ! a.topology))) return admission_diag::reject ("ROUTE");
         const auto& prior = post->second.lastRequest;
         const bool sameProgram = prior.revision == spec.revision && prior.automatic == spec.automatic
             && prior.peakCentidB == spec.peakCentidB
@@ -222,21 +224,26 @@ struct ProductSignalRegistry
             auto& slot = slots[i];
             if (slot.hasStorage()) continue;
             const PreparedRun prepared { { a, z, spec.pair, fresh(), spec.plan, fresh(), fresh() }, fresh() };
-            if (! prepared.preparation) return 0;
+            if (! prepared.preparation) return admission_diag::reject ("PAIR_GENERATIONS");
             auto trial = std::make_unique<ProductPair> (prepared, pre->first, token, i, bank, witnesses);
             trial->bindPreviousTrip (post->second.previousTrip);
             if (repeated) trial->bindContinuity (proof.boundary);
+            std::uint8_t rustReason {};
             std::shared_ptr<KirinSignalTrialOwner> owner (
-                kirin_hypha_product_prepare (&prepared, sizeof (PreparedRun), spec.peakCentidB, spec.automatic,
-                    &spec.program, sizeof (ProgramSpec), repeated ? 1 : 0),
+                kirin_hypha_product_prepare_diagnostic_v1 (&prepared, sizeof (PreparedRun), spec.peakCentidB, spec.automatic,
+                    &spec.program, sizeof (ProgramSpec), repeated ? 1 : 0, &rustReason),
                 kirin_hypha_signal_trial_destroy);
             if (! owner || ! trial->prepareBoth (std::move (owner)) || ! slot.publish (std::move (trial)))
-                return 0;
+            {
+                static constexpr const char* reasons[] { "OWNER", "OWNER_IDENTITY", "OWNER_ROUTE",
+                    "OWNER_OBSERVATION", "HOST", "FORMAT", "FAMILY" };
+                return admission_diag::reject (rustReason < std::size (reasons) ? reasons[rustReason] : reasons[0]);
+            }
             post->second.lastRequest = spec;
             pre->second.assignment = post->second.assignment = prepared.pair.run;
             return prepared.pair.run;
         }
-        return 0;
+        return admission_diag::reject ("PAIR_NO_SLOT");
     }
 };
 ProductSignalRegistry& registry()

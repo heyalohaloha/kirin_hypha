@@ -1,5 +1,6 @@
 #pragma once
 #include "PassiveObservation.h"
+#include <array>
 #include <utility>
 #include "../HyphaSignalNativeCallback.h"
 #include "../live_compare/CallbackWallClock.h"
@@ -36,10 +37,19 @@ class ProductEndpoint final
     std::atomic<bool> output {};
     std::atomic<Word> invalidation {}, hostEvidenceAt {};
     Word lastInvalidation {};
+    std::array<Word, 6> lastAdmissionAttempt {};
+    bool loggedAdmissionAttempt {};
     bool acceptedFileStop {}; // POST message thread; not a transport command
     void forgetEndpoint() noexcept;
     bool status (Status&, std::uint32_t = inspect, Word = 0, Word = 0) noexcept;
 public:
+    bool firstAdmissionDiagnostic (std::array<Word, 6> key, bool rejected) noexcept
+    {
+        if (! rejected) { loggedAdmissionAttempt = false; return false; }
+        if (loggedAdmissionAttempt && lastAdmissionAttempt == key) return false;
+        lastAdmissionAttempt = key;
+        return loggedAdmissionAttempt = true;
+    }
     PassiveObservation passiveBlocks;
     ~ProductEndpoint();
     void service (const EndpointIdentity&, const RunSpec*);

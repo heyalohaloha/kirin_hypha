@@ -49,7 +49,9 @@ fn prepare(
     automatic: u8,
     next: Option<(ProbeStages, &mut ProductCapture)>,
     program: Option<body::FixedProgram>,
+    diagnosis: &mut u8,
 ) -> Option<Box<KirinSignalTrialOwner>> {
+    *diagnosis = 1;
     let p = &spec.pair;
     let pre = &p.pre;
     let post = &p.post;
@@ -69,6 +71,7 @@ fn prepare(
     {
         return None;
     }
+    *diagnosis = 2;
     NonZeroU64::new(p.take)?;
     NonZeroU64::new(p.clock)?;
     NonZeroU64::new(p.run)?;
@@ -77,9 +80,25 @@ fn prepare(
         prepare_epoch: spec.preparation,
         exact_pair: p.generation,
     };
+    *diagnosis = 3;
     let (pre_host, a) = pre.host.observed()?;
     let (post_host, z) = post.host.observed()?;
-    let admission = approved_probe_pair(route, pre_host, a, post_host, z)?;
+    let admission = match approved_probe_pair(route, pre_host, a, post_host, z) {
+        Some(value) => value,
+        None => {
+            *diagnosis = if route.plan == 0 || route.prepare_epoch == 0 || route.exact_pair == 0 {
+                2
+            } else if !pre_host.matches(post_host) {
+                4
+            } else if !a.format.matches(z.format) {
+                5
+            } else {
+                6
+            };
+            return None;
+        }
+    };
+    *diagnosis = 0;
     let (mut stages, prior) = match next {
         Some((value, old)) => (value, Some(old)),
         None => (ProbeStages::prepare(route, limit)?, None),
@@ -150,7 +169,7 @@ fn prepare(
 /// Called off RT by the product registry in this same module. The input is
 /// one valid immutable PreparedRun. All returned storage stays in POST.
 #[no_mangle]
-pub unsafe extern "C" fn kirin_hypha_product_prepare(
+pub unsafe extern "C" fn kirin_hypha_product_prepare_diagnostic_v1(
     spec: *const Prepared,
     bytes: u32,
     limit: i16,
@@ -158,6 +177,7 @@ pub unsafe extern "C" fn kirin_hypha_product_prepare(
     request: *const program::Descriptor,
     request_size: u32,
     qualified_repeat: u8,
+    diagnostic: *mut u8,
 ) -> *mut KirinSignalTrialOwner {
     if bytes as usize != size_of::<Prepared>() || spec.is_null() || !spec.is_aligned() {
         return ptr::null_mut();
@@ -174,7 +194,13 @@ pub unsafe extern "C" fn kirin_hypha_product_prepare(
             1 => None,
             _ => return ptr::null_mut(),
         };
-        let Some(mut trial) = prepare(spec, limit, automatic, None, plan) else { return ptr::null_mut() };
+        let mut why = 0;
+        let trial = prepare(spec, limit, automatic, None, plan, &mut why);
+        if !diagnostic.is_null() {
+            // Caller owns the byte on the same control stack.
+            unsafe { diagnostic.write(why) };
+        }
+        let Some(mut trial) = trial else { return ptr::null_mut() };
         match qualified_repeat {
             0 => (),
             1 if spec.pair.pre.route == 1 && spec.pair.post.route == 1
@@ -317,7 +343,7 @@ fn next_stage(
     }
     // Prepared only. A new safety step is not armed on a first-time route
     // until another explicit action is bound to this new generation.
-    prepare(next, limit, automatic, Some((stages, current)), program)
+    prepare(next, limit, automatic, Some((stages, current)), program, &mut 0)
 }
 
 /// # Safety

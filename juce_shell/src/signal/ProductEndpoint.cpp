@@ -1,4 +1,5 @@
 #include "ProductEndpoint.h"
+#include "ProductAdmissionDiag.h"
 #if JUCE_WINDOWS
  #include <windows.h>
 #elif JUCE_MAC
@@ -27,46 +28,47 @@ std::shared_ptr<Module> Module::findLoaded()
     GetBridge get = nullptr;
    #if JUCE_MAC
     Dl_info info {};
-    if (! dladdr (&anchor, &info) || ! info.dli_fname) return {};
+    if (! dladdr (&anchor, &info) || ! info.dli_fname) { admission_diag::reject ("PEER_PATH"); return {}; }
     const auto own = juce::String::fromUTF8 (info.dli_fname);
    #elif JUCE_WINDOWS
     HMODULE ownHandle {};
     if (! GetModuleHandleExW (GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
             | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR> (&anchor), &ownHandle))
-        return {};
+        { admission_diag::reject ("PEER_PATH"); return {}; }
     wchar_t path[32768] {};
     const auto count = GetModuleFileNameW (ownHandle, path, 32768);
-    if (count == 0 || count >= 32768) return {};
+    if (count == 0 || count >= 32768) { admission_diag::reject ("PEER_PATH"); return {}; }
     const auto own = juce::String (path);
    #else
     const juce::String own;
    #endif
-    if (! juce::File::isAbsolutePath (own) || ! own.contains ("Kirin Hypha PRE")) return {};
+    if (! juce::File::isAbsolutePath (own) || ! own.contains ("Kirin Hypha PRE")) { admission_diag::reject ("PEER_PATH"); return {}; }
     const auto peer = own.replace ("Kirin Hypha PRE", "Kirin Hypha POST")
                          .replace ("KirinHyphaPRE_artefacts", "KirinHyphaPOST_artefacts");
-    if (peer == own) return {};
+    if (peer == own) { admission_diag::reject ("PEER_PATH"); return {}; }
    #if JUCE_MAC
     module->handle = dlopen (peer.toRawUTF8(), RTLD_NOLOAD | RTLD_NOW | RTLD_LOCAL | RTLD_FIRST);
-    if (! module->handle) return {};
+    if (! module->handle) { admission_diag::reject ("PEER_MISSING"); return {}; }
     get = reinterpret_cast<GetBridge> (dlsym (module->handle, "kirin_hypha_product_signal_v1"));
     Dl_info actual {};
     if (! get || ! dladdr (reinterpret_cast<const void*> (get), &actual) || ! actual.dli_fname
-        || juce::String::fromUTF8 (actual.dli_fname) != peer) return {};
+        || juce::String::fromUTF8 (actual.dli_fname) != peer) { admission_diag::reject ("EXPORT"); return {}; }
     auto* end = dlsym (module->handle, "kirin_hypha_product_pre_finish_v1");
     Dl_info observed {};
     if (end && dladdr (end, &observed) && observed.dli_fbase == actual.dli_fbase)
         module->finish = reinterpret_cast<FinishPre> (end);
    #elif JUCE_WINDOWS
     HMODULE other {};
-    if (! GetModuleHandleExW (0, peer.toWideCharPointer(), &other)) return {};
+    if (! GetModuleHandleExW (0, peer.toWideCharPointer(), &other)) { admission_diag::reject ("PEER_MISSING"); return {}; }
     module->handle = other;
     get = reinterpret_cast<GetBridge> (GetProcAddress (other, "kirin_hypha_product_signal_v1"));
     module->finish = reinterpret_cast<FinishPre> (GetProcAddress (other, "kirin_hypha_product_pre_finish_v1"));
    #endif
-    if (! get) return {};
+    if (! get) { admission_diag::reject ("EXPORT"); return {}; }
     module->api = get();
    #endif
-    return valid (module->api) ? module : nullptr;
+    if (! valid (module->api)) { admission_diag::reject ("ABI"); return {}; }
+    return module;
 }
 ProductEndpoint::~ProductEndpoint()
 {
@@ -111,18 +113,19 @@ void ProductEndpoint::service (const EndpointIdentity& id, const RunSpec* spec)
     }
     if (changed && serial) forgetEndpoint();
     lastInvalidation = rev;
-    if (! observed (id.host) || (id.post && id.route != 2 && ! spec) || ! active.collect()) return;
+    if (! observed (id.host) || (id.post && id.route != 2 && ! spec) || ! active.collect())
+    { admission_diag::reject ("ENDPOINT_OBSERVATION"); return; }
     if (! module) module = Module::findLoaded();
     if (! module) return;
     auto* api = module->api;
     if (! serial)
     {
         serial = api->registerEndpoint (&id);
-        if (! serial) { module.reset(); return; }
+        if (! serial) { admission_diag::reject ("ENDPOINT"); module.reset(); return; }
         const auto index = api->witnessIndex (serial);
         if (index == UINT32_MAX || ! monitor.publish (
             std::make_unique<Publication> (Publication { module, { serial, 0, index } })))
-        { forgetEndpoint(); return; }
+        { admission_diag::reject ("ENDPOINT_PUBLICATION"); forgetEndpoint(); return; }
         registered = id;
         if (spec) requested = *spec;
     }
@@ -131,12 +134,14 @@ void ProductEndpoint::service (const EndpointIdentity& id, const RunSpec* spec)
     if (! api->acquireTrial (serial, &l))
     {
         if (! id.post || ! spec || ! api->preparePair (serial, spec)
-            || ! api->acquireTrial (serial, &l)) return;
+            || ! api->acquireTrial (serial, &l))
+        { admission_diag::reject (id.post ? "PAIR_LEASE" : "PRE_NOT_ASSIGNED"); return; }
     }
     if (l.serial != serial || ! l.run || rev != invalidation.load()
         || ! active.publish (std::make_unique<Publication> (Publication { module, l }))
         || ! api->publish (&l) || invalidation.load() != rev)
     {
+        admission_diag::reject ("PUBLISH");
         api->revoke (&l);
         active.retire();
     }
