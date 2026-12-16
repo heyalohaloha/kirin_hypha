@@ -23,9 +23,9 @@ bool property (AudioObjectID object, AudioObjectPropertySelector selector, T& ou
         && AudioObjectGetPropertyData (object, &address, qualifierSize, qualifier, &bytes, &out) == noErr
         && bytes == sizeof (out);
 }
-// In-process Logic AU only. AUHostingService, an ambiguous device set or a
-// changing device cannot prove the host's configured I/O buffer.
-BufferEvidence logicDevice (const HostEvidence& h)
+// Observe only an in-process CoreAudio output. A separate hosting service,
+// an ambiguous device set or a changing device cannot prove the buffer.
+BufferEvidence coreAudioDevice (const HostEvidence& h, BufferSource source)
 {
     const auto pid = getpid();
     AudioObjectID process {}, device {}, check {};
@@ -45,7 +45,7 @@ BufferEvidence logicDevice (const HostEvidence& h)
         || check != device) return {};
     const auto now = live_compare::callbackWallNanos();
     return { frames, (Word (process) << 32) | device, h.prepare, now,
-             BufferSource::logicDevice, now != 0 && h.prepare != 0 };
+             source, now != 0 && h.prepare != 0 };
 }
 }
 #endif
@@ -57,7 +57,11 @@ BufferEvidence readHostBuffer (const HostEvidence& h, live_compare::ReaperPdcAda
     const auto name = juce::String::fromUTF8 (h.executable);
    #if JUCE_MAC && defined (__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 140200
     if (h.wrapper == 1 && (name == "Logic Pro" || name == "Logic Pro X"))
-        if (__builtin_available (macOS 14.2, *)) return logicDevice (h);
+        if (__builtin_available (macOS 14.2, *)) return coreAudioDevice (h, BufferSource::logicDevice);
+    // Native Pro Tools can expose its own single HAL output. AAX family
+    // admission and a same-version playback-engine check remain separate.
+    if (h.wrapper == 3 && name == "Pro Tools")
+        if (__builtin_available (macOS 14.2, *)) return coreAudioDevice (h, BufferSource::playbackEngine);
    #endif
     if (h.wrapper == 2 && (name.equalsIgnoreCase ("REAPER") || name.equalsIgnoreCase ("REAPER.exe")))
     {
