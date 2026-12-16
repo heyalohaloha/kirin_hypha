@@ -13,12 +13,10 @@ use kirin_measure::{
     measure_probe_signal::program::{resolve_cell, ResolvedCell},
     measure_result_owner::MeasureTicket,
 };
-
 #[path = "measure_product_controls.rs"]
 pub(super) mod controls;
 #[path = "measure_product_resolve.rs"]
 mod resolver;
-
 pub(super) struct Journey {
     session: AutoSession,
     file_cursor: session::bundle::file::Cursor,
@@ -54,7 +52,6 @@ fn evidence(
     })
 }
 impl Journey {
-    /// Called only after a real, witnessed, correctly received first safety mark.
     pub(super) fn begin(p: &ProductCapture, gain: f32) -> Option<Box<Self>> {
         let h = &p.spec.pair.pre.host;
         let owner = p.binding.ticket();
@@ -136,7 +133,6 @@ impl Journey {
             noise: None,
         }))
     }
-
     pub(super) fn matches(&self, p: &ProductCapture) -> bool {
         let mut fixed = self.first;
         fixed.pair.run = p.spec.pair.run;
@@ -148,7 +144,6 @@ impl Journey {
             && p.automatic == 1
             && self.ceiling == f64::from(p.limit) / 100.
     }
-
     pub(super) fn accept(&mut self, p: &ProductCapture, m: ObservedMetrics) -> Option<ResultPoint> {
         if !self.matches(p) || self.owner != m.ticket || p.binding.trial().route != m.route {
             return None;
@@ -253,6 +248,10 @@ impl Journey {
             self.missing = self.missing.checked_add(1)?;
             return Some(out);
         }
+        use kirin_measure::measure_offline::harmonics::Repeatability;
+        let missing_gain = if let Reading::Grid(g) = &m.reading { match g.gain {
+            Repeatability::NotMeasured => 2., Repeatability::BelowFloor => 3., Repeatability::OutOfRange => 4., _ => 0.,
+        }} else { 0. };
         let mut proof = vec![];
         let mut takes = vec![];
         for trace in &m.receipts {
@@ -265,11 +264,9 @@ impl Journey {
                 return None;
             }
             if !matches!(&m.reading, Reading::StaticGap(..)) {
-                let gain_db = trace.gain_db.filter(|x| x.is_finite())?;
-                takes.push(GridGainTake {
-                    receipt: trace.id,
-                    gain_db,
-                });
+                if let Some(gain_db) = trace.gain_db.filter(|x| x.is_finite()) {
+                    takes.push(GridGainTake { receipt: trace.id, gain_db });
+                } else if missing_gain == 0. { return None; }
             } else if trace.digest != r.program_digest || !matches!(r.cell, Cell::Static(..)) {
                 return None;
             }
@@ -313,6 +310,15 @@ impl Journey {
                 out.low = min;
                 out.high = max;
             }
+            return Some(out);
+        }
+        if missing_gain != 0. && takes.len() != m.receipts.len() {
+            let Reading::Grid(g) = &m.reading else { return None; };
+            out.kind = if matches!(r.cell, Cell::Gain(..)) { 11 } else { 12 };
+            out.measured_input = g.measured_pre_peak_dbfs;
+            out.levels[2][3] = 1.; out.levels[2][4] = missing_gain;
+            if !matches!(self.session.unavailable(&ticket, "GAIN NOT MEASURED".into()), Advance::More | Advance::Complete) { return None; }
+            self.missing = self.missing.checked_add(1)?;
             return Some(out);
         }
         let mut db = takes.iter().map(|g| g.gain_db).collect::<Vec<_>>();
@@ -404,16 +410,14 @@ impl Journey {
                     out.distortion(&g.thd, p.spec.pair.pre.host.rate)?;
                 }
                 out.kind = if matches!(r.cell, Cell::Gain(..)) { 11 } else { 12 };
-                use kirin_measure::measure_offline::harmonics::Repeatability;
                 match g.gain {
                     Repeatability::Measured { db, .. } => out.value = db,
                     Repeatability::Varying { min_db, max_db } => {
                         out.low = min_db;
                         out.high = max_db;
-                        // Existing scalar carrier, reserved for gain state in AUTO kinds 11/12.
                         out.levels[2][4] = 1.;
                     }
-                    _ => return None,
+                    _ => out.levels[2][4] = missing_gain,
                 }
             }
             (Reading::Levels { trials, true_peak }, Cell::Single(f))
@@ -432,12 +436,11 @@ impl Journey {
                 out.kind = 15;
                 out.qualifier = if matches!(r.cell, Cell::HistoryStatic(..)) { 4 } else { 0 };
                 match verdict {
-                    HistoryVerdict::Unknown => return None,
-                    HistoryVerdict::Stable { .. } => {
-                        let quiet = takes.get(..3)?;
-                        out.low = quiet.iter().map(|t| t.gain_db).min_by(f64::total_cmp)?;
-                        out.high = quiet.iter().map(|t| t.gain_db).max_by(f64::total_cmp)?;
-                    }
+                    HistoryVerdict::Unknown => out.qualifier |= 8,
+                    HistoryVerdict::Stable { .. } => if let Some(q) = takes.get(..3) {
+                        out.low = q.iter().map(|t| t.gain_db).fold(f64::INFINITY, f64::min);
+                        out.high = q.iter().map(|t| t.gain_db).fold(f64::NEG_INFINITY, f64::max);
+                    } else { out.qualifier |= 8; },
                     HistoryVerdict::History { loud_minus_quiet_db, .. } => {
                         if !loud_minus_quiet_db.is_finite() {
                             return None;
@@ -467,13 +470,13 @@ impl Journey {
                 run: Id::new(out.session)?,
                 ordinal: out.ordinal,
             };
-            if out.kind == 15 && out.qualifier & 3 == 0 {
-                let history = self.session.accepted_history(point)?;
-                if history.state != kirin_measure::measure_presentation::MeasureState::Measured {
-                    return None;
+            if out.kind == 15 && out.qualifier & 11 == 0 {
+                use kirin_measure::measure_presentation::MeasureState;
+                match self.session.accepted_history(point).filter(|h| h.state == MeasureState::Measured)
+                    .and_then(|h| h.value).filter(|v| (out.low..=out.high).contains(v)) {
+                    Some(value) => out.value = value,
+                    None => out.qualifier |= 8,
                 }
-                out.value = history.value?;
-                if !(out.low..=out.high).contains(&out.value) { return None; }
             }
             let selection = self.session.select(point)?;
             if self.session.remeasure(&selection)?.program_digest != out.digest {
@@ -491,7 +494,6 @@ impl Journey {
         out.total = total.try_into().ok()?;
         out.missing = self.missing;
         out.gaps = self.gaps | self.timing_flags(out.ordinal) | u32::from(self.session.hardware_status().is_some());
-
         out.finished = u32::from(self.session.state() == Advance::Complete);
         Some(())
     }

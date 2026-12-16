@@ -66,8 +66,11 @@ pub(super) fn packet(
     match p.kind {
         10 => put("loopback", "samples", p.value, None, "raw", Measured),
         11 | 12 => {
-            let gain_state = if p.levels[2][4] == 1. { Varying } else { Measured };
-            put("gain", "dB", p.value, Some(span), "aligned", gain_state);
+            let gain_state = match p.levels[2][4] {
+                0. => Measured, 1. => Varying, 3. => BelowFloor, 4. => OutOfRange, _ => NotMeasured,
+            };
+            let gain_spread = matches!(gain_state, Measured | Varying).then_some(span);
+            put("gain", "dB", p.value, gain_spread, "aligned", gain_state);
             put("input", "dBFS", p.measured_input, None, "raw", Measured);
             if p.kind == 11 {
                 put(
@@ -97,12 +100,10 @@ pub(super) fn packet(
             "history",
             "dB",
             p.value,
-            Some(span),
+            (p.qualifier & 8 == 0).then_some(span),
             "aligned",
-            match p.qualifier & 3 {
-                1 => History,
-                2 => Varying,
-                _ => Measured,
+            match p.qualifier & 11 {
+                0 => Measured, 1 => History, 2 => Varying, _ => NotMeasured,
             },
         ),
         19 | 26 => {

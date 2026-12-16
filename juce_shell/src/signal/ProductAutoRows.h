@@ -113,7 +113,9 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
     if (reason > 5u || (reason != 0) != ((p.gaps & 2u) != 0)
         || (loadOrdinal && (reason || loadOrdinal <= p.ordinal || loadOrdinal > p.total))
         || (! waiting && p.projectionCount)) return false;
-    const bool unsupported = waiting || p.kind == 18 || p.kind == 20 || p.kind == 22 || p.kind == 24 || p.kind == 31 || p.kind == 36;
+    const bool missingGainTakes = (p.kind == 11 || p.kind == 12) && p.levels[2][3] == 1.
+        && p.levels[2][4] >= 2. && p.levels[2][4] <= 4.;
+    const bool unsupported = missingGainTakes || waiting || p.kind == 18 || p.kind == 20 || p.kind == 22 || p.kind == 24 || p.kind == 31 || p.kind == 36;
     const auto previous = static_cast<std::uint32_t> (out.measured) + (loadOrdinal ? 1u : 0u);
     if (out.measured && (out.run != p.session || (unsupported ? p.measured != previous : p.measured <= previous))) return false;
     if (! out.measured)
@@ -184,9 +186,11 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
         case 14: selected.family = "TRUE PEAK"; channel = "L"; row = 5; unit = " dB"; break;
         case 15: // Never flatten two different conditioning paths into one editable segment.
         {
-            if (p.count != 6 || p.qualifier > 6 || (p.qualifier & 3u) == 3u) return false;
+            if (p.count != 6 || p.qualifier > 12 || (p.qualifier & 3u) == 3u
+                || ((p.qualifier & 8u) && (p.qualifier & 3u))) return false;
             auto& entry = out.rows[(p.qualifier & 4u) ? 2 : 1];
             entry.origin = {}; entry.trend.clear();
+            if (p.qualifier & 8u) { entry.state = "UNSETTLED"; entry.reading.clear(); break; }
             const bool spread = (p.qualifier & 2u) != 0;
             entry.state = spread ? "VARYING" : ((p.qualifier & 1u) ? "HISTORY" : "STABLE");
             entry.reading = (spread ? (juce::String (p.low, 2) + " ... " + juce::String (p.high, 2))
@@ -241,25 +245,35 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
         case 17: selected.family = "TRUE PEAK PAIR"; wave = Wave::twoTone; row = 5; unit = " dB"; break;
         default: return false;
     }
+    if (missingGainTakes)
+    {
+        auto& entry = out.rows[row];
+        entry.origin = {}; entry.reading.clear();
+        entry.state = p.levels[2][4] == 3. ? "BELOW FLOOR" : p.levels[2][4] == 4. ? "OUT OF RANGE" : "NOT MEASURED";
+    }
     if (! unsupported && p.kind != 15 && p.kind != 29 && (p.kind != 30 || selected.family == "THD+N"))
     {
         selected.segments.push_back ({ wave, p.hz, 0., p.peak, p.frames, p.seed, channel });
         if (! selected.usable() || out.lookup (selected.origin) != nullptr) return false;
         const bool grid = p.kind == 11 || p.kind == 12;
-        const auto gainState = p.levels[2][4]; // core Repeatability carried separately from THD
-        if (grid && gainState != 0. && gainState != 1.) return false;
+        const auto gainState = p.levels[2][4]; // core Repeatability, not THD
+        if (grid && gainState != 0. && gainState != 1. && gainState != 2. && gainState != 3. && gainState != 4.) return false;
+        const bool missingGain = grid && gainState >= 2.;
         const bool varying = grid ? gainState == 1. : p.kind == 21 ? p.qualifier != 0
             : p.kind != 10 && p.kind != 23 && p.high - p.low > 0.100000000001;
         // True peak is retained in its own observation and saved result, never on the LU card.
-        InventoryEntry nonLoudness;
-        auto& entry = (p.kind == 14 || p.kind == 17) ? nonLoudness : out.rows[row];
-
+        InventoryEntry nonLoudness; auto& entry = (p.kind == 14 || p.kind == 17) ? nonLoudness : out.rows[row];
         // SYNC is a read-only measured loopback view, never a replay.
         const bool showDelay = p.kind == 10 && (p.gaps & 1u) != 0;
         if (p.kind != 10 || showDelay) entry.origin = selected.origin;
         entry.state = varying ? "VARYING" : "";
         entry.reading = (varying ? (juce::String (p.low, 2) + " ... " + juce::String (p.high, 2))
                                   : juce::String (p.value, 2)) + unit;
+        if (missingGain)
+        {
+            entry.origin = {}; entry.reading.clear();
+            entry.state = gainState == 3. ? "BELOW FLOOR" : gainState == 4. ? "OUT OF RANGE" : "NOT MEASURED";
+        }
         if (p.kind >= 40 && p.kind <= 42) entry.reading = measured::residualLabel (p);
         if (p.kind == 27 || p.kind == 28)
         {
@@ -309,7 +323,7 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
         if (p.kind != 10 || showDelay)
         {
             ObservedPoint point { selected, p.value, p.low, p.high, true, true, false, varying };
-            if (p.kind == 13 || p.kind == 23) point.coherent = false;
+            if (p.kind == 13 || p.kind == 23 || missingGain) point.coherent = false;
             point.trial = p.receipt;
             if (p.kind == 30)
             {
@@ -380,7 +394,6 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
     }
     return true;
 }
-
 // This is a display copy only. Never expand the six live state-machine
 // slots (which keep accepting further observations during a run).
 inline void resultLinks (measure_face::AutoSnapshot& view, const std::vector<FloorUse>& upperBounds,
