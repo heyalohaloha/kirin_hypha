@@ -1,6 +1,7 @@
 if(NOT KIRIN_HYPHA_U07Q)
     target_sources(${TARGET} PRIVATE
-        src/signal/ProductEndpoint.cpp src/signal/ProductController.cpp src/signal/HostBuffer.cpp)
+        src/signal/ProductEndpoint.cpp src/signal/ProductController.cpp src/signal/HostBuffer.cpp
+        src/signal/ProductAdmissionDiag.cpp)
     if(APPLE)
         target_link_libraries(${TARGET} PRIVATE "-framework CoreAudio")
     endif()

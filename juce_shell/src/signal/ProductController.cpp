@@ -24,51 +24,6 @@ bool messageThread() noexcept
     auto* manager = juce::MessageManager::getInstanceWithoutCreating();
     return manager && manager->isThisTheMessageThread();
 }
-// An explicit marker in per-user Application Data enables only this local
-// diagnostic. No project IDs, file paths, content or account data are written.
-const juce::File& admissionLog()
-{
-    static const auto path = [] {
-        const auto dir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-            .getChildFile ("Kirin Hypha").getChildFile ("Diagnostics");
-        return dir.getChildFile ("enable-auto-admission").existsAsFile()
-            ? dir.getChildFile ("auto-admission.tsv") : juce::File {};
-    }();
-    return path;
-}
-
-void appendAdmissionDiagnostic (const juce::File& log, const char* why,
-    const hypha::signal_product::EndpointIdentity* pre,
-    const hypha::signal_product::EndpointIdentity* post,
-    const hypha::signal_product::Status& state, bool statusKnown,
-    const hypha::signal_product::RunSpec& request)
-{
-    using namespace hypha::signal_product;
-    const auto side = [] (const EndpointIdentity* id) -> juce::String {
-        if (! id || ! id->process) return "-";
-        const auto exe = juce::String::fromUTF8 (id->host.executable).toLowerCase();
-        const auto host = exe.startsWith ("logic pro") ? "Logic Pro" : exe.startsWith ("reaper") ? "REAPER"
-            : exe.startsWith ("cubase") ? "Cubase" : exe.startsWith ("pro tools") ? "Pro Tools" : "Other";
-        const auto ver = juce::String::fromUTF8 (id->host.version).retainCharacters ("0123456789. ()").substring (0, 48);
-        juce::String result;
-        return result << static_cast<juce::int64> (id->process) << ";" << host << ";" << ver << ";"
-            << int (id->host.wrapper) << "/" << id->host.rate << "/" << id->host.buffer << "/"
-            << id->host.frames << "/" << int (id->host.channels) << "/" << int (id->host.precision)
-            << ";" << int (id->route) << "/" << juce::String (static_cast<juce::int64> (id->topology));
-    };
-    // One line; a missing side/status is explicitly unknown, never 0-as-fact.
-    juce::String row;
-    row << juce::Time::getCurrentTime().toISO8601 (true) << "\t" << why
-        << "\tpre=" << side (pre) << "\tpost=" << side (post)
-        << "\tpair/plan=" << juce::String (static_cast<juce::int64> (request.pair)) << "/"
-        << juce::String (static_cast<juce::int64> (request.plan)) << "\tavailable/generation/ready=";
-    if (statusKnown)
-        row << int (state.available) << "/" << juce::String (static_cast<juce::int64> (state.generation))
-            << "/" << int (state.ready);
-    else row << "-/-/-";
-    if (log.getSize() < 262144) log.appendText (row + "\n");
-}
-
 using Selection = hypha::measure_face::SignalSelection;
 using Wave = hypha::measure_face::Wave;
 Selection offeredPlan (const hypha::signal_product::HostEvidence& host, bool level)
@@ -142,11 +97,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
     using namespace hypha::signal_product;
     EndpointIdentity e {};
     RunSpec request {};
-    // serviceProductSignal is driven by the existing message-thread timer.
-    // Do not add I/O to callbacks or to any registry lock.
-    const auto* log = messageThread() ? &admissionLog() : nullptr;
-    std::optional<admission_diag::Scope> diagnostic;
-    if (log && *log != juce::File {}) diagnostic.emplace();
+    admission_diag::Observation diagnostic (messageThread());
     auto& h = e.host;
     // Report only the first directly observed obstruction. This does not
     // grant permission, and cannot replace a stop or an outstanding tail.
@@ -213,35 +164,16 @@ void KirinHyphaProcessorBase::serviceProductSignal()
     const bool valid = observe();
     if (! valid) signalMeasureCallback.observedHostAt (0);
     signalMeasureCallback.service (valid ? e : EndpointIdentity {}, valid && e.post && e.route != 2 ? &request : nullptr);
-    if (role != Role::Post)
-    {
-        if (diagnostic)
-        {
-            const auto why = diagnostic->first;
-            const bool failedLookup = why && juce::StringRef (why) != "PRE_NOT_ASSIGNED";
-            if (signalMeasureCallback.firstAdmissionDiagnostic (
-                    { h.prepare, h.clockEpoch, 0, 0, 0, 0 }, failedLookup))
-                appendAdmissionDiagnostic (*log, why, &e, nullptr, {}, false, request);
-        }
-        return;
-    }
+    if (role != Role::Post) { diagnostic.pre (signalMeasureCallback, e, request); return; }
     using Stage = hypha::measure_face::SessionStage;
     auto& result = productSnapshot.automatic;
     auto& signal = productSnapshot.signal;
     Status state {};
     const bool statusKnown = signalMeasureCallback.inspectCurrent (state);
     const bool present = statusKnown && state.available;
-    if (diagnostic)
-    {
-        const auto mode = measureModePreference();
-        const bool rejected = (mode == 0 || mode == 2) && e.route != 2 && outputStates() == 0
-            && (! valid || ! present);
-        if (signalMeasureCallback.firstAdmissionDiagnostic (
-                { h.prepare, h.clockEpoch, request.pair, request.plan, productRevision, mode }, rejected))
-            appendAdmissionDiagnostic (*log, ! valid ? reason
-                : diagnostic->first ? diagnostic->first : "STATUS_UNAVAILABLE",
-                diagnostic->peer(), &e, state, statusKnown, request);
-    }
+    if (diagnostic.enabled())
+        diagnostic.post (signalMeasureCallback, e, request, state, statusKnown, valid, present,
+                         reason, measureModePreference(), productRevision, outputStates() == 0);
     if (! present || state.generation != productRequested) productRequested = 0;
     NativeResult point {};
     if (valid && request.automatic && signalMeasureCallback.takeResult (point))

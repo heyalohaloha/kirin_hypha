@@ -1,7 +1,9 @@
 #pragma once
 #include "ProductSignalApi.h"
+#include <optional>
 #include <utility>
 
+namespace hypha::signal_product { class ProductEndpoint; }
 namespace hypha::signal_product::admission_diag
 {
 // The message-thread controller owns the scope. The registry factory is only
@@ -27,4 +29,18 @@ inline void observedPre (const EndpointIdentity& id) noexcept
 {
     if (auto* s = Scope::current()) { s->pre = id; s->hasPre = true; }
 }
+// The controller creates this scope on the message thread only. Its methods
+// run after Endpoint::service returns, outside the registry's mutex.
+class Observation
+{
+    const juce::File* log {};
+    std::optional<Scope> scope;
+public:
+    explicit Observation (bool messageThread);
+    bool enabled() const noexcept { return scope.has_value(); }
+    void pre (ProductEndpoint&, const EndpointIdentity&, const RunSpec&);
+    void post (ProductEndpoint&, const EndpointIdentity&, const RunSpec&,
+               const Status&, bool statusKnown, bool valid, bool present,
+               const char* reason, Word mode, Word revision, bool noOutput);
+};
 }
