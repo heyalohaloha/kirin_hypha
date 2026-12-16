@@ -33,8 +33,8 @@ void appendAdmissionDiagnostic (const juce::File& log, const char* why,
         const auto ver = juce::String::fromUTF8 (id->host.version).retainCharacters ("0123456789. ()").substring (0, 48);
         juce::String result;
         return result << static_cast<juce::int64> (id->process) << ";" << host << ";" << ver << ";"
-            << int (id->host.wrapper) << "/" << id->host.rate << "/" << id->host.buffer << "/"
-            << id->host.frames << "/" << int (id->host.channels) << "/" << int (id->host.precision)
+            << int (id->host.wrapper) << "/" << juce::String (static_cast<juce::int64> (id->host.rate)) << "/" << juce::String (static_cast<juce::int64> (id->host.buffer)) << "/"
+            << juce::String (static_cast<juce::int64> (id->host.frames)) << "/" << int (id->host.channels) << "/" << int (id->host.precision)
             << ";" << int (id->route) << "/" << juce::String (static_cast<juce::int64> (id->topology));
     };
     // One line; a missing side/status is explicitly unknown, never 0-as-fact.
@@ -61,7 +61,7 @@ void Observation::pre (ProductEndpoint& endpoint, const EndpointIdentity& e, con
 {
     if (! scope) return;
     const auto why = scope->first;
-    const bool failedLookup = why && juce::StringRef (why) != "PRE_NOT_ASSIGNED";
+    const bool failedLookup = why && juce::String (why) != "PRE_NOT_ASSIGNED";
     if (endpoint.firstAdmissionDiagnostic ({ e.host.prepare, e.host.clockEpoch, 0, 0, 0, 0 }, failedLookup))
         appendAdmissionDiagnostic (*log, why, &e, nullptr, {}, false, request);
 }
