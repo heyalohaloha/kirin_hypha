@@ -347,6 +347,14 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             return;
         }
     }
+    // Passive availability describes the next press, not the accepted result.
+    // requestProductMeasurement resets/prepares the snapshot after a real Start.
+    if (result.stage == Stage::complete && result.run && result.measured)
+    {
+        const auto note = present && state.tail ? juce::String ("TAIL ACTIVE") : result.status;
+        if (signal.status != note) { signal.status = note; result.revision = ++productSnapshotRevision; }
+        return;
+    }
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     // A brief handoff with no active lease is not evidence of a stop.
     const bool explicitStop = signalMeasureCallback.takeFileStop();
