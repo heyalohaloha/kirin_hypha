@@ -35,8 +35,16 @@ fn equal_saved_projects_still_use_the_pre_namespace() {
 #[test]
 fn unsafe_path_component_on_either_role_is_denied() {
     for bad in ["", "..", "a/b", "a\\b", "x_q_y"] {
-        assert_eq!(measure_pair_storage_project(&pair(bad, POST)), None, "PRE {bad:?}");
-        assert_eq!(measure_pair_storage_project(&pair(PRE, bad)), None, "POST {bad:?}");
+        assert_eq!(
+            measure_pair_storage_project(&pair(bad, POST)),
+            None,
+            "PRE {bad:?}"
+        );
+        assert_eq!(
+            measure_pair_storage_project(&pair(PRE, bad)),
+            None,
+            "POST {bad:?}"
+        );
     }
 }
 

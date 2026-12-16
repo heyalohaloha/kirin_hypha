@@ -70,11 +70,20 @@ fn quiet_press_is_not_a_release_for_a_stopped_or_replaced_generation() {
     }
     assert!(old.request_release());
     for _ in 0..4 {
-        assert_eq!(observe(&mut next_mute, &next, VALID, 0.0), PostMuteStatus::TailActive);
+        assert_eq!(
+            observe(&mut next_mute, &next, VALID, 0.0),
+            PostMuteStatus::TailActive
+        );
     }
     assert!(next.request_release());
-    assert_eq!(observe(&mut next_mute, &next, VALID, 0.0), PostMuteStatus::TailActive);
-    assert_eq!(observe(&mut next_mute, &next, VALID, 0.2), PostMuteStatus::PassThrough);
+    assert_eq!(
+        observe(&mut next_mute, &next, VALID, 0.0),
+        PostMuteStatus::TailActive
+    );
+    assert_eq!(
+        observe(&mut next_mute, &next, VALID, 0.2),
+        PostMuteStatus::PassThrough
+    );
 }
 
 fn render(clock_id: u64, epoch: u64, position: i64) -> ProbeRenderClock {
@@ -87,8 +96,12 @@ fn render(clock_id: u64, epoch: u64, position: i64) -> ProbeRenderClock {
 }
 
 fn ends(signals: &StopSignals, candidate: (u64, u64, i64), native: (u64, u64, i64)) {
-    signals.candidate_clock.store(candidate.0, Ordering::Relaxed);
-    signals.candidate_epoch.store(candidate.1, Ordering::Relaxed);
+    signals
+        .candidate_clock
+        .store(candidate.0, Ordering::Relaxed);
+    signals
+        .candidate_epoch
+        .store(candidate.1, Ordering::Relaxed);
     signals.candidate_end.store(candidate.2, Ordering::Release);
     signals.native_clock.store(native.0, Ordering::Relaxed);
     signals.native_epoch.store(native.1, Ordering::Relaxed);
@@ -97,17 +110,29 @@ fn ends(signals: &StopSignals, candidate: (u64, u64, i64), native: (u64, u64, i6
 
 #[test]
 fn product_stop_refuses_the_quiet_press_until_the_drain_is_settled() {
-    for stop in [STOP_WITH_PRODUCT_OUTPUT_UNPROVEN, PRODUCT_WAVEFORM_COMPLETED] {
+    for stop in [
+        STOP_WITH_PRODUCT_OUTPUT_UNPROVEN,
+        PRODUCT_WAVEFORM_COMPLETED,
+    ] {
         let signals = StopSignals::default();
         signals.pre_stop.store(stop, Ordering::Release);
-        assert!(!signals.request_release(), "stop {stop}: no settled drain yet");
+        assert!(
+            !signals.request_release(),
+            "stop {stop}: no settled drain yet"
+        );
         assert!(!signals.quiet_release.load(Ordering::Acquire));
         signals.protected_ready.store(true, Ordering::Release);
         assert!(signals.request_release(), "stop {stop}: settled drain");
-        assert!(!signals.request_release(), "stop {stop}: one press, one release");
+        assert!(
+            !signals.request_release(),
+            "stop {stop}: one press, one release"
+        );
         signals.forget_release();
         signals.protected_ready.store(false, Ordering::Release);
-        assert!(!signals.request_release(), "stop {stop}: drain restarted after a seek or gap");
+        assert!(
+            !signals.request_release(),
+            "stop {stop}: drain restarted after a seek or gap"
+        );
     }
 }
 
@@ -126,7 +151,11 @@ fn ordinary_stop_keeps_the_existing_quiet_press() {
 #[test]
 fn native_end_confirms_the_drain_only_on_the_same_clock_epoch_and_end() {
     let signals = StopSignals::default();
-    assert_eq!(signals.confirmed_drain(render(3, 4, 0)), None, "nothing recorded");
+    assert_eq!(
+        signals.confirmed_drain(render(3, 4, 0)),
+        None,
+        "nothing recorded"
+    );
     ends(&signals, (3, 4, 48_000), (3, 4, 48_000));
     assert_eq!(signals.confirmed_drain(render(3, 4, 96_000)), Some(48_000));
     // STOP then PLAY gives a new epoch; the old end is no proof for it.
@@ -138,5 +167,9 @@ fn native_end_confirms_the_drain_only_on_the_same_clock_epoch_and_end() {
     ends(&signals, (3, 4, 48_000), (3, 5, 48_000));
     assert_eq!(signals.confirmed_drain(render(3, 4, 96_000)), None);
     ends(&signals, (3, 4, 0), (3, 4, 0));
-    assert_eq!(signals.confirmed_drain(render(3, 4, 96_000)), None, "zero end is unknown");
+    assert_eq!(
+        signals.confirmed_drain(render(3, 4, 96_000)),
+        None,
+        "zero end is unknown"
+    );
 }
