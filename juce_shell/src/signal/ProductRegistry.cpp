@@ -16,9 +16,16 @@ namespace hypha::signal_product
 extern "C" KirinSignalTrialOwner* kirin_hypha_product_prepare_diagnostic_v1 (
     const PreparedRun*, std::uint32_t, std::int16_t, std::uint8_t, const ProgramSpec*, std::uint32_t, std::uint8_t, std::uint8_t*) noexcept;
 
-CubaseGeometryProof compareCubaseStoppedGeometry (const ObservedStoppedGeometryV1& pre,
-    const ObservedStoppedGeometryV1& post, const CubasePairedRouteEvidenceV1& proof, Word now) noexcept
+CubaseGeometryProof compareCubaseStoppedGeometry (const CubaseGeometryRegistrationV1& a,
+    const CubaseGeometryRegistrationV1& z, const CubasePairedRouteEvidenceV1& proof, Word now) noexcept
 {
+    const auto& pre = a.observation;
+    const auto& post = z.observation;
+    if (! stageCubaseGeometryRegistration (a.endpoint, pre) || ! stageCubaseGeometryRegistration (z.endpoint, post)
+        || a.endpoint.post || z.endpoint.post != 1 || ! sameHost (a.endpoint.host, z.endpoint.host)
+        || std::strcmp (a.endpoint.project, z.endpoint.project) || std::strcmp (a.endpoint.build, z.endpoint.build)
+        || ! std::strcmp (a.endpoint.instance, z.endpoint.instance))
+        return CubaseGeometryProof::rejected;
     const auto fresh = [now] (Word when) { return when && now >= when && now - when < 100000000; };
     const auto spanValid = [&] (const ObservedStoppedGeometryV1& side) {
         return side.prepare && side.clockEpoch && side.clockSource == 1
@@ -29,15 +36,22 @@ CubaseGeometryProof compareCubaseStoppedGeometry (const ObservedStoppedGeometryV
     };
     if (! proof.pid || pre.pid != proof.pid || post.pid != proof.pid || ! proof.pairEpoch
         || ! proof.preSerial || ! proof.postSerial || proof.preSerial == proof.postSerial
-        || ! proof.sharedClockOrigin || ! proof.route || ! proof.verifiedBundles
-        || ! proof.independentDownstreamQuiet || ! fresh (proof.observedAt)
+        || ! proof.sharedClockOrigin || ! proof.verifiedBundles || ! fresh (proof.observedAt)
         || proof.prePrepare != pre.prepare || proof.postPrepare != post.prepare
         || proof.preClockEpoch != pre.clockEpoch || proof.postClockEpoch != post.clockEpoch
         || ! spanValid (pre) || ! spanValid (post)
         || pre.rate != post.rate || pre.frames != post.frames
         || pre.channels != post.channels || pre.precision != post.precision
         || pre.stoppedPosition != post.stoppedPosition
-        || pre.firstRender != post.firstRender || pre.endRender != post.endRender
+        || pre.firstRender != post.firstRender || pre.endRender != post.endRender)
+        return CubaseGeometryProof::rejected;
+    // Like the existing absolute AU route, unknown topology can be
+    // distinguished as one-shot. It must not fabricate a quiet master
+    // witness or produce a reusable proof. Both outcomes are diagnostic.
+    if (! proof.preRoute && ! proof.postRoute && ! proof.preTopology && ! proof.postTopology)
+        return CubaseGeometryProof::oneShotObservedOnly;
+    if (proof.preRoute != 1 || proof.postRoute != 1 || ! proof.preTopology
+        || proof.preTopology != proof.postTopology || ! proof.independentDownstreamQuiet
         || proof.downstreamBegin > pre.firstRender || proof.downstreamEnd < pre.endRender)
         return CubaseGeometryProof::rejected;
     return CubaseGeometryProof::observedOnly;

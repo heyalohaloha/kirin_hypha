@@ -35,16 +35,23 @@ struct CubasePairedRouteEvidenceV1
 {
     // Must be provided by an independent route/clock observer; never derived
     // from equal block counts, displayed track names or the two timestamps.
-    Word pairEpoch {}, preSerial {}, postSerial {}, sharedClockOrigin {}, route {};
+    Word pairEpoch {}, preSerial {}, postSerial {}, sharedClockOrigin {};
+    Word preTopology {}, postTopology {};
+    std::uint8_t preRoute {}, postRoute {};
     Word prePrepare {}, postPrepare {}, preClockEpoch {}, postClockEpoch {};
     Word downstreamBegin {}, downstreamEnd {}, observedAt {};
     std::uint32_t pid {};
     bool verifiedBundles {}, independentDownstreamQuiet {};
 };
 
-enum class CubaseGeometryProof : std::uint8_t { rejected, observedOnly };
-CubaseGeometryProof compareCubaseStoppedGeometry (const ObservedStoppedGeometryV1& pre,
-    const ObservedStoppedGeometryV1& post, const CubasePairedRouteEvidenceV1&, Word now) noexcept;
+struct CubaseGeometryRegistrationV1
+{
+    EndpointIdentity endpoint {};
+    ObservedStoppedGeometryV1 observation {};
+};
+enum class CubaseGeometryProof : std::uint8_t { rejected, oneShotObservedOnly, observedOnly };
+CubaseGeometryProof compareCubaseStoppedGeometry (const CubaseGeometryRegistrationV1& pre,
+    const CubaseGeometryRegistrationV1& post, const CubasePairedRouteEvidenceV1&, Word now) noexcept;
 
 struct NativeBlockFacts
 {
@@ -151,6 +158,25 @@ template <size_t N> bool put (char (&dest)[N], const juce::String& value)
     std::memcpy (dest, value.toRawUTF8(), size);
     return complete (dest);
 }
+inline std::optional<CubaseGeometryRegistrationV1> stageCubaseGeometryRegistration (
+    const EndpointIdentity& endpoint, const ObservedStoppedGeometryV1& observation) noexcept
+{
+    // Caller matches the native Windows Cubase executable. Never convert
+    // measured geometry into product buffer or device identity.
+    const auto& h = endpoint.host;
+    if (! endpoint.process || endpoint.process != observation.pid || endpoint.post > 1
+        || ! complete (endpoint.build) || ! complete (endpoint.project) || ! complete (endpoint.instance)
+        || ! complete (h.os) || ! complete (h.arch) || ! complete (h.executable) || ! complete (h.version)
+        || h.wrapper != 2 || ! h.prepare || ! h.clockEpoch || h.clockSource != 1
+        || h.buffer || h.deviceIdentity || endpoint.route || endpoint.topology
+        || h.prepare != observation.prepare || h.clockEpoch != observation.clockEpoch
+        || h.frames != observation.frames || h.rate != observation.rate
+        || h.channels != observation.channels || h.precision != observation.precision
+        || h.clockSource != observation.clockSource)
+        return std::nullopt;
+    return CubaseGeometryRegistrationV1 { endpoint, observation };
+}
+
 inline bool sameHost (const HostEvidence& a, const HostEvidence& b) noexcept
 {
     return a.deviceIdentity == b.deviceIdentity && a.rate == b.rate && a.buffer == b.buffer && a.frames == b.frames

@@ -135,11 +135,18 @@ void KirinHyphaProcessorBase::serviceProductSignal()
         {
             signalMeasureCallback.passiveBlocks.armCubaseGeometryObservation();
             ObservedStoppedGeometryV1 geometry {};
-            cubaseGeometryOnly = signalMeasureCallback.passiveBlocks.readCubaseGeometry (h, e.process,
-                hypha::live_compare::callbackWallNanos(), geometry);
+            if (! signalMeasureCallback.passiveBlocks.readCubaseGeometry (h, e.process,
+                    hypha::live_compare::callbackWallNanos(), geometry)) return false;
+            {
+                const juce::ScopedTryLock guard (handleLock);
+                if (! guard.isLocked() || ! hyphaHandle || ! kirin_hypha_signal_identity (
+                    hyphaHandle, e.project, e.instance)) return false;
+            }
+            const auto staged = stageCubaseGeometryRegistration (e, geometry);
+            cubaseGeometryOnly = staged.has_value();
             if (cubaseGeometryOnly) admission_diag::reject ("CUBASE_GEOMETRY_ONLY");
-            // No bridge or independent attestation producer in this phase.
-            // Keep the configured buffer missing and do not register.
+            // Local typed registration candidate only. Do not feed the
+            // configured-buffer ABI or mint a pair clock from one side.
             return false;
         }
        #endif
