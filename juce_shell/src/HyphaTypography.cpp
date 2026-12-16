@@ -238,6 +238,11 @@ juce::Font labelFont (const presentation::Context& context,
     return makeLabelFont (typography::resolve (context, role, composition).fontHeight);
 }
 
+juce::Font labelFont (const juce::Font& contracted, float exactHeight)
+{
+    return contracted.withHeight (exactHeight);
+}
+
 juce::Font labelFont (const presentation::Context& context, typography::BlindImageText role, int nameSize)
 {
     jassert (context.output == presentation::OutputTarget::capture);

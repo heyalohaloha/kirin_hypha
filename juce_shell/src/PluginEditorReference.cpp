@@ -2,6 +2,7 @@
 #include "HyphaWatchReferenceVersionState.h"
 #include "HyphaReferenceTargetView.h"
 #include "HyphaReferencePendingUI.h"
+#include "HyphaUnavailableReason.h"
 #if ! KIRIN_HYPHA_PRE_DISPLAY
 #include <algorithm>
 #include <cmath>
@@ -221,8 +222,8 @@ void KirinHyphaEditor::layoutReferenceBody (juce::Rectangle<int> body)
     const bool returnControl = ref.bSelected || ref.heldAttenuationDb < 0.0 || ref.versionBlindArmed;
     body = referenceAppEntry.layoutIn (body, snapshot, keepReference, referenceAccessView.isVisible(), returnControl);
     // A covered Reference must not be reachable by keyboard behind APP.
-    referenceView.setEnabled (! body.isEmpty());
-    referenceAccessView.setEnabled (! body.isEmpty());
+    hypha::unavailable::set (referenceView, ! body.isEmpty(), "This view is not available here.");
+    hypha::unavailable::set (referenceAccessView, ! body.isEmpty(), "This view is not available here.");
     if (referenceAppEntry.isVisible()
         && (scaleRoot.getIndexOfChildComponent (&referenceAppEntry) < scaleRoot.getIndexOfChildComponent (&referenceView)
             || scaleRoot.getIndexOfChildComponent (&referenceAppEntry) < scaleRoot.getIndexOfChildComponent (&referenceAccessView)))

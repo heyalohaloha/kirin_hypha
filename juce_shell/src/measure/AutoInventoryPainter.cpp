@@ -75,7 +75,7 @@ void card (juce::Graphics& g, const presentation::Context& c, Box area,
         // Keep units visible on the compact rail, with the same 12 px floor as label().
         const auto font = labelFont (c, typography::TextRole::readout, typography::Composition::visualization);
         const auto shown = displaySigns (value);
-        while (preferred > 12.f && text_style::shownWidth (font.withHeight (preferred), shown) > float (slot.getWidth()))
+        while (preferred > 12.f && text_style::shownWidth (labelFont (font, preferred), shown) > float (slot.getWidth()))
             preferred = juce::jmax (12.f, preferred - .5f);
         label (g, c, value, slot, gold, preferred);
     };
@@ -85,7 +85,7 @@ void card (juce::Graphics& g, const presentation::Context& c, Box area,
     const bool toneThd = reading.startsWith ("THD ") && reading.contains (" 20 Hz - ") && reading.endsWith (" kHz");
     if (detail.isNotEmpty())
     {
-        const auto font = labelFont (c, typography::TextRole::readout, typography::Composition::visualization).withHeight (12.f);
+        const auto font = labelFont (labelFont (c, typography::TextRole::readout, typography::Composition::visualization), 12.f);
         const auto heading = state.isEmpty() || text_style::shownWidth (font, name + "  " + state) > float (r.getWidth())
                            ? name : name + "  " + state;
         label (g, c, heading, r.removeFromTop (12), muted, 12);

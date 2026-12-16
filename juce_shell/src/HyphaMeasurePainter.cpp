@@ -299,8 +299,9 @@ void paint (juce::Graphics& g, juce::Rectangle<int> body, bool sound, bool signa
             const auto width = text_style::shownWidth (font, view.disabledReason);
             const auto fit = font.getHeight() * (room.getWidth() - 2.0f) / juce::jmax (1.0f, width);
             const bool wrap = fit < 12.5f;
-            font.setHeight (juce::jmin (font.getHeight(), wrap ? 11.0f : fit));
-            g.setFont (font);
+            const auto height = juce::jmin (font.getHeight(), wrap ? 11.0f : fit);
+            font = labelFont (font, height);
+            g.setFont (labelFont (font, height));
             if (! wrap)
                 text_style::drawText (g, view.disabledReason, room, juce::Justification::centredLeft, false);
             else if (text_style::shownWrappedHeight (view.disabledReason, font, room.getWidth()) <= room.getHeight())

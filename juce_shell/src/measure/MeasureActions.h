@@ -220,8 +220,8 @@ private:
                 g.fillRoundedRectangle (box.toFloat(), 3.f);
             }
             g.setColour (juce::Colour (0xffc9bba8));
-            g.setFont (labelFont (context, typography::TextRole::action).withHeight (14.f));
-            g.drawText (getButtonText(), box, juce::Justification::centred, false);
+            g.setFont (labelFont (labelFont (context, typography::TextRole::action), 14.f));
+            text_style::drawText (g, getButtonText(), box, juce::Justification::centred, false);
             if (getToggleState())
             {
                 g.setColour (juce::Colour (0xffedcf96));

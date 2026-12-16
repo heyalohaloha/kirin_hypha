@@ -148,8 +148,8 @@ public:
             const auto pattern = tr (key);
             auto text = pattern.replace ("%1", name);
             if (! headline) return text;
-            const auto font = displayTextFont (text, presentation::defaultContext(), typography::TextRole::body,
-                                               typography::Composition::information, area.toFloat()).withHeight (heading);
+            const auto font = labelFont (displayTextFont (text, presentation::defaultContext(), typography::TextRole::body,
+                                               typography::Composition::information, area.toFloat()), heading);
             const auto usable = juce::jmin (area.getWidth(), more.getRight() - daw.getX());
             if (font.getStringWidth (text) <= usable) return text;
             text = pattern.replace ("%1", "APP");
@@ -340,10 +340,10 @@ private:
                       float size, juce::Colour hue, juce::Justification where)
     {
         if (box.isEmpty() || text.isEmpty()) return;
-        g.setFont (displayTextFont (text, presentation::defaultContext(), typography::TextRole::body,
-                                    typography::Composition::information, box.toFloat()).withHeight (size));
+        g.setFont (labelFont (displayTextFont (text, presentation::defaultContext(), typography::TextRole::body,
+                                    typography::Composition::information, box.toFloat()), size));
         g.setColour (hue);
-        g.drawText (text, box, where, true);
+        text_style::drawText (g, text, box.toFloat(), where, true, text_style::LabelPolicy::fixed);
     }
     bool listening() const noexcept
     {
@@ -474,8 +474,8 @@ private:
             const auto right = dot ? (pos > 20.f ? 24 : 20) : 3;
             const auto area = getLocalBounds().withTrimmedLeft (left).withTrimmedRight (right);
             const auto sz = full ? controls (row.getWidth()).text : 13.f;
-            const auto font = displayTextFont (text, presentation::defaultContext(), typography::TextRole::body,
-                                               typography::Composition::information, area.toFloat()).withHeight (sz);
+            const auto font = labelFont (displayTextFont (text, presentation::defaultContext(), typography::TextRole::body,
+                                               typography::Composition::information, area.toFloat()), sz);
             const bool abbrev = side == 1 && ! failure && ! locked && ! pick
                 && font.getStringWidth (text) > area.getWidth();
             line (g, abbrev ? juce::String ("APP") : text, area, failure ? (full ? 22.f : 18.f) : sz,

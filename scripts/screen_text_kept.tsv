@@ -150,3 +150,42 @@ Kirin Hypha	製品フォルダ名（変更しない）
 /Library/Application Support/Kirin Hypha/APP/HyphaAppHelper.app	補助アプリの固定パス（非表示）
 Hypha APP	固定製品名（翻訳しない）
 Choose an app	アプリを選んでください（補助バンドルの ja.lproj で翻訳）
+
+# Existing APP/AUTO boundaries: identifiers, invariant legends, and strings localized before this layer.
+Pro Audio	Windows MMCSS task identifier, passed to AvSetMmThreadCharacteristicsW, not screen text
+fl64 (scaled)	lower-case selection/identity match key, not app row label
+fl (scaled)	lower-case selection/identity match key, not app row label
+pro tools	lower-case selection/identity match key, not app row label
+studio one	lower-case selection/identity match key, not app row label
+ableton live	lower-case selection/identity match key, not app row label
+bitwig studio	lower-case selection/identity match key, not app row label
+logic pro	lower-case selection/identity match key, not app row label
+adobe audition	lower-case selection/identity match key, not app row label
+kirin hypha	lower-case selection/identity match key, not app row label
+logic pro x	lower-case selection/identity match key, not app row label
+fl studio	lower-case selection/identity match key, not app row label
+digital performer	lower-case selection/identity match key, not app row label
+Logic Pro X	official app or plugin identity matching string, not translated
+Kirin Hypha PRE	official app or plugin identity matching string, not translated
+Kirin Hypha POST	official app or plugin identity matching string, not translated
+PRE_NOT_ASSIGNED	diagnostic reject identifier, not localized UI prose
+PAIR_DUPLICATE_POST	diagnostic reject identifier, not localized UI prose
+PAIR_DUPLICATE_PRE	diagnostic reject identifier, not localized UI prose
+PAIR_MISSING_OR_BUSY	diagnostic reject identifier, not localized UI prose
+HOST_FORMAT_OR_IDENTITY	diagnostic reject identifier, not localized UI prose
+HOST_WITNESS_OR_IDENTITY	diagnostic reject identifier, not localized UI prose
+PAIR_NO_SLOT	diagnostic reject identifier, not localized UI prose
+CUBASE_GEOMETRY_ONLY	diagnostic reject identifier, not localized UI prose
+CPU STATE UNKNOWN	status protocol fragment; AutoInventoryPainter uses the Japanese CPU unknown and reason words inline
+CPU STATE UNKNOWN 	status protocol fragment; AutoInventoryPainter uses the Japanese CPU unknown and reason words inline
+  CPU STATE UNKNOWN 	status protocol fragment; AutoInventoryPainter uses the Japanese CPU unknown and reason words inline
+ extra point	already localized inline: 追加 followed by count and 点
+ extra points	already localized inline: 追加 followed by count and 点
+Check that the master meter is silent before pressing.	MeasurePlanControlsLayout already supplies the exact Japanese branch inline
+Check -60 dBFS	MeasurePlanControlsLayout already supplies the exact Japanese branch inline
+Start measurement	MeasurePlanControlsLayout already supplies the exact Japanese branch inline
+Δ  POST − PRE       INTERSAMPLE  ·  POST TP − POST SP	compact measurement legend/symbol, no prose
+P50   median	compact measurement legend/symbol, no prose
+P99   tail	compact measurement legend/symbol, no prose
+min γ² 	compact measurement legend/symbol, no prose
+No apps available	APP helper localized through ja.lproj/Localizable.strings and NSLocalizedString

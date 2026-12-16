@@ -156,7 +156,7 @@ inline NSView* productPickerContent(const std::vector<ProductPickerDisplayRow>& 
             auto* title = [[NSMutableAttributedString alloc] initWithString:row.name attributes:style];
             if (row.playing)
                 [title appendAttributedString:[[NSAttributedString alloc]
-                    initWithString:[@"  ·  " stringByAppendingString:NSLocalizedString(@"Playing", nil)]
+                    initWithString:[@"  \u00B7  " stringByAppendingString:NSLocalizedString(@"Playing", nil)]
                     attributes:@{NSForegroundColorAttributeName: pickerColor(0xC9A15A),
                                  NSFontAttributeName: [NSFont systemFontOfSize:11]}]];
             auto* paragraph = [[NSMutableParagraphStyle alloc] init];
@@ -172,7 +172,7 @@ inline NSView* productPickerContent(const std::vector<ProductPickerDisplayRow>& 
     cancel.bordered = NO;
     cancel.focusRingType = NSFocusRingTypeNone;
     [cancel setButtonType:NSButtonTypeMomentaryChange];
-    cancel.attributedTitle = [[NSAttributedString alloc] initWithString:@"×"
+    cancel.attributedTitle = [[NSAttributedString alloc] initWithString:@"\u00D7"
         attributes:@{NSForegroundColorAttributeName: pickerColor(0xC9A15A),
                      NSFontAttributeName: [NSFont systemFontOfSize:20 weight:NSFontWeightMedium]}];
     cancel.target = target;

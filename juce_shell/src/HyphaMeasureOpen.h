@@ -2,6 +2,7 @@
 
 #include "HyphaMeasureLocalFile.h"
 #include "HyphaTextButton.h"
+#include "HyphaUnavailableReason.h"
 #include <functional>
 #include <utility>
 
@@ -118,7 +119,7 @@ private:
     {
         state = next;
         openButton.setButtonText (state == State::opening ? openingText : openText);
-        openButton.setEnabled (state == State::saved);
+        hypha::unavailable::set (openButton, state == State::saved, "Save a result first.");
         openButton.setVisible (state == State::saved || state == State::opening);
         setVisible (state != State::hidden);
         place();

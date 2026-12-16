@@ -333,7 +333,7 @@ bool paintSeries (juce::Graphics& g, const presentation::Context& c, const Signa
         return measuredMap (g, c, snap, layout);
     if (snap.phaseComparison)
     {
-        if (! snap.hasPhasePair()) { label (g, c, "A/B    —", head, muted, 16); return true; }
+        if (! snap.hasPhasePair()) { label (g, c, juce::String::fromUTF8 (u8"A/B    —"), head, muted, 16); return true; }
         label (g, c, juce::String::fromUTF8 (u8"PHASE  ·  A/B  ·  °"), head.removeFromLeft (180), gold, 16);
         label (g, c, juce::String::fromUTF8 (u8"Δ  POST − PRE"), head.removeFromRight (layout.rail.getWidth()), cyan, 14);
         label (g, c, s.reference + "  " + s.band, head, muted, 13, juce::Justification::centred);

@@ -61,6 +61,8 @@ namespace hypha
     // fixed cells because JUCE 7 cannot request the font's OpenType `tnum` feature directly.
     juce::Font labelFont (const presentation::Context&, typography::TextRole,
                           typography::Composition = typography::Composition::shell);
+    // Preserve the face of a semantic label when an existing layout owns an exact pixel height.
+    juce::Font labelFont (const juce::Font& contracted, float exactHeight);
     juce::Font labelFont (const presentation::Context&, typography::BlindImageText, int nameSize = 34);
     juce::Font monoFont (const presentation::Context&, typography::TextRole,
                          typography::Composition = typography::Composition::shell);

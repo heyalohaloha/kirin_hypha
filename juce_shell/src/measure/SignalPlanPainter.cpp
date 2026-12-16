@@ -33,9 +33,9 @@ void paintSignal (juce::Graphics& g, const presentation::Context& c, const Signa
     {
         label (g, c, "SIGNAL PLAN", top, gold, 15);
         g.setColour (juce::Colour (0xffc9bba8));
-        g.setFont (labelFont (c, typography::TextRole::action).withHeight (14.f));
+        g.setFont (labelFont (labelFont (c, typography::TextRole::action), 14.f));
         for (int i = 0; i < 8; ++i)
-            g.drawText (MeasureLayout::displayFamily (MeasureLayout::familyAt (i)), layout.familyRow (i),
+            text_style::drawText (g, MeasureLayout::displayFamily (MeasureLayout::familyAt (i)), layout.familyRow (i),
                         juce::Justification::centred, false);
         text_style::draw (g, caption.isEmpty() ? juce::String ("SIGNAL measurement is not ready") : displaySigns (caption),
                           layout.planPlot(), c, typography::TextRole::status,

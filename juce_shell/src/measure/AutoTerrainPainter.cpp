@@ -36,8 +36,8 @@ void label (juce::Graphics& g, const presentation::Context& c, const juce::Strin
 {
     if (bounds.isEmpty()) return;
     g.setColour (ink);
-    g.setFont (labelFont (c, typography::TextRole::readout, typography::Composition::visualization)
-               .withHeight (juce::jmax (12.0f, size)));
+    g.setFont (labelFont (labelFont (c, typography::TextRole::readout, typography::Composition::visualization),
+                          juce::jmax (12.0f, size)));
     text_style::drawEllipsized (g, displaySigns (text), bounds, align);
 }
 void surface (juce::Graphics& g, Box r)
