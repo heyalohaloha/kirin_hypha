@@ -92,6 +92,8 @@ pub struct PreparedSignalPre {
     binding: ProbeRunBinding,
     mute_relay: Arc<ProbeMuteRelay>,
     stopped: Option<bool>,
+    attempted_output: bool,
+    last_render_end: Option<ProbeRenderClock>,
     signals: Arc<StartSignals>,
     armed: bool,
     quiet:noise::QuietInput,
@@ -105,11 +107,13 @@ pub struct PreparedSignalPre {
 pub struct SignalPreStopped {
     binding: ProbeRunBinding,
     waveform_completed: bool,
+    attempted_output: bool,
+    last_render_end: Option<ProbeRenderClock>,
 }
 
 impl SignalPreStopped {
-    pub(crate) fn completion(&self, binding: ProbeRunBinding) -> Option<bool> {
-        (self.binding == binding).then_some(self.waveform_completed)
+    pub(crate) fn output_evidence(&self, binding: ProbeRunBinding) -> Option<(bool, bool, Option<ProbeRenderClock>)> {
+        (self.binding == binding).then_some((self.waveform_completed, self.attempted_output, self.last_render_end))
     }
 }
 
@@ -148,6 +152,8 @@ impl PreparedSignalPre {
                 binding,
                 mute_relay,
                 stopped: None,
+                attempted_output: false,
+                last_render_end: None,
                 signals,
                 armed: false,
                 quiet:noise::QuietInput::default(),
@@ -174,6 +180,8 @@ impl PreparedSignalPre {
         Some(SignalPreStopped {
             binding: self.binding,
             waveform_completed: self.stopped.take()?,
+            attempted_output: self.attempted_output,
+            last_render_end: self.last_render_end,
         })
     }
 
@@ -268,6 +276,14 @@ pub fn apply_pre_block<Sample: ProbeOutputSample+Into<f64>>(
         (&command.admission, observed),
         output,
     );
+    if let WriteResult::Wrote { frames, .. } = result {
+        command.attempted_output = true;
+        // This precedes native return/publish; it is a candidate, not a certified physical write.
+        command.last_render_end = render_clock.and_then(|mut clock| {
+            clock.position = clock.end(frames)?;
+            Some(clock)
+        });
+    }
     let waveform_completed = matches!(result, WriteResult::Wrote { finished: true, .. });
     if waveform_completed || matches!(command.stages.state(), StageState::Stopped(_)) {
         command.stopped = Some(waveform_completed);

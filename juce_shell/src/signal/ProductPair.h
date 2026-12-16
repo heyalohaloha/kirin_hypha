@@ -22,6 +22,8 @@ extern "C" KirinSignalTrialOwner* kirin_hypha_product_next (
     KirinSignalTrialOwner*, const PreparedRun*, std::uint32_t, std::uint8_t, Word) noexcept;
 extern "C" bool kirin_hypha_product_marker_changed (const KirinSignalTrialOwner*) noexcept;
 extern "C" bool kirin_hypha_product_waiting (const KirinSignalTrialOwner*) noexcept;
+extern "C" void kirin_hypha_signal_native_pre_end (KirinSignalTrialOwner*,
+    Word, Word, Word, Word, Word, Word, std::int64_t) noexcept;
 // This class exists only inside POST. Both PRE and POST audio entry points
 // borrow the same instance through the registry's counted publication.
 class ProductPair final
@@ -139,21 +141,25 @@ public:
         receiptReader = std::thread ([this] {
             while (! drainExit.load())
             {
-                if (live())
+                receipts::Receipt lastPre;
+                for (unsigned side = 0; side != 2; ++side)
                 {
-                    receipts::Receipt r;
-                    for (auto& receiver : sides)
-                        for (int n = 0; n < 64; ++n)
-                        {
-                            const auto read = receiver.nextPeerObservation (r);
-                            if (read == receipts::Cursor::Read::discontinuity) revoke();
-                            if (read != receipts::Cursor::Read::observation) break;
-                        }
+                    if (side == 0 && ! live()) continue;
+                    for (int n = 0; n < 64; ++n)
+                    {
+                        receipts::Receipt r;
+                        const auto read = sides[side].nextPeerObservation (r);
+                        if (read == receipts::Cursor::Read::discontinuity) { lastPre = {}; revoke(); }
+                        if (read != receipts::Cursor::Read::observation) break;
+                        if (side == 1 && r.event == receipts::Event::preWrote && r.run == prepared.pair.run)
+                            lastPre = r;
+                    }
                 }
-                // The Rust POST ingress and its lag analysis also belong to
-                // this non-RT owner, independent of a stalled editor timer.
                 {
                     std::lock_guard<std::mutex> lock (ownerService);
+                    if (! retiring.load() && lastPre.written)
+                        kirin_hypha_signal_native_pre_end (lifetime->owner.get(), lastPre.plan, lastPre.preparation,
+                            lastPre.pair, lastPre.run, lastPre.clock, lastPre.epoch, lastPre.position + lastPre.written);
                     if (! retiring.load() && lifetime->publishedTogether.load())
                         sides[1].serviceOwner();
                 }

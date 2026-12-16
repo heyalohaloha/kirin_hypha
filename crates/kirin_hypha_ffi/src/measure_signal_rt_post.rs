@@ -8,21 +8,31 @@ use crate::measure_display_ffi::post_capture::{PostIngress, PostObservedBlock};
 use kirin_measure::{
     measure_probe_gate::{
         qualification::{ApprovedProbeRoute, ProbeCallbackFormat},
-        ProbeMuteRelay, ProbeOutputSample, ProbeRunBinding, Route,
+        ProbeMuteRelay, ProbeOutputSample, ProbeRenderClock, ProbeRunBinding, Route,
     },
     measure_probe_post_mute::{PostMute, PostMuteStatus, PostOutputReceipt},
 };
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
+    atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicU8, Ordering},
     Arc,
 };
 
 const STOP_INTERRUPTED: u8 = 1;
 const STOP_AFTER_WAVEFORM: u8 = 2;
+const STOP_WITH_PRODUCT_OUTPUT_UNPROVEN: u8 = 3;
+const PRODUCT_WAVEFORM_COMPLETED: u8 = 4;
 
 #[derive(Default)]
 struct StopSignals {
     independent_floor: AtomicBool,
+    product: AtomicBool,
+    protected_ready: AtomicBool,
+    native_clock: AtomicU64,
+    native_epoch: AtomicU64,
+    native_end: AtomicI64,
+    candidate_clock: AtomicU64,
+    candidate_epoch: AtomicU64,
+    candidate_end: AtomicI64,
     start_requested: AtomicU64,
     pre_stop: AtomicU8,
     quiet_release: AtomicBool,
@@ -41,6 +51,7 @@ impl SignalPostStopControl {
         self.signals.independent_floor.store(true, Ordering::Release);
     }
     pub(super) fn await_product_delay(&self) {
+        self.signals.product.store(true, Ordering::Release);
         self.signals.measured_delay.store(u64::MAX, Ordering::Release);
     }
 
@@ -62,16 +73,31 @@ impl SignalPostStopControl {
             .is_ok()
     }
 
+    pub(crate) fn note_native_pre_end(&self, clock: u64, epoch: u64, end: i64) {
+        // The sole control owner receives receipts in order. A later missing
+        // or suppressed Rust write cannot match an older native end.
+        self.signals.native_clock.store(clock, Ordering::Relaxed);
+        self.signals.native_epoch.store(epoch, Ordering::Relaxed);
+        self.signals.native_end.store(end, Ordering::Release);
+    }
+
     /// Non-RT, only after the PRE callback acknowledged this same trial.
     pub fn note_pre_stopped(&self, stopped: SignalPreStopped) -> Result<(), SignalPreStopped> {
-        let Some(completed) = stopped.completion(self.binding) else {
+        let Some((completed, attempted, candidate_end)) = stopped.output_evidence(self.binding) else {
             return Err(stopped);
         };
-        let state = if completed {
-            STOP_AFTER_WAVEFORM
-        } else {
-            STOP_INTERRUPTED
+        let protected = attempted && self.signals.product.load(Ordering::Acquire);
+        let state = match (completed, protected) {
+            (true, true) => PRODUCT_WAVEFORM_COMPLETED,
+            (true, false) => STOP_AFTER_WAVEFORM,
+            (false, true) => STOP_WITH_PRODUCT_OUTPUT_UNPROVEN,
+            (false, false) => STOP_INTERRUPTED,
         };
+        if let Some(end) = candidate_end.filter(|e| e.position > 0) {
+            self.signals.candidate_clock.store(end.clock_id, Ordering::Relaxed);
+            self.signals.candidate_epoch.store(end.epoch, Ordering::Relaxed);
+            self.signals.candidate_end.store(end.position, Ordering::Release);
+        }
         if self
             .signals
             .pre_stop
@@ -96,11 +122,22 @@ impl SignalPostStopControl {
 
 impl StopSignals {
     fn request_release(&self) -> bool {
-        self.pre_stop.load(Ordering::Acquire) != 0 && !self.quiet_release.swap(true, Ordering::AcqRel)
+        (matches!(self.pre_stop.load(Ordering::Acquire), STOP_INTERRUPTED | STOP_AFTER_WAVEFORM)
+            || self.protected_ready.load(Ordering::Acquire))
+            && !self.quiet_release.swap(true, Ordering::AcqRel)
     }
 
     fn forget_release(&self) {
         self.quiet_release.store(false, Ordering::Release);
+    }
+
+    fn confirmed_drain(&self, clock: ProbeRenderClock) -> Option<i64> {
+        let end = self.candidate_end.load(Ordering::Acquire);
+        (end > 0 && end == self.native_end.load(Ordering::Acquire)
+            && clock.clock_id == self.candidate_clock.load(Ordering::Relaxed)
+            && clock.epoch == self.candidate_epoch.load(Ordering::Relaxed)
+            && clock.clock_id == self.native_clock.load(Ordering::Relaxed)
+            && clock.epoch == self.native_epoch.load(Ordering::Relaxed)).then_some(end)
     }
 
     fn clear_stopped_tail<Sample: ProbeOutputSample>(
@@ -142,6 +179,7 @@ pub struct PreparedSignalPost {
     signals: Arc<StopSignals>,
     quiet: super::pre::noise::QuietInput,
     stopping: bool,
+    protected_drain: Option<(i64, i64)>,
     begun: bool,
 }
 
@@ -178,7 +216,7 @@ impl PreparedSignalPost {
                 mute: PostMute::default(),
                 signals,
                 quiet: super::pre::noise::QuietInput::default(),
-                stopping: false,
+                stopping: false, protected_drain: None,
                 begun: false,
             },
             control,
@@ -241,7 +279,8 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
         // Normal PRE completion is before the last delayed POST input.
         // Keep collecting the original input until the expected capture seals;
         // PRE must not receive a new permission to emit while waiting for it.
-        if pre_stop == STOP_AFTER_WAVEFORM
+        let completed = matches!(pre_stop, STOP_AFTER_WAVEFORM | PRODUCT_WAVEFORM_COMPLETED);
+        if completed
             && command.begun
             && live
             && matching
@@ -259,7 +298,7 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
             return (passive, false);
         }
         if !command.stopping {
-            let proven = pre_stop == STOP_AFTER_WAVEFORM && live && matching;
+            let proven = completed && live && matching;
             let estimate = command.signals.measured_delay.load(Ordering::Acquire);
             if proven && estimate == u64::MAX {
                 // No new proof for PRE while waiting. Never expose any tail
@@ -284,9 +323,35 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
         if !live || !matching {
             command.mute.hold_without_release(route);
         }
+        // Product interruptions require a verified native end, consecutive
+        // POST rendering, and only then the existing two-block quiet check.
+        let mut release_drain = drain;
+        let estimate = command.signals.measured_delay.load(Ordering::Acquire);
+        let has_measured = estimate.checked_sub(1)
+            .is_some_and(|lag| lag <= u64::from(observed.format.rate_hz) * 2);
+        if pre_stop == STOP_WITH_PRODUCT_OUTPUT_UNPROVEN
+            || (pre_stop == PRODUCT_WAVEFORM_COMPLETED && !(live && matching && has_measured))
+        {
+            let rate = observed.format.rate_hz;
+            let confirmed = block.clock.filter(|_| drain).and_then(|clock| {
+                let last_sent = command.signals.confirmed_drain(clock)?;
+                let end = clock.end(block.frames)?;
+                let prior = command.protected_drain.filter(|(_, prior_end)| *prior_end == clock.position);
+                let start = prior.map_or(clock.position.max(last_sent), |(start, _)| start);
+                Some((start, end))
+            });
+            let lag = estimate.checked_sub(1).filter(|lag| *lag <= u64::from(rate) * 2)
+                .unwrap_or(u64::from(rate) * 2);
+            let settled = confirmed.is_some_and(|(start, end)| end.saturating_sub(start) >= i64::from(rate) + lag as i64);
+            if ! settled { command.signals.forget_release(); }
+            command.signals.protected_ready.store(settled, Ordering::Release);
+            command.protected_drain = confirmed;
+            // Early callbacks may drain and be muted, but cannot consume a request.
+            release_drain &= settled;
+        }
         let receipt = command.signals.clear_stopped_tail(
             &mut command.mute,
-            drain.then_some((route, observed.format.rate_hz)),
+            release_drain.then_some((route, observed.format.rate_hz)),
             block.frames,
             output,
         );
