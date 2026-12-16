@@ -12,6 +12,10 @@ class PassiveObservation
     std::atomic<Word> revision {}, seen {}, epoch {}, tick {}, shape {};
     NativeBlockFacts previous {};
     Word generation {}, since {}, priorFrames {};
+   #if JUCE_WINDOWS
+    std::atomic<Word> cubaseWatch {}, cubaseRunBlocks {}, cubaseRenderEnd {}, cubasePosition {};
+    Word stoppedRenderBlocks {};
+   #endif
 public:
     bool supportedFormat() const noexcept
     {
@@ -45,6 +49,19 @@ public:
             || (priorFrames >= (f.rate + 1u) / 2u && f.tick - since >= 500000000));
         previous = valid ? f : NativeBlockFacts {};
         revision.fetch_add (1);
+       #if JUCE_WINDOWS
+        // Only a genuinely reported continuous native clock; the relative
+        // stopped-pair marker is not a shared render position.
+        if (cubaseWatch.load() && valid && f.wrapper == 2 && f.source == required && f.position >= 0)
+        {
+            stoppedRenderBlocks = continues && stoppedRenderBlocks
+                ? std::min (ObservedStoppedGeometryV1::requiredBlocks, stoppedRenderBlocks + 1) : 1;
+            cubaseRenderEnd.store (static_cast<Word> (f.render) + f.frames);
+            cubasePosition.store (static_cast<Word> (f.position));
+        }
+        else stoppedRenderBlocks = 0;
+        cubaseRunBlocks.store (stoppedRenderBlocks);
+       #endif
         tick.store (stable ? f.tick : 0);
         seen.store (f.prepare);
         epoch.store (generation);
@@ -66,5 +83,25 @@ public:
         return start && ! (start & 1) && revision.load() == start && when
             && now >= when && now - when < 100000000;
     }
+   #if JUCE_WINDOWS
+    void armCubaseGeometryObservation() noexcept { cubaseWatch.store (1); }
+
+    bool readCubaseGeometry (const HostEvidence& expected, std::uint32_t pid,
+                             Word now, ObservedStoppedGeometryV1& result) const noexcept
+    {
+        const auto start = revision.load();
+        HostEvidence current {};
+        if (! pid || ! read (current, now) || current.wrapper != 2 || current.clockSource != 1
+            || current.prepare != expected.prepare || current.clockEpoch != expected.clockEpoch) return false;
+        const auto blocks = cubaseRunBlocks.load(), end = cubaseRenderEnd.load();
+        const auto position = cubasePosition.load(), at = tick.load();
+        const auto span = Word (current.frames) * ObservedStoppedGeometryV1::requiredBlocks;
+        if (revision.load() != start || blocks != ObservedStoppedGeometryV1::requiredBlocks
+            || ! span || end < span || ! at || now < at || now - at >= 100000000) return false;
+        result = { current.prepare, current.clockEpoch, at, end - span, end, position,
+                   pid, current.rate, current.frames, current.clockSource, current.channels, current.precision };
+        return true;
+    }
+   #endif
 };
 }

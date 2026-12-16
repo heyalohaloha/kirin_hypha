@@ -1,4 +1,5 @@
 #include "HostBuffer.h"
+#include "ProductSignalApi.h"
 #include "../live_compare/ReaperPdcAdapter.h"
 #include "../live_compare/CallbackWallClock.h"
 #if JUCE_MAC
@@ -49,6 +50,24 @@ BufferEvidence coreAudioDevice (const HostEvidence& h, BufferSource source)
 }
 }
 #endif
+
+bool isCubaseStoppedRenderHost (const HostEvidence& host) noexcept
+{
+   #if JUCE_WINDOWS
+    if (host.wrapper != 2 || ! complete (host.executable)) return false;
+    auto name = juce::String::fromUTF8 (host.executable);
+    if (name.endsWithIgnoreCase (".exe")) name = name.dropLastCharacters (4);
+    // Steinberg uses versioned executable names; no arbitrary suffix or
+    // path match is accepted (for example, a scanner is not a host).
+    const auto suffix = name.substring (6);
+    return name.equalsIgnoreCase ("Cubase")
+        || (name.startsWithIgnoreCase ("Cubase") && suffix.isNotEmpty()
+            && suffix.containsOnly ("0123456789.") && suffix.containsAnyOf ("0123456789"));
+   #else
+    juce::ignoreUnused (host);
+    return false;
+   #endif
+}
 
 BufferEvidence readHostBuffer (const HostEvidence& h, live_compare::ReaperPdcAdapter& api)
 {

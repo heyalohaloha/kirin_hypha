@@ -16,6 +16,33 @@ namespace hypha::signal_product
 extern "C" KirinSignalTrialOwner* kirin_hypha_product_prepare_diagnostic_v1 (
     const PreparedRun*, std::uint32_t, std::int16_t, std::uint8_t, const ProgramSpec*, std::uint32_t, std::uint8_t, std::uint8_t*) noexcept;
 
+CubaseGeometryProof compareCubaseStoppedGeometry (const ObservedStoppedGeometryV1& pre,
+    const ObservedStoppedGeometryV1& post, const CubasePairedRouteEvidenceV1& proof, Word now) noexcept
+{
+    const auto fresh = [now] (Word when) { return when && now >= when && now - when < 100000000; };
+    const auto spanValid = [&] (const ObservedStoppedGeometryV1& side) {
+        return side.prepare && side.clockEpoch && side.clockSource == 1
+            && side.rate >= 8000 && side.rate <= 384000 && side.frames && side.frames <= 4096
+            && (side.channels == 1 || side.channels == 2) && (side.precision == 32 || side.precision == 64)
+            && side.endRender > side.firstRender && fresh (side.observedAt)
+            && side.endRender - side.firstRender == side.frames * ObservedStoppedGeometryV1::requiredBlocks;
+    };
+    if (! proof.pid || pre.pid != proof.pid || post.pid != proof.pid || ! proof.pairEpoch
+        || ! proof.preSerial || ! proof.postSerial || proof.preSerial == proof.postSerial
+        || ! proof.sharedClockOrigin || ! proof.route || ! proof.verifiedBundles
+        || ! proof.independentDownstreamQuiet || ! fresh (proof.observedAt)
+        || proof.prePrepare != pre.prepare || proof.postPrepare != post.prepare
+        || proof.preClockEpoch != pre.clockEpoch || proof.postClockEpoch != post.clockEpoch
+        || ! spanValid (pre) || ! spanValid (post)
+        || pre.rate != post.rate || pre.frames != post.frames
+        || pre.channels != post.channels || pre.precision != post.precision
+        || pre.stoppedPosition != post.stoppedPosition
+        || pre.firstRender != post.firstRender || pre.endRender != post.endRender
+        || proof.downstreamBegin > pre.firstRender || proof.downstreamEnd < pre.endRender)
+        return CubaseGeometryProof::rejected;
+    return CubaseGeometryProof::observedOnly;
+}
+
 namespace
 {
 using Slot = local_blind::RtPublicationSlot<ProductPair>;

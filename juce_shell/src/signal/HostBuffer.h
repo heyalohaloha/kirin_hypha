@@ -13,5 +13,6 @@ struct BufferEvidence
     std::uint8_t route {};
     Word topology {};
 };
+bool isCubaseStoppedRenderHost (const HostEvidence&) noexcept;
 BufferEvidence readHostBuffer (const HostEvidence&, live_compare::ReaperPdcAdapter&);
 }

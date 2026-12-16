@@ -114,7 +114,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
     auto& h = e.host;
     // Report only the first directly observed obstruction. This does not
     // grant permission, and cannot replace a stop or an outstanding tail.
-    bool readingNoise = false;
+    bool readingNoise = false, cubaseGeometryOnly = false;
     const char* reason = "BLOCKED HOST";
     const auto observe = [&]() -> bool {
         if (! writesEnabled.load() || ! signalMeasureCallback.passiveBlocks.read (
@@ -130,6 +130,19 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             || ! put (h.executable, productHost.name) || ! put (h.version, productHost.exactVersion)
             || ! put (e.build, HYPHA_SOURCE_COMMIT ":" HYPHA_SOURCE_STATE ":" JucePlugin_VersionString)) return false;
         reason = "BLOCKED BUFFER";
+       #if JUCE_WINDOWS
+        if (isCubaseStoppedRenderHost (h))
+        {
+            signalMeasureCallback.passiveBlocks.armCubaseGeometryObservation();
+            ObservedStoppedGeometryV1 geometry {};
+            cubaseGeometryOnly = signalMeasureCallback.passiveBlocks.readCubaseGeometry (h, e.process,
+                hypha::live_compare::callbackWallNanos(), geometry);
+            if (cubaseGeometryOnly) admission_diag::reject ("CUBASE_GEOMETRY_ONLY");
+            // No bridge or independent attestation producer in this phase.
+            // Keep the configured buffer missing and do not register.
+            return false;
+        }
+       #endif
         const auto buffer = readHostBuffer (h, nativeHostContext.reaper);
         if (! buffer.valid || ! buffer.frames || buffer.generation != h.prepare) return false;
         signalMeasureCallback.observedHostAt (buffer.observedAtNs);
@@ -188,7 +201,8 @@ void KirinHyphaProcessorBase::serviceProductSignal()
     const bool present = statusKnown && state.available;
     if (diagnostic.enabled())
         diagnostic.post (signalMeasureCallback, e, request, state, statusKnown, valid, present,
-                         reason, measureModePreference(), productRevision, outputStates() == 0);
+                         cubaseGeometryOnly ? "CUBASE_GEOMETRY_ONLY" : reason,
+                         measureModePreference(), productRevision, outputStates() == 0);
     if (! present || state.generation != productRequested) productRequested = 0;
     NativeResult point {};
     if (valid && request.automatic && signalMeasureCallback.takeResult (point))

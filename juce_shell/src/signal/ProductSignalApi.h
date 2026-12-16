@@ -18,6 +18,34 @@ enum class WitnessObservation : std::uint8_t
     // Live registered input, no sample correspondence: positive-only.
     unsynchronised = 4
 };
+// Local, read-only geometry. This does not extend SignalBridgeV1 or
+// substitute for a configured buffer, device identity, or a start grant.
+struct ObservedStoppedGeometryV1
+{
+    static constexpr Word requiredBlocks = 8;
+    static constexpr const char* tag = "cubaseStoppedRenderV1";
+    Word prepare {}, clockEpoch {}, observedAt {};
+    Word firstRender {}, endRender {};
+    Word stoppedPosition {};
+    std::uint32_t pid {}, rate {}, frames {};
+    std::uint8_t clockSource {}, channels {}, precision {};
+};
+
+struct CubasePairedRouteEvidenceV1
+{
+    // Must be provided by an independent route/clock observer; never derived
+    // from equal block counts, displayed track names or the two timestamps.
+    Word pairEpoch {}, preSerial {}, postSerial {}, sharedClockOrigin {}, route {};
+    Word prePrepare {}, postPrepare {}, preClockEpoch {}, postClockEpoch {};
+    Word downstreamBegin {}, downstreamEnd {}, observedAt {};
+    std::uint32_t pid {};
+    bool verifiedBundles {}, independentDownstreamQuiet {};
+};
+
+enum class CubaseGeometryProof : std::uint8_t { rejected, observedOnly };
+CubaseGeometryProof compareCubaseStoppedGeometry (const ObservedStoppedGeometryV1& pre,
+    const ObservedStoppedGeometryV1& post, const CubasePairedRouteEvidenceV1&, Word now) noexcept;
+
 struct NativeBlockFacts
 {
     Word tick {}, prepare {};
