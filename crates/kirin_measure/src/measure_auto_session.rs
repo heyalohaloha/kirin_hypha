@@ -453,6 +453,10 @@ impl AutoSession {
         }
         self.state
     }
+    pub fn accepted_history(&self, point: PointId) -> Option<&PlotPoint> {
+        if point.run != self.context.run { return None; }
+        self.completed.get(&point.ordinal)?.history.as_ref()
+    }
     pub fn select(&self, point: PointId) -> Option<SignalSelection> {
         if point.run != self.context.run {
             return None;

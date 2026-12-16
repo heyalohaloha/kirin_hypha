@@ -404,6 +404,17 @@ impl Journey {
                     out.distortion(&g.thd, p.spec.pair.pre.host.rate)?;
                 }
                 out.kind = if matches!(r.cell, Cell::Gain(..)) { 11 } else { 12 };
+                use kirin_measure::measure_offline::harmonics::Repeatability;
+                match g.gain {
+                    Repeatability::Measured { db, .. } => out.value = db,
+                    Repeatability::Varying { min_db, max_db } => {
+                        out.low = min_db;
+                        out.high = max_db;
+                        // Existing scalar carrier, reserved for gain state in AUTO kinds 11/12.
+                        out.levels[2][4] = 1.;
+                    }
+                    _ => return None,
+                }
             }
             (Reading::Levels { trials, true_peak }, Cell::Single(f))
                 if *true_peak == matches!(f, Family::TruePeak | Family::TruePeakPair) =>
@@ -422,7 +433,11 @@ impl Journey {
                 out.qualifier = if matches!(r.cell, Cell::HistoryStatic(..)) { 4 } else { 0 };
                 match verdict {
                     HistoryVerdict::Unknown => return None,
-                    HistoryVerdict::Stable { .. } => {}
+                    HistoryVerdict::Stable { .. } => {
+                        let quiet = takes.get(..3)?;
+                        out.low = quiet.iter().map(|t| t.gain_db).min_by(f64::total_cmp)?;
+                        out.high = quiet.iter().map(|t| t.gain_db).max_by(f64::total_cmp)?;
+                    }
                     HistoryVerdict::History { loud_minus_quiet_db, .. } => {
                         if !loud_minus_quiet_db.is_finite() {
                             return None;
@@ -452,6 +467,14 @@ impl Journey {
                 run: Id::new(out.session)?,
                 ordinal: out.ordinal,
             };
+            if out.kind == 15 && out.qualifier & 3 == 0 {
+                let history = self.session.accepted_history(point)?;
+                if history.state != kirin_measure::measure_presentation::MeasureState::Measured {
+                    return None;
+                }
+                out.value = history.value?;
+                if !(out.low..=out.high).contains(&out.value) { return None; }
+            }
             let selection = self.session.select(point)?;
             if self.session.remeasure(&selection)?.program_digest != out.digest {
                 return None;

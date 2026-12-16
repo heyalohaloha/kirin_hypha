@@ -245,7 +245,11 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
     {
         selected.segments.push_back ({ wave, p.hz, 0., p.peak, p.frames, p.seed, channel });
         if (! selected.usable() || out.lookup (selected.origin) != nullptr) return false;
-        const bool varying = p.kind == 21 ? p.qualifier != 0 : p.kind != 10 && p.kind != 23 && p.high - p.low > 0.100000000001;
+        const bool grid = p.kind == 11 || p.kind == 12;
+        const auto gainState = p.levels[2][4]; // core Repeatability carried separately from THD
+        if (grid && gainState != 0. && gainState != 1.) return false;
+        const bool varying = grid ? gainState == 1. : p.kind == 21 ? p.qualifier != 0
+            : p.kind != 10 && p.kind != 23 && p.high - p.low > 0.100000000001;
         // True peak is retained in its own observation and saved result, never on the LU card.
         InventoryEntry nonLoudness;
         auto& entry = (p.kind == 14 || p.kind == 17) ? nonLoudness : out.rows[row];
@@ -325,6 +329,7 @@ inline bool appendAuto (hypha::measure_face::AutoSnapshot& out, const hypha::sig
             if (p.kind == 11)
             {
                 point.levels = p.levels; point.levelFocus = p.qualifier;
+                point.levels[2][4] = 0.; // consumed protocol state, not a THD observation
             }
             if (p.kind == 14 || p.kind == 16 || p.kind == 17)
             {

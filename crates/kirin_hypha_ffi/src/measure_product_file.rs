@@ -66,7 +66,8 @@ pub(super) fn packet(
     match p.kind {
         10 => put("loopback", "samples", p.value, None, "raw", Measured),
         11 | 12 => {
-            put("gain", "dB", p.value, Some(span), "aligned", status);
+            let gain_state = if p.levels[2][4] == 1. { Varying } else { Measured };
+            put("gain", "dB", p.value, Some(span), "aligned", gain_state);
             put("input", "dBFS", p.measured_input, None, "raw", Measured);
             if p.kind == 11 {
                 put(
