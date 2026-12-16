@@ -419,8 +419,8 @@ inline void verifyMeasurePanel()
     KIRIN_REQUIRE (! view.showFinishedSound (10, meter));
     view.restoreMeasureMode (2);
     KIRIN_REQUIRE (! save->isVisible() && ! view.acceptsMeasureFilePresentation (10));
-    view.setMeasureStatusCaption ("No approved test path. Use SOUND");
-    KIRIN_REQUIRE (read().contains (juce::String::fromUTF8 (u8"試験音を使えません")));
+    view.setMeasureStatusCaption ("This DAW setup is not yet verified");
+    KIRIN_REQUIRE (read().contains (juce::String::fromUTF8 (u8"このDAWの設定はまだ確認できていません")));
     KIRIN_REQUIRE (! start->isEnabled() && ! stop->isEnabled());
     unsigned actions = 0;
     view.onSignalRequest = [&] (bool begin, auto generation, auto revision) {

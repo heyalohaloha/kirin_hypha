@@ -241,6 +241,13 @@ public:
     }
     static bool serviceTimerRunning (const KirinHyphaProcessorBase& processor) noexcept
     { return processor.isTimerRunning(); }
+    static int serviceTimerInterval (const KirinHyphaProcessorBase& processor) noexcept
+    { return processor.getTimerInterval(); }
+   #if ! defined (KIRIN_HYPHA_U07Q)
+    // SIGNAL passive observation keeps the 4 Hz idle timer while the host format is supported (B-10962).
+    static bool signalEndpointNeedsService (const KirinHyphaProcessorBase& processor) noexcept
+    { return processor.signalMeasureCallback.needsService(); }
+   #endif
     static bool serviceUpdatePending (const KirinHyphaProcessorBase& processor) noexcept
     { return processor.isUpdatePending(); }
     static bool retainsFadeSource (const KirinHyphaProcessorBase& processor) noexcept
