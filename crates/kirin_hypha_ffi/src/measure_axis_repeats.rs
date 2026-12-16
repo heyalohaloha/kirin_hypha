@@ -11,7 +11,13 @@ use kirin_measure::measure_probe_signal::RESPONSE_FRAMES;
 
 pub type Column = Vec<[f64; 11]>;
 
-pub(super) fn capture(takes: &[VerifiedTake], axis: Axis, rate: u32, lag: f64, floor: SweepNoiseFloor) -> Option<Column> {
+pub(super) fn capture(
+    takes: &[VerifiedTake],
+    axis: Axis,
+    rate: u32,
+    lag: f64,
+    floor: SweepNoiseFloor,
+) -> Option<Column> {
     let [a, b, c] = takes else {
         return None;
     };
@@ -39,10 +45,9 @@ pub(super) fn capture(takes: &[VerifiedTake], axis: Axis, rate: u32, lag: f64, f
     let expected = plan.render_pass_offline(axis).ok()?;
     if expected.len() != n
         || takes.iter().any(|t| {
-            expected
-                .iter()
-                .enumerate()
-                .any(|(i, v)| v[0].to_bits() != t.pre[i].to_bits() || v[1].to_bits() != t.right[i].to_bits())
+            expected.iter().enumerate().any(|(i, v)| {
+                v[0].to_bits() != t.pre[i].to_bits() || v[1].to_bits() != t.right[i].to_bits()
+            })
         })
     {
         return None;
@@ -87,5 +92,8 @@ pub(super) fn capture(takes: &[VerifiedTake], axis: Axis, rate: u32, lag: f64, f
         }
         summary.push(row);
     }
-    summary.iter().any(|r| r[0] as u32 & 2 != 0).then_some(summary)
+    summary
+        .iter()
+        .any(|r| r[0] as u32 & 2 != 0)
+        .then_some(summary)
 }

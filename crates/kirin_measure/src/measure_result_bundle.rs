@@ -28,7 +28,8 @@ pub struct Comparison<'a> {
 }
 impl AutoSession {
     pub fn export(&self) -> Option<Export> {
-        if self.completed.is_empty() || !matches!(self.state, Advance::Stopped | Advance::Complete) {
+        if self.completed.is_empty() || !matches!(self.state, Advance::Stopped | Advance::Complete)
+        {
             return None;
         }
         let snapshot = Snapshot {
@@ -180,7 +181,10 @@ mod tests {
                 calibration_id: None,
             },
         };
-        let ticket = MeasureResultOwner::new().unwrap().begin(source.clone()).unwrap();
+        let ticket = MeasureResultOwner::new()
+            .unwrap()
+            .begin(source.clone())
+            .unwrap();
         begin_auto(RunContext {
             ticket,
             run: id(run),
@@ -454,12 +458,19 @@ mod tests {
                 reason: "LOW COHERENCE".into(),
             }],
         };
-        let export = file.export("fixture", 1, std::slice::from_ref(&line)).unwrap();
+        let export = file
+            .export("fixture", 1, std::slice::from_ref(&line))
+            .unwrap();
         assert!(export.csv.lines().all(|line| line.split(',').count() == 24));
-        assert!(export.csv.contains(",low_coherence,plot,dB,,,raw,1,1000,,,,,"));
+        assert!(export
+            .csv
+            .contains(",low_coherence,plot,dB,,,raw,1,1000,,,,,"));
         let json: Value = serde_json::from_slice(&export.json).unwrap();
         assert_eq!(json["stopped"], false);
-        assert_eq!(json["reports"]["3"]["control_state"], "verified_digital_zero");
+        assert_eq!(
+            json["reports"]["3"]["control_state"],
+            "verified_digital_zero"
+        );
         assert!(export.csv.contains(",verified_digital_zero,control,,,,"));
         assert!(export.csv.contains(",1000,,,,,,Hz,,"));
         assert_eq!(json["curves"][0]["bins"][0]["post"], Value::Null);

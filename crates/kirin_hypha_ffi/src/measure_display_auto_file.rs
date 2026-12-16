@@ -59,11 +59,16 @@ impl AutoFile {
         self.pending.take().map(|v| v.1)
     }
 }
-fn with_owner<T: Default>(p: *mut KirinMeasureDisplayOwner, op: impl FnOnce(&mut AutoFile) -> Option<T>) -> T {
-    catch_unwind(AssertUnwindSafe(|| op(&mut unsafe { p.as_mut() }?.auto_file)))
-        .ok()
-        .flatten()
-        .unwrap_or_default()
+fn with_owner<T: Default>(
+    p: *mut KirinMeasureDisplayOwner,
+    op: impl FnOnce(&mut AutoFile) -> Option<T>,
+) -> T {
+    catch_unwind(AssertUnwindSafe(|| {
+        op(&mut unsafe { p.as_mut() }?.auto_file)
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or_default()
 }
 
 // Pointers below are private to POST. All calls require its exclusively

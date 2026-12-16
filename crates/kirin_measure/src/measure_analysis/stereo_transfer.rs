@@ -48,7 +48,12 @@ impl StereoSweepPlan {
             || observed.iter().any(|pass| {
                 pass.pre.len() != n
                     || pass.post.len() != n
-                    || pass.pre.iter().chain(pass.post).flatten().any(|s| !s.is_finite())
+                    || pass
+                        .pre
+                        .iter()
+                        .chain(pass.post)
+                        .flatten()
+                        .any(|s| !s.is_finite())
             })
         {
             return None;
@@ -89,7 +94,9 @@ impl StereoSweepPlan {
                 .map(|k| {
                     let rate = f64::from(self.source.rate_hz());
                     let hz = k as f64 * rate / n as f64;
-                    if !(RESPONSE_SWEEP_START_HZ..=rate * RESPONSE_SWEEP_RATE_FRACTION).contains(&hz) {
+                    if !(RESPONSE_SWEEP_START_HZ..=rate * RESPONSE_SWEEP_RATE_FRACTION)
+                        .contains(&hz)
+                    {
                         return StereoTransferBin {
                             frequency_hz: hz,
                             matrix: [[None; 2]; 2],
@@ -149,7 +156,9 @@ impl StereoSweepPlan {
             || !lag.is_finite()
             || !(0.0..=2.0 * fs).contains(&lag)
             || pre != &*self.render_pass_offline(axis).ok()?
-            || post.iter().any(|p| p.len() != n * 2 || p.iter().any(|x| !x.is_finite()))
+            || post
+                .iter()
+                .any(|p| p.len() != n * 2 || p.iter().any(|x| !x.is_finite()))
         {
             return None;
         }
@@ -204,12 +213,20 @@ impl StereoSweepPlan {
                         if pre.norm() <= 10. * floor.source || post.norm() <= 10. * floor.capture {
                             return None;
                         }
-                        let h = post / pre * Complex64::from_polar(1., std::f64::consts::TAU * lag.fract() * hz / fs);
+                        let h = post / pre
+                            * Complex64::from_polar(
+                                1.,
+                                std::f64::consts::TAU * lag.fract() * hz / fs,
+                            );
                         let gain_db = 20. * h.norm().log10();
                         let phase_rad = h.arg();
-                        (gain_db.is_finite() && phase_rad.is_finite()).then_some(StereoTransferCell { gain_db, phase_rad })
+                        (gain_db.is_finite() && phase_rad.is_finite())
+                            .then_some(StereoTransferCell { gain_db, phase_rad })
                     };
-                    (hz, std::array::from_fn(|j| std::array::from_fn(|t| coeff(j, t))))
+                    (
+                        hz,
+                        std::array::from_fn(|j| std::array::from_fn(|t| coeff(j, t))),
+                    )
                 })
                 .collect(),
         )

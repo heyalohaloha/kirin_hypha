@@ -1,7 +1,10 @@
 //! Non-RT domain-specific controls. Silent input is not a gain measurement.
 use super::{double, harmonics, tone, VerifiedTake};
 
-pub(super) fn floor(takes: &[VerifiedTake], rate: u32) -> Option<([f64; 3], harmonics::HarmonicFloor)> {
+pub(super) fn floor(
+    takes: &[VerifiedTake],
+    rate: u32,
+) -> Option<([f64; 3], harmonics::HarmonicFloor)> {
     let observed = |t: &VerifiedTake| harmonics::silent_rms(t.source(), &t.post, rate);
     let [a, b, c] = takes else {
         return None;
@@ -15,7 +18,9 @@ pub(super) fn floor(takes: &[VerifiedTake], rate: u32) -> Option<([f64; 3], harm
     let dbfs = reads.map(|v| 20. * v.residual_rms.log10());
     let (low, high) = dbfs
         .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &n| (lo.min(n), hi.max(n)));
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &n| {
+            (lo.min(n), hi.max(n))
+        });
     if !low.is_finite() || !high.is_finite() || high - low > 1.0 {
         return None;
     }
@@ -38,7 +43,14 @@ pub(super) fn observe(
         if t.source().len() != n || !t.live() {
             return None;
         }
-        let mut a = tone::analyze_coherent_tone(&double(t.source()), &double(&t.post), None, rate.into(), bin).ok()?;
+        let mut a = tone::analyze_coherent_tone(
+            &double(t.source()),
+            &double(&t.post),
+            None,
+            rate.into(),
+            bin,
+        )
+        .ok()?;
         if need_noise {
             let f = floor?;
             let orders = 64.min((n / 2 - 1) / bin);
@@ -48,7 +60,11 @@ pub(super) fn observe(
             }
             a.noise_floor_dbfs = Some(tone::Level::ObservedDb(20. * f.residual_rms.log10()));
             match (a.thdn_db, z.thd_plus_noise?) {
-                (tone::Level::ObservedDb(v), harmonics::DistortionDbc::Observed(y)) if (v - y).abs() <= 1e-6 => (),
+                (tone::Level::ObservedDb(v), harmonics::DistortionDbc::Observed(y))
+                    if (v - y).abs() <= 1e-6 =>
+                {
+                    ()
+                }
                 (_, harmonics::DistortionDbc::AtMost(_)) => a.thdn_db = tone::Level::BelowFloor,
                 (tone::Level::BelowFloor, _) => (),
                 _ => return None,

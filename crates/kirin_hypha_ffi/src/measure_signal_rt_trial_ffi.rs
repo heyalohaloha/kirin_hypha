@@ -1,5 +1,7 @@
 //! Non-RT bridge. There is deliberately no C factory from unaudited host facts.
-use super::{KirinSignalPostRt, KirinSignalPreRt, PreparedSignalPre, SignalTrialControl, SignalTrialParts};
+use super::{
+    KirinSignalPostRt, KirinSignalPreRt, PreparedSignalPre, SignalTrialControl, SignalTrialParts,
+};
 use std::{
     ptr::{self, NonNull},
     time::{Duration, Instant},
@@ -49,11 +51,13 @@ impl KirinSignalTrialOwner {
         if let (Some(capture), Some(pre)) = (&mut self.product, &mut self.returned_pre) {
             capture.resolve(pre, &self.control.post_control);
         }
-        if self.post_reclaimed { return; }
+        if self.post_reclaimed {
+            return;
+        }
         if let Some(post) = self.control.reclaim_post() {
             self.post_reclaimed = true;
-            if let (Some(product),Some(pre))=(&mut self.product,&self.returned_pre){
-                product.read_reference(pre,&post);
+            if let (Some(product), Some(pre)) = (&mut self.product, &self.returned_pre) {
+                product.read_reference(pre, &post);
             }
             if !self.pre_reclaimed {
                 // An unusable POST before Start must also retire its PRE.
@@ -123,9 +127,14 @@ pub unsafe extern "C" fn kirin_hypha_signal_trial_service(owner: *mut KirinSigna
 /// # Safety
 /// One native control thread accesses this live owner after callback returns.
 #[no_mangle]
-pub unsafe extern "C" fn kirin_hypha_signal_trial_reclaimed(owner: *const KirinSignalTrialOwner) -> u8 {
+pub unsafe extern "C" fn kirin_hypha_signal_trial_reclaimed(
+    owner: *const KirinSignalTrialOwner,
+) -> u8 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        u8::from(unsafe { owner.as_ref() }.is_some_and(|owner| owner.pre_reclaimed && owner.post_reclaimed))
+        u8::from(
+            unsafe { owner.as_ref() }
+                .is_some_and(|owner| owner.pre_reclaimed && owner.post_reclaimed),
+        )
     }))
     .unwrap_or(0)
 }
@@ -159,7 +168,11 @@ pub unsafe extern "C" fn kirin_hypha_signal_trial_start(
             ) {
                 return false;
             }
-            if owner.product.as_mut().is_some_and(|p| !p.bind_explicit(sequence)) {
+            if owner
+                .product
+                .as_mut()
+                .is_some_and(|p| !p.bind_explicit(sequence))
+            {
                 owner.control.stop();
                 return false;
             }
@@ -183,9 +196,14 @@ pub unsafe extern "C" fn kirin_hypha_signal_trial_stop(owner: *mut KirinSignalTr
 /// # Safety
 /// One native control thread. A user release request, not a release proof.
 #[no_mangle]
-pub unsafe extern "C" fn kirin_hypha_signal_trial_release_tail(owner: *const KirinSignalTrialOwner) -> u8 {
+pub unsafe extern "C" fn kirin_hypha_signal_trial_release_tail(
+    owner: *const KirinSignalTrialOwner,
+) -> u8 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        u8::from(unsafe { owner.as_ref() }.is_some_and(|owner| owner.control.request_explicit_quiet_release()))
+        u8::from(
+            unsafe { owner.as_ref() }
+                .is_some_and(|owner| owner.control.request_explicit_quiet_release()),
+        )
     }))
     .unwrap_or(0)
 }

@@ -2,17 +2,24 @@
 //! the exact same route, observation, clock and bounded permit checks still
 //! apply at each transition through the native safety and emission controls.
 use super::{
-    body::FixedProgram, program::ResultPoint, read, Arc, NonZeroU64 as Id, Prepared, ProbeRenderClock, ProductCapture,
+    body::FixedProgram, program::ResultPoint, read, Arc, NonZeroU64 as Id, Prepared,
+    ProbeRenderClock, ProductCapture,
 };
-use crate::measure_display_ffi::recipes::{ControlEvidence, MetricPlan, ObservedMetrics, PlannedTake, Reading, Treatment};
+use crate::measure_display_ffi::recipes::{
+    ControlEvidence, MetricPlan, ObservedMetrics, PlannedTake, Reading, Treatment,
+};
 use kirin_measure::{
     measure_auto_grid::GridGainTake,
-    measure_auto_inventory::session::{self, Advance, AutoSession, Cell, Family, RecipeTicket, RunContext},
+    measure_auto_inventory::session::{
+        self, Advance, AutoSession, Cell, Family, RecipeTicket, RunContext,
+    },
     measure_export::Wrapper,
     measure_offline::level_frequency::GridKey,
     measure_probe_signal::program::{resolve_cell, ResolvedCell},
     measure_result_owner::MeasureTicket,
 };
+#[path = "measure_product_auto_begin.rs"]
+mod begin;
 #[path = "measure_product_controls.rs"]
 pub(super) mod controls;
 #[path = "measure_product_resolve.rs"]
@@ -52,98 +59,6 @@ fn evidence(
     })
 }
 impl Journey {
-    pub(super) fn begin(p: &ProductCapture, gain: f32) -> Option<Box<Self>> {
-        let h = &p.spec.pair.pre.host;
-        let owner = p.binding.ticket();
-        let id = Id::new(p.spec.pair.run)?;
-        let trial = p.binding.trial();
-        if p.automatic != 1 || trial.ordinal != 1 || trial.peak_cdbfs != -6000 || !gain.is_finite() || gain >= 20. {
-            return None;
-        }
-        let mut session = session::begin_auto(RunContext {
-            ticket: owner,
-            run: id,
-            pair_epoch: Id::new(p.spec.pair.generation)?,
-            project_hash: super::measure_pair_storage_project(&p.spec.pair)?.to_owned(),
-            pre_instance_id: read(&p.spec.pair.pre.instance)?.to_owned(),
-            post_instance_id: read(&p.spec.pair.post.instance)?.to_owned(),
-            os: read(&h.os)?.to_owned(),
-            daw_version: read(&h.version)?.to_owned(),
-            host: read(&h.executable)?.to_owned(),
-            hypha_version: read(&p.spec.pair.pre.build)?.rsplit_once(':')?.1.to_owned(),
-            wrapper: match h.wrapper {
-                1 => Wrapper::Au,
-                2 => Wrapper::Vst3,
-                3 => Wrapper::Aax,
-                _ => return None,
-            },
-            sample_rate: h.rate,
-            buffer_frames: h.buffer,
-            calibration: None,
-            delay_samples: p.observed_delay?,
-        })?;
-        let ceiling = f64::from(p.limit) / 100.;
-        let cell = session.next_cell()?;
-        let res = resolve_cell(cell, h.rate, Id::new(p.spec.pair.plan)?, id.get(), ceiling).ok()?;
-        let (start, end) = p.phase.span.as_ref()?.range();
-        if cell != Cell::Single(Family::Safety)
-            || res.recipe.program_digest != p.table.program_digest()
-            || (end.checked_sub(start.position)? as u64) != res.recipe.frames.get()
-            || start.clock_id != p.spec.pair.clock
-            || start.epoch != p.spec.preparation
-        {
-            return None;
-        }
-        let ticket = session.next_recipe(res.recipe)?;
-        let receipt = Id::new(p.spec.pair.take)?;
-        let proof = evidence(
-            &ticket,
-            receipt,
-            p.table.program_digest(),
-            start,
-            start.position,
-            ticket.recipe.frames,
-        )?;
-        if session.accept(session::ObservedMetrics {
-            ticket,
-            owner,
-            qualified: true,
-            takes: vec![GridGainTake {
-                receipt,
-                gain_db: f64::from(gain),
-            }],
-            evidence: vec![proof],
-        }) != Advance::More
-        {
-            return None;
-        }
-        Some(Box::new(Self {
-            session,
-            owner,
-            first: p.spec,
-            file_cursor: Default::default(),
-            pending: None,
-            ceiling,
-            baseline: p.observed_delay?,
-            delay: None,
-            cursor: 1,
-            missing: 0,
-            gaps: 0,
-            timing: Default::default(),
-            noise: None,
-        }))
-    }
-    pub(super) fn matches(&self, p: &ProductCapture) -> bool {
-        let mut fixed = self.first;
-        fixed.pair.run = p.spec.pair.run;
-        fixed.pair.take = p.spec.pair.take;
-        fixed == p.spec
-            && p.observed_delay
-                .is_some_and(|d| (self.delay.unwrap_or(self.baseline) - d).abs() < 1.0)
-            && self.owner == p.binding.ticket()
-            && p.automatic == 1
-            && self.ceiling == f64::from(p.limit) / 100.
-    }
     pub(super) fn accept(&mut self, p: &ProductCapture, m: ObservedMetrics) -> Option<ResultPoint> {
         if !self.matches(p) || self.owner != m.ticket || p.binding.trial().route != m.route {
             return None;
@@ -159,12 +74,17 @@ impl Journey {
         }
         if matches!(
             m.reading,
-            Reading::Excess(None) | Reading::Quiet(_) | Reading::ToneGroup(None) | Reading::Column(None)
+            Reading::Excess(None)
+                | Reading::Quiet(_)
+                | Reading::ToneGroup(None)
+                | Reading::Column(None)
         ) {
             return self.accept_control(p, &ticket, &m);
         }
         if matches!(&m.reading, Reading::UnqualifiedSweep) {
-            if !matches!(r.cell, Cell::Single(Family::Sweep | Family::HarmonicSweep)) || m.receipts.len() != 3 {
+            if !matches!(r.cell, Cell::Single(Family::Sweep | Family::HarmonicSweep))
+                || m.receipts.len() != 3
+            {
                 return None;
             }
             let mut missing = ResultPoint {
@@ -185,7 +105,8 @@ impl Journey {
                 ..Default::default()
             };
             if !matches!(
-                self.session.unavailable(&ticket, "No independent sweep floor".into()),
+                self.session
+                    .unavailable(&ticket, "No independent sweep floor".into()),
                 Advance::More | Advance::Complete
             ) {
                 return None;
@@ -194,7 +115,10 @@ impl Journey {
             missing.missing = self.missing;
             return Some(missing);
         }
-        if matches!(m.reading, Reading::TimeStep(None) | Reading::AttackRelease(None)) {
+        if matches!(
+            m.reading,
+            Reading::TimeStep(None) | Reading::AttackRelease(None)
+        ) {
             let attack = matches!(m.reading, Reading::AttackRelease(None));
             let burst = r.cell == Cell::Single(Family::Burst);
             let family = if attack {
@@ -249,9 +173,16 @@ impl Journey {
             return Some(out);
         }
         use kirin_measure::measure_offline::harmonics::Repeatability;
-        let missing_gain = if let Reading::Grid(g) = &m.reading { match g.gain {
-            Repeatability::NotMeasured => 2., Repeatability::BelowFloor => 3., Repeatability::OutOfRange => 4., _ => 0.,
-        }} else { 0. };
+        let missing_gain = if let Reading::Grid(g) = &m.reading {
+            match g.gain {
+                Repeatability::NotMeasured => 2.,
+                Repeatability::BelowFloor => 3.,
+                Repeatability::OutOfRange => 4.,
+                _ => 0.,
+            }
+        } else {
+            0.
+        };
         let mut proof = vec![];
         let mut takes = vec![];
         for trace in &m.receipts {
@@ -259,14 +190,21 @@ impl Journey {
                 || trace.first.clock_id != p.spec.pair.clock
                 || trace.body_frames != r.frames
                 || trace.body_first < trace.first.position
-                || self.delay.is_some_and(|d| (trace.lag_samples - d).abs() > 0.5)
+                || self
+                    .delay
+                    .is_some_and(|d| (trace.lag_samples - d).abs() > 0.5)
             {
                 return None;
             }
             if !matches!(&m.reading, Reading::StaticGap(..)) {
                 if let Some(gain_db) = trace.gain_db.filter(|x| x.is_finite()) {
-                    takes.push(GridGainTake { receipt: trace.id, gain_db });
-                } else if missing_gain == 0. { return None; }
+                    takes.push(GridGainTake {
+                        receipt: trace.id,
+                        gain_db,
+                    });
+                } else if missing_gain == 0. {
+                    return None;
+                }
             } else if trace.digest != r.program_digest || !matches!(r.cell, Cell::Static(..)) {
                 return None;
             }
@@ -295,7 +233,11 @@ impl Journey {
             ..Default::default()
         };
         if let Reading::StaticGap(input, spread) = &m.reading {
-            let reason = if spread.is_some() { "UNSETTLED" } else { "NO QUIET REFERENCE" };
+            let reason = if spread.is_some() {
+                "UNSETTLED"
+            } else {
+                "NO QUIET REFERENCE"
+            };
             if !matches!(
                 self.session.unavailable(&ticket, reason.into()),
                 Advance::More | Advance::Complete
@@ -313,11 +255,33 @@ impl Journey {
             return Some(out);
         }
         if missing_gain != 0. && takes.len() != m.receipts.len() {
-            let Reading::Grid(g) = &m.reading else { return None; };
-            out.kind = if matches!(r.cell, Cell::Gain(..)) { 11 } else { 12 };
+            let Reading::Grid(g) = &m.reading else {
+                return None;
+            };
+            out.kind = if matches!(r.cell, Cell::Gain(..)) {
+                11
+            } else {
+                12
+            };
             out.measured_input = g.measured_pre_peak_dbfs;
-            out.levels[2][3] = 1.; out.levels[2][4] = missing_gain;
-            if !matches!(self.session.unavailable(&ticket, if missing_gain == 3. { "GAIN BELOW FLOOR" } else if missing_gain == 4. { "GAIN OUT OF RANGE" } else { "GAIN NOT MEASURED" }.into()), Advance::More | Advance::Complete) { return None; }
+            out.levels[2][3] = 1.;
+            out.levels[2][4] = missing_gain;
+            if !matches!(
+                self.session.unavailable(
+                    &ticket,
+                    if missing_gain == 3. {
+                        "GAIN BELOW FLOOR"
+                    } else if missing_gain == 4. {
+                        "GAIN OUT OF RANGE"
+                    } else {
+                        "GAIN NOT MEASURED"
+                    }
+                    .into()
+                ),
+                Advance::More | Advance::Complete
+            ) {
+                return None;
+            }
             self.missing = self.missing.checked_add(1)?;
             return Some(out);
         }
@@ -327,7 +291,10 @@ impl Journey {
         out.high = *db.last()?;
         out.value = db[db.len() / 2];
         match (&m.reading, r.cell) {
-            (Reading::Excess(Some(_)), Cell::Single(Family::Smpte | Family::TwinTone | Family::Alias)) => {
+            (
+                Reading::Excess(Some(_)),
+                Cell::Single(Family::Smpte | Family::TwinTone | Family::Alias),
+            ) => {
                 controls::excess(&mut out, &m.reading, Some(r.cell))?;
             }
             (Reading::Column(Some(rows)), Cell::Single(f)) => {
@@ -367,7 +334,9 @@ impl Journey {
                     },
                 )?;
             }
-            (Reading::Orders(rows), Cell::Single(Family::HarmonicSweep)) => super::spectral::harmonics(&mut out, rows, 25)?,
+            (Reading::Orders(rows), Cell::Single(Family::HarmonicSweep)) => {
+                super::spectral::harmonics(&mut out, rows, 25)?
+            }
             (
                 Reading::Sweep {
                     observations,
@@ -385,14 +354,24 @@ impl Journey {
                     x.percent,
                     x.milliseconds,
                     x.waveform.as_deref(),
-                    if r.cell == Cell::Single(Family::Burst) { 26 } else { 19 },
+                    if r.cell == Cell::Single(Family::Burst) {
+                        26
+                    } else {
+                        19
+                    },
                 )?;
             }
             (Reading::AttackRelease(Some(trials)), Cell::Single(Family::AttackRelease)) => {
                 out.dynamic(&trials.crossings, trials.rms.as_deref(), 21)?
             }
             (Reading::Pink(rows), Cell::Single(Family::Pink)) => {
-                if rows.ticket != self.owner || !rows.capture.iter().copied().eq(m.receipts.iter().map(|c| c.id)) {
+                if rows.ticket != self.owner
+                    || !rows
+                        .capture
+                        .iter()
+                        .copied()
+                        .eq(m.receipts.iter().map(|c| c.id))
+                {
                     return None;
                 }
                 out.pink(rows, 13)?;
@@ -409,7 +388,11 @@ impl Journey {
                 if let Cell::Gain(..) = r.cell {
                     out.distortion(&g.thd, p.spec.pair.pre.host.rate)?;
                 }
-                out.kind = if matches!(r.cell, Cell::Gain(..)) { 11 } else { 12 };
+                out.kind = if matches!(r.cell, Cell::Gain(..)) {
+                    11
+                } else {
+                    12
+                };
                 match g.gain {
                     Repeatability::Measured { db, .. } => out.value = db,
                     Repeatability::Varying { min_db, max_db } => {
@@ -434,14 +417,28 @@ impl Journey {
             (Reading::History(verdict), Cell::HistoryGain(..) | Cell::HistoryStatic(..)) => {
                 use kirin_measure::measure_offline::history::HistoryVerdict;
                 out.kind = 15;
-                out.qualifier = if matches!(r.cell, Cell::HistoryStatic(..)) { 4 } else { 0 };
+                out.qualifier = if matches!(r.cell, Cell::HistoryStatic(..)) {
+                    4
+                } else {
+                    0
+                };
                 match verdict {
                     HistoryVerdict::Unknown => out.qualifier |= 8,
-                    HistoryVerdict::Stable { .. } => if let Some(q) = takes.get(..3) {
-                        out.low = q.iter().map(|t| t.gain_db).fold(f64::INFINITY, f64::min);
-                        out.high = q.iter().map(|t| t.gain_db).fold(f64::NEG_INFINITY, f64::max);
-                    } else { out.qualifier |= 8; },
-                    HistoryVerdict::History { loud_minus_quiet_db, .. } => {
+                    HistoryVerdict::Stable { .. } => {
+                        if let Some(q) = takes.get(..3) {
+                            out.low = q.iter().map(|t| t.gain_db).fold(f64::INFINITY, f64::min);
+                            out.high = q
+                                .iter()
+                                .map(|t| t.gain_db)
+                                .fold(f64::NEG_INFINITY, f64::max);
+                        } else {
+                            out.qualifier |= 8;
+                        }
+                    }
+                    HistoryVerdict::History {
+                        loud_minus_quiet_db,
+                        ..
+                    } => {
                         if !loud_minus_quiet_db.is_finite() {
                             return None;
                         }
@@ -472,8 +469,13 @@ impl Journey {
             };
             if out.kind == 15 && out.qualifier & 11 == 0 {
                 use kirin_measure::measure_presentation::MeasureState;
-                match self.session.accepted_history(point).filter(|h| h.state == MeasureState::Measured)
-                    .and_then(|h| h.value).filter(|v| (out.low..=out.high).contains(v)) {
+                match self
+                    .session
+                    .accepted_history(point)
+                    .filter(|h| h.state == MeasureState::Measured)
+                    .and_then(|h| h.value)
+                    .filter(|v| (out.low..=out.high).contains(v))
+                {
                     Some(value) => out.value = value,
                     None => out.qualifier |= 8,
                 }
@@ -484,17 +486,5 @@ impl Journey {
             }
         }
         Some(out)
-    }
-    pub(super) fn accepted_rows(&mut self) -> Option<session::bundle::file::Part> {
-        self.file_cursor.collect(&self.session)
-    }
-    pub(super) fn progress(&self, out: &mut ResultPoint) -> Option<()> {
-        let (done, total) = self.session.counts();
-        out.measured = done.try_into().ok()?;
-        out.total = total.try_into().ok()?;
-        out.missing = self.missing;
-        out.gaps = self.gaps | self.timing_flags(out.ordinal) | u32::from(self.session.hardware_status().is_some());
-        out.finished = u32::from(self.session.state() == Advance::Complete);
-        Some(())
     }
 }

@@ -49,13 +49,21 @@ pub struct RunPermit {
 }
 impl RunPermit {
     pub fn bounded(armed: ArmedRun, press: Id, approved: Box<[RecipeTicket]>) -> Option<Self> {
-        if approved.is_empty() || approved.iter().enumerate().any(|(i, t)| {
-            t.origin.run != armed.prepared.run || t.origin.ordinal.get() != i as u64 + 1
-                || t.plan != armed.prepared.plan
-        }) {
+        if approved.is_empty()
+            || approved.iter().enumerate().any(|(i, t)| {
+                t.origin.run != armed.prepared.run
+                    || t.origin.ordinal.get() != i as u64 + 1
+                    || t.plan != armed.prepared.plan
+            })
+        {
             return None;
         }
-        Some(Self { armed, press, approved, next: 0 })
+        Some(Self {
+            armed,
+            press,
+            approved,
+            next: 0,
+        })
     }
 
     pub fn advance(&mut self, current: &ArmedRun, press: Id) -> Option<&RecipeTicket> {

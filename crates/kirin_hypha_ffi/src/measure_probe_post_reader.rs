@@ -33,7 +33,9 @@ impl PostCaptureReader {
         // SEALED was read with Acquire above; these fields and the last PCM
         // were published together. Do not manufacture a clock from the buffer length.
         let host_span = PostCaptureHostSpan {
-            source: CaptureClockSource::from_probe_abi(self.state.clock_source.load(Ordering::Relaxed)),
+            source: CaptureClockSource::from_probe_abi(
+                self.state.clock_source.load(Ordering::Relaxed),
+            ),
             clock_id: self.state.clock_id.load(Ordering::Relaxed),
             epoch: self.state.clock_epoch.load(Ordering::Relaxed),
             start: self.state.clock_start.load(Ordering::Relaxed),

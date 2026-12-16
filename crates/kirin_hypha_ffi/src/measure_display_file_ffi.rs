@@ -1,6 +1,8 @@
 //! U31: one confirmed *local* file write for the currently accepted POST result.
 use super::{KirinMeasureDisplayOwner, MeasureTicket, RunState, SelectedExportError};
-use kirin_measure::{measure_export::ExportError, measure_result_owner::adapter::PrepareExportError};
+use kirin_measure::{
+    measure_export::ExportError, measure_result_owner::adapter::PrepareExportError,
+};
 use std::{ffi::c_void, io};
 
 type LocalWriter = unsafe extern "C" fn(*mut c_void, *const u8, usize) -> u8;
@@ -16,7 +18,9 @@ fn displayed_ticket(owner: &KirinMeasureDisplayOwner) -> Option<MeasureTicket> {
 /// The POST owner must be live and used only on the message thread. A token is
 /// local presentation identity, not a permission to choose a destination.
 #[no_mangle]
-pub unsafe extern "C" fn kirin_hypha_measure_file_presentation(owner: *mut KirinMeasureDisplayOwner) -> u64 {
+pub unsafe extern "C" fn kirin_hypha_measure_file_presentation(
+    owner: *mut KirinMeasureDisplayOwner,
+) -> u64 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let Some(owner) = (unsafe { owner.as_mut() }) else {
             return 0;
@@ -73,7 +77,8 @@ pub unsafe extern "C" fn kirin_hypha_measure_result_time_ms(
         if presentation != 0 && presentation == owner.auto_file.token {
             return owner.auto_file.time;
         }
-        if presentation == 0 || displayed_ticket(owner).map(|t| owner.files.presentation(t)) != Some(presentation)
+        if presentation == 0
+            || displayed_ticket(owner).map(|t| owner.files.presentation(t)) != Some(presentation)
         {
             return 0;
         }
@@ -332,13 +337,25 @@ mod auto_tests {
     }
 
     type Output = (Vec<u8>, Vec<u8>);
-    unsafe extern "C" fn record(p: *mut c_void, a: *const u8, n: usize, b: *const u8, m: usize) -> u8 {
+    unsafe extern "C" fn record(
+        p: *mut c_void,
+        a: *const u8,
+        n: usize,
+        b: *const u8,
+        m: usize,
+    ) -> u8 {
         let out = unsafe { &mut *p.cast::<Output>() };
         out.0 = unsafe { std::slice::from_raw_parts(a, n) }.to_vec();
         out.1 = unsafe { std::slice::from_raw_parts(b, m) }.to_vec();
         1
     }
-    unsafe extern "C" fn partial(_: *mut c_void, _: *const u8, _: usize, _: *const u8, _: usize) -> u8 {
+    unsafe extern "C" fn partial(
+        _: *mut c_void,
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+    ) -> u8 {
         3
     }
     #[test]
@@ -349,9 +366,15 @@ mod auto_tests {
         unsafe {
             kirin_hypha_auto_begin(p, 8, name.as_ptr(), name.len());
             name.fill(b'X');
-            assert_eq!(kirin_hypha_auto_accept(p, packet(), 8, 2, 29, 91, 2, 5, 0), 0);
+            assert_eq!(
+                kirin_hypha_auto_accept(p, packet(), 8, 2, 29, 91, 2, 5, 0),
+                0
+            );
             assert_eq!(kirin_hypha_auto_seal(p, 8, 1), 0);
-            assert_eq!(kirin_hypha_auto_accept(p, packet(), 8, 2, 29, 91, 2, 4, 0), 1);
+            assert_eq!(
+                kirin_hypha_auto_accept(p, packet(), 8, 2, 29, 91, 2, 4, 0),
+                1
+            );
             assert_eq!(kirin_hypha_measure_file_presentation_for_mode(p, 0), 0);
             assert_eq!(kirin_hypha_auto_seal(p, 8, 0), 0);
             assert_eq!(kirin_hypha_auto_seal(p, 7, 1), 0);
@@ -409,9 +432,15 @@ mod auto_tests {
             let pending = kirin_hypha_measure_file_prepare(p, token);
             kirin_hypha_auto_begin(p, 9, name.as_ptr(), name.len());
             assert_eq!(kirin_hypha_measure_file_prepare(p, token), 0);
-            assert_eq!(kirin_hypha_measure_auto_write(p, pending, Some(record), ctx), 0);
+            assert_eq!(
+                kirin_hypha_measure_auto_write(p, pending, Some(record), ctx),
+                0
+            );
             assert_eq!(kirin_hypha_measure_result_time_ms(p, token), 0);
-            assert_eq!(kirin_hypha_auto_accept(p, packet(), 8, 2, 29, 91, 2, 4, 0), 0);
+            assert_eq!(
+                kirin_hypha_auto_accept(p, packet(), 8, 2, 29, 91, 2, 4, 0),
+                0
+            );
             destroy(p);
         }
     }

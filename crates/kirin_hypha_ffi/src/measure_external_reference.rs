@@ -1,7 +1,9 @@
 //! Production measurements subtract the source floor of the actual
 //! verified input. Separate controlled experiments are still distinct;
 //! a product observation never authorizes or proves a path change.
-use super::{alias, double, fold_channel, imd, imd_channel, ControlEvidence, Reading, VerifiedTake};
+use super::{
+    alias, double, fold_channel, imd, imd_channel, ControlEvidence, Reading, VerifiedTake,
+};
 use kirin_measure::measure_offline::{
     aliasing::{analyze_folded_tone, analyze_folds_above_pre},
     harmonics::{repeatability, Level, Repeatability},
@@ -49,7 +51,12 @@ fn consistent(takes: &[VerifiedTake], fs: u32) -> Option<[&VerifiedTake; 3]> {
     }
     Some([a, b, c])
 }
-pub(super) fn pair(takes: &[VerifiedTake], rate: u32, kind: imd::ImdDesignRecipe, peak: f64) -> Option<Excess> {
+pub(super) fn pair(
+    takes: &[VerifiedTake],
+    rate: u32,
+    kind: imd::ImdDesignRecipe,
+    peak: f64,
+) -> Option<Excess> {
     let [a, b, c] = consistent(takes, rate)?;
     let plan = kind.prepare(rate, rate, peak).ok()?;
     let expected = plan.render_offline(imd::ImdStimulus::BothCarriers);
@@ -66,7 +73,9 @@ pub(super) fn pair(takes: &[VerifiedTake], rate: u32, kind: imd::ImdDesignRecipe
         imd::ImdDesignRecipe::ClosePairDifference => (41, [19000, 20000], ImdRecipe::Difference),
     };
     let input = double(a.source());
-    let eval = |t: &VerifiedTake| analyze_imd_above_pre(&input, &double(&t.post), f64::from(rate), bins, recipe).ok();
+    let eval = |t: &VerifiedTake| {
+        analyze_imd_above_pre(&input, &double(&t.post), f64::from(rate), bins, recipe).ok()
+    };
     let (x, y, z) = (eval(a)?, eval(b)?, eval(c)?);
     let totals = totals([x.total_db, y.total_db, z.total_db])?;
     if x.components.len() != y.components.len() || y.components.len() != z.components.len() {
@@ -115,13 +124,22 @@ pub(super) fn folds(takes: &[VerifiedTake], rate: u32, peak: f64, ceiling: f64) 
             return None;
         }
         previous = bin;
-        let plan = alias::FoldStimulusPlan::prepare(rate, 8192, bin.try_into().ok()?, 64, peak, ceiling).ok()?;
+        let plan =
+            alias::FoldStimulusPlan::prepare(rate, 8192, bin.try_into().ok()?, 64, peak, ceiling)
+                .ok()?;
         if plan.render_offline().ok()?.samples() != pre {
             return None;
         }
         let input = double(pre);
         let eval = |t: &VerifiedTake| {
-            analyze_folds_above_pre(&input, &double(t.post.get(range.clone())?), f64::from(rate), bin, 64).ok()
+            analyze_folds_above_pre(
+                &input,
+                &double(t.post.get(range.clone())?),
+                f64::from(rate),
+                bin,
+                64,
+            )
+            .ok()
         };
         let (x, y, z) = (eval(a)?, eval(b)?, eval(c)?);
         if x.folds.len() != y.folds.len()
@@ -134,7 +152,11 @@ pub(super) fn folds(takes: &[VerifiedTake], rate: u32, peak: f64, ceiling: f64) 
         let mut row = [0.; 11];
         row[0] = x.input_hz;
         row[5] = bin as f64;
-        if let Some(total) = totals([x.candidate_total_db, y.candidate_total_db, z.candidate_total_db]) {
+        if let Some(total) = totals([
+            x.candidate_total_db,
+            y.candidate_total_db,
+            z.candidate_total_db,
+        ]) {
             row[1] = 1.;
             row[2] = total[1];
             if max.is_none_or(|t: [f64; 3]| total[1] > t[1]) {
@@ -181,9 +203,14 @@ pub(super) fn qualified_pair(
     if c.direct != Some(direct.id()) {
         return None;
     }
-    let p = kind.prepare(rate, main.source().len().try_into().ok()?, peak).ok()?;
+    let p = kind
+        .prepare(rate, main.source().len().try_into().ok()?, peak)
+        .ok()?;
     use imd::ImdStimulus::*;
-    for (x, stim) in takes.iter().zip([BothCarriers, LowerOnly, UpperOnly, BothCarriers]) {
+    for (x, stim) in takes
+        .iter()
+        .zip([BothCarriers, LowerOnly, UpperOnly, BothCarriers])
+    {
         let planned = p.render_offline(stim);
         if x.source().len() != planned.len()
             || x.source()
@@ -199,7 +226,14 @@ pub(super) fn qualified_pair(
         imd::ImdDesignRecipe::LowHighSidebands => ImdRecipe::Smpte,
         imd::ImdDesignRecipe::ClosePairDifference => ImdRecipe::Difference,
     };
-    let candidates = analyze_imd(&double(main.source()), &double(&main.post), rate as f64, bins, basis).ok()?;
+    let candidates = analyze_imd(
+        &double(main.source()),
+        &double(&main.post),
+        rate as f64,
+        bins,
+        basis,
+    )
+    .ok()?;
     let certified = p.analyze_captured(
         imd::ImdObservedControls {
             both: imd_channel(main),
@@ -238,12 +272,21 @@ pub(super) fn qualified_fold(
     ceiling: f64,
     c: &ControlEvidence<'_>,
 ) -> Option<Reading> {
-    let [direct, main, oversampled] = takes else { return None };
+    let [direct, main, oversampled] = takes else {
+        return None;
+    };
     if c.direct != Some(direct.id()) || c.oversampled != Some(oversampled.id()) {
         return None;
     }
-    let plan =
-        alias::FoldStimulusPlan::prepare(rate, main.source().len().try_into().ok()?, bin, order, peak, ceiling).ok()?;
+    let plan = alias::FoldStimulusPlan::prepare(
+        rate,
+        main.source().len().try_into().ok()?,
+        bin,
+        order,
+        peak,
+        ceiling,
+    )
+    .ok()?;
     let proof = plan.render_offline().ok()?;
     if takes.iter().any(|t| t.source() != proof.samples()) {
         return None;
@@ -270,8 +313,14 @@ pub(super) fn qualified_fold(
     )?;
     use kirin_measure::measure_harmonics::DistortionDbc;
     for entry in &certified {
-        for (check, qualified) in [(&before, entry.without_oversampling), (&after, entry.with_oversampling)] {
-            let source = check.folds.iter().find(|p| p.order == entry.order as usize)?;
+        for (check, qualified) in [
+            (&before, entry.without_oversampling),
+            (&after, entry.with_oversampling),
+        ] {
+            let source = check
+                .folds
+                .iter()
+                .find(|p| p.order == entry.order as usize)?;
             if (source.output_hz - entry.folded_hz).abs() > 1e-8 {
                 return None;
             }

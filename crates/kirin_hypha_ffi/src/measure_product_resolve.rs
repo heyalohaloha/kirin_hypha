@@ -1,11 +1,22 @@
 //! Non-RT immutable program resolution. This never issues a permit.
 use super::*;
 impl Journey {
-    pub(super) fn resolve(&self, cell: Cell) -> Result<(FixedProgram, session::ResolvedRecipe), &'static str> {
+    pub(super) fn resolve(
+        &self,
+        cell: Cell,
+    ) -> Result<(FixedProgram, session::ResolvedRecipe), &'static str> {
         let rate = self.first.pair.pre.host.rate;
         let plan = Id::new(self.first.pair.plan).ok_or("Unknown plan")?;
         let seed = self.first.pair.run;
-        let (mut q, recipe) = Self::compile(&self.first, self.ceiling, seed, plan, rate, cell, self.delay.is_some())?;
+        let (mut q, recipe) = Self::compile(
+            &self.first,
+            self.ceiling,
+            seed,
+            plan,
+            rate,
+            cell,
+            self.delay.is_some(),
+        )?;
         if cell == Cell::Single(Family::Thdn) {
             let (control, ordinal) = self.noise.ok_or("No stationary silent return")?;
             if ordinal.checked_add(1) != Some(self.cursor) {
@@ -64,14 +75,23 @@ impl Journey {
         if !aligned && !matches!(kind, MetricPlan::Sync) {
             return Err("No measured clock alignment");
         }
-        let raw = resolve_cell(cell, rate, plan, seed, ceiling).map_err(|_| "Rate, level or source unavailable")?;
-        let ResolvedCell { recipe, program, pink } = if cell == Single(Sync) {
+        let raw = resolve_cell(cell, rate, plan, seed, ceiling)
+            .map_err(|_| "Rate, level or source unavailable")?;
+        let ResolvedCell {
+            recipe,
+            program,
+            pink,
+        } = if cell == Single(Sync) {
             raw
         } else {
-            raw.with_sync(rate, ceiling).map_err(|_| "Could not synchronize stimulus")?
+            raw.with_sync(rate, ceiling)
+                .map_err(|_| "Could not synchronize stimulus")?
         };
         let metric = if let Gain(..) | Static(..) = cell {
-            if recipe.frames.get() != u64::from(rate) || recipe.actual_hz.fract() != 0. || recipe.actual_hz < 1. {
+            if recipe.frames.get() != u64::from(rate)
+                || recipe.actual_hz.fract() != 0.
+                || recipe.actual_hz < 1.
+            {
                 return Err("Not a coherent level point");
             }
             let key = GridKey {
@@ -84,7 +104,10 @@ impl Journey {
                 MetricPlan::Grid(key)
             }
         } else if matches!(cell, HistoryStatic(..) | HistoryGain(..)) {
-            if recipe.frames.get() != 3 * u64::from(rate) || recipe.actual_hz.fract() != 0. || recipe.actual_hz < 1. {
+            if recipe.frames.get() != 3 * u64::from(rate)
+                || recipe.actual_hz.fract() != 0.
+                || recipe.actual_hz < 1.
+            {
                 return Err("Not a coherent history point");
             }
             MetricPlan::History {
@@ -119,7 +142,11 @@ impl Journey {
                 None => (&main, Treatment::Main),
             };
             let n = table.samples().len();
-            let offset = if cell == Single(Sync) { 0 } else { table.sync_frames() };
+            let offset = if cell == Single(Sync) {
+                0
+            } else {
+                table.sync_frames()
+            };
             if n.checked_sub(offset).map(|f| f as u64) != Some(recipe.frames.get()) {
                 return Err("Inconsistent program coverage");
             }
@@ -154,7 +181,11 @@ pub(super) struct PassiveTiming {
 }
 
 impl Journey {
-    pub(in super::super) fn note_timing(&mut self, receipt: u64, timing: Result<ProcessingLoadSummary, u8>) {
+    pub(in super::super) fn note_timing(
+        &mut self,
+        receipt: u64,
+        timing: Result<ProcessingLoadSummary, u8>,
+    ) {
         if self
             .pending
             .as_ref()
@@ -205,7 +236,10 @@ impl Journey {
             run: Id::new(self.first.pair.run)?,
             ordinal,
         };
-        match self.session.accept_load(self.owner, self.cursor, source, receipt, s) {
+        match self
+            .session
+            .accept_load(self.owner, self.cursor, source, receipt, s)
+        {
             Advance::More | Advance::Complete => {
                 self.timing.accepted = Some(self.cursor);
                 Some(true)
@@ -224,7 +258,11 @@ impl Journey {
             return index << 9;
         }
         if self.gaps & 2 != 0 {
-            return u32::from(if self.timing.fault == 0 { 5 } else { self.timing.fault }) << 6;
+            return u32::from(if self.timing.fault == 0 {
+                5
+            } else {
+                self.timing.fault
+            }) << 6;
         }
         0
     }

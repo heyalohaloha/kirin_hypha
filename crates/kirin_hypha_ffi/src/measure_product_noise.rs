@@ -107,7 +107,11 @@ impl QuietInput {
         self.paired = paired;
         let n = rate / 10;
         let offset = (c.position % i64::from(n)) as u32;
-        let skip = if offset != 0 && self.integrated == 0 { n - offset } else { 0 };
+        let skip = if offset != 0 && self.integrated == 0 {
+            n - offset
+        } else {
+            0
+        };
         for sample in data.skip(skip as usize) {
             if sample.iter().any(|x| !x.is_finite() || x.abs() >= 1.0e-6) {
                 *self = Self::default();
@@ -142,8 +146,14 @@ impl QuietInput {
             return None;
         }
         let first = usize::try_from(shift / n).ok()?;
-        let windows = self.samples.get(..self.complete)?.get(first..first.checked_add(4)?)?;
-        let flags = self.nonzero.get(..self.complete)?.get(first..first.checked_add(4)?)?;
+        let windows = self
+            .samples
+            .get(..self.complete)?
+            .get(first..first.checked_add(4)?)?;
+        let flags = self
+            .nonzero
+            .get(..self.complete)?
+            .get(first..first.checked_add(4)?)?;
         if flags.iter().all(|row| !row[lane]) && windows.iter().all(|row| row[lane] == 0.) {
             return Some(QuietFloor::VerifiedZero);
         }
@@ -167,7 +177,13 @@ impl QuietInput {
             (energy / f64::from(kirin_measure::measure_probe_signal::RESPONSE_FRAMES)).sqrt(),
         ))
     }
-    pub(crate) fn pair(&self, post: &Self, first: ProbeRenderClock, post_start: i64, rate: u32) -> Option<[QuietFloor; 2]> {
+    pub(crate) fn pair(
+        &self,
+        post: &Self,
+        first: ProbeRenderClock,
+        post_start: i64,
+        rate: u32,
+    ) -> Option<[QuietFloor; 2]> {
         let a = self.next?;
         let z = post.next?;
         if a != first
@@ -198,7 +214,9 @@ impl QuietInput {
             }
             match (a, s.floor(end, n, 1)?) {
                 (QuietFloor::VerifiedZero, QuietFloor::VerifiedZero) => Some(a),
-                (QuietFloor::Measured(x), QuietFloor::Measured(y)) => Some(QuietFloor::Measured(x.max(y))),
+                (QuietFloor::Measured(x), QuietFloor::Measured(y)) => {
+                    Some(QuietFloor::Measured(x.max(y)))
+                }
                 _ => None,
             }
         };

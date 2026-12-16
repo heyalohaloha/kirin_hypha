@@ -35,7 +35,14 @@ impl Journey {
             {
                 return None;
             }
-            traces.push(evidence(ticket, t.id, t.digest, t.first, t.body_first, t.body_frames)?);
+            traces.push(evidence(
+                ticket,
+                t.id,
+                t.digest,
+                t.first,
+                t.body_first,
+                t.body_frames,
+            )?);
         }
         let mut out = ResultPoint {
             digest: r.program_digest,
@@ -78,7 +85,8 @@ impl Journey {
                 return None;
             }
             if !matches!(
-                self.session.accept_silent_return(self.owner, ticket, traces, *levels),
+                self.session
+                    .accept_silent_return(self.owner, ticket, traces, *levels),
                 Advance::More | Advance::Complete
             ) {
                 return None;
@@ -90,13 +98,17 @@ impl Journey {
             self.noise = Some((*floor, ticket.point.ordinal));
         } else {
             let reason = match (&m.reading, r.cell) {
-                (Reading::Column(None), Cell::Single(Family::Left | Family::Right | Family::Mid | Family::Side)) => {
-                    "Missing independent stereo floor or column"
+                (
+                    Reading::Column(None),
+                    Cell::Single(Family::Left | Family::Right | Family::Mid | Family::Side),
+                ) => "Missing independent stereo floor or column",
+                (Reading::Quiet(None), Cell::Single(Family::NoiseFloor)) => {
+                    "No stationary independent floor"
                 }
-                (Reading::Quiet(None), Cell::Single(Family::NoiseFloor)) => "No stationary independent floor",
-                (Reading::ToneGroup(None), Cell::Single(Family::Harmonics18 | Family::Harmonics6 | Family::Thdn)) => {
-                    "No qualified tone, bound or control"
-                }
+                (
+                    Reading::ToneGroup(None),
+                    Cell::Single(Family::Harmonics18 | Family::Harmonics6 | Family::Thdn),
+                ) => "No qualified tone, bound or control",
                 _ => return None,
             };
             if !matches!(
@@ -106,7 +118,11 @@ impl Journey {
                 return None;
             }
             self.missing = self.missing.checked_add(1)?;
-            out.kind = if matches!(&m.reading, Reading::Column(None)) { 36 } else { 31 };
+            out.kind = if matches!(&m.reading, Reading::Column(None)) {
+                36
+            } else {
+                31
+            };
         }
         Some(out)
     }
@@ -117,7 +133,9 @@ pub(in super::super) fn pack(out: &mut ResultPoint, data: &[Harmonics], kind: u3
         return None;
     };
     if !data.iter().all(|v| {
-        v.fundamental_hz == a.fundamental_hz && v.band_high_hz == a.band_high_hz && v.harmonics.len() == a.harmonics.len()
+        v.fundamental_hz == a.fundamental_hz
+            && v.band_high_hz == a.band_high_hz
+            && v.harmonics.len() == a.harmonics.len()
     }) {
         return None;
     }
@@ -170,7 +188,9 @@ pub(in super::super) fn pack(out: &mut ResultPoint, data: &[Harmonics], kind: u3
         if b.harmonics[i].order != r.order || c.harmonics[i].order != r.order || r.order != i + 2 {
             return None;
         }
-        if let Repeatability::Measured { db, .. } = repeatability([a, b, c].map(|x| Some(x.harmonics[i].post_dbc))) {
+        if let Repeatability::Measured { db, .. } =
+            repeatability([a, b, c].map(|x| Some(x.harmonics[i].post_dbc)))
+        {
             let row = out.curve.get_mut(i / 6)?;
             row[0] += f64::from(1u32 << (i % 6));
             row[1 + i % 6] = db;
@@ -181,8 +201,14 @@ pub(in super::super) fn pack(out: &mut ResultPoint, data: &[Harmonics], kind: u3
 
 /// Same product summary for AUTO and a verified remeasurement. The latter
 /// cannot be used to update an old inventory or to create another receipt.
-pub(in super::super) fn excess(out: &mut ResultPoint, reading: &Reading, cell: Option<Cell>) -> Option<()> {
-    let Reading::Excess(Some(data)) = reading else { return None };
+pub(in super::super) fn excess(
+    out: &mut ResultPoint,
+    reading: &Reading,
+    cell: Option<Cell>,
+) -> Option<()> {
+    let Reading::Excess(Some(data)) = reading else {
+        return None;
+    };
     let (family, count) = match data.kind {
         40 => (Family::Smpte, 4),
         41 => (Family::TwinTone, 3),

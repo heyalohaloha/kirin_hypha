@@ -1,7 +1,11 @@
 //! Immutable product request carried from POST. No mutable borrowed UI state
 //! survives preparation. Unknown routes and waveforms are not substituted.
-use super::{body::FixedProgram, handoff::Schedule, Arc, KirinSignalTrialOwner, NonZeroU64 as Id, Prepared};
-use crate::measure_display_ffi::recipes::{ControlEvidence, MetricPlan, PlannedTake, Reading, Treatment};
+use super::{
+    body::FixedProgram, handoff::Schedule, Arc, KirinSignalTrialOwner, NonZeroU64 as Id, Prepared,
+};
+use crate::measure_display_ffi::recipes::{
+    ControlEvidence, MetricPlan, PlannedTake, Reading, Treatment,
+};
 use kirin_measure::{
     measure_offline::{harmonics::Repeatability, level_frequency::GridKey},
     measure_probe_signal::{Probe, ProbePlan},
@@ -64,9 +68,16 @@ impl Descriptor {
             17 => Cell::Single(Family::TruePeakPair),
             _ => return None,
         };
-        let (q, r) =
-            super::auto::Journey::compile(spec, f64::from(limit) / 100., self.seed, Id::new(self.id)?, fs, cell, true)
-                .ok()?;
+        let (q, r) = super::auto::Journey::compile(
+            spec,
+            f64::from(limit) / 100.,
+            self.seed,
+            Id::new(self.id)?,
+            fs,
+            cell,
+            true,
+        )
+        .ok()?;
         if r.program_digest != self.digest
             || r.frames.get() != u64::from(self.frames)
             || r.level_cdbfs != peak
@@ -111,7 +122,11 @@ impl Descriptor {
                     return None;
                 }
                 (
-                    Probe::Sine { hz, frames, peak_dbfs },
+                    Probe::Sine {
+                        hz,
+                        frames,
+                        peak_dbfs,
+                    },
                     MetricPlan::Grid(GridKey {
                         bin: cycles.round() as usize,
                         input_mdbfs: scaled.round() as i32,
@@ -124,7 +139,11 @@ impl Descriptor {
                     return None;
                 }
                 let probe = match wave {
-                    1 => Probe::Sine { hz, frames, peak_dbfs },
+                    1 => Probe::Sine {
+                        hz,
+                        frames,
+                        peak_dbfs,
+                    },
                     2 if hz == 0. => Probe::Pink { frames, peak_dbfs },
                     _ => return None,
                 };
@@ -232,7 +251,10 @@ impl ResultPoint {
             total += 1;
             if matches!(g, RepeatedGain::Measured { .. }) {
                 measured += 1;
-                if runs.iter().all(|x| x.bins()[i].phase_radians.is_some_and(f64::is_finite)) {
+                if runs
+                    .iter()
+                    .all(|x| x.bins()[i].phase_radians.is_some_and(f64::is_finite))
+                {
                     valid += 1;
                 }
             }
@@ -293,13 +315,19 @@ impl ResultPoint {
                 row[..6].copy_from_slice(w);
             }
         }
-        if !percent.iter().all(|x| x.is_finite() && *x >= 0.) || percent[0] > percent[1] || percent[1] > percent[2] {
+        if !percent.iter().all(|x| x.is_finite() && *x >= 0.)
+            || percent[0] > percent[1]
+            || percent[1] > percent[2]
+        {
             return None;
         }
         self.kind = kind;
         [self.low, self.value, self.high] = percent;
         if let Some(times) = ms {
-            if !times.iter().all(|x| x.is_finite() && *x >= 0.) || times[0] > times[1] || times[1] > times[2] {
+            if !times.iter().all(|x| x.is_finite() && *x >= 0.)
+                || times[0] > times[1]
+                || times[1] > times[2]
+            {
                 return None;
             }
             self.qualifier = 1;
@@ -308,7 +336,12 @@ impl ResultPoint {
         Some(())
     }
 
-    pub(super) fn dynamic(&mut self, times: &[[f64; 4]; 3], rms: Option<&[[f64; 4]; 32]>, kind: u32) -> Option<()> {
+    pub(super) fn dynamic(
+        &mut self,
+        times: &[[f64; 4]; 3],
+        rms: Option<&[[f64; 4]; 32]>,
+        kind: u32,
+    ) -> Option<()> {
         if let Some(rms) = rms {
             for (row, window) in self.curve.iter_mut().zip(rms) {
                 row[..4].copy_from_slice(window);
@@ -343,12 +376,16 @@ impl ResultPoint {
         }
         self.levels[0][2] = band;
         self.qualifier = match *reading {
-            Repeatability::Measured { db, spread_db } if db.is_finite() && spread_db.is_finite() && spread_db >= 0. => {
+            Repeatability::Measured { db, spread_db }
+                if db.is_finite() && spread_db.is_finite() && spread_db >= 0. =>
+            {
                 self.levels[0][0] = db;
                 self.levels[0][1] = spread_db;
                 1
             }
-            Repeatability::Varying { min_db, max_db } if min_db.is_finite() && max_db.is_finite() && min_db <= max_db => {
+            Repeatability::Varying { min_db, max_db }
+                if min_db.is_finite() && max_db.is_finite() && min_db <= max_db =>
+            {
                 self.levels[0][0] = min_db;
                 self.levels[0][1] = max_db;
                 2
@@ -361,140 +398,5 @@ impl ResultPoint {
         Some(())
     }
 }
-fn read_result(owner: &KirinSignalTrialOwner) -> Option<ResultPoint> {
-    let p = owner.product.as_ref()?;
-    if owner.control.stopped {
-        return None;
-    }
-    if p.automatic == 1 {
-        return p.phase.report.filter(|r| {
-            r.receipt == p.spec.pair.take
-                && r.plan == p.spec.pair.plan
-                && r.session != 0
-                && r.ordinal != 0
-                && r.run == p.spec.pair.run
-                && r.generation == p.spec.pair.generation
-                && [r.value, r.low, r.high, r.hz, r.peak].into_iter().all(f64::is_finite)
-        });
-    }
-    let Schedule::Finished(metrics) = &p.phase.schedule else {
-        return None;
-    };
-    let last = metrics.receipts.last()?;
-    if metrics.ticket != p.binding.ticket()
-        || metrics.route != p.binding.trial().route
-        || metrics.recipe_id.get() != p.spec.pair.plan
-        || last.id.get() != p.spec.pair.take
-    {
-        return None;
-    }
-    let mut out = ResultPoint {
-        run: p.spec.pair.run,
-        plan: p.spec.pair.plan,
-        receipt: last.id.get(),
-        generation: p.spec.pair.generation,
-        count: metrics.receipts.len() as u32,
-        ..Default::default()
-    };
-    match &metrics.reading {
-        Reading::Sync { lag_samples } if out.count == 3 => {
-            out.kind = 4;
-            out.value = *lag_samples;
-        }
-        Reading::Levels { trials, true_peak } if out.count == 3 => {
-            out.levels(trials, p.spec.pair.pre.host.rate, metrics)?;
-            out.kind = if *true_peak { 6 } else { 5 };
-        }
-        Reading::Pink(rows) if out.count == 3 => {
-            if rows.ticket != metrics.ticket || !rows.capture.iter().copied().eq(metrics.receipts.iter().map(|c| c.id)) {
-                return None;
-            }
-            out.pink(rows, 7)?;
-        }
-        Reading::Excess(Some(_)) if out.count == 3 => super::auto::controls::excess(&mut out, &metrics.reading, None)?,
-        Reading::Excess(None) if out.count == 3 => out.kind = 43,
-        Reading::UnqualifiedSweep if out.count == 3 => out.kind = 14,
-        Reading::Column(Some(rows)) if out.count == 3 => super::spectral::column(&mut out, rows, 32)?,
-        Reading::Column(None) if out.count == 3 => out.kind = 36,
-        Reading::ToneGroup(Some(tones)) if out.count == 3 => super::auto::controls::pack(&mut out, tones, 27)?,
-        Reading::ToneGroup(None) if out.count == 3 => out.kind = 31,
-        Reading::Orders(rows) if out.count == 3 => super::spectral::harmonics(&mut out, rows, 15)?,
-        Reading::Sweep { observations, gain, .. } if out.count == 3 => out.sweep(observations, gain, 13)?,
-        Reading::StaticGap(input, spread) if out.count == 3 => {
-            out.kind = 8;
-            out.measured_input = *input;
-            if let Some([min, max]) = *spread {
-                out.low = min;
-                out.high = max;
-                out.qualifier = 1;
-            }
-        }
-        Reading::TimeStep(Some(x)) if out.count == 3 => {
-            out.time_step(x.percent, x.milliseconds, x.waveform.as_deref(), 9)?
-        }
-        Reading::TimeStep(None) if out.count == 3 => out.kind = 10,
-        Reading::AttackRelease(Some(times)) if out.count == 3 => out.dynamic(&times.crossings, times.rms.as_deref(), 11)?,
-        Reading::AttackRelease(None) if out.count == 3 => out.kind = 12,
-        Reading::Grid(g) if out.count == 3 => {
-            out.hz = g.hz;
-            out.measured_input = g.measured_pre_peak_dbfs;
-            out.distortion(&g.thd, p.spec.pair.pre.host.rate)?;
-            match g.gain {
-                Repeatability::Measured { db, .. } => {
-                    out.kind = 1;
-                    out.value = db;
-                    out.low = db;
-                    out.high = db;
-                }
-                Repeatability::Varying { min_db, max_db } => {
-                    out.kind = 2;
-                    out.low = min_db;
-                    out.high = max_db;
-                    // Report the observed median, not the midpoint of a range.
-                    let mut actual = [0.; 3];
-                    for (i, v) in metrics.receipts.iter().enumerate() {
-                        actual[i] = v.gain_db?;
-                    }
-                    actual.sort_by(f64::total_cmp);
-                    out.value = actual[1];
-                }
-                _ => return None,
-            }
-        }
-        Reading::Level { sent, returned } if out.count == 1 => {
-            out.kind = 3;
-            out.low = sent.final_lufs_m?;
-            out.high = returned.final_lufs_m?;
-            out.value = out.high - out.low;
-        }
-        _ => return None,
-    }
-    if metrics.limited_floor && matches!(out.kind, 13 | 15 | 32) {
-        out.gaps |= 32;
-    }
-    [out.hz, out.value, out.low, out.high]
-        .iter()
-        .all(|x| x.is_finite())
-        .then_some(out)
-}
-
-/// # Safety
-/// Quiesced native trial with an exclusively writable, full-sized POD output.
-#[no_mangle]
-pub unsafe extern "C" fn kirin_hypha_product_result(
-    owner: *const KirinSignalTrialOwner,
-    point: *mut ResultPoint,
-    bytes: u32,
-) -> u8 {
-    if point.is_null() || !point.is_aligned() || bytes as usize != std::mem::size_of::<ResultPoint>() {
-        return 0;
-    }
-    let Some(p) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_result(unsafe { owner.as_ref() }?)))
-        .ok()
-        .flatten()
-    else {
-        return 0;
-    };
-    unsafe { point.write(p) };
-    1
-}
+#[path = "measure_product_result_read.rs"]
+mod result_read;

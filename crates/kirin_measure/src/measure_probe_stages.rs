@@ -68,12 +68,7 @@ impl WitnessObservation {
     /// This only classifies an existing pair, never issues a render permit.
     /// A repeat must additionally have an intact, consumed registry proof.
     /// Unknown topology at both ends is distinct from a known mismatch.
-    pub fn review(
-        self,
-        pre: (u8, u64),
-        post: (u8, u64),
-        same_pair_repeat: bool,
-    ) -> RouteReview {
+    pub fn review(self, pre: (u8, u64), post: (u8, u64), same_pair_repeat: bool) -> RouteReview {
         use RouteReview::{RequirePress, Stop, VerifiedRepeat};
         if self == Self::Heard {
             return Stop(Trip::Leak);
@@ -82,7 +77,9 @@ impl WitnessObservation {
             return Stop(Trip::StateUnknown);
         }
         match pre {
-            (0, 0) | (1, 0) if matches!(self, Self::Unobserved | Self::Unsynchronised) => RequirePress,
+            (0, 0) | (1, 0) if matches!(self, Self::Unobserved | Self::Unsynchronised) => {
+                RequirePress
+            }
             (1, epoch) if epoch != 0 => {
                 if same_pair_repeat {
                     VerifiedRepeat
@@ -207,7 +204,11 @@ impl ProbeStages {
 
     /// An explicit, increasing user press, valid for only the expected stage.
     pub fn press(&mut self, press_seq: u64, expected_trial: Trial) -> bool {
-        if self.successor.is_some() || press_seq == u64::MAX || press_seq <= self.last_press || self.state != StageState::AwaitingPress(expected_trial) {
+        if self.successor.is_some()
+            || press_seq == u64::MAX
+            || press_seq <= self.last_press
+            || self.state != StageState::AwaitingPress(expected_trial)
+        {
             return false;
         }
         self.last_press = press_seq;
@@ -218,12 +219,21 @@ impl ProbeStages {
     /// Only the same command owner may retain a single explicit start over
     /// adjacent safety levels. This must not make press(seq, ...) replayable.
     pub fn bind_adjacent_step(&mut self, previous: Trial, seq: u64) -> bool {
-        let StageState::AwaitingPress(next) = self.state else { return false };
-        if self.single_repeat || self.successor.is_some() || self.last_press != seq
-            || self.last_passed != Some(previous) || self.adjacent_steps.checked_add(1) != Some(previous.ordinal)
-            || seq == 0 || seq == u64::MAX || previous.preparation != next.preparation
-            || previous.route != next.route || previous.ordinal.checked_add(1) != Some(next.ordinal)
-            || previous.peak_cdbfs > next.peak_cdbfs || next.peak_cdbfs > self.limit_cdbfs
+        let StageState::AwaitingPress(next) = self.state else {
+            return false;
+        };
+        if self.single_repeat
+            || self.successor.is_some()
+            || self.last_press != seq
+            || self.last_passed != Some(previous)
+            || self.adjacent_steps.checked_add(1) != Some(previous.ordinal)
+            || seq == 0
+            || seq == u64::MAX
+            || previous.preparation != next.preparation
+            || previous.route != next.route
+            || previous.ordinal.checked_add(1) != Some(next.ordinal)
+            || previous.peak_cdbfs > next.peak_cdbfs
+            || next.peak_cdbfs > self.limit_cdbfs
         {
             return false;
         }
@@ -232,7 +242,9 @@ impl ProbeStages {
     }
 
     pub fn begin_prepared_command(&mut self, seq: u64, trial: Trial) -> bool {
-        let Some(expected) = self.successor.take() else { return self.press(seq, trial) };
+        let Some(expected) = self.successor.take() else {
+            return self.press(seq, trial);
+        };
         if expected != (trial, seq) || self.state != StageState::AwaitingPress(trial) {
             self.state = StageState::Stopped(Trip::StateUnknown);
             return false;
@@ -253,16 +265,25 @@ impl ProbeStages {
         review: RouteReview,
         fresh: Option<u64>,
     ) -> Option<std::num::NonZeroU64> {
-        if self.body_claimed || self.product_observation.is_none() || self.completed_trial() != Some(final_trial)
-            || previous == 0 || self.last_press != previous
+        if self.body_claimed
+            || self.product_observation.is_none()
+            || self.completed_trial() != Some(final_trial)
+            || previous == 0
+            || self.last_press != previous
         {
             return None;
         }
         let command = match (review, fresh) {
             (RouteReview::RequirePress, Some(seq))
-                if self.adjacent_steps == 0 && seq > previous && seq != u64::MAX => seq,
+                if self.adjacent_steps == 0 && seq > previous && seq != u64::MAX =>
+            {
+                seq
+            }
             (RouteReview::VerifiedRepeat, None)
-                if self.adjacent_steps.checked_add(1) == Some(final_trial.ordinal) => previous,
+                if self.adjacent_steps.checked_add(1) == Some(final_trial.ordinal) =>
+            {
+                previous
+            }
             _ => return None,
         };
         self.body_claimed = true;
@@ -319,18 +340,30 @@ impl ProbeStages {
         }
         // Losing an observer mid-ladder is never structural absence,
         // and attaching one changes the route just as decisively.
-        if self.product_observation.is_some_and(|prior| prior != observation)
+        if self
+            .product_observation
+            .is_some_and(|prior| prior != observation)
             && observation != WitnessObservation::Heard
         {
             return self.stop_trial(evidence.trial, Trip::StateUnknown);
         }
-        let no_quiet_proof = matches!(observation, WitnessObservation::Unobserved | WitnessObservation::Unsynchronised);
+        let no_quiet_proof = matches!(
+            observation,
+            WitnessObservation::Unobserved | WitnessObservation::Unsynchronised
+        );
         let accepted = self.evaluate(evidence, completed_write, no_quiet_proof);
-        if accepted { self.product_observation = Some(observation); }
+        if accepted {
+            self.product_observation = Some(observation);
+        }
         accepted
     }
 
-    fn evaluate(&mut self, evidence: VerdictEvidence, completed_write: bool, unobserved: bool) -> bool {
+    fn evaluate(
+        &mut self,
+        evidence: VerdictEvidence,
+        completed_write: bool,
+        unobserved: bool,
+    ) -> bool {
         let StageState::Checking(expected) = self.state else {
             return false;
         };

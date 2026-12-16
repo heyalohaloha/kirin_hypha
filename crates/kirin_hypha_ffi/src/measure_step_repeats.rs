@@ -29,7 +29,8 @@ pub(super) fn observe(takes: &[VerifiedTake], rate: u32) -> Option<StepRepeats> 
         let baseline = average(t.post.get(edge.checked_sub(window)?..edge)?)?;
         let target = average(t.post.get(pre.len().checked_sub(window)?..)?)?;
         let trace = double(t.post.get(edge..)?);
-        let measurement = time::step_or_burst_response(&trace, f64::from(rate), baseline, target, hold).ok()?;
+        let measurement =
+            time::step_or_burst_response(&trace, f64::from(rate), baseline, target, hold).ok()?;
         if !measurement.overshoot_percent.is_finite() || measurement.overshoot_percent < 0. {
             return None;
         }
@@ -91,11 +92,14 @@ pub(super) fn burst(takes: &[VerifiedTake], rate: u32) -> Option<StepRepeats> {
         let target = plateau.iter().sum::<f64>() / plateau.len() as f64;
         if !target.is_finite()
             || target <= 10. * baseline
-            || plateau.iter().any(|&v| (20. * (v / target).log10()).abs() > 0.1)
+            || plateau
+                .iter()
+                .any(|&v| (20. * (v / target).log10()).abs() > 0.1)
         {
             return None;
         }
-        let obs = time::step_or_burst_response(y.get(edge..end)?, fs, baseline, target, hold).ok()?;
+        let obs =
+            time::step_or_burst_response(y.get(edge..end)?, fs, baseline, target, hold).ok()?;
         if !obs.overshoot_percent.is_finite() {
             return None;
         }
@@ -133,7 +137,11 @@ fn observed_wave(
     let fs = f64::from(rate);
     let lag = t.pilot.lag_samples();
     let pre = t.source();
-    if !t.live() || t.plan.channel != 0 || !lag.is_finite() || (lag - lag.round()).abs() > 0.01 || pre.len() != t.post.len()
+    if !t.live()
+        || t.plan.channel != 0
+        || !lag.is_finite()
+        || (lag - lag.round()).abs() > 0.01
+        || pre.len() != t.post.len()
     {
         return None;
     }
@@ -153,8 +161,12 @@ fn observed_wave(
             *x = edge + (quarter * length + 20) / 40;
         }
         samples[31] = stop.checked_add(hold)?;
-        let before = time::impulse_response(&double(pre), fs, hold).ok()?.envelope;
-        let after = time::impulse_response(&double(&t.post), fs, hold).ok()?.envelope;
+        let before = time::impulse_response(&double(pre), fs, hold)
+            .ok()?
+            .envelope;
+        let after = time::impulse_response(&double(&t.post), fs, hold)
+            .ok()?
+            .envelope;
         Some((before, after))
     } else {
         let last = pre.len().checked_sub(edge + shift + 1)?;

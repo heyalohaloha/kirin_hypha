@@ -49,7 +49,9 @@ impl AutoSession {
                 || proof.frames != t.recipe.frames
                 || self.consumed.contains(&proof.receipt)
                 || !seen.insert(proof.receipt)
-                || span.is_some_and(|(clock, epoch, end)| clock != proof.clock || epoch != proof.epoch || end > proof.first)
+                || span.is_some_and(|(clock, epoch, end)| {
+                    clock != proof.clock || epoch != proof.epoch || end > proof.first
+                })
             {
                 return false;
             }
@@ -75,7 +77,10 @@ impl AutoSession {
         if self.state != Advance::More
             || owner != self.context.ticket
             || self.inflight.as_ref() != Some(t)
-            || !matches!(t.recipe.cell, Cell::Single(Family::Smpte | Family::TwinTone | Family::Alias))
+            || !matches!(
+                t.recipe.cell,
+                Cell::Single(Family::Smpte | Family::TwinTone | Family::Alias)
+            )
             || reason.trim().is_empty()
             || !self.seal_three(t, evidence)
         {

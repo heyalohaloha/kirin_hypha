@@ -58,11 +58,12 @@ pub fn capture_level(
     })
 }
 
-
 /// BS.1770 absolute and relative gates over the complete real clip. This is not
 /// the last 400 ms momentary reading. Missing or ungated output stays absent.
 pub fn capture_integrated_level(
-    rate_hz: u32, layout: LayoutId, interleaved: &[f32],
+    rate_hz: u32,
+    layout: LayoutId,
+    interleaved: &[f32],
 ) -> Option<f64> {
     use ebur128::{EbuR128, Mode};
     let channels = match layout {
@@ -74,7 +75,8 @@ pub fn capture_integrated_level(
         || interleaved.len() % channels != 0
         || !(rate_hz.div_ceil(10) as usize * 4..=rate_hz as usize * 10)
             .contains(&(interleaved.len() / channels))
-        || !interleaved.iter().all(|x| x.is_finite()) {
+        || !interleaved.iter().all(|x| x.is_finite())
+    {
         return None;
     }
     let mut meter = EbuR128::new(channels as u32, rate_hz, Mode::I).ok()?;

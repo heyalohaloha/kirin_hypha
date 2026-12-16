@@ -1,15 +1,18 @@
 //! Off-RT finite continuation. Built before the first press; after a complete
 //! safety trial each piece consumes exactly one ticket and both receipts.
-use kirin_measure::measure_probe_response::{SweepNoiseFloor, QuietFloor};
 use super::{Arc, NonZeroU64 as Id, Prepared, ProbeRunBinding, ProbeStages, ProbeTable};
 use crate::measure_display_ffi::{
     post_capture::FinishedPostCapture,
     recipes::{
-        self, AnalysisRecipe, ControlEvidence, MetricPlan, NativeReceipt, ObservedMetrics, PlannedTake, VerifiedTake,
+        self, AnalysisRecipe, ControlEvidence, MetricPlan, NativeReceipt, ObservedMetrics,
+        PlannedTake, VerifiedTake,
     },
 };
+use kirin_measure::measure_probe_response::{QuietFloor, SweepNoiseFloor};
 use kirin_measure::{
-    measure_probe_gate::{qualification::ApprovedProbeRoute, ProbeRenderClock, ProbeRepeatMark, ProbeRepeatSeries},
+    measure_probe_gate::{
+        qualification::ApprovedProbeRoute, ProbeRenderClock, ProbeRepeatMark, ProbeRepeatSeries,
+    },
     measure_probe_write::WrittenProbeSpan,
     measure_run_types::{ArmedRun, PairKey, PointId, PreparedRun, RecipeTicket, RunPermit},
 };
@@ -26,7 +29,10 @@ pub(super) struct FixedProgram {
 impl FixedProgram {
     pub(super) fn validate(&self, p: &Prepared) -> Option<()> {
         let host = &p.pair.pre.host;
-        if self.tables.is_empty() || self.tables.len() != self.schedule.len() || self.schedule.len() > 32 {
+        if self.tables.is_empty()
+            || self.tables.len() != self.schedule.len()
+            || self.schedule.len() > 32
+        {
             return None;
         }
         for (table, spec) in self.tables.iter().zip(&self.schedule) {
@@ -35,9 +41,13 @@ impl FixedProgram {
                 || spec.interval.is_empty()
                 || spec.interval.end > table.samples().len()
                 || spec.channel >= usize::from(host.channels)
-                || table.right_samples().is_some_and(|r| host.channels != 2 || r.len() != table.samples().len())
+                || table
+                    .right_samples()
+                    .is_some_and(|r| host.channels != 2 || r.len() != table.samples().len())
                 || if matches!(self.metric, MetricPlan::Sync) {
-                    table.sync_frames() != 4096 || table.samples().len() != 4096 || spec.interval != (0..4096)
+                    table.sync_frames() != 4096
+                        || table.samples().len() != 4096
+                        || spec.interval != (0..4096)
                 } else {
                     spec.interval.start < table.sync_frames()
                 }
@@ -108,7 +118,7 @@ pub(super) struct Series {
     repeat: ProbeRepeatSeries,
     issued: Option<ProbeRepeatMark>,
     takes: Vec<VerifiedTake>,
-    floors: [Option<[QuietFloor;2]>;3],
+    floors: [Option<[QuietFloor; 2]>; 3],
     seen: usize,
     permit: RunPermit,
     armed: ArmedRun,
@@ -158,7 +168,7 @@ impl Series {
             safety,
             stages,
             takes: vec![],
-            floors: [None;3],
+            floors: [None; 3],
             seen: 0,
             deadline: Instant::now() + Duration::from_secs(180),
             last: p,
@@ -188,7 +198,11 @@ impl Series {
 
     // Only the next immutable program of the same bounded AUTO session.
     // Do not rebind the pair, press, clock, initial safety, or prior end.
-    pub(super) fn advance(&mut self, program: FixedProgram, route: &ApprovedProbeRoute) -> Option<()> {
+    pub(super) fn advance(
+        &mut self,
+        program: FixedProgram,
+        route: &ApprovedProbeRoute,
+    ) -> Option<()> {
         if self.issued.is_some()
             || !self.takes.is_empty()
             || Instant::now() >= self.deadline
@@ -201,7 +215,7 @@ impl Series {
         self.repeat = ProbeRepeatSeries::after_safety(self.safety, &self.stages, route)?;
         self.permit = Self::bound(&program, &self.armed, self.press)?;
         self.program = program;
-        self.floors = [None;3];
+        self.floors = [None; 3];
         self.seen = 0;
         self.deadline = Instant::now() + Duration::from_secs(180);
         Some(())
@@ -246,20 +260,27 @@ impl Series {
     }
 
     pub(super) fn needs_floor(&self) -> bool {
-        matches!(self.program.metric,MetricPlan::Sweep|MetricPlan::LogOrders|MetricPlan::Column(_))
+        matches!(
+            self.program.metric,
+            MetricPlan::Sweep | MetricPlan::LogOrders | MetricPlan::Column(_)
+        )
     }
-    pub(super) fn set_floor(&mut self, floor:Option<[QuietFloor;2]>) {
+    pub(super) fn set_floor(&mut self, floor: Option<[QuietFloor; 2]>) {
         // This series owns the same ticket, route and clock throughout.
         // A later observation must never heal a missing or duplicated take.
         self.program.controls.floor = None;
-        if !self.needs_floor() || self.issued.is_none() || self.seen != self.takes.len() || self.seen >= 3 {
+        if !self.needs_floor()
+            || self.issued.is_none()
+            || self.seen != self.takes.len()
+            || self.seen >= 3
+        {
             self.seen = usize::MAX;
             return;
         }
         self.floors[self.seen] = floor;
         self.seen += 1;
         if let [Some(a), Some(b), Some(c)] = self.floors {
-            self.program.controls.floor = SweepNoiseFloor::from_quiet([a,b,c]);
+            self.program.controls.floor = SweepNoiseFloor::from_quiet([a, b, c]);
         }
     }
     pub(super) fn consume(
@@ -287,7 +308,8 @@ impl Series {
             return None;
         }
         let accepted = self.repeat.accept_repeat(mark, &stages, &span)?;
-        let offset = usize::try_from(start.position.checked_sub(capture.host_span()?.start)?).ok()?;
+        let offset =
+            usize::try_from(start.position.checked_sub(capture.host_span()?.start)?).ok()?;
         let max_delay = capture
             .samples()?
             .len()

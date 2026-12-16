@@ -65,8 +65,13 @@ impl SignalTrialParts {
             Arc::clone(&relay),
             reference,
         )?;
-        let (post_payload, post_control) =
-            PreparedSignalPost::prepare(admission, binding, post_format, Arc::clone(&relay), ingress)?;
+        let (post_payload, post_control) = PreparedSignalPost::prepare(
+            admission,
+            binding,
+            post_format,
+            Arc::clone(&relay),
+            ingress,
+        )?;
         let (mut pre_port, pre_audio) = prepare();
         let (mut post_port, post_audio) = prepare();
         pre_port.offer(generation, Box::new(pre_payload)).ok()?;
@@ -93,12 +98,29 @@ impl SignalTrialParts {
 }
 
 impl KirinSignalTrialOwner {
-    pub(super) fn note_native_pre_end(&mut self, plan: u64, preparation: u64, pair: u64,
-        run: u64, clock: u64, epoch: u64, end: i64) {
+    pub(super) fn note_native_pre_end(
+        &mut self,
+        plan: u64,
+        preparation: u64,
+        pair: u64,
+        run: u64,
+        clock: u64,
+        epoch: u64,
+        end: i64,
+    ) {
         let route = self.control.binding.trial().route;
-        if self.product.is_some() && route.plan == plan && route.prepare_epoch == preparation
-            && route.exact_pair == pair && run != 0 && clock != 0 && epoch == preparation && end > 0 {
-            self.control.post_control.note_native_pre_end(clock, epoch, end);
+        if self.product.is_some()
+            && route.plan == plan
+            && route.prepare_epoch == preparation
+            && route.exact_pair == pair
+            && run != 0
+            && clock != 0
+            && epoch == preparation
+            && end > 0
+        {
+            self.control
+                .post_control
+                .note_native_pre_end(clock, epoch, end);
         }
     }
 }

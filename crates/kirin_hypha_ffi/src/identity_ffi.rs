@@ -138,11 +138,19 @@ pub unsafe extern "C" fn kirin_hypha_signal_identity(
     instance: *mut [u8; 65],
 ) -> bool {
     catch_unwind(AssertUnwindSafe(|| {
-        let Some(h) = (unsafe { handle.as_ref() }) else { return false };
-        let Ok(id) = h.identity.try_lock() else { return false };
-        if project.is_null() || instance.is_null() || project == instance
-            || id.claim_failed || id.runtime_claim.is_none()
-            || id.project_hash.len() > 64 || id.instance_id.len() > 64
+        let Some(h) = (unsafe { handle.as_ref() }) else {
+            return false;
+        };
+        let Ok(id) = h.identity.try_lock() else {
+            return false;
+        };
+        if project.is_null()
+            || instance.is_null()
+            || project == instance
+            || id.claim_failed
+            || id.runtime_claim.is_none()
+            || id.project_hash.len() > 64
+            || id.instance_id.len() > 64
             || !kirin_measure::is_path_safe_component(&id.project_hash)
             || !kirin_measure::is_path_safe_component(&id.instance_id)
         {
@@ -154,7 +162,8 @@ pub unsafe extern "C" fn kirin_hypha_signal_identity(
             unsafe { target.write(raw) };
         }
         true
-    })).unwrap_or(false)
+    }))
+    .unwrap_or(false)
 }
 
 impl KirinHyphaEngine {

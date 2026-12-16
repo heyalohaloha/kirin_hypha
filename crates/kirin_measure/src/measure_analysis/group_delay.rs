@@ -19,7 +19,12 @@ pub fn impulse_group_delay(
     qualified_band_hz: [f64; 2],
     fft_amplitude_floor: f64,
 ) -> Option<Vec<GroupDelayBin>> {
-    impulse_group_delay_inner(impulse, sample_rate_hz, qualified_band_hz, fft_amplitude_floor)
+    impulse_group_delay_inner(
+        impulse,
+        sample_rate_hz,
+        qualified_band_hz,
+        fft_amplitude_floor,
+    )
 }
 
 // Do not round a double-precision deconvolution through f32 before forming

@@ -43,7 +43,9 @@ impl SignalExplicitPress {
 
 impl SignalPreStartControl {
     pub(crate) fn request_floor_before_publication(&self) {
-        self.signals.independent_floor.store(true, Ordering::Release);
+        self.signals
+            .independent_floor
+            .store(true, Ordering::Release);
     }
     pub fn ready_to_press(&self) -> bool {
         self.signals.ready.load(Ordering::Acquire)
@@ -96,7 +98,7 @@ pub struct PreparedSignalPre {
     last_render_end: Option<ProbeRenderClock>,
     signals: Arc<StartSignals>,
     armed: bool,
-    quiet:noise::QuietInput,
+    quiet: noise::QuietInput,
     gate: ProbeGate,
     stages: ProbeStages,
     writer: PreparedProbeWrite<'static>,
@@ -112,8 +114,15 @@ pub struct SignalPreStopped {
 }
 
 impl SignalPreStopped {
-    pub(crate) fn output_evidence(&self, binding: ProbeRunBinding) -> Option<(bool, bool, Option<ProbeRenderClock>)> {
-        (self.binding == binding).then_some((self.waveform_completed, self.attempted_output, self.last_render_end))
+    pub(crate) fn output_evidence(
+        &self,
+        binding: ProbeRunBinding,
+    ) -> Option<(bool, bool, Option<ProbeRenderClock>)> {
+        (self.binding == binding).then_some((
+            self.waveform_completed,
+            self.attempted_output,
+            self.last_render_end,
+        ))
     }
 }
 
@@ -137,7 +146,7 @@ impl PreparedSignalPre {
         }
         let writer = PreparedProbeWrite::prepare_owned(trial, table)?;
         let signals = Arc::new(StartSignals {
-            independent_floor:AtomicBool::new(false),
+            independent_floor: AtomicBool::new(false),
             ready: AtomicBool::new(false),
             authorized: AtomicU64::new(0),
             press: AtomicU64::new(0),
@@ -156,7 +165,7 @@ impl PreparedSignalPre {
                 last_render_end: None,
                 signals,
                 armed: false,
-                quiet:noise::QuietInput::default(),
+                quiet: noise::QuietInput::default(),
                 gate: ProbeGate::default(),
                 stages,
                 writer,
@@ -166,10 +175,24 @@ impl PreparedSignalPre {
     }
 
     /// The returned command may yield its actual written span off RT.
-    pub(crate) fn paired_reference(&self, written:&WrittenProbeSpan, post:&super::post::PreparedSignalPost,
-           rate:u32, start:i64)->Option<[kirin_measure::measure_probe_response::QuietFloor;2]>{
-        if !self.signals.independent_floor.load(Ordering::Acquire) || self.binding.trial()!=written.trial(){return None}
-        self.quiet.pair(post.floor_for(self.binding)?,written.range().0,start,rate)
+    pub(crate) fn paired_reference(
+        &self,
+        written: &WrittenProbeSpan,
+        post: &super::post::PreparedSignalPost,
+        rate: u32,
+        start: i64,
+    ) -> Option<[kirin_measure::measure_probe_response::QuietFloor; 2]> {
+        if !self.signals.independent_floor.load(Ordering::Acquire)
+            || self.binding.trial() != written.trial()
+        {
+            return None;
+        }
+        self.quiet.pair(
+            post.floor_for(self.binding)?,
+            written.range().0,
+            start,
+            rate,
+        )
     }
 
     pub fn take_written_span(&mut self) -> Option<WrittenProbeSpan> {
@@ -194,7 +217,13 @@ impl PreparedSignalPre {
         action: u64,
     ) -> Option<ProbeStages> {
         self.writer
-            .conclude_product_trial(&mut self.stages, &mut self.gate, evidence, observation, action)
+            .conclude_product_trial(
+                &mut self.stages,
+                &mut self.gate,
+                evidence,
+                observation,
+                action,
+            )
             .then_some(self.stages)
     }
 
@@ -219,7 +248,7 @@ pub(super) fn invalidate_pre_block(port: &mut SignalAudioPort<PreparedSignalPre>
 
 /// Called with the prepared native callback facts. An output takeover or
 /// lost physical clock is not equivalent to the last accepted observation.
-pub fn apply_pre_block<Sample: ProbeOutputSample+Into<f64>>(
+pub fn apply_pre_block<Sample: ProbeOutputSample + Into<f64>>(
     port: &mut SignalAudioPort<PreparedSignalPre>,
     observed: ProbeCallbackFormat,
     mut facts: BlockEvidence,
@@ -248,7 +277,13 @@ pub fn apply_pre_block<Sample: ProbeOutputSample+Into<f64>>(
                     .gate
                     .observe_qualified_before_press(facts, &command.admission, observed);
             if command.signals.independent_floor.load(Ordering::Acquire) {
-                command.quiet.observe_pre(output.first().map(|x|&x[..]),output.get(1).map(|x|&x[..]),facts,render_clock,command.binding.trial().route);
+                command.quiet.observe_pre(
+                    output.first().map(|x| &x[..]),
+                    output.get(1).map(|x| &x[..]),
+                    facts,
+                    render_clock,
+                    command.binding.trial().route,
+                );
             }
             command.signals.ready.store(ready, Ordering::Release);
             return WriteResult::PassThrough(Withhold::NotRequested);
@@ -258,7 +293,9 @@ pub fn apply_pre_block<Sample: ProbeOutputSample+Into<f64>>(
         command.signals.press.store(u64::MAX, Ordering::Release);
         let ready = command.signals.ready.swap(false, Ordering::AcqRel);
         let trial = command.binding.trial();
-        if !ready || !command.stages.begin_prepared_command(press, trial) || !command.gate.press(press, trial.route)
+        if !ready
+            || !command.stages.begin_prepared_command(press, trial)
+            || !command.gate.press(press, trial.route)
         {
             command.stopped = Some(false);
             port.finish_block();

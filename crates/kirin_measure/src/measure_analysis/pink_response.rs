@@ -80,7 +80,9 @@ pub fn pink_response(takes: [PinkInput<'_>; 3], rate: u32) -> Result<PinkRespons
     let last = (n * 45 / 100).min(20000);
     let fft = FftPlanner::<f64>::new().plan_fft_forward(n);
     let mut scratch = vec![Complex::default(); fft.get_inplace_scratch_len()];
-    let window: Vec<_> = (0..n).map(|j| 0.5 - 0.5 * (TAU * j as f64 / n as f64).cos()).collect();
+    let window: Vec<_> = (0..n)
+        .map(|j| 0.5 - 0.5 * (TAU * j as f64 / n as f64).cos())
+        .collect();
     let mut analyse = |x: &[f32], data: &mut [Complex<f64>]| {
         for ((dest, &v), &w) in data.iter_mut().zip(x).zip(&window) {
             *dest = Complex::new(f64::from(v) * w, 0.);

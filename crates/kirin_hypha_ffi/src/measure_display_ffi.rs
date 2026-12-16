@@ -58,10 +58,10 @@ mod cancel;
 #[path = "measure_sound_result.rs"]
 mod sound_result;
 pub(crate) use sound_result::SoundHost;
-#[path = "measure_display_file_ffi.rs"]
-mod file_ffi;
 #[path = "measure_display_auto_file.rs"]
 mod auto_file;
+#[path = "measure_display_file_ffi.rs"]
+mod file_ffi;
 pub use cancel::LocalMeasureCancellation;
 type TerminalResult = Result<Box<MeasureDocument>, RunFailure>;
 type PendingResult = (MeasureTicket, Receiver<TerminalResult>, Arc<AtomicBool>);

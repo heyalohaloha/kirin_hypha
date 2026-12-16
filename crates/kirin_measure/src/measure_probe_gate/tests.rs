@@ -283,14 +283,23 @@ fn repeat_review_never_replaces_current_post_mute_or_pair_evidence() {
         let mut gate = warmed();
         let mut facts = stopped();
         facts.post_muted = None;
-        assert_eq!(tick(&mut gate, facts), Decision::PassThrough(Withhold::NoPair));
+        assert_eq!(
+            tick(&mut gate, facts),
+            Decision::PassThrough(Withhold::NoPair)
+        );
         assert!(!gate.press(1, ROUTE));
         assert_ne!(tick(&mut gate, stopped()), Decision::MayEmit);
 
         let mut gate = warmed();
         let mut facts = stopped();
-        facts.route = Some(Route { exact_pair: 7, ..ROUTE });
-        assert_eq!(tick(&mut gate, facts), Decision::PassThrough(Withhold::RouteChanged));
+        facts.route = Some(Route {
+            exact_pair: 7,
+            ..ROUTE
+        });
+        assert_eq!(
+            tick(&mut gate, facts),
+            Decision::PassThrough(Withhold::RouteChanged)
+        );
         assert_ne!(tick(&mut gate, stopped()), Decision::MayEmit);
     }
 }
@@ -301,17 +310,40 @@ fn product_confirmation_is_not_a_substitute_for_admission_or_live_transport() {
     let review = WitnessObservation::Unobserved.review((0, 0), (0, 0), true);
     assert_eq!(review, RouteReview::RequirePress);
     for facts in [
-        BlockEvidence { recording: Some(true), ..stopped() },
-        BlockEvidence { offline: Some(true), ..stopped() },
-        BlockEvidence { position: None, ..stopped() },
-        BlockEvidence { position: Some(1001), ..stopped() },
-        BlockEvidence { input_peak: Some(1.0), ..stopped() },
-        BlockEvidence { post_muted: None, ..stopped() },
-        BlockEvidence { transport: Transport::Playing, ..stopped() },
+        BlockEvidence {
+            recording: Some(true),
+            ..stopped()
+        },
+        BlockEvidence {
+            offline: Some(true),
+            ..stopped()
+        },
+        BlockEvidence {
+            position: None,
+            ..stopped()
+        },
+        BlockEvidence {
+            position: Some(1001),
+            ..stopped()
+        },
+        BlockEvidence {
+            input_peak: Some(1.0),
+            ..stopped()
+        },
+        BlockEvidence {
+            post_muted: None,
+            ..stopped()
+        },
+        BlockEvidence {
+            transport: Transport::Playing,
+            ..stopped()
+        },
     ] {
         let mut gate = warmed();
         assert_ne!(tick(&mut gate, facts), Decision::MayEmit);
-        for _ in 0..30 { assert_ne!(tick(&mut gate, stopped()), Decision::MayEmit); }
+        for _ in 0..30 {
+            assert_ne!(tick(&mut gate, stopped()), Decision::MayEmit);
+        }
         assert_ne!(gate.block_with_proof(stopped(), false), Decision::MayEmit);
     }
 }

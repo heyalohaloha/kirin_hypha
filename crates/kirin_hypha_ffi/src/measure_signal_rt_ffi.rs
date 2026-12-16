@@ -27,7 +27,13 @@ pub struct KirinSignalPostRt {
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_signal_native_pre_end(
     owner: *mut super::trial::KirinSignalTrialOwner,
-    plan: u64, preparation: u64, pair: u64, run: u64, clock: u64, epoch: u64, end: i64,
+    plan: u64,
+    preparation: u64,
+    pair: u64,
+    run: u64,
+    clock: u64,
+    epoch: u64,
+    end: i64,
 ) {
     if let Some(owner) = unsafe { owner.as_mut() } {
         owner.note_native_pre_end(plan, preparation, pair, run, clock, epoch, end);
@@ -119,10 +125,16 @@ impl KirinSignalRtFacts {
     fn render(&self) -> Option<ProbeRenderClock> {
         let source = CaptureClockSource::from_probe_abi(self.render_source);
         if source == CaptureClockSource::StoppedPair
-            && (self.wrapper != 2 || self.position_valid != 1 || self.transport != 1
-                || self.recording != 1 || self.offline != 1 || self.bypassed != 1
-                || self.output_reserved != 0 || self.clock_epoch != self.route_prepare_epoch
-                || self.route().is_none() || self.callback_time().is_none())
+            && (self.wrapper != 2
+                || self.position_valid != 1
+                || self.transport != 1
+                || self.recording != 1
+                || self.offline != 1
+                || self.bypassed != 1
+                || self.output_reserved != 0
+                || self.clock_epoch != self.route_prepare_epoch
+                || self.route().is_none()
+                || self.callback_time().is_none())
         {
             return None;
         }
@@ -262,7 +274,7 @@ pub unsafe extern "C" fn kirin_hypha_signal_pre_rt_block_f64(
     .unwrap_or(3)
 }
 
-unsafe fn native_pre_block<Sample: ProbeOutputSample+Into<f64>>(
+unsafe fn native_pre_block<Sample: ProbeOutputSample + Into<f64>>(
     port: *mut KirinSignalPreRt,
     facts: *const KirinSignalRtFacts,
     first: *mut Sample,
@@ -412,7 +424,8 @@ unsafe fn native_post_block<Sample: ProbeOutputSample>(
         return reject_post(port);
     };
     let original = unsafe { slice::from_raw_parts(original, samples) };
-    let release_only = (facts.transport == 2 || (facts.transport == 1 && facts.position_valid != 1))
+    let release_only = (facts.transport == 2
+        || (facts.transport == 1 && facts.position_valid != 1))
         && super::post::post_release_render_allowed(&mut port.port);
 
     let (receipt, captured) = apply_post_block(

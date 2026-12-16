@@ -1,8 +1,8 @@
 //! U06 offline response and static gain candidates. No live/FFI binding or file output.
-#[path = "measure_analysis/pink_response.rs"]
-pub mod pink;
 #[path = "measure_analysis/log_sweep.rs"]
 pub mod log_sweep;
+#[path = "measure_analysis/pink_response.rs"]
+pub mod pink;
 
 use crate::measure_probe_signal::{
     RESPONSE_FRAMES, RESPONSE_SWEEP_RATE_FRACTION, RESPONSE_SWEEP_START_HZ,
@@ -69,7 +69,9 @@ pub struct SweepNoiseFloor {
 
 impl SweepNoiseFloor {
     /// Upper limit is only for admission, never a measured background.
-    pub fn has_limit(self) -> bool { self.upper != 0 }
+    pub fn has_limit(self) -> bool {
+        self.upper != 0
+    }
     pub fn from_quiet(repeats: [[QuietFloor; 2]; 3]) -> Option<Self> {
         let mut upper = 0;
         let mut read = |lane: usize| match repeats.map(|r| r[lane]) {
@@ -79,19 +81,28 @@ impl SweepNoiseFloor {
                 Some(2_f64.powi(-24) / f64::from(RESPONSE_FRAMES).sqrt())
             }
             [QuietFloor::Measured(a), QuietFloor::Measured(b), QuietFloor::Measured(c)]
-                if [a,b,c].iter().all(|v| *v > 0. && v.is_finite()) => Some(a.max(b).max(c)),
+                if [a, b, c].iter().all(|v| *v > 0. && v.is_finite()) =>
+            {
+                Some(a.max(b).max(c))
+            }
             _ => None,
         };
-        let value = Self { source:read(0)?, capture:read(1)?, upper };
+        let value = Self {
+            source: read(0)?,
+            capture: read(1)?,
+            upper,
+        };
         value.is_usable().then_some(value)
     }
 
     /// A numeric guard only; the caller still needs independent measured floors.
     pub fn is_usable(self) -> bool {
         let ceiling = 2_f64.powi(-24) / f64::from(RESPONSE_FRAMES).sqrt();
-        self.upper <= 3 && (self.upper & 1 == 0 || self.source == ceiling)
+        self.upper <= 3
+            && (self.upper & 1 == 0 || self.source == ceiling)
             && (self.upper & 2 == 0 || self.capture == ceiling)
-            && [self.source, self.capture].into_iter()
+            && [self.source, self.capture]
+                .into_iter()
                 .all(|floor| floor > 0.0 && (10.0 * floor).is_finite())
     }
 }
@@ -346,8 +357,16 @@ fn response_bins(
             // Ratio form avoids squaring a large transform or subtracting
             // almost equal large values; a missing reference never becomes 0.
             let correction = floors.map_or(0.0, |floor| {
-                let pre = if floor.upper & 1 != 0 { 0. } else { (floor.source / (pre_norm / n as f64)).powi(2) };
-                let post = if floor.upper & 2 != 0 { 0. } else { (floor.capture / (post_norm / n as f64)).powi(2) };
+                let pre = if floor.upper & 1 != 0 {
+                    0.
+                } else {
+                    (floor.source / (pre_norm / n as f64)).powi(2)
+                };
+                let post = if floor.upper & 2 != 0 {
+                    0.
+                } else {
+                    (floor.capture / (post_norm / n as f64)).powi(2)
+                };
                 10.0 * ((1.0 - post) / (1.0 - pre)).log10()
             });
             let gain = 20.0 * h.norm().log10() + correction;

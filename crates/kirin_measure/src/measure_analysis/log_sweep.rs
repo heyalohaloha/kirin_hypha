@@ -2,8 +2,8 @@
 //! responses enter. Sections are never copied from the excitation or a
 //! synthetic "known good" signal. Only the common output band is measured.
 use super::{
-    Complex, FftPlanner, QualifiedSweepObservation as Take, ResponseBin, PI, RESPONSE_FRAMES, RESPONSE_SWEEP_RATE_FRACTION,
-    RESPONSE_SWEEP_START_HZ,
+    Complex, FftPlanner, QualifiedSweepObservation as Take, ResponseBin, PI, RESPONSE_FRAMES,
+    RESPONSE_SWEEP_RATE_FRACTION, RESPONSE_SWEEP_START_HZ,
 };
 use crate::measure_offline::{
     decay,
@@ -12,8 +12,9 @@ use crate::measure_offline::{
     time_response,
 };
 pub const FREQ: [f64; 31] = [
-    20., 25., 31.5, 40., 50., 63., 80., 100., 125., 160., 200., 250., 315., 400., 500., 630., 800., 1000., 1250., 1600.,
-    2000., 2500., 3150., 4000., 5000., 6300., 8000., 10000., 12500., 16000., 20000.,
+    20., 25., 31.5, 40., 50., 63., 80., 100., 125., 160., 200., 250., 315., 400., 500., 630., 800.,
+    1000., 1250., 1600., 2000., 2500., 3150., 4000., 5000., 6300., 8000., 10000., 12500., 16000.,
+    20000.,
 ];
 const MAX_ORDER: usize = 5;
 pub struct MeasuredTrace {
@@ -47,7 +48,10 @@ pub fn inverse_floor(source: &[f32], rate: u32, floor: super::SweepNoiseFloor) -
     }
     let n = source.len();
     let f = rate as f64;
-    let mut x = source.iter().map(|a| Complex::new(f64::from(*a), 0.)).collect::<Vec<_>>();
+    let mut x = source
+        .iter()
+        .map(|a| Complex::new(f64::from(*a), 0.))
+        .collect::<Vec<_>>();
     FftPlanner::<f64>::new().plan_fft_forward(n).process(&mut x);
     let mut weak = f64::INFINITY;
     for (i, b) in x[..n / 2].iter().enumerate() {
@@ -63,8 +67,11 @@ impl Separated {
     pub fn from_measured(take: &Take, rate: u32, inv_floor: f64) -> Option<Self> {
         let n = RESPONSE_FRAMES as usize;
         if !matches!(take.basis, super::PhaseBasis::Aligned { .. })
-            || take.rate != rate || take.bins().len() != n / 2 + 1
-            || !inv_floor.is_finite() || inv_floor <= 0. {
+            || take.rate != rate
+            || take.bins().len() != n / 2 + 1
+            || !inv_floor.is_finite()
+            || inv_floor <= 0.
+        {
             return None;
         }
         let fs = rate as f64;
@@ -136,7 +143,11 @@ impl Separated {
     }
     pub fn sections(&self) -> Option<Vec<[Option<Level>; 4]>> {
         let first = Self::tapered(&self.linear);
-        let higher = self.orders.iter().map(|x| Self::tapered(x)).collect::<Vec<_>>();
+        let higher = self
+            .orders
+            .iter()
+            .map(|x| Self::tapered(x))
+            .collect::<Vec<_>>();
         let parts = higher
             .iter()
             .enumerate()
@@ -165,7 +176,9 @@ impl Separated {
                     for (k, v) in sweep_harmonics_at(fundamental, &parts, hz, self.fs).ok()? {
                         row[k - 2] = Some(match v {
                             _ if hz * k as f64 >= 0.96 * self.limit => Level::OutOfRange,
-                            Level::ObservedDb(db) if carrier * 10_f64.powf(db / 20.) <= 10. * self.tolerance => {
+                            Level::ObservedDb(db)
+                                if carrier * 10_f64.powf(db / 20.) <= 10. * self.tolerance =>
+                            {
                                 Level::BelowFloor
                             }
                             _ => v,
@@ -179,7 +192,9 @@ impl Separated {
     }
     fn band_weight(f: f64, limit: f64) -> f64 {
         let f0 = RESPONSE_SWEEP_START_HZ;
-        let ramp = ((f - f0) / f0).min((limit - f) / (0.04 * limit)).clamp(0., 1.);
+        let ramp = ((f - f0) / f0)
+            .min((limit - f) / (0.04 * limit))
+            .clamp(0., 1.);
         0.5 - 0.5 * (PI * ramp).cos()
     }
     // The log sweep's frequency taper followed by a short time aperture is
@@ -219,10 +234,15 @@ impl Separated {
     pub fn linear_response(&self, take: &mut Take) -> Option<()> {
         let n = RESPONSE_FRAMES as usize;
         let center = self.linear.len() / 2;
-        if center == 0 || center >= n / 2 || self.fs != f64::from(take.rate)
-            || self.owner != take.ticket || self.receipt != take.capture_id
-            || self.reference != take.source_digest || self.basis != take.basis
-            || take.bins.len() != n / 2 + 1 {
+        if center == 0
+            || center >= n / 2
+            || self.fs != f64::from(take.rate)
+            || self.owner != take.ticket
+            || self.receipt != take.capture_id
+            || self.reference != take.source_digest
+            || self.basis != take.basis
+            || take.bins.len() != n / 2 + 1
+        {
             return None;
         }
         let (linear, weights) = self.windowed_linear(n)?;
@@ -232,7 +252,10 @@ impl Separated {
             [20., 20000_f64.min(self.limit * 0.96)],
             self.tolerance / n as f64,
         )?;
-        let mut h = linear.into_iter().map(|v| Complex::new(v, 0.)).collect::<Vec<_>>();
+        let mut h = linear
+            .into_iter()
+            .map(|v| Complex::new(v, 0.))
+            .collect::<Vec<_>>();
         h.rotate_left(center);
         FftPlanner::<f64>::new().plan_fft_forward(n).process(&mut h);
         let mut previous: Option<f64> = None;
@@ -247,8 +270,7 @@ impl Separated {
                     && bin.gain_db.is_some()
                     && bin.phase_radians.is_some()
                     && h[i].norm() > 10. * self.tolerance
-            })
-            else {
+            }) else {
                 previous = None;
                 bin.gain_db = None;
                 bin.phase_radians = None;
@@ -273,7 +295,12 @@ impl Separated {
     pub fn aligned_trace(&self) -> Option<MeasuredTrace> {
         let n = self.linear.len();
         let midpoint = n / 2;
-        let window = time_response::impulse_response(&self.linear, self.fs, (self.fs * 0.001).ceil() as usize).ok()?;
+        let window = time_response::impulse_response(
+            &self.linear,
+            self.fs,
+            (self.fs * 0.001).ceil() as usize,
+        )
+        .ok()?;
         let peak = window.peak_sample.round() as usize;
         if peak.abs_diff(midpoint) > n / 4 {
             return None;
@@ -288,7 +315,9 @@ impl Separated {
         // a smoothed peak. Keep the exact measured peak in the centre.
         let mut out = Vec::new();
         for offset in -16i32..16 {
-            let distance = ((n / 5) as f64).powf(offset.unsigned_abs() as f64 / 16.).round() as i64;
+            let distance = ((n / 5) as f64)
+                .powf(offset.unsigned_abs() as f64 / 16.)
+                .round() as i64;
             let j = if offset == 0 {
                 peak
             } else {
@@ -306,25 +335,40 @@ impl Separated {
         }
         // Only the observed linear section from the measured arrival.
         // No harmonics, extension, assumed room tail, or extrapolated RT60.
-        let bands = decay::observed_bands(&self.linear[peak..], self.fs, self.limit, self.tolerance)
-            .unwrap_or_default();
+        let bands =
+            decay::observed_bands(&self.linear[peak..], self.fs, self.limit, self.tolerance)
+                .unwrap_or_default();
         // The offline detector already requires the observed tail to stay
         // below -60 dB for the full hold. Do not infer it from decay bands
         // or report a threshold at or below the inverse noise bound.
         let pre_peak_energy_fraction = Some(window.pre_peak_energy_fraction)
             .filter(|v| (0.0..=1.0).contains(v) && peak > 0 && peak + 1 < n);
         let decay_seconds = window.decay_seconds.filter(|s| {
-            s.is_finite() && *s > 0. && amp * 0.001 > self.tolerance
+            s.is_finite()
+                && *s > 0.
+                && amp * 0.001 > self.tolerance
                 && *s * self.fs + window.peak_sample < n as f64
         });
-        Some(MeasuredTrace { samples: out, bands, pre_peak_energy_fraction, decay_seconds })
+        Some(MeasuredTrace {
+            samples: out,
+            bands,
+            pre_peak_energy_fraction,
+            decay_seconds,
+        })
     }
 }
 pub fn repeated_orders(sections: &[Separated; 3]) -> Option<Vec<[Repeatability; 4]>> {
     let [first, second, third] = sections;
-    if first.receipt == second.receipt || first.receipt == third.receipt || second.receipt == third.receipt
-        || sections.iter().any(|s| s.owner != first.owner || s.reference != first.reference ||
-            s.basis != first.basis || s.fs != first.fs) {
+    if first.receipt == second.receipt
+        || first.receipt == third.receipt
+        || second.receipt == third.receipt
+        || sections.iter().any(|s| {
+            s.owner != first.owner
+                || s.reference != first.reference
+                || s.basis != first.basis
+                || s.fs != first.fs
+        })
+    {
         return None;
     }
     let a = sections[0].sections()?;

@@ -176,7 +176,8 @@ impl Journal {
             || r.digest == [0; 32]
             || r.lag_samples.is_empty()
             || r.lag_samples.iter().any(|lag| !lag.is_finite())
-            || r.sweep_alignment_samples.is_some_and(|lag| !lag.is_finite())
+            || r.sweep_alignment_samples
+                .is_some_and(|lag| !lag.is_finite())
             || r.metrics.iter().any(|m| {
                 m.value.is_some_and(|x| !x.is_finite())
                     || m.spread.is_some_and(|x| !x.is_finite() || x < 0.)
@@ -202,7 +203,8 @@ impl Journal {
                         && (k != r.ordinal
                             || (o.recipe.program_digest == r.digest
                                 && o.receipts.last().map(|id| id.get()) == Some(r.last_take))) => {}
-                (None, Some(reason)) if !reason.is_empty() && (k != r.ordinal || r.metrics.is_empty()) => {}
+                (None, Some(reason))
+                    if !reason.is_empty() && (k != r.ordinal || r.metrics.is_empty()) => {}
                 _ => return None,
             }
         }
@@ -220,7 +222,8 @@ impl Journal {
 
     pub fn owns_curve(&self, ordinal: u32, plan: u64, trial: u64) -> bool {
         self.completed.get(&ordinal).is_some_and(|o| {
-            o.recipe.plan.get() == plan && o.evidence.last().is_some_and(|e| e.receipt.get() == trial)
+            o.recipe.plan.get() == plan
+                && o.evidence.last().is_some_and(|e| e.receipt.get() == trial)
         })
     }
 
@@ -290,7 +293,12 @@ pub(super) fn encode(
                 o.history
                     .as_ref()
                     .map(|h| h.state)
-                    .or_else(|| reports.get(&i).and_then(|r| r.metrics.first()).map(|m| m.state))
+                    .or_else(|| {
+                        reports
+                            .get(&i)
+                            .and_then(|r| r.metrics.first())
+                            .map(|m| m.state)
+                    })
                     .unwrap_or(State::Measured)
             } else {
                 State::NotMeasured
@@ -326,12 +334,22 @@ pub(super) fn encode(
     for (i, state) in product.states.iter().enumerate() {
         let k = i as u32 + 1;
         let Some(o) = s.completed.get(&k) else {
-            let plan = reports.get(&k).map(|r| r.plan_id.to_string()).unwrap_or_default();
-            write!(csv, "{identity},{k},{plan},,,,,,not_measured,,,,,,,,,,,,,,,\r\n").ok()?;
+            let plan = reports
+                .get(&k)
+                .map(|r| r.plan_id.to_string())
+                .unwrap_or_default();
+            write!(
+                csv,
+                "{identity},{k},{plan},,,,,,not_measured,,,,,,,,,,,,,,,\r\n"
+            )
+            .ok()?;
             continue;
         };
         let p = &o.recipe;
-        let lead = format!("{identity},{k},{},{},{}", p.plan, p.actual_hz, p.level_cdbfs);
+        let lead = format!(
+            "{identity},{k},{},{},{}",
+            p.plan, p.actual_hz, p.level_cdbfs
+        );
         let code = word(*state);
         if p.cell == Cell::Single(super::super::Family::Cpu) {
             for ((metric, unit), v) in [
@@ -344,7 +362,11 @@ pub(super) fn encode(
             .into_iter()
             .zip(&o.values)
             {
-                write!(csv, "{lead},,,,{code},{metric},{unit},{v},,raw,,,,,,,,,,\r\n").ok()?;
+                write!(
+                    csv,
+                    "{lead},,,,{code},{metric},{unit},{v},,raw,,,,,,,,,,\r\n"
+                )
+                .ok()?;
             }
         } else {
             let noise = p.cell == Cell::Single(super::super::Family::NoiseFloor);
@@ -359,7 +381,11 @@ pub(super) fn encode(
             };
             for (j, (id, v)) in o.receipts.iter().zip(&o.values).enumerate() {
                 let gain = number((!noise).then_some(*v));
-                let category = if noise { "quiet,dBFS" } else { "capture_gain,dB" };
+                let category = if noise {
+                    "quiet,dBFS"
+                } else {
+                    "capture_gain,dB"
+                };
                 write!(
                     csv,
                     "{lead},{},{id},{gain},{code},{category},{v},,{basis},,,,,,,,,,\r\n",
@@ -370,7 +396,11 @@ pub(super) fn encode(
         }
         if let Some(r) = reports.get(&k) {
             if r.limited_floor {
-                write!(csv, "{lead},,,,verified_digital_zero,control,,,,,,,,,,,,,,\r\n").ok()?;
+                write!(
+                    csv,
+                    "{lead},,,,verified_digital_zero,control,,,,,,,,,,,,,,\r\n"
+                )
+                .ok()?;
             }
             for m in &r.metrics {
                 write!(

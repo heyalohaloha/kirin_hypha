@@ -58,7 +58,11 @@ pub fn coherent_harmonics(
     }
     let bin_floor = floor.bin_rms.powi(2);
     let residual_floor = floor.residual_rms.powi(2);
-    if !bin_floor.is_finite() || !residual_floor.is_finite() || bin_floor == 0.0 || residual_floor == 0.0 {
+    if !bin_floor.is_finite()
+        || !residual_floor.is_finite()
+        || bin_floor == 0.0
+        || residual_floor == 0.0
+    {
         return None;
     }
     let mut spectrum: Vec<_> = observed
@@ -107,16 +111,20 @@ pub fn coherent_harmonics(
     };
 
     let low_bin_20hz = (20 * n as u64).div_ceil(u64::from(sample_rate_hz)) as usize;
-    let thd_plus_noise = (sample_rate_hz >= 40_000 && (low_bin_20hz..=high_bin_20k).contains(&f)).then(|| {
-        let residual: f64 = (low_bin_20hz..=high_bin_20k).filter(|&bin| bin != f).map(power).sum();
-        let total = fundamental + residual;
-        let relative_db = |p: f64| 10.0 * (p.min(total).log10() - total.log10());
-        if residual <= residual_floor {
-            DistortionDbc::AtMost(relative_db(residual_floor))
-        } else {
-            DistortionDbc::Observed(relative_db(residual))
-        }
-    });
+    let thd_plus_noise = (sample_rate_hz >= 40_000 && (low_bin_20hz..=high_bin_20k).contains(&f))
+        .then(|| {
+            let residual: f64 = (low_bin_20hz..=high_bin_20k)
+                .filter(|&bin| bin != f)
+                .map(power)
+                .sum();
+            let total = fundamental + residual;
+            let relative_db = |p: f64| 10.0 * (p.min(total).log10() - total.log10());
+            if residual <= residual_floor {
+                DistortionDbc::AtMost(relative_db(residual_floor))
+            } else {
+                DistortionDbc::Observed(relative_db(residual))
+            }
+        });
     Some(HarmonicReadback {
         fundamental_dbfs: 10.0 * fundamental.log10(),
         harmonics,
@@ -142,7 +150,10 @@ pub fn silent_rms(pre: &[f32], post: &[f32], rate: u32) -> Option<HarmonicFloor>
     let n = pre.len() / 4;
     let fft = FftPlanner::<f64>::new().plan_fft_forward(n);
     let observed = |window: &[f32]| -> Option<(f64, f64)> {
-        let mut x = window.iter().map(|&v| Complex64::new(v.into(), 0.)).collect::<Vec<_>>();
+        let mut x = window
+            .iter()
+            .map(|&v| Complex64::new(v.into(), 0.))
+            .collect::<Vec<_>>();
         fft.process(&mut x);
         let (mut sum, mut largest) = (0., 0_f64);
         for value in x.get(5..=5000)? {

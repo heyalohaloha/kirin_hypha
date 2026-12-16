@@ -58,7 +58,7 @@ pub fn analyze_imd(
     bins: [usize; 2],
     recipe: ImdRecipe,
 ) -> Result<Imd, InvalidCapture> {
-    analyze_pair(pre,post,sample_rate_hz,bins,recipe,false)
+    analyze_pair(pre, post, sample_rate_hz, bins, recipe, false)
 }
 
 /// Product mode: compare normalized AMPLITUDE sums in a single trial.
@@ -71,7 +71,7 @@ pub fn analyze_imd_above_pre(
     bins: [usize; 2],
     recipe: ImdRecipe,
 ) -> Result<Imd, InvalidCapture> {
-    analyze_pair(pre,post,sample_rate_hz,bins,recipe,true)
+    analyze_pair(pre, post, sample_rate_hz, bins, recipe, true)
 }
 
 fn analyze_pair(
@@ -135,8 +135,11 @@ fn analyze_pair(
         ImdRecipe::Difference => input[lo] + input[hi],
     };
     let above = |observed: f64, floor: f64| {
-        if remove_input { db_ratio(observed / reference - floor / sent, 1.) }
-        else { db_ratio(observed, reference) }
+        if remove_input {
+            db_ratio(observed / reference - floor / sent, 1.)
+        } else {
+            db_ratio(observed, reference)
+        }
     };
     let sum = |x: &[f64]| products.iter().map(|&k| x[k]).sum::<f64>();
     Ok(Imd {

@@ -9,7 +9,10 @@ fn window(pcm: &[f32], period: usize) -> Option<Vec<f64>> {
     if pcm.len() < period || period == 0 {
         return None;
     }
-    let mut squared = pcm[..period].iter().map(|&x| f64::from(x).powi(2)).sum::<f64>();
+    let mut squared = pcm[..period]
+        .iter()
+        .map(|&x| f64::from(x).powi(2))
+        .sum::<f64>();
     let mut out = Vec::with_capacity(pcm.len() + 1 - period);
     for k in 0..=pcm.len() - period {
         if k > 0 {
@@ -40,8 +43,13 @@ fn timings(t: &VerifiedTake, rate: u32, at: usize) -> Option<[f64; 2]> {
     }
     let a = window(t.source().get(at..at + section)?, period)?;
     let b = window(t.post.get(at..at + section)?, period)?;
-    let envelope = a.iter().zip(&b).map(|(x, y)| (y / x) as f32).collect::<Vec<_>>();
-    let limits = dynamics::measure_gain_step_timing(&envelope, initial as f32, settled as f32, 1, rate)?;
+    let envelope = a
+        .iter()
+        .zip(&b)
+        .map(|(x, y)| (y / x) as f32)
+        .collect::<Vec<_>>();
+    let limits =
+        dynamics::measure_gain_step_timing(&envelope, initial as f32, settled as f32, 1, rate)?;
     let crossing = limits.from_step_to_63_percent?;
     let spread = limits.transition_10_to_90_percent;
     if spread.lower_ms <= 0. {
@@ -57,7 +65,8 @@ fn timings(t: &VerifiedTake, rate: u32, at: usize) -> Option<[f64; 2]> {
     {
         return None;
     }
-    let center = ((period - 1) as f64 * 0.5 - t.pilot.lag_samples().fract()) * 1000. / f64::from(rate);
+    let center =
+        ((period - 1) as f64 * 0.5 - t.pilot.lag_samples().fract()) * 1000. / f64::from(rate);
     // Suppress aperture-limited estimates, not an infinitesimal transition.
     if t63 < center || t90 <= 2. * center {
         return None;
@@ -133,7 +142,8 @@ pub(super) fn observe(takes: &[VerifiedTake], rate: u32) -> Option<ObservedTimin
     if takes.len() != 3 || rate % 100 != 0 {
         return None;
     }
-    let stimulus = DynamicsTimingPlan::prepare(rate, 1000, [-30., -6.], -6., NonZeroU8::new(3)?).ok()?;
+    let stimulus =
+        DynamicsTimingPlan::prepare(rate, 1000, [-30., -6.], -6., NonZeroU8::new(3)?).ok()?;
     let source = stimulus.render_offline().ok()?;
     let cut = stimulus.body_windows();
     let mut points = [[0.; 4]; 3];

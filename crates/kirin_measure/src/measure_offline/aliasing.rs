@@ -33,7 +33,7 @@ pub fn analyze_folded_tone(
     bin: usize,
     max_order: usize,
 ) -> Result<AliasMapPoint, InvalidCapture> {
-    analyze_fold(pre,post,fs,bin,max_order,false)
+    analyze_fold(pre, post, fs, bin, max_order, false)
 }
 
 /// Design §239–240. The legacy diagnostic above is root-sum-square.
@@ -46,7 +46,7 @@ pub fn analyze_folds_above_pre(
     bin: usize,
     max_order: usize,
 ) -> Result<AliasMapPoint, InvalidCapture> {
-    analyze_fold(pre,post,fs,bin,max_order,true)
+    analyze_fold(pre, post, fs, bin, max_order, true)
 }
 
 fn analyze_fold(
@@ -94,8 +94,8 @@ fn analyze_fold(
         occupied[folded_bin(h * bin)] += 1;
     }
     let mut powers = 0.0;
-    let (mut sent,mut returned) = (0.,0.);
-    let above = |y: f64,x: f64| db_ratio(y / output[bin] - x / input[bin], 1.);
+    let (mut sent, mut returned) = (0., 0.);
+    let above = |y: f64, x: f64| db_ratio(y / output[bin] - x / input[bin], 1.);
 
     let mut usable = 0;
     let mut folds = Vec::new();
@@ -113,7 +113,7 @@ fn analyze_fold(
             if remove_input {
                 sent += input[k];
                 returned += output[k];
-                above(output[k],input[k])
+                above(output[k], input[k])
             } else {
                 db_ratio(output[k], output[bin])
             }
@@ -130,7 +130,7 @@ fn analyze_fold(
         candidate_total_db: if usable == 0 {
             Level::OutOfRange
         } else if remove_input {
-            above(returned,sent)
+            above(returned, sent)
         } else {
             db_ratio(powers.sqrt(), output[bin])
         },
