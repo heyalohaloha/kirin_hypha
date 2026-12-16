@@ -121,7 +121,7 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
           outputPresentationSamples, looping, auxiliaryClock, callbackNanos] = processClock;
     juce::ignoreUnused (looping, callbackNanos); // Used by the comparison paths below.
     lastPlaying.store (playing, std::memory_order_release); // POST pair lock reads this
-    const bool measurementIsolated = ! nonRealtimeMode && role == Role::Post && candidateMeasurementIsolated();
+    const bool measurementIsolated = role == Role::Post && candidateMeasurementIsolated();
     if (! signalFromNativeDouble && processSignalNative (buffer, processClock)) return;
     if (role == Role::Post)
     {
