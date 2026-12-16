@@ -118,8 +118,8 @@ void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>& buffer, ju
         ? *signalDoubleClock : readHostProcessClock();
     const auto [playing, hasPosition, clockSource, positionSamples, hasClockEnd, clockStartSamples, clockEndSamples,
           presentationSource, inputPresentationValid, inputPresentationSamples, outputPresentationValid,
-          outputPresentationSamples, looping, auxiliaryClock, callbackNanos] = processClock;
-    juce::ignoreUnused (looping, callbackNanos); // Used by the comparison paths below.
+          outputPresentationSamples, looping, auxiliaryClock, callbackNanos, vst3BlockTiming] = processClock;
+    juce::ignoreUnused (looping, callbackNanos, vst3BlockTiming); // Used by the comparison paths below.
     lastPlaying.store (playing, std::memory_order_release); // POST pair lock reads this
     const bool measurementIsolated = role == Role::Post && candidateMeasurementIsolated();
     if (! signalFromNativeDouble && processSignalNative (buffer, processClock)) return;
