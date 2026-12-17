@@ -43,9 +43,9 @@ with the same PRE selected. Choose **Save result** and save to a new **.hyphamea
 (which contains JSON). If you see **Cannot save this reading**, wait for a valid comparison.
 The time appears beside the button only when there is room.
 The file contains the three values for that 400 ms window, not the six-second graph or the
-audio. Hypha waits for you to choose where to save each result. After saving, choose
-**Open in Kirin OS**. If it does not open, in Kirin OS go to **Lens → Hypha → Open MEASURE result**
-and select the saved file.
+audio. Hypha waits for you to choose where to save each result. After a complete save, choose
+**Open in Kirin OS**. If it does not appear or does not open, in Kirin OS go to
+**Lens → Hypha → Open MEASURE result** and select the saved file.
 
 
 ### AUTO and SIGNAL
@@ -54,8 +54,8 @@ Stop DAW playback before starting a measurement. In POST, open **MEASURE** and s
 that feeds it. For **AUTO**, choose **AUTO MEASURE** when it is ready. When Hypha asks for confirmation,
 the button label can change to **Start measurement** or, for example, **Check -60 dBFS**.
 Check the level shown at each stage and make sure the master meter is silent before pressing it.
-In Logic Pro, AUTO and SIGNAL need macOS 14.2 or later; on an older macOS, **MEASURE** says so
-instead of asking you to change the buffer size.
+In Logic Pro, AUTO and SIGNAL need macOS 14.2 or later. On an older macOS, when Hypha reaches the
+buffer check, **MEASURE** names the OS instead of asking you to change the buffer size.
 
 You can read the results as they appear. **NOT MEASURED**, **BELOW FLOOR**, **OUT OF RANGE**,
 or **UNSETTLED** means there is no confirmed value for that item. AUTO continues with the next
@@ -64,7 +64,8 @@ The time to finish depends on what the signal does and whether AUTO adds measure
 
 When **Save result** is available for AUTO, it saves a **.hyphameasure** file (JSON)
 and a CSV with the same base name. **JSON saved. CSV could not be saved.** means only the
-JSON was written. After a successful save, use **Open in Kirin OS** or the Lens route above.
+JSON was written; **Open in Kirin OS** does not appear then, so use the Lens route above. After a
+complete save, use **Open in Kirin OS** or the Lens route above.
 
 For **SIGNAL**, choose a **PLAN**. **WAVE** and **Hz** offer only choices that work with the current
 plan and sample rate. If there is nothing to choose, the field shows the current value without

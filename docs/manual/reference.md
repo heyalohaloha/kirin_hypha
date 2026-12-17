@@ -101,10 +101,10 @@ Receiving or restoring settings never starts a role.
 
 ## Compare your mix with another app
 
-Use POST on your full mix in **2MIX**. APP needs macOS 14.2 or later, or Windows 11; on an
-older system Hypha says so when it cannot get audio from the app. Open **REFERENCE** (or **REF**
-in a narrow window), play your mix and the other app, then click **Choose an app** on the APP side
-(**Choose APP** in a narrow window) and choose the app.
+Use POST on your full mix in **2MIX**. APP needs macOS 14.2 or later, or Windows 11. On an
+older system, when APP cannot start or get audio from the app, Hypha names the OS it needs.
+Open **REFERENCE** (or **REF** in a narrow window), play your mix and the other app, then click
+**Choose an app** on the APP side (**Choose APP** in a narrow window) and choose the app.
 After selection, the APP side can show the app’s name. The ring advances only while both
 sides provide audio, for a total of about 10 seconds. If **▶** or **Waiting for input** is
 shown, resume playback on the indicated side.
