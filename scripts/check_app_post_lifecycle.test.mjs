@@ -731,7 +731,10 @@ test('explicit chooser asks the host main thread to yield to the helper bundle w
   // The user's choice yields synchronously on the host main thread before the worker starts the helper.
   const postApp = readFileSync(new URL('../juce_shell/src/PluginProcessorPostApp.cpp', import.meta.url), 'utf8');
   assert.match(postApp, /onPostAppControlThread\(\)[\s\S]*Action::choose \|\| action == Action::start \|\| action == Action::change\)\s+hypha::app_compare::yieldPostHelperActivationNow\(\);\s+#endif\s+const auto result = postAppPort->request\(action\);/);
-  assert.match(activation, /void yieldPostHelperActivationNow\(\) noexcept[\s\S]*\[NSThread isMainThread\]/);
+  const now = activation.slice(activation.indexOf('void yieldPostHelperActivationNow() noexcept'), activation.indexOf('void yieldPostHelperActivation() noexcept'));
+  assert.match(now, /@available\(macOS 14\.0, \*\)\)\s+if \(\[NSThread isMainThread\]\) yieldToHelperBundle\(\);/);
+  // Only where the helper sources are linked (the native test processor forces the APP macros without them).
+  assert.match(postApp, /defined \(__APPLE__\) && defined \(KIRIN_HYPHA_APP_REF_TRIAL\) \\\s+&& defined \(HYPHA_POST_APP_PRODUCT_SERVICE_TARGET\)[\s\S]*#if defined \(HYPHA_POST_APP_YIELD_ON_CHOICE\)/);
   // The worker never blocks on the host main thread (teardown joins this worker).
   assert.doesNotMatch(activation, /dispatch_semaphore_wait|dispatch_sync|DISPATCH_TIME_FOREVER/);
 });
