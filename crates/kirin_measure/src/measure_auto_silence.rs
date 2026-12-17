@@ -165,3 +165,7 @@ impl AutoSession {
         self.advance()
     }
 }
+
+#[cfg(test)]
+#[path = "measure_auto_silence_tests.rs"]
+mod tests;
