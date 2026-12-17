@@ -80,6 +80,10 @@ node scripts/build_hypha.mjs --release --init \
   --fix-rows release_state/fix-rows.json \
   --date YYYY-MM-DD
 
+# Lemon Squeezyを使わない公開（2026-12-17の利用者の決定から既定）では`--ls-state`を省く。
+# distribution（A5）はLSの状態を要らず、PKGだけをpkgutil・spctl・staplerで確かめ、
+# 候補の`release_state/<候補>/pkg-verification.json`に残す。公開後は`--until postrelease`まで。
+
 # planのみ。build / 署名 / CI / 公開 / HP変更は実行しない。
 node scripts/build_hypha.mjs --release --state release_state/hypha-release.json --dry-run
 

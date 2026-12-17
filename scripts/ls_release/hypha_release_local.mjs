@@ -270,26 +270,49 @@ export async function packageAll(state, run, { resumeStaple = false } = {}) {
   return verifyPackages(state);
 }
 
-export async function prepareLs(state, run) {
-  const file = state.inputs.lsState && resolveInput(state, state.inputs.lsState);
-  if (!file || !fs.existsSync(file)) throw new Checkpoint('Private LS product-target state required');
-  safeStatePath(state.root, file);
-  const ls = readJson(file);
+const DRY_RUN = 'scripts/ls_release/kirin_hypha_ls_dry_run.mjs';
+
+// The frozen PKG and the bundles it must install, as the Apple checks of the dry run read them.
+export function pkgVerificationTargets(state) {
   const pkgFile = artifactPaths(state)[0];
   const pkg = readJson(`${pkgFile}.json`);
-  if (ls.product?.version !== state.candidate.version || !ls.lemonSqueezy?.products?.length
-      || ls.lemonSqueezy.products.some(p => !p.productName || !p.productId)) {
-    throw new Checkpoint('LS state version/configured products are incomplete');
-  }
-  ls.artifacts = [{ label: 'Universal Installer', type: 'pkg', fileName: pkg.fileName, path: pkgFile,
-    ...Object.fromEntries(['size', 'sha512', 'sha256', 'lsDisplaySize'].map(k => [k, pkg[k]])) }];
-  ls.expectedPayloads = [...loadMacShipBundleManifest({ root: state.root }).bundles,
-    ...loadMacAaxBundleManifest({ root: state.root }).bundles].map(b => b.install_relative);
-  atomicJson(file, ls);
+  return { artifacts: [{ label: 'Universal Installer', type: 'pkg', fileName: pkg.fileName, path: pkgFile,
+    ...Object.fromEntries(['size', 'sha512', 'sha256', 'lsDisplaySize'].map(k => [k, pkg[k]])) }],
+  expectedPayloads: [...loadMacShipBundleManifest({ root: state.root }).bundles,
+    ...loadMacAaxBundleManifest({ root: state.root }).bundles].map(b => b.install_relative) };
+}
+
+// Without Lemon Squeezy (no --ls-state) the PKG is still verified with Apple's tools.
+export function pkgVerificationFile(state) {
+  return safeStatePath(state.root, path.join(path.dirname(state.inputs.hostsReport), 'pkg-verification.json'));
+}
+
+async function runAppleVerification(run, file, withoutLs) {
   try {
-    await run('node', ['scripts/ls_release/kirin_hypha_ls_dry_run.mjs', '--state', file, '--with-apple-verification'], { capture: true });
+    await run('node', [DRY_RUN, '--state', file, '--with-apple-verification',
+      ...(withoutLs ? ['--without-ls-targets'] : [])], { capture: true });
   } catch (error) {
     if (error.exitCode === 2) throw new Checkpoint('Apple online validation is unconfirmed; local verification remains retained');
     throw error;
   }
+}
+
+export async function prepareLs(state, run) {
+  if (!state.inputs.lsState) {
+    const file = pkgVerificationFile(state);
+    atomicJson(file, { schema: 'kirin-release-ls-state-v1', product: { version: state.candidate.version },
+      ...pkgVerificationTargets(state) });
+    return runAppleVerification(run, file, true);
+  }
+  const file = resolveInput(state, state.inputs.lsState);
+  if (!fs.existsSync(file)) throw new Checkpoint('Private LS product-target state required');
+  safeStatePath(state.root, file);
+  const ls = readJson(file);
+  if (ls.product?.version !== state.candidate.version || !ls.lemonSqueezy?.products?.length
+      || ls.lemonSqueezy.products.some(p => !p.productName || !p.productId)) {
+    throw new Checkpoint('LS state version/configured products are incomplete');
+  }
+  Object.assign(ls, pkgVerificationTargets(state));
+  atomicJson(file, ls);
+  return runAppleVerification(run, file, false);
 }
