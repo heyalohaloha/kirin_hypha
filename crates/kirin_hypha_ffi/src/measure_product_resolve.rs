@@ -35,10 +35,10 @@ impl Journey {
         cell: Cell,
         aligned: bool,
     ) -> Result<(FixedProgram, session::ResolvedRecipe), &'static str> {
+        use self::Cell::*;
+        use self::Family::*;
         use kirin_measure::measure_purpose_plan::imd::ImdDesignRecipe;
         use kirin_measure::measure_purpose_plan::stereo::StereoStimulusAxis as Axis;
-        use Cell::*;
-        use Family::*;
         // No channel controls, bypass runs, independent noise floors or
         // calibration may be inferred from the ordinal or a UI preset.
         let kind = match cell {

@@ -39,9 +39,11 @@ pub unsafe extern "C" fn kirin_hypha_signal_native_pre_end(
     epoch: u64,
     end: i64,
 ) {
-    if let Some(owner) = unsafe { owner.as_mut() } {
-        owner.note_native_pre_end(plan, preparation, pair, run, clock, epoch, end);
-    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let Some(owner) = unsafe { owner.as_mut() } {
+            owner.note_native_pre_end(plan, preparation, pair, run, clock, epoch, end);
+        }
+    }));
 }
 
 const PASSIVE: u8 = 0;

@@ -187,8 +187,8 @@ pub fn resolve_cell(
     seed: u64,
     ceiling_dbfs: f64,
 ) -> Result<ResolvedCell, ProbeError> {
-    use Family::*;
-    use ProbeError::*;
+    use self::Family::*;
+    use self::ProbeError::*;
     let rate = rate_hz;
     if !(8000..=384000).contains(&rate) {
         return Err(InvalidRate);

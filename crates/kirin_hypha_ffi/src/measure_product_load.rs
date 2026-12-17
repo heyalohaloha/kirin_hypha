@@ -204,19 +204,19 @@ pub(super) unsafe extern "C" fn kirin_hypha_product_load_window(
     out: *mut LoadSummary,
     bytes: u32,
 ) -> bool {
-    if stride as usize != size_of::<CallbackLoad>()
-        || bytes as usize != size_of::<LoadSummary>()
-        || count as usize > BLOCKS
-        || blocks.is_null()
-        || !blocks.is_aligned()
-        || owner.is_null()
-        || !owner.is_aligned()
-        || out.is_null()
-        || !out.is_aligned()
-    {
-        return false;
-    }
     catch_unwind(AssertUnwindSafe(|| {
+        if stride as usize != size_of::<CallbackLoad>()
+            || bytes as usize != size_of::<LoadSummary>()
+            || count as usize > BLOCKS
+            || blocks.is_null()
+            || !blocks.is_aligned()
+            || owner.is_null()
+            || !owner.is_aligned()
+            || out.is_null()
+            || !out.is_aligned()
+        {
+            return false;
+        }
         let Some(p) = (unsafe { &mut *owner }).product.as_mut() else {
             return false;
         };

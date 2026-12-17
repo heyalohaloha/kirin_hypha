@@ -68,7 +68,7 @@ pub(super) fn follow_up(
 }
 
 pub(super) fn initial(calibrated: bool) -> Vec<Cell> {
-    use Family::*;
+    use self::Family::*;
     let mut cells = vec![
         Cell::Single(Safety),
         Cell::Single(Sync),

@@ -139,7 +139,7 @@ pub fn compile_stimulus(plan: &ResolvedRecipe<'_>) -> Result<StimulusProgram, Pr
             }
         }
         Body::Stereo(axis) => {
-            use StereoStimulusAxis::*;
+            use self::StereoStimulusAxis::*;
             let basis = match axis {
                 Left | Right => StereoStimulusBasis::LeftRight,
                 Mid | Side => StereoStimulusBasis::MidSide,
@@ -242,7 +242,7 @@ pub fn compile_stimulus(plan: &ResolvedRecipe<'_>) -> Result<StimulusProgram, Pr
 impl ResolvedCell {
     /// Non-RT. Measure each body with its own timing reference, never promote permission.
     pub fn with_sync(mut self, rate: u32, ceiling_dbfs: f64) -> Result<Self, ProbeError> {
-        use ProbeError::*;
+        use self::ProbeError::*;
         let cap = amplitude(ceiling_dbfs)? as f32;
         let level = ceiling_dbfs.min(-60.);
         let prefix = compile_stimulus(&ResolvedRecipe {
@@ -312,7 +312,7 @@ mod tests {
     }
     #[test]
     fn left_right_mid_side_write_exact_channels() {
-        use StereoStimulusAxis::*;
+        use self::StereoStimulusAxis::*;
         let mut hashes = std::collections::BTreeSet::new();
         for axis in [Left, Right, Mid, Side] {
             let recipe = ResolvedRecipe {

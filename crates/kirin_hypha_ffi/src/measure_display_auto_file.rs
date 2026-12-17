@@ -81,28 +81,30 @@ pub(super) unsafe extern "C" fn kirin_hypha_auto_begin(
     name: *const u8,
     len: usize,
 ) {
-    with_owner(owner, |f| {
-        *f = AutoFile::default();
-        if run == 0 || name.is_null() || len > 1024 {
-            return None;
-        }
-        let time = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()?
-            .as_millis()
-            .try_into()
-            .ok()?;
-        let name = std::str::from_utf8(unsafe { std::slice::from_raw_parts(name, len) })
-            .ok()?
-            .to_owned();
-        *f = AutoFile {
-            time,
-            name,
-            run,
-            ..Default::default()
-        };
-        Some(())
-    });
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        with_owner(owner, |f| {
+            *f = AutoFile::default();
+            if run == 0 || name.is_null() || len > 1024 {
+                return None;
+            }
+            let time = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()?
+                .as_millis()
+                .try_into()
+                .ok()?;
+            let name = std::str::from_utf8(unsafe { std::slice::from_raw_parts(name, len) })
+                .ok()?
+                .to_owned();
+            *f = AutoFile {
+                time,
+                name,
+                run,
+                ..Default::default()
+            };
+            Some(())
+        });
+    }));
 }
 
 #[no_mangle]
@@ -117,27 +119,30 @@ pub(super) unsafe extern "C" fn kirin_hypha_auto_accept(
     take: u64,
     finished: u32,
 ) -> u8 {
-    if packet.is_null() {
-        return 0;
-    }
-    // Ownership transfers even if the display owner has already disappeared.
-    let (part, r) = *unsafe { Box::from_raw(packet.cast::<(Part, Receipt)>()) };
-    with_owner(owner, |f| {
-        if (
-            r.session,
-            r.ordinal,
-            r.stage_run,
-            r.plan_id,
-            r.pair_epoch,
-            r.last_take,
-            u32::from(r.finished),
-        ) != (session, ordinal, stage, plan, epoch, take, finished)
-        {
-            return None;
+    catch_unwind(AssertUnwindSafe(|| {
+        if packet.is_null() {
+            return 0;
         }
-        f.accept(part, r)?;
-        Some(1)
-    })
+        // Ownership transfers even if the display owner has already disappeared.
+        let (part, r) = *unsafe { Box::from_raw(packet.cast::<(Part, Receipt)>()) };
+        with_owner(owner, |f| {
+            if (
+                r.session,
+                r.ordinal,
+                r.stage_run,
+                r.plan_id,
+                r.pair_epoch,
+                r.last_take,
+                u32::from(r.finished),
+            ) != (session, ordinal, stage, plan, epoch, take, finished)
+            {
+                return None;
+            }
+            f.accept(part, r)?;
+            Some(1)
+        })
+    }))
+    .unwrap_or(0)
 }
 
 #[repr(C)]
@@ -205,14 +210,17 @@ pub(super) unsafe extern "C" fn kirin_hypha_auto_curves_begin(
     run: u64,
     stopped: u8,
 ) -> u8 {
-    with_owner(owner, |f| {
-        if stopped > 1 || f.token != 0 || !f.journal.as_ref()?.can_present(run, stopped == 1) {
-            return None;
-        }
-        f.curves.clear();
-        f.gathering = Some(stopped);
-        Some(1)
-    })
+    catch_unwind(AssertUnwindSafe(|| {
+        with_owner(owner, |f| {
+            if stopped > 1 || f.token != 0 || !f.journal.as_ref()?.can_present(run, stopped == 1) {
+                return None;
+            }
+            f.curves.clear();
+            f.gathering = Some(stopped);
+            Some(1)
+        })
+    }))
+    .unwrap_or(0)
 }
 #[repr(C)]
 pub(super) struct Series {
@@ -235,56 +243,59 @@ pub(super) unsafe extern "C" fn kirin_hypha_auto_curve(
     owner: *mut KirinMeasureDisplayOwner,
     raw: *const Series,
 ) -> u8 {
-    with_owner(owner, |f| {
-        // A rejected row voids this series batch. Restart rather than seal a prefix.
-        let phase = f.gathering.take()?;
-        let c = unsafe { raw.as_ref() }?;
-        if f.token != 0
-            || f.run != c.run
-            || !f.journal.as_ref()?.owns_curve(c.ordinal, c.plan, c.trial)
-            || c.bins.is_null()
-            || !(1..=16384).contains(&c.count)
-            || f.curves.len() >= 16384
-            || c.aligned > 1
-            || c.has_row > 1
-            || !c.row.is_finite()
-        {
-            return None;
-        }
-        let bins = unsafe { std::slice::from_raw_parts(c.bins, c.count) }
-            .iter()
-            .map(|b| unsafe { b.copy() })
-            .collect::<Option<Vec<_>>>()?;
-        let reference = unsafe { string(c.reference) }?;
-        let band = unsafe { string(c.band) }?;
-        let unit = unsafe { string(c.unit) }?;
-        if unit.is_empty() || !unit.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'%') {
-            return None;
-        }
-        let axis = *["Hz", "ms", "dBFS", "sample", "block", "index"].get(c.axis as usize)?;
-        f.curves.push(Curve {
-            ordinal: c.ordinal,
-            plan_id: c.plan,
-            trial: c.trial,
-            reference,
-            band,
-            delta_unit: bins
+    catch_unwind(AssertUnwindSafe(|| {
+        with_owner(owner, |f| {
+            // A rejected row voids this series batch. Restart rather than seal a prefix.
+            let phase = f.gathering.take()?;
+            let c = unsafe { raw.as_ref() }?;
+            if f.token != 0
+                || f.run != c.run
+                || !f.journal.as_ref()?.owns_curve(c.ordinal, c.plan, c.trial)
+                || c.bins.is_null()
+                || !(1..=16384).contains(&c.count)
+                || f.curves.len() >= 16384
+                || c.aligned > 1
+                || c.has_row > 1
+                || !c.row.is_finite()
+            {
+                return None;
+            }
+            let bins = unsafe { std::slice::from_raw_parts(c.bins, c.count) }
                 .iter()
-                .any(|b| b.delta.is_some())
-                .then(|| match unit.as_str() {
-                    "LUFS" => "LU".to_owned(),
-                    "dBFS" | "dBTP" => "dB".to_owned(),
-                    _ => unit.clone(),
-                }),
-            unit,
-            bins,
-            axis,
-            basis: if c.aligned == 1 { "aligned" } else { "raw" },
-            row: (c.has_row != 0).then_some(c.row),
-        });
-        f.gathering = Some(phase);
-        Some(1)
-    })
+                .map(|b| unsafe { b.copy() })
+                .collect::<Option<Vec<_>>>()?;
+            let reference = unsafe { string(c.reference) }?;
+            let band = unsafe { string(c.band) }?;
+            let unit = unsafe { string(c.unit) }?;
+            if unit.is_empty() || !unit.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'%') {
+                return None;
+            }
+            let axis = *["Hz", "ms", "dBFS", "sample", "block", "index"].get(c.axis as usize)?;
+            f.curves.push(Curve {
+                ordinal: c.ordinal,
+                plan_id: c.plan,
+                trial: c.trial,
+                reference,
+                band,
+                delta_unit: bins
+                    .iter()
+                    .any(|b| b.delta.is_some())
+                    .then(|| match unit.as_str() {
+                        "LUFS" => "LU".to_owned(),
+                        "dBFS" | "dBTP" => "dB".to_owned(),
+                        _ => unit.clone(),
+                    }),
+                unit,
+                bins,
+                axis,
+                basis: if c.aligned == 1 { "aligned" } else { "raw" },
+                row: (c.has_row != 0).then_some(c.row),
+            });
+            f.gathering = Some(phase);
+            Some(1)
+        })
+    }))
+    .unwrap_or(0)
 }
 #[no_mangle]
 pub(super) unsafe extern "C" fn kirin_hypha_auto_matches(
@@ -292,9 +303,12 @@ pub(super) unsafe extern "C" fn kirin_hypha_auto_matches(
     token: u64,
     run: u64,
 ) -> u8 {
-    with_owner(owner, |f| {
-        Some(u8::from(token != 0 && token == f.token && run == f.run))
-    })
+    catch_unwind(AssertUnwindSafe(|| {
+        with_owner(owner, |f| {
+            Some(u8::from(token != 0 && token == f.token && run == f.run))
+        })
+    }))
+    .unwrap_or(0)
 }
 
 #[no_mangle]
@@ -303,16 +317,19 @@ pub(super) unsafe extern "C" fn kirin_hypha_auto_seal(
     run: u64,
     stopped: u8,
 ) -> u64 {
-    with_owner(owner, |f| {
-        if stopped > 1 || f.token != 0 || !f.journal.as_ref()?.can_present(run, stopped == 1) {
-            return None;
-        }
-        if f.gathering.take() != Some(stopped) {
-            return None;
-        }
-        f.token = next_presentation_id()?;
-        Some(f.token)
-    })
+    catch_unwind(AssertUnwindSafe(|| {
+        with_owner(owner, |f| {
+            if stopped > 1 || f.token != 0 || !f.journal.as_ref()?.can_present(run, stopped == 1) {
+                return None;
+            }
+            if f.gathering.take() != Some(stopped) {
+                return None;
+            }
+            f.token = next_presentation_id()?;
+            Some(f.token)
+        })
+    }))
+    .unwrap_or(0)
 }
 type Writer = unsafe extern "C" fn(*mut c_void, *const u8, usize, *const u8, usize) -> u8;
 #[no_mangle]
@@ -322,24 +339,27 @@ pub(super) unsafe extern "C" fn kirin_hypha_measure_auto_write(
     callback: Option<Writer>,
     ctx: *mut c_void,
 ) -> u8 {
-    with_owner(owner, |f| {
-        let data = f.take(id)?;
-        let rc = unsafe {
-            callback?(
-                ctx,
-                data.json.as_ptr(),
-                data.json.len(),
-                data.csv.as_ptr(),
-                data.csv.len(),
-            )
-        };
-        // Match the C write-result codes. A callback's generic failure is not a stale request.
-        Some(match rc {
-            1 => 1, // both written
-            3 => 3, // JSON written, CSV not written
-            _ => 2, // neither written
+    catch_unwind(AssertUnwindSafe(|| {
+        with_owner(owner, |f| {
+            let data = f.take(id)?;
+            let rc = unsafe {
+                callback?(
+                    ctx,
+                    data.json.as_ptr(),
+                    data.json.len(),
+                    data.csv.as_ptr(),
+                    data.csv.len(),
+                )
+            };
+            // Match the C write-result codes. A callback's generic failure is not a stale request.
+            Some(match rc {
+                1 => 1, // both written
+                3 => 3, // JSON written, CSV not written
+                _ => 2, // neither written
+            })
         })
-    })
+    }))
+    .unwrap_or(0)
 }
 
 #[cfg(test)]

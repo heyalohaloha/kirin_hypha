@@ -10,9 +10,12 @@ use super::*;
 pub unsafe extern "C" fn kirin_hypha_product_marker_changed(
     owner: *const KirinSignalTrialOwner,
 ) -> bool {
-    (unsafe { owner.as_ref() })
-        .and_then(|o| o.product.as_ref())
-        .is_some_and(|p| p.phase.origin.changed)
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        (unsafe { owner.as_ref() })
+            .and_then(|o| o.product.as_ref())
+            .is_some_and(|p| p.phase.origin.changed)
+    }))
+    .unwrap_or(false)
 }
 
 /// # Safety
@@ -20,14 +23,17 @@ pub unsafe extern "C" fn kirin_hypha_product_marker_changed(
 /// requests a separate action. Only the owning POST service may call.
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_product_waiting(owner: *const KirinSignalTrialOwner) -> bool {
-    let Some(o) = (unsafe { owner.as_ref() }) else {
-        return false;
-    };
-    !o.control.stopped
-        && o.product
-            .as_ref()
-            .and_then(|p| p.phase.pending_body.as_ref())
-            .is_some_and(|(_, _, t)| t.elapsed() < Duration::from_secs(180))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(o) = (unsafe { owner.as_ref() }) else {
+            return false;
+        };
+        !o.control.stopped
+            && o.product
+                .as_ref()
+                .and_then(|p| p.phase.pending_body.as_ref())
+                .is_some_and(|(_, _, t)| t.elapsed() < Duration::from_secs(180))
+    }))
+    .unwrap_or(false)
 }
 
 /// # Safety
@@ -38,16 +44,19 @@ pub unsafe extern "C" fn kirin_hypha_product_stage(
     ordinal: *mut u8,
     limit: *mut i16,
 ) -> bool {
-    if ordinal.is_null() || limit.is_null() || !limit.is_aligned() {
-        return false;
-    }
-    let Some(data) = (unsafe { owner.as_ref() }).and_then(|o| o.product.as_ref()) else {
-        return false;
-    };
-    let trial = data.binding.trial();
-    unsafe {
-        ordinal.write(trial.ordinal);
-        limit.write(trial.peak_cdbfs);
-    }
-    true
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ordinal.is_null() || limit.is_null() || !limit.is_aligned() {
+            return false;
+        }
+        let Some(data) = (unsafe { owner.as_ref() }).and_then(|o| o.product.as_ref()) else {
+            return false;
+        };
+        let trial = data.binding.trial();
+        unsafe {
+            ordinal.write(trial.ordinal);
+            limit.write(trial.peak_cdbfs);
+        }
+        true
+    }))
+    .unwrap_or(false)
 }

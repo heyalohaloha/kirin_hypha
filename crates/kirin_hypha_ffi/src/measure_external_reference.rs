@@ -206,7 +206,7 @@ pub(super) fn qualified_pair(
     let p = kind
         .prepare(rate, main.source().len().try_into().ok()?, peak)
         .ok()?;
-    use imd::ImdStimulus::*;
+    use self::imd::ImdStimulus::*;
     for (x, stim) in takes
         .iter()
         .zip([BothCarriers, LowerOnly, UpperOnly, BothCarriers])

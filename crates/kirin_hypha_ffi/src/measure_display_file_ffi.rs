@@ -344,10 +344,13 @@ mod auto_tests {
         b: *const u8,
         m: usize,
     ) -> u8 {
-        let out = unsafe { &mut *p.cast::<Output>() };
-        out.0 = unsafe { std::slice::from_raw_parts(a, n) }.to_vec();
-        out.1 = unsafe { std::slice::from_raw_parts(b, m) }.to_vec();
-        1
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let out = unsafe { &mut *p.cast::<Output>() };
+            out.0 = unsafe { std::slice::from_raw_parts(a, n) }.to_vec();
+            out.1 = unsafe { std::slice::from_raw_parts(b, m) }.to_vec();
+            1
+        }))
+        .unwrap_or(0)
     }
     unsafe extern "C" fn partial(
         _: *mut c_void,
@@ -356,7 +359,7 @@ mod auto_tests {
         _: *const u8,
         _: usize,
     ) -> u8 {
-        3
+        std::panic::catch_unwind(|| 3).unwrap_or(0)
     }
     #[test]
     fn auto_file_is_bound_to_the_first_press_and_one_confirmed_write() {

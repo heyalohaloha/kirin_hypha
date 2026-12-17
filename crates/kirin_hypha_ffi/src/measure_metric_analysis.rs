@@ -55,7 +55,7 @@ pub(in super::super) fn analyse(
         }
         consistent_pilot_takes([a.pilot, b.pilot, c.pilot]).ok()
     };
-    use MetricPlan::*;
+    use self::MetricPlan::*;
     match recipe.metric {
         Sync if n == 4096 && takes.iter().all(|x| x.plan.interval == (0..4096)) => {
             repeated().map(|lag_samples| Reading::Sync { lag_samples })

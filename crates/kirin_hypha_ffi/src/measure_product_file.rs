@@ -248,22 +248,20 @@ fn metrics(p: &ResultPoint) -> Vec<Metric> {
 #[no_mangle]
 unsafe extern "C" fn kirin_hypha_auto_take_part(owner: *mut KirinSignalTrialOwner) -> *mut c_void {
     catch_unwind(AssertUnwindSafe(|| {
-        let capture = unsafe { owner.as_mut() }?.product.as_mut()?;
-        capture
-            .phase
-            .file_part
-            .take()
-            .map(|p| Box::into_raw(p).cast())
+        unsafe { owner.as_mut() }
+            .and_then(|o| o.product.as_mut())
+            .and_then(|capture| capture.phase.file_part.take())
+            .map_or(ptr::null_mut(), |p| Box::into_raw(p).cast())
     }))
-    .ok()
-    .flatten()
-    .unwrap_or(ptr::null_mut())
+    .unwrap_or(std::ptr::null_mut())
 }
 #[no_mangle]
 unsafe extern "C" fn kirin_hypha_auto_free_part(p: *mut c_void) {
-    if !p.is_null() {
-        drop(unsafe { Box::from_raw(p.cast::<(Part, Receipt)>()) });
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !p.is_null() {
+            drop(unsafe { Box::from_raw(p.cast::<(Part, Receipt)>()) });
+        }
+    }));
 }
 
 #[cfg(test)]

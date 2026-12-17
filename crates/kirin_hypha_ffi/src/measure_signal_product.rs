@@ -203,10 +203,10 @@ pub unsafe extern "C" fn kirin_hypha_product_prepare_diagnostic_v1(
     qualified_repeat: u8,
     diagnostic: *mut u8,
 ) -> *mut KirinSignalTrialOwner {
-    if bytes as usize != size_of::<Prepared>() || spec.is_null() || !spec.is_aligned() {
-        return ptr::null_mut();
-    }
     catch_unwind(AssertUnwindSafe(|| {
+        if bytes as usize != size_of::<Prepared>() || spec.is_null() || !spec.is_aligned() {
+            return ptr::null_mut();
+        }
         let spec = unsafe { &*spec };
         let plan = match automatic {
             0 if request_size as usize == size_of::<program::Descriptor>()
@@ -246,7 +246,7 @@ pub unsafe extern "C" fn kirin_hypha_product_prepare_diagnostic_v1(
         }
         Box::into_raw(trial)
     }))
-    .unwrap_or(ptr::null_mut())
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// # Safety
@@ -428,14 +428,14 @@ pub unsafe extern "C" fn kirin_hypha_product_next(
     observation: u8,
     body_press: u64,
 ) -> *mut KirinSignalTrialOwner {
-    if bytes as usize != size_of::<Prepared>()
-        || spec.is_null()
-        || !spec.is_aligned()
-        || owner.is_null()
-    {
-        return ptr::null_mut();
-    }
     catch_unwind(AssertUnwindSafe(|| {
+        if bytes as usize != size_of::<Prepared>()
+            || spec.is_null()
+            || !spec.is_aligned()
+            || owner.is_null()
+        {
+            return ptr::null_mut();
+        }
         if unsafe { super::native::kirin_hypha_signal_trial_reclaimed(owner) } == 0 {
             return ptr::null_mut();
         }
@@ -447,7 +447,7 @@ pub unsafe extern "C" fn kirin_hypha_product_next(
         )
         .map_or(ptr::null_mut(), Box::into_raw)
     }))
-    .unwrap_or(ptr::null_mut())
+    .unwrap_or(std::ptr::null_mut())
 }
 
 #[cfg(test)]

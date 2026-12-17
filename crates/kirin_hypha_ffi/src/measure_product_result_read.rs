@@ -147,19 +147,18 @@ pub unsafe extern "C" fn kirin_hypha_product_result(
     point: *mut ResultPoint,
     bytes: u32,
 ) -> u8 {
-    if point.is_null()
-        || !point.is_aligned()
-        || bytes as usize != std::mem::size_of::<ResultPoint>()
-    {
-        return 0;
-    }
-    let Some(p) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        read_result(unsafe { owner.as_ref() }?)
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if point.is_null()
+            || !point.is_aligned()
+            || bytes as usize != std::mem::size_of::<ResultPoint>()
+        {
+            return 0;
+        }
+        let Some(p) = (unsafe { owner.as_ref() }).and_then(read_result) else {
+            return 0;
+        };
+        unsafe { point.write(p) };
+        1
     }))
-    .ok()
-    .flatten() else {
-        return 0;
-    };
-    unsafe { point.write(p) };
-    1
+    .unwrap_or(0)
 }
