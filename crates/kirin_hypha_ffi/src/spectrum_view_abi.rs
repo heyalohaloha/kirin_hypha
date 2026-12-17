@@ -17,6 +17,10 @@ pub extern "C" fn kirin_hypha_spectrum_band_trust(
     shape: bool,
     shape_valid: bool,
 ) -> u8 {
+    std::panic::catch_unwind(|| band_trust(pre_dbfs, post_dbfs, shape, shape_valid)).unwrap_or(0)
+}
+
+fn band_trust(pre_dbfs: f32, post_dbfs: f32, shape: bool, shape_valid: bool) -> u8 {
     use kirin_measure::spectrum::SPECTRUM_DISPLAY_FLOOR_END_DBFS;
     if !pre_dbfs.is_finite() || !post_dbfs.is_finite() || (shape && !shape_valid) {
         return 0;

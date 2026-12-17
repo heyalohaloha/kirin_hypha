@@ -322,11 +322,11 @@ mod tests {
         ] {
             assert!(body.contains(required), "candidate menu missing {required}");
         }
+        let labels = include_str!("../../juce_shell/src/HyphaPairLabels.h");
         assert!(
-            include_str!("../../juce_shell/src/HyphaPairLabels.h").contains("duplicates > 1")
-                && include_str!("../../juce_shell/src/HyphaPairLabels.h")
-                    .contains("candidate.instanceId.substring (0, 8)"),
-            "unnamed PREs must remain independently selectable by an exact-id fallback label"
+            labels.contains("if (other.instanceId == candidate.instanceId) shownNumber = equal;")
+                && labels.contains("if (equal > 1 && shownNumber > 0) label += \" (#\""),
+            "same-named PREs need a list number tied to the exact instance id"
         );
         assert!(!body.contains("c.name == currentPairName"));
         for required in [
