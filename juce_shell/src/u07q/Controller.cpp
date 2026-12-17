@@ -209,12 +209,21 @@ bool Controller::attach (signal_measure::NativeCallback& callback, Run& run)
     return true;
 }
 
+const char* Controller::startBlock() const noexcept
+{
+    const auto* run = self.assigned.get();
+    const auto tick = now();
+    if (! run || started || run->failed.load()) return "U07Q: No current start offer";
+    if (! run->ready) return "U07Q: Waiting for PRE and POST";
+    if (! run->clock.closed.load()) return "U07Q: Waiting for a matching stopped clock";
+    if (! run->a.witnessed (tick, run->expected[post].rate)) return "U07Q: Waiting for quiet at A";
+    if (! run->b.witnessed (tick, run->expected[post].rate)) return "U07Q: Waiting for quiet at B";
+    return nullptr;
+}
+
 bool Controller::ready() const noexcept
 {
-    auto* run = self.assigned.get();
-    const auto tick = now();
-    return run && run->ready && ! started && ! run->failed.load() && run->clock.closed.load() != 0
-        && run->a.witnessed (tick, run->expected[post].rate) && run->b.witnessed (tick, run->expected[post].rate);
+    return startBlock() == nullptr;
 }
 
 bool Controller::start (KirinHyphaProcessorBase& processor, signal_measure::NativeCallback& callback, Word seq)

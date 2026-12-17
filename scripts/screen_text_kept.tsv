@@ -199,3 +199,6 @@ BLOCKED AU RECORDING OR BYPASS	AUTO reason code; MeasureLayout.h maps it to Japa
 BLOCKED AU CLOCK PENDING	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
 BLOCKED AU INITIALISING	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
 BLOCKED BUFFER SOURCE	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
+U07Q | Interrupted	U07Q status prefix compared with startsWith; the shown sentence is the full Controller.cpp message
+U07Q | Publication failed	U07Q status prefix compared with startsWith; the shown sentence is the full Controller.cpp message
+U07Q | Prepared	U07Q status prefix compared with startsWith; the shown sentence is the full Controller.cpp message

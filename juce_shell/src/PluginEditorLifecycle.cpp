@@ -223,8 +223,19 @@ void KirinHyphaEditor::timerCallback()
         if (status.isEmpty())
         {
            #if defined (KIRIN_HYPHA_U07Q)
-            status = generation == 0 ? juce::String ("Prepare SIGNAL in the menu")
-                                     : processorRef.qualification.status();
+            status = processorRef.qualification.status();
+            if (! ready && status.startsWith ("U07Q | Prepared"))
+            {
+                if (const auto* reason = processorRef.qualification.startBlock())
+                    status = hypha::i18n::tr (reason);
+                else if ((processorRef.outputStates() & ~hypha::output_owner::bit (hypha::output_owner::State::signalMeasure)) != 0)
+                    status = hypha::i18n::tr ("End the current audition first");
+                else
+                    status = hypha::i18n::tr ("U07Q: Waiting for start control");
+            }
+            else if (generation == 0 && ! status.startsWith ("U07Q | Publication failed")
+                                     && ! status.startsWith ("U07Q | Interrupted"))
+                status = "Prepare SIGNAL in the menu";
            #else
             status = generation == 0 ? hypha::measure_face::MeasureLayout::blockText ("BLOCKED ADMISSION")
                                      : ready ? "Press Start to send a test signal"

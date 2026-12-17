@@ -18,6 +18,7 @@ public:
     void service (KirinHyphaProcessorBase&, signal_measure::NativeCallback&);
     juce::String action (KirinHyphaProcessorBase&, int);
     juce::String status() const { return message; }
+    const char* startBlock() const noexcept; // Control thread; explanation only.
     bool ready() const noexcept;
     bool start (KirinHyphaProcessorBase&, signal_measure::NativeCallback&, Word);
     void stop() noexcept

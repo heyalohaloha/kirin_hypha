@@ -385,9 +385,11 @@ impl LocalWatchDisplay {
                     watch_path,
                     owner,
                     &self.metadata,
-                    self.signal_word.as_ref(),
-                    self.tracker.as_ref(),
-                    self.audition_active.as_ref(),
+                    fast_vu::Sources {
+                        signal: self.signal_word.as_ref(),
+                        tracker: self.tracker.as_ref(),
+                        audition: self.audition_active.as_ref(),
+                    },
                     saved.is_ok()
                         && next.is_some()
                         && !offline

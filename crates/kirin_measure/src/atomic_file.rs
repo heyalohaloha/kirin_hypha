@@ -31,6 +31,21 @@ pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_bytes_atomic_inspect(path, bytes, false, |_| Ok(()))
 }
 
+/// Watch sidecar only: recheck the revocable route immediately before rename.
+pub(crate) fn write_bytes_atomic_if(
+    path: &Path,
+    bytes: &[u8],
+    still_owned: impl Fn() -> bool,
+) -> io::Result<()> {
+    write_bytes_atomic_inspect(path, bytes, false, |_| {
+        if still_owned() {
+            Ok(())
+        } else {
+            Err(io::ErrorKind::Interrupted.into())
+        }
+    })
+}
+
 /// Record takes: also sync the bytes before the rename and the directory after it (best effort).
 pub(crate) fn write_bytes_atomic_durable(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_bytes_atomic_inspect(path, bytes, true, |_| Ok(()))
