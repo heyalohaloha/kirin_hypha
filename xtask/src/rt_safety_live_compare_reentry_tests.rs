@@ -144,8 +144,8 @@ fn live_action_boundary_separates_old_history_from_new_success_faults() {
     }
     let editor = include_str!("../../juce_shell/src/PluginEditorLiveCompare.cpp");
     let refresh = function_body(editor, "bool KirinHyphaEditor::refreshLiveCompare");
-    assert!(refresh.contains("return newFault"));
-    assert!(refresh.contains("monitorLiveCompareOffset (status, now) || newFault"));
+    assert!(refresh.contains("const bool unconfirmed = monitorLiveCompareOffset (status, now);"));
+    assert!(refresh.contains("return newFault;") && !refresh.contains("unconfirmed || newFault")); // B-1657
     assert!(refresh.contains("followLiveCompare (status, now);"));
     assert!(refresh.contains("if (newFault) liveCompareAuto.on = false"));
     let apply = function_body(editor, "void KirinHyphaEditor::applyLiveCompareChoice");
