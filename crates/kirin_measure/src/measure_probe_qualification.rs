@@ -154,8 +154,23 @@ pub fn qualification_pair(
         .strip_prefix("Windows ")
         .is_some_and(|s| !s.trim().is_empty());
     let candidate = match (format.wrapper, host.executable) {
-        (Wrapper::Au, "Logic Pro") => mac,
+        (Wrapper::Au, "Logic Pro" | "Studio Pro") => mac,
+        (Wrapper::Au | Wrapper::Vst3, "Live") => mac,
         (Wrapper::Vst3, "REAPER" | "reaper") => mac || win,
+        (Wrapper::Vst3, name)
+            if ["Studio Pro", "Studio One"]
+                .iter()
+                .any(|expected| name.eq_ignore_ascii_case(expected)) =>
+        {
+            mac || win
+        }
+        (Wrapper::Vst3, name)
+            if ["Sonar", "Cakewalk"]
+                .iter()
+                .any(|expected| name.eq_ignore_ascii_case(expected)) =>
+        {
+            win
+        }
         // The Windows executable contains its major number. Membership
         // never relaxes the complete name/version pin checked below.
         (Wrapper::Vst3, name) if win => name.strip_prefix("Cubase").is_some_and(|suffix| {
