@@ -343,8 +343,12 @@
                 && watch.contains("Under **TIME**, TRACK and 2MIX each offer **HISTORY / RUN / SHARP / LIVE**")
                 && !watch.contains("**TIME**, DRUM")
                 && watch.contains("Only the visible optional analyzer runs")
-                && watch.contains("two POST instances may own slots")
-                && watch.contains("a third identifies the owners and waits"),
+                // ANALYSIS_SLOT_COUNT (crates/kirin_measure/src/analysis_lease.rs) is 8.
+                && watch.contains("up to eight can run at once")
+                && watch.contains("When all eight slots are busy, the next view shows ANALYSIS IN USE")
+                && watch.contains("starts by itself once a slot frees")
+                && !watch.contains("a third identifies the owners")
+                && !watch.contains("two POST instances may own slots"),
             "manual Watch mode must connect its grid description to the current FREQ/TIME analysis routes"
         );
     }
