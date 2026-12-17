@@ -30,9 +30,12 @@ pub unsafe extern "C" fn kirin_hypha_watch_chain_ab(
         let Some(engine) = (unsafe { handle.as_ref() }) else {
             return;
         };
-        let p = (size == std::mem::size_of::<KirinWatchChainAbV1>())
-            .then(|| unsafe { packet.as_ref() })
-            .flatten()
+        let view = if size == std::mem::size_of::<KirinWatchChainAbV1>() {
+            unsafe { packet.as_ref() }
+        } else {
+            None
+        };
+        let p = view
             .filter(|p| {
                 p.reserved == [0; 2]
                     && p.availability <= 3

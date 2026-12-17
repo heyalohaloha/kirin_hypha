@@ -127,6 +127,8 @@ mod external;
 #[path = "measure_tone_group.rs"]
 mod tone_group;
 pub(super) use analysis::{analyse, metric_gain};
+// Boxing would add a heap allocation per reading; readings are moved once, not copied.
+#[allow(clippy::large_enum_variant)]
 pub enum Reading {
     Excess(Option<external::Excess>),
     Quiet(Option<([f64; 3], harmonics::HarmonicFloor)>),
@@ -176,7 +178,7 @@ fn double(x: &[f32]) -> Vec<f64> {
 }
 
 fn envelope(signal: &[f32], n: usize) -> Option<Vec<f64>> {
-    if n == 0 || signal.len() % n != 0 {
+    if n == 0 || !signal.len().is_multiple_of(n) {
         return None;
     }
     Some(
@@ -292,11 +294,7 @@ fn group_matrix(
         {
             return None;
         }
-        let observed = t
-            .stereo_post
-            .chunks_exact(2)
-            .map(|pair| [pair[0], pair[1]])
-            .collect::<Vec<_>>();
+        let observed = t.stereo_post.as_chunks::<2>().0.to_vec();
         raw.push((source, observed, t.id()));
     }
     let passes = [0usize, 1].map(|i| stereo::StereoCapturedPass {
@@ -422,7 +420,10 @@ fn quiet_reference(t: &VerifiedTake, rate: u32) -> Option<usize> {
 
 fn static_window(t: &VerifiedTake) -> Option<(StaticStepReadback, usize)> {
     let rate = t.sealed.sample_rate_hz();
-    if rate % 100 != 0 || t.source().len() != rate as usize || t.post.len() != rate as usize {
+    if !rate.is_multiple_of(100)
+        || t.source().len() != rate as usize
+        || t.post.len() != rate as usize
+    {
         return None;
     }
     let quiet = quiet_reference(t, rate)?;

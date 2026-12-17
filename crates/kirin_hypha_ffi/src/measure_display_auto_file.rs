@@ -349,13 +349,13 @@ pub(super) unsafe fn sample_curve(owner: *mut KirinMeasureDisplayOwner, trial: u
             x: 1.,
             value: [0., 4., 0., 0., 0.],
             mask: 34,
-            reason: b"\0".as_ptr().cast(),
+            reason: c"".as_ptr(),
         },
         FileBin {
             x: 2.,
             value: [0.; 5],
             mask: 0,
-            reason: b"NO COHERENCE\0".as_ptr().cast(),
+            reason: c"NO COHERENCE".as_ptr(),
         },
     ];
     let input = Series {
@@ -364,9 +364,9 @@ pub(super) unsafe fn sample_curve(owner: *mut KirinMeasureDisplayOwner, trial: u
         trial,
         ordinal: 2,
         axis: 5,
-        reference: b"RAW\0".as_ptr().cast(),
-        band: b"SYNC\0".as_ptr().cast(),
-        unit: b"samples\0".as_ptr().cast(),
+        reference: c"RAW".as_ptr(),
+        band: c"SYNC".as_ptr(),
+        unit: c"samples".as_ptr(),
         bins: bins.as_ptr(),
         count: 2,
         row: 0.,

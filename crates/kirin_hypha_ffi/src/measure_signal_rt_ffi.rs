@@ -22,8 +22,12 @@ pub struct KirinSignalPostRt {
     pub(crate) port: SignalAudioPort<PreparedSignalPost>,
     pub(crate) binding: ProbeRunBinding,
 }
-// Sole non-RT owner of the authenticated PRE receipt queue. This does not
-// arm, revoke, or release either callback.
+/// Sole non-RT owner of the authenticated PRE receipt queue. This does not
+/// arm, revoke, or release either callback.
+///
+/// # Safety
+/// `owner` is null or a live trial owner that is not yet destroyed and that
+/// no other thread borrows during this call (it is accessed as `&mut`).
 #[no_mangle]
 pub unsafe extern "C" fn kirin_hypha_signal_native_pre_end(
     owner: *mut super::trial::KirinSignalTrialOwner,

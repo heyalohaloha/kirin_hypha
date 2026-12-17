@@ -61,10 +61,7 @@ pub(super) fn observe(
             a.noise_floor_dbfs = Some(tone::Level::ObservedDb(20. * f.residual_rms.log10()));
             match (a.thdn_db, z.thd_plus_noise?) {
                 (tone::Level::ObservedDb(v), harmonics::DistortionDbc::Observed(y))
-                    if (v - y).abs() <= 1e-6 =>
-                {
-                    ()
-                }
+                    if (v - y).abs() <= 1e-6 => {}
                 (_, harmonics::DistortionDbc::AtMost(_)) => a.thdn_db = tone::Level::BelowFloor,
                 (tone::Level::BelowFloor, _) => (),
                 _ => return None,

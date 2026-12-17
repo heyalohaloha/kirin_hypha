@@ -139,7 +139,7 @@ fn rms_trace(t: &VerifiedTake, rate: u32) -> Option<Box<[[f64; 4]; 32]>> {
     Some(trace)
 }
 pub(super) fn observe(takes: &[VerifiedTake], rate: u32) -> Option<ObservedTiming> {
-    if takes.len() != 3 || rate % 100 != 0 {
+    if takes.len() != 3 || !rate.is_multiple_of(100) {
         return None;
     }
     let stimulus =

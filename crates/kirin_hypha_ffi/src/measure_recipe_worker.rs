@@ -91,6 +91,7 @@ pub struct VerifiedTake {
     pilot: PilotTake,
 }
 impl VerifiedTake {
+    #[allow(clippy::too_many_arguments)] // Independent proofs the seal cross-checks.
     pub fn seal(
         recipe: &AnalysisRecipe<'_>,
         index: usize,

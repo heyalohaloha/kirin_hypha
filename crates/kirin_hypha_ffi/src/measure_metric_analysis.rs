@@ -277,7 +277,7 @@ pub(in super::super) fn analyse(
             }
             let observe =
                 |i: usize| history_observation(&takes[i], recipe.recipe_id.get().into(), bin);
-            for group in takes.chunks_exact(3) {
+            for group in takes.as_chunks::<3>().0 {
                 consistent_pilot_takes([group[0].pilot, group[1].pilot, group[2].pilot]).ok()?;
                 if group.iter().any(|x| x.plan.digest != group[0].plan.digest) {
                     return None;

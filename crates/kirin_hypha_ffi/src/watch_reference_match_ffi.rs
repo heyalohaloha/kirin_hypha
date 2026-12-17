@@ -79,27 +79,29 @@ unsafe fn decode_reference_match(
     packet: *const KirinWatchReferenceMatchV1,
     size: usize,
 ) -> Option<ReferenceMatchInput> {
-    (size == size_of::<KirinWatchReferenceMatchV1>() && aligned(packet))
-        .then(|| unsafe { packet.as_ref() })
-        .flatten()
-        .filter(|p| {
-            p.reserved == [0; 3]
-                && p.match_state <= 6
-                && p.lower_state <= 2
-                && p.handoff_source <= 2
-                && p.handoff_phase <= 3
-        })
-        .map(|p| ReferenceMatchInput {
-            revision: p.revision,
-            role: p.role,
-            match_state: p.match_state,
-            lower_state: p.lower_state,
-            handoff_source: p.handoff_source,
-            handoff_phase: p.handoff_phase,
-            handoff_attempt: p.handoff_attempt,
-            gain: p.gain,
-            peak_shortfall: p.peak_shortfall,
-            range_shortfall: p.range_shortfall,
-            attenuation: p.attenuation,
-        })
+    let view = if size == size_of::<KirinWatchReferenceMatchV1>() && aligned(packet) {
+        unsafe { packet.as_ref() }
+    } else {
+        None
+    };
+    view.filter(|p| {
+        p.reserved == [0; 3]
+            && p.match_state <= 6
+            && p.lower_state <= 2
+            && p.handoff_source <= 2
+            && p.handoff_phase <= 3
+    })
+    .map(|p| ReferenceMatchInput {
+        revision: p.revision,
+        role: p.role,
+        match_state: p.match_state,
+        lower_state: p.lower_state,
+        handoff_source: p.handoff_source,
+        handoff_phase: p.handoff_phase,
+        handoff_attempt: p.handoff_attempt,
+        gain: p.gain,
+        peak_shortfall: p.peak_shortfall,
+        range_shortfall: p.range_shortfall,
+        attenuation: p.attenuation,
+    })
 }

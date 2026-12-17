@@ -63,18 +63,15 @@ pub(crate) fn validate_record_parent(root: &Path, parent: &Path) -> io::Result<(
 }
 
 fn is_direct_record_directory(meta: &fs::Metadata) -> bool {
-    if !meta.file_type().is_dir() {
-        return false;
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+        meta.file_type().is_dir() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
     }
     #[cfg(not(windows))]
     {
-        true
+        meta.file_type().is_dir()
     }
 }
 

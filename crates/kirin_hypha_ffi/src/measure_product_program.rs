@@ -135,7 +135,7 @@ impl Descriptor {
             }
             (2, wave, 1) => {
                 let quantum = (rate + 5) / 10;
-                if frames < quantum * 4 || frames % quantum != 0 {
+                if frames < quantum * 4 || !frames.is_multiple_of(quantum) {
                     return None;
                 }
                 let probe = match wave {

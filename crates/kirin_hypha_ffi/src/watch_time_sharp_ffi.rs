@@ -25,17 +25,19 @@ pub unsafe extern "C" fn kirin_hypha_watch_time_sharp(
         };
         let live = engine.heartbeat_live() && !engine.is_recording();
         if needle_mode {
-            let data = live
-                .then(|| unsafe { needle.as_ref() })
-                .flatten()
-                .map(|p| SharpNeedle {
-                    reference_revision: p.reference_revision,
-                    cue_zero_acum: p.cue_zero_acum,
-                    needle_delta_acum: p
-                        .needle_delta_acum
-                        .is_finite()
-                        .then_some(p.needle_delta_acum),
-                });
+            let view = if live {
+                unsafe { needle.as_ref() }
+            } else {
+                None
+            };
+            let data = view.map(|p| SharpNeedle {
+                reference_revision: p.reference_revision,
+                cue_zero_acum: p.cue_zero_acum,
+                needle_delta_acum: p
+                    .needle_delta_acum
+                    .is_finite()
+                    .then_some(p.needle_delta_acum),
+            });
             engine.watch_share.observe_sharp_needle(data);
             return;
         }

@@ -17,6 +17,8 @@ use kirin_measure::{
 mod file;
 use kirin_measure::measure_auto_inventory::session::bundle::file::{Part, Receipt};
 
+// Boxing would allocate at each stage handoff; the schedule is moved by mem::replace, not copied.
+#[allow(clippy::large_enum_variant)]
 pub(super) enum Schedule {
     Safety(Option<FixedProgram>),
     Body(Series),
@@ -292,6 +294,7 @@ impl ProductCapture {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // Each part of the handed-off route is moved in exactly once.
 pub(super) fn build_capture(
     spec: Prepared,
     admission: ApprovedProbeRoute,

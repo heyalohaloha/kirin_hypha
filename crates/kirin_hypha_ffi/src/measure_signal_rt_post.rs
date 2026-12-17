@@ -418,7 +418,7 @@ pub fn apply_post_block<Sample: ProbeOutputSample>(
                 .checked_sub(1)
                 .filter(|lag| *lag <= old * 2)
                 .map_or(u64::from(rate) * 2, |lag| {
-                    (lag * u64::from(rate) + old - 1) / old
+                    (lag * u64::from(rate)).div_ceil(old)
                 });
             let settled = confirmed.is_some_and(|(_, _, start, end)| {
                 end.saturating_sub(start) >= i64::from(rate) + lag as i64

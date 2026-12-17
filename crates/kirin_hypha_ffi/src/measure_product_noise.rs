@@ -96,7 +96,7 @@ impl QuietInput {
             *self = Self::default();
             return;
         };
-        if c.position < 0 || rate < 8_000 || rate % 10 != 0 {
+        if c.position < 0 || rate < 8_000 || !rate.is_multiple_of(10) {
             *self = Self::default();
             return;
         }
@@ -196,7 +196,7 @@ impl QuietInput {
             || self.rate != rate
             || post.rate != rate
             || rate < 8_000
-            || rate % 10 != 0
+            || !rate.is_multiple_of(10)
         {
             return None;
         }

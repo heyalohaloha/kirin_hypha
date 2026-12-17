@@ -34,9 +34,12 @@ pub unsafe extern "C" fn kirin_hypha_watch_reference_version_state(
         let Some(engine) = (unsafe { handle.as_ref() }) else {
             return;
         };
-        let input = (size == size_of::<KirinWatchReferenceVersionStateV1>() && aligned(packet))
-            .then(|| unsafe { packet.as_ref() })
-            .flatten()
+        let view = if size == size_of::<KirinWatchReferenceVersionStateV1>() && aligned(packet) {
+            unsafe { packet.as_ref() }
+        } else {
+            None
+        };
+        let input = view
             .filter(|p| {
                 p.reserved == 0
                     && p.selection <= 2

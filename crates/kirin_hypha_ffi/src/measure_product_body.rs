@@ -129,6 +129,7 @@ pub(super) struct Series {
 }
 
 impl Series {
+    #[allow(clippy::too_many_arguments)] // Separate proofs of one press, checked together.
     pub(super) fn begin(
         program: FixedProgram,
         p: Prepared,
@@ -249,7 +250,7 @@ impl Series {
         {
             return None;
         }
-        if steps != 0 && steps % 3 == 0 {
+        if steps != 0 && steps.is_multiple_of(3) {
             self.repeat.retire();
             self.repeat = ProbeRepeatSeries::after_safety(self.safety, &self.stages, route)?;
         }

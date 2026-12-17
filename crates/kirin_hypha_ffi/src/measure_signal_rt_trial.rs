@@ -39,6 +39,7 @@ impl SignalTrialParts {
     /// All allocations are off the Audio Thread. Both roles share the same
     /// admission and one physical output receipt channel, not two callbacks'
     /// guesses about the same host. Unknown/unproven hosts have no admission.
+    #[allow(clippy::too_many_arguments)] // Each admission part is moved in once.
     pub fn prepare(
         admission: Arc<ApprovedProbeRoute>,
         binding: ProbeRunBinding,
@@ -98,6 +99,7 @@ impl SignalTrialParts {
 }
 
 impl KirinSignalTrialOwner {
+    #[allow(clippy::too_many_arguments)] // Mirrors the flat C ABI receipt fields one-to-one.
     pub(super) fn note_native_pre_end(
         &mut self,
         plan: u64,

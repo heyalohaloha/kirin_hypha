@@ -200,7 +200,7 @@ pub(super) fn harmonics(
                 }
                 row[0] += f64::from(1u32 << i);
                 row[2 + i] = db;
-                if peak.map_or(true, |x| db > x.0) {
+                if peak.is_none_or(|x| db > x.0) {
                     peak = Some((db, i + 2, hz));
                 }
             }
