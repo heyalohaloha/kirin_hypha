@@ -23,7 +23,7 @@ const Entry entries[] = {
     { "PARTIAL NO STEREO FLOOR", u8"一部欠測：左右ノイズ床不明" },
     { "PARTIAL NEED MATCHED AXIS", u8"一部欠測：測定軸が不揃い" },
     { "PARTIAL NO INDEPENDENT FLOOR", u8"一部欠測：独立ノイズ床不明" },
-    { "PARTIAL NEED PINK", u8"一部欠測：ピンク要測定" },
+    { "PARTIAL NEED PINK", u8"一部欠測：要ピンク" },
     { "PARTIAL NO RESOLVED TRANSITION", u8"一部欠測：変化点を確認できません" },
     { "PARTIAL NO STABLE BURST", u8"一部欠測：短い音の結果不明" },
     { "PARTIAL NO STABLE STEP", u8"一部欠測：段階音の結果不明" },

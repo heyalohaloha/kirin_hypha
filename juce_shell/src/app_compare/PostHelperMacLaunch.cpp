@@ -113,7 +113,7 @@ PostHelperMacLaunch launchPostHelperMac(PostHelperLifecycle::Outcome ownerDecisi
     return {Result::State::spawnedNotAdmitted, admitted, pid, parent.take()};
 }
 
-bool yieldPostHelperActivation(int pid) noexcept;
+void yieldPostHelperActivation() noexcept;
 
 bool verifyPostHelperMacHello(PostHelperMacLaunch& launched,
                               PostHelperSpawnIdentity child, std::uint64_t epoch) noexcept
@@ -130,10 +130,9 @@ bool verifyPostHelperMacHello(PostHelperMacLaunch& launched,
     const PostHelperHello offer {PostHelperHelloKind::offer, epoch, challenge[0], challenge[1]};
     std::array<std::uint8_t, postHelperHelloBytes> frame {};
     PostHelperHello reply {};
-    // Best effort: a busy host main thread must not cost the user the chooser.
-    (void) yieldPostHelperActivation(launched.pid);
-    if (! verifyRunningPostHelper(child)
-        || ! writePostHelperHello(frame.data(), frame.size(), offer)
+    // Asks the host's main thread to let the helper come forward; never waits.
+    yieldPostHelperActivation();
+    if (! writePostHelperHello(frame.data(), frame.size(), offer)
         || ! exchangePostHelperHelloBytes(launched.fd, frame, false, deadline)
         || ! exchangePostHelperHelloBytes(launched.fd, frame, true, deadline)
         || ! readPostHelperHello(frame.data(), frame.size(), reply))

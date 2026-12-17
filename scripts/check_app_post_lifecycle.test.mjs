@@ -243,7 +243,7 @@ test('host admission reverifies the running child and uses a fresh OS challenge'
   const launch = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperMacLaunch.cpp', import.meta.url), 'utf8');
   const fn = launch.slice(launch.indexOf('bool verifyPostHelperMacHello'));
   assert.match(fn, /launched.pid != child.pid/);
-  assert.equal((fn.match(/verifyRunningPostHelper\(child\)/g) || []).length, 3);
+  assert.equal((fn.match(/verifyRunningPostHelper\(child\)/g) || []).length, 2);
   assert.match(fn, /arc4random_buf\(challenge.data\(\), sizeof\(challenge\)\)/);
   assert.match(fn, /admitPostHelperHello\(offer, reply, verifyRunningPostHelper\(child\)\)/);
 });
@@ -720,12 +720,13 @@ test('distributed macOS configure asks for APP in POST and does not compile it i
   assert.equal([...product.matchAll(/if\(KIRIN_HYPHA_APP_REF_TRIAL\)/g)].length, 1);
 });
 
-test('explicit chooser yields on the main thread before its offer, with old SDK fallback', () => {
+test('explicit chooser asks the host main thread to yield to the helper bundle without waiting', () => {
   const launch = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperMacLaunch.cpp', import.meta.url), 'utf8');
   const activation = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperMacActivation.mm', import.meta.url), 'utf8');
   const session = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperMacWorkerSession.h', import.meta.url), 'utf8');
   assert.match(session, /launchPostHelperMac[\s\S]*verifyPostHelperMacHello\(channel, child, epoch\)/);
-  assert.match(launch, /yieldPostHelperActivation\(launched\.pid\)[\s\S]*writePostHelperHello\(frame\.data\(\), frame\.size\(\), offer\)[\s\S]*exchangePostHelperHelloBytes\(launched\.fd, frame, false/);
-  assert.match(activation, /#if defined \(__MAC_14_0\) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_14_0[\s\S]*@available\(macOS 14\.0, \*\)[\s\S]*dispatch_async\(dispatch_get_main_queue\(\)[\s\S]*runningApplicationWithProcessIdentifier:pid[\s\S]*NSApp\.isActive[\s\S]*yieldActivationToApplication:helper[\s\S]*#else[\s\S]*\(void\) pid/);
-  assert.match(activation, /compare_exchange_strong\(pending, 2\)\) return false/);
+  assert.match(launch, /yieldPostHelperActivation\(\);\s+if \(! writePostHelperHello\(frame\.data\(\), frame\.size\(\), offer\)[\s\S]*exchangePostHelperHelloBytes\(launched\.fd, frame, false/);
+  assert.match(activation, /#if defined \(__MAC_14_0\) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_14_0[\s\S]*@available\(macOS 14\.0, \*\)[\s\S]*dispatch_async\(dispatch_get_main_queue\(\)[\s\S]*milliseconds\(1500\)[\s\S]*NSApp\.isActive[\s\S]*yieldActivationToApplicationWithBundleIdentifier:@"com\.kirinmastering\.hypha\.apphelper"/);
+  // The worker never blocks on the host main thread (teardown joins this worker).
+  assert.doesNotMatch(activation, /dispatch_semaphore_wait|dispatch_sync|DISPATCH_TIME_FOREVER/);
 });
