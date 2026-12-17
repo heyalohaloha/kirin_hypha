@@ -207,7 +207,7 @@ private:
                 owner.selectResult (*point);
         }
     } resultSurface { *this };
-    // Product families are fixed technical identifiers in both languages.
+    // Family identifiers stay fixed; the SIGNAL labels are localized on layout.
     struct FamilyTab final : juce::TextButton
     {
         explicit FamilyTab (const juce::String& text) : juce::TextButton (text) {}

@@ -72,6 +72,9 @@ struct MeasureLayout
     }
     static juce::String displayFamily (juce::String name)
     {
+        const auto key = "SIGNAL family: " + name;
+        const auto localized = i18n::tr (key);
+        if (localized != key) return localized;
         return name.replace ("LEVEL x FREQ", juce::String::fromUTF8 (u8"LEVEL × FREQ"));
     }
     MeasureLayout inventory (std::size_t rows) const

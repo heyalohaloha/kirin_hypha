@@ -127,6 +127,9 @@
             const auto& plans = measurement.signal.plans;
             const bool offered = std::any_of (plans.begin(), plans.end(),
                 [name] (const auto& item) { return item.usable() && ! item.passive() && item.family == name; });
+            const auto display = measure_face::MeasureLayout::displayFamily (name);
+            if (button->getButtonText() != display) button->setButtonText (display);
+            button->setTitle (display);
             button->context = presentationContext();
             button->setToggleState (selectedSignal().family == name, juce::dontSendNotification);
             unavailable::set (*button, offered && ! selectedSignal().locked,

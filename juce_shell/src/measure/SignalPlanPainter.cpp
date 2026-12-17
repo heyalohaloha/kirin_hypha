@@ -31,7 +31,7 @@ void paintSignal (juce::Graphics& g, const presentation::Context& c, const Signa
     auto top = layout.header;
     if (! s.usable())
     {
-        label (g, c, "SIGNAL PLAN", top, gold, 15);
+        label (g, c, i18n::tr ("SIGNAL PLAN"), top, gold, 15);
         g.setColour (juce::Colour (0xffc9bba8));
         g.setFont (labelFont (labelFont (c, typography::TextRole::action), 14.f));
         for (int i = 0; i < 8; ++i)
