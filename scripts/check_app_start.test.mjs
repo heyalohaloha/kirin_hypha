@@ -31,7 +31,8 @@ test('each terminal APP error has its own short Japanese explanation', () => {
   const messages = new Set();
   for (const reason of ['permission', 'closed', 'helperExited', 'deadline', 'protectedAudio',
                         'captureUnavailable', 'owner', 'startFailure', 'level', 'noSignal']) {
-    const key = entry.match(new RegExp('case Reason::' + reason + ': return hypha::i18n::tr \\("([^"]+)"\\)'))?.[1];
+    const key = entry.match(new RegExp('case Reason::' + reason
+      + ': return (?:app_compare::appCaptureOsSupported\\(\\) \\? )?hypha::i18n::tr \\("([^"]+)"\\)'))?.[1];
     assert.ok(key, reason);
     const row = catalog.split('\n').find(line => line.includes('"' + key + '"'));
     const japanese = row?.match(/u8"([^"]+)"/)?.[1];
@@ -40,6 +41,31 @@ test('each terminal APP error has its own short Japanese explanation', () => {
   }
   assert.equal(messages.size, 10);
   assert.match(entry, /case Reason::none:[\s\S]*break;[\s\S]*tr \("Choose an app to compare."\)/);
+});
+
+test('an APP failure on an OS older than APP needs says which OS, not only that it failed', () => {
+  // The plug-in installs on macOS 12 and Windows 10, but APP needs macOS 14.2
+  // process taps or Windows process loopback (Build 20348, Windows 11).
+  const entry = read('src/HyphaReferenceAppEntry.h');
+  const os = read('src/app_compare/AppCompareOsSupport.h');
+  const catalog = read('src/HyphaJapaneseReference.cpp');
+  for (const reason of ['helperExited', 'deadline', 'startFailure', 'captureUnavailable'])
+    assert.match(entry, new RegExp('case Reason::' + reason
+      + ': return app_compare::appCaptureOsSupported\\(\\) \\? hypha::i18n::tr \\("[^"]+"\\) : app_compare::appCaptureOsReason\\(\\);'));
+  assert.match(os, /__builtin_available \(macOS 14\.2, \*\)\) return true;/);
+  assert.match(os, /getOperatingSystemType\(\) >= juce::SystemStats::Windows11/);
+  for (const key of ['APP needs macOS 14.2 or later.', 'APP needs Windows 11.']) {
+    assert.match(os, new RegExp('tr \\("' + key.replace(/\./g, '\\.') + '"\\)'));
+    const row = catalog.split('\n').find(line => line.includes('"' + key + '"'));
+    const japanese = row?.match(/u8"([^"]+)"/)?.[1];
+    assert.ok(japanese && japanese.length <= 24, key);
+  }
+  // On an older OS the unavailable face keeps only the reason: choosing again cannot help.
+  assert.match(entry, /if \(! app_compare::appCaptureOsSupported\(\) \|\| \(why != Reason::closed[\s\S]*?\)\) return message \(app.getTooltip\(\)\);/);
+  // The OS check only explains a failure; it never blocks a capture attempt.
+  const uses = entry.split('\n').filter(line => line.includes('appCaptureOsSupported'));
+  assert.equal(uses.length, 5);
+  assert.ok(uses.every(line => !/setEnabled|request|onClick|Action::/.test(line)));
 });
 
 test('only the current verified choice auto-starts; its transient label is a tooltip', () => {
@@ -73,7 +99,8 @@ test('a pending return proof survives side selection and also guards a source ch
 test('after a successful selection the hidden picker keeps servicing Start and Close', () => {
   assert.match(helper('HelperProductChooserOwner.h'), /s.reported = s.selection.reportSelection/);
   const receiver = helper('HelperProductAppReceiver.h');
-  assert.match(receiver, /while \(hiddenAfterChoice \|\| window.isVisible\)[\s\S]*! hiddenAfterChoice && ! window.isVisible[\s\S]*lifetime.service\(\)[\s\S]*lifetime.selectionReported\(\)[\s\S]*hiddenAfterChoice = true;\s*\[window orderOut:nil\]/);
+  assert.match(receiver, /while \(hiddenAfterChoice \|\| window.isVisible\)[\s\S]*! hiddenAfterChoice && ! window.isVisible[\s\S]*lifetime.service\(\)[\s\S]*lifetime.selectionReported\(\)[\s\S]*hiddenAfterChoice = true;\s*hidePicker\(\);/);
+  assert.match(receiver, /const auto hidePicker = \[&\] \{[\s\S]*\[window orderOut:nil\];/);
 });
 
 test('product Start measures verified pairs off the callback before publishing a safe gain', () => {

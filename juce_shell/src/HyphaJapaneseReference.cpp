@@ -74,6 +74,8 @@ const Entry entries[] = {
     { "Comparison timed out.", u8"時間切れです。もう一度選んでください。" },
     { "Comparison could not start.", u8"比較を開始できませんでした。" },
     { "Cannot get audio from the app.", u8"アプリの音を取得できません。" },
+    { "APP needs macOS 14.2 or later.", u8"APPはmacOS 14.2以降で使えます。" },
+    { "APP needs Windows 11.", u8"APPはWindows 11で使えます。" },
     { "Cannot safely match the levels.", u8"安全な音量で合わせられません。" },
     { "No audio source is available. Play the app on this computer and try again.", u8"アプリを開いて選び直してください。" },
     { "No audio from the selected app. Check whether it is playing here or on another device.", u8"選んだアプリの音が届いていません。別の端末ではなく、このパソコンで再生しているか確認してください。" },

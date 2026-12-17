@@ -3,6 +3,7 @@
 #include "HyphaLanguage.h"
 #include "HyphaTextButton.h"
 #include "HyphaTheme.h"
+#include "app_compare/AppCompareOsSupport.h"
 #include "app_compare/PostAppIcon.h"
 #include "app_compare/PostHelperRefControl.h"
 #include <algorithm>
@@ -67,16 +68,14 @@ public:
                 case Reason::permission: return hypha::i18n::tr ("Audio capture is not allowed.");
                 case Reason::protectedAudio: return hypha::i18n::tr ("Protected audio cannot be compared.");
                 case Reason::closed: return hypha::i18n::tr ("The selected app closed.");
-                case Reason::helperExited: return hypha::i18n::tr ("The helper app quit.");
-                case Reason::deadline: return hypha::i18n::tr ("Comparison timed out.");
-                case Reason::startFailure: return hypha::i18n::tr ("Comparison could not start.");
-                case Reason::captureUnavailable: return hypha::i18n::tr ("Cannot get audio from the app.");
+                case Reason::helperExited: return app_compare::appCaptureOsSupported() ? hypha::i18n::tr ("The helper app quit.") : app_compare::appCaptureOsReason();
+                case Reason::deadline: return app_compare::appCaptureOsSupported() ? hypha::i18n::tr ("Comparison timed out.") : app_compare::appCaptureOsReason();
+                case Reason::startFailure: return app_compare::appCaptureOsSupported() ? hypha::i18n::tr ("Comparison could not start.") : app_compare::appCaptureOsReason();
+                case Reason::captureUnavailable: return app_compare::appCaptureOsSupported() ? hypha::i18n::tr ("Cannot get audio from the app.") : app_compare::appCaptureOsReason();
                 case Reason::level: return hypha::i18n::tr ("Cannot safely match the levels.");
                 case Reason::noSignal: return hypha::i18n::tr ("No audio source is available. Play the app on this computer and try again.");
                 case Reason::owner: return hypha::i18n::tr ("Comparison was interrupted.");
-                case Reason::none:
-                case Reason::returned:
-                case Reason::stopped: break;
+                case Reason::none: case Reason::returned: case Reason::stopped: break;
             }
             if (state.phase == Phase::idle) return hypha::i18n::tr ("Choose an app to compare.");
             const auto current = selectedAppName();
@@ -174,8 +173,8 @@ public:
             // Retiring a route clears its choice. Never suggest that a previous
             // name, playback position or level can be used to resume it.
             const auto why = state.reason;
-            if (why != Reason::closed && why != Reason::captureUnavailable && why != Reason::helperExited
-                && why != Reason::startFailure && why != Reason::owner) return message (app.getTooltip());
+            if (! app_compare::appCaptureOsSupported() || (why != Reason::closed && why != Reason::captureUnavailable
+                && why != Reason::helperExited && why != Reason::startFailure && why != Reason::owner)) return message (app.getTooltip());
             const auto step = tr (why == Reason::closed ? "Reopen the app and choose it with !." : "Press ! to choose the app again.");
             if (area.getHeight() < int (heading + label + 4.f)) return message (step);
             auto block = area.withSizeKeepingCentre (area.getWidth(), int (heading + label + (wide ? 24 : 6)));

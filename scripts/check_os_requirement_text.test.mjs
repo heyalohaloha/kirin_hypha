@@ -1,0 +1,23 @@
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const read = file => readFileSync(new URL('../juce_shell/src/' + file, import.meta.url), 'utf8');
+
+// The plug-in installs on macOS 12, but Logic AU and native Pro Tools read the
+// device buffer for AUTO and SIGNAL through a macOS 14.2 API. An older macOS
+// must hear that, not a request to change a DAW buffer size it cannot fix.
+test('AUTO and SIGNAL on a macOS older than 14.2 name the OS, not the buffer', () => {
+  const controller = read('signal/ProductController.cpp');
+  const buffer = read('signal/HostBuffer.cpp');
+  const layout = read('measure/MeasureLayout.h');
+  const japanese = read('HyphaJapaneseObservatory.cpp');
+  assert.match(buffer, /"Logic Pro"[\s\S]*__builtin_available \(macOS 14\.2, \*\)\) return coreAudioDevice/);
+  assert.match(controller, /reason = "BLOCKED BUFFER";\s*#if JUCE_MAC[\s\S]*__builtin_available \(macOS 14\.2, \*\)\) \{\}\s*else if \(\(h\.wrapper == 1 && juce::String::fromUTF8 \(h\.executable\)\.startsWith \("Logic Pro"\)\)[\s\S]*h\.wrapper == 3 && juce::String::fromUTF8 \(h\.executable\) == "Pro Tools"\)\) reason = "BLOCKED OS";\s*#endif\s*(?:\/\/[^\n]*\n\s*)*#if JUCE_WINDOWS/);
+  // The OS reason must be chosen before the buffer read, which returns early.
+  assert.ok(controller.indexOf('reason = "BLOCKED OS"') < controller.indexOf('readHostBuffer (h, nativeHostContext.reaper)'));
+  const english = 'AUTO and SIGNAL here need macOS 14.2 or later';
+  assert.match(layout, new RegExp('if \\(code == "BLOCKED OS"\\) return "' + english.replace(/\./g, '\\.') + '";'));
+  const row = japanese.split('\n').find(line => line.includes('"' + english + '"'));
+  assert.match(row ?? '', /u8"このDAWのAUTOとSIGNALはmacOS 14\.2以降で使えます"/);
+});

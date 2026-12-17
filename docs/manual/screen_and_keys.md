@@ -54,6 +54,8 @@ Stop DAW playback before starting a measurement. In POST, open **MEASURE** and s
 that feeds it. For **AUTO**, choose **AUTO MEASURE** when it is ready. When Hypha asks for confirmation,
 the button label can change to **Start measurement** or, for example, **Check -60 dBFS**.
 Check the level shown at each stage and make sure the master meter is silent before pressing it.
+In Logic Pro, AUTO and SIGNAL need macOS 14.2 or later; on an older macOS, **MEASURE** says so
+instead of asking you to change the buffer size.
 
 You can read the results as they appear. **NOT MEASURED**, **BELOW FLOOR**, **OUT OF RANGE**,
 or **UNSETTLED** means there is no confirmed value for that item. AUTO continues with the next

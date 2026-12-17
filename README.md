@@ -294,6 +294,8 @@ Reference libraries and Version Blind require a Kirin OS license. APP compares l
 - macOS 12 or later (Apple Silicon and Intel)
 - Windows 10 or 11, 64-bit
 - A VST3-compatible DAW, an Audio Unit-compatible DAW on macOS, or Pro Tools for AAX
+- APP (comparing your mix with another app): macOS 14.2 or later, or Windows 11
+- AUTO and SIGNAL in Logic Pro: macOS 14.2 or later
 
 macOS delivers signed, notarized PRE/POST AU, VST3 and AAX plug-ins as Universal binaries. Windows
 delivers PRE/POST VST3 and AAX x64 in an Authenticode-signed installer. The AAX plug-ins use Native

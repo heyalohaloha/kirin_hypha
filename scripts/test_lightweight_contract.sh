@@ -55,6 +55,7 @@ run bash scripts/test_source_line_budget.sh
 run bash scripts/check_source_line_budget.sh
 # Tests wait for notifications or follow audio time; short sleeps only shrink (CI stretches them).
 run node --test scripts/check_test_sleep_budget.test.mjs
+run node --test scripts/check_app_start.test.mjs scripts/check_os_requirement_text.test.mjs
 run node scripts/check_test_sleep_budget.mjs
 run node --test scripts/check_perf_budget.test.mjs
 run node scripts/check_perf_budget.mjs
