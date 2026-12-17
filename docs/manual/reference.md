@@ -119,8 +119,8 @@ If that limit leaves the app more than 0.5 dB quieter, **Level match** shows the
 An orange dot beside **APP** indicates that Hypha is limiting the level.
 If a later passage exceeds the matched target by more than 10 LU over three seconds, Hypha reduces only the excess. It also catches sudden peaks without stopping playback, then restores the level gradually.
 
-If you change the app’s volume yourself, Hypha can show **App volume changed** and
-**Reselect to rematch**. If the app is being heard and direct playback is confirmed, it
+On Windows, if you change the app’s volume yourself, Hypha can show **App volume changed**
+and **Reselect to rematch**. If the app is being heard and direct playback is confirmed, it
 shows **App sound is also playing directly** instead. Reselect the app to match again.
 Do not read either notice as the normal **Matched** state.
 

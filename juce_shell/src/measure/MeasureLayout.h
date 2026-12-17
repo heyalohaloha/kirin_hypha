@@ -38,7 +38,7 @@ struct MeasureLayout
     {
         if (code == "BLOCKED HOST") return "Check the DAW connection";
         if (code == "BLOCKED BUFFER") return "Check the DAW buffer size";
-        if (code == "BLOCKED OS") return "AUTO and SIGNAL here need macOS 14.2 or later";
+        if (code == "BLOCKED OS") return "AUTO and SIGNAL need macOS 14.2 or later";
         if (code == "BLOCKED IDENTITY") return "Check the PRE and POST versions";
         if (code == "BLOCKED PAIR") return "Select a PRE to pair with POST";
         if (code == "BLOCKED PLAN") return "Select the measurement plan again";

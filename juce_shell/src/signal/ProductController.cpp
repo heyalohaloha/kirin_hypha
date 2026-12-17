@@ -82,7 +82,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
         // Logic AU and native Pro Tools read the device buffer through macOS 14.2
         // API (signal/HostBuffer.cpp). On an older macOS, never ask for a buffer change.
         if (__builtin_available (macOS 14.2, *)) {}
-        else if ((h.wrapper == 1 && juce::String::fromUTF8 (h.executable).startsWith ("Logic Pro"))
+        else if ((h.wrapper == 1 && (juce::String::fromUTF8 (h.executable) == "Logic Pro" || juce::String::fromUTF8 (h.executable) == "Logic Pro X"))
                  || (h.wrapper == 3 && juce::String::fromUTF8 (h.executable) == "Pro Tools")) reason = "BLOCKED OS";
        #endif
        #if JUCE_WINDOWS

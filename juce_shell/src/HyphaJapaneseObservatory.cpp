@@ -129,7 +129,7 @@ const Entry entries[] = {
     { "Play through PRE and POST together", u8"同じ区間をPREとPOSTに通して再生してください" },
     { "Check the DAW connection", u8"DAWとの接続を確認してください" },
     { "Check the DAW buffer size", u8"DAWのバッファ設定を確認してください" },
-    { "AUTO and SIGNAL here need macOS 14.2 or later", u8"このDAWのAUTOとSIGNALはmacOS 14.2以降で使えます" },
+    { "AUTO and SIGNAL need macOS 14.2 or later", u8"AUTO・SIGNALはmacOS 14.2以降" },
     { "Check the PRE and POST versions", u8"PREとPOSTの版を確認してください" },
     { "Select a PRE to pair with POST", u8"POSTでPREを選んでください" },
     { "Select the measurement plan again", u8"測定計画を選び直してください" },
