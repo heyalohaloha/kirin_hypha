@@ -46,6 +46,9 @@ fn process_block_calls_only_rt_safe_ffi_surface() {
             "kirin_hypha_w5_covers_pre",
             "kirin_hypha_set_signal_state",
             "kirin_hypha_push_paired_analysis",
+            // B-11483 fast VU: fixed-size atomic load/store only (HN 182 RT review).
+            "kirin_hypha_watch_vu_wanted",
+            "kirin_hypha_watch_vu_publish",
         ]
         .map(str::to_string),
     );

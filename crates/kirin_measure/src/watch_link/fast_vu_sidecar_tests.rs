@@ -5,7 +5,7 @@ use std::time::UNIX_EPOCH;
 const BEGIN_NS: u64 = 1_000_000_000;
 static TEST_CLOCK: AtomicU64 = AtomicU64::new(BEGIN_NS);
 extern "C" fn test_clock() -> u64 {
-    TEST_CLOCK.load(SeqCst)
+    std::panic::catch_unwind(|| TEST_CLOCK.load(SeqCst)).unwrap_or(0)
 }
 
 fn bound(owner: &str, dir: &Path, checked: Instant) -> Route {
