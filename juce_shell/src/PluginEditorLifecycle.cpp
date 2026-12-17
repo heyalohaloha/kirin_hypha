@@ -118,6 +118,19 @@ void KirinHyphaEditor::timerCallback()
     // A visible detached editor is also used by native hosts/tests before its peer is attached.
     // Once attached, ancestor visibility and minimisation are part of the showing contract.
     const auto showing = isVisible() && (getPeer() == nullptr || isShowing());
+   #if defined (KIRIN_HYPHA_U07Q)
+    if (showing && qualificationControls.getParentComponent() == nullptr)
+    {
+        qualificationControls.bind (isPost, [this] (int item)
+        {
+            if (isVisible() && (getPeer() == nullptr || isShowing()) && ! informationBlockedByBlind())
+                showActionNotice (processorRef.qualification.action (processorRef, item));
+        });
+        addChildComponent (qualificationControls);
+        resizeGrip.toFront (false);
+    }
+    qualificationControls.setVisible (showing && ! informationBlockedByBlind());
+   #endif
     if (!showing)
     {
         // A retained editor keeps its explicitly chosen local TIME width while hidden.
@@ -276,6 +289,9 @@ void KirinHyphaEditor::timerCallback()
         processorRef.stageWatchPreNeedle (watchWindowId, open ? &needle : nullptr);
     }
     syncLanguage();
+   #if defined (KIRIN_HYPHA_U07Q)
+    qualificationControls.refreshLanguage();
+   #endif
     observatoryView.setMeterMaterial (hypha::MeterMaterialPreference::shared().material());
     refreshAppearance();
     commitEditorSizeStateIfSettled (false);

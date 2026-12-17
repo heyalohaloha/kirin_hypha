@@ -1,14 +1,11 @@
 #pragma once
 #include "HyphaKirinPopupMenu.h"
 #include "HyphaLocalBlindReturnIntent.h"
-
 #include <memory>
 #include <array>
 #include <limits>
 #include <vector>
-
 #include <juce_audio_processors/juce_audio_processors.h>
-
 #include "PluginProcessor.h"
 #include "HyphaOutputOwnershipText.h"
 #include "HyphaAfterTailWait.h"
@@ -35,7 +32,9 @@
 #include "appearance/AppearanceService.h"
 #include "update/UpdateChecker.h"
 #include "HyphaPostEditorComponents.h"
-
+#if defined (KIRIN_HYPHA_U07Q)
+ #include "u07q/EditorControls.h"
+#endif
 // B-054: full UI rebuild to egui parity (crates/hypha_pre/editor.rs + hypha_post/editor.rs +
 // hypha_gui). 300×200 mycelium-textured panel. No measurement logic lives here (R-12 / R-22):
 // the editor only formats values the Rust engine produces. palette.rs is the colour source of
@@ -49,7 +48,6 @@ class KirinHyphaEditor : public juce::AudioProcessorEditor,
 public:
     explicit KirinHyphaEditor (KirinHyphaProcessorBase&);
     ~KirinHyphaEditor() override;
-
     void paint (juce::Graphics&) override;
     void resized() override;
     void visibilityChanged() override;
@@ -346,7 +344,9 @@ private:
     const bool isPost;
     juce::Component scaleRoot;
     hypha::observatory::View observatoryView;
-
+#if defined (KIRIN_HYPHA_U07Q)
+    hypha::u07q::EditorControls qualificationControls;
+#endif
     hypha::MyceliumBackground bg;
     hypha::StatusLed          led;
     hypha::EditableName       nameField;                  // PRE name / POST exact-pair selector

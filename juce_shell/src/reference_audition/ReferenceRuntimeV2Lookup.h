@@ -47,4 +47,5 @@ namespace hypha::reference_audition::v2_lookup
         whole.loopEnabled = false;
         whole.label = "Full song";
         return whole;
+    }
 }

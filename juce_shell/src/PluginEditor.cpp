@@ -238,18 +238,15 @@ juce::String KirinHyphaEditor::instanceId8() const
 {
     return processorRef.instanceId().substring (0, 8);
 }
-
 void KirinHyphaEditor::paint (juce::Graphics& g)
 {
     bg.draw (g, getLocalBounds()); // mycelium PNG over BG (R-12: pure chrome)
-
     g.setColour (COL_NORMAL);
     g.setFont (hypha::labelFont (hypha::presentation::forEditor (getWidth(), getHeight()),
                                  hypha::typography::TextRole::shellTitle));
     hypha::text_style::drawText (g, isPost ? ui::postTitle : ui::preTitle,
                 titleArea,
                 juce::Justification::centredLeft);
-
     // Spectrum page changes only this separator to its cool accent; meter pages keep flora.
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     g.setColour (analysisPage != AnalysisPage::meters
@@ -260,7 +257,6 @@ void KirinHyphaEditor::paint (juce::Graphics& g)
     g.fillRect ((float) ui::margin, (float) floraY,
                 (float) (getWidth() - 2 * ui::margin), 1.0f);
 }
-
 void KirinHyphaEditor::resized()
 {
     size_t nearestPreset = 0u;
@@ -281,8 +277,14 @@ void KirinHyphaEditor::resized()
             editorSizeLastChangedAt = nowSecs();
         }
     }
-
+   #if defined (KIRIN_HYPHA_U07Q)
+    auto content = getLocalBounds();
+    auto diagnostic = content.removeFromBottom (hypha::u07q::EditorControls::height);
+    qualificationControls.setBounds (diagnostic.withTrimmedRight (hypha::EditorResizeGrip::geometryFor (getWidth(), getHeight()).side));
+    const auto viewport = hypha::observatory::displayViewport (content.getWidth(), content.getHeight());
+   #else
     const auto viewport = hypha::observatory::displayViewport (getWidth(), getHeight());
+   #endif
     scaleRoot.setTransform (juce::AffineTransform());
     scaleRoot.setBounds (0, 0, viewport.width, viewport.height);
     scaleRoot.setBufferedToImage (false);
@@ -347,7 +349,6 @@ hypha::presentation::Context KirinHyphaEditor::logicalPresentationContext() cons
     const auto viewport = hypha::observatory::displayViewport (getWidth(), getHeight());
     return hypha::presentation::forEditor (viewport.width, viewport.height);
 }
-
 void KirinHyphaEditor::updateResizeLimits()
 {
     // The display containing the editor sets the steps and the
@@ -424,7 +425,6 @@ void KirinHyphaEditor::updateFeedback (
     feedbackStrip.setFeedback (displayText);
     layoutBodyAndFeedback();
 }
-
 void KirinHyphaEditor::layoutBodyAndFeedback()
 {
     // One parent-owned geometry boundary, also called when feedback changes the shell without
