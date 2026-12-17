@@ -93,8 +93,13 @@ hypha::app_compare::PostAppSnapshot KirinHyphaProcessorBase::postAppSnapshot() c
         view.monitorLimited = view.hearingApp && appRefOutput.monitorLimited();
         view.peakShortfallDb = view.hearingApp && view.matchPercent == 100
             ? appRefOutput.peakShortfallDb (view.generation) : 0.f;
-        view.matchShortfallDb = view.matchPercent == 100 && view.twoMix && view.hostLive && ! view.awaitingAOutput
-            ? appRefOutput.matchShortfallDb (view.generation) : 0.f;
+        if (view.matchPercent == 100 && view.twoMix && view.hostLive && ! view.awaitingAOutput)
+        {
+            const auto initial = appRefOutput.initialMatchDisplay (view.generation);
+            view.matchShortfallDb = initial.shortfallDb;
+            view.initialAppGainDb = initial.baseGainDb;
+            view.initialAppGainKnown = initial.known;
+        }
         view.dawSignal = facts.hostLive && appRefOutput.dawSignal();
         view.appSignal = facts.hostLive && view.selectedPid > 1 && appRefOutput.appSignal();
         return view;

@@ -113,14 +113,22 @@ public:
         gain.store (scalar, std::memory_order_release);
         if (scalar > 0.f) matchDisplayEpoch.store (epoch, std::memory_order_release);
     }
-    // Display only: the initial match deficit, not momentary peak attenuation.
+    // Display only. Return the initial pair from the same verified publication.
+    struct InitialMatchDisplay { float shortfallDb = 0.f, baseGainDb = 0.f; bool known = false; };
+    InitialMatchDisplay initialMatchDisplay (std::uint64_t candidate) const noexcept
+    {
+        if (! candidate || matchDisplayEpoch.load (std::memory_order_acquire) != candidate) return {};
+        const auto revision = selectionRevision.load (std::memory_order_acquire);
+        const auto deficit = matchDeficit.load (std::memory_order_acquire);
+        const auto scalar = gain.load (std::memory_order_acquire);
+        if (! armed() || mustRestartMatch() || nextArmOnly.load (std::memory_order_acquire) || scalar <= 0.f
+            || selectionRevision.load (std::memory_order_acquire) != revision
+            || matchDisplayEpoch.load (std::memory_order_acquire) != candidate) return {};
+        return { deficit, 20.f * std::log10 (scalar), true };
+    }
     float matchShortfallDb (std::uint64_t candidate) const noexcept
     {
-        if (! candidate || matchDisplayEpoch.load (std::memory_order_acquire) != candidate) return 0.f;
-        const auto deficit = matchDeficit.load (std::memory_order_acquire);
-        return armed() && ! mustRestartMatch() && ! nextArmOnly.load (std::memory_order_acquire)
-            && gain.load (std::memory_order_acquire) > 0.f
-            && matchDisplayEpoch.load (std::memory_order_acquire) == candidate ? deficit : 0.f;
+        return initialMatchDisplay (candidate).shortfallDb;
     }
     float peakShortfallDb (std::uint64_t candidate) const noexcept
     {

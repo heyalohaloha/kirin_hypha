@@ -33,6 +33,8 @@ struct PostAppSnapshot
     DirectVolume directVolume = DirectVolume::none; // Windows only, selection-local display evidence
     bool monitorLimited = false; // applies only to the current observed APP output
     std::uint8_t dawTicks = 0, appTicks = 0; // accepted 100 ms windows, not present input flags
+    float initialAppGainDb = 0.f; // base gain, before live output protection
+    bool initialAppGainKnown = false;
 };
 
 constexpr PostAppSnapshot::Phase presentPostAppPhase(PostHelperLifecycle::Phase phase,

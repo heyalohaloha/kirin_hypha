@@ -4,6 +4,7 @@
 #include "ProductLevelSeries.h"
 #include "ProductFile.h"
 #include <set>
+#include <cstring>
 #include "ProductToneGroup.h"
 #include "ProductStereoSeries.h"
 #include "ProductMeasurementSeries.h"
@@ -29,6 +30,22 @@ bool messageThread() noexcept
 {
     auto* manager = juce::MessageManager::getInstanceWithoutCreating();
     return manager && manager->isThisTheMessageThread();
+}
+const char* blockedAuClock (hypha::signal_product::PassiveObservation::ReadState state) noexcept
+{
+    using State = hypha::signal_product::PassiveObservation::ReadState;
+    switch (state)
+    {
+        case State::noRecentCallback: return "BLOCKED AU NO CALLBACK";
+        case State::playing: return "BLOCKED PLAYING";
+        case State::transport: return "BLOCKED AU TRANSPORT";
+        case State::projectPosition: return "BLOCKED AU POSITION";
+        case State::renderClock: return "BLOCKED AU RENDER CLOCK";
+        case State::format: return "BLOCKED AU FORMAT";
+        case State::recordingOrBypass: return "BLOCKED AU RECORDING OR BYPASS";
+        case State::output: return "BLOCKED OUTPUT";
+        default: return "BLOCKED AU CLOCK PENDING";
+    }
 }
 using Selection = hypha::measure_face::SignalSelection;
 bool isNoiseResult (const Selection& p) { return p.recipeCode == 30 || p.family == "THD+N"; }
@@ -65,8 +82,15 @@ void KirinHyphaProcessorBase::serviceProductSignal()
     bool readingNoise = false, cubaseGeometryOnly = false;
     const char* reason = "BLOCKED HOST";
     const auto observe = [&]() -> bool {
-        if (! writesEnabled.load() || ! signalMeasureCallback.passiveBlocks.read (
-            h, hypha::live_compare::callbackWallNanos())) return false;
+        const auto now = hypha::live_compare::callbackWallNanos();
+        if (wrapperType == wrapperType_AudioUnit)
+        {
+            PassiveObservation::ReadState why {};
+            if (! signalMeasureCallback.passiveBlocks.read (h, now, &why))
+            { reason = blockedAuClock (why); return false; }
+            if (! writesEnabled.load()) { reason = "BLOCKED AU INITIALISING"; return false; }
+        }
+        else if (! writesEnabled.load() || ! signalMeasureCallback.passiveBlocks.read (h, now)) return false;
         e.post = role == Role::Post;
        #if JUCE_WINDOWS
         e.process = static_cast<std::uint32_t> (_getpid());
@@ -365,7 +389,9 @@ void KirinHyphaProcessorBase::serviceProductSignal()
     else if (result.run)
     {
         stage = Stage::stopped;
-        label = "STOP";
+        label = ! valid && ! result.measured && wrapperType == wrapperType_AudioUnit
+            && (std::strncmp (reason, "BLOCKED AU ", 11) == 0 || std::strcmp (reason, "BLOCKED PLAYING") == 0)
+            ? reason : "STOP";
     }
     const auto mode = measureModePreference();
     if (stage == Stage::idle && (mode == 0 || mode == 2) && (! valid || e.route != 2))

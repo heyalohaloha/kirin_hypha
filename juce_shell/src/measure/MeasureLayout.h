@@ -47,6 +47,14 @@ struct MeasureLayout
         if (code == "BLOCKED POST") return "Open MEASURE in POST";
         if (code == "BLOCKED MODE") return "Select AUTO or SIGNAL";
         if (code == "BLOCKED CLOCK") return "Check the DAW audio engine";
+        if (code == "BLOCKED AU NO CALLBACK") return "No audio processing on this track while stopped. Select the track or turn on input monitoring";
+        if (code == "BLOCKED AU TRANSPORT") return "The DAW did not report transport stop";
+        if (code == "BLOCKED AU POSITION") return "The DAW did not report a stopped project position";
+        if (code == "BLOCKED AU RENDER CLOCK") return "The DAW did not supply an AU render clock";
+        if (code == "BLOCKED AU FORMAT") return "Check the AU channel and sample format";
+        if (code == "BLOCKED AU RECORDING OR BYPASS") return "Stop recording or bounce and turn off bypass";
+        if (code == "BLOCKED AU CLOCK PENDING") return "Waiting for continuous AU audio processing while stopped";
+        if (code == "BLOCKED AU INITIALISING") return "Preparing AU measurement";
         if (code == "BLOCKED PLAYING") return "Stop DAW playback first";
         if (code == "BLOCKED CONTROL") return "Check the test signal path";
         if (code == "BLOCKED PENDING") return "Wait for the current measurement";

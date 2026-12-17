@@ -1,6 +1,7 @@
 #pragma once
 #include "HyphaKirinPopupMenu.h"
 #include "HyphaLanguage.h"
+#include "HyphaReferenceAppLevels.h"
 #include "HyphaTextButton.h"
 #include "HyphaTheme.h"
 #include "app_compare/AppCompareOsSupport.h"
@@ -59,7 +60,7 @@ public:
                         || state.phase == Phase::ready || state.matchPaused || (complete && ! state.hearingApp)));
         more.setEnabled (active());
         daw.setTooltip (hypha::i18n::tr (needPlayback() ? "Start DAW playback." : "Listen to DAW."));
-        more.setTooltip (hypha::i18n::tr ("Comparison options"));
+        more.setTooltip (hypha::i18n::tr (complete ? "Comparison options: match again or return to DAW" : "Comparison options"));
         more.setTitle (more.getTooltip());
         const auto explanation = [&] {
             if (! state.twoMix) return hypha::i18n::tr ("Compare whole songs with APP. Use POST in 2MIX.");
@@ -102,16 +103,18 @@ public:
     // A single geometry boundary for the editor and offscreen renderer. An active
     // Reference return control must not be covered, even by an APP explanation.
     juce::Rectangle<int> layoutIn (juce::Rectangle<int> body, const Snapshot& snapshot,
-                                  bool keepReference, bool access, bool returnControl)
+                                  bool keepReference, bool access, bool returnControl, int footerTop = -1)
     {
+        const auto original = body;
+        if (footerTop >= 0) body.setBottom (juce::jlimit (body.getY(), body.getBottom(), footerTop - 4));
         const bool shown = snapshot.phase != Phase::hidden && body.getWidth() >= 248 && body.getHeight() >= 28;
         setVisible (shown);
-        if (! shown) return body;
+        if (! shown) return original;
         const auto height = controls (body.getWidth()).height;
         const bool idle = snapshot.phase == Phase::idle;
         const bool takeBody = snapshot.twoMix && ! returnControl && (! idle || (! keepReference && ! access));
         const int message = idle && access && snapshot.twoMix && ! keepReference ? (body.getWidth() > 500 ? 42 : 22) : 0;
-        const int rail = juce::jmin (body.getHeight(), height + 4 + message);
+        const int rail = juce::jmin (body.getHeight(), height + bottomGap + message);
         setBounds (takeBody ? body : body.removeFromBottom (rail));
         display (snapshot);
         return takeBody ? juce::Rectangle<int>{} : body;
@@ -119,8 +122,8 @@ public:
     void resized() override
     {
         const auto d = controls (getWidth());
-        const auto h = juce::jmin (d.height, juce::jmax (0, getHeight() - 2));
-        const int pad = juce::jmin (getHeight() > h + 42 ? d.pad : 1, juce::jmax (0, getHeight() - h));
+        const auto h = juce::jmin (d.height, juce::jmax (0, getHeight() - bottomGap));
+        const int pad = juce::jmin (juce::jmax (bottomGap, d.pad), juce::jmax (0, getHeight() - h));
         const auto w = juce::jlimit (0, d.width, (getWidth() - d.more - 2 * d.gap) / 2);
         const int x = (getWidth() - 2 * (w + d.gap) - d.more) / 2, y = getHeight() - h - pad;
         daw.setBounds (x, y, w, h);
@@ -210,21 +213,21 @@ public:
         else if (heard)
         {
             title = named ("Listening to %1", true);
-            detail = limited ? named ("%1 output is limited for safety. Levels may differ.")
+            detail = limited ? tr ("APP protection active (peak ceiling -1 dBTP).")
                              : tr ("Switch to the DAW with the DAW button.");
-            level = tr (limited ? "Output limited" : "Matched");
+            level = tr (limited ? "Output limited" : "Initial match");
         }
         else if (dawSide)
         {
             title = dawInput ? tr ("DAW selected") : playDaw;
             detail = signal ? named ("Press %1 to switch to it.") : playApp;
-            level = tr ("Matched");
+            level = tr ("Initial match");
         }
         else if (ready)
         {
             title = signal ? named ("Checking %1 output", true) : playApp;
             if (! signal) detail = tr ("Your level match is still available.");
-            level = tr ("Matched");
+            level = tr ("Initial match");
         }
         else if (matching())
         {
@@ -240,22 +243,10 @@ public:
                               : tr (needApp || needDaw ? "Waiting for input" : "Matching");
         }
         else title = level = tr ("Preparing comparison.");
-        using VolumeNote = Snapshot::DirectVolume; const bool handedOff = live && state.generation && state.directVolume != VolumeNote::none;
-        const bool deficit = ! handedOff && live && ready && state.generation && ! state.matchPaused && state.matchShortfallDb > 0.5f;
-        if (deficit) level = tr ("Matched (app %1 dB quieter)").replace ("%1", juce::String (state.matchShortfallDb, 1));
-        const bool peak = ! handedOff && heard && state.peakShortfallDb > 0.5f;
-        if (peak) {
-            if (deficit) (wide ? detail : title) = level; // compact has no second heading line
-            level = tr ("Loud parts %1 dB quieter").replace ("%1", juce::String (state.peakShortfallDb, 1));
-        }
-        if (handedOff) {
-            title = tr (heard && state.directVolume == VolumeNote::confirmed ? "App sound is also playing directly" : "App volume changed");
-            detail.clear();
-            level = tr ("Reselect to rematch");
-        }
+        const auto [handedOff, deficit, peak] = app_levels::present (state, live, ready, heard, wide, title, detail, level);
         const int headRoom = detail.isNotEmpty() && matching() ? 30 : 24;
         const auto rowH = juce::jlimit (15, large ? 50 : wide ? 34 : 24, (area.getHeight() - headRoom) / 4);
-        if (area.getHeight() < 4 * rowH + 16) return message (title);
+        if (area.getHeight() < 4 * rowH + 16) return message (deficit || peak || handedOff ? level : title);
         const auto width = juce::jmin (area.getWidth(), more.getRight() - daw.getX());
         area = area.withSizeKeepingCentre (width, area.getHeight());
         area.removeFromBottom (juce::jlimit (0, large ? 19 : wide ? 11 : 3, area.getHeight() - 4 * rowH - headRoom));
@@ -321,11 +312,12 @@ public:
         step (tr ("DAW audio"), input (dawInput, false), dawDone || (ready && dawInput && state.dawTicks == 100),
               ! dawDone && ! dawInput && (matching() || ! live || dawSide), false,
               matching() && dawInput && ! dawDone);
-        const bool caution = limited || peak || handedOff;
+        const bool caution = limited || deficit || peak || handedOff;
         step (tr ("Level match"), level, ready && live && ! caution,
               caution || (matching() && live && (dawInput || dawDone) && (signal || appDone)), caution);
     }
 private:
+    static constexpr int bottomGap = 8;
     struct Dimensions { int width, height, more, gap, pad; float text; };
     static Dimensions controls (int width) noexcept
     {
@@ -388,13 +380,14 @@ private:
             items.addItem (3, chosen, false, true);
             items.addSeparator();
         }
+        if (state.twoMix && state.matchPercent == 100) items.addItem (4, hypha::i18n::tr ("Match levels again..."));
         items.addItem (1, hypha::i18n::tr ("Choose another app"), state.twoMix);
-        items.addItem (2, hypha::i18n::tr ("End comparison"));
+        items.addItem (2, hypha::i18n::tr ("End comparison (return to DAW)"));
         const auto owner = juce::Component::SafePointer<AppEntry> (this);
         items.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&more),
             [owner, generation = state.generation] (int item) {
                 if (! owner || ! owner->active() || owner->state.generation != generation) return;
-                if (item == 1 && owner->state.twoMix) owner->send (Action::change);
+                if ((item == 1 || (item == 4 && owner->state.matchPercent == 100)) && owner->state.twoMix) owner->send (Action::change);
                 if (item == 2) owner->send (Action::stop);
             });
     }
@@ -427,6 +420,8 @@ private:
             if (side == 2)
             {
                 g.setColour (isEnabled() ? COL_NORMAL : COL_MUTED);
+                if (isEnabled() && s.matchPercent == 100 && getWidth() >= 46)
+                    return line (g, hypha::i18n::tr ("Rematch"), getLocalBounds(), 10.f, COL_NORMAL, juce::Justification::centred);
                 juce::Path marker;
                 const auto x = box.getCentreX(), d = juce::jlimit (4.f, 8.f, box.getWidth() / 7.f);
                 marker.addTriangle (x - d, y - d * .5f, x + d, y - d * .5f, x, y + d * .5f);

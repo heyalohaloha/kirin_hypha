@@ -220,7 +220,9 @@ void KirinHyphaEditor::layoutReferenceBody (juce::Rectangle<int> body)
         || ref.kirinOsRequest || ref.audibleComparisonSlot != 0 || ref.switchingSlot != 0
         || ref.versionBlindArmed || ref.heldAttenuationDb < 0.0 || ref.targetSelected;
     const bool returnControl = ref.bSelected || ref.heldAttenuationDb < 0.0 || ref.versionBlindArmed;
-    body = referenceAppEntry.layoutIn (body, snapshot, keepReference, referenceAccessView.isVisible(), returnControl);
+    const auto footer = observatoryView.footerBounds();
+    const auto footerTop = footer.isEmpty() ? -1 : scaleRoot.getLocalPoint (&observatoryView, footer.getPosition()).getY();
+    body = referenceAppEntry.layoutIn (body, snapshot, keepReference, referenceAccessView.isVisible(), returnControl, footerTop);
     // A covered Reference must not be reachable by keyboard behind APP.
     hypha::unavailable::set (referenceView, ! body.isEmpty(), "This view is not available here.");
     hypha::unavailable::set (referenceAccessView, ! body.isEmpty(), "This view is not available here.");

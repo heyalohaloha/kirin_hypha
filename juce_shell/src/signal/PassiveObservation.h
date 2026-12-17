@@ -11,6 +11,8 @@ class PassiveObservation
 {
     static_assert (std::atomic<Word>::is_always_lock_free);
     std::atomic<Word> revision {}, seen {}, epoch {}, tick {}, shape {};
+    // Diagnostic-only AU facts, under the same publication revision.
+    std::atomic<Word> auObservedAt {}, auReason {};
     NativeBlockFacts previous {};
     Word generation {}, since {}, priorFrames {};
    #if JUCE_WINDOWS
@@ -19,6 +21,10 @@ class PassiveObservation
     Word stoppedRenderBlocks {};
    #endif
 public:
+    enum class ReadState : Word {
+        gathering, fresh, changing, noRecentCallback, playing, transport,
+        projectPosition, renderClock, format, recordingOrBypass, output
+    };
     bool supportedFormat() const noexcept
     {
         const auto wrapper = (shape.load() >> 36) & 15;
@@ -73,6 +79,22 @@ public:
         else { stoppedRenderBlocks = 0; cubaseSystemTimeValid.store (0); }
         cubaseRunBlocks.store (stoppedRenderBlocks);
        #endif
+        if (f.wrapper == 1)
+        {
+            // Never infer stop or project position from the render timestamp.
+            const auto why = stable ? ReadState::fresh
+                : f.offline || f.bypass || f.recording == 2 ? ReadState::recordingOrBypass
+                : f.transport == 2 ? ReadState::playing
+                : f.transport != 1 || f.recording != 1 ? ReadState::transport
+                : f.positionValid != 1 ? ReadState::projectPosition
+                : f.source != required || f.render < 0 || f.render > INT64_MAX - f.frames ? ReadState::renderClock
+                : f.busy ? ReadState::output
+                : ! f.prepare || ! f.frames || f.frames > 4096 || f.rate < 8000 || f.rate > 384000
+                  || ! f.channels || f.channels > 2 || (f.precision != 32 && f.precision != 64) ? ReadState::format
+                : ReadState::gathering;
+            auObservedAt.store (f.tick);
+            auReason.store (static_cast<Word> (why));
+        }
         tick.store (stable ? f.tick : 0);
         seen.store (f.prepare);
         epoch.store (generation);
@@ -81,7 +103,7 @@ public:
         revision.fetch_add (1);
         return stable;
     }
-    bool read (HostEvidence& h, Word now) const noexcept
+    bool read (HostEvidence& h, Word now, ReadState* why = nullptr) const noexcept
     {
         const auto start = revision.load(), bits = shape.load(), when = tick.load();
         h.prepare = seen.load(); h.clockEpoch = epoch.load();
@@ -91,8 +113,17 @@ public:
         h.channels = static_cast<std::uint8_t> (bits >> 40);
         h.precision = static_cast<std::uint8_t> (bits >> 48);
         h.clockSource = static_cast<std::uint8_t> (bits >> 56);
-        return start && ! (start & 1) && revision.load() == start && when
-            && now >= when && now - when < 100000000;
+        const auto last = why ? auObservedAt.load() : 0;
+        const auto blocked = why ? auReason.load() : 0;
+        const bool consistent = start && ! (start & 1) && revision.load() == start;
+        const auto recent = [now] (Word at) { return at && now >= at && now - at < 100000000; };
+        const bool ready = consistent && recent (when);
+        if (why)
+            *why = ready ? ReadState::fresh : ! start ? ReadState::noRecentCallback
+                : ! consistent ? ReadState::changing
+                : h.wrapper != 1 || ! recent (last) ? ReadState::noRecentCallback
+                : static_cast<ReadState> (blocked);
+        return ready;
     }
    #if JUCE_WINDOWS
     void armCubaseGeometryObservation() noexcept { cubaseWatch.store (1); }
