@@ -423,8 +423,8 @@ inline void verifyMeasurePanel()
     KIRIN_REQUIRE (! view.showFinishedSound (10, meter));
     view.restoreMeasureMode (2);
     KIRIN_REQUIRE (! save->isVisible() && ! view.acceptsMeasureFilePresentation (10));
-    view.setMeasureStatusCaption ("This DAW setup is not yet verified");
-    KIRIN_REQUIRE (read().contains (juce::String::fromUTF8 (u8"このDAWの設定はまだ確認できていません")));
+    view.setMeasureStatusCaption ("Measurement is not ready. Use SOUND to check incoming audio");
+    KIRIN_REQUIRE (read().contains (juce::String::fromUTF8 (u8"測定の準備を確認できません")) && ! read().contains ("not ready"));
     measure_face::SignalSnapshot bounded; // a floor bound follows the reason; the reason is still translated
     bounded.status = juce::String::fromUTF8 (u8"PARTIAL NEED PINK  < −144 dBFS");
     view.setSignalSnapshot (bounded);

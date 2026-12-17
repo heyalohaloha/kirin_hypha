@@ -30,7 +30,7 @@ inline void verifyJapaneseTerms()
         { "POST Spectrum: current magnitude, six-second field, and rolling peak hold.", "Peak Hold" },
         { "Waiting for corresponding PRE observation", u8"同じ時刻のPREの計測値を待っています" },
         { "Record is available for mono / stereo only", "Mono" },
-        { "RAW: exact POST - PRE spectral difference", u8"同じ区間" },
+        { "SHAPE: same-window energy is normalized; bands without enough signal are blank", u8"同じ区間" },
         { "Spectrum size", "Spectrum" },
         { "Switch WIDE / FOCUS loudness scale", "Loudness" },
         { "Listen to POST, the output of this chain", u8"チェーン" },

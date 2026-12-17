@@ -96,8 +96,8 @@ inline void addHelpsBeyondPointing (HelpLineTexts& texts)
                               sharpnessDeltaTooltip(), liveOverviewTooltip(), liveMetricTooltip (0), liveMetricTooltip (1),
                               liveMetricTooltip (2) })
         texts.add (text, true);
-    for (const auto* text : { "RAW: exact POST - PRE spectral difference",
-                              "SHAPE: spectral difference after same-window energy normalization",
+    for (const auto* text : { "RAW: POST - PRE in dB; weak bands are reduced on screen",
+                              "SHAPE: same-window energy is normalized; bands without enough signal are blank",
                               "Return to Spectrum", "Show perceptual spectral balance",
                               "Spectrum: frequency level and difference" })
         texts.add (text, true);

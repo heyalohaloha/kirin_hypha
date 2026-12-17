@@ -3,7 +3,7 @@
 #include "HyphaCaptureHistoryPainter.h"
 #include "HyphaChainSummaryText.h"
 #include "HyphaChannelReadoutLayout.h"
-#include "HyphaComparisonPresentation.h"
+#include "HyphaLevelConditionFit.h"
 #include "HyphaCompactLevelRows.h"
 #include "HyphaLevelMetricContract.h"
 #include "HyphaLevelValueText.h"
@@ -260,9 +260,9 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
         g.setFont (labelFont (context, typography::TextRole::status,
                               typography::Composition::facts));
         text_style::drawEllipsized (
-            g,
-            comparison_presentation::levelCondition (observatoryFrame.comparison_state, observatoryFrame.comparison_reason,
-                                                      observatoryFrame.meter_stalled != 0, levelDeltaAvailable),
+            g, comparison_presentation::fittingLevelCondition (g.getCurrentFont(), statusArea.reduced (4, 1).getWidth(),
+                observatoryFrame.comparison_state, observatoryFrame.comparison_reason,
+                observatoryFrame.meter_stalled != 0, levelDeltaAvailable),
             statusArea.reduced (4, 1), juce::Justification::centred);
     }
     else if (compact && density != Density::compact)

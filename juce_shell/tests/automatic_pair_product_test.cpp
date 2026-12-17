@@ -277,7 +277,7 @@ private:
                 return nullptr;
             };
             const auto* strip = findFeedback (findFeedback, *editor);
-            if (! strip || ! strip->isVisible() || ! strip->text().startsWith ("Paired with PRE  "))
+            if (! strip || ! strip->isVisible() || ! strip->text().startsWith ("Paired with PRE"))
                 return finish ("FAIL: automatic pairing notice missing");
             const auto outputStates = post->outputStates();
             std::cout << "pair output states: " << outputStates << ", record: " << post->isRecording()

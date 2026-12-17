@@ -14,7 +14,7 @@ inline constexpr auto candidateShort = "+ PRE"; // a candidate whose name does n
 inline constexpr auto menuPrefix = "PRE: ";
 inline constexpr auto candidateHelp = u8"Click to connect\n▼ All PREs";
 inline juce::String candidateLabel (const juce::String& name, const juce::String& id)
-{ return juce::String (candidatePrefix) + (name.isNotEmpty() ? name : id.substring (0, 8)); }
+{ juce::ignoreUnused (id); return juce::String (candidatePrefix) + (name.isNotEmpty() ? name : juce::String ("PRE")); }
 inline juce::String candidateTooltip (const juce::String& name, const juce::String& id)
 { return (name.isNotEmpty() ? name + " / " : juce::String()) + id + "\n" + juce::String::fromUTF8 (candidateHelp); }
 inline juce::String shortTooltip (const juce::String& name, const juce::String& id)

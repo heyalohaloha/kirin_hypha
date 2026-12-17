@@ -143,6 +143,7 @@ const Entry entries[] = {
     { "Select the measurement plan again", u8"測定計画を選び直してください" },
     { "End the current audition first", u8"現在の試聴を終了してください" },
     { "Measurement is not ready. Use SOUND to check incoming audio", u8"測定の準備を確認できません。入力はSOUNDで確認できます" },
+    { "Measurement is not ready", u8"測定の準備を確認できません" }, // SIGNAL before the first path observation
     { "Open MEASURE in POST", u8"POSTでMEASUREを開いてください" },
     { "Select AUTO or SIGNAL", u8"AUTOかSIGNALを選んでください" },
     { "Check the DAW audio engine", u8"DAWのオーディオ設定を確認してください" },

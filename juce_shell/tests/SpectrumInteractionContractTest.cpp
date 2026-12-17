@@ -171,8 +171,8 @@ void verifySpectrumInteractionContract (SpectrumComponent& spectrum,
     const auto mappingPlot = spectrum_geometry::dataPlotBoundsFor (componentBounds);
     bandMappingSpectrum.mouseMove (mouseEvent (
         bandMappingSpectrum, mappingPlot.getX(), mappingPlot.getCentreY(), eventTime));
-    KIRIN_INTERACTION_REQUIRE (
-        bandMappingSpectrum.getTooltip() == analysis_ui::approximateFrequencyTooltip());
+    KIRIN_INTERACTION_REQUIRE ( // a matched delta adds the band-trust line (HN 207)
+        bandMappingSpectrum.getTooltip().startsWith (analysis_ui::approximateFrequencyTooltip()));
     bandMappingSpectrum.mouseExit (mouseEvent (
         bandMappingSpectrum, mappingPlot.getX(), mappingPlot.getCentreY(), eventTime));
     KIRIN_INTERACTION_REQUIRE (bandMappingSpectrum.getTooltip().isEmpty());

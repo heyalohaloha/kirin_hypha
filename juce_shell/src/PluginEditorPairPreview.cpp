@@ -151,7 +151,7 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
                 const auto refreshAfter = manualTrackChoice || waiting
                     ? exactCandidateRefreshSeconds : firstRetrySeconds;
                 const auto text = hypha::pair_labels::candidateLabel (name, id);
-                if (name.isNotEmpty() && nameField.setSelectionPreview (text, value.generation))
+                if (nameField.setSelectionPreview (text, value.generation))
                 {
                     pairPreviewShown = value;
                     pairPreviewRetrySeconds = waiting ? awaitingEligibility : firstRetrySeconds;

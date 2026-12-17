@@ -125,9 +125,13 @@ static void verifyJoinStalledLevelAtEverySize()
             juce::Graphics g (image);
             text_style::ShownTextLog log;
             view.paintEntireComponent (g, true);
-            const auto reason = text_style::shownText (comparison_presentation::statusText (
+            // LEVEL's delta row states the condition with the next action (7cd7f7e73); where the
+            // sentence does not fit, the short reason is drawn whole (never a cut sentence).
+            const auto reason = text_style::shownText (comparison_presentation::levelCondition (
+                KIRIN_COMPARISON_STATE_PREPARING, KIRIN_COMPARISON_REASON_JOIN_STALLED, false, false));
+            const auto brief = text_style::shownText (comparison_presentation::statusText (
                 KIRIN_COMPARISON_STATE_PREPARING, KIRIN_COMPARISON_REASON_JOIN_STALLED));
-            const auto drawn = log.texts().indexOf (reason);
+            const auto drawn = juce::jmax (log.texts().indexOf (reason), log.texts().indexOf (brief));
             KIRIN_COMPARISON_REQUIRE ((drawn >= 0) == expectReason);
             if (drawn >= 0)
             {
@@ -327,8 +331,9 @@ void verify()
         post.setObservatoryFrame (stopped, true);
         text_style::ShownTextLog unbound;
         post.createCaptureImage (600, 400);
-        KIRIN_COMPARISON_REQUIRE (unbound.texts().contains (text_style::shownText (
-            comparison_presentation::statusText (stopped.comparison_state, stopped.comparison_reason))));
+        // LEVEL's delta row names the next action for a missing PRE (7cd7f7e73).
+        KIRIN_COMPARISON_REQUIRE (unbound.texts().contains (text_style::shownText (comparison_presentation::levelCondition (
+            stopped.comparison_state, stopped.comparison_reason, stopped.meter_stalled != 0, false))));
     }
 }
 }

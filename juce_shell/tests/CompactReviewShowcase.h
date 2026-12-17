@@ -404,7 +404,7 @@ inline bool writeCompactReview()
 inline void verifyAutoFileLabels (void (*check) (bool, const char*, int))
 {
 #define HYPHA_AUTOFILE_REQUIRE(expr) check ((expr), #expr, __LINE__)
-    const juce::String reason ("This DAW setup is not yet verified");
+    const juce::String reason ("Measurement is not ready. Use SOUND to check incoming audio");
     for (const auto lang : { i18n::Language::english, i18n::Language::japanese })
     {
         i18n::ScopedLanguage language (lang);

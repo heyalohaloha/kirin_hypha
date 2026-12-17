@@ -54,7 +54,7 @@ inline void verifyPairPreviewUiContract()
     }
     {
         require (pair_labels::candidateLabel ("Mix", "0123456789") == "+ Mix", "candidate uses the product label");
-        require (pair_labels::candidateLabel ({}, "0123456789") == "+ 01234567", "unnamed candidate uses short identity");
+        require (pair_labels::candidateLabel ({}, "0123456789") == "+ PRE", "unnamed candidate is offered as PRE; the identity stays in the tooltip");
         const auto tip = pair_labels::candidateTooltip ("Mix", "01234567");
         require (tip == juce::String::fromUTF8 (u8"Mix / 01234567\nClick to connect\n▼ All PREs"), "candidate tooltip actions");
         require (i18n::translate (tip, i18n::Language::japanese).contains (juce::String::fromUTF8 (u8"押して接続"))
