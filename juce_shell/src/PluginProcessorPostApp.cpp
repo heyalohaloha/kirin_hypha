@@ -11,6 +11,10 @@ bool onPostAppControlThread() noexcept
 #endif
 }
 
+#if defined (__APPLE__) && defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+namespace hypha::app_compare { void yieldPostHelperActivationNow() noexcept; }
+#endif
+
 hypha::app_compare::PostAppRequestResult KirinHyphaProcessorBase::requestPostAppAction(
     hypha::app_compare::PostAppAction action) noexcept
 {
@@ -28,6 +32,12 @@ hypha::app_compare::PostAppRequestResult KirinHyphaProcessorBase::requestPostApp
         const auto before = postAppPort->snapshot();
         if (action == Action::change && ! before.generation)
             return Result::busy; // no generation to bind a return witness to
+       #if defined (__APPLE__)
+        // The user's own choice, on the host main thread: let the helper come
+        // forward before the worker can start it (macOS 14 cooperative activation).
+        if (action == Action::choose || action == Action::start || action == Action::change)
+            hypha::app_compare::yieldPostHelperActivationNow();
+       #endif
         const auto result = postAppPort->request(action);
         if (result == Result::accepted)
         {

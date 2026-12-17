@@ -726,7 +726,12 @@ test('explicit chooser asks the host main thread to yield to the helper bundle w
   const session = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperMacWorkerSession.h', import.meta.url), 'utf8');
   assert.match(session, /launchPostHelperMac[\s\S]*verifyPostHelperMacHello\(channel, child, epoch\)/);
   assert.match(launch, /yieldPostHelperActivation\(\);\s+if \(! writePostHelperHello\(frame\.data\(\), frame\.size\(\), offer\)[\s\S]*exchangePostHelperHelloBytes\(launched\.fd, frame, false/);
-  assert.match(activation, /#if defined \(__MAC_14_0\) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_14_0[\s\S]*@available\(macOS 14\.0, \*\)[\s\S]*dispatch_async\(dispatch_get_main_queue\(\)[\s\S]*milliseconds\(1500\)[\s\S]*NSApp\.isActive[\s\S]*yieldActivationToApplicationWithBundleIdentifier:@"com\.kirinmastering\.hypha\.apphelper"/);
+  assert.match(activation, /#if defined \(__MAC_14_0\) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_14_0[\s\S]*NSApp\.isActive[\s\S]*yieldActivationToApplicationWithBundleIdentifier:@"com\.kirinmastering\.hypha\.apphelper"/);
+  assert.match(activation, /void yieldPostHelperActivation\(\) noexcept[\s\S]*@available\(macOS 14\.0, \*\)[\s\S]*dispatch_async\(dispatch_get_main_queue\(\)[\s\S]*milliseconds\(1500\)[\s\S]*yieldToHelperBundle\(\)/);
+  // The user's choice yields synchronously on the host main thread before the worker starts the helper.
+  const postApp = readFileSync(new URL('../juce_shell/src/PluginProcessorPostApp.cpp', import.meta.url), 'utf8');
+  assert.match(postApp, /onPostAppControlThread\(\)[\s\S]*Action::choose \|\| action == Action::start \|\| action == Action::change\)\s+hypha::app_compare::yieldPostHelperActivationNow\(\);\s+#endif\s+const auto result = postAppPort->request\(action\);/);
+  assert.match(activation, /void yieldPostHelperActivationNow\(\) noexcept[\s\S]*\[NSThread isMainThread\]/);
   // The worker never blocks on the host main thread (teardown joins this worker).
   assert.doesNotMatch(activation, /dispatch_semaphore_wait|dispatch_sync|DISPATCH_TIME_FOREVER/);
 });

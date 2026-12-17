@@ -3,6 +3,26 @@
 
 namespace hypha::app_compare
 {
+#if defined (__MAC_14_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_14_0
+API_AVAILABLE(macos(14.0)) static void yieldToHelperBundle() noexcept
+{
+    @autoreleasepool {
+        if (NSApp != nil && NSApp.isActive)
+            [NSApp yieldActivationToApplicationWithBundleIdentifier:@"com.kirinmastering.hypha.apphelper"];
+    }
+}
+#endif
+
+// Called on the host main thread when the user asks to choose an app, before
+// the worker may start the helper, so the yield precedes the helper's activate.
+void yieldPostHelperActivationNow() noexcept
+{
+#if defined (__MAC_14_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_14_0
+    if (@available(macOS 14.0, *))
+        if ([NSThread isMainThread]) yieldToHelperBundle();
+#endif
+}
+
 // Called by the product worker right after it spawned the helper for the
 // user's explicit APP start. It never waits for the host's main thread: a busy
 // or closing host must not stall its own teardown or eat the hello deadline.
@@ -17,12 +37,8 @@ void yieldPostHelperActivation() noexcept
     {
         const auto requested = std::chrono::steady_clock::now();
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (std::chrono::steady_clock::now() - requested > std::chrono::milliseconds(1500))
-                return;
-            @autoreleasepool {
-                if (NSApp != nil && NSApp.isActive)
-                    [NSApp yieldActivationToApplicationWithBundleIdentifier:@"com.kirinmastering.hypha.apphelper"];
-            }
+            if (std::chrono::steady_clock::now() - requested <= std::chrono::milliseconds(1500))
+                yieldToHelperBundle();
         });
     }
 #endif
