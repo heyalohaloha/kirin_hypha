@@ -419,3 +419,6 @@ fn qualification_requires_a_pin_and_never_changes_shipped_admission() {
         assert!(qualification_pair((bad, FORMAT), ROUTE, (bad, pre.1), (bad, post.1)).is_none());
     }
 }
+
+#[path = "measure_probe_qualification_tests_hosts.rs"]
+mod hosts;
