@@ -97,13 +97,16 @@ void stateOnly (juce::AudioProcessor::WrapperType format, int channels)
     pre->getStateInformation (saved);
     pre->setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
     LiveTimingFixtureAccess::serviceProcessorTimer (*pre);
-    // B-10962: a supported host format keeps SIGNAL passive observation on the 4 Hz idle timer.
-    // A faster timer, or one without that reason, is idle polling.
     require (LiveTimingFixtureAccess::timingRingPublished (*pre)
-        && (! LiveTimingFixtureAccess::serviceTimerRunning (*pre)
-            || (LiveTimingFixtureAccess::signalEndpointNeedsService (*pre)
-                && LiveTimingFixtureAccess::serviceTimerInterval (*pre) == 250)),
-        "PRE restore retains publication and acknowledges service without idle polling");
+        && ! LiveTimingFixtureAccess::liveCompareNeedsService (*pre),
+        "PRE restore retains publication and completes LIVE service");
+   #if ! defined (KIRIN_HYPHA_U07Q)
+    // Supported formats keep SIGNAL passive observation on the 4 Hz idle timer (B-10962).
+    require (LiveTimingFixtureAccess::signalEndpointNeedsService (*pre)
+        && LiveTimingFixtureAccess::serviceTimerRunning (*pre)
+        && LiveTimingFixtureAccess::serviceTimerInterval (*pre) == 250,
+        "PRE retains the SIGNAL idle service timer");
+   #endif
     require (post->startLiveCompare() == StartResult::noPair, "POST without pair stops before open");
     selectPair (*pre, *post, clock, channels);
     // Remove any real mapping the environment may have created; the positive start belongs only

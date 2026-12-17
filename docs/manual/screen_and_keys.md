@@ -50,8 +50,8 @@ file in Kirin OS. Hypha waits for you to choose where to save each result.
 
 Stop DAW playback before starting a measurement. In POST, open **MEASURE** and select the PRE
 that feeds it. For **AUTO**, choose **AUTO MEASURE** when it is ready. When Hypha asks for confirmation,
-the button label can change to **Start measurement** or **Check -60 dBFS**. Before pressing
-the displayed confirmation button, check that the master meter is silent.
+the button label can change to **Start measurement** or, for example, **Check -60 dBFS**.
+Check the level shown at each stage and make sure the master meter is silent before pressing it.
 
 You can read the results as they appear. **NOT MEASURED**, **BELOW FLOOR**, **OUT OF RANGE**,
 or **UNSETTLED** means there is no confirmed value for that item. AUTO continues with the next
@@ -61,7 +61,8 @@ The time to finish depends on what the signal does and whether AUTO adds measure
 For **SIGNAL**, choose a **PLAN**. **WAVE** and **Hz** offer only choices that work with the current
 plan and sample rate. If there is nothing to choose, the field shows the current value without
 opening a menu. A previously measured, locked plan keeps its original settings. When ready, use
-**REMEASURE** or choose **Start SIGNAL measurement** from **MENU**.
+**REMEASURE** or choose **Start SIGNAL measurement** from **MENU**. A confirmation button may
+show a level, for example **Check -60 dBFS**. Check the level shown at each stage before pressing it.
 
 If you use **Stop** during a test tone, POST may show **TAIL ACTIVE** while its output is still
 muted. With the monitoring level set safely, resume playback. Wait for the measured delay plus
