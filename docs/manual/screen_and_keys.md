@@ -56,8 +56,6 @@ the button label can change to **Start measurement** or, for example, **Check -6
 Check the level shown at each stage and make sure the master meter is silent before pressing it.
 In Logic Pro, AUTO and SIGNAL need macOS 14.2 or later. On an older macOS, when Hypha reaches the
 buffer check, **MEASURE** names the OS instead of asking you to change the buffer size.
-In this version, AUTO and SIGNAL start only in Logic Pro (Audio Unit). In other DAWs, **MEASURE**
-shows **This DAW setup is not yet verified**, and **SOUND** still works.
 
 You can read the results as they appear. **NOT MEASURED**, **BELOW FLOOR**, **OUT OF RANGE**,
 or **UNSETTLED** means there is no confirmed value for that item. AUTO continues with the next
