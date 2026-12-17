@@ -4,11 +4,9 @@
 #include "ReferenceMetricSetRuntime.h"
 #include "ReferenceCopyCorrespondence.h"
 #include "ReferenceTestCommitObserver.h"
-
 #include <cmath>
 #include <limits>
 #include <utility>
-
 #if JUCE_WINDOWS
  #include <windows.h>
 #else
@@ -35,10 +33,12 @@ namespace hypha::reference_audition
     RuntimeV2Controller::RuntimeV2Controller (juce::File transportRootIn,
                                               SelectionGate selectionGateIn, bool wholeVersionComparison,
                                               LibraryReceivedWriter::Store receivedStore,
-                                              std::function<void()> selectionReadyIn)
+                                              std::function<void()> selectionReadyIn, bool deferInitialMedia)
         : juce::Thread ("Kirin Reference v2"),
           root (std::move (transportRootIn)),
           versionComparison (wholeVersionComparison),
+          deferredReferenceMedia (deferInitialMedia),
+          initialMediaAllowed (! deferInitialMedia),
           selectionGate (std::move (selectionGateIn)),
           selectionReady (std::move (selectionReadyIn)),
           repository (root),

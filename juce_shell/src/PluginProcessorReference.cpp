@@ -1,6 +1,7 @@
 #include "kirin_hypha_reference_capture_ffi.h"
 #include "PluginProcessor.h"
 #include "reference_audition/ReferenceLiveWindowLoudness.h"
+#include "reference_audition/ReferenceInitialMediaPolicy.h"
 
 #include <cmath>
 #include <limits>
@@ -18,15 +19,15 @@ hypha::reference_audition::Snapshot KirinHyphaProcessorBase::referenceAuditionSn
    #endif
 }
 
-void KirinHyphaProcessorBase::setReferenceViewPresented (bool active, const void* editor)
+void KirinHyphaProcessorBase::setReferenceViewPresented (bool active, const void* editor, bool hasHostSurface)
 {
    #if ! KIRIN_HYPHA_PRE_DISPLAY
-    if (referenceAuditionController) referenceAuditionController->setEditorPresented (active, editor);
+    if (referenceAuditionController) referenceAuditionController->setEditorPresented (active, editor, hasHostSurface);
    #if defined (KIRIN_HYPHA_APP_REF_TRIAL)
     appRefOutput.setMatchViewPresented (active, editor);
    #endif
    #else
-    juce::ignoreUnused (active, editor);
+    juce::ignoreUnused (active, editor, hasHostSurface);
    #endif
 }
 
@@ -422,6 +423,13 @@ void KirinHyphaProcessorBase::endReferenceBlind (std::uint64_t id)
 #if ! KIRIN_HYPHA_PRE_DISPLAY
 void KirinHyphaProcessorBase::createReferenceAuditionController()
 {
+    const bool deferInitialMedia = hypha::reference_audition::deferInitialReferenceMedia (
+       #if JUCE_MAC
+        true,
+       #else
+        false,
+       #endif
+        role == Role::Post, wrapperType);
     referenceAuditionController = std::make_shared<hypha::reference_audition::ReferenceComparisonController> (
         hypha::reference_audition::RuntimeV2Repository::transportRoot(), [this] (bool active)
         {
@@ -432,7 +440,7 @@ void KirinHyphaProcessorBase::createReferenceAuditionController()
             const juce::ScopedLock lock(handleLock);
             return hyphaHandle && kirin_hypha_set_version_blind_capture_exclusion(hyphaHandle,active);
         }, [this] { captureStateNotification.changed(); }, [this] { return externalOutputStates(); },
-        [this] { requestServiceTimer(); });
+        [this] { requestServiceTimer(); }, deferInitialMedia);
     if (liveCompare.trace) referenceAuditionController->enableVersionTrace();
 }
 #endif

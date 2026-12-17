@@ -1143,6 +1143,7 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_AUDITION_TESTS)
         tests/reference_runtime_v2_source_cache_test.cpp
         tests/reference_runtime_v2_workspace_test.cpp
         tests/reference_library_test.cpp
+        tests/reference_library_cold_media_test.cpp
         tests/reference_library_sets_test.cpp
         tests/reference_library_skipped_test.cpp
         tests/reference_auto_version_test.cpp

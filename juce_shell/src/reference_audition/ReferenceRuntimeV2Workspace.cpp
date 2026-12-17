@@ -5,6 +5,8 @@
 #include "ReferenceRuntimeV2PlaybackIdentity.h"
 #include "ReferenceRuntimePresetOptions.h"
 #include "ReferenceTestCommitObserver.h"
+#include "ReferenceInitialMediaPolicy.h"
+#include "ReferenceRuntimeV2Lookup.h"
 #include "ReferenceChangeNotesReader.h"
 #include <cmath>
 namespace hypha::reference_audition
@@ -14,49 +16,11 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
 #endif
     namespace
     {
-        const RuntimePreset* findPreset (const RuntimeWorkspace& workspace,
-                                         const juce::String& id)
-        {
-            for (const auto& preset : workspace.presets)
-                if (preset.sourcePresetArtifact.presetId == id)
-                    return &preset;
-            return nullptr;
-        }
+        using v2_lookup::findPreset; using v2_lookup::findCheck; using v2_lookup::findCandidate;
+        using v2_lookup::findCue; using v2_lookup::wholeVersionCue;
         void appendPresetOptions (Snapshot& snapshot, const RuntimeWorkspace& workspace, int trackChannels)
         {
             appendRuntimePresetOptions (snapshot, workspace, trackChannels);
-        }
-        const RuntimeCheck* findCheck (const RuntimePreset& preset, const juce::String& id)
-        {
-            for (const auto& check : preset.checks)
-                if (check.checkId == id)
-                    return &check;
-            return nullptr;
-        }
-        const RuntimeCandidate* findCandidate (const RuntimeCheck& check, const juce::String& id)
-        {
-            for (const auto& candidate : check.candidates)
-                if (candidate.prepared && (id.isEmpty() || candidate.candidateId == id))
-                    return &candidate;
-            return nullptr;
-        }
-        const RuntimeCue* findCue (const RuntimeCandidate& candidate, const juce::String& id)
-        {
-            for (const auto& cue : candidate.cues)
-                if (cue.cueId == id)
-                    return &cue;
-            return nullptr;
-        }
-        // V は Cue に関わらず曲全体を鳴らす。
-        RuntimeCue wholeVersionCue (const RuntimeCue& cue, const RuntimeSource& source)
-        {
-            auto whole = cue;
-            whole.startSample = 0;
-            whole.endSample = source.audio.totalSampleFrames;
-            whole.sampleRateHz = source.audio.sampleRateHz;
-            whole.loopEnabled = false;
-            whole.label = "Full song";
-            return whole;
         }
         // 0：同じ音を鳴らし続けられる。1：区間（Cue）か音源が変わった。2：曲・Check・区間が公開から無くなった。
         int audibleSelectionChange (const RuntimeWorkspace& publication, const Snapshot& audible,
@@ -86,12 +50,19 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
                 static_cast<long double> (sourceSample) * outputRate / sourceRate));
         }
     }
+    bool RuntimeV2Controller::catalogNeedsSongFileFacts (bool mediaAllowed) const noexcept
+    {
+        return probeReferenceSongFiles (mediaAllowed, deferredReferenceMedia,
+                                        songsOnly.load (std::memory_order_acquire));
+    }
+
     void RuntimeV2Controller::refreshWorkspace (const Configuration& configuration,
                                                 std::int64_t nowMs)
     {
         if (! configuration.identity.valid())
             return;
-        if (servicePreparedWorkspace (configuration)) return;
+        const bool mediaAllowed = initialMediaAllowed.load (std::memory_order_acquire);
+        if (mediaAllowed && servicePreparedWorkspace (configuration)) return;
         if (! configuration.identity.library) writeCapability (root, configuration.identity, nowMs);
         const bool online = configuration.identity.library && repository.libraryOnline (nowMs);
         {
@@ -107,9 +78,10 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         RequestedSelection selection;
         { const juce::ScopedLock lock (stateLock); selection = requestedSelection; }
         serviceACapture (configuration);
-        const auto loaded = configuration.identity.library ? repository.refreshLibrary (workspace)
+        const auto loaded = configuration.identity.library
+            ? repository.refreshLibrary (workspace, catalogNeedsSongFileFacts (mediaAllowed))
             : repository.refresh (configuration.identity.workId, workspace);
-        if (versionComparison) serviceVersionReattachObservation (configuration, selection, loaded);
+        if (mediaAllowed && versionComparison) serviceVersionReattachObservation (configuration, selection, loaded);
         if (loaded.workspace == nullptr || loaded.rejectionCode == "reference_library_rejected"
             || loaded.rejectionCode == "reference_manifest_rejected")
         {
@@ -353,6 +325,12 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
                 preset->sourcePresetArtifact.revisionId, ! item.prepared });
         for (const auto& item : candidate->cues)
             next.cues.push_back ({ item.cueId, item.label, {}, false });
+        if (! mediaAllowed)
+        {
+            next.state = RuntimeState::waiting;
+            publishUnavailable (std::move (next));
+            return;
+        }
         const auto selectedSource = loadVerifiedSelectionSource (*candidate, selection, configuration.generation, next, nowMs);
         if (! selectedSource) return;
         if (versionComparison && preset->versionEntry)

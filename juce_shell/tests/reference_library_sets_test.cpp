@@ -120,9 +120,15 @@ void missingSongHasNoReadyFacts (const juce::File& sandbox)
     const auto& song = sets.songSets.front().songs.front();
     const auto source = ref::RuntimeV2SourceRepository (root).load (song);
     require (source.accepted() && juce::File (source.source->absolutePath).deleteFile(), "remove only the copied song");
-    auto refreshed = *loaded.workspace;
-    ref::applyLibrarySongEntries (root, refreshed);
-    const auto facts = refreshed.librarySets->songFacts.at (ref::referenceSongEntryId (
+    // Same manifest and sets: deferred receipt does not claim the source exists/is missing.
+    const auto cold = repository.refreshLibrary ({}, false);
+    require (cold.usable() && cold.workspace->songFileChecksDeferred && cold.workspace->librarySets
+        && cold.workspace->librarySets->songFacts.empty(), "catalog is received without probing song files");
+    const auto refreshed = repository.refreshLibrary (cold.workspace, true);
+    require (refreshed.usable() && !refreshed.workspace->songFileChecksDeferred
+        && refreshed.workspace->publicationHash == cold.workspace->publicationHash,
+        "first visible refresh reads media even though the publication is unchanged");
+    const auto facts = refreshed.workspace->librarySets->songFacts.at (ref::referenceSongEntryId (
         sets.songSets.front().songSetId, song.candidateId));
     require (facts.sourceMissing && ! std::isfinite (facts.lufsI), "missing nonselected songs do not retain READY measurement facts");
 }

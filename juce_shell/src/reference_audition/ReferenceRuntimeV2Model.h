@@ -232,6 +232,7 @@ namespace hypha::reference_audition
         std::optional<RuntimeLibrarySets> librarySets;
         juce::String librarySetsIssue; // sets.json を読めなかった・一部を飛ばした理由（B の画面が直し方を出す）
         std::vector<RuntimeSkippedItem> librarySkipped, setsSkipped; // manifest・sets.json から外した項目
+        bool songFileChecksDeferred = false;
     };
 
     enum class RuntimeWorkspaceLoadState

@@ -199,7 +199,7 @@ void KirinHyphaEditor::layoutReferenceAudition()
         && ! observatoryView.hybridVuVisible() && ! localBlindOpen && ! liveBlindOpen;
     const bool access = hypha::reference_ui::needsAccessPanel (referenceView.state());
     const auto presented = reference && isVisible() && (getPeer() == nullptr || isShowing());
-    processorRef.setReferenceViewPresented (presented, this);
+    processorRef.setReferenceViewPresented (presented, this, !access && getPeer() != nullptr && isShowing());
     if (!presented || access) processorRef.stageReferenceSeriesWatch (nullptr, nullptr, this);
     const bool referenceWasVisible = referenceView.isVisible(), accessWasVisible = referenceAccessView.isVisible();
     referenceView.setVisible (reference && ! access);

@@ -224,6 +224,7 @@ pub(super) struct Wire<'a> {
     track_name: Option<&'a str>,
     sampled_at_ms: Option<u64>,
     channel_count: usize,
+    // Sine-calibrated dBFS. The full-wave average was already multiplied by PI/2.
     vu_dbfs_300ms: Option<Vec<Option<f64>>>,
 }
 

@@ -210,7 +210,8 @@ bool RuntimeV2Controller::servicePreparedWorkspace (const Configuration& configu
     }
     if (juce::Time::currentTimeMillis() < prepared.matchRetryAtMs) return true;  // 新しい曲の値を待つあいだは間隔を空ける
     // A withdrawn publication cannot gain authority by finishing an earlier preparation.
-    const auto loaded = configuration.identity.library ? repository.refreshLibrary (workspace)
+    const auto loaded = configuration.identity.library
+        ? repository.refreshLibrary (workspace, catalogNeedsSongFileFacts (true))
         : repository.refresh (configuration.identity.workId, workspace);
     if (!loaded.workspace || loaded.rejectionCode.isNotEmpty()
         || loaded.workspace->publicationHash != workspace->publicationHash)

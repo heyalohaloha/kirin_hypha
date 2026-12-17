@@ -31,13 +31,13 @@ public:
     // selectionReady：新しい選択を公開した（作業スレッドから呼ぶ。待っている役を次の周期まで待たせない）。
     explicit ReferenceComparisonController (juce::File, SelectionGate gate = {}, SelectionGate versionBlindGate = {},
                                             StateChanged = {}, ExternalStates externalStates = {},
-                                            StateChanged selectionReady = {});
+                                            StateChanged selectionReady = {}, bool deferInitialMedia = false);
     ~ReferenceComparisonController();
     void setAnalysisOwner(KirinReferenceAnalysisOwner* owner) { analysis->replace(owner); }
     void configure (RuntimeIdentity, double, int);
     void setPresented (bool active) noexcept;
     // Only the editor reports its lifetime; worker/preload observation does not.
-    void setEditorPresented (bool active, const void* editor = nullptr) noexcept;
+    void setEditorPresented (bool active, const void* editor = nullptr, bool hasHostSurface = false) noexcept;
     void setMetricOwnershipLease (std::shared_ptr<void> lease)
     { check.setMetricOwnershipLease (lease); reference.setMetricOwnershipLease (std::move (lease)); }
     void setMetricObservationEnabled (bool enabled) noexcept

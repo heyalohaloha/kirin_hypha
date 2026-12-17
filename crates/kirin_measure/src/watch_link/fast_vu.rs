@@ -88,9 +88,12 @@ struct Wire {
     seq: u64,
     sampled_at_ms: u64,
     channels: usize,
-    ahead_seconds: f64,         // Audio horizon relative to the callback origin.
-    position: [Option<f64>; 2], // Linear rectified amplitudes; not meter_display/1 dBFS.
-    velocity: [Option<f64>; 2], // Linear units per second, same moving-coil state.
+    // Audio horizon relative to the callback origin.
+    ahead_seconds: f64,
+    // Linear moving-coil state after sine calibration; do not rectify/calibrate again.
+    position: [Option<f64>; 2],
+    // Change per second in the same calibrated linear units.
+    velocity: [Option<f64>; 2],
 }
 
 #[derive(Clone)]

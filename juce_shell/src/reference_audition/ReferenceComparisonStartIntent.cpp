@@ -2,7 +2,7 @@
 
 namespace hypha::reference_audition
 {
-void ReferenceComparisonController::setEditorPresented (bool active, const void* editor) noexcept
+void ReferenceComparisonController::setEditorPresented (bool active, const void* editor, bool hasHostSurface) noexcept
 {
     const juce::ScopedLock transaction (targetChoiceLock);
     const auto current = referenceEditorGeneration.load (std::memory_order_relaxed);
@@ -13,6 +13,12 @@ void ReferenceComparisonController::setEditorPresented (bool active, const void*
         invalidateBlindWait();
         referenceEditorGeneration.store (current + (replaced ? 2 : 1), std::memory_order_release);
         presentingEditor = active ? editor : nullptr;
+    }
+    if (active && hasHostSurface)
+    {
+        check.permitInitialMedia();
+        version.permitInitialMedia();
+        reference.permitInitialMedia();
     }
     setPresented (active);
 }

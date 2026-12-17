@@ -5,12 +5,12 @@
 namespace hypha::reference_audition
 {
 ReferenceComparisonController::ReferenceComparisonController (juce::File root, SelectionGate callback,
-    SelectionGate blindCallback, StateChanged stateChangedIn, ExternalStates externalIn, StateChanged selectionReady)
+    SelectionGate blindCallback, StateChanged stateChangedIn, ExternalStates externalIn, StateChanged selectionReady, bool deferInitialMedia)
     : gate (std::move (callback)), versionBlindGate (std::move (blindCallback)), externalStates (std::move (externalIn)),
       stateChanged(std::move(stateChangedIn)),
-      version (root, [this] (bool active) { return admit (1, active); }, true, {}, selectionReady),
-      check (root, [this] (bool active) { return admit (2, active); }, false, {}, selectionReady),
-      reference (root, [this] (bool active) { return admit (3, active); }, false, {}, selectionReady),
+      version (root, [this] (bool active) { return admit (1, active); }, true, {}, selectionReady, deferInitialMedia),
+      check (root, [this] (bool active) { return admit (2, active); }, false, {}, selectionReady, deferInitialMedia),
+      reference (root, [this] (bool active) { return admit (3, active); }, false, {}, selectionReady, deferInitialMedia),
       targets (stateChanged, [this] (bool selected) { reference.setDataOnlySelection (selected); },
                juce::Time::getMillisecondCounterHiRes,
                [this] (const juce::StringArray& ids, std::uint64_t epoch) {

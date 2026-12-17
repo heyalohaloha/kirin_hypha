@@ -320,6 +320,7 @@ namespace hypha::reference_audition
     void RuntimeV2Controller::run()
     {
         int untilPoll = 0;
+        bool mediaWasAllowed = false;
         auto observedTransportHeartbeat = transportHeartbeat.load (std::memory_order_acquire);
         int missedTransportCallbacks = 0;
         ReferenceVersionReattachIntent::Clock::time_point firstMissedHeartbeat;
@@ -338,6 +339,9 @@ namespace hypha::reference_audition
                 if (configuration.generation != appliedConfigurationGeneration) { wait (2); continue; }
                 untilPoll = 0;
             }
+            const bool mediaAllowed = initialMediaAllowed.load (std::memory_order_acquire);
+            if (mediaAllowed && ! mediaWasAllowed) untilPoll = 0;
+            mediaWasAllowed = mediaAllowed;
             // Race fixtures request one ordinary worker read; they never fabricate a publication.
             if (KIRIN_REFERENCE_REFRESH_FOR_TEST (this)) untilPoll = 0;
             currentPages().service();
@@ -398,7 +402,7 @@ namespace hypha::reference_audition
             }
             // 選択を替えた役がまだ鳴っている（フェード中）あいだは、古い音の準備を崩さない。
             const bool retiring = serviceSwitchRetirement();
-            const bool prepared = !retiring && servicePreparedWorkspace (configuration);
+            const bool prepared = mediaAllowed && !retiring && servicePreparedWorkspace (configuration);
             const bool fading = retiring || deferredRevokeWaiting();
             if (positionSearchJustFinished()) untilPoll = 0;
             // 音源の確かめを待つ間も Library の更新は定期に見る（鳴っている役が消えたら hash を待たずに止める）。
@@ -421,7 +425,7 @@ namespace hypha::reference_audition
                     sourceRecheckPolls = std::min (workspacePolls, sourceRecheckPolls * 2);
                 }
             }
-            if (songsOnly.load (std::memory_order_acquire)) serviceSongPreload();
+            if (mediaAllowed && songsOnly.load (std::memory_order_acquire)) serviceSongPreload();
             std::shared_ptr<void> metricLease;
             std::uint64_t metricLeaseTicket = 0;
             std::shared_ptr<metrics::SeriesCache> metricCache;

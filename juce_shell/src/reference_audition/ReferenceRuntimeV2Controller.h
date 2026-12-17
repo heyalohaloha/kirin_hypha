@@ -50,11 +50,16 @@ namespace hypha::reference_audition
 
         explicit RuntimeV2Controller (juce::File transportRootIn = RuntimeV2Repository::transportRoot(),
                                       SelectionGate = {}, bool wholeVersionComparison = false,
-                                      LibraryReceivedWriter::Store = {}, std::function<void()> selectionReady = {});
+                                      LibraryReceivedWriter::Store = {}, std::function<void()> selectionReady = {},
+                                      bool deferInitialMedia = false);
         ~RuntimeV2Controller() override;
 
         void configure (RuntimeIdentity, double hostSampleRate, int hostChannels);
         void disconnect();
+        // First actual Reference view opens media for this instance, not merely a restored choice.
+        // Closing the view does not interrupt an already authorized comparison.
+        void permitInitialMedia() noexcept
+        { if (! initialMediaAllowed.exchange (true, std::memory_order_acq_rel)) notify(); }
         // Control demand only; audio processing never reads this publication or starts work.
         void setMetricObservationEnabled (bool enabled) noexcept
         { metricObservationEnabled.store (enabled, std::memory_order_release); notify(); }
@@ -199,6 +204,7 @@ namespace hypha::reference_audition
         bool versionBankStillCurrent (const VersionBankBinding&) const noexcept;
 
         void run() override;
+        bool catalogNeedsSongFileFacts (bool mediaAllowed) const noexcept;
         bool holdVersionBlindDuringCallbackGap (std::uint64_t heartbeat) const;
         struct DeviceStandbyStage
         {
@@ -277,6 +283,8 @@ namespace hypha::reference_audition
 
         const juce::File root;
         const bool versionComparison;
+        const bool deferredReferenceMedia;
+        std::atomic<bool> initialMediaAllowed;
         const SelectionGate selectionGate;
         std::atomic<bool> dataOnlySelection { false }; // Non-RT starts also check this when an output gate is retained for a fade.
         const std::function<void()> selectionReady;  // 新しい選択を公開した（待っている役を次の周期まで待たせない）

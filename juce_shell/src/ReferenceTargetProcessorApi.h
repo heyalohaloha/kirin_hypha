@@ -3,7 +3,7 @@
     hypha::app_compare::PostAppSnapshot postAppSnapshot() const noexcept;
     hypha::reference_audition::TargetSnapshot referenceTargetSnapshot() const;
     bool changeReferenceTarget (const hypha::reference_audition::TargetRequest&);
-    void setReferenceViewPresented (bool, const void* editor);
+    void setReferenceViewPresented (bool, const void* editor, bool hasHostSurface = false);
     void cancelReferenceMediaReattach (const void* editor) noexcept;
     bool selectReferenceC();
     bool selectReferenceVersion (const juce::String&, bool automatic = false);
