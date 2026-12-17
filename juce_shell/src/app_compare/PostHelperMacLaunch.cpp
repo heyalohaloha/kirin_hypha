@@ -113,6 +113,8 @@ PostHelperMacLaunch launchPostHelperMac(PostHelperLifecycle::Outcome ownerDecisi
     return {Result::State::spawnedNotAdmitted, admitted, pid, parent.take()};
 }
 
+bool yieldPostHelperActivation(int pid) noexcept;
+
 bool verifyPostHelperMacHello(PostHelperMacLaunch& launched,
                               PostHelperSpawnIdentity child, std::uint64_t epoch) noexcept
 {
@@ -128,7 +130,9 @@ bool verifyPostHelperMacHello(PostHelperMacLaunch& launched,
     const PostHelperHello offer {PostHelperHelloKind::offer, epoch, challenge[0], challenge[1]};
     std::array<std::uint8_t, postHelperHelloBytes> frame {};
     PostHelperHello reply {};
-    if (! writePostHelperHello(frame.data(), frame.size(), offer)
+    if (! yieldPostHelperActivation(launched.pid)
+        || ! verifyRunningPostHelper(child)
+        || ! writePostHelperHello(frame.data(), frame.size(), offer)
         || ! exchangePostHelperHelloBytes(launched.fd, frame, false, deadline)
         || ! exchangePostHelperHelloBytes(launched.fd, frame, true, deadline)
         || ! readPostHelperHello(frame.data(), frame.size(), reply))

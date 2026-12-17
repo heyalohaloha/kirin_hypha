@@ -491,7 +491,9 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
             target_compile_definitions(${TARGET} PUBLIC KIRIN_HYPHA_APP_REF_TRIAL=1)
             if(APPLE)
                 target_sources(${TARGET} PRIVATE src/app_compare/PostHelperMacBundleInspection.cpp
-                    src/app_compare/PostHelperMacLaunch.cpp)
+                    src/app_compare/PostHelperMacLaunch.cpp
+                    src/app_compare/PostHelperMacActivation.mm)
+                set_source_files_properties(src/app_compare/PostHelperMacActivation.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
                 target_link_libraries(${TARGET} PRIVATE "-framework CoreFoundation" "-framework Security")
                 # Do not advertise native APP from POST if its paired helper
                 # cannot mount an independently verified admission provider.
