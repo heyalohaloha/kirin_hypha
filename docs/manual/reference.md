@@ -99,29 +99,35 @@ open, Hypha checks the listed songs ahead of a press, up to 8 songs and 1 GB. If
 matched, the current song keeps playing and the status line says why; the choice completes by itself when it can.
 Receiving or restoring settings never starts a role.
 
-**Compare your mix with another app.** Use POST on your full mix in **2MIX**.
-In REFERENCE, play your mix and a song in the other app, click **+** next to **DAW**, then choose the app.
-The ring advances only when both sides have audio, for a total of about 10 seconds.
-If **▶** appears beside **DAW**, play your mix; beside **APP**, play the song in the selected app.
-The ring resumes where it paused.
+## Compare your mix with another app
 
-When the ring fills, Hypha switches to the app.
-Click **DAW** or **APP** to switch back and forth without matching again.
-The lit side tells you which source you're hearing.
-Leaving REFERENCE keeps the app playing.
-After a second of silence from the app, **▶** appears beside **APP** without switching back to **DAW** or resetting the match.
+Use POST on your full mix in **2MIX**. Open **REFERENCE** (or **REF** in a narrow window),
+play your mix and the other app, then click **Choose an app** on the APP side
+(**Choose APP** in a narrow window) and choose the app.
+After selection, the APP side can show the app’s name. The ring advances only while both
+sides provide audio, for a total of about 10 seconds. If **▶** or **Waiting for input** is
+shown, resume playback on the indicated side.
+
+A full ring means matching is ready, not that the app is already audible. **Checking [app] output**
+means Hypha is confirming the output; **Listening to [app]** means that output was confirmed.
+Use **DAW** and the APP side to switch without matching again. Leaving REFERENCE keeps the
+app playing. After about a second of app silence, **▶** may return without resetting the match.
 
 Hypha raises or lowers the app in the comparison to match your mix, keeping its true peak at or below −1 dBTP.
 If that limit leaves the app more than 0.5 dB quieter, **Level match** shows the difference, for example **Matched (app 3.8 dB quieter)**.
 An orange dot beside **APP** indicates that Hypha is limiting the level.
 If a later passage exceeds the matched target by more than 10 LU over three seconds, Hypha reduces only the excess. It also catches sudden peaks without stopping playback, then restores the level gradually.
 
-Click **DAW** during matching to cancel it, then **APP** to start over with the same app.
-Switching to **TRACK** returns you to the DAW and disables **APP**.
-To hear the app again, return to **2MIX** and click **APP**.
-Use **▾** to choose another app or end the comparison; either action returns you to the DAW.
-Hypha also returns to the DAW if the selected app closes, permission is denied or the audio is protected.
-If you see **!**, hover over it for details.
+If you change the app’s volume yourself, Hypha can show **App volume changed** and
+**Reselect to rematch**. If the app is being heard and direct playback is confirmed, it
+shows **App sound is also playing directly** instead. Reselect the app to match again.
+Do not read either notice as the normal **Matched** state.
+
+Click **DAW** during matching to cancel, then select the APP side to start over with the same app.
+Switching to **TRACK** returns you to the DAW; return to **2MIX** to hear the selected app again.
+Use **▾** to choose a different app or end the comparison. During the return, **Waiting for DAW output**
+or **Ending comparison.** may appear. Hypha also returns to the DAW if the app closes, permission
+is denied or its audio is protected. If you see **!**, hover over it for details.
 
 **Level matching.** B and V follow A: every second Hypha measures A's gated loudness over the last
 10 seconds (BS.1770 gating of the 100 ms momentary history) and moves the audition copy toward

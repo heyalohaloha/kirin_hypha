@@ -281,11 +281,13 @@ protocol, clock handling, storage failures and service qualification requirement
 | POST on-demand FREQ / SHARP / LIVE | ✓ | ✓ |
 | Local PRE/POST Blind Compare | ✓ | ✓ |
 | Live PRE/POST compare | ✓ | ✓ |
+| [MEASURE in POST](docs/manual/screen_and_keys.md#measure-in-post): AUTO, SIGNAL and SOUND | ✓ | ✓ |
+| [Compare your mix with another app](docs/manual/reference.md#compare-your-mix-with-another-app): APP | ✓ on supported systems | ✓ on supported systems |
 | Reference A · B · C · V and VERSION BLIND | — | ✓ |
 | Saved Keep records and `plugin_data` from earlier versions | — | See [Record mode and Kirin OS](docs/manual/record.md) |
 
 Kirin Hypha is free, and everything without Kirin OS above works as a standalone plug-in.
-Reference requires a Kirin OS license.
+Reference libraries and Version Blind require a Kirin OS license. APP compares locally playing audio in POST on supported systems; the Reference-library license does not apply to it. Opening a saved MEASURE result in Kirin OS requires a compatible Kirin OS installation.
 
 ## Requirements
 
@@ -322,6 +324,8 @@ The manual is in [`docs/manual/`](docs/manual/). Each page starts with a short s
   does to the audio, display smoothing, the measurement audit, and mono / stereo scope.
 - <a id="screen-language"></a><a id="keys"></a>[Screen language and keys](docs/manual/screen_and_keys.md):
   the English or Japanese screen and the keyboard shortcuts.
+- [MEASURE in POST](docs/manual/screen_and_keys.md#measure-in-post):
+  AUTO and SIGNAL measurements, SOUND, saving results and opening saved files in Kirin OS.
 - <a id="observation-domains"></a>[Observation domains](docs/manual/observation_domains.md): LEVEL,
   TIME (HISTORY, RUN, SHARP, LIVE), FREQ, SPACE and chain time, with the host clock rules for
   PRE/POST differences.
@@ -341,6 +345,8 @@ The manual is in [`docs/manual/`](docs/manual/). Each page starts with a short s
   two processors compared with PRE1 → A → PRE2 → B → POST.
 - <a id="reference-from-kirin-os"></a>[Reference from Kirin OS](docs/manual/reference.md): A, B, C
   and V, measured targets and Version Blind (Kirin OS license).
+- [Compare your mix with another app](docs/manual/reference.md#compare-your-mix-with-another-app):
+  select an app in POST, match its level and switch between it and your DAW.
 - <a id="record-mode-kirin-os-required"></a><a id="kirin-os-ecosystem"></a>[Record mode and Kirin OS](docs/manual/record.md):
   Keep availability, Stop, saved `.kirin` records and `plugin_data`.
 - [Building from source](docs/manual/building_from_source.md): prerequisites, full-format builds and

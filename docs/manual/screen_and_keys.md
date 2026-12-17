@@ -37,13 +37,15 @@ right if needed. Once both readings cover the same 400 ms, the screen also shows
 difference in LU. After resuming playback, wait for a fresh POST reading before comparing. If you
 need to change an existing connection, stop playback first.
 
-In **SOUND**, wait for **Save result** to appear. To check the measurement time first, stop playback
-and keep SOUND open with the same PRE selected. Choose **Save result** and select a new JSON file.
-If SOUND says "Cannot save this reading", wait for a valid comparison before saving. The time
-appears beside the button only when there is room.
-It contains the three values for
-that 400 ms window. The six-second graph and the audio stay out of the file. You can open the
-file in Kirin OS. Hypha waits for you to choose where to save each result.
+In **SOUND**, wait for **Save result** to appear. If the window is narrow, look under
+**MENU → Save result**. To check the measurement time first, stop playback and keep SOUND open
+with the same PRE selected. Choose **Save result** and save to a new **.hyphameasure** file
+(which contains JSON). If you see **Cannot save this reading**, wait for a valid comparison.
+The time appears beside the button only when there is room.
+The file contains the three values for that 400 ms window, not the six-second graph or the
+audio. Hypha waits for you to choose where to save each result. After saving, choose
+**Open in Kirin OS**. If it does not open, in Kirin OS go to **Lens → Hypha → Open MEASURE result**
+and select the saved file.
 
 
 ### AUTO and SIGNAL
@@ -57,6 +59,10 @@ You can read the results as they appear. **NOT MEASURED**, **BELOW FLOOR**, **OU
 or **UNSETTLED** means there is no confirmed value for that item. AUTO continues with the next
 eligible item. You can resume playback after AUTO finishes without losing its results.
 The time to finish depends on what the signal does and whether AUTO adds measurements.
+
+When **Save result** is available for AUTO, it saves a **.hyphameasure** file (JSON)
+and a CSV with the same base name. **JSON saved. CSV could not be saved.** means only the
+JSON was written. After a successful save, use **Open in Kirin OS** or the Lens route above.
 
 For **SIGNAL**, choose a **PLAN**. **WAVE** and **Hz** offer only choices that work with the current
 plan and sample rate. If there is nothing to choose, the field shows the current value without
