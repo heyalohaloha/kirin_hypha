@@ -53,6 +53,7 @@ bool KirinHyphaEditor::keyPressed (const juce::KeyPress& key)
     if (watchWindowId != 0 && isShowing() && (focused == this || (focused != nullptr && isParentOf (focused))))
         { noteWatchLocalAction(); processorRef.touchWatchWindow (watchWindowId); }
     if (offeredEscape.nativeCopy (key)) return true;
+    if (measureSaveSheet.isVisible()) return measureSaveSheet.keyPressed (key);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (matchChoicePopup.isVisible() && key.isKeyCode (juce::KeyPress::escapeKey))
     { matchChoicePopup.close(); return true; }
@@ -118,7 +119,7 @@ bool KirinHyphaEditor::keyStateChanged (bool isKeyDown)
     const auto winKeyDown = listening && ((GetAsyncKeyState (VK_LWIN) & 0x8000) != 0
                                        || (GetAsyncKeyState (VK_RWIN) & 0x8000) != 0);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
-    const bool escapeLayer = matchChoicePopup.isVisible() || (liveBlindView.imageSheetOpen()
+    const bool escapeLayer = measureSaveSheet.isVisible() || matchChoicePopup.isVisible() || (liveBlindView.imageSheetOpen()
         && juce::Component::getNumCurrentlyModalComponents() == 0);
    #else
     constexpr bool escapeLayer = false;
@@ -140,7 +141,7 @@ void KirinHyphaEditor::mouseDown (const juce::MouseEvent& event)
 {
     if (watchWindowId != 0 && isShowing() && (event.originalComponent == this || (event.originalComponent != nullptr && isParentOf (event.originalComponent))))
         { noteWatchLocalAction(); processorRef.touchWatchWindow (watchWindowId); }
-    if (! shortcutsListening()) return;
+    if (! shortcutsListening() || measureSaveSheet.isVisible()) return;
     auto* focused = juce::Component::getCurrentlyFocusedComponent();
     const bool control = dynamic_cast<juce::Button*> (focused) != nullptr
         || dynamic_cast<juce::ComboBox*> (focused) != nullptr

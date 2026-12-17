@@ -18,6 +18,7 @@
 #include "HyphaFeedbackStrip.h"
 #include "HyphaHelpLineBar.h"
 #include "HyphaMeasureOpen.h"
+#include "HyphaMeasureSaveSheet.h"
 #include "HyphaHoverHelpPreference.h"
 #include "HyphaKeysPanel.h"
 #include "HyphaObservatoryView.h"
@@ -353,10 +354,13 @@ private:
     std::unique_ptr<juce::FileChooser> captureChooser, measureFileChooser;
     std::uint64_t measureFileRequest {}, measureFileChosenPresentation {};
     hypha::measure_open::SavedResultNotice measureSavedNotice;
+    hypha::measure_open::SaveSheet measureSaveSheet;
     std::uint64_t measureSavedModeGeneration {};
     void configureMeasureSavedNotice();
     void layoutMeasureSavedNotice();
     void chooseMeasureResultFile (std::uint64_t presentation);
+    void completeMeasureResultFile (std::uint64_t request, std::uint64_t presentation,
+                                    std::uint64_t modeGeneration, bool automatic, const juce::File& selected);
     void pinMeasureAbResult (std::uint64_t token, std::uint8_t slot);
     void cancelMeasureResultFile();
     void refreshMeasureSound (const KirinObservatoryFrame*, int);

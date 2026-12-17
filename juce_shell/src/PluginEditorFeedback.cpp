@@ -3,6 +3,25 @@
 #include "HyphaMeasureLocalFile.h"
 #include "HyphaMeasureOpenPlatform.h"
 
+namespace
+{
+juce::File defaultMeasureDestination (bool automatic)
+{
+    const auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+    if (! dir.isDirectory()) return {};
+    const auto name = "Hypha-MEASURE-" + juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S");
+    for (int i = 0; i < 1000; ++i)
+    {
+        const auto suffix = i == 0 ? juce::String {} : "-" + juce::String (i);
+        const auto path = dir.getChildFile (name + suffix + hypha::measure_file::resultExtension);
+        const auto table = path.withFileExtension ("csv");
+        if (! path.exists() && ! path.isSymbolicLink()
+            && (! automatic || (! table.exists() && ! table.isSymbolicLink()))) return path;
+    }
+    return {};
+}
+}
+
 void KirinHyphaEditor::showToast (const juce::String& msg)
 {
     automaticPairNotice = false;
@@ -52,6 +71,7 @@ void KirinHyphaEditor::cancelMeasureResultFile()
     const auto request = measureFileRequest;
     measureFileRequest = measureFileChosenPresentation = 0;
     if (request != 0) processorRef.cancelMeasureFile (request);
+    measureSaveSheet.dismiss();
     measureFileChooser.reset();
 }
 
@@ -73,6 +93,7 @@ void KirinHyphaEditor::configureMeasureSavedNotice()
 {
     if (! isPost) return;
     scaleRoot.addChildComponent (measureSavedNotice);
+    scaleRoot.addChildComponent (measureSaveSheet);
     measureSavedNotice.onOpen = [this] (const juce::File& file, std::uint64_t ticket)
     {
         layoutMeasureSavedNotice();
@@ -92,10 +113,15 @@ void KirinHyphaEditor::configureMeasureSavedNotice()
 
 void KirinHyphaEditor::layoutMeasureSavedNotice()
 {
+    const auto visible = isVisible() && (getPeer() == nullptr || isShowing())
+        && observatoryView.measurePanelVisible() && ! informationBlockedByBlind();
+    if (measureSaveSheet.isVisible())
+    {
+        if (! visible) cancelMeasureResultFile();
+        else { measureSaveSheet.setBounds (scaleRoot.getLocalBounds()); measureSaveSheet.toFront (false); }
+    }
     if (! measureSavedNotice.isVisible()) return;
-    if (! isVisible() || (getPeer() != nullptr && ! isShowing())
-        || ! observatoryView.measurePanelVisible() || informationBlockedByBlind()
-        || observatoryView.measureFileModeGeneration() != measureSavedModeGeneration)
+    if (! visible || observatoryView.measureFileModeGeneration() != measureSavedModeGeneration)
     {
         measureSavedNotice.clear();
         return;
@@ -125,46 +151,58 @@ void KirinHyphaEditor::chooseMeasureResultFile (std::uint64_t presentation)
     }
     measureFileRequest = request;
     measureFileChosenPresentation = presentation;
-    const auto name = "Hypha-MEASURE-" + juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S");
-    const auto* extension = hypha::measure_file::resultExtension;
-    const auto destination = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-        .getNonexistentChildFile (name, extension, true);
-    measureFileChooser = std::make_unique<juce::FileChooser> (
-        hypha::i18n::tr (automatic ? "Save AUTO as JSON and CSV" : "Save the measurement result"),
-        destination, juce::String ("*") + extension, true);
+    const auto destination = defaultMeasureDestination (automatic);
     juce::Component::SafePointer<KirinHyphaEditor> safe (this);
-    measureFileChooser->launchAsync (juce::FileBrowserComponent::saveMode
-                                       | juce::FileBrowserComponent::canSelectFiles,
-                                    [safe, request, presentation, modeGeneration, automatic] (const juce::FileChooser& chooser)
+    const auto complete = [safe, request, presentation, modeGeneration, automatic] (const juce::File& path)
     {
-        if (safe == nullptr || safe->measureFileRequest != request) return;
-        const auto selected = chooser.getResult();
-        safe->measureFileRequest = safe->measureFileChosenPresentation = 0;
-        // A native dialog may call back before the editor's hidden-state timer.
-        const auto showing = safe->isVisible() && (safe->getPeer() == nullptr || safe->isShowing());
-        if (selected == juce::File {} || ! showing
-            || ! safe->observatoryView.acceptsMeasureFilePresentation (presentation)
-            || safe->observatoryView.measureFileModeGeneration() != modeGeneration
-            || safe->informationBlockedByBlind())
-        {
-            safe->processorRef.cancelMeasureFile (request);
-            return;
-        }
-        if (safe->processorRef.measureFilePresentation() != presentation)
-        {
-            safe->processorRef.cancelMeasureFile (request);
-            safe->showActionNotice ("The displayed measurement is no longer available to save");
-            return;
-        }
-        const auto path = hypha::measure_file::withResultExtension (selected);
-        const auto result = safe->processorRef.writeMeasureFile (request, presentation, path);
-        safe->measureSavedModeGeneration = modeGeneration;
-        if (safe->measureSavedNotice.showForWrite (result, automatic, path))
-        {
-            safe->layoutMeasureSavedNotice();
-            safe->measureSavedNotice.toFront (false);
-        }
-        else
-            safe->showActionNotice (hypha::measure_file::writeNotice (result, automatic));
-    });
+        if (safe != nullptr) safe->completeMeasureResultFile (request, presentation, modeGeneration, automatic, path);
+    };
+    measureSaveSheet.onDefault = [complete, destination] { if (destination != juce::File {}) complete (destination); };
+    measureSaveSheet.onCancel = [complete] { complete (juce::File {}); };
+    measureSaveSheet.onChoose = [safe, request, complete, destination, automatic]
+    {
+        if (safe == nullptr || safe->measureFileRequest != request || ! safe->measureSaveSheet.isVisible()) return;
+        safe->measureSaveSheet.dismiss();
+        const auto* extension = hypha::measure_file::resultExtension;
+        safe->measureFileChooser = std::make_unique<juce::FileChooser> (
+            hypha::i18n::tr (automatic ? "Save AUTO as JSON and CSV" : "Save the measurement result"),
+            destination, juce::String ("*") + extension, true, false, safe.getComponent());
+        safe->measureFileChooser->launchAsync (juce::FileBrowserComponent::saveMode
+                                               | juce::FileBrowserComponent::canSelectFiles,
+            [complete] (const juce::FileChooser& chooser) { complete (chooser.getResult()); });
+    };
+    measureSaveSheet.present (scaleRoot.getLocalBounds(), destination, automatic);
+}
+
+void KirinHyphaEditor::completeMeasureResultFile (std::uint64_t request, std::uint64_t presentation,
+                                                  std::uint64_t modeGeneration, bool automatic,
+                                                  const juce::File& selected)
+{
+    if (measureFileRequest != request || ! request) return;
+    measureFileRequest = measureFileChosenPresentation = 0;
+    measureSaveSheet.dismiss();
+    // Both the one-click path and the native chooser must keep the original result ticket.
+    const auto showing = isVisible() && (getPeer() == nullptr || isShowing());
+    if (selected == juce::File {} || ! showing
+        || ! observatoryView.acceptsMeasureFilePresentation (presentation)
+        || observatoryView.measureFileModeGeneration() != modeGeneration || informationBlockedByBlind())
+    {
+        processorRef.cancelMeasureFile (request);
+        return;
+    }
+    if (processorRef.measureFilePresentation() != presentation)
+    {
+        processorRef.cancelMeasureFile (request);
+        showActionNotice ("The displayed measurement is no longer available to save");
+        return;
+    }
+    const auto path = hypha::measure_file::withResultExtension (selected);
+    const auto result = processorRef.writeMeasureFile (request, presentation, path);
+    measureSavedModeGeneration = modeGeneration;
+    if (measureSavedNotice.showForWrite (result, automatic, path))
+    {
+        layoutMeasureSavedNotice();
+        measureSavedNotice.toFront (false);
+    }
+    else showActionNotice (hypha::measure_file::writeNotice (result, automatic));
 }
