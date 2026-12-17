@@ -3,6 +3,20 @@ use crate::meter_session::{MeterSessionPublication, WatchRead};
 use std::path::Path;
 use std::time::{Instant, SystemTime};
 
+impl WatchMetadata {
+    pub fn bind_live_vu_clock(&self, clock: extern "C" fn() -> u64) {
+        self.fast_vu.bind_clock(clock);
+    }
+
+    pub fn live_vu_wanted(&self) -> bool {
+        self.fast_vu.wanted.load(Ordering::Acquire) != 0
+    }
+
+    pub fn publish_live_vu(&self, time: u64, channels: u8, values: [f64; 5]) {
+        self.fast_vu.publish(time, channels, values);
+    }
+}
+
 enum Output {
     #[cfg(test)]
     Render,
@@ -366,7 +380,21 @@ impl LocalWatchDisplay {
                 let bytes = next
                     .as_ref()
                     .map_or(legacy.as_bytes(), |value| value.wire.as_bytes());
-                crate::atomic_file::write_bytes_atomic(watch_path, bytes)?;
+                let saved = crate::atomic_file::write_bytes_atomic(watch_path, bytes);
+                writer.fast_vu.maintain(
+                    watch_path,
+                    owner,
+                    &self.metadata,
+                    self.signal_word.as_ref(),
+                    self.tracker.as_ref(),
+                    self.audition_active.as_ref(),
+                    saved.is_ok()
+                        && next.is_some()
+                        && !offline
+                        && !blind
+                        && matches!(self.channels, 1 | 2),
+                );
+                saved?;
                 Ok(next.map(|value| value.commit(&mut writer, owner)))
             })(),
         };

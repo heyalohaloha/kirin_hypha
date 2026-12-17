@@ -2,6 +2,10 @@
 #include "HyphaHostBlockGeometry.h"
 #include "ChannelRoles.h"
 #include "kirin_hypha_watch_metadata.h"
+#include "live_compare/CallbackWallClock.h"
+
+extern "C" std::uint64_t hyphaWatchVuClock() noexcept
+{ return hypha::live_compare::callbackWallNanos(); }
 #include "PluginEditor.h"
 #include "HyphaChainClockPolicy.h"
 #include "HyphaLiveCompareClockPolicy.h"
@@ -121,6 +125,7 @@ void KirinHyphaProcessorBase::prepareEngineForHost (double sampleRate, int sampl
         hyphaHandle = nullptr;
     }
     hyphaHandle = kirin::createEngineForRoles (sampleRate, roles);
+    kirin_hypha_watch_vu_bind_clock (hyphaHandle, hyphaWatchVuClock);
     liveCompare.candidate.keepRoster.attach (hyphaHandle);
     liveCompare.candidate.tailHold.attach (hyphaHandle);
     if (candidateExclusion != nullptr && ! kirin_hypha_attach_local_blind (hyphaHandle, candidateExclusion))

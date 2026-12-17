@@ -5,6 +5,11 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* Local Watch VU: clock registration non-audio; the other two are atomic-only Audio Thread calls. */
+void kirin_hypha_watch_vu_bind_clock(const KirinHypha* handle, uint64_t (*clock)(void));
+uint8_t kirin_hypha_watch_vu_wanted(const KirinHypha* handle);
+void kirin_hypha_watch_vu_publish(const KirinHypha* handle, uint64_t started_ns, uint8_t channels,
+                                double left, double right, double left_velocity, double right_velocity, double ahead_seconds);
 /* Message thread only. The caller serializes the live handle against retirement. */
 void kirin_hypha_watch_set_track(KirinHypha* handle, const uint8_t* bytes, size_t len);
 /* Local non-audio preference. 0 (or unknown)=absent, 1=track, 2=2mix. */

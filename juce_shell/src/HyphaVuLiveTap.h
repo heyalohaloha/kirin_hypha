@@ -46,9 +46,9 @@ public:
     // Discontinuities end the input span, never freeze the physical state or substitute a
     // stale 100 ms meter publication. A callback gap is zero input for its elapsed duration.
     void push (const float* interleaved, int frames, int channels, bool playing, bool hasPosition,
-               std::int64_t position, std::uint64_t callbackNanos) noexcept
+               std::int64_t position, std::uint64_t callbackNanos, bool remote = false) noexcept
     {
-        if (! wanted.load (std::memory_order_acquire)) { interrupt(); return; }
+        if (! remote && ! wanted.load (std::memory_order_acquire)) { interrupt(); return; }
         if (interleaved == nullptr || frames <= 0 || channels <= 0 || ! std::isfinite (rate) || rate < 8'000.0) return;
         const int tapped = std::min (channels, maxChannels);
         const auto currentSpan = span.load (std::memory_order_acquire);

@@ -12,6 +12,7 @@ pub(super) struct Writer {
     pub(super) published_view: Option<(WatchView, u64)>,
     pub(super) last_focus: Option<(u64, Option<u64>)>,
     pub(super) meter_clock: WatchMeterClock,
+    pub(super) fast_vu: fast_vu::Sidecar,
     pub(super) mix_cache: mix_display::Cache,
     pub(super) blind: bool,
     pub(super) suppress_optional_view_facts: bool,

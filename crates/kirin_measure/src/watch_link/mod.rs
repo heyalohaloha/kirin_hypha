@@ -4,6 +4,7 @@ mod chain_ab;
 mod context;
 pub use chain_ab::ChainAbInput;
 mod display;
+mod fast_vu;
 pub use display::LocalWatchDisplay;
 mod focus;
 mod format_scope;
@@ -176,6 +177,7 @@ pub struct WatchMetadata {
     #[cfg(test)]
     request_reader_count: std::sync::atomic::AtomicUsize,
     reverse: Mutex<reverse::Reverse>,
+    fast_vu: fast_vu::LiveVu,
 }
 impl WatchMetadata {
     /// Non-audio producer only; omit or retire observations that do not belong to this owner.

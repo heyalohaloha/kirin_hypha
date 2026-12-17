@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "watch_fast_vu_ffi.rs"]
+mod fast_vu;
+
 /// One complete producer-owned Session observation, independent of editor polling and Record.
 /// # Safety
 /// `handle` must be null or live; `out` must be null or writable for one KirinWatchDisplay.

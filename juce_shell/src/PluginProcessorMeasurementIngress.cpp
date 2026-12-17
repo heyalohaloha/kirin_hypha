@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "kirin_hypha_watch_metadata.h"
 
 void KirinHyphaProcessorBase::serviceW5Selection()
 {
@@ -47,11 +48,23 @@ bool KirinHyphaProcessorBase::feedMeasurementInput (const juce::AudioBuffer<floa
         for (int f = windowStartFrame; f < windowEndFrame; ++f)
             for (int ch = 0; ch < numCh; ++ch)
                 interleaveScratch[idx++] = buffer.getReadPointer (ch)[f];
-        // The needle's own copy of the VU integration (atomics only; idle unless a VU is on screen).
-        // PRE has no chain timing, so its own callback clock finds a gap between callbacks.
+        // Keep the in-plug-in path and its native clock. Only the optional, exact local
+        // Watch route enables the same tap with the editor closed. Never export a bounce.
+        const bool externalVu = ! isNonRealtime() && numCh <= 2 && kirin_hypha_watch_vu_wanted (hyphaHandle);
+        const auto externalTime = externalVu ? hypha::live_compare::callbackWallNanos() : 0;
         vuLiveTap.push (interleaveScratch.data(), (int) windowNumFrames, numCh, clock.playing, clock.hasPosition,
                         windowPositionSamples, clock.callbackNanos != 0 ? clock.callbackNanos
-                                                                        : hypha::live_compare::callbackWallNanos());
+                                                                        : hypha::live_compare::callbackWallNanos(),
+                        externalVu);
+        if (externalVu)
+        {
+            const auto vu = vuLiveTap.reading();
+            kirin_hypha_watch_vu_publish (hyphaHandle, externalTime,
+                static_cast<std::uint8_t> (vu.coherent && vu.feeding ? vu.channels : 0),
+                vu.needles[0].value, vu.needles[1].value, vu.needles[0].velocity, vu.needles[1].velocity, vu.aheadSeconds);
+        }
+        else if (kirin_hypha_watch_vu_wanted (hyphaHandle))
+            kirin_hypha_watch_vu_publish (hyphaHandle, 0, 0, 0, 0, 0, 0, 0);
         const auto auxiliary = hypha::offsetAuxiliaryClock (clock.auxiliary, (std::uint64_t) windowStartFrame);
         if (spaceLiveTap.enabled() && ! isNonRealtime())
         {
@@ -100,6 +113,8 @@ bool KirinHyphaProcessorBase::feedMeasurementInput (const juce::AudioBuffer<floa
 void KirinHyphaProcessorBase::feedNoMeasurement (uint32_t channels) noexcept
 {
     vuLiveTap.interrupt();
+    if (kirin_hypha_watch_vu_wanted (hyphaHandle))
+        kirin_hypha_watch_vu_publish (hyphaHandle, 0, 0, 0, 0, 0, 0, 0);
     spaceLiveTap.interrupt();
     kirin_hypha_push_samples (hyphaHandle, nullptr, 0, channels);
 }
