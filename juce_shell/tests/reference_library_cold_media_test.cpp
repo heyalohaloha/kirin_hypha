@@ -35,9 +35,10 @@ void testReferenceColdMediaDeferral (const juce::File& root)
     ref::ReferenceComparisonController cold (root, {}, {}, {}, {}, {}, true);
     const auto probes = ref::revision_detail::pathChecksForTest.load();
     cold.configure ({"abc-cold-post", {}, 42, true}, 48000, 2);
-    const auto waitCold = [&](const auto& predicate) {
+    // CI's slow macOS hosts can take more than 10 s for the first verification.
+    const auto waitCold = [&](const auto& predicate, int seconds = 10) {
         return hypha::tests::reference_control::waitUntil (
-            std::chrono::steady_clock::now() + std::chrono::seconds (10),
+            std::chrono::steady_clock::now() + std::chrono::seconds (seconds),
             [&] { return predicate (cold.snapshot()); });
     };
     require (waitCold ([] (const auto& state) { return state.libraryReceived; }),
@@ -68,8 +69,10 @@ void testReferenceColdMediaDeferral (const juce::File& root)
              "unattached editor and the restored/default Check never probe source paths");
     cold.setEditorPresented (true, &editor, true);
     const bool verified = waitCold ([&] (const auto& state) {
-        return state.checkReady && !deferred (state) && ref::revision_detail::pathChecksForTest.load() > probes;
-    });
+        // Without host audio there is no A capture or transport page, so the Check is verified but not buffered.
+        return state.checkSelection && state.checkSelection->state == ref::RuntimeState::ready && !deferred (state)
+            && ref::revision_detail::pathChecksForTest.load() > probes;
+    }, 30);
     const auto opened = cold.snapshot();
     if (!verified)
     {

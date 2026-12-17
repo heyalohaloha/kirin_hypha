@@ -229,6 +229,8 @@ inline void verifyAmbiguousVersionFromEditor (const juce::File& sandbox)
     r.expectOrdinaryAudio = false;
     r.post->refreshLicenseForUserAction();
     require (r.post->licenseIsOs(), "ambiguous editor has the sandbox license");
+    r.editor->addToDesktop (juce::ComponentPeer::windowIsTemporary);
+    require (r.editor->getPeer() != nullptr && r.editor->isShowing(), "ambiguous Version uses a native Reference surface");
     r.view().onDomainChange (observatory::Domain::reference);
     auto due = std::chrono::steady_clock::now();
     auto feed = [&] {

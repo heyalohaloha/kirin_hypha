@@ -69,6 +69,8 @@ inline void verifyReferenceStatusPlacement (KirinHyphaEditor& editor, observator
         require (strip.isVisible() && editor.getLocalArea (strip.getParentComponent(), strip.getBounds())
                                           == editor.getLocalArea (&view, footer),
                  "the REF status takes the footer's session place");
+    // APP's entry lays REF out for this state on the next body layout; settle it before measuring.
+    view.setFeedback ("Saved"); view.setFeedback ({}); place();
     const auto panelHeight = panel.getHeight();
     view.setFeedback ("Saved");
     place();

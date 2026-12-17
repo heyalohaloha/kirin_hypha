@@ -85,6 +85,8 @@ inline void verifyHeaderReferenceExitProduct (const juce::File& sandbox)
     rig.post->refreshLicenseForUserAction();
     require (rig.post->licenseIsOs(), "header audio has fixture Reference access");
     rig.expectOrdinaryAudio = false;
+    rig.editor->addToDesktop (juce::ComponentPeer::windowIsTemporary);
+    require (rig.editor->getPeer() != nullptr && rig.editor->isShowing(), "header fixture has a native Reference surface");
     rig.view().onDomainChange (observatory::Domain::reference);
     for (int n = 0; n < 300 && !rig.post->referenceAuditionSnapshot().referenceReady; ++n) rig.advance (0.05);
     require (rig.post->referenceAuditionSnapshot().referenceReady, "header fixture prepares the actual Reference song");
