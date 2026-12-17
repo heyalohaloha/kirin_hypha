@@ -75,7 +75,11 @@ namespace
                 input.copyFrom (channel, 0, fixture.audio, channel, 0, input.getNumSamples());
             controller.observeTransport (0, true, true);
             controller.observeAInput (input, 0, true, true, true);
-            controller.servicePendingAudition (-22, -6, true);
+            hypha::tests::reference_control::await ([&] {
+                controller.servicePendingAudition (-22, -6, true);
+                controller.observeAInput (input, 0, true, true, true);
+                return controller.startView().trial.valid();
+            }, "whole-song Library Blind starts after acoustic confirmation");
             const auto trial = controller.startView();
             return trial.id == id && trial.trial.valid();
         };

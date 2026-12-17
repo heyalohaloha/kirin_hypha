@@ -142,10 +142,10 @@ inline void testReferenceStorageFallback (const juce::File& sandbox)
             output.flush(); require (output.getStatus().wasOk(), "flush the restored next source");
         }
         control::await ([&] {
-            for (int poll = 0; poll < 16; ++poll)
-            { control::service (c); c.servicePendingAudition (-22, -6, true); render(); }
+            control::service (c); c.servicePendingAudition (-22, -6, true);
+            const auto sounded = render();
             return runtime.snapshot().checkId.endsWith ("aaaaaaaaaaaa")
-                && render() && std::abs (block.getSample (0, 511) - 0.5f) < 1.0e-6f;
+                && sounded && std::abs (block.getSample (0, 511) - 0.5f) < 1.0e-6f;
         }, "the requested C becomes audible through authenticated direct reads");
         require (runtime.snapshot().checkId.endsWith ("aaaaaaaaaaaa") && render()
             && std::abs (block.getSample (0, 511) - 0.5f) < 1.0e-6f, "the actual requested C switches through authenticated direct reads");
