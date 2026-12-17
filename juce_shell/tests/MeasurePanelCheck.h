@@ -421,6 +421,12 @@ inline void verifyMeasurePanel()
     KIRIN_REQUIRE (! save->isVisible() && ! view.acceptsMeasureFilePresentation (10));
     view.setMeasureStatusCaption ("This DAW setup is not yet verified");
     KIRIN_REQUIRE (read().contains (juce::String::fromUTF8 (u8"このDAWの設定はまだ確認できていません")));
+    measure_face::SignalSnapshot bounded; // a floor bound follows the reason; the reason is still translated
+    bounded.status = juce::String::fromUTF8 (u8"PARTIAL NEED PINK  < −144 dBFS");
+    view.setSignalSnapshot (bounded);
+    const auto boundedText = read();
+    KIRIN_REQUIRE (boundedText.contains (juce::String::fromUTF8 (u8"一部欠測：要ピンク")) && ! boundedText.contains ("PARTIAL"));
+    view.setSignalSnapshot ({});
     KIRIN_REQUIRE (! start->isEnabled() && ! stop->isEnabled());
     unsigned actions = 0;
     view.onSignalRequest = [&] (bool begin, auto generation, auto revision) {

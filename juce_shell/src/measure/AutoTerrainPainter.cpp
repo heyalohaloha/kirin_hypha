@@ -19,6 +19,9 @@ juce::String localStatus (const juce::String& text)
     for (const juce::String key : { "TAIL ACTIVE", "STOP", "POST MUTE", "CHECKING", "PRESS", "STANDBY" })
         if (text == key || text.startsWith (key + " "))
             return i18n::tr (key) + text.substring (key.length());
+    // A floor bound ("  < -144 dBFS") follows the reason: translate the reason alone.
+    if (const auto at = text.indexOf ("  < "); at > 0)
+        return i18n::tr (text.substring (0, at)) + text.substring (at);
     return text;
 }
 // Numeric tokens only: preserve identifiers, wave names such as 2-TONE and saved values.
