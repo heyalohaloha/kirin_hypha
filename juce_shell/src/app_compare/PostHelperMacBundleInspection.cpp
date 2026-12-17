@@ -76,11 +76,21 @@ PostHelperBundleAdmission inspectPostHelperMacBundle(std::string_view expectedPr
 {
     using Admission = PostHelperBundleAdmission;
     // No caller-controlled paths or executable resolution through the shell.
-    constexpr std::array<const char*, 5> components {
-        "Library", "Application Support", "Kirin Hypha", "APP", "HyphaAppHelper.app"
-    };
-    Fd location(::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-    if (location.value < 0 || ! rootControlled(location.value, true))
+    constexpr std::array<const char*, 3> components { "Kirin Hypha", "APP", "HyphaAppHelper.app" };
+    // Logic's sandboxed out-of-process AU host may stat / and /Library but not read /Library
+    // itself, so those two are checked by metadata and the walk starts below them with no link
+    // anywhere in the path (12-18: APP was hidden in Logic on Apple Silicon).
+    for (const char* ancestor : { "/", "/Library" })
+    {
+        struct stat info {};
+        if (::lstat(ancestor, &info) != 0 || info.st_uid != 0 || (info.st_mode & (S_IWGRP | S_IWOTH)) != 0
+            || ! S_ISDIR(info.st_mode))
+            return Admission::unexpectedLocation;
+    }
+    Fd location(::open("/Library/Application Support", O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC));
+    if (location.value < 0)
+        return errno == ENOENT ? Admission::missing : Admission::unexpectedLocation;
+    if (! rootControlled(location.value, true))
         return Admission::unexpectedLocation;
     for (auto component : components)
     {

@@ -162,7 +162,8 @@ test('installed Mac inspection rejects links, writable package objects and missi
   const mac = readFileSync(new URL('../juce_shell/src/app_compare/PostHelperMacBundleInspection.cpp', import.meta.url), 'utf8');
   assert.match(mac, /st_uid == 0/);
   assert.match(mac, /S_IWGRP \| S_IWOTH/);
-  assert.equal((mac.match(/O_NOFOLLOW/g) || []).length, 4);
+  assert.equal((mac.match(/O_NOFOLLOW/g) || []).length, 5);
+  assert.match(mac, /O_NOFOLLOW_ANY/);
   const release = readFileSync(new URL('./ls_release/aax_bundle_verify.mjs', import.meta.url), 'utf8');
   const teamId = release.match(/AAX_APPLE_TEAM_ID = '([A-Z0-9]+)'/)?.[1];
   assert.ok(teamId);

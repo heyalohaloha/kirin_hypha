@@ -206,3 +206,4 @@ BLOCKED AU SEPARATE PROCESS	Internal AUTO/SIGNAL blocker; translated via Measure
 BLOCKED AU LOGIC BUFFER	Internal AUTO/SIGNAL buffer blocker; translated via MeasureLayout
 \tAU_HOST_PROPERTY\t	Diagnostic log row key written by ProductAdmissionDiag to a local file, never screen text
 AUHostVersion 0x	Internal host-version record for a separate-process Logic AU identity; never screen text
+/Library/Application Support	macOS folder path the POST opens to verify the installed APP helper; never screen text
