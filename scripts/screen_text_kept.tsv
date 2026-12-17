@@ -186,3 +186,11 @@ P50   median	compact measurement legend/symbol, no prose
 P99   tail	compact measurement legend/symbol, no prose
 min γ² 	compact measurement legend/symbol, no prose
 No apps available	APP helper localized through ja.lproj/Localizable.strings and NSLocalizedString
+BLOCKED AU NO CALLBACK	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
+BLOCKED AU TRANSPORT	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
+BLOCKED AU POSITION	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
+BLOCKED AU RENDER CLOCK	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
+BLOCKED AU FORMAT	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
+BLOCKED AU RECORDING OR BYPASS	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
+BLOCKED AU CLOCK PENDING	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
+BLOCKED AU INITIALISING	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
