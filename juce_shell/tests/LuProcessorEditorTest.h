@@ -175,6 +175,11 @@ inline void verifyLuProcessorEditor (const juce::File& sandbox)
     wait ([&] { const auto& f = view->lu().facts(); return f.song == a.displayName && std::abs (f.zeroLufs + 24.0) < 0.01; }, "closed POST restore A publishes A zero");
     restore ("59595959-5959-4959-8959-595959595958");
     wait ([&] { const auto& f = view->lu().facts(); return f.song == b.displayName && std::abs (f.zeroLufs + 12.0) < 0.01; }, "closed POST restore B replaces A zero and name");
+   #if JUCE_MAC
+    const auto deferred = rig.post->referenceAuditionSnapshot();
+    require (deferred.referenceSelection && deferred.referenceSelection->initialSourceDeferred
+        && !deferred.referenceReady && !deferred.bSelected, "closed POST LU does not prepare or audition B media");
+   #endif
     // The product auto-selects the first available song. Supervisor clarified
     // that unselected means a received library with zero songs, not a new flag.
     auto manifest = juce::JSON::parse (root.getChildFile ("library/manifest.json"));

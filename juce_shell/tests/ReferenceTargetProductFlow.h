@@ -56,8 +56,11 @@ public:
             processor.setObservatoryDomainPreference (static_cast<uint8_t> (hypha::observatory::Domain::reference));
             editor.reset (processor.createEditorIfNeeded());
             require (editor != nullptr, "target product creates the shipping editor");
-            editor->setVisible (true);
             editor->setSize (900, 600);
+            // The saved REFERENCE view authorizes media only on a real host surface.
+            editor->addToDesktop (juce::ComponentPeer::windowIsTemporary);
+            editor->setVisible (true);
+            require (editor->getPeer() != nullptr && editor->isShowing(), "target product has a native Reference surface");
         }
         auto* panel = findPanel (*editor);
         if (! panel || ! panel->isVisible()) return false;

@@ -321,8 +321,15 @@ inline void verifyReferenceJapaneseScreenText()
         const auto returnInstruction = juce::String::fromUTF8 (u8" ／ RETURNでAを元の音量に戻す");
         const auto exactReturn = english.startsWith ("BLIND STOPPED / ")
             && english.endsWith (" / PRESS RETURN TO RESTORE A") && japanese.endsWith (returnInstruction);
-        const auto inspected = exactReturn ? japanese.replaceSection (
+        auto inspected = exactReturn ? japanese.replaceSection (
             japanese.length() - returnInstruction.length() + 3, 6, "") : japanese;
+        // REFERENCE is the actual button label. Leave it exempt only in the two
+        // localized cold-media instructions (including their B/C/V prefixes).
+        const auto referenceInstruction = juce::String::fromUTF8 (u8"HyphaのREFERENCEを開いてください");
+        const auto referenceDeferred = juce::String::fromUTF8 (u8"音源の読込みを保留中／HyphaのREFERENCEを開く");
+        if ((english.endsWith ("Open REFERENCE in Hypha") && inspected.endsWith (referenceInstruction))
+            || (english == "SOURCE READ DEFERRED / OPEN REFERENCE IN HYPHA" && inspected == referenceDeferred))
+            inspected = inspected.replace (juce::String::fromUTF8 (u8"HyphaのREFERENCE"), juce::String::fromUTF8 (u8"Hyphaの"));
         juce::StringArray left;
         for (const auto& word : englishWords (inspected))
             if (keptWords().count (word) == 0) left.addIfNotAlreadyThere (word);

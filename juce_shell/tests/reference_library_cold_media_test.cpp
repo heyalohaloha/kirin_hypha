@@ -67,8 +67,18 @@ void testReferenceColdMediaDeferral (const juce::File& root)
     require (!cold.snapshot().checkReady && ref::revision_detail::pathChecksForTest.load() == probes,
              "unattached editor and the restored/default Check never probe source paths");
     cold.setEditorPresented (true, &editor, true);
-    require (waitCold ([&] (const auto& state) { return state.checkReady && !deferred (state); })
-        && ref::revision_detail::pathChecksForTest.load() > probes && !cold.snapshot().bSelected,
-        "actual Reference surface verifies the file without auditioning");
+    const bool verified = waitCold ([&] (const auto& state) {
+        return state.checkReady && !deferred (state) && ref::revision_detail::pathChecksForTest.load() > probes;
+    });
+    const auto opened = cold.snapshot();
+    if (!verified)
+    {
+        const auto& check = opened.checkSelection;
+        std::cerr << "cold Reference: ready=" << opened.checkReady << " deferred=" << deferred (opened)
+                  << " pathChecks=" << ref::revision_detail::pathChecksForTest.load() - probes
+                  << " state=" << (check ? static_cast<int> (check->state) : -1)
+                  << " reason=" << (check ? check->rejectionCode : juce::String ("no check")) << '\n';
+    }
+    require (verified && !opened.bSelected, "actual Reference surface verifies the file without auditioning");
     cold.setEditorPresented (false, &editor);
 }

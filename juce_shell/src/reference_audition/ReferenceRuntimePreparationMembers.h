@@ -139,6 +139,11 @@
         void retireSourceVerification();
         void finishWorkspaceSelection (WorkspaceSelection, const PreparedNormalSelection* audible = nullptr);
         std::shared_ptr<const RuntimeSource> loadVerifiedSelectionSource (const RuntimeCandidate&, const RequestedSelection&, std::uint64_t configuration, Snapshot&, std::int64_t);
+        void prepareDeferredLu (const RuntimeWorkspace&, const RuntimeCandidate&, const RuntimeCue&,
+                                int hostChannels, std::int64_t nowMs, Snapshot&);
+        juce::String deferredLuKey; // Worker only.
+        std::optional<Snapshot::DeferredLu> deferredLuReadout;
+        std::int64_t deferredLuRetryAtMs = 0;
         enum class PreparedLevel { none, loudness, peak };
         struct PreparedReturn
         {

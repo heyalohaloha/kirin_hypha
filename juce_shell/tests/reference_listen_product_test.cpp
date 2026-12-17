@@ -186,6 +186,9 @@ void verifyListenWhileReferencePlays (const juce::File& sandbox)
     r.post->refreshLicenseForUserAction();
     require (r.post->licenseIsOs(), "the test home grants the Kirin OS license");
     r.selectPair();
+    r.editor->addToDesktop (juce::ComponentPeer::windowIsTemporary);
+    require (r.editor->getPeer() != nullptr && r.editor->isShowing(), "B preparation uses a native Reference surface");
+    r.view().onDomainChange (observatory::Domain::reference);
     for (int n = 0; n < 300 && ! r.post->referenceAuditionSnapshot().referenceReady; ++n) test.play (0.05);
     require (r.post->referenceAuditionSnapshot().referenceReady, "B's song is prepared");
     test.play (4.0);  // A's level window for B's MATCH

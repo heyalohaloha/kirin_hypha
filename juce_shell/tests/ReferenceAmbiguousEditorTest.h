@@ -77,6 +77,8 @@ inline void verifyInitialSourceRecoveryFromEditor (const juce::File& sandbox)
         NoticeRig r;
         r.clock.playing = !stopped; r.expectOrdinaryAudio = false;
         r.post->refreshLicenseForUserAction();
+        r.editor->addToDesktop (juce::ComponentPeer::windowIsTemporary);
+        require (r.editor->getPeer() != nullptr && r.editor->isShowing(), "initial source uses a native Reference surface");
         r.view().onDomainChange (observatory::Domain::reference);
         const bool verifyAt200 = failure == 1 && stopped && !cancel;
         if (verifyAt200) r.editor->setSize (600, 400);

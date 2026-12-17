@@ -1,6 +1,9 @@
 #include "ReferenceRuntimeV2Controller.h"
 #include "ReferencePinnedSource.h"
+#include "ReferenceCueMatch.h"
+#include "ReferenceSourceLoudness.h"
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace hypha::reference_audition
@@ -127,6 +130,40 @@ std::optional<juce::String> RuntimeV2Controller::servicePrivateReattach (
     }
     catch (...) { reattachCopyCheck = {}; return juce::String ("reference_source_revalidating"); }
    #endif
+}
+
+// While the real Reference surface is closed, the LU face may read the
+// already-published measurements. This path never stats or opens the media.
+void RuntimeV2Controller::prepareDeferredLu (const RuntimeWorkspace& workspace, const RuntimeCandidate& candidate,
+    const RuntimeCue& cue, int hostChannels, std::int64_t nowMs, Snapshot& next)
+{
+    const auto key = workspace.publicationHash + "\n" + candidate.sourceArtifact.sha256 + "\n"
+        + cue.cueId + ":" + juce::String (cue.startSample) + ":" + juce::String (cue.endSample)
+        + ":" + juce::String (cue.sampleRateHz) + ":" + juce::String (hostChannels);
+    if (key != deferredLuKey)
+    {
+        deferredLuKey = key;
+        deferredLuReadout.reset();
+        deferredLuRetryAtMs = 0;
+    }
+    if (!deferredLuReadout && nowMs >= deferredLuRetryAtMs)
+    {
+        deferredLuRetryAtMs = nowMs + 1000;
+        const auto publication = sourceRepository.load (candidate);
+        if (publication.accepted())
+        {
+            const auto& source = *publication.source;
+            const auto cueLevel = readCueLevel (root, workspace, candidate, cue, source);
+            std::optional<double> zero;
+            if (cueLevel && std::isfinite (cueLevel->integratedLoudness))
+                zero = cueLevel->integratedLoudness;
+            else if (source.measurementSummary && measurementRepository.load (source).accepted())
+                zero = source.measurementSummary->loudnessLufsI;
+            if (zero && std::isfinite (*zero))
+                deferredLuReadout = Snapshot::DeferredLu { *zero, playedLoudnessOffsetLu (source.audio.channels, hostChannels) };
+        }
+    }
+    next.deferredLu = deferredLuReadout;
 }
 
 std::shared_ptr<const RuntimeSource> RuntimeV2Controller::loadVerifiedSelectionSource (

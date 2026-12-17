@@ -76,6 +76,17 @@ inline Facts referenceFacts (const reference_audition::Snapshot& runtime, bool r
     if (role == nullptr) return facts;
     facts.song = role->candidateName;
     facts.role = role == runtime.checkSelection.get() ? "C" : "B";
+    if (role->initialSourceDeferred)
+    {
+        facts.zero = Zero::noValue;
+        if (role->deferredLu)
+        {
+            facts.zeroLufs = role->deferredLu->zeroLufs;
+            facts.playedOffsetLu = role->deferredLu->playbackOffsetLu;
+            facts.zero = Zero::ready;
+        }
+        return facts; // No followed point can come from deferred media.
+    }
     facts.playedOffsetLu = role->sourceLoudnessOffsetLu;
     // The Cue's Integrated loudness; the whole song's when the Cue has no value.
     if (role->cueLevelAvailable && std::isfinite (role->cueIntegratedLoudness))

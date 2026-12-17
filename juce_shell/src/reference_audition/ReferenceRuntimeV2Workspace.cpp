@@ -329,6 +329,8 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         {
             next.state = RuntimeState::waiting;
             next.initialSourceDeferred = true;
+            if (workspace->library && !versionComparison)
+                prepareDeferredLu (*workspace, *candidate, *cue, configuration.channels, nowMs, next);
             publishUnavailable (std::move (next));
             return;
         }

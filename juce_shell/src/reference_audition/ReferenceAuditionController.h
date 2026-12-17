@@ -234,6 +234,8 @@ namespace hypha::reference_audition
         bool osOnline = false;
         std::int64_t manifestRevision = 0;
         bool initialSourceDeferred = false; // Presentation-only; not a source or Kirin OS error.
+        struct DeferredLu { double zeroLufs = 0.0, playbackOffsetLu = 0.0; };
+        std::optional<DeferredLu> deferredLu; // Published metadata, never playback readiness.
     };
 
     class Controller final : private juce::Thread
