@@ -203,4 +203,6 @@ U07Q | Interrupted	U07Q status prefix compared with startsWith; the shown senten
 U07Q | Publication failed	U07Q status prefix compared with startsWith; the shown sentence is the full Controller.cpp message
 U07Q | Prepared	U07Q status prefix compared with startsWith; the shown sentence is the full Controller.cpp message
 BLOCKED AU SEPARATE PROCESS	Internal AUTO/SIGNAL blocker; translated via MeasureLayout
+BLOCKED AU LOGIC BUFFER	Internal AUTO/SIGNAL buffer blocker; translated via MeasureLayout
 \tAU_HOST_PROPERTY\t	Diagnostic log row key written by ProductAdmissionDiag to a local file, never screen text
+AUHostVersion 0x	Internal host-version record for a separate-process Logic AU identity; never screen text

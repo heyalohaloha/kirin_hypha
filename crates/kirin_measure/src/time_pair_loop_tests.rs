@@ -354,6 +354,104 @@ fn short_cycle_first_wrap_never_joins_two_passes_when_one_publication_is_late() 
     }
 }
 
+// Producer-independent draft: phases and render timing are explicit simulator inputs, not real DAW observations.
+#[test]
+fn calibrated_au_can_rejoin_same_short_pass_but_never_borrow_a_wider_window() {
+    use crate::meter_session::TimeAuxiliaryClock;
+    use crate::AuxiliaryClockSource::AudioUnitRender;
+
+    let rate = 48_000_u64;
+    let grid = rate / 10;
+    let mut pre = MeterSession::new_in_epoch(rate as u32, ChannelLayout::stereo(), 1).unwrap();
+    let mut post = MeterSession::new_in_epoch(rate as u32, ChannelLayout::stereo(), 2).unwrap();
+    for step in 0..40 {
+        let start = step * grid;
+        let a: Vec<_> = (start..start + grid)
+            .flat_map(|i| {
+                let x = 0.15 * (std::f64::consts::TAU * 997.0 * i as f64 / rate as f64).sin();
+                [x, x * 0.71]
+            })
+            .collect();
+        let b: Vec<_> = a.iter().map(|x| x * 10_f64.powf(-6.0 / 20.0)).collect();
+        let clock = MeterClockStart {
+            position_samples: Some(start as i64),
+            epoch: Some(1),
+            playback_start: Some(0),
+            source: CaptureClockSource::ProjectTimeline,
+            ..Default::default()
+        };
+        assert!(pre.push_active_at(&a, clock) && post.push_active_at(&b, clock));
+    }
+    let a = pre.time_raw_tail(1).pop().unwrap().wire;
+    let b = post.time_raw_tail(1).pop().unwrap();
+    let cell = |wire: TimeWirePoint,
+                run: u64,
+                observed: u64,
+                endpoint: i64,
+                starts: i64,
+                shift: i64,
+                coverage: u64| {
+        TimeWirePoint {
+            run,
+            observed,
+            endpoint: Some(endpoint),
+            playback_start: Some(starts),
+            auxiliary: TimeAuxiliaryClock::new(AudioUnitRender, observed as i64 + shift),
+            continuous_frames: coverage,
+            latency_known: false,
+            clock_origin: None,
+            ..wire
+        }
+    };
+    let compare = |state: &mut TimeComparisonState, pre: TimeWirePoint, post: TimeWirePoint| {
+        state.ingest(
+            Some(&TimePublication {
+                span: pre.span,
+                points: vec![pre],
+            }),
+            &[TimeRawPoint {
+                wire: post,
+                completed: b.completed,
+            }],
+            &mut MeterHistory::new(),
+        );
+    };
+    let (seed, baseline) = (3 * rate, 3 * rate + grid);
+    for seconds in [1, 2, 3, 5] {
+        let mut state = TimeComparisonState::default();
+        for at in [seed, baseline] {
+            compare(
+                &mut state,
+                cell(a, 11, at, at as i64, 0, 0, at),
+                cell(b.wire, 11, at, at as i64, 0, 32, at),
+            );
+        }
+        // Cross a native wrap with the same exact current cell on both roles.
+        let coverage = ((seconds * rate) - grid).min(4 * rate);
+        let at = baseline + coverage;
+        let end = coverage as i64;
+        let new_pre = cell(a, 12, at, end, 0, 0, coverage);
+        let new_post = cell(b.wire, 12, at, end, 32, 32, coverage);
+        compare(&mut state, new_pre, new_post);
+        let point = state
+            .point
+            .as_ref()
+            .expect("continuous exact AU clocks prove this cell");
+        assert!(point.wire.values[0].is_some_and(|d| (d + 6.0).abs() < 0.02));
+        assert_eq!(point.wire.values[1].is_some(), coverage >= 3 * rate);
+        // A lagging/different pass with the same project endpoint still has a different render endpoint.
+        let another_pass = cell(b.wire, 13, at + seconds * rate, end, 32, 32, coverage);
+        compare(&mut state, new_pre, another_pass);
+        assert!(state.point.is_none());
+        state.fail(TimeComparisonReason::Stopped);
+        compare(&mut state, new_pre, new_post);
+        assert!(
+            state.point.is_none(),
+            "stopped lineage cannot revive an old current pair"
+        );
+    }
+}
+
 #[test]
 fn sub_grid_first_wrap_does_not_advance_a_time_comparison_without_a_complete_aperture() {
     let mut pre = MeterSession::new_in_epoch(48000, ChannelLayout::mono(), 1).unwrap();

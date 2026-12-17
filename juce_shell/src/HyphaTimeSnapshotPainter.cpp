@@ -242,7 +242,7 @@ juce::String helpAt (juce::Rectangle<int> area, const Presentation& presentation
     if ((layout.mainReadout.contains (point) || layout.mainPlot.contains (point.toFloat()))
         && presentation.main().facts.current.target == KIRIN_TIME_DELTA
         && presentation.main().facts.reason == KIRIN_TIME_REASON_INCOMPATIBLE)
-        return "Check matching PRE and POST formats and play one continuous passage without Cycle";
+        return "Check PRE and POST formats. Without Cycle, allow 0.4 s for M and TP, or 3 s for S";
     if (layout.mainReadout.contains (point) || layout.mainPlot.contains (point.toFloat()))
         return "M, S and TP share one observation. The common time axis follows the local cutoff; "
                "a delayed PSR comparison does not stop POST history.";

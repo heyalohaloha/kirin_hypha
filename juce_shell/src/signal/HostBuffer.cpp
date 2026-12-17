@@ -4,6 +4,8 @@
 #include "../live_compare/CallbackWallClock.h"
 #if JUCE_MAC
  #include <CoreAudio/CoreAudio.h>
+ #include <CoreFoundation/CoreFoundation.h>
+ #include <array>
  #include <unistd.h>
 #endif
 
@@ -24,16 +26,48 @@ bool property (AudioObjectID object, AudioObjectPropertySelector selector, T& ou
         && AudioObjectGetPropertyData (object, &address, qualifierSize, qualifier, &bytes, &out) == noErr
         && bytes == sizeof (out);
 }
-// Observe only an in-process CoreAudio output. A separate hosting service,
-// an ambiguous device set or a changing device cannot prove the buffer.
-BufferEvidence coreAudioDevice (const HostEvidence& h, BufferSource source)
+// Use the system's current HAL clients, rather than a parent PID, default output or scan cache.
+AudioObjectID uniqueRunningLogicOutput()
+{
+    const AudioObjectPropertyAddress list { kAudioHardwarePropertyProcessObjectList,
+        kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+    std::array<AudioObjectID, 1024> ids {};
+    UInt32 bytes = 0;
+    if (AudioObjectGetPropertyDataSize (kAudioObjectSystemObject, &list, 0, nullptr, &bytes) != noErr
+        || bytes == 0 || bytes > sizeof (ids) || bytes % sizeof (AudioObjectID) != 0) return {};
+    const auto expected = bytes;
+    if (AudioObjectGetPropertyData (kAudioObjectSystemObject, &list, 0, nullptr, &bytes, ids.data()) != noErr
+        || bytes != expected) return {};
+    AudioObjectID selected {};
+    for (size_t i = 0; i < bytes / sizeof (AudioObjectID); ++i)
+    {
+        CFStringRef id = nullptr;
+        const auto ok = property (ids[i], kAudioProcessPropertyBundleID, id);
+        // CoreAudio returns an owned CFString.
+        const auto isLogic = ok && id && CFGetTypeID (id) == CFStringGetTypeID()
+                          && CFEqual (id, CFSTR ("com.apple.logic10"));
+        if (id != nullptr) CFRelease (id);
+        if (! ok) return {}; // cannot prove uniqueness through an unreadable client
+        if (! isLogic) continue;
+        UInt32 running {};
+        if (! property (ids[i], kAudioProcessPropertyIsRunningOutput, running) || running > 1) return {};
+        if (running == 0) continue;
+        if (selected != kAudioObjectUnknown) return {}; // not an arbitrary first match
+        selected = ids[i];
+    }
+    return selected;
+}
+
+// A separate Logic AU uses the independently observed Logic output for buffer geometry only.
+BufferEvidence coreAudioDevice (const HostEvidence& h, BufferSource source, bool separateLogicAu = false)
 {
     const auto pid = getpid();
-    AudioObjectID process {}, device {}, check {};
+    AudioObjectID process = separateLogicAu ? uniqueRunningLogicOutput() : kAudioObjectUnknown;
+    AudioObjectID device {}, check {};
     UInt32 running {}, alive {}, frames {}, verify {};
     Float64 rate {};
-    if (! property (kAudioObjectSystemObject, kAudioHardwarePropertyTranslatePIDToProcessObject,
-                     process, kAudioObjectPropertyScopeGlobal, sizeof (pid), &pid)
+    if ((! separateLogicAu && ! property (kAudioObjectSystemObject, kAudioHardwarePropertyTranslatePIDToProcessObject,
+                                           process, kAudioObjectPropertyScopeGlobal, sizeof (pid), &pid))
         || process == kAudioObjectUnknown
         || ! property (process, kAudioProcessPropertyIsRunningOutput, running) || running != 1
         || ! property (process, kAudioProcessPropertyDevices, device, kAudioObjectPropertyScopeOutput)
@@ -43,7 +77,7 @@ BufferEvidence coreAudioDevice (const HostEvidence& h, BufferSource source)
         || ! property (device, kAudioDevicePropertyNominalSampleRate, rate) || rate != h.rate
         || ! property (device, kAudioDevicePropertyBufferFrameSize, verify) || frames != verify
         || ! property (process, kAudioProcessPropertyDevices, check, kAudioObjectPropertyScopeOutput)
-        || check != device) return {};
+        || check != device || (separateLogicAu && uniqueRunningLogicOutput() != process)) return {};
     const auto now = live_compare::callbackWallNanos();
     return { frames, (Word (process) << 32) | device, h.prepare, now,
              source, now != 0 && h.prepare != 0 };
@@ -103,19 +137,20 @@ bool isCubaseStoppedRenderHost (const HostEvidence& host) noexcept
    #endif
 }
 
-BufferEvidence readHostBuffer (const HostEvidence& h, live_compare::ReaperPdcAdapter& api)
+BufferEvidence readHostBuffer (const HostEvidence& h, live_compare::ReaperPdcAdapter& api, bool separateLogicAu)
 {
     // Never substitute a native callback size, the wrapper's maximum,
     // or a nominal value from a qualification row for a live device fact.
     const auto name = juce::String::fromUTF8 (h.executable);
    #if JUCE_MAC && defined (__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 140200
     if (h.wrapper == 1 && (name == "Logic Pro" || name == "Logic Pro X"))
-        if (__builtin_available (macOS 14.2, *)) return coreAudioDevice (h, BufferSource::logicDevice);
+        if (__builtin_available (macOS 14.2, *)) return coreAudioDevice (h, BufferSource::logicDevice, separateLogicAu);
     // Native Pro Tools can expose its own single HAL output. AAX family
     // admission and a same-version playback-engine check remain separate.
     if (h.wrapper == 3 && name == "Pro Tools")
         if (__builtin_available (macOS 14.2, *)) return coreAudioDevice (h, BufferSource::playbackEngine);
    #endif
+    if (separateLogicAu) return {}; // no fallback to a different DAW, process or API
     if (h.wrapper == 2 && (name.equalsIgnoreCase ("REAPER") || name.equalsIgnoreCase ("REAPER.exe")))
     {
         BufferEvidence evidence {};

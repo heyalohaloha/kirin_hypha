@@ -19,7 +19,6 @@
  #include <unistd.h>
 #endif
 extern "C" bool kirin_hypha_signal_identity (KirinHypha*, char*, char*);
-
 namespace hypha::signal_product::controller_plan
 {
 hypha::measure_face::SignalSelection offeredPlan (const HostEvidence&, bool level);
@@ -92,16 +91,20 @@ void KirinHyphaProcessorBase::serviceProductSignal()
        #endif
         reason = h.wrapper == 1 ? "BLOCKED AU HOST IDENTITY" : "BLOCKED IDENTITY";
         if (! productHost.complete()) productHost = hypha::host_identity::currentForMeasure (h.wrapper == 3);
-        if (h.wrapper == 1 && auHelperName (productHost.name)) { reason = "BLOCKED AU SEPARATE PROCESS"; return false; }
+        const bool separateAu = h.wrapper == 1 && auHelperName (productHost.name);
+        const auto report = separateAu ? productAuHostReport() : 0u;
+        const auto auVersion = logicAuReportVersion (report);
+        if (separateAu && ! auVersion) { reason = "BLOCKED AU SEPARATE PROCESS"; return false; }
         if (! put (h.os, productHost.osBuild) || ! put (h.arch, productHost.processArchitecture)
-            || ! put (h.executable, productHost.name) || ! put (h.version, productHost.exactVersion)
+            || ! put (h.executable, separateAu ? juce::String ("Logic Pro") : productHost.name)
+            || ! put (h.version, separateAu ? logicAuVersionText (auVersion) : productHost.exactVersion)
             || ! put (e.build, HYPHA_SOURCE_COMMIT ":" HYPHA_SOURCE_STATE ":" JucePlugin_VersionString)) return false;
         reason = "BLOCKED BUFFER";
        #if JUCE_MAC
         // Logic AU and native Pro Tools read the device buffer through macOS 14.2
         // API (signal/HostBuffer.cpp). On an older macOS, never ask for a buffer change.
         if (__builtin_available (macOS 14.2, *)) {}
-        else if ((h.wrapper == 1 && (juce::String::fromUTF8 (h.executable) == "Logic Pro" || juce::String::fromUTF8 (h.executable) == "Logic Pro X"))
+        else if ((h.wrapper == 1 && logicAuName (juce::String::fromUTF8 (h.executable)))
                  || (h.wrapper == 3 && juce::String::fromUTF8 (h.executable) == "Pro Tools")) reason = "BLOCKED OS";
        #endif
        #if JUCE_WINDOWS
@@ -124,10 +127,12 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             return false;
         }
        #endif
-        const auto buffer = readHostBuffer (h, nativeHostContext.reaper);
-        if (! buffer.valid || ! buffer.frames || buffer.generation != h.prepare)
+        const auto buffer = readHostBuffer (h, nativeHostContext.reaper, separateAu);
+        if (! buffer.valid || ! buffer.frames || buffer.generation != h.prepare || (separateAu && report != productAuHostReport()))
         {
-            if (isWindowsVst3WithoutDeviceBufferReadback (h)) reason = "BLOCKED BUFFER SOURCE";
+            if (separateAu) reason = report != productAuHostReport() ? "BLOCKED AU SEPARATE PROCESS"
+                : std::strcmp (reason, "BLOCKED BUFFER") == 0 ? "BLOCKED AU LOGIC BUFFER" : reason;
+            else if (isWindowsVst3WithoutDeviceBufferReadback (h)) reason = "BLOCKED BUFFER SOURCE";
             return false;
         }
         signalMeasureCallback.observedHostAt (buffer.observedAtNs);
@@ -140,8 +145,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             if (! guard.isLocked() || ! hyphaHandle || ! kirin_hypha_signal_identity (
                 hyphaHandle, e.project, e.instance)) return false;
         }
-        // A separate master-track instance observes its input only.
-        // Its own mode and pairing state must not create another request.
+        // A separate master-track observer never creates another measurement request.
         if (! e.post || e.route == 2) return true;
         const auto mode = measureModePreference();
         if (mode != 0 && mode != 2) return false;

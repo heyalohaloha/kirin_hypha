@@ -98,6 +98,33 @@ impl Alignment {
         true
     }
 
+    /// An already calibrated AU render clock can prove this exact cell after transport starts
+    /// differ at a real wrap. It must advance with the measured audio on BOTH sides. A seek,
+    /// stop, incompatible origin or unmeasured window still cannot donate any old samples.
+    pub(super) fn proves_au_cell(&self, pre: TimeWirePoint, post: TimeWirePoint) -> bool {
+        let au = Some(crate::AuxiliaryClockSource::AudioUnitRender as u8);
+        let advances = |before: TimeWirePoint, after: TimeWirePoint| {
+            before.span == after.span
+                && after
+                    .observed
+                    .checked_sub(before.observed)
+                    .is_some_and(|frames| {
+                        after.auxiliary_offset_from(before) == Some(i128::from(frames))
+                    })
+        };
+        self.established.is_some()
+            && self.recovery_floor.is_none()
+            && self.sources == [au; 2]
+            && pre.auxiliary_source() == au
+            && post.auxiliary_source() == au
+            && pre.exact_key().is_some()
+            && pre.exact_key() == post.exact_key()
+            && post.auxiliary_offset_from(pre) == self.established
+            && self
+                .previous_pair
+                .is_some_and(|[a, b]| advances(a, pre) && advances(b, post))
+    }
+
     pub(super) fn awaiting_calibration(&self, pre: TimeWirePoint, post: TimeWirePoint) -> bool {
         self.recovery_floor.is_some() && post.auxiliary_offset_from(pre).is_some()
     }

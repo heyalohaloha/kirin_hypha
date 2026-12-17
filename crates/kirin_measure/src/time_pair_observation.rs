@@ -163,11 +163,14 @@ impl TimeComparisonState {
             history.reset();
             return;
         }
-        if !pre.clock_compatible(post) {
+        if !(pre.clock_compatible(post)
+            || (self.pre_span == Some(pre.span)
+                && self.post_span == Some(latest.wire.span)
+                && self.auxiliary.proves_au_cell(*pre_latest, latest.wire)))
+        {
             self.pre_progress = pre_progress;
-            // Different latest transport starts can be publication lag across a wrap. Retain
-            // the accumulated pass displacement: equal start numbers on later passes do not
-            // authorize a new correspondence. Source/span changes still retire it below.
+            // Retain pass displacement while publications disagree; equal project starts alone
+            // cannot prove that two loop passes match.
             self.sound.clear();
             self.point = None;
             self.paired_pre = None;
@@ -184,10 +187,8 @@ impl TimeComparisonState {
         let post_changed = established
             && (self.post_span != Some(latest.wire.span) || self.post_run != latest.wire.run);
         let common_seek = self.seeks.observe(*pre_latest, latest.wire);
-        // A one-sided lifecycle change retires every opposite-side slot already published at
-        // that boundary, including unconsumed suffixes. Matching endpoint numbers do not make
-        // old playback/new-worker data contemporaneous. Fresh opposite slots can resume without
-        // requiring a permanently unchanged worker to invent a new run.
+        // A one-sided lifecycle change retires every opposite slot published at that boundary;
+        // equal endpoints never make old and new data contemporaneous.
         let pre_floor = if self.pre_span != Some(pre.span) {
             0
         } else if post_changed && !pre_changed {
@@ -259,10 +260,8 @@ impl TimeComparisonState {
             self.fail(TimeComparisonReason::Missing);
             return;
         }
-        // A complete contiguous run longer than one second is positive evidence that
-        // its current coordinates were not continuously cycling on a shorter interval.
-        // The newest points have the longest coverage; the candidate still has to be
-        // in each of those same runs, with compatible auxiliary provenance.
+        // A contiguous run over one second proves its coordinates were not cycling faster;
+        // the candidate must lie in each newest run, with compatible auxiliary provenance.
         let rate = u64::from(latest.wire.span.sample_rate);
         let proved_long = pre_latest
             .continuous_frames
@@ -283,11 +282,12 @@ impl TimeComparisonState {
             let Some(remote) = by_key.get(&key) else {
                 continue;
             };
-            if !local.wire.comparison_clock_proven(**remote) {
+            if !(local.wire.comparison_clock_proven(**remote)
+                || self.auxiliary.proves_au_cell(**remote, local.wire))
+            {
                 continue;
             }
-            // A PRE slot is used once. A POST seek must not pair with the previous playback
-            // merely because its endpoint occurs again before PRE publishes the new run.
+            // A PRE slot is used once, never paired to a previous run's equal endpoint.
             if remote.observed <= self.last_consumed_pre
                 || remote.observed <= self.pre_admission_floor
                 || local.wire.observed <= self.post_admission_floor
@@ -348,8 +348,7 @@ impl TimeComparisonState {
             self.last_consumed_pre = remote.observed;
             self.last_joined = local.wire.observed;
             self.last_cutoff = local.wire.observed;
-            // A paired 400 ms CREST is positive evidence of signal on both sides;
-            // a missing PSR after the correct full window is not a warm-up.
+            // A missing PSR after a complete, valid 3 s window is not a warm-up.
             self.reference_window_pending = joined.wire.crest.is_some()
                 && !(local.wire.window_proven(3) && remote.window_proven(3));
             self.point = values.iter().any(Option::is_some).then_some(joined);

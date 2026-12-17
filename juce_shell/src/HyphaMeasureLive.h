@@ -50,7 +50,7 @@ inline Live live (const KirinObservatoryFrame* frame, bool isolated, int pairSta
             return { local, true, "" };
     }
     if (unverifiedAuCycle && soundState == KIRIN_MEASURE_SOUND_NO_ALIGNED_LOUDNESS)
-        return { local, false, "Turn Cycle off and play the passage once" };
+        return { local, false, "SOUND needs 0.4 s of matching audio. Try one pass without Cycle" };
     if (frame->comparison_reason == KIRIN_COMPARISON_REASON_JOIN_STALLED)
         return { local, false, "Check that PRE and POST are on the same path" };
     if (soundState == KIRIN_MEASURE_SOUND_UNAVAILABLE)

@@ -23,5 +23,5 @@ struct MacDeviceBufferCandidate
 MacDeviceBufferCandidate readMacDeviceBufferCandidate (const HostEvidence&);
 bool isWindowsVst3WithoutDeviceBufferReadback (const HostEvidence&) noexcept;
 bool isCubaseStoppedRenderHost (const HostEvidence&) noexcept;
-BufferEvidence readHostBuffer (const HostEvidence&, live_compare::ReaperPdcAdapter&);
+BufferEvidence readHostBuffer (const HostEvidence&, live_compare::ReaperPdcAdapter&, bool separateLogicAu = false);
 }

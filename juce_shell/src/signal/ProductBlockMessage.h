@@ -15,6 +15,18 @@ inline bool auHelperName (const juce::String& name) noexcept
         || name == "AUHostingService" || name == "AUHostingCompatibilityService";
 }
 
+// The raw AU property version is an opaque observation, not an app-bundle build.
+constexpr juce::uint32 logicAuReportVersion (juce::uint64 packed) noexcept
+{
+    const auto kind = packed >> 32; // includes the sticky changed bit; never mask it out
+    return kind == 1 || kind == 2 ? static_cast<juce::uint32> (packed) : 0;
+}
+
+inline juce::String logicAuVersionText (juce::uint32 version)
+{
+    return "AUHostVersion 0x" + juce::String::toHexString (static_cast<juce::int64> (version)).paddedLeft ('0', 8);
+}
+
 inline const char* nativePreparationBlock (const char* why, bool logicAu) noexcept
 {
     if (logicAu && why)

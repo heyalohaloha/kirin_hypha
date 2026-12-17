@@ -15,6 +15,14 @@ private:
     std::atomic<juce::uint64> auHostReport { 0 };
     juce::uint64 loggedAuHostReport = ~juce::uint64 (0);
 #endif
+    juce::uint64 productAuHostReport() const noexcept
+    {
+       #if JUCE_MAC
+        return auHostReport.load (std::memory_order_acquire);
+       #else
+        return 0;
+       #endif
+    }
    #if defined (KIRIN_HYPHA_U07Q)
 public:
     hypha::u07q::Controller qualification;

@@ -58,7 +58,7 @@ inline juce::String levelCondition (uint8_t state, uint8_t reason, bool stalled,
     if (available && state == KIRIN_COMPARISON_STATE_ACTIVE && reason == KIRIN_COMPARISON_REASON_NONE)
         return "Live comparison: matching passage";
     if (reason == KIRIN_COMPARISON_REASON_JOIN_STALLED)
-        return "No common time: play one passage once through both";
+        return "No common time: play one continuous passage through PRE and POST";
     if (reason == KIRIN_COMPARISON_REASON_AWAITING_MEASUREMENT)
         return "Waiting for a passage measured by both";
     if (reason == KIRIN_COMPARISON_REASON_NO_PAIR)

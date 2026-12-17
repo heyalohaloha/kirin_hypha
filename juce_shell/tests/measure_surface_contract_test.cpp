@@ -45,7 +45,7 @@ int main()
     const auto cycle = hypha::measure_face::live (&frame, false, KIRIN_PAIR_STATUS_PAIRED,
         KIRIN_MEASURE_SOUND_NO_ALIGNED_LOUDNESS, sound, true, true, true);
     if (! cycle.local || cycle.paired
-        || std::string_view (cycle.hint) != "Turn Cycle off and play the passage once") return 12;
+        || std::string_view (cycle.hint) != "SOUND needs 0.4 s of matching audio. Try one pass without Cycle") return 12;
     if (! hypha::measure_face::live (&frame, false, KIRIN_PAIR_STATUS_PAIRED,
                                     ready, sound, true, true, true).paired) return 13;
     frame.meter_stalled = 1;
