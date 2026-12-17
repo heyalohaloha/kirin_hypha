@@ -1,6 +1,7 @@
 #include "../PluginProcessor.h"
 #include "HostBuffer.h"
 #include "ProductAdmissionDiag.h"
+#include "ProductBlockMessage.h"
 #include "ProductLevelSeries.h"
 #include "ProductFile.h"
 #include <set>
@@ -87,7 +88,13 @@ void KirinHyphaProcessorBase::serviceProductSignal()
         {
             PassiveObservation::ReadState why {};
             if (! signalMeasureCallback.passiveBlocks.read (h, now, &why))
-            { reason = blockedAuClock (why); return false; }
+            {
+                reason = blockedAuClock (why);
+                if (role == Role::Post && why == PassiveObservation::ReadState::playing
+                    && (productHost.complete() || (productHost = hypha::host_identity::currentForMeasure (false)).complete())
+                    && logicAuName (productHost.name)) reason = "BLOCKED AU LOGIC PLAYING";
+                return false;
+            }
             if (! writesEnabled.load()) { reason = "BLOCKED AU INITIALISING"; return false; }
         }
         else if (! writesEnabled.load() || ! signalMeasureCallback.passiveBlocks.read (h, now)) return false;
@@ -97,6 +104,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
        #else
         e.process = static_cast<std::uint32_t> (getpid());
        #endif
+        reason = h.wrapper == 1 ? "BLOCKED AU HOST IDENTITY" : "BLOCKED IDENTITY";
         if (! productHost.complete()) productHost = hypha::host_identity::currentForMeasure (h.wrapper == 3);
         if (! put (h.os, productHost.osBuild) || ! put (h.arch, productHost.processArchitecture)
             || ! put (h.executable, productHost.name) || ! put (h.version, productHost.exactVersion)
@@ -398,7 +406,8 @@ void KirinHyphaProcessorBase::serviceProductSignal()
     {
         if (! valid) label = reason;
         else if (outputStates() != 0) label = "BLOCKED OUTPUT";
-        else if (! present) label = "BLOCKED ADMISSION";
+        else if (! present) label = nativePreparationBlock (diagnostic.firstRejection(),
+            h.wrapper == 1 && logicAuName (productHost.name));
     }
     if (result.stage == stage && result.status == label && signal.status == label) return;
     result.status = label;

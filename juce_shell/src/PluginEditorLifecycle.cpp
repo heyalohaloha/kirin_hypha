@@ -226,7 +226,7 @@ void KirinHyphaEditor::timerCallback()
             status = generation == 0 ? juce::String ("Prepare SIGNAL in the menu")
                                      : processorRef.qualification.status();
            #else
-            status = generation == 0 ? "This DAW setup is not yet verified"
+            status = generation == 0 ? hypha::measure_face::MeasureLayout::blockText ("BLOCKED ADMISSION")
                                      : ready ? "Press Start to send a test signal"
                                              : "End other playback and wait for silence";
            #endif

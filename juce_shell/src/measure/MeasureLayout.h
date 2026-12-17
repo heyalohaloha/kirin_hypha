@@ -36,26 +36,30 @@ struct MeasureLayout
     }
     static juce::String blockText (const juce::String& code)
     {
-        if (code == "BLOCKED HOST") return "Check the DAW connection";
-        if (code == "BLOCKED BUFFER") return "Check the DAW buffer size";
+        if (code == "BLOCKED HOST") return "The measurement path is not ready. Check the track's audio processing";
+        if (code == "BLOCKED BUFFER") return "Cannot read the I/O buffer. Check the DAW audio device";
         if (code == "BLOCKED OS") return "AUTO and SIGNAL need macOS 14.2 or later";
-        if (code == "BLOCKED IDENTITY") return "Check the PRE and POST versions";
-        if (code == "BLOCKED PAIR") return "Select a PRE to pair with POST";
+        if (code == "BLOCKED IDENTITY") return "Cannot verify the measurement pair. Check that PRE and POST use the same version";
+        if (code == "BLOCKED PAIR") return "In POST, select the PRE just before it on the same track";
         if (code == "BLOCKED PLAN") return "Select the measurement plan again";
         if (code == "BLOCKED OUTPUT") return "End the current audition first";
-        if (code == "BLOCKED ADMISSION") return "This DAW setup is not yet verified";
+        if (code == "BLOCKED ADMISSION") return "Measurement is not ready. Use SOUND to check incoming audio";
         if (code == "BLOCKED POST") return "Open MEASURE in POST";
         if (code == "BLOCKED MODE") return "Select AUTO or SIGNAL";
         if (code == "BLOCKED CLOCK") return "Check the DAW audio engine";
-        if (code == "BLOCKED AU NO CALLBACK") return "No audio processing on this track while stopped. Select the track or turn on input monitoring";
-        if (code == "BLOCKED AU TRANSPORT") return "The DAW did not report transport stop";
-        if (code == "BLOCKED AU POSITION") return "The DAW did not report a stopped project position";
-        if (code == "BLOCKED AU RENDER CLOCK") return "The DAW did not supply an AU render clock";
+        if (code == "BLOCKED AU NO CALLBACK") return "No stopped audio processing from this track. Select the empty measurement track";
+        if (code == "BLOCKED AU TRANSPORT") return "Cannot confirm stop. Stop playback and select the measurement track";
+        if (code == "BLOCKED AU POSITION") return "No stopped position. Select the measurement track again";
+        if (code == "BLOCKED AU RENDER CLOCK") return "No AU render clock. Select the measurement track again";
         if (code == "BLOCKED AU FORMAT") return "Check the AU channel and sample format";
         if (code == "BLOCKED AU RECORDING OR BYPASS") return "Stop recording or bounce and turn off bypass";
-        if (code == "BLOCKED AU CLOCK PENDING") return "Waiting for continuous AU audio processing while stopped";
-        if (code == "BLOCKED AU INITIALISING") return "Preparing AU measurement";
+        if (code == "BLOCKED AU CLOCK PENDING") return "Waiting for continuous audio processing. Keep the DAW stopped";
+        if (code == "BLOCKED AU INITIALISING") return "Preparing AU measurement. Wait until Start is available";
         if (code == "BLOCKED PLAYING") return "Stop DAW playback first";
+        if (code == "BLOCKED AU LOGIC PLAYING") return "Stop playback. On Stereo Out, use PRE then POST on an empty audio track instead";
+        if (code == "BLOCKED AU HOST IDENTITY") return "Cannot identify the DAW. Check the AU instance in this project";
+        if (code == "BLOCKED LOGIC ROUTE") return "For this measurement, put PRE then POST on one empty audio track";
+        if (code == "BLOCKED LOGIC PRE") return "Check the PRE on this track and end any other measurement";
         if (code == "BLOCKED CONTROL") return "Check the test signal path";
         if (code == "BLOCKED PENDING") return "Wait for the current measurement";
         return "Check the test signal path";

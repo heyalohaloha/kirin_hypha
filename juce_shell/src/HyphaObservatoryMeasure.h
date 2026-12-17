@@ -41,8 +41,7 @@ public:
         signalGeneration = generation;
         signalReady = ready;
         refreshPlanControls();
-        const auto why = measure_face::MeasureLayout::blockText (
-            generation == 0 ? pathBlock : controlBlock);
+        const auto why = i18n::tr (measure_face::MeasureLayout::blockText (measureBlockCode()));
         ::hypha::unavailable::set (signalStart, ready && generation != 0 && ! hasSelectedPlan(), why);
         ::hypha::unavailable::set (signalStop, generation != 0, why);
     }

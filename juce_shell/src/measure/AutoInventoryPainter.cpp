@@ -183,7 +183,9 @@ void paintAuto (juce::Graphics& g, const presentation::Context& c, const Measure
         if (a.decided > 0)
             label (g, c, juce::String (a.measured) + "/" + juce::String (a.decided), line,
                    cyan, 12, juce::Justification::centredRight);
-        label (g, c, missing.isNotEmpty() ? missing : status, top, missing.isNotEmpty() ? gold : muted, 12);
+        const auto caption = a.status.startsWith ("BLOCKED ") && view.disabledReason.isNotEmpty()
+            ? view.disabledReason : status;
+        label (g, c, missing.isNotEmpty() ? missing : caption, top, missing.isNotEmpty() ? gold : muted, 12);
     }
     else
     {

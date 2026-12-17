@@ -1,6 +1,16 @@
 #pragma once
 
 // Included only by MeasureActions.h.
+    juce::String measureBlockCode() const
+    {
+        if (controlBlock == "BLOCKED POST" || controlBlock == "BLOCKED MODE") return controlBlock;
+        const auto& status = autoPresented() ? measurement.automatic.status : measurement.signal.status;
+        if (status.startsWith ("BLOCKED ")) return status;
+        if (signalGeneration == 0 || ! onSignalRequest) return pathBlock;
+        if (! onMeasureRequest) return "BLOCKED CONTROL";
+        if (measureBusy()) return "BLOCKED PENDING";
+        return controlBlock;
+    }
     void refreshPlanControls()
     {
         const auto& status = autoPresented() ? measurement.automatic.status : measurement.signal.status;
@@ -15,11 +25,7 @@
         observeOffer (eligible);
         const bool ready = eligible && offerMature (autoPresented());
         const bool stopReady = signalGeneration != 0 && bool (onSignalRequest);
-        const bool noControl = controlBlock == "BLOCKED POST" || controlBlock == "BLOCKED MODE";
-        const auto why = measure_face::MeasureLayout::blockText (
-            noControl ? controlBlock : status.startsWith ("BLOCKED ") ? status : ! stopReady ? pathBlock
-            : ! onMeasureRequest ? juce::String ("BLOCKED CONTROL")
-            : measureBusy() ? juce::String ("BLOCKED PENDING") : controlBlock);
+        const auto why = i18n::tr (measure_face::MeasureLayout::blockText (measureBlockCode()));
         unavailable::set (runAuto, ready, why);
         unavailable::set (stopAuto, stopReady, why);
         const bool confirm = eligible && (status.startsWith ("PRESS ") || (readProductSnapshots && previousResult));

@@ -54,12 +54,12 @@ void appendAdmissionDiagnostic (const juce::File& log, const char* why,
 Observation::Observation (bool messageThread)
     : log (messageThread ? &admissionLog() : nullptr)
 {
-    if (log && *log != juce::File {}) scope.emplace();
+    if (messageThread) scope.emplace(); // in-memory reason also feeds the product surface
 }
 
 void Observation::pre (ProductEndpoint& endpoint, const EndpointIdentity& e, const RunSpec& request)
 {
-    if (! scope) return;
+    if (! enabled()) return; // the existing marker still gates file output
     const auto why = scope->first;
     const bool failedLookup = why && juce::String (why) != "PRE_NOT_ASSIGNED";
     if (endpoint.firstAdmissionDiagnostic ({ e.host.prepare, e.host.clockEpoch, 0, 0, 0, 0 }, failedLookup))
@@ -70,7 +70,7 @@ void Observation::post (ProductEndpoint& endpoint, const EndpointIdentity& e, co
                         const Status& state, bool statusKnown, bool valid, bool present,
                         const char* reason, Word mode, Word revision, bool noOutput)
 {
-    if (! scope) return;
+    if (! enabled()) return; // the existing marker still gates file output
     const bool rejected = (mode == 0 || mode == 2) && e.route != 2 && noOutput && (! valid || ! present);
     if (endpoint.firstAdmissionDiagnostic (
             { e.host.prepare, e.host.clockEpoch, request.pair, request.plan, revision, mode }, rejected))

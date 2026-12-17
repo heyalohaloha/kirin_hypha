@@ -37,7 +37,8 @@ class Observation
     std::optional<Scope> scope;
 public:
     explicit Observation (bool messageThread);
-    bool enabled() const noexcept { return scope.has_value(); }
+    bool enabled() const noexcept { return scope.has_value() && log && *log != juce::File {}; }
+    const char* firstRejection() const noexcept { return scope ? scope->first : nullptr; }
     void pre (ProductEndpoint&, const EndpointIdentity&, const RunSpec&);
     void post (ProductEndpoint&, const EndpointIdentity&, const RunSpec&,
                const Status&, bool statusKnown, bool valid, bool present,
