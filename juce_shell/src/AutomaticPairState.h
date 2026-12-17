@@ -10,5 +10,7 @@ struct State
     mutable juce::CriticalSection lock;
     std::atomic<bool> inhibited { false };
     std::atomic<bool> disconnected { false };
+    juce::String failedManualId; // Restrict retries to the PRE explicitly requested by the user.
+    juce::String differentTrackId; // REAPER identified this PRE on another track; an unknown scan keeps it manual.
 };
 }

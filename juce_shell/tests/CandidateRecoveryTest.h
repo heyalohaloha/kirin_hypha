@@ -145,7 +145,7 @@ template<class Require> void verifyCandidateGenericLoopReturn (Require require)
         require (post.candidateMeasurementIsolated() && post.candidateReturning() && !post.keepPair(),
                  "an ambiguous loop cannot release isolation by itself before the overall deadline");
         TimingSnapshot fresh;
-        const auto* source = LiveTimingFixtureAccess::publishedRing (host.pre1());
+        const auto source = LiveTimingFixtureAccess::publishedRing (host.pre1());
         require (source && readTiming (source->ring()->header.timing, fresh) && fresh.active
             && fresh.block.loop.active && wall.nanos() - fresh.block.wallNanos < CandidateTransfer::leaseNanos,
                  "PRE1 remains fresh during ambiguous loop return");
@@ -320,7 +320,7 @@ template<class Require> void verifyCandidateRecoveryAudit (Require require)
                 << " marked=" << observer->marked << " marker=" << observer->marker << '\n';
             for (auto& processor : host.instances) if (processor)
             {
-                const auto* mapping = LiveTimingFixtureAccess::publishedRing (*processor);
+                const auto mapping = LiveTimingFixtureAccess::publishedRing (*processor);
                 TimingSnapshot clock; readTiming (mapping->ring()->header.timing, clock);
                 const auto& transfer = mapping->ring()->header.candidate;
                 std::cerr << "role=" << (processor.get() == &post) << " restriction=" << LiveTimingFixtureAccess::reaperRestrictionForTest (*processor)

@@ -71,7 +71,7 @@ inline void verifyReferenceVisualNavigation()
         panel.onSelectA = panel.onSelectB = panel.onSelectC = [&] { ++audioChanges; };
         panel.onSelectVisualSlot = [&] (int slot) { displayed = slot; };
         state.comparisonSlot = 2;
-        state.bSelected = true;
+        state.bSelected = state.audibleHeard = true;
         state.audibleComparisonSlot = 1;
         panel.setState (state);
         auto* b = dynamic_cast<juce::TextButton*> (panel.findChildWithID ("reference-b"));
@@ -90,6 +90,7 @@ inline void verifyReferenceVisualNavigation()
         require (displayed == 2 && audioChanges == 0,
             "an unready C opens its explanation and controls without selecting audio");
         state.transportPlaying = false;
+        state.audibleHeard = false;
         state.versionArmable = state.checkArmable = true;
         state.pendingAudition = { 2, reference_audition::PendingAuditionView::Stage::play };
         panel.setState (state);

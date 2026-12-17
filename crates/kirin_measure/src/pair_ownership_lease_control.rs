@@ -24,6 +24,18 @@ impl PairOwnershipBinding {
 }
 
 impl PairOwnershipLease {
+    /// Non-RT only. Keep claim and selection under the same lease transaction.
+    pub fn with_current_claim<T>(
+        &self,
+        read: impl FnOnce(&crate::pair_claim_index::PairClaim) -> Option<T>,
+    ) -> Option<T> {
+        let _control = self.control.try_lock().ok()?;
+        let state = self.state.try_lock().ok()?;
+        state.marker.as_ref()?;
+        state.engine_binding_proof.as_ref()?;
+        read(&state.active_claim.as_ref()?.claim)
+    }
+
     /// Observe selector/latch state only when no pair transaction is in progress.
     ///
     /// Contention returns `None`; GUI callers retain their last coherent state. The control lock is

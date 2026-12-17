@@ -5,6 +5,7 @@
 #include "HyphaBlindResultSharedCapture.h"
 #include "HyphaComparisonSurfaceMaterial.h"
 #include "HyphaTextButton.h"
+#include "HyphaNameTextEditor.h"
 #include "HyphaTextLookAndFeel.h"
 
 // SAVE IMAGE: over the BLIND RESULT, the image as it will be saved beside the two names it shows.
@@ -166,7 +167,8 @@ private:
     TextLookAndFeel look;
     Facts frozen;
     juce::Label heading, labelA, labelB, reason;
-    juce::TextEditor fieldA, fieldB;
+    // Same pre-character Windows select-all contract as editable PRE names.
+    NameTextEditor fieldA, fieldB;
     HyphaTextButton save { "SAVE", true, text_style::LabelPolicy::fixed }, back { "BACK", true, text_style::LabelPolicy::fixed };
     juce::Rectangle<int> previewArea;
     juce::Image preview;

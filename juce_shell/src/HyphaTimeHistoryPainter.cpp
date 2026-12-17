@@ -1,8 +1,10 @@
 #include "HyphaTimeHistoryPainter.h"
 #include "HyphaTimeAxisContract.h"
+#include "HyphaTimeHistoryObservedTrace.h"
 
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaTheme.h"
+#include "HyphaLevelValueText.h"
 #include "HyphaTextStyle.h"
 
 #include <algorithm>
@@ -77,8 +79,8 @@ juce::String latestText (const std::vector<KirinMeterHistoryEntry>& history,
     {
         const auto value = rangeFor (*iterator, metric).mean;
         if (std::isfinite (value))
-            return ((delta || metric == Metric::correlation) && value >= 0.0 ? "+" : "")
-                 + juce::String (value, metric == Metric::correlation ? 2 : 1);
+            return observatory::level_value_text::valueText (
+                value, metric == Metric::correlation ? 2 : 1, delta || metric == Metric::correlation);
     }
     return "---";
 }
@@ -163,7 +165,7 @@ void paintPsrLane (juce::Graphics& g,
     g.drawHorizontalLine (juce::roundToInt (psrY (plot, reference, delta)),
                           plot.getX(), plot.getRight());
 
-    juce::Path path;
+    ObservedTrace trace;
     bool open = false;
     uint64_t previousGeneration = 0u;
     uint64_t previousRun = 0u;
@@ -180,14 +182,16 @@ void paintPsrLane (juce::Graphics& g,
         const auto y = psrY (plot, value, delta);
         const bool newRun = ! open || entry.generation != previousGeneration
                          || entry.run_id != previousRun;
-        if (newRun) path.startNewSubPath (x, y); else path.lineTo (x, y);
+        trace.add (x, y, newRun);
         open = true;
         previousGeneration = entry.generation;
         previousRun = entry.run_id;
     }
     // Copper is a thin-line colour: no glow band and no filled range under the trace.
     g.setColour (COL_COPPER.withAlpha (0.92f));
-    g.strokePath (path, juce::PathStrokeType (1.1f, juce::PathStrokeType::curved,
+    trace.finish();
+    g.fillPath (trace.isolated);
+    g.strokePath (trace.line, juce::PathStrokeType (1.1f, juce::PathStrokeType::curved,
                                                juce::PathStrokeType::rounded));
 
     g.setColour (COL_TEXT_TERTIARY);
@@ -299,7 +303,7 @@ void paintMetric (juce::Graphics& g,
                  meter_context::ScaleMode scaleMode,
                  presentation::Context presentation)
 {
-    juce::Path mean;
+    ObservedTrace mean;
     juce::Path ranges;
     bool open = false;
     uint64_t previousGeneration = 0u;
@@ -331,10 +335,7 @@ void paintMetric (juce::Graphics& g,
         const float y = yFor (plot, visual.metric, range.mean, delta, scaleMode);
         const bool newRun = ! open || entry.generation != previousGeneration
                          || entry.run_id != previousRun;
-        if (newRun)
-            mean.startNewSubPath (x, y);
-        else
-            mean.lineTo (x, y);
+        mean.add (x, y, newRun);
         open = true;
         previousGeneration = entry.generation;
         previousRun = entry.run_id;
@@ -347,11 +348,12 @@ void paintMetric (juce::Graphics& g,
     g.setColour (visual.colour.withAlpha (0.16f));
     g.fillPath (ranges);
     g.setColour (visual.colour.withAlpha (0.14f));
-    g.strokePath (mean, juce::PathStrokeType (visual.glowWidth,
+    g.strokePath (mean.line, juce::PathStrokeType (visual.glowWidth,
                                                juce::PathStrokeType::curved,
                                                juce::PathStrokeType::rounded));
     g.setColour (visual.colour.withAlpha (0.92f));
-    g.strokePath (mean, juce::PathStrokeType (visual.lineWidth,
+    g.fillPath (mean.isolated);
+    g.strokePath (mean.line, juce::PathStrokeType (visual.lineWidth,
                                                juce::PathStrokeType::curved,
                                                juce::PathStrokeType::rounded));
     if (haveLast)

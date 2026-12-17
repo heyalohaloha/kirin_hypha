@@ -31,7 +31,7 @@ each installer removes first, and the Audio Unit file-access declaration.
    - The installer first removes the older Kirin Hypha PRE/POST copy installed only for the Windows
      user who started it, also when another administrator account approves the installation, so DAWs
      do not keep loading it. Settings and DAW projects are kept. If a DAW still holds that copy, the
-     installer changes nothing and stops; close every DAW and run it again. Start the installer by
+     installer changes nothing and stops; close every DAW and plug-in scanner and run it again. Start the installer by
      double-clicking it: with **Run as administrator** and another account's credentials, Windows
      starts it as that account, so that account counts as the user who started it.
 3. Start your VST3 DAW or Pro Tools and rescan plug-ins if needed.

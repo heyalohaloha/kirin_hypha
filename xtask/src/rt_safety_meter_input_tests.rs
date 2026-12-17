@@ -147,7 +147,7 @@ fn space_live_copy_is_optional_bounded_and_outside_persisted_facts() {
     assert!(
         tick.find("observatoryView.refreshSpaceVisibility();")
             .unwrap()
-            < tick.find("if (!isVisible()").unwrap()
+            < tick.find("if (!showing)").unwrap()
     );
     assert!(
         function_body(ingress, "void KirinHyphaProcessorBase::feedNoMeasurement")
@@ -221,10 +221,14 @@ fn space_live_copy_is_optional_bounded_and_outside_persisted_facts() {
 #[test]
 fn candidate_comparison_isolates_normal_input_and_has_bounded_rt_receipts() {
     let callback = include_str!("../../juce_shell/src/ProcessorAudioCallback.h");
+    assert!(callback.contains(
+        "const bool measurementIsolated = role == Role::Post && candidateMeasurementIsolated();"
+    ));
+    assert!(callback.contains("bypassed || measurementIsolated"));
     let branch = callback
-        .split("if (role == Role::Post && candidateMeasurementIsolated())")
-        .nth(1)
-        .unwrap()
+        .split_once("if (measurementIsolated)")
+        .expect("candidate measurement isolation branch")
+        .1
         .split("#if KIRIN_HYPHA_GUIDE_TRANSPORT")
         .next()
         .unwrap();
@@ -335,7 +339,9 @@ fn candidate_comparison_isolates_normal_input_and_has_bounded_rt_receipts() {
         needs_service
             .find("ScopedTryLock ownership (handleLock)")
             .unwrap()
-            < needs_service.find("liveCompare.ring.control()").unwrap()
+            < needs_service
+                .find("liveCompare.ring.borrowControl()")
+                .unwrap()
     );
     assert!(needs_service.contains("if (! ownership.isLocked()) return true;"));
 }

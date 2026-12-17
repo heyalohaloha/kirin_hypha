@@ -114,6 +114,21 @@ fn full_legacy_and_content_tails_fit_the_existing_exchange_limit() {
     assert_eq!(time.span.epoch, 19);
     assert_eq!(time.points.len(), METER_HISTORY_EXCHANGE_POINTS);
     assert!(time.valid());
+    assert!(time.points.iter().all(|point| point.auxiliary.is_some()));
+    let mut legacy = serde_json::to_value(time.points[0]).unwrap();
+    legacy.as_object_mut().unwrap().remove("auxiliary");
+    let old: crate::meter_session::TimeWirePoint = serde_json::from_value(legacy).unwrap();
+    assert!(old.auxiliary.is_none());
+    assert!(serde_json::to_value(old)
+        .unwrap()
+        .get("auxiliary")
+        .is_none());
+    for source in [0, 255] {
+        let mut unknown = serde_json::to_value(time.points[0]).unwrap();
+        unknown["auxiliary"]["source"] = source.into();
+        let unknown: crate::meter_session::TimeWirePoint = serde_json::from_value(unknown).unwrap();
+        assert!(unknown.auxiliary.is_none());
+    }
     let bytes = fs::metadata(dir.path().join(METER_HISTORY_EXCHANGE_FILE))
         .unwrap()
         .len();

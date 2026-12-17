@@ -28,13 +28,18 @@ inline const char* label (Choice choice) noexcept
 {
     switch (choice)
     {
-        case Choice::ms200: return "0.2 S";
-        case Choice::seconds1: return "1 S";
-        case Choice::seconds3: return "3 S";
-        case Choice::seconds10: return "10 S";
+        case Choice::ms200: return "0.2 s";
+        case Choice::seconds1: return "1 s";
+        case Choice::seconds3: return "3 s";
+        case Choice::seconds10: return "10 s";
         case Choice::live: return "LIVE";
     }
     return "LIVE";
+}
+// Keep the on-disk spelling stable when only the visible unit changes.
+inline juce::String persistedLabel (Choice choice)
+{
+    return juce::String (label (choice)).replace (" s", " S");
 }
 class Preference final
 {
@@ -48,12 +53,12 @@ public:
     void write (juce::XmlElement& xml) const
     {
         const auto value = get();
-        if (value != Choice::live) xml.setAttribute ("freq_curve_average", label (value));
+        if (value != Choice::live) xml.setAttribute ("freq_curve_average", persistedLabel (value));
     }
     static Choice read (const juce::XmlElement& xml)
     {
         const auto value = xml.getStringAttribute ("freq_curve_average");
-        for (auto option : choices) if (value == label (option)) return option;
+        for (auto option : choices) if (value == persistedLabel (option)) return option;
         return Choice::live;
     }
 private:

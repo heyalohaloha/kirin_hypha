@@ -5,7 +5,7 @@
 namespace hypha::capture
 {
 // Why a chosen PNG was not saved, so the screen can say what to do (2026-11-11).
-enum class PngSave { saved, notMade, folderLocked, notWritten, notReplaced };
+enum class PngSave { saved, notMade, folderLocked, notWritten, notReplaced, retired };
 inline bool replacePngApproved (int button) noexcept { return button == 1; }
 
 // Confirm the actual PNG path, not the name before its extension is normalized.
@@ -24,7 +24,8 @@ inline void choosePngTarget (const juce::File& chosen,
 
 // The chooser has already confirmed replacement. Write a complete sibling first so
 // an existing Capture is never appended to, and a failed write leaves it intact.
-inline PngSave writePng (const juce::Image& image, const juce::File& target)
+inline PngSave writePng (const juce::Image& image, const juce::File& target,
+                         const std::function<bool()>& stillOwned = {})
 {
     if (image.isNull()) return PngSave::notMade;
     if (target == juce::File {}) return PngSave::notWritten;
@@ -47,6 +48,9 @@ inline PngSave writePng (const juce::Image& image, const juce::File& target)
         if (! stream.getStatus().wasOk()) return PngSave::notWritten;
     }
     if (temporary.getFile().getSize() != static_cast<juce::int64> (encoded.getDataSize())) return PngSave::notWritten;
+    // The file is already complete and closed. Check immediately before publication;
+    // the TemporaryFile removes the sibling on refusal without opening the target.
+    if (stillOwned && ! stillOwned()) return PngSave::retired;
     return temporary.getFile().replaceFileIn (target) ? PngSave::saved : PngSave::notReplaced;
 }
 

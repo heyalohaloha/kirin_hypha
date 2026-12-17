@@ -133,6 +133,13 @@ inline void verifyPreference()
         vu_calibration::Preference afterFailure (root);
         require (afterFailure.read (a, 0) == -14, "reopen after failed/partial writer keeps old choice");
     }
+    const auto minusTen = vu_calibration::scopeKey ("project-vu10", "pre-vu10");
+    require (pre.set (minusTen, -10, 3000), "-10 dBFS is an explicit valid calibration");
+    vu_calibration::Preference reopenedMinusTen (root);
+    require (reopenedMinusTen.read (minusTen, 0) == -10
+            && std::abs (hybrid_vu::vuNormalized (-10.0, -10)
+                         - hybrid_vu::vuNormalized (-18.0)) < 1.0e-6f,
+             "-10 dBFS survives reopen and maps to the 0 VU mark");
     require (hypha::tests::removeFixtureDirectory (root), "dispose fixtures");
 }
 
@@ -248,7 +255,9 @@ inline void verifyRendering()
                     view.setVuCalibration (reference);
                     text_style::ShownTextLog shown;
                     const auto image = render (view);
-                    require (shown.texts().contains (vu_calibration::label (reference)), "current reference is legible");
+                    const auto exact = juce::String::fromUTF8 (u8"0 VU = −") + juce::String (-reference) + " dBFS";
+                    require (vu_calibration::label (reference) == exact && shown.texts().contains (exact),
+                             "current reference uses a display minus without changing the shared value");
                     require (view.vuCalibration() == reference, "one shared L/R reference");
                     require (difference (baseline, image, metrics) == 0, "LUFS TP and CREST pixels unchanged");
                     if (reference != -18) require (difference (baseline, image, image.getBounds()) > 12,

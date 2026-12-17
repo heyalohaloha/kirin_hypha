@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::AtomicU8;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -303,7 +302,7 @@ pub(super) fn run_tick(
     // この POST が測っている配置。PRE と同じ map で測ったときだけ Δ を出す（B-976）。
     post_layout: &crate::plugin_data::MeasurementLayout,
     delta_result: &Arc<Mutex<DeltaResult>>,
-    signal_state_atom: &Arc<AtomicU8>,
+    signal_state_atom: &Arc<crate::SignalStateWord>,
     pair_pre_name: &str,
     pair_claimed_at: f64,
     pair_binding_generation: u64,
@@ -315,6 +314,7 @@ pub(super) fn run_tick(
     recording: bool,
     latched: &Mutex<Option<LatchedPre>>,
     comparison_audition_active: bool,
+    display: Option<&crate::watch_link::LocalWatchDisplay>,
 ) -> Result<(), String> {
     let state = load_signal_state(signal_state_atom);
 
@@ -343,6 +343,8 @@ pub(super) fn run_tick(
             },
         );
         *delta_locked = next;
+        // Like the Active path, release the display lock before Watch/file publication.
+        drop(delta_locked);
 
         // B-027 段階 3-B α-7-1 / Step 6: pair_pre_name は閉路 1 tick の snapshot。
         // Q-A7 採用案 A (post.json schema 拡張による cross-instance 公開)。
@@ -357,6 +359,11 @@ pub(super) fn run_tick(
             watch_owner_id,
             &paired_pre_instance_id,
         );
+        if let Some(d) = display {
+            return d
+                .write_watch(json, state, post_file, watch_owner_id, true)
+                .map_err(|e| format!("atomic write: {e}"));
+        }
         crate::atomic_file::write_bytes_atomic(post_file, json.as_bytes())
             .map_err(|e| format!("atomic write: {e}"))?;
         return Ok(());
@@ -449,6 +456,11 @@ pub(super) fn run_tick(
         watch_owner_id,
         &paired_pre_instance_id,
     );
+    if let Some(d) = display {
+        return d
+            .write_watch(json, state, post_file, watch_owner_id, true)
+            .map_err(|e| format!("atomic write: {e}"));
+    }
     crate::atomic_file::write_bytes_atomic(post_file, json.as_bytes())
         .map_err(|e| format!("atomic write: {e}"))?;
 

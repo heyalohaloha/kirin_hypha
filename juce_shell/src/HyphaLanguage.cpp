@@ -247,7 +247,7 @@ juce::String translateParts (const Catalog& catalog, const juce::String& text, i
         auto translated = juce::String();
         // A status the catalog has as one exact "PART / PART" sentence keeps its single-spaced " / " inside a longer
         // line whose facts are joined by "  /  " (the B page adds a publication notice to the audition line). Only
-        // exact entries: a pattern such as "A %1 / %2 S" would take two separate facts ("A LAST 18 S / C LOUDEST 30 S").
+        // exact entries: a pattern such as "A %1 / %2 s" would take two separate facts ("A LAST 18 s / C LOUDEST 30 s").
         if (i + 1 < parts.size() && separators[i] == " / ")
             if (const auto joined = catalog.exact.find (parts[i] + " / " + parts[i + 1]); joined != catalog.exact.end())
             {

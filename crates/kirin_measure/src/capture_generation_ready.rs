@@ -125,40 +125,103 @@ pub(super) fn generation_producers_ready(base_dir: &Path, generation: &CaptureGe
         && ready_producer_count(base_dir, generation) == generation.members.len() * 2
 }
 
-pub(super) fn producer_readiness_observation(
-    base: &Path,
-    generation: &CaptureGeneration,
-) -> (usize, usize) {
-    let ready = ready_producer_count(base, generation);
-    // Either role can own its lane while draining a finite Watch tail before its writer opens.
-    // Count completed input from the exact session/generation; an IO heartbeat is not work.
-    let samples = generation.members.iter().fold(0_usize, |total, member| {
-        [Role::Pre, Role::Post]
-            .into_iter()
-            .fold(total, |total, role| {
-                total.saturating_add(crate::record_entry_lock::measure_preparation_samples(
-                    base, generation, member, role,
-                ))
-            })
-    });
-    (
-        ready,
-        ready
-            .saturating_add(acknowledged_member_count(base, generation))
-            .saturating_add(samples),
-    )
+/// One observer per wait on one immutable capture roster. Sample progress can briefly disappear
+/// when a claim is being replaced or read fails. Keep one high-water mark per exact lane so
+/// that a different writer's real advance is not hidden by that temporary absence.
+#[derive(Default)]
+pub(super) struct ProducerProgress {
+    sample_high_water: Vec<usize>,
+}
+
+impl ProducerProgress {
+    fn retain_samples(&mut self, lane: usize, observed: usize) -> usize {
+        if self.sample_high_water.len() <= lane {
+            self.sample_high_water.resize(lane + 1, 0);
+        }
+        let high = &mut self.sample_high_water[lane];
+        *high = (*high).max(observed);
+        *high
+    }
+
+    pub(super) fn observe(
+        &mut self,
+        base: &Path,
+        generation: &CaptureGeneration,
+    ) -> (usize, usize) {
+        let ready = ready_producer_count(base, generation);
+        if ready != 0 && ready == generation.members.len() * 2 {
+            // Both callers consume readiness before progress. Once every exact
+            // writer is ready, skip the additional preparation-only file reads.
+            return (ready, ready);
+        }
+        // Only this generation's samples count. Readiness still comes from fresh claims,
+        // never from a high-water mark.
+        let samples =
+            generation
+                .members
+                .iter()
+                .enumerate()
+                .fold(0_usize, |total, (index, member)| {
+                    [Role::Pre, Role::Post].into_iter().enumerate().fold(
+                        total,
+                        |total, (side, role)| {
+                            let observed = crate::record_entry_lock::measure_preparation_samples(
+                                base, generation, member, role,
+                            );
+                            total.saturating_add(self.retain_samples(index * 2 + side, observed))
+                        },
+                    )
+                });
+        (
+            ready,
+            ready
+                .saturating_add(acknowledged_member_count(base, generation))
+                .saturating_add(claimed_writer_count(base, generation))
+                .saturating_add(samples),
+        )
+    }
 }
 
 /// PRE and POST writers of the roster that own their exact Record session and are ready.
 pub(super) fn ready_producer_count(base_dir: &Path, generation: &CaptureGeneration) -> usize {
+    count_writers(
+        base_dir,
+        generation,
+        crate::record_writer_claim::writer_claim_ready_for_generation,
+    )
+}
+
+/// Writers of the roster that took their exact claim, ready or still creating their artifacts. On
+/// a slow disk each durable write of a new writer takes hundreds of milliseconds, so the claim is
+/// one observable step of its own. Progress only; never readiness.
+fn claimed_writer_count(base_dir: &Path, generation: &CaptureGeneration) -> usize {
+    count_writers(
+        base_dir,
+        generation,
+        crate::record_writer_claim::writer_claim_execution_active_for_generation,
+    )
+}
+
+type WriterCheck = fn(
+    &Path,
+    &str,
+    &str,
+    Role,
+    &str,
+    &str,
+    i64,
+    u32,
+) -> Result<bool, crate::record_writer_claim::WriterClaimError>;
+
+fn count_writers(base_dir: &Path, generation: &CaptureGeneration, check: WriterCheck) -> usize {
     if !process_is_alive(generation.host_process_id) {
         return 0;
     }
-    let ready = |member: &crate::capture_generation::CaptureGenerationMember,
+    let holds = |member: &crate::capture_generation::CaptureGenerationMember,
                  role: Role,
                  instance_id: &str| {
         !instance_id.trim().is_empty()
-            && crate::record_writer_claim::writer_claim_ready_for_generation(
+            && check(
                 base_dir,
                 &member.project_hash,
                 &member.record_session_id,
@@ -174,8 +237,30 @@ pub(super) fn ready_producer_count(base_dir: &Path, generation: &CaptureGenerati
         .members
         .iter()
         .map(|member| {
-            usize::from(ready(member, Role::Pre, &member.pre_instance_id))
-                + usize::from(ready(member, Role::Post, &member.post_instance_id))
+            usize::from(holds(member, Role::Pre, &member.pre_instance_id))
+                + usize::from(holds(member, Role::Post, &member.post_instance_id))
         })
         .sum()
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_writer_sample_count_cannot_mask_another_writers_advance() {
+        let mut progress = ProducerProgress::default();
+        assert_eq!(
+            progress.retain_samples(0, 20) + progress.retain_samples(1, 5),
+            25
+        );
+        assert_eq!(
+            progress.retain_samples(0, 0) + progress.retain_samples(1, 8),
+            28
+        );
+        assert_eq!(
+            progress.retain_samples(0, 20) + progress.retain_samples(1, 8),
+            28
+        );
+    }
 }

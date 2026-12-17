@@ -1,8 +1,10 @@
 # Product fixtures must compile the processor with the test clock too. An executable-only
 # definition would leave the shipping static library on steady_clock (and violate the ODR).
 set(_clock_fixtures
+    KirinAutomaticPairContentionTests KirinAutomaticPairGuardTests KirinEditorSurfaceProductTests
     KirinContentTimingProductTests
     KirinContentAnalysisProductTests KirinAaxAnalysisProductTests KirinReaperListenProductTests
+    KirinReaperW5LinearProductTests
     KirinLiveTimingProductTests KirinLiveBlindProductTests KirinLocalBlindProductTests
     KirinLiveComparePinProductTests KirinLiveCompareOffsetProductTests
     KirinLiveCompareAaxGroupProductTests KirinLiveCompareLifecycleTests
@@ -13,7 +15,7 @@ foreach(fixture IN LISTS _clock_fixtures)
         set(_have_clock_fixture TRUE)
     endif()
 endforeach()
-if(NOT _have_clock_fixture)
+if(NOT _have_clock_fixture AND NOT TARGET KirinUpdateRuntimeIntegrationTests)
     return()
 endif()
 
@@ -26,11 +28,23 @@ else()
 endif()
 add_custom_target(KirinNativeTestFFI
     COMMAND ${KIRIN_TEST_CARGO} build --release --locked -p kirin_hypha_ffi
-        --features native-test-support --target-dir "${_test_rust_dir}"
+        --features native-test-support,keep-starts-test-open --target-dir "${_test_rust_dir}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.."
     BYPRODUCTS "${_test_ffi}" VERBATIM)
 if(TARGET KirinHyphaRustFFI)
     add_dependencies(KirinNativeTestFFI KirinHyphaRustFFI)
+endif()
+
+# The updater's real (enabled) Keep license test links the test FFI, never
+# the shipping one. No bundle or installer consumes this archive.
+if(TARGET KirinUpdateRuntimeIntegrationTests)
+    get_target_property(_update_links KirinUpdateRuntimeIntegrationTests LINK_LIBRARIES)
+    list(REMOVE_ITEM _update_links "${KIRIN_FFI_LIB}")
+    set_property(TARGET KirinUpdateRuntimeIntegrationTests PROPERTY LINK_LIBRARIES "${_update_links};${_test_ffi}")
+    add_dependencies(KirinUpdateRuntimeIntegrationTests KirinNativeTestFFI)
+endif()
+if(NOT _have_clock_fixture)
+    return()
 endif()
 
 add_library(KirinNativeTestProcessor STATIC)
@@ -40,10 +54,16 @@ foreach(property SOURCES INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS
         set_property(TARGET KirinNativeTestProcessor PROPERTY ${property} "${value}")
     endif()
 endforeach()
+# The Exact 4 S PIN entry was removed from the UI. Preserve its dedicated
+# regression (and the shared ring fixtures), but do not link this bridge into AU/VST3/AAX.
+target_sources(KirinNativeTestProcessor PRIVATE
+    src/PluginProcessorLiveComparePin.cpp
+    src/live_compare/LiveComparePin.cpp)
 get_target_property(_test_links KirinHyphaPOST LINK_LIBRARIES)
 list(REMOVE_ITEM _test_links "${KIRIN_FFI_LIB}")
 target_link_libraries(KirinNativeTestProcessor PRIVATE ${_test_links} "${_test_ffi}")
-target_compile_definitions(KirinNativeTestProcessor PUBLIC KIRIN_HYPHA_TEST_WALL_CLOCK=1)
+target_compile_definitions(KirinNativeTestProcessor PUBLIC
+    KIRIN_HYPHA_TEST_WALL_CLOCK=1 KIRIN_HYPHA_APP_REF_TRIAL=1)
 target_compile_options(KirinNativeTestProcessor PUBLIC ${KIRIN_FORCE_INCLUDE_ARGS} ${KIRIN_SOURCE_ENCODING_ARGS})
 add_dependencies(KirinNativeTestProcessor HyphaBuildIdentity KirinNativeTestFFI KirinHyphaPOST)
 
@@ -67,6 +87,9 @@ target_compile_definitions(KirinProcessorWallClockTests PRIVATE "$<TARGET_PROPER
 target_include_directories(KirinProcessorWallClockTests PRIVATE "$<TARGET_PROPERTY:KirinHyphaPOST,INCLUDE_DIRECTORIES>")
 target_link_libraries(KirinProcessorWallClockTests PRIVATE KirinNativeTestProcessor juce::juce_recommended_warning_flags)
 add_test(NAME kirin_processor_wall_clock COMMAND KirinProcessorWallClockTests)
+add_test(NAME kirin_app_compare_ref_return_interleave COMMAND KirinProcessorWallClockTests --app-ref-return-only)
+add_test(NAME kirin_app_compare_ref_processor COMMAND KirinProcessorWallClockTests --app-ref-only)
+add_test(NAME kirin_app_compare_ref_no_control_locks COMMAND KirinProcessorWallClockTests --app-ref-locks-only)
 add_test(NAME kirin_double_precision COMMAND KirinProcessorWallClockTests --double-precision-parity-only)
 add_test(NAME kirin_double_precision_listen COMMAND KirinProcessorWallClockTests --double-precision-live-only)
 set_tests_properties(kirin_processor_wall_clock kirin_double_precision kirin_double_precision_listen PROPERTIES TIMEOUT 360)

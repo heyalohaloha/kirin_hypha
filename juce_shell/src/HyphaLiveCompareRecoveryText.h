@@ -137,6 +137,24 @@ inline Reason contentNoticeReason (std::int64_t lagFrames) noexcept
 inline const char* positionNotice (bool candidate) noexcept
 { return candidate ? "Position unconfirmed; B plays" : "Position unconfirmed; POST plays"; }
 inline const char* candidateUnconfirmedNotice() noexcept { return "Position unconfirmed; A plays"; }
+inline constexpr const char* positionUnknown = "Position unconfirmed";
+struct CandidatePosition
+{
+    const char* text;
+    bool lightA;
+};
+// An inconclusive alignment estimate says nothing about the monitor side. Use the
+// renderer's report, not the requested switch. On an ambiguous handover keep the
+// requested light, but never announce the requested source as the one being heard.
+inline CandidatePosition candidatePosition (const live_compare::Status& state, bool liveOutput) noexcept
+{
+    const bool fallback = state.preSelected && state.preWaiting && !state.preAudible;
+    if (!liveOutput || !state.active || state.finishing || state.interrupted || state.timingReentryPending
+        || state.verdict != live_compare::Verdict::accepted
+        || (!fallback && (state.preWaiting || state.preSelected != state.preAudible)))
+        return { positionUnknown, state.preSelected };
+    return { state.preAudible ? candidateUnconfirmedNotice() : positionNotice (true), state.preAudible };
+}
 
 inline const char* candidateRecoveryText (bool hostInactive, bool bypassed) noexcept
 {
@@ -145,17 +163,18 @@ inline const char* candidateRecoveryText (bool hostInactive, bool bypassed) noex
                    : "A/B: timing unavailable; check PRE1 and PRE2";
 }
 
-inline RecoveryPresentation blindRecovery (const live_compare::LiveBlindStatus& state, bool stopped) noexcept
+inline RecoveryPresentation blindRecovery (const live_compare::LiveBlindStatus& state, bool stopped,
+                                          bool resultPlaybackStopped = false) noexcept
 {
     const auto reason = state.reason == Reason::none ? state.observation : state.reason;
+    if (!stopped && state.prolongedWait && (resultPlaybackStopped || reason == Reason::stopped))
+        return { Reason::stopped, RecoveryAction::play, "DAW stopped: play to resume (POST)" };
     if (!stopped && state.prolongedWait && state.candidate
         && (state.candidateHostInactive || state.candidateBypassed))
         return { reason, RecoveryAction::checkPre, candidateRecoveryText (state.candidateHostInactive, state.candidateBypassed) };
     if (!stopped && state.signalWait)
         return { Reason::none, RecoveryAction::none, "MATCH waits for more signal" };
     if (!stopped && !state.prolongedWait) return {};
-    if (!stopped && reason == Reason::stopped)
-        return { reason, RecoveryAction::play, "DAW stopped: play to resume (POST)" };
     if (!stopped && (reason == Reason::ceiling || reason == Reason::nonFinite))
         return { reason, RecoveryAction::checkLevels, "Check chain levels; resumes automatically (POST)" };
     if (!stopped && state.observation == Reason::contentAmbiguous)
@@ -286,6 +305,10 @@ inline RecoveryPresentation candidateNamedPresentation (const live_compare::Stat
 {
     if (candidate && current.reason == Reason::contentAmbiguous && current.action == RecoveryAction::none)
         current.instruction = positionNotice (true);
+    // An observed B/C/V output takes precedence over a PRE1/PRE2 hint.
+    // Repairing a silent candidate cannot return the monitor from REFERENCE.
+    if (current.reason == Reason::outputTaken && current.action == RecoveryAction::none
+        && *current.instruction != 0) return current;
     if (!candidate || !state.active || state.finishing || state.interrupted || !state.prolongedWait
         || state.verdict == live_compare::Verdict::accepted) return current;
     const auto reason = state.reason != Reason::none ? state.reason : state.observation;

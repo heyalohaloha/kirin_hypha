@@ -75,7 +75,8 @@ test('a format change during the LISTEN press asks for the press again, not for 
   const choice = recovery.slice(recovery.indexOf('inline bool startNeedsPreChoice'), recovery.indexOf('inline const char* preUnavailableNotice'));
   assert.match(choice, /StartResult::noPair \|\| result == live_compare::StartResult::preUnavailable; \}/);
   assert.ok(!choice.includes('formatChanged'));
-  assert.match(processor, /if \(! mapping->open \(key, rate, false\)\)[^\n]*\n\s*return std::get<2> \(format\(\)\) != std::get<2> \(started\) \? StartResult::formatChanged : StartResult::preUnavailable;/);
+  assert.match(processor, /if \(const auto opened = mapping->openForListen \(key, rate\); opened != SharedRingMapping::OpenResult::opened\)\n\s*return opened == SharedRingMapping::OpenResult::rateMismatch\n\s*\|\| std::get<2> \(format\(\)\) != std::get<2> \(started\) \? StartResult::formatChanged : StartResult::preUnavailable;/);
+  assert.match(processor, /if \(const auto current = format\(\); current != started\)\n\s*\{ stopLiveCompare\(\); return hypha::live_compare::changedListenHostLayout \(started, current\) \? StartResult::formatChanged : StartResult::notReady; \}/);
   assert.match(candidate, /StartResult::formatChanged\s*\? "A\/B could not start"/);
 });
 

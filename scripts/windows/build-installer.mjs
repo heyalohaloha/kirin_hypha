@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { createSigningAttempt, finishSigningAttempt } from './signing_recovery.mjs';
 import { batchSign, signingEnvironment } from './sign-codesigntool.mjs';
 import {
+  assertNoQualificationDll,
   loadWindowsAaxBundleManifest,
   recordAtBundle,
   verifyWindowsAaxCopy,
@@ -402,6 +403,7 @@ export async function buildInstaller(opts) {
   };
   try {
     if (opts.signing === 'signed') await signPayload(payloadRecords, tempRoot, buildEnv);
+    for (const record of aaxPayloadRecords) assertNoQualificationDll(record);
     run(resolveIscc(buildEnv), innoCompilerArgs({
       outputDir,
       payloadDir,

@@ -157,6 +157,15 @@ fn decimate_history_impl(
     if max_output == 0 || available == 0 {
         return Ok(Vec::new());
     }
+    if checked_counts && available <= max_output {
+        // The general allocator would retain every run and give every row
+        // its own bucket. Keep its exact normalization/overflow policy
+        // without a temporary copy or a scan of every run for each row.
+        return points
+            .take(available)
+            .map(|point| EntryAggregate::new(point, true).finish_checked(resolution))
+            .collect();
+    }
     let points: Vec<_> = points.take(available).collect();
     if points.is_empty() {
         return Ok(Vec::new());
@@ -184,12 +193,10 @@ fn decimate_history_impl(
     // One output cannot truthfully describe two discontinuous transport runs. If the UI is
     // narrower than the number of runs, retain the newest runs rather than joining or relabelling
     // them; a shorter truthful window is preferable to a fabricated continuous one.
-    let selected_start = all_runs
-        .len()
-        .checked_sub(max_output)
-        .map_or(0, |first_run| all_runs[first_run].0);
-    let selected = &points[selected_start..];
-    let runs = run_ranges(selected, checked_counts);
+    let first_run = all_runs.len().saturating_sub(max_output);
+    // The selected suffix already starts at a verified run boundary.
+    // Reuse original indices instead of walking the same runs again.
+    let runs = &all_runs[first_run..];
 
     let mut allocations = vec![1usize; runs.len()];
     let mut remaining = max_output.saturating_sub(runs.len());
@@ -222,13 +229,13 @@ fn decimate_history_impl(
     }
 
     let mut output = Vec::with_capacity(allocations.iter().sum());
-    for ((run_start, run_end), bucket_count) in runs.into_iter().zip(allocations) {
+    for (&(run_start, run_end), bucket_count) in runs.iter().zip(allocations) {
         let length = run_end - run_start;
         for bucket in 0..bucket_count {
             let start = run_start + bucket * length / bucket_count;
             let end = run_start + (bucket + 1) * length / bucket_count;
-            let mut aggregate = EntryAggregate::new(selected[start], checked_counts);
-            for point in selected[start + 1..end].iter().copied() {
+            let mut aggregate = EntryAggregate::new(points[start], checked_counts);
+            for point in points[start + 1..end].iter().copied() {
                 aggregate.push(point, checked_counts);
             }
             output.push(if checked_counts {

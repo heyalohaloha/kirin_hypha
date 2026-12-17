@@ -409,8 +409,11 @@ mod tests {
         let _serial = ADMISSION_TEST.lock().unwrap();
         let project = format!("ffi-owner-{}", Uuid::new_v4());
         let a = post_engine(&project);
-        let b = post_engine(&project);
-        let c = post_engine(&project);
+        // A takes one physical slot even while several of its jobs hold grants.
+        let fillers: Vec<_> = (1..kirin_measure::ANALYSIS_SLOT_COUNT)
+            .map(|_| post_engine(&project))
+            .collect();
+        let late_engine = post_engine(&project);
         unsafe {
             let owner = kirin_hypha_reference_analysis_owner(&a);
             let same = kirin_hypha_reference_analysis_owner(&a);
@@ -419,10 +422,16 @@ mod tests {
             let revisit = kirin_reference_analysis_acquire(owner);
             assert!(!live.is_null() && !revisit.is_null());
             assert!(a.set_reference_audition_active(true)); // Shares the owner's one slot.
-            let other_owner = kirin_hypha_reference_analysis_owner(&b);
-            let late_owner = kirin_hypha_reference_analysis_owner(&c);
-            let other = kirin_reference_analysis_acquire(other_owner);
-            assert!(!other.is_null());
+            let occupied: Vec<_> = fillers
+                .iter()
+                .map(|engine| {
+                    let owner = kirin_hypha_reference_analysis_owner(engine);
+                    let grant = kirin_reference_analysis_acquire(owner);
+                    assert!(!grant.is_null());
+                    (owner, grant)
+                })
+                .collect();
+            let late_owner = kirin_hypha_reference_analysis_owner(&late_engine);
             assert!(kirin_reference_analysis_acquire(late_owner).is_null());
             assert!(a.set_reference_audition_active(false));
             kirin_reference_analysis_owner_drop(same);
@@ -435,9 +444,11 @@ mod tests {
             let late = kirin_reference_analysis_acquire(late_owner);
             assert!(!late.is_null());
             kirin_reference_analysis_grant_drop(late);
-            kirin_reference_analysis_grant_drop(other);
+            for (owner, grant) in occupied {
+                kirin_reference_analysis_grant_drop(grant);
+                kirin_reference_analysis_owner_drop(owner);
+            }
             kirin_reference_analysis_owner_drop(late_owner);
-            kirin_reference_analysis_owner_drop(other_owner);
             assert!(kirin_hypha_reference_analysis_owner(std::ptr::null()).is_null());
             assert!(kirin_reference_analysis_acquire(std::ptr::null()).is_null());
         }

@@ -65,7 +65,7 @@ inline constexpr std::array<Shortened, 18> footer {{
       "Switch PRE and POST while the song plays" },
     { "Return POST to its normal level; it rises by the amount shown", "Return POST to its normal level" },
     { "End Blind Compare and return to live A. / END returns to A", "End Blind Compare and return to live A." },
-    { "Start a separate Version Blind trial. Check Preset settings and facts are hidden.",
+    { "Start a separate Version Blind trial. CHECK SET settings and facts are hidden.",
       "Start a separate Version Blind trial." },
     { "AUTO: PRE follows POST loudness within 0.5 dB, up to 6 dB from your MATCH, lower if the TP ceiling needs it. Press to turn MATCH off; MATCH again and AUTO are in MENU",
       "AUTO: PRE follows POST. Press to turn MATCH off" },

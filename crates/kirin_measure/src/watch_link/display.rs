@@ -1,0 +1,415 @@
+use super::*;
+use crate::meter_session::{MeterSessionPublication, WatchRead};
+use std::path::Path;
+use std::time::{Instant, SystemTime};
+
+enum Output {
+    #[cfg(test)]
+    Render,
+    Publish,
+}
+
+pub struct LocalWatchDisplay {
+    publication: Option<Arc<MeterSessionPublication>>,
+    spectrum: Option<Arc<crate::SpectrumRuntime>>,
+    metadata: Arc<WatchMetadata>,
+    channels: usize,
+    tracker: Option<Arc<crate::record_take::RecordTakeTracker>>,
+    audition_active: Option<Arc<AtomicBool>>,
+    signal_word: Option<Arc<crate::SignalStateWord>>,
+    writer: Mutex<Writer>,
+}
+
+impl LocalWatchDisplay {
+    pub fn new(
+        publication: Option<Arc<MeterSessionPublication>>,
+        metadata: Arc<WatchMetadata>,
+        channels: usize,
+    ) -> Self {
+        Self {
+            publication,
+            spectrum: None,
+            metadata,
+            channels,
+            tracker: None,
+            audition_active: None,
+            signal_word: None,
+            writer: Mutex::default(),
+        }
+    }
+
+    pub fn with_capture_tracker(
+        mut self,
+        tracker: Arc<crate::record_take::RecordTakeTracker>,
+    ) -> Self {
+        self.tracker = Some(tracker);
+        self
+    }
+
+    pub fn with_signal_state(mut self, word: Arc<crate::SignalStateWord>) -> Self {
+        self.signal_word = Some(word);
+        self
+    }
+
+    pub fn with_audition(mut self, active: Arc<AtomicBool>) -> Self {
+        self.audition_active = Some(active);
+        self
+    }
+
+    pub fn with_spectrum(mut self, spectrum: Arc<crate::SpectrumRuntime>) -> Self {
+        self.spectrum = Some(spectrum);
+        self
+    }
+
+    // Only invoke from the already admitted local atomic Watch writer, for no other destination.
+    #[cfg(test)]
+    pub(crate) fn extend(
+        &self,
+        legacy: String,
+        signal: SignalState,
+        watch_path: &Path,
+        owner: &str,
+    ) -> String {
+        self.render_or_write(legacy, signal, watch_path, owner, false, Output::Render)
+            .expect("Watch render does not write")
+    }
+
+    /// The caller is the admitted POST Watch writer, not a role supplied by JSON.
+    #[cfg(test)]
+    pub(crate) fn extend_post(
+        &self,
+        legacy: String,
+        signal: SignalState,
+        watch_path: &Path,
+        owner: &str,
+    ) -> String {
+        self.render_or_write(legacy, signal, watch_path, owner, true, Output::Render)
+            .expect("Watch render does not write")
+    }
+    pub(crate) fn write_watch(
+        &self,
+        legacy: String,
+        signal: SignalState,
+        watch_path: &Path,
+        owner: &str,
+        post: bool,
+    ) -> std::io::Result<()> {
+        self.render_or_write(legacy, signal, watch_path, owner, post, Output::Publish)
+            .map(|_| ())
+    }
+
+    fn render_or_write(
+        &self,
+        legacy: String,
+        signal: SignalState,
+        watch_path: &Path,
+        owner: &str,
+        post: bool,
+        output: Output,
+    ) -> std::io::Result<String> {
+        let legacy = bounded_watch_legacy(legacy)?;
+        // This lock is private to one Watch writer, never to the capture or meter publication.
+        let Ok(mut writer) = self.writer.try_lock() else {
+            // Only the admitted writer may replace the file. A second tick
+            // must not erase a just-published exact view/ACK with legacy JSON.
+            return match output {
+                #[cfg(test)]
+                Output::Render => Ok(legacy),
+                Output::Publish => Err(std::io::ErrorKind::WouldBlock.into()),
+            };
+        };
+        let offline = self
+            .tracker
+            .as_ref()
+            .is_some_and(|t| t.watch_block_is_offline());
+        let now = SystemTime::now();
+        let source = if signal == SignalState::Active && !offline {
+            self.publication
+                .as_ref()
+                .map_or(WatchRead::Unknown, |p| p.try_watch_observation())
+        } else {
+            WatchRead::Unknown
+        };
+        let observation = match &source {
+            WatchRead::Known(observation) => Some(*observation),
+            _ => None,
+        };
+        let path_changed = writer
+            .snapshot_path
+            .as_deref()
+            .is_some_and(|path| path != watch_path);
+        if path_changed || (!writer.owner.is_empty() && writer.owner != owner) {
+            // Same editor/engine can rebind after a restored identity or lease replacement.
+            // Neither the prior meter stamp nor staged optional values own this destination.
+            writer.meter_clock.retire_observation();
+            writer.mix_cache = mix_display::Cache::default();
+            self.metadata.retire_format_observations();
+        }
+        if writer.snapshot_path.as_deref() != Some(watch_path) {
+            writer.snapshot_path = Some(watch_path.to_owned());
+        }
+        let monotonic = Instant::now();
+        let meter = writer.meter_clock.read(source, monotonic, now);
+        // Reuse the same admitted writer path. OFF does not parse or open any request.
+        let target = self
+            .metadata
+            .reverse_enabled
+            .load(Ordering::Acquire)
+            .then(|| serde_json::from_str::<request::Target>(&legacy).ok())
+            .flatten()
+            .filter(|target| {
+                target.valid()
+                    && target.watch_owner_id == owner
+                    && target.host_process_id == crate::current_host_process_id()
+            });
+        let request = target.as_ref().and_then(|target| {
+            self.metadata
+                .probe_with_shared_permission(watch_path, &target.instance_id)
+        });
+        let eligible = target
+            .as_ref()
+            .filter(|_| request.is_some() && self.metadata.reverse_enabled.load(Ordering::Acquire));
+        // The ordinary path reads fresh facts under the same lock order as apply.
+        // No metadata or reverse mutex is held across filesystem checks or serialization.
+        let audition_active = self
+            .audition_active
+            .as_ref()
+            .is_some_and(|active| active.load(Ordering::Acquire));
+        if writer.suppress_pair_view_facts != audition_active {
+            // No pre-audition measurement can return at END without a new receipt.
+            self.metadata.retire_pair_observations();
+        }
+        writer.suppress_pair_view_facts = audition_active;
+        let format_scope = self.metadata.format_scope.load(Ordering::Acquire);
+        let tick = self.metadata.reverse_tick(
+            &mut writer,
+            eligible,
+            request.as_ref().and_then(Option::as_ref),
+            offline,
+        );
+        let reverse_enabled = self.metadata.reverse_enabled.load(Ordering::Acquire);
+        let blind_barrier = self.metadata.blind_barrier.load(Ordering::Acquire);
+        let row = Arc::clone(&writer.metadata);
+        let offer = tick.offer
+            && reverse_enabled
+            && (!blind_barrier || (tick.metadata_current && row.blind));
+        let acks = if offer { tick.acks.as_slice() } else { &[] };
+        let opened = row.opened.filter(|v| *v != 0);
+        let touched = opened.and(row.touched).filter(|v| *v != 0);
+        let mut view = opened.and(row.view).and_then(|view| {
+            // A cached request view without its exact receipt is not a publishable pair.
+            if let Cause::Request(id) = row.cause {
+                if !offer
+                    || !tick.owns_origin
+                    || !acks.iter().any(|ack| {
+                        ack.code == request::Code::Applied && ack.request_id.as_bytes() == id
+                    })
+                {
+                    return None;
+                }
+            }
+            Some((view, row.cause))
+        });
+        let blind = row.blind || blind_barrier;
+        if blind {
+            view = None;
+        } else if offline {
+            // An offline bounce may advance capture. It cannot publish a new remote view.
+            view = writer.retained_offline_view(owner, opened, touched, view);
+        }
+        let mut mix_cache = std::mem::take(&mut writer.mix_cache);
+        let measurement = (post && tick.metadata_current)
+            .then_some(row.measurement)
+            .flatten();
+        if post && tick.metadata_current {
+            mix_cache.select_measurement(measurement);
+        }
+        let mix_inputs = observation
+            .zip(self.publication.as_deref())
+            .zip(meter.as_ref().map(|meter| meter.1));
+        let spectrum = (!blind).then_some(self.spectrum.as_deref()).flatten();
+        let reference_lu = (measurement == Some(Measurement::TwoMix) && !blind && !offline)
+            .then_some(row.reference_lu.as_ref())
+            .flatten();
+        let valid_reference = mix_cache.select_reference_lu(reference_lu).is_some();
+        let reference_compare = reference_lu.and(row.reference_compare.as_ref());
+        let valid_compare = mix_cache
+            .select_reference_compare(reference_compare)
+            .is_some();
+        if !valid_reference || !valid_compare {
+            mix_cache.clear();
+        }
+        let mix_display = match (
+            measurement.filter(|_| valid_reference),
+            mix_inputs,
+            spectrum,
+            view,
+        ) {
+            (Some(Measurement::TwoMix), Some(((observation, publication), stamp)), spectrum, _) => {
+                // BLIND keeps ordinary 2MIX LEVEL/SPACE, but not FREQ.
+                mix_cache.read_with_spectrum(publication, observation, stamp, monotonic, spectrum)
+            }
+            (
+                Some(Measurement::Track),
+                Some(((observation, publication), stamp)),
+                Some(runtime),
+                Some((page, _)),
+            ) if page.is_frequency_spectrum() => {
+                mix_cache.read_track_spectrum(publication, observation, stamp, monotonic, runtime)
+            }
+            _ => {
+                mix_cache.clear();
+                None
+            }
+        };
+        let frame = Frame {
+            // Keep the existing Windows fresh-metadata rule; never gate a label on its folder.
+            name: (!cfg!(windows) || tick.metadata_current)
+                .then_some(row.name.as_deref())
+                .flatten(),
+            mix_display,
+            playback_passes: if measurement == Some(Measurement::TwoMix) && !blind && !offline {
+                row.playback_passes.as_deref().zip(
+                    now.duration_since(SystemTime::UNIX_EPOCH)
+                        .ok()
+                        .and_then(|duration| u64::try_from(duration.as_millis()).ok()),
+                )
+            } else {
+                None
+            },
+            measurement: row.measurement,
+            channels: self.channels,
+            sampled_at_ms: meter.as_ref().map(|m| m.1),
+            levels: meter.as_ref().map(|m| m.0.as_slice()),
+            surround_5_1: meter
+                .as_ref()
+                .and_then(|_| writer.meter_clock.surround_5_1()),
+            opened,
+            touched,
+            view,
+            blind,
+        };
+        let defer_view = tick.defer_view && reverse_enabled && !blind && !offline;
+        let fresh_scope = tick.metadata_current && !offline && matches!(self.channels, 1 | 2);
+        // A retained view is navigation only, not permission to replay old observations.
+        writer.suppress_optional_view_facts = !fresh_scope || signal == SignalState::Bypassed;
+        // The writer knows about a stop before the editor's next stage callback.
+        writer.suppress_signal_view_facts = signal != SignalState::Active;
+        // Some view facts (e.g. spectrum) have their own source clocks. Suppress
+        // only the live facts that were admitted by this meter publication.
+        writer.suppress_meter_view_facts = self
+            .publication
+            .as_ref()
+            .is_some_and(|publication| publication.stalled_at(monotonic));
+        let append_pre = |wire: &mut String| {
+            if post && !blind && fresh_scope && view.is_some_and(|(v, _)| v.has_meter_detail()) {
+                if let Some(((observation, source), stamp)) = mix_inputs {
+                    meter_detail::append(wire, &row, source, observation, stamp, monotonic);
+                }
+            }
+            if !post && !blind && fresh_scope && !owner.is_empty() {
+                if let Some(((observation, source), stamp)) = mix_inputs {
+                    meter_pre_space::append(wire, source, observation, stamp, monotonic);
+                }
+            }
+        };
+        let written: std::io::Result<_> = match output {
+            #[cfg(test)]
+            Output::Render => Ok(writer
+                .append_with_reverse(&legacy, owner, &frame, FACETS, (offer, acks), defer_view)
+                .map(|mut wire| {
+                    append_pre(&mut wire);
+                    wire
+                })),
+            Output::Publish => (|| {
+                // Commit the link sequence only after the single atomic publication succeeds.
+                let mut next = writer.render_with_reverse(
+                    &legacy,
+                    owner,
+                    &frame,
+                    FACETS,
+                    (offer, acks),
+                    defer_view,
+                );
+                if let Some(projection) = next.as_mut() {
+                    append_pre(&mut projection.wire);
+                }
+                // Blind can arrive after this tick took its metadata snapshot.
+                // Do not commit a stale extended projection at that boundary.
+                let entered_offline = !offline
+                    && self
+                        .tracker
+                        .as_ref()
+                        .is_some_and(|t| t.watch_block_is_offline());
+                let stopped_or_bypassed = self.signal_word.as_ref().is_some_and(|word| {
+                    let current = crate::load_signal_state(word);
+                    (current == SignalState::Bypassed && signal != SignalState::Bypassed)
+                        || (signal == SignalState::Active && current != SignalState::Active)
+                });
+                let entered_audition = !writer.suppress_pair_view_facts
+                    && self
+                        .audition_active
+                        .as_ref()
+                        .is_some_and(|active| active.load(Ordering::Acquire));
+                if entered_offline
+                    || stopped_or_bypassed
+                    || entered_audition
+                    || (!blind && self.metadata.blind_barrier.load(Ordering::Acquire))
+                    || ((tick.metadata_current || view.is_some() || offer)
+                        && (writer.projection_version.is_none()
+                            || writer.projection_version
+                                != self.metadata.local_view_edits.stable()))
+                    || format_scope != self.metadata.format_scope.load(Ordering::Acquire)
+                {
+                    next = None;
+                }
+                let bytes = next
+                    .as_ref()
+                    .map_or(legacy.as_bytes(), |value| value.wire.as_bytes());
+                crate::atomic_file::write_bytes_atomic(watch_path, bytes)?;
+                Ok(next.map(|value| value.commit(&mut writer, owner)))
+            })(),
+        };
+        writer.mix_cache = mix_cache;
+        let written = written?;
+        let offered = eligible.filter(|_| offer);
+        if written.is_some() && !defer_view && writer.last_reverse_offer.as_ref() != offered {
+            writer.last_reverse_offer = offered.cloned();
+        }
+        if written.is_some() && tick.metadata_current && offer {
+            if let Some(target) = eligible {
+                if let Ok(mut reverse) = self.metadata.reverse.try_lock() {
+                    reverse.published_for(target, writer.seq, writer.published_view);
+                }
+            }
+        }
+        Ok(written.unwrap_or(legacy))
+    }
+}
+
+// Normal legacy packets remain byte-identical. The extension limit also applies to
+// fallback, where an exceptionally long editable name must not make the file oversized.
+fn bounded_watch_legacy(legacy: String) -> std::io::Result<String> {
+    use std::io::{Error, ErrorKind};
+    if legacy.len() <= MAX_WATCH_BYTES {
+        return Ok(legacy);
+    }
+    let mut root = serde_json::from_str::<serde_json::Value>(&legacy)
+        .map_err(|_| Error::new(ErrorKind::InvalidData, "invalid oversized Watch snapshot"))?;
+    if let Some(object) = root.as_object_mut() {
+        for label in ["name", "pair_pre_name"] {
+            if let Some(value) = object.get_mut(label).filter(|value| value.is_string()) {
+                *value = serde_json::Value::String(String::new());
+            }
+        }
+    }
+    let bytes = serde_json::to_string(&root)
+        .map_err(|_| Error::new(ErrorKind::InvalidData, "invalid Watch snapshot"))?;
+    if bytes.len() > MAX_WATCH_BYTES {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "Watch snapshot exceeds byte limit",
+        ));
+    }
+    Ok(bytes)
+}

@@ -5,7 +5,7 @@ get_property(kirin_native_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 set(kirin_native_build_inventory "")
 foreach(target IN LISTS kirin_native_targets)
     get_target_property(type ${target} TYPE)
-    if(target MATCHES "^Kirin" AND
+    if(target MATCHES "^(Kirin|hypha_app_)" AND
        (type STREQUAL "EXECUTABLE" OR type STREQUAL "OBJECT_LIBRARY"))
         add_dependencies(KirinNativeTests ${target})
         string(APPEND kirin_native_build_inventory "${target}\n")

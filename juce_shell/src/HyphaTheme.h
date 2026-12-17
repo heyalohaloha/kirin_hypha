@@ -61,6 +61,8 @@ namespace hypha
     // fixed cells because JUCE 7 cannot request the font's OpenType `tnum` feature directly.
     juce::Font labelFont (const presentation::Context&, typography::TextRole,
                           typography::Composition = typography::Composition::shell);
+    // Preserve the face of a semantic label when an existing layout owns an exact pixel height.
+    juce::Font labelFont (const juce::Font& contracted, float exactHeight);
     juce::Font labelFont (const presentation::Context&, typography::BlindImageText, int nameSize = 34);
     juce::Font monoFont (const presentation::Context&, typography::TextRole,
                          typography::Composition = typography::Composition::shell);
@@ -87,6 +89,12 @@ namespace hypha
     juce::String displayableText (const juce::String& text);
     // The system's Japanese-capable text font at the height of a font the contract already chose.
     juce::Font nativeTextFontLike (const juce::Font& contracted);
+    juce::Font ivorySongFontLike (const juce::Font& contracted);
+    // Common text floor; the overload also keeps legacy fixed-size panels on their original face.
+    juce::Font minimumLabelFont (const presentation::Context&, typography::TextRole, typography::Composition);
+    juce::Font minimumLabelFont (const juce::Font& contracted, float height, bool fixed = false);
+    bool sameFaceHasGlyph (const juce::Font&, juce::juce_wchar character);
+    juce::Font symbolFontLike (const juce::Font& contracted, juce::juce_wchar character);
     bool usingKimeraTypography() noexcept;
     const char* nativeFallbackLabelFontFamily() noexcept;
     const char* nativeFallbackMonoFontFamily() noexcept;

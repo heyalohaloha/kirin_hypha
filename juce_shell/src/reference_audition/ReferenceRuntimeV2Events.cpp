@@ -390,11 +390,12 @@ namespace hypha::reference_audition
             }
         }
 
-        const auto blindFacts = blind.snapshot();
         std::optional<BlindEventSession> blindStart;
         std::optional<BlindEventSession> blindCompletion;
         {
             const juce::ScopedLock lock (stateLock);
+            // Compare observations and reserve retries against the same journal.
+            const auto blindFacts = blindEventSession ? blind.snapshot() : RuntimeV2BlindSnapshot {};
             if (blindEventSession && now >= blindEventSession->retryAtMs && ! blindEventSession->startWritten
                 && blindFacts.sessionSequence == blindEventSession->sessionSequence
                 && blindFacts.firstCallbackSequence != 0)
@@ -405,11 +406,7 @@ namespace hypha::reference_audition
             else if (blindEventSession && now >= blindEventSession->retryAtMs && blindEventSession->startWritten
                      && blindEventSession->completionPending)
                 blindCompletion = blindEventSession;
-        }
-        if (blindStart || blindCompletion)
-        {
-            const juce::ScopedLock lock (stateLock);
-            if (blindEventSession)
+            if (blindEventSession && (blindStart || blindCompletion))
                 blindEventSession->retryAtMs = now + std::min (60000, 1000 * (1 << std::min (blindEventSession->retries++, 6)));
         }
         if (blindStart)

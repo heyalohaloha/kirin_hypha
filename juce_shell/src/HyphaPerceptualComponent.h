@@ -27,7 +27,7 @@ public:
     void setSnapshot (const KirinPerceptualView& next);
     void setBatch (const KirinPerceptualBatch& next);
     void clearSnapshot();
-    void setSignalActive (bool active) { if (signalActive != active) { signalActive = active; repaint(); } }
+    void setSignalActive (bool active);
     void presentationTick();
     void presentationTickAt (double nowMs);
     void setAnalysisOwnerNames (const juce::String& names);
@@ -37,6 +37,7 @@ public:
         pairingLoopBlock = blocked;
         repaint();
     }
+    const KirinPerceptualView* displayedSharp() const noexcept;
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
@@ -60,9 +61,12 @@ public:
 private:
     KirinPerceptualView snapshot {};
     KirinPerceptualView pendingSnapshot {};
+    KirinPerceptualView stopFence {};
     perceptual_history::History history;
     bool haveSnapshot = false;
     bool signalActive = true;
+    bool waitingForFresh = false;
+    bool acceptAfterStop (const KirinPerceptualView&, bool valid);
     live_compare::LoopPairingBlock pairingLoopBlock = live_compare::LoopPairingBlock::none;
     bool havePendingSnapshot = false;
     bool curveDirty = false;

@@ -1,4 +1,5 @@
 #include "HyphaTimeSnapshotPainter.h"
+#include "HyphaTimeHistoryObservedTrace.h"
 
 #include "HyphaLevelMetricContract.h"
 #include "HyphaSurfaceMaterial.h"
@@ -53,7 +54,8 @@ void trace (juce::Graphics& g, const Presentation& presentation, const Component
     if (plot.isEmpty()) return;
     const bool delta = component.facts.current.target == KIRIN_TIME_DELTA;
     const auto index = rangeIndex (metric);
-    juce::Path path, ranges;
+    time_history::ObservedTrace observed;
+    juce::Path ranges;
     const KirinTimeHistoryEntryV2* previous = nullptr;
     bool open = false;
     for (const auto& entry : component.history)
@@ -69,10 +71,8 @@ void trace (juce::Graphics& g, const Presentation& presentation, const Component
         }
         const auto x = xFor (presentation, plot, entry.last_observed);
         const auto y = yFor (plot, metric, range.mean, delta, scale);
-        if (! open || previous == nullptr || ! connects (*previous, entry, index))
-            path.startNewSubPath (x, y);
-        else
-            path.lineTo (x, y);
+        observed.add (x, y, ! open || previous == nullptr
+                                 || ! connects (*previous, entry, index));
         if (entry.valid_count[index] > 1u && std::isfinite (range.min)
             && std::isfinite (range.max) && metric != Metric::psr)
         {
@@ -87,10 +87,12 @@ void trace (juce::Graphics& g, const Presentation& presentation, const Component
     {
         g.setColour (colour.withAlpha (0.15f));
         g.fillPath (ranges);
-        g.strokePath (path, juce::PathStrokeType (3.0f));
+        g.strokePath (observed.line, juce::PathStrokeType (3.0f));
     }
+    observed.finish();
     g.setColour (colour.withAlpha (0.92f));
-    g.strokePath (path, juce::PathStrokeType (metric == Metric::psr ? 1.1f : 1.25f,
+    g.fillPath (observed.isolated);
+    g.strokePath (observed.line, juce::PathStrokeType (metric == Metric::psr ? 1.1f : 1.25f,
         juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 

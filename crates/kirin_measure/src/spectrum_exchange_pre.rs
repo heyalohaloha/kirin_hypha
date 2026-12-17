@@ -3,6 +3,7 @@
 use std::sync::{MutexGuard, TryLockError};
 
 use super::*;
+use crate::spectrum_runtime::SpectrumHistoryRead;
 #[path = "spectrum_exchange_pre_clock.rs"]
 mod clock_publication;
 #[path = "spectrum_exchange_pre_perceptual.rs"]
@@ -181,16 +182,68 @@ impl SpectrumCoordinator {
         analysis_mode: AnalysisViewMode,
         instance_dir: &Path,
     ) -> bool {
-        let clock_revision = self.runtime.spectrum_clock_revision();
+        // One PRE filesystem publisher per coordinator, never the session lock.
+        // An older lap must not retire bytes a concurrent tick just published
+        // under the same request ID. Competing ticks do not wait for IO.
+        let mut spectrum_io = if analysis_mode == AnalysisViewMode::Spectrum {
+            let Ok(guard) = self.pre_spectrum_publication.try_lock() else {
+                return true;
+            };
+            Some(guard)
+        } else {
+            None
+        };
+        let clock = self.runtime.analysis_clock_token();
+        let mut completed = None;
+        let spectrum_current =
+            |completed: Option<(SpectrumLapOrigin, u64, bool, Option<Instant>)>| {
+                let Some((lap, origin_epoch, full, written_at)) = completed else {
+                    return false;
+                };
+                let live_lap = self.runtime.spectrum_transport_lap();
+                self.runtime.spectrum_clock_is_current(clock.0)
+                    && self.runtime.analysis_clock_token() == clock
+                    && (live_lap == lap.lap
+                        || (full
+                            && lap.lap.checked_add(1) == Some(live_lap)
+                            && written_at.is_some_and(|at| {
+                                self.clock_now().saturating_duration_since(at) < PRESENTATION_HOLD
+                            })))
+                    && self.runtime.lap_origin_epoch_is_current(origin_epoch)
+            };
         let (newest_end, bytes, expected_epoch) = match analysis_mode {
             AnalysisViewMode::Spectrum => {
                 if self.runtime.spectrum_clock_kind().is_none() {
                     return self.remove_local_spectrum_publication(request_id, instance_dir);
                 }
-                let Some((history, Some(clock_kind))) = self.runtime.try_history_with_clock()
-                else {
-                    return true;
+                let (history, clock_kind, written_at) = match self
+                    .runtime
+                    .read_history_for_exchange()
+                {
+                    SpectrumHistoryRead::Ready {
+                        history,
+                        clock: Some(clock),
+                        written_at,
+                        ..
+                    } => (history, clock, written_at),
+                    SpectrumHistoryRead::Busy(_) => return true,
+                    _ => return self.remove_local_spectrum_publication(request_id, instance_dir),
                 };
+                completed = history
+                    .lap_origin()
+                    .zip(history.local_origin_epoch())
+                    .zip(history.newest())
+                    .map(|((lap, origin_epoch), frame)| {
+                        (
+                            lap,
+                            origin_epoch,
+                            frame.scope == crate::spectrum::SpectrumScope::Full,
+                            written_at,
+                        )
+                    });
+                if !spectrum_current(completed) {
+                    return self.remove_local_spectrum_publication(request_id, instance_dir);
+                }
                 (
                     history.newest().map(|frame| frame.presentation_end_samples),
                     encode_snapshot(request_id, clock_kind, &history),
@@ -263,15 +316,12 @@ impl SpectrumCoordinator {
             }) else {
                 return false;
             };
-            if analysis_mode == AnalysisViewMode::Spectrum
-                && self
-                    .pre_spectrum_clock_revision
-                    .swap(clock_revision, Ordering::AcqRel)
-                    != clock_revision
-            {
-                current.last_written_end = None;
-                current.last_write_attempt_end = None;
-                current.last_write_attempt_at = None;
+            if let (Some(key), Some((lap, _, _, _))) = (spectrum_io.as_mut(), completed) {
+                if key.replace((clock, lap)) != Some((clock, lap)) {
+                    current.last_written_end = None;
+                    current.last_write_attempt_end = None;
+                    current.last_write_attempt_at = None;
+                }
             }
             if current.last_written_end == Some(newest_end) {
                 return true;
@@ -289,9 +339,7 @@ impl SpectrumCoordinator {
         if !publish {
             return true;
         }
-        if analysis_mode == AnalysisViewMode::Spectrum
-            && !self.runtime.spectrum_clock_is_current(clock_revision)
-        {
+        if analysis_mode == AnalysisViewMode::Spectrum && !spectrum_current(completed) {
             return false;
         }
         let write_started = self.clock_now();
@@ -320,9 +368,7 @@ impl SpectrumCoordinator {
         let request_is_live = self.clock_now().saturating_duration_since(write_started)
             <= PRESENTATION_HOLD
             && self.pre_request_is_live(instance_dir, pre_instance_id, request_id);
-        if analysis_mode == AnalysisViewMode::Spectrum
-            && !self.runtime.spectrum_clock_is_current(clock_revision)
-        {
+        if analysis_mode == AnalysisViewMode::Spectrum && !spectrum_current(completed) {
             // The completed IO wrote facts cloned under retired authority. Remove only this
             // request's result; returning to the same endpoint must perform a fresh write.
             self.remove_retired_spectrum_result(request_id, instance_dir);
@@ -342,9 +388,7 @@ impl SpectrumCoordinator {
         }) else {
             return false;
         };
-        if analysis_mode == AnalysisViewMode::Spectrum
-            && !self.runtime.spectrum_clock_is_current(clock_revision)
-        {
+        if analysis_mode == AnalysisViewMode::Spectrum && !spectrum_current(completed) {
             drop(slot);
             self.remove_retired_spectrum_result(request_id, instance_dir);
             return false;

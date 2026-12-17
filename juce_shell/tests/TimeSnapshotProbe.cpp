@@ -1,6 +1,7 @@
 // Actual local non-RT completion through the C header; no IO role or filesystem access.
 #include "kirin_hypha_ffi.h"
 #include "kirin_hypha_time_snapshot_ffi.h"
+#include "kirin_hypha_reference_live_metrics.h"
 #include "kirin_hypha_snapshot_types.h"
 #include <array>
 #include <chrono>
@@ -85,6 +86,14 @@ bool runTimeSnapshotProbe() {
                 && (first.psr.current.finite_mask & (1u << 3)) != 0) { ready = true; break; }
             std::this_thread::sleep_for (std::chrono::milliseconds (5));
         }
+        KirinReferenceLiveMetricFrame reference {};
+        bool referenceRead = false;
+        for (int attempt = 0; attempt < 4 && !referenceRead; ++attempt)
+            referenceRead = kirin_hypha_poll_reference_live_metrics (engine.get(), &reference);
+        if (! check (referenceRead && reference.version == KIRIN_REFERENCE_LIVE_METRIC_ABI_VERSION
+                     && reference.struct_size == sizeof (reference)
+                     && reference.comparison_reason == KIRIN_REFERENCE_COMPARISON_OTHER,
+                     "REFERENCE live reason ABI does not label an unpaired input window-pending")) return false;
         // Preserve arrival and last successful cutoff diagnostics even when completion fails.
         std::printf ("TIME_COMPLETION {\"supplied_frames\":%llu,\"ready\":%s,"
             "\"feed_wall_ms\":%.3f,\"observed_after_feed_ms\":%.3f,\"poll_count\":%u,"

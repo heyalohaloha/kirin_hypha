@@ -2,6 +2,33 @@
 use super::KirinHyphaEngine;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+/// Bind the same logical heartbeat time the native W5 fixture gives both host roles.
+/// # Safety
+/// A non-null `handle` must be live and the monotonic clock function must outlive its engine.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_test_bind_w5_clock(
+    handle: *mut KirinHyphaEngine,
+    clock: Option<extern "C" fn() -> u64>,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        unsafe { handle.as_ref() }
+            .zip(clock)
+            .is_some_and(|(engine, clock)| engine.liveness.bind_native_test_clock(clock))
+    }))
+    .unwrap_or(false)
+}
+
+/// Observe that 400 ms without a real callback expired the shared evaluator.
+/// # Safety
+/// A non-null `handle` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_test_w5_heartbeat_live(handle: *mut KirinHyphaEngine) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        unsafe { handle.as_ref() }.is_some_and(|engine| engine.liveness.is_live())
+    }))
+    .unwrap_or(false)
+}
+
 /// Read the keepalive counter without relying on elapsed wall time.
 /// # Safety
 /// `handle` must be null or live, with no concurrent destruction.

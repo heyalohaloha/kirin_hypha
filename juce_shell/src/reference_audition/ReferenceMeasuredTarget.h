@@ -3,6 +3,7 @@
 #include <juce_core/juce_core.h>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <locale>
 #include <sstream>
 
@@ -17,7 +18,8 @@ struct MeasuredTarget
     double integrated = std::numeric_limits<double>::quiet_NaN(), maximumTruePeak = -300.0, duration = 0.0;
     bool valid() const
     {
-        if (! id.startsWith ("target-") || id.length() > 80 || ! id.containsOnly ("target-0123456789abcdef")
+        if (! id.startsWith ("target-") || id.length() <= 7 || id.length() > 80
+            || ! id.substring (7).containsOnly ("0123456789abcdef")
             || (channels != 1 && channels != 2) || name.isEmpty() || name.length() > 120 || ! std::isfinite (duration) || duration <= 0.0
             || ! std::isfinite (maximumTruePeak) || maximumTruePeak < -300.0 || maximumTruePeak > 100.0
             || (! std::isnan (integrated) && (! std::isfinite (integrated) || integrated < -300.0 || integrated > 100.0))) return false;
@@ -52,8 +54,11 @@ struct MeasuredTarget
             std::istringstream parser (parts[static_cast<int> (i)].toStdString());
             parser.imbue (std::locale::classic());
             double value = 0.0;
-            if (! (parser >> value) || ! parser.eof() || ! std::isfinite (value)) return false;
-            values[i] = static_cast<typename Values::value_type> (value);
+            using Number = typename Values::value_type;
+            if (! (parser >> value) || ! parser.eof() || ! std::isfinite (value)
+                || value < std::numeric_limits<Number>::lowest() || value > std::numeric_limits<Number>::max())
+                return false;
+            values[i] = static_cast<Number> (value);
         }
         return true;
     }

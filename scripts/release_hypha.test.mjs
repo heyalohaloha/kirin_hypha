@@ -8,7 +8,8 @@ import { STAGES, executeRelease, parseReleaseArgs, makeState, realActions, nativ
 import { HOST_TESTS, CI_ORACLES, assertState, hash, digest, fileFact, treeFact, checkFacts,
   validateReport, reportTemplate, safeStatePath, authorization, Checkpoint, acceptanceCriteria, atomicJson } from './ls_release/hypha_release_contract.mjs';
 import { CONDITIONAL_HOST_TESTS } from './ls_release/release_scope.mjs';
-import { verifyCi, verifyPackages, artifactPaths, ZIP_CLEAN_GIT_STATE, RELEASE_SOURCE_PHASES } from './ls_release/hypha_release_local.mjs';
+import { verifyCi, verifyMac, macBundles, verifyPackages, artifactPaths, ZIP_CLEAN_GIT_STATE, RELEASE_SOURCE_PHASES } from './ls_release/hypha_release_local.mjs';
+import { universalFixture } from './updates/update_binary_fixture.mjs';
 import { updateBinding } from './updates/update_key_binding.mjs';
 
 const SOURCE = { commit: 'a'.repeat(40), bNumber: 'B-1234', state: 'clean source', fingerprint: 'b'.repeat(64), juce: null };
@@ -47,6 +48,30 @@ function fixture(t, { delivery = false } = {}) {
   const dependencies = { statePath, snapshot: () => SOURCE, clean: () => {}, actions, log: () => {} };
   return { root, state, statePath, evidence, calls, actions, dependencies };
 }
+
+test('release verification rejects an arm64 JUCE export for both macOS producer manifests', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hypha-release-exports-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const state = { root, inputs: { updatePublicKey: '' } };
+  fs.mkdirSync(path.join(root, 'config'));
+  for (const aax of [false, true]) {
+    const manifest = `config/hypha_macos_${aax ? 'aax' : 'ship'}_bundles.json`;
+    fs.copyFileSync(new URL('../' + manifest, import.meta.url), path.join(root, manifest));
+    const [bundle] = macBundles(state, aax);
+    const binary = path.join(bundle.sourcePath, 'Contents/MacOS', bundle.executable_name);
+    fs.mkdirSync(path.dirname(binary), { recursive: true });
+    fs.writeFileSync(binary, universalFixture());
+    const run = async (tool, args) => {
+      if (tool === 'plutil') return JSON.stringify({ KirinHyphaUpdateKeySha256: '',
+        AudioComponents: [{ resourceUsage: { 'temporary-exception.files.all.read-write': true } }] });
+      if (tool === 'lipo') return 'x86_64 arm64';
+      assert.equal(tool, 'nm');
+      assert.deepEqual(args, ['-arch', 'arm64', '-gU', binary]);
+      return '0000000000001234 S __ZTSN4juce18URLConnectionStateE';
+    };
+    await assert.rejects(verifyMac(state, run, aax), new RegExp(bundle.label + ' .*arm64.*juce'));
+  }
+});
 
 test('release CLI is a plan by default; authorization, SDK and execution are separate', () => {
   assert.equal(parseReleaseArgs(['--state', 'release_state/a.json']).execute, false);

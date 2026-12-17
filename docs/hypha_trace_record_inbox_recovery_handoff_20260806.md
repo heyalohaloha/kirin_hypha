@@ -338,7 +338,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ```bash
 cargo test -p kirin_hypha_ffi --test parity -- --ignored --test-threads=1
-cargo test -p kirin_hypha_ffi --test pairing_candidates -- --ignored --test-threads=1
+cargo test -p kirin_hypha_ffi --test pairing_candidates --locked --features keep-starts-test-open -- --ignored --test-threads=1
 ```
 
 テスト数は`-- --ignored --list | grep -c ': test'`で実測し、parity 20件、pairing_candidates 5件の合計25件を確認する。

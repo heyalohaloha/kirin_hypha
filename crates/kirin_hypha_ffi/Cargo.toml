@@ -22,7 +22,11 @@ uuid = { workspace = true }
 serde_json = { workspace = true }
 
 [features]
+u07q = ["kirin_measure/u07q"]
+# Disabled by default; no native headers or link targets enable this.
+measure-dev-boundary = []
 native-test-support = ["kirin_measure/test-support"]
+keep-starts-test-open = ["kirin_measure/keep-starts-test-open"]
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_LibraryLoader"] }

@@ -1,4 +1,6 @@
 #include "HyphaHybridVuPainter.h"
+#include "HyphaIvoryVu.h"
+#include "HyphaIvoryVuPainter.h"
 #include "HyphaVuNeedlePainter.h"
 #include "HyphaTruePeakRail.h"
 
@@ -8,7 +10,9 @@
 #include "HyphaTextStyle.h"
 #include "HyphaJungleMaterial.h"
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cmath>
 #include <limits>
 
@@ -276,7 +280,7 @@ void paintMeterFace (juce::Graphics& g, juce::Rectangle<float> face, const State
               typography::Composition::instrument, COL_MUTED.brighter (0.18f),
               juce::Justification::centred, false, compact ? 0.0f : 0.15f);
     if (dynamicPart) paintClipStatus (g, inner, state, compact);
-    if (staticPart && dynamicPart)
+    if (staticPart && dynamicPart && state.material != meter_material::Material::ivory)
     {
         paintDial (g, inner, state, 0, compact);
         paintDial (g, inner, state, 1, compact);
@@ -331,6 +335,31 @@ float vuNormalized (double dbfs, int calibrationDbfs) noexcept
     return vuScalePosition.back();
 }
 
+float needleNormalized (double dbfs, int calibrationDbfs, meter_material::Material material) noexcept
+{
+    if (material != meter_material::Material::ivory) return vuNormalized (dbfs, calibrationDbfs);
+    const auto calibration = vu_calibration::valid (calibrationDbfs) ? calibrationDbfs : vu_calibration::defaultDbfs;
+    return ivory::vuNormalized (dbfs - calibration);
+}
+
+juce::RectangleList<int> needleDirtyRegions (juce::Rectangle<int> bounds, int channel, float before, float after,
+                                           meter_material::Material material)
+{
+    if (material == meter_material::Material::ivory) return ivory::dirtyRegions (bounds, channel, before, after);
+    return needle_painter::dirtyRegions (bounds, channel, before, after);
+}
+
+void paintNeedles (juce::Graphics& g, juce::Rectangle<int> bounds, const State& state, float left, float right)
+{
+    if (state.material != meter_material::Material::ivory)
+    {
+        needle_painter::paintPair (g, bounds, left, right);
+        return;
+    }
+    ivory::paintNeedle (g, ivory::plate (bounds, 0), left, state.drawNeedles);
+    ivory::paintNeedle (g, ivory::plate (bounds, 1), right, state.drawNeedles && state.meter.channels > 1);
+}
+
 float truePeakNormalized (double dbtp) noexcept
 {
     if (! std::isfinite (dbtp)) return 0.0f;
@@ -341,7 +370,7 @@ float truePeakNormalized (double dbtp) noexcept
 }
 
 static void paintParts (juce::Graphics& g, juce::Rectangle<int> requested, const State& state,
-                        bool staticPart, bool dynamicPart)
+                        bool staticPart, bool dynamicPart, bool ivoryLayout = false, bool directIvoryField = false)
 {
     auto bounds = requested.toFloat();
     if (staticPart)
@@ -356,6 +385,11 @@ static void paintParts (juce::Graphics& g, juce::Rectangle<int> requested, const
     }
     if (state.jungle)
         jungle_material::paintVuAcceleration (g, bounds, state.role);
+    if (ivoryLayout)
+    {
+        if (directIvoryField) ivory_painter::makeIvoryField (g, requested, chassis);
+        else ivory_painter::paintIvoryField (g, requested, chassis);
+    }
     }
     auto header = juce::Rectangle<float> (
         bounds.getX() + bounds.getWidth() * 0.020f,
@@ -370,7 +404,11 @@ static void paintParts (juce::Graphics& g, juce::Rectangle<int> requested, const
         bounds.getY() + bounds.getHeight() * 0.721f,
         bounds.getWidth() * 0.958f, bounds.getHeight() * 0.151f);
     if (dynamicPart) paintHeader (g, header, state);
-    paintMeterFace (g, face, state, staticPart, dynamicPart);
+    if (ivoryLayout)
+    {
+        if (dynamicPart) ivory_painter::paintIvoryRails (g, requested, state);
+    }
+    else paintMeterFace (g, face, state, staticPart, dynamicPart);
     if (! dynamicPart) return;
 
     const auto metricGap = scaled (8.0f, bounds.getWidth(), 2.0f);
@@ -395,6 +433,11 @@ static void paintParts (juce::Graphics& g, juce::Rectangle<int> requested, const
 
 void paintDialLayer (juce::Graphics& g, juce::Rectangle<int> bounds, const State& state, bool captions)
 {
+    if (state.material == meter_material::Material::ivory)
+    {
+        ivory_painter::paintDialLayer (g, bounds, state, captions);
+        return;
+    }
     const auto face = needle_painter::faceBounds (bounds);
     const bool compact = bounds.getWidth() * 0.964f < 410.0f;
     for (int channel = 0; channel < 2; ++channel)
@@ -402,9 +445,48 @@ void paintDialLayer (juce::Graphics& g, juce::Rectangle<int> bounds, const State
 }
 
 void paint (juce::Graphics& g, juce::Rectangle<int> bounds, const State& state)
-{ paintParts (g, bounds, state, true, true); }
+{
+    if (state.material != meter_material::Material::ivory)
+    {
+        paintParts (g, bounds, state, true, true);
+        return;
+    }
+    ivory_painter::paint (g, bounds, state);
+}
 void paintStatic (juce::Graphics& g, juce::Rectangle<int> bounds, const State& state)
 { paintParts (g, bounds, state, true, false); }
 void paintDynamic (juce::Graphics& g, juce::Rectangle<int> bounds, const State& state)
 { paintParts (g, bounds, state, false, true); }
+void paintVuStatic (juce::Graphics& g, juce::Rectangle<int> bounds, const State& state)
+{ paintParts (g, bounds, state, true, false, state.material == meter_material::Material::ivory); }
+void paintIvoryWindowStatic (juce::Graphics& g, juce::Rectangle<int> bounds, const State& state)
+{
+    const std::array<ivory::Plate, 2> plates { ivory::plate (bounds, 0), ivory::plate (bounds, 1) };
+    {
+        const juce::Graphics::ScopedSaveState restore (g);
+        const auto cutOpaque = [&g] (juce::Rectangle<float> area) {
+            const auto left = static_cast<int> (std::ceil (area.getX()));
+            const auto top = static_cast<int> (std::ceil (area.getY()));
+            const auto right = static_cast<int> (std::floor (area.getRight()));
+            const auto bottom = static_cast<int> (std::floor (area.getBottom()));
+            if (left < right && top < bottom)
+                g.excludeClipRegion ({ left, top, right - left, bottom - top });
+        };
+        // The first operation of each plate fills a rounded case with opaque
+        // metal. Exclude only its two inner strips from the background work.
+        // Keep a full logical pixel of bleed beyond the antialiased edge.
+        for (const auto& plate : plates)
+        {
+            if (plate.area.isEmpty()) continue;
+            const auto corner = 15.0f * plate.scale() + 1.0f;
+            cutOpaque (plate.area.reduced (corner, 1.0f));
+            cutOpaque (plate.area.reduced (1.0f, corner));
+        }
+        paintParts (g, bounds, state, true, false, true, true);
+    }
+    for (const auto& plate : plates)
+        ivory::paintPlate (g, plate);
+}
+void paintVuDynamic (juce::Graphics& g, juce::Rectangle<int> bounds, const State& state)
+{ paintParts (g, bounds, state, false, true, state.material == meter_material::Material::ivory); }
 }

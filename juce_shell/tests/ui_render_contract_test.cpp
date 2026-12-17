@@ -1,5 +1,6 @@
 #include "PriorFreqFixture.h"
 #include "TestTemporaryDirectory.h"
+#include "../src/HyphaMeasureLocalFile.h"
 #include "SpectrumBenchmarkDispatch.h"
 #include "../src/HyphaWidgets.h"
 #include "../src/HyphaAnalysisNavigation.h"
@@ -7,6 +8,8 @@
 #include "../src/HyphaHoverHelpPreference.h"
 #include "../src/HyphaSpectrumComponent.h"
 #include "../src/HyphaSpectrumGeometry.h"
+#include "../src/HyphaSpectrumTerrain.h"
+#include "../src/HyphaMetricReferenceState.h"
 #include "../src/HyphaSurfaceMaterial.h"
 #include "../src/HyphaTooltipLookAndFeel.h"
 #include "PerceptualHistoryContractTest.h"
@@ -82,71 +85,68 @@ namespace
                     ++count;
         return count;
     }
-#include "../src/AtomicFile.h"
-    int countExactPixels (const juce::Image& image, juce::Colour colour)
-    {
-        int count = 0;
-        for (int y = 0; y < image.getHeight(); ++y)
-            for (int x = 0; x < image.getWidth(); ++x)
-                if (image.getPixelAt (x, y).getARGB() == colour.getARGB())
-                    ++count;
-        return count;
-    }
-#include "TestPathBudget.h"
-    bool nearRgb (juce::Colour pixel, juce::Colour target)
-    {
-        return hypha::tests::isReferenceCurveInk (pixel, target);
-    }
-    int countColourRunsAcross (const juce::Image& image,
-                               juce::Rectangle<int> requested,
-                               juce::Colour target)
-    {
-        const auto area = requested.getIntersection (image.getBounds());
-        int runs = 0;
-        bool previousColumn = false;
-        for (int x = area.getX(); x < area.getRight(); ++x)
-        {
-            bool currentColumn = false;
-            for (int y = area.getY(); y < area.getBottom(); ++y)
-                currentColumn = currentColumn || nearRgb (image.getPixelAt (x, y), target);
-            if (currentColumn && ! previousColumn)
-                ++runs;
-            previousColumn = currentColumn;
-        }
-        return runs;
-    }
-    int countColourColumnsAcross (const juce::Image& image,
-                                  juce::Rectangle<int> requested,
-                                  juce::Colour target)
-    {
-        const auto area = requested.getIntersection (image.getBounds());
-        int columns = 0;
-        for (int x = area.getX(); x < area.getRight(); ++x)
-        {
-            bool currentColumn = false;
-            for (int y = area.getY(); y < area.getBottom(); ++y)
-                currentColumn = currentColumn || nearRgb (image.getPixelAt (x, y), target);
-            columns += currentColumn ? 1 : 0;
-        }
-        return columns;
-    }
-    int countDifferentPixels (const juce::Image& a, const juce::Image& b)
-    {
-        KIRIN_REQUIRE (a.getBounds() == b.getBounds());
-        int count = 0;
-        for (int y = 0; y < a.getHeight(); ++y)
-            for (int x = 0; x < a.getWidth(); ++x)
-                if (a.getPixelAt (x, y).getARGB() != b.getPixelAt (x, y).getARGB())
-                    ++count;
-        return count;
-    }
+    #include "UiRenderInspectionCases.h"
 }
 namespace hypha::tests { void verifyMetricFaceContract(); } using hypha::tests::renderSpectrumAtSize;
 using hypha::tests::renderMidSideSpectrumAtSize;
+#include "MeasurePanelCheck.h"
 int main (int argc, char** argv)
 {
     if (const auto child = hypha::tests::shell_repairs::preferenceWriter (argc, argv); child >= 0) return child;
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
+    if (argc == 1 || (argc == 2 && std::string_view (argv[1]) == "--measure-only"))
+    {
+        hypha::tests::verifyMeasurePanel(); hypha::tests::verifyAutoFileLabels (require);
+        using namespace hypha;
+        observatory::View autoView (observatory::Role::post);
+        autoView.setVisible (true);
+        autoView.setDomain (observatory::Domain::measure);
+        measure_face::AutoSnapshot a;
+        a.run = 81; a.measured = 1; a.revision = 3; a.stage = measure_face::SessionStage::complete;
+        autoView.setAutoSnapshot (a);
+        autoView.setMeasureFilePresentation (100);
+        KIRIN_REQUIRE (! autoView.acceptsMeasureFilePresentation (100));
+        for (int i = 0; i < 6; ++i) a.rows.push_back ({ measure_face::MeasureLayout::inventoryTitle (i), {}, {}, {}, {} });
+        a.fileToken = 71;
+        autoView.setAutoSnapshot (a);
+        autoView.setMeasureFilePresentation (71);
+        std::uint64_t offered {};
+        autoView.onMeasureSaveFile = [&] (auto token) { offered = token; };
+        for (int w : { 300, 375, 450, 600, 750, 900 })
+        {
+            autoView.setSize (w, w * 2 / 3);
+            auto* save = dynamic_cast<juce::Button*> (autoView.findChildWithID ("measure-save-result"));
+            KIRIN_REQUIRE (autoView.acceptsMeasureFilePresentation (71) && save);
+            KIRIN_REQUIRE (save->isVisible() != (autoView.measureFileOverflowToken() == 71));
+            if (w == 300 || w == 900) KIRIN_REQUIRE (save->isVisible() && save->isEnabled());
+            if (save->isVisible()) {
+                KIRIN_REQUIRE (autoView.getComponentAt (save->getBounds().getCentre()) == save);
+                save->onClick(); KIRIN_REQUIRE (offered == 71); offered = 0;
+            }
+            if (save->isVisible())
+                for (auto* other : autoView.getChildren())
+                    if (other != save && other->isVisible() && other->getComponentID().startsWith ("measure-"))
+                        KIRIN_REQUIRE (! save->getBounds().intersects (other->getBounds()));
+        }
+        a.run++; a.revision++; a.fileToken = 72; a.stage = measure_face::SessionStage::stopped;
+        autoView.setAutoSnapshot (a);
+        KIRIN_REQUIRE (! autoView.acceptsMeasureFilePresentation (71));
+        autoView.setMeasureFilePresentation (72);
+        KIRIN_REQUIRE (autoView.acceptsMeasureFilePresentation (72));
+        autoView.setMeasureDisclosureBlocked (true);
+        KIRIN_REQUIRE (! autoView.acceptsMeasureFilePresentation (72));
+        if (argc == 2) return 0;
+    }
+    if (argc == 2 && std::string_view (argv[1]) == "--reference-preparation-only")
+    {
+        verifyReferencePreparationStates();
+        return 0;
+    }
+    if (argc == 2 && std::string_view (argv[1]) == "--freq-aperture-row-only")
+    {
+        verifySpectrumApertureRow();
+        return 0;
+    }
     if (argc == 3 && std::string_view(argv[1]) == "--prior-freq") return hypha::tests::prior_freq::run(juce::File(argv[2]));
     if (const auto result=hypha::tests::dispatchSpectrumBenchmark(argc,argv); result>=0) return result;
     hypha::tests::verifyMetricFaceContract(); if (std::getenv ("HYPHA_METRIC_FACE_ONLY") != nullptr) return 0;

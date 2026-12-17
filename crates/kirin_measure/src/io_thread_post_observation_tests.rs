@@ -6,7 +6,7 @@ use crate::pairing_scope::{LatchedPre, LatchedPreReadiness};
 use crate::storage::PlatformPaths;
 use crate::{PairOwnershipLease, RecordStateMachine, SignalState};
 use std::fs;
-use std::sync::atomic::{AtomicBool, AtomicU8};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -53,7 +53,7 @@ fn confirmed_self_check_release_is_published_in_the_same_observation_tick() {
     let record_sm = Arc::new(RecordStateMachine::new());
     let post_result = Arc::new(Mutex::new(crate::MeasureResult::default()));
     let delta_result = Arc::new(Mutex::new(DeltaResult::default()));
-    let signal_state = Arc::new(AtomicU8::new(SignalState::Inactive as u8));
+    let signal_state = Arc::new(crate::SignalStateWord::new(SignalState::Inactive));
     let is_playing = Arc::new(AtomicBool::new(false));
     let paired_pre_target = Arc::new(Mutex::new(Some(pre.clone())));
     let pair_pre_name = Arc::new(RwLock::new("PRE-A".to_string()));
@@ -95,6 +95,7 @@ fn confirmed_self_check_release_is_published_in_the_same_observation_tick() {
             signal_state,
             is_playing,
             comparison_audition_active: Arc::new(AtomicBool::new(false)),
+            watch_display: None,
         },
         PostPairObservationDeps {
             paired_pre_target,

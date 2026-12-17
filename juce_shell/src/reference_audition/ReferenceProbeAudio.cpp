@@ -25,19 +25,25 @@ namespace hypha::reference_audition
 
         bool readReferenceProbe (juce::AudioFormatReader& reader, std::int64_t sourceStart,
                           std::int64_t outputFrames, int outputRate, int channels,
-                          std::vector<float>& interleaved)
+                          std::vector<float>& interleaved,
+                          std::optional<ReferenceProbeSourceBounds> bounds)
         {
+            const auto begin = bounds ? bounds->start : 0;
+            const auto end = bounds ? bounds->end : reader.lengthInSamples;
+            if (begin < 0 || end > reader.lengthInSamples || begin >= end
+                || sourceStart < begin || sourceStart >= end)
+                return false;
             if ((static_cast<int> (reader.numChannels) != channels && ! (reader.numChannels == 1 && channels == 2)) || channels < 1 || channels > 2
                 || outputFrames < 1 || outputFrames > 3072000 || sourceStart < 0
                 || outputRate < 8000 || outputRate > 768000
                 || !std::isfinite (reader.sampleRate) || reader.sampleRate < 8000
-                || reader.sampleRate > 768000 || sourceStart >= reader.lengthInSamples
+                || reader.sampleRate > 768000
                 || static_cast<long double> (outputFrames - 1) * reader.sampleRate / outputRate
-                    >= static_cast<long double> (reader.lengthInSamples - sourceStart))
+                    >= static_cast<long double> (end - sourceStart))
                 return false;
             if (std::abs (reader.sampleRate - outputRate) <= 0.001)
             {
-                if (sourceStart < 0 || sourceStart + outputFrames > reader.lengthInSamples
+                if (outputFrames > end - sourceStart
                     || outputFrames > std::numeric_limits<int>::max())
                     return false;
                 juce::AudioBuffer<float> exact (channels, static_cast<int> (outputFrames));
@@ -53,11 +59,10 @@ namespace hypha::reference_audition
             }
             const auto ratio = reader.sampleRate / outputRate;
             const auto rawStart = sourceStart - sincHalfTaps;
-            const auto rawEnd = static_cast<std::int64_t> (std::ceil (
-                sourceStart + static_cast<double> (outputFrames - 1) * ratio))
-                + sincHalfTaps + 1;
-            const auto readStart = juce::jmax<std::int64_t> (0, rawStart);
-            const auto readEnd = juce::jmin<std::int64_t> (reader.lengthInSamples, rawEnd);
+            const auto desired = static_cast<std::int64_t> (std::ceil (
+                static_cast<double> (outputFrames - 1) * ratio)) + sincHalfTaps + 1;
+            const auto readStart = juce::jmax<std::int64_t> (begin, rawStart);
+            const auto readEnd = sourceStart + juce::jmin<std::int64_t> (end - sourceStart, desired);
             const auto readFrames64 = juce::jmax<std::int64_t> (0, readEnd - readStart);
             if (readFrames64 < 1 || readFrames64 > std::numeric_limits<int>::max())
                 return false;

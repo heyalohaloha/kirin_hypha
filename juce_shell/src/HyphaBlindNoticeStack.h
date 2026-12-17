@@ -30,7 +30,7 @@ inline std::vector<Note> ordered (const juce::String& trial, const juce::String&
     {
         if (line.trim().isEmpty()) continue;
         const auto priority = line == live_compare_ui::unappliedNotice() ? 1
-            : line == "Repeated audio: checked per block" ? 2
+            : line == "Repeated audio: position checked each time" ? 2
             : line.contains (live_compare_ui::unmeasuredNotice()) || line == live_compare_ui::notRemeasuredNotice() ? 3 : 4;
         notes.push_back ({ priority, line });
     }

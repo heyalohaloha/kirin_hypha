@@ -144,6 +144,8 @@ juce::String View::footerStatusText() const
         if (recordDisplay.phase == KIRIN_RECORD_DISPLAY_UNAVAILABLE) return "Final measurement unavailable";
         if (recordDisplay.phase == KIRIN_RECORD_DISPLAY_RESULT_HOLD) return "RECORD RESULT";
     }
+    if (autoPresented() && measurement.active())
+        return measure_face::plot::stageLabel (measurement.automatic.stage);
     if (! frameAvailable || observatoryFrame.meter.state == KIRIN_METER_SESSION_EMPTY)
         return "WAITING";
     if (observatoryFrame.signal_state == KIRIN_SIGNAL_STATE_BYPASSED)
@@ -232,7 +234,7 @@ void View::paintFooter (juce::Graphics& g, const ShellLayout&)
         provenance += "  |  v" + captureVersion;
     g.setFont (monoFont (presentationContext(), typography::TextRole::captureMetadata));
     auto statusArea = upper.removeFromLeft (juce::roundToInt (upper.getWidth() * 0.55f));
-    text_style::draw (g, (state.isNotEmpty() ? state.trimEnd() + " " : juce::String()) + juce::String (seconds, 1) + " S  |  ITU-R BS.1770",
+    text_style::draw (g, (state.isNotEmpty() ? state.trimEnd() + " " : juce::String()) + juce::String (seconds, 1) + " s  |  ITU-R BS.1770",
                       statusArea, presentationContext(), typography::TextRole::captureMetadata,
                       juce::Justification::centredLeft);
     text_style::draw (g, provenance, upper, presentationContext(),

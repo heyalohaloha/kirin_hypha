@@ -90,9 +90,71 @@ void verifyPollRetention()
     }
 }
 
+// W5: draw the regular LEVEL surface, not the capture size's fixed layout.
+static void verifyJoinStalledLevelAtEverySize()
+{
+    using namespace observatory;
+    for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+    for (const auto preset : sizePresets)
+    {
+        i18n::ScopedLanguage scoped (language);
+        View view (Role::post);
+        view.setSize (preset.width, preset.height);
+        view.setDomain (Domain::level);
+        view.setTarget (ObservationTarget::delta);
+        KirinObservatoryFrame frame {};
+        frame.version = KIRIN_OBSERVATORY_FRAME_VERSION;
+        frame.signal_state = KIRIN_SIGNAL_STATE_ACTIVE;
+        frame.meter.state = KIRIN_METER_SESSION_ACTIVE;
+        frame.meter.generation = 1u;
+        frame.meter.measurement_epoch = 2u;
+        frame.meter.channels = 2u;
+        frame.meter.sample_rate = 48000u;
+        frame.meter.active_frames = frame.meter.observed_frames = 192000u;
+        frame.meter.lufs_m = -20.0;
+        frame.meter.lufs_s = -19.0;
+        frame.comparison_identity = 23u;
+        frame.comparison_generation = 37u;
+        frame.comparison_state = KIRIN_COMPARISON_STATE_PREPARING;
+        frame.comparison_reason = KIRIN_COMPARISON_REASON_JOIN_STALLED;
+        frame.delta.mode = KIRIN_DELTA_MODE_ACTIVE;
+        const auto render = [&] (bool expectReason)
+        {
+            view.setObservatoryFrame (frame, true);
+            juce::Image image (juce::Image::RGB, preset.width, preset.height, true);
+            juce::Graphics g (image);
+            text_style::ShownTextLog log;
+            view.paintEntireComponent (g, true);
+            const auto reason = text_style::shownText (comparison_presentation::statusText (
+                KIRIN_COMPARISON_STATE_PREPARING, KIRIN_COMPARISON_REASON_JOIN_STALLED));
+            const auto drawn = log.texts().indexOf (reason);
+            KIRIN_COMPARISON_REQUIRE ((drawn >= 0) == expectReason);
+            if (drawn >= 0)
+            {
+                KIRIN_COMPARISON_REQUIRE (! log.areas()[static_cast<size_t> (drawn)].isEmpty());
+                KIRIN_COMPARISON_REQUIRE (view.getLocalBounds().toFloat().contains (
+                    log.areas()[static_cast<size_t> (drawn)]));
+            }
+            return imageSignature (image);
+        };
+        frame.delta.lufs = 11.0; frame.delta.lufs_s = 12.0;
+        frame.delta.true_peak = 13.0; frame.delta.crest = 14.0;
+        const auto unproved = render (true);
+        // A different stale payload must not reach any of the readings beside the reason.
+        frame.delta.lufs = -11.0; frame.delta.lufs_s = -12.0;
+        frame.delta.true_peak = -13.0; frame.delta.crest = -14.0;
+        KIRIN_COMPARISON_REQUIRE (render (true) == unproved);
+        frame.delta_available = 1u;
+        frame.comparison_state = KIRIN_COMPARISON_STATE_ACTIVE;
+        frame.comparison_reason = KIRIN_COMPARISON_REASON_NONE;
+        KIRIN_COMPARISON_REQUIRE (render (false) != unproved);
+    }
+}
+
 void verify()
 {
     verifyPollRetention();
+    verifyJoinStalledLevelAtEverySize();
     KIRIN_COMPARISON_REQUIRE (
         comparison_presentation::statusText (
             KIRIN_COMPARISON_STATE_REJECTED,

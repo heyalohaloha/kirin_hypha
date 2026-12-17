@@ -1,4 +1,5 @@
 #include "ReferenceRuntimeV2Controller.h"
+#include "ReferencePinnedSource.h"
 #include "ReferenceMetricRuntime.h"
 #include "ReferenceMetricSetRuntime.h"
 #include "ReferenceCopyCorrespondence.h"
@@ -53,7 +54,9 @@ namespace hypha::reference_audition
           candidatePreparationTransport (root),
           presetAdoptionTransport (root),
           eventTransport (root),
-          libraryReceivedWriter (root, std::move (receivedStore))
+          libraryReceivedWriter (root, std::move (receivedStore)),
+          pages (AudioPages::ServiceMode::background, wholeVersionComparison),
+          preparedPages (AudioPages::ServiceMode::background, wholeVersionComparison)
     {
         metricRuntime = std::make_unique<metrics::Runtime> (root);
         metricSetRuntime = std::make_unique<metrics::SetRuntime> (root);
@@ -64,7 +67,10 @@ namespace hypha::reference_audition
 
     RuntimeV2Controller::~RuntimeV2Controller()
     {
+        pages.cancelRefillForShutdown();
+        preparedPages.cancelRefillForShutdown();
         KIRIN_REFERENCE_CANCEL_REFRESH_FOR_TEST (this);
+        cancelVersionReattach(); // signal a bounded media read before joining its worker
         selectA();
         libraryReceivedWriter.stop(); // 通知ジョブは入力を所有し、worker と controller の停止は I/O を待たない
         signalThreadShouldExit();
@@ -134,15 +140,19 @@ namespace hypha::reference_audition
         metricObservationEnabled.store (enabled, std::memory_order_release);
         notify();
     }
-
     Snapshot RuntimeV2Controller::snapshot() const
     {
         const juce::ScopedLock lock (stateLock);
         auto result = currentSnapshot;
+        result.selectionRetargeting = requestedSelection.generation != result.selectionGeneration
+            || pendingPresetSelectionRequest.has_value() || pendingCandidatePreparationRequest.has_value();
         result.nativeMetrics = metricRuntime->snapshot();
+        const auto unit = result.nativeMetrics ? result.nativeMetrics->series : nullptr;
         if ((metricOwnershipManaged && (!metricOwnershipLease || !metricOwnershipEpoch.current()))
             || !ready.load (std::memory_order_acquire) || !metricObservationEnabled.load (std::memory_order_acquire)
-            || (result.nativeMetrics && result.nativeMetrics->selectionGeneration != requestedSelection.generation))
+            || (result.nativeMetrics && result.nativeMetrics->selectionGeneration != requestedSelection.generation)
+            || (unit && (static_cast<double> (unit->rate) != requestedConfiguration.sampleRate
+                         || static_cast<int> (unit->channels) != requestedConfiguration.channels)))
             result.nativeMetrics.reset();
         if (result.nativeMetrics && result.nativeMetrics->series)
         {
@@ -174,7 +184,8 @@ namespace hypha::reference_audition
         result.transportPlaying = latestPlaying.load (std::memory_order_acquire);
         result.transportPositionValid = latestPositionValid.load (std::memory_order_acquire);
         const bool publishedReady = ready.load (std::memory_order_acquire);
-        const auto mappingBefore = mappingGeneration.load (std::memory_order_acquire);
+        const auto versionBank = readVersionBankBinding();
+        const auto mappingBefore = versionBank.bank ? versionBank.mapping : mappingGeneration.load (std::memory_order_acquire);
         const bool follows = ! versionComparison && followA.load (std::memory_order_acquire);
         const auto hostNow = latestHostPosition.load (std::memory_order_acquire);
         const auto offsetNow = followOffset.load (std::memory_order_acquire);
@@ -184,7 +195,7 @@ namespace hypha::reference_audition
         result.followOffsetSeconds = requestedConfiguration.sampleRate > 0.0
             ? static_cast<double> (offsetNow) / requestedConfiguration.sampleRate : 0.0;
         if (follows && publishedReady && sourcePosition >= 0 && mappingBefore == mappingAfter && requestedConfiguration.sampleRate > 0.0)
-            result.followPositionSeconds = static_cast<double> (sourcePosition) / requestedConfiguration.sampleRate;
+            result.setFollowPosition (sourcePosition, requestedConfiguration.sampleRate);
         // FOLLOW A で A の位置＋ずらしが曲の外（同じ写像で読めたときだけ。曲の長さは開いた面の長さ）。
         if (follows && publishedReady && result.transportPositionValid && sourcePosition < 0
             && (mappingBefore & 1u) == 0 && mappingBefore == mappingAfter
@@ -200,27 +211,37 @@ namespace hypha::reference_audition
             && result.transportPositionValid && sourcePosition < 0 && ! restarts
             && (mappingBefore & 1u) == 0 && mappingBefore == mappingAfter
             && cueEnd.load (std::memory_order_acquire) > cueStart.load (std::memory_order_acquire);
+        const auto pagePosition = restarts ? cueStart.load (std::memory_order_acquire) : sourcePosition;
+        std::optional<AudioPages::VersionPositionView> versionPosition;
+        if (versionBank.bank)
+        {
+            versionPosition = versionBank.bank->tryInspectVersionPosition (versionBank.open, pagePosition);
+            if (!versionBankStillCurrent (versionBank)) versionPosition.reset();
+        }
         const bool pageReady = result.transportPositionValid && (mappingBefore & 1u) == 0
             && mappingBefore == mappingAfter
-            && currentPages().readyAt (restarts ? cueStart.load (std::memory_order_acquire) : sourcePosition, 1)
+            && (versionComparison ? versionPosition && versionPosition->ready : currentPages().readyAt (pagePosition, 1))
             && mappingAfter == mappingGeneration.load (std::memory_order_acquire);
+        const auto pageFailure = versionComparison ? (versionPosition ? versionPosition->unavailableReason : 0)
+                                                   : currentPages().sourceFailureReason();
         // Keep unavailable mapping, missing pages and impossible positions distinct.
-        result.sourceFailureReason = sourceFailureCode (currentPages().sourceFailureReason());
+        result.sourceFailureReason = sourceFailureCode (pageFailure);
         result.auditionPages = AuditionPageState::positionUnknown;
         if (publishedReady && result.transportPositionValid)
         {
-            if ((mappingBefore & 1u) != 0 || mappingBefore != mappingAfter
+            if ((versionComparison && !versionPosition) || (mappingBefore & 1u) != 0 || mappingBefore != mappingAfter
                 || mappingAfter != mappingGeneration.load (std::memory_order_acquire))
                 result.auditionPages = AuditionPageState::mappingUnstable;
             else if (versionComparison && sourcePosition == std::numeric_limits<std::int64_t>::min())
                 result.auditionPages = AuditionPageState::positionUnknown;
-            else if (currentPages().sourceUnavailable())
+            else if (pageFailure != 0)
                 result.auditionPages = AuditionPageState::sourceUnavailable;
-            else if (! currentPages().sourceOpen() || currentPages().lengthInSamples() <= 0)
+            else if (versionComparison ? (!versionPosition->sourceOpen || versionPosition->length <= 0)
+                                       : (!currentPages().sourceOpen() || currentPages().lengthInSamples() <= 0))
                 result.auditionPages = AuditionPageState::positionUnknown;
             else if (result.followOutside != 0)  // FOLLOW A の写像は時計だけで決まるので、曲の外は確かな理由
                 result.auditionPages = AuditionPageState::outsideSource;
-            else if (versionComparison && (sourcePosition < 0 || sourcePosition >= currentPages().lengthInSamples()))
+            else if (versionComparison && (sourcePosition < 0 || sourcePosition >= versionPosition->length))
                 // 内容で確かめた写像が無い間（位置合わせ前）の位置は、版を選んだ瞬間の DAW 位置を頭に置いた推測。
                 // 推測の範囲外で「範囲外」と断らず、位置合わせを待つ（1.1.53 と同じ。B-1608 の後退の直し）。
                 // A stale copy map cannot prove that a position is permanently unusable.
@@ -231,8 +252,12 @@ namespace hypha::reference_audition
                         contentMappingContinuity.load (std::memory_order_acquire), aCapture.continuity())
                         ? AuditionPageState::outsideSource : AuditionPageState::mappingUnstable;
             else
+            {
+                const bool failedRead = versionComparison ? versionPosition->persistentReadFailure
+                                                          : currentPages().hasPersistentReadFailure (pagePosition);
                 result.auditionPages = pageReady ? AuditionPageState::ready
-                    : currentPages().hasPersistentReadFailure (restarts ? cueStart.load (std::memory_order_acquire) : sourcePosition) ? AuditionPageState::readFailed : AuditionPageState::waiting;
+                    : failedRead ? AuditionPageState::readFailed : AuditionPageState::waiting;
+            }
         }
         if (publishedReady && result.transportPositionValid
             && (mappingAfter != mappingGeneration.load (std::memory_order_acquire)
@@ -247,6 +272,11 @@ namespace hypha::reference_audition
                 || mappingAfter != mappingGeneration.load (std::memory_order_acquire)
                 || observationBefore != inputObservationGeneration.load (std::memory_order_acquire)))
             result.auditionPages = AuditionPageState::mappingUnstable;
+        if (versionComparison && versionPosition && !versionBankStillCurrent (versionBank))
+        {
+            result.sourceFailureReason.clear();
+            if (publishedReady && result.transportPositionValid) result.auditionPages = AuditionPageState::mappingUnstable;
+        }
         result.auditionBuffered = publishedReady
             && result.auditionPages != AuditionPageState::sourceUnavailable
             && (versionComparison ? blindState.eligible && result.auditionPages == AuditionPageState::ready : blindState.eligible || pageReady);
@@ -260,8 +290,33 @@ namespace hypha::reference_audition
             || result.changeNotesConfigurationGeneration != requestedConfiguration.generation
             || blindState.phase != BlindPhase::inactive)
             result.changeNotes.reset();
-        result.blindPhase = blindState.phase;
-        result.activeBlindStimulus = blindState.activeStimulus;
+        result.versionMediaWaiting = versionComparison && (versionReattachWaiting()
+            || (heldSelection.valid && heldSelection.facts.reattachDeadline
+                && (!heldSelection.facts.reattachAudibleGate
+                    || reattachAudibleToken.load (std::memory_order_acquire) != *heldSelection.facts.reattachAudibleGate)
+                && ReferenceVersionReattachIntent::Clock::now() < *heldSelection.facts.reattachDeadline));
+        if (versionComparison && !result.selectionRetargeting && blindState.phase == BlindPhase::inactive)
+        {
+            const auto now = ReferenceVersionReattachIntent::Clock::now();
+            if (versionReattachIntent && versionReattachIntent->intent.waiting (requestedSelection.generation, now))
+            {
+                result.watchVersionMedia = 1u;
+                result.watchVersionRemainingMs = static_cast<uint32_t> (std::chrono::duration_cast<std::chrono::milliseconds> (versionReattachIntent->intent.expiry - now).count());
+            }
+            if (heldSelection.valid && heldSelection.facts.reattachDeadline && heldSelection.facts.reattachAudibleGate
+                && reattachAudibleToken.load (std::memory_order_acquire) == *heldSelection.facts.reattachAudibleGate && result.bSelected)
+                result.watchVersionMedia = 3u;
+            else if (heldSelection.valid && heldSelection.facts.reattachDeadline && now < *heldSelection.facts.reattachDeadline && publishedReady)
+            {
+                result.watchVersionMedia = 2u;
+                result.watchVersionRemainingMs = static_cast<uint32_t> (std::chrono::duration_cast<std::chrono::milliseconds> (*heldSelection.facts.reattachDeadline - now).count());
+            }
+            if (result.rejectionCode == "reference_reattach_choose_source") result.watchVersionMedia = 4u;
+            if (result.rejectionCode == "reference_source_audio_mismatch") result.watchVersionContent = 2u;
+            else if (publishedReady && publishedSource && publishedSource->sourceFileSha256.length() == 64
+                && publishedSource->sourcePcmSha256.length() == 64 && result.sourceKind == "work_version") result.watchVersionContent = 1u;
+        }
+        result.blindPhase = blindState.phase; result.activeBlindStimulus = blindState.activeStimulus;
         result.pendingBlindStimulus = blindState.pendingStimulus;
         result.answeredBlindStimulus = blindState.answeredStimulus;
         const auto minimumFrames = blindState.wholeSong ? static_cast<std::uint64_t> (blindState.aSampleRateHz) * 3 : 1;
@@ -269,6 +324,7 @@ namespace hypha::reference_audition
             && blindState.stimulusOneConfirmedSwitches > 0;
         result.blindStimulusTwoHeard = blindState.stimulusTwoAudibleFrames >= minimumFrames
             && blindState.stimulusTwoConfirmedSwitches > 0;
+        result.blindCalibrationGeneration = blindState.calibrationGeneration;
         result.blindLowerAApprovalRequired = result.blindEligible
             && blindState.lowerAApprovalRequired;
         result.blindRequiredAAttenuationDb = result.blindEligible || blindState.attenuationHeld
@@ -293,15 +349,38 @@ namespace hypha::reference_audition
         KIRIN_REFERENCE_COMMIT_FOR_TEST();
     }
 
+    void RuntimeV2Controller::refreshReattachPublicationLocked (const Snapshot& next, const RuntimeSource& source)
+    {
+        auto& facts = heldSelection.facts;
+        if (!heldSelection.valid || !facts.reattachDeadline || !versionPublicationFresh
+            || freshVersionPublicationHash.isEmpty() || heldSelection.playbackIdentity != next.playbackIdentity
+            || next.presetId != requestedSelection.presetId
+            || appliedSelectionGeneration.load (std::memory_order_acquire) != requestedSelection.generation)
+            return;
+        const auto pinned = currentPages().tryOpenedPinnedSource();
+        if (!pinned || pinned->openGeneration != currentPages().openGeneration()
+            || currentPages().sourceInvalidated()
+            || pinned->owner->receipt().sourceIdentityKey != source.sourceIdentityKey
+            || pinned->owner->receipt().absolutePath != source.absolutePath
+            || pinned->owner->receipt().sourceFileSha256 != source.sourceFileSha256
+            || pinned->owner->receipt().sourcePcmSha256 != source.sourcePcmSha256)
+            return;
+        facts.reattachPublicationHash = freshVersionPublicationHash;
+        if (preparedNormalSelection.reattachDeadline == facts.reattachDeadline)
+            preparedNormalSelection.reattachPublicationHash = freshVersionPublicationHash;
+    }
+
     void RuntimeV2Controller::publishReady (
         Snapshot next, std::shared_ptr<const RuntimeSource> source, const RuntimeCue& cue)
     {
         const juce::ScopedLock lock (stateLock);
         visualSourceCueStart = cue.startSample;
         visualSourceCueEnd = cue.endSample;
+        if (versionComparison && source) refreshReattachPublicationLocked (next, *source);
         publishedSource = std::move (source);
         publishLocked (std::move (next));
         ready.store (true, std::memory_order_release);
+        if (versionComparison) bindVerifiedReattachedVersionLocked();
         KIRIN_REFERENCE_COMMIT_FOR_TEST();
     }
 
@@ -345,7 +424,7 @@ namespace hypha::reference_audition
         const bool retained = activeOutputGateToken.load (std::memory_order_acquire) != 0;
         if (retained && (bSelected.load (std::memory_order_acquire) || blind.ongoing())) return 0;
         auto token = nextOutputGateToken.fetch_add (1, std::memory_order_acq_rel);
-        if (token == 0)
+        while (token == 0 || token == withdrawnFirstReattach)
             token = nextOutputGateToken.fetch_add (1, std::memory_order_acq_rel);
         if (!retained && selectionGate && ! selectionGate (true))
             return 0;

@@ -5,7 +5,7 @@ use super::*;
 use std::time::SystemTime;
 
 #[derive(Debug, PartialEq, Eq)]
-struct FileStamp {
+pub(super) struct FileStamp {
     len: u64,
     modified: SystemTime,
     #[cfg(unix)]
@@ -15,7 +15,7 @@ struct FileStamp {
 }
 
 impl FileStamp {
-    fn from_metadata(metadata: &fs::Metadata) -> Option<Self> {
+    pub(super) fn from_metadata(metadata: &fs::Metadata) -> Option<Self> {
         if !metadata.is_file() {
             return None;
         }
@@ -35,6 +35,17 @@ impl FileStamp {
         // A symlink or missing/replaced file must not inherit the previous publication cache.
         Self::from_metadata(&fs::symlink_metadata(path).ok()?)
     }
+
+    pub(super) fn confirmed_write(written: &fs::Metadata, path: &Path) -> Option<Self> {
+        // Windows last-write time may settle on close; confirm the identity and final size.
+        let written = Self::from_metadata(written)?;
+        let current = Self::read(path)?;
+        #[cfg(unix)]
+        let same = written == current;
+        #[cfg(not(unix))]
+        let same = written.identity == current.identity && written.len == current.len;
+        same.then_some(current)
+    }
 }
 
 struct Published {
@@ -50,6 +61,7 @@ struct Published {
 #[derive(Default)]
 pub(super) struct HistoryPublisher {
     published: Option<Published>,
+    w5: w5_exchange::Writer,
     #[cfg(test)]
     snapshots_built: usize,
     #[cfg(test)]
@@ -71,6 +83,9 @@ impl HistoryPublisher {
             .meter_session
             .try_lock()
             .map_err(|_| "meter session busy".to_string())?;
+        let w5 = self
+            .w5
+            .stage(&session, pre_instance_id, daw_session_id, watch_owner_id);
         let revision = session.history_publication_revision();
         let span = session.time_source_span();
         let time_key = span.valid().then(|| (span, session.time_latest_observed()));
@@ -92,6 +107,7 @@ impl HistoryPublisher {
             // Do not hold the measurement mutex across any filesystem operation.
             drop(session);
             if FileStamp::read(&last.path).as_ref() == Some(&last.stamp) {
+                self.w5.write(instance_dir, w5);
                 return Ok(());
             }
             // Reacquire and capture the current revision after disappearance/replacement.
@@ -141,6 +157,7 @@ impl HistoryPublisher {
             })
             .collect();
         drop(session);
+        self.w5.write(instance_dir, w5);
         #[cfg(test)]
         {
             self.snapshots_built += 1;
@@ -182,27 +199,15 @@ impl HistoryPublisher {
             .map_err(|error| error.to_string())?;
         // Commit only after success, and only for our own file. On Windows last-write time
         // may settle on close, so capture the final stamp after confirming file identity.
-        self.published = FileStamp::from_metadata(&written)
-            .zip(FileStamp::read(&path))
-            .filter(|(written, current)| {
-                #[cfg(unix)]
-                {
-                    written == current
-                }
-                #[cfg(not(unix))]
-                {
-                    written.identity == current.identity && written.len == current.len
-                }
-            })
-            .map(|(_, stamp)| Published {
-                revision,
-                pre_instance_id: pre_instance_id.into(),
-                daw_session_id: daw_session_id.into(),
-                watch_owner_id: watch_owner_id.into(),
-                path,
-                stamp,
-                publication,
-            });
+        self.published = FileStamp::confirmed_write(&written, &path).map(|stamp| Published {
+            revision,
+            pre_instance_id: pre_instance_id.into(),
+            daw_session_id: daw_session_id.into(),
+            watch_owner_id: watch_owner_id.into(),
+            path,
+            stamp,
+            publication,
+        });
         Ok(())
     }
 }

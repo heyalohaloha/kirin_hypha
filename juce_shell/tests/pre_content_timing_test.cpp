@@ -4,7 +4,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <string_view>
 #include "TestProcessorStorage.h"
+#include "WatchTransientLinkedProbe.h"
 struct Clock : juce::AudioPlayHead
 {
     juce::Optional<PositionInfo> getPosition() const override
@@ -62,13 +64,30 @@ static void verifyAaxReset()
                 processor.releaseResources();
             }
 }
-int main()
+int main (int argc, char** argv)
 {
     ValidationStorageSandbox sandbox;
+    juce::ScopedJuceInitialiser_GUI initialise;
+   #if KIRIN_HYPHA_PRE_DISPLAY && JUCE_MAC
+    if (argc == 2)
+    {
+        using namespace hypha::tests::watch_linked_product;
+        const std::string_view arg (argv[1]);
+        if (arg == "--watch-baseline") verifyIfMac (LinkedGroup::baseline);
+        else if (arg == "--watch-ranges") verifyIfMac (LinkedGroup::ranges);
+        else if (arg == "--watch-visibility") verifyIfMac (LinkedGroup::visibility);
+        else if (arg == "--watch-fresh-off") verifyIfMac (LinkedGroup::freshOff);
+        else return 2;
+        return 0;
+    }
+   #else
+    static_cast<void> (argv);
+   #endif
+    if (argc != 1) return 2;
    #if KIRIN_HYPHA_PRE_DISPLAY
+    hypha::tests::watch_linked_product::StageDiagnostics contentTiming ("pre", "content-aax-only");
     hypha::pre_display::Controller::placeUnderForTest (sandbox.directory());
    #endif
-    juce::ScopedJuceInitialiser_GUI initialise;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_AudioUnit);
     KirinHyphaProcessorBase pre (KirinHyphaProcessorBase::Role::Pre);
     Clock clock; pre.setPlayHead (&clock); hypha::tests::prepareFixtureProcessor (pre, 96000, 512);

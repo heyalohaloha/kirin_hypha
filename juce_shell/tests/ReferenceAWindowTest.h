@@ -6,6 +6,7 @@
 //  - 凡例は実際に入っている長さと目標の範囲を切らずに言う。帯が無いときは目標の範囲と言わない。
 //  - 図を指すと A・比べる側・目標の範囲の値が読める。
 #include "ReferenceTextRepairsTest.h"
+#include "../src/HyphaReferenceChartFirstGeometry.h"
 
 #include <optional>
 
@@ -65,7 +66,7 @@ inline void verifyShownWhereTheChartIs()
                 panel.setPresentationContext (presentation::forEditor (size.width, size.height));
                 panel.setSize (shell.analysisBodyBounds().getWidth(), shell.analysisBodyBounds().getHeight());
                 panel.setState (state);
-                const bool expected = page == 3 ? inspection : observatory::isFullDensity (size.density);
+                const bool expected = page == 3 ? size.width >= 450 : observatory::isFullDensity (size.density);
                 const auto where = juce::String (page == 3 ? "B " : "C ") + size.label;
                 auto* first = controlOf (panel);
                 require (first != nullptr && first->isVisible() == expected, "the A window control follows its chart at " + where);
@@ -89,7 +90,7 @@ inline void verifyShownWhereTheChartIs()
                 const auto shown = text_style::shownText ("A LAST 10:00");
                 const auto font = labelFont (presentation::forEditor (size.width, size.height), typography::TextRole::legend,
                                              typography::Composition::visualization);
-                const auto textWidth = text_style::shownWidth (font, "A LAST 10:00");
+                const auto textWidth = text_style::shownWidth (page == 3 ? minimumLabelFont (font, 12.0f, true) : font, "A LAST 10:00");
                 for (int chart = 0; chart < 1; ++chart)  // C shows the first view until DETAILS opens.
                 {
                     auto* control = controlOf (panel, chart);
@@ -138,8 +139,8 @@ inline void verifyMenu()
     auto* control = controlOf (panel);
     require (control != nullptr && control->isVisible(), "the B page has the control");
     const auto [rows, ticked] = menuOf (*control);
-    require (rows == juce::StringArray { "3 S", "10 S", "30 S", "CUE", "ALL", "SECONDS", "RESET A WINDOW" }, "the list has the quick windows, seconds and RESET");
-    require (ticked == "30 S", "the list marks B's window");
+    require (rows == juce::StringArray { "3 s", "10 s", "30 s", "CUE", "ALL", "SECONDS", "RESET A SPAN" }, "the list has the quick windows, seconds and RESET");
+    require (ticked == "30 s", "the list marks B's window");
     const auto opened = control->currentTarget();
     require (opened.slot == 3 && opened.epoch == 7, "the list opens for the role and the state it shows");
     for (const auto option : ref::aWindowOptions)
@@ -257,13 +258,13 @@ inline void verifyLegend()
         for (const auto page : { 3, 2 })
         {
             const auto& state = page == 3 ? b : cPage();
-            for (const auto& [frames, legend] : { std::pair { 40, "A LAST 4 S" }, std::pair { 590, "A LAST 59 S" },
+            for (const auto& [frames, legend] : { std::pair { 40, "A LAST 4 s" }, std::pair { 590, "A LAST 59 s" },
                                                   std::pair { 2'450, "A LAST 4:05" }, std::pair { 6'000, "A LAST 10:00" } })
             {
                 const auto drawn = drawnWith (state, frames);
                 requireWhole (drawn, legend);
                 requireWhole (drawn, "TARGET RANGE");
-                if (page == 3) requireWhole (drawn, "B LOUDEST 30 S 1:02-1:24");
+                if (page == 3) requireWhole (drawn, "B LOUDEST 30 s");
             }
             const auto waiting = drawnWith (state, 29);  // 3 秒に満たないあいだは線を出さない
             requireWhole (waiting, "A WAITING");
@@ -323,8 +324,19 @@ inline void verifyReading()
             reference_ui::Component panel;
             sizePanel (panel, 900, 600);
             panel.setState (bPage());
-            const auto label = controlOf (panel)->getBounds().toFloat();
-            requireReading (panel, 'B', label.withY (label.getY() - 120.0f).withHeight (100.0f).withWidth (360.0f), "B 300%");
+            const auto frame = panel.observationWindowBounds().toFloat();
+            require (! frame.isEmpty(), "B has its real chart frame");
+            using namespace reference_ui::chart_first;
+            const auto plot = frame.withTrimmedTop (headerHeight).reduced (plotInsetX, plotInsetY)
+                                   .withTrimmedBottom (frequencyRow + summaryRow);
+            // Keep probing the lower edge of the real plot, not its now separate summary and axis.
+            requireReading (panel, 'B', plot, "B 300%");
+            pointAt (panel, { plot.getCentreX(), plot.getBottom() + frequencyRow + summaryRow / 2.0f });
+            const auto tickArea = a_direction::drawnTexts (panel);
+            require (std::none_of (tickArea.begin(), tickArea.end(), [] (const juce::String& text) {
+                return text.startsWith ("A -") || text.startsWith ("B -");
+            }), "B frequency labels do not masquerade as chart pointer values");
+            pointAt (panel, { -5.0f, -5.0f });
         }
         // C は詳しくを閉じて最初の図を全幅で出す。図が出る大きさすべてで。
         for (const auto& size : observatory::sizePresets)

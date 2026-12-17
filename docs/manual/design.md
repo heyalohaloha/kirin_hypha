@@ -19,7 +19,7 @@ Record data. Numbers are reported as captured — no interpretation, no scoring,
 Presentation controls in the shipping JUCE surface affect what is drawn, never what is
 measured, stored, or read back.
 
-FREQ's **AVG** chooses **LIVE** (the existing response), **0.2 S**, **1 S**, **3 S** or **10 S**.
+FREQ's **AVG** chooses **LIVE** (the existing response), **0.2 s**, **1 s**, **3 s** or **10 s**.
 The timed choices are symmetric exponential averages of the live drawing in dB: after one chosen
 interval the curve covers about 63% of a step. Use a short time for quick changes and a long time
 for the overall trend. The same setting covers LR, MID, SIDE, M/S, LOW, RAW and SHAPE. It does not
@@ -63,9 +63,10 @@ surround mode. Hypha does not claim EBU Mode conformance and does not use the EB
 
 ## Channel scope
 
-- **Mono and stereo:** the complete LEVEL / TIME / FREQ / SPACE, Record / Keep, Reference, local
-  PRE/POST Blind and live PRE/POST compare surface is available where its normal role, license and
-  platform gates allow it.
+- **Mono and stereo:** LEVEL / TIME / FREQ / SPACE, MEASURE (POST), Reference, local PRE/POST Blind
+  and live PRE/POST compare are available where their normal role, license and platform gates
+  allow them.
+  Kirin Hypha 1.1.60 does not start new Keep or All Keep sessions.
 - **Surround, including exact 5.1:** not offered in this release. The measurement core keeps an
   exact 5.1 (`L, R, C, LFE, Ls, Rs`) LEVEL / TIME measurement-only mode, but the plug-in does not
   accept a 5.1 bus until its host acceptance is complete.

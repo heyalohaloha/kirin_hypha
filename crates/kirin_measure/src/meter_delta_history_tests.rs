@@ -238,7 +238,7 @@ fn atomic_publication_and_exact_target_join_work_end_to_end() {
         },
     );
     let post = MeterDeltaHistoryExchange::new(48_000, post_session);
-    post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &pre_json));
+    post.service_post_endpoint(super::chain_exchange_tests::bound_target(&pre_json));
     let joined = post.recent(MeterHistoryResolution::Hz10, 20);
     assert_eq!(joined.len(), 10);
     let loudness_delta = joined.last().unwrap().lufs_m.mean.unwrap();
@@ -256,8 +256,7 @@ fn atomic_publication_and_exact_target_join_work_end_to_end() {
             MeterSession::new(48_000, ChannelLayout::stereo()).unwrap(),
         )),
     );
-    replacement_post
-        .service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &pre_json));
+    replacement_post.service_post_endpoint(super::chain_exchange_tests::bound_target(&pre_json));
     assert!(replacement_post
         .recent(MeterHistoryResolution::Hz10, 20)
         .is_empty());
@@ -318,7 +317,7 @@ fn a_different_layout_is_not_subtracted_because_the_gap_is_the_map_not_the_chain
             },
         );
         let post = MeterDeltaHistoryExchange::new(48_000, post_session);
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), pre_json));
+        post.service_post_endpoint(super::chain_exchange_tests::bound_target(pre_json));
         post.recent(MeterHistoryResolution::Hz10, 20).len()
     }
 

@@ -1,4 +1,5 @@
 #pragma once
+#include "ReferenceVersionTrace.h"
 #include "../HostProcessClock.h"
 #include "../live_compare/LiveCompareSession.h"
 #include "../live_compare/CallbackWallClock.h"
@@ -27,6 +28,7 @@ struct Row
     float preGain = 1, postGain = 1;
     int fixtureDelay = -1, fixtureReported = -1;
     std::uint64_t fixtureGeneration = 0;
+    VersionTraceRow referenceV;
     HostProcessClock host;
     live_compare::BlockClock block;
     live_compare::TimingSnapshot peer;

@@ -278,7 +278,7 @@ void Component::refreshPresentation()
     captureButton.setVisible (canChooseContext() && ! repairButton.isVisible());
     captureButton.setEnabled ((phase == Phase::idle || current.canRecapture)
         && admission == local_blind::CaptureAdmission::ready);
-    captureButton.setButtonText (phase == Phase::failed ? "CAPTURE AGAIN" : "CAPTURE 4 S");
+    captureButton.setButtonText (phase == Phase::failed ? "CAPTURE AGAIN" : "CAPTURE 4 s");
     contextChoice.setVisible (canChooseContext());
     contextChoice.setAccessible (canChooseContext());
     // Choosing an answer reveals the result in the normal flow. Keep the explicit

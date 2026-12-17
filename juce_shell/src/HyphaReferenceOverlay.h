@@ -10,6 +10,7 @@
 #include "HyphaReferencePreviewGain.h"
 #include "HyphaReferenceBalanceGain.h"
 #include "HyphaReferenceSongChoice.h"
+#include "reference_audition/ReferenceBlauertBands.h"
 #include "reference_audition/ReferenceVisualTimeline.h"
 
 // B の画面の Balance の重ね比べ（ALL）。ONE は今の形（A・選んだ曲・セットの帯）、ALL は A（金）と、左の一覧の
@@ -24,6 +25,13 @@ inline constexpr const char* overlayEmptyText = "PRESS A NUMBER TO SHOW ITS LINE
 inline constexpr const char* shapeEmptyText = "TURN ON LINES TO SEE THEIR SHAPE";
 inline constexpr const char* noSongsText = "NO SONGS IN THIS SET / CHOOSE A TARGET";
 
+inline bool usableBalanceCurve (const std::vector<double>& centers, const std::vector<float>& medians) noexcept
+{
+    return centers.size() == medians.size()
+        && reference_audition::blauertBandsAligned (centers, centers)
+        && std::all_of (medians.begin(), medians.end(), [] (float db) { return std::isfinite (db); });
+}
+
 // One row of B's list as the overlay sees it.
 struct OverlayItem
 {
@@ -35,7 +43,7 @@ struct OverlayItem
     double gainDb = std::numeric_limits<double>::quiet_NaN();  // the level B would play it at; NaN: not matched
     const reference_audition::BalanceOverlay::Line* line = nullptr;  // shown in ALL
     double drawGainDb = std::numeric_limits<double>::quiet_NaN(); // Chart only, never the MATCH column.
-    bool drawable() const noexcept { return centers != nullptr && medians != nullptr && ! medians->empty(); }
+    bool drawable() const noexcept { return centers != nullptr && medians != nullptr && usableBalanceCurve (*centers, *medians); }
 };
 
 // A target at B's level: A's window less the target's Integrated, with the loudness channel sum
@@ -52,11 +60,10 @@ inline double targetOverlayGainDb (const State& state, const reference_audition:
 inline std::vector<OverlayItem> overlayItems (const State& state)
 {
     std::vector<OverlayItem> items;
-    const bool bPlaying = state.bSelected && state.audibleComparisonSlot == 3;
     for (size_t index = 0; index < state.songs.size(); ++index)
     {
         const auto& song = state.songs[index];
-        OverlayItem item { song.id, songChoiceName (song.label), static_cast<int> (index) + 1 };
+        OverlayItem item { song.id, song.label, static_cast<int> (index) + 1 };
         if (index < state.songFacts.size() && ! state.songFacts[index].medianDb.empty())
         {
             const auto& fact = state.songFacts[index];
@@ -64,9 +71,9 @@ inline std::vector<OverlayItem> overlayItems (const State& state)
             item.centers = &fact.centersHz;
             item.medians = &fact.medianDb;
             // Keep MATCH/playback preview separate from chart-only alignment before A arrives.
-            item.gainDb = chosen && bPlaying && std::isfinite (state.appliedGainDb) ? state.appliedGainDb
-                                                                                    : songPreviewGainDb (state, fact, chosen);
-            item.drawGainDb = balanceSongGainDb (state, fact, chosen);
+            item.gainDb = isAudibleBalanceSong (state, song.id) ? state.appliedGainDb
+                                                               : songPreviewGainDb (state, fact, chosen);
+            item.drawGainDb = balanceSongGainDb (state, fact, song.id, chosen);
         }
         items.push_back (std::move (item));
     }
@@ -98,12 +105,8 @@ struct OverlayShape
 
 inline bool overlayShapeIncludes (const OverlayItem& item, const OverlayShape& shape, bool every) noexcept
 {
-    if ((! every && item.line == nullptr) || ! item.drawable() || item.centers->size() != item.medians->size()) return false;
-    if (shape.count == 0) return true;
-    if (item.centers->size() != shape.centers.size()) return false;
-    for (size_t band = 0; band < shape.centers.size(); ++band)
-        if (! (std::abs ((*item.centers)[band] / shape.centers[band] - 1.0) < 1.0e-3)) return false;
-    return true;
+    if ((! every && item.line == nullptr) || ! item.drawable()) return false;
+    return shape.count == 0 || reference_audition::blauertBandsAligned (*item.centers, shape.centers);
 }
 
 inline OverlayShape overlayShape (const std::vector<OverlayItem>& items, bool every = false)

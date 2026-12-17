@@ -6,7 +6,11 @@
 #include "TestProcessorStorage.h"
 #include "PrecisionTraceTest.h"
 #include "DoublePrecisionLiveAuditionTest.h"
+#include "../src/signal/ProductRenderClock.h"
+#include "../src/signal/PassiveObservation.h"
+#include "../src/signal/LeakWitness.h"
 #include "SpaceLiveContract.h"
+#include "AppCompareRefProcessorTest.h"
 namespace
 {
 using Processor = KirinHyphaProcessorBase;
@@ -25,6 +29,8 @@ struct Host : juce::AudioPlayHead
     std::int64_t position = 0;
     int source = 1;
 };
+
+#include "ProcessorClockWitnessCases.h"
 
 template <typename Float>
 void verifySpaceAaxChunkClock (Processor::Role role)
@@ -163,8 +169,17 @@ void verifySpaceAuRenderClock (Processor::Role role)
         }
         host.position += 64; clock.advanceBlock (64, 48'000);
     };
+    processor.vuLive().setEnabled (true);
     process (64); process (128);
     auto span = screen.frame().span;
+    const auto engine = processor.analysisDisplayGeneration();
+    const auto needle = processor.vuLive().level (0);
+    processor.prepareToPlay (48'000, 1024);
+    require (engine != 0 && engine == processor.analysisDisplayGeneration()
+             && std::isfinite (needle) && processor.vuLive().level (0) == needle,
+             "AU block-size reprepare keeps the analysis engine and the live VU");
+    process (192);
+    require (screen.frame().span == span, "AU block-size reprepare keeps the continuous SPACE window");
     host.position = 4096; process (64);
     require (screen.frame().span != span, "forward render seek without transport cannot mix old points");
     process (128); span = screen.frame().span;
@@ -183,6 +198,9 @@ void verifySpaceAuRenderClock (Processor::Role role)
         process (128);
     }
     require (processor.getLatencySamples() == 0, "AU render-only SPACE adds zero latency");
+    processor.prepareToPlay (96'000, 1024);
+    require (processor.analysisDisplayGeneration() != 0 && processor.analysisDisplayGeneration() != engine,
+             "a real AU rate change retires the old display generation");
     view.setSpaceLiveTap (nullptr); processor.setPlayHead (nullptr); processor.releaseResources();
 }
 
@@ -294,6 +312,24 @@ try
     ReferenceValidationStorageSandbox sandbox;
     juce::ScopedJuceInitialiser_GUI init;
     const auto mode = argc == 2 ? juce::String (argv[1]) : juce::String {};
+    if (mode == "--app-ref-return-only")
+    {
+        hypha::tests::app_ref::verifyReturnInterleave();
+        std::cout << "APP REF preserves every attenuated A sample at the RETURN interleave\n";
+        return 0;
+    }
+    if (mode == "--app-ref-locks-only")
+    {
+        hypha::tests::app_ref::verifyProcessor (true);
+        std::cout << "APP REF callback finished with local, handle and reference control locks held\n";
+        return 0;
+    }
+    if (mode == "--app-ref-only")
+    {
+        hypha::tests::app_ref::verifyProcessor();
+        std::cout << "REF APP POST processBlock: E positive, stop/record/offline/deselect A bits unchanged\n";
+        return 0;
+    }
     if (mode.isEmpty() || mode == "--space-aax-only")
     {
         for (auto role : { Processor::Role::Pre, Processor::Role::Post })
@@ -315,6 +351,8 @@ try
     hypha::tests::verifyBlindInterruptionStatus();
     for (auto role : { Processor::Role::Pre, Processor::Role::Post })
     { verifySpaceAuRenderClock<float> (role); verifySpaceAuRenderClock<double> (role); }
+    verifyPairRelativeClock();
+    verifyPositiveOnlyWitness();
     std::cout << "SPACE AU render-only clock: PRE/POST float/double, seek and continuous-clock Reset PASS\n";
     for (auto role : { Processor::Role::Pre, Processor::Role::Post })
         for (auto wrapper : { juce::AudioProcessor::wrapperType_AudioUnit, juce::AudioProcessor::wrapperType_VST3,

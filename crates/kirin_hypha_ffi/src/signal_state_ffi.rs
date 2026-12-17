@@ -2,9 +2,14 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use kirin_measure::{load_signal_state, stalled_signal_state, store_signal_state, SignalState};
+use kirin_measure::{load_signal_state, store_signal_state, SignalState};
 
 use super::KirinHyphaEngine;
+
+#[cfg(test)]
+thread_local! {
+    static X2_TEST_ELAPSED: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
 
 /// Map the internal enum to the stable C ABI codes: Inactive=0, Active=1, Bypassed=2.
 ///
@@ -34,10 +39,21 @@ impl KirinHyphaEngine {
 
     /// Publish VST3 component activation without treating transient reconfiguration as bypass.
     pub fn set_host_component_active(&self, active: bool) {
-        self.liveness.set_host_component_active(active);
-        if !self.liveness.is_live() {
-            store_signal_state(&self.signal_state, stalled_signal_state(active));
-        }
+        self.publish_host_activation(active, None);
+    }
+
+    fn publish_host_activation(&self, active: bool, stamp: Option<(u64, u64, bool)>) {
+        self.liveness
+            .publish_host_component(&self.signal_state, active, stamp, || {
+                #[cfg(test)]
+                {
+                    X2_TEST_ELAPSED.with(|clock| clock.get())
+                }
+                #[cfg(not(test))]
+                {
+                    None
+                }
+            });
     }
 
     /// Read the heartbeat-aware signal state using the stable C ABI code.
@@ -80,6 +96,29 @@ pub unsafe extern "C" fn kirin_hypha_set_host_component_active(
     }));
 }
 
+/// Private static-link lifecycle contract. The Processor owns this generation
+/// and OFF age across prepare; it is not a persisted or Watch field.
+///
+/// # Safety
+/// Non-RT only. A non-null handle must be live under the Processor's handle lock.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_set_host_component_activation_stamp(
+    handle: *mut KirinHyphaEngine,
+    active: bool,
+    generation: u64,
+    off_age_ns: u64,
+    restoring: bool,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return;
+        }
+        unsafe {
+            (*handle).publish_host_activation(active, Some((generation, off_age_ns, restoring)))
+        };
+    }));
+}
+
 /// Read signal state: 0=Inactive, 1=Active, 2=Bypassed.
 ///
 /// The measure thread may replace stale Active with Inactive after heartbeat loss, so callers do
@@ -112,6 +151,87 @@ mod tests {
         assert_eq!(signal_state_to_abi(SignalState::Inactive), 0);
         assert_eq!(signal_state_to_abi(SignalState::Active), 1);
         assert_eq!(signal_state_to_abi(SignalState::Bypassed), 2);
+    }
+
+    fn synthetic_engine() -> super::KirinHyphaEngine {
+        use crate::channel_abi::ChannelLayout;
+        use std::sync::atomic::Ordering;
+        let engine = super::KirinHyphaEngine::new(48_000, ChannelLayout::stereo());
+        // Disable and join only this fixture's owned worker; the virtual clock
+        // will be the sole classification producer observed below.
+        engine.shutdown.store(true, Ordering::Release);
+        engine.watchdog_shutdown.store(true, Ordering::Release);
+        let watchdog = engine.watchdog_handle.lock().unwrap().take();
+        if let Some(thread) = watchdog {
+            thread.join().expect("fixture watchdog joined");
+        }
+        engine
+    }
+
+    #[test]
+    fn stale_ffi_off_does_not_announce_bypass_until_continuous() {
+        use super::{KirinHyphaEngine, X2_TEST_ELAPSED};
+        let mut engine = synthetic_engine();
+        let handle = &mut engine as *mut KirinHyphaEngine;
+        let off = 1_000_000_000;
+        for (elapsed, active, expected) in [
+            (0, false, 0),
+            (199_999_999, false, 0),
+            (200_000_000, false, 2),
+            (200_000_001, true, 0),
+            (200_000_002, false, 0),
+            (200_000_003, true, 0),
+            (400_000_002, true, 0),
+        ] {
+            X2_TEST_ELAPSED.with(|clock| clock.set(Some(off + elapsed)));
+            unsafe {
+                kirin_hypha_set_host_component_active(handle, active);
+                assert_eq!(
+                    kirin_hypha_get_signal_state(handle),
+                    expected,
+                    "ns={elapsed}, active={active}"
+                );
+            }
+        }
+        X2_TEST_ELAPSED.with(|clock| clock.set(None));
+    }
+
+    #[test]
+    fn stamped_first_open_reprepare_recovery_and_late_generation() {
+        use super::{kirin_hypha_set_host_component_activation_stamp as stamp, X2_TEST_ELAPSED};
+        let mut old = synthetic_engine();
+        let mut new = synthetic_engine();
+        let mut open = synthetic_engine();
+        let mut rebuilt = synthetic_engine();
+        X2_TEST_ELAPSED.with(|clock| clock.set(Some(10)));
+        unsafe {
+            // Restored OFF that really predates first creation; no UTC/epoch underflow.
+            stamp(&mut open, false, 2, 200_000_000, true);
+            assert_eq!(kirin_hypha_get_signal_state(&mut open), 2);
+            stamp(&mut open, true, 3, 0, false);
+            assert_eq!(kirin_hypha_get_signal_state(&mut open), 0);
+            // Short OFF crossing a replacement is still short. A real true
+            // edge starts a new generation, and cannot be undone by old OFF.
+            stamp(&mut old, false, 8, 0, false);
+            stamp(&mut new, false, 8, 199_999_999, true);
+            assert_eq!(kirin_hypha_get_signal_state(&mut new), 0);
+            stamp(&mut new, true, 9, 0, false);
+            X2_TEST_ELAPSED.with(|clock| clock.set(Some(600_000_000)));
+            stamp(&mut old, false, 8, 600_000_000, false);
+            stamp(&mut new, false, 8, 600_000_000, true);
+            assert_eq!(kirin_hypha_get_signal_state(&mut old), 2);
+            assert_eq!(kirin_hypha_get_signal_state(&mut new), 0);
+            // Continuous OFF restored with the same age on a separate fresh handle.
+            X2_TEST_ELAPSED.with(|clock| clock.set(Some(10)));
+            stamp(&mut rebuilt, false, 8, 200_000_000, true);
+            assert_eq!(kirin_hypha_get_signal_state(&mut rebuilt), 2);
+            // Explicit audio bypass is still an immediate RT store, even when fresh.
+            kirin_hypha_set_signal_state(&mut new, 2);
+            assert_eq!(kirin_hypha_get_signal_state(&mut new), 2);
+            kirin_hypha_set_signal_state(&mut new, 1);
+            assert_eq!(kirin_hypha_get_signal_state(&mut new), 1);
+        }
+        X2_TEST_ELAPSED.with(|clock| clock.set(None));
     }
 
     #[test]

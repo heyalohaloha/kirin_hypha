@@ -53,7 +53,7 @@ bool KirinHyphaProcessorBase::liveCompareNeedsService() const noexcept
 {
     const juce::ScopedTryLock ownership (handleLock);
     if (! ownership.isLocked()) return true; // re-prepare owns the storage; keep the next tick
-    const auto* publisher = liveCompare.ring.control();
+    const auto publisher = liveCompare.ring.borrowControl();
    #ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
     if (afterLiveCompareServiceReadForTest) afterLiveCompareServiceReadForTest();
    #endif
@@ -313,7 +313,7 @@ bool KirinHyphaProcessorBase::approveLiveBlindMatch (std::uint64_t generation)
 
 LiveBlindStatus KirinHyphaProcessorBase::liveBlindStatus() const
 {
-    LiveBlindStatus status { liveCompare.blindStage, liveCompare.blind.view(), liveCompare.blindWaiting,
+    LiveBlindStatus status { liveCompare.blindStage, liveCompare.blind.view (liveCompare.blindAnswerPosition()), liveCompare.blindWaiting,
                             liveCompare.blindPlan.lowerPostGainDb, liveCompare.blindPreparation };
     status.candidate = candidateCompareActive();
     status.candidateBypassed = candidateBypassed();
@@ -328,9 +328,9 @@ LiveBlindStatus KirinHyphaProcessorBase::liveBlindStatus() const
     status.prolongedWait = state.prolongedWait || status.signalWait;
     status.observation = state.observation;
     status.contentHeld = state.contentHeld;
-    status.contentUnmeasured = state.contentUnmeasured;
+    status.contentUnmeasured = state.contentUnmeasured || (status.trial.answerPosition.moving && !status.trial.revealed);
     status.contentNotRemeasured = state.contentNotRemeasured;
-    status.contentUnapplied = state.contentUnapplied;
+    status.contentUnapplied = state.contentUnapplied || status.trial.needsRelisten;
     status.contentLagFrames = state.contentJumpLagFrames;
     status.contentNoticeMs = liveCompare.blindContentNoticeMs;
     // A notice standing since before this trial still has its amount for RESULT; one that begins after
@@ -379,7 +379,7 @@ bool KirinHyphaProcessorBase::selectLiveBlind (int stimulus)
 {
     return liveCompare.authority.permitted() && liveCompare.blindStage == BlindStage::active
         && currentBlindReceipt (liveCompare)
-        && liveCompare.blind.select (stimulus);
+        && liveCompare.blind.select (stimulus, liveCompare.blindAnswerPosition());
 }
 
 bool KirinHyphaProcessorBase::revealLiveBlind()
@@ -387,7 +387,7 @@ bool KirinHyphaProcessorBase::revealLiveBlind()
     if (! liveCompare.authority.permitted() || liveCompare.blindStage != BlindStage::active
         || ! currentBlindReceipt (liveCompare)) return false;
     const auto notice = liveBlindStatus().contentNoticeMs;
-    if (! liveCompare.blind.reveal()) return false;
+    if (! liveCompare.blind.reveal (liveCompare.blindAnswerPosition())) return false;
     liveCompare.blindContentNoticeMs = notice; // RESULT keeps the estimate it was revealed with
     return true;
 }

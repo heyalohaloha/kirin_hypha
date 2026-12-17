@@ -242,10 +242,10 @@ void verifyWaitingNoticeIsNeverCut()
             return std::pair { text, text_style::shownWidth (font, text) };
         };
         const auto whole = shown (2000);
-        KIRIN_LU_FACE_REQUIRE (whole.first == record_ui::wavWaiting);
-        KIRIN_LU_FACE_REQUIRE (shown (juce::roundToInt (std::ceil (whole.second))).first == record_ui::wavWaiting);
+        KIRIN_LU_FACE_REQUIRE (whole.first == record_ui::wavWaiting && shown (juce::roundToInt (std::ceil (whole.second))).first == whole.first);
         const auto cut = shown (juce::roundToInt (whole.second * 0.45f));
-        KIRIN_LU_FACE_REQUIRE (cut.first == record_ui::wavWaitingShort);
+        KIRIN_LU_FACE_REQUIRE (cut.first == record_ui::wavWaitingShort && i18n::tr (cut.first)
+            == juce::String::fromUTF8 (language == i18n::Language::english ? u8"Audio pending" : u8"音源待ち"));
         // The row the layout keeps for it, without the space around it (leastWidth).
         const auto least = footer_notice_font::leastWidth (context, record_ui::wavWaiting) - 10;
         KIRIN_LU_FACE_REQUIRE (shown (least).first == record_ui::wavWaitingShort && shown (least).second <= static_cast<float> (least));

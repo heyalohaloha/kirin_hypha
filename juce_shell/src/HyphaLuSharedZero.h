@@ -1,4 +1,5 @@
 #pragma once
+#include "HyphaSharedReferenceSongLabel.h"
 
 #include "HyphaLuNeedle.h"
 #include "HyphaUiPreferences.h"
@@ -72,10 +73,8 @@ public:
             + milli (ready ? facts.zeroLufs : nan) + " " + milli (ready ? facts.playedOffsetLu : nan) + " "
             + milli (facts.readable ? facts.band.lowLufs : nan) + " "
             + milli (facts.readable ? facts.band.highLufs : nan) + "\n";
-        // The whole file stays within the atomic writer's 256 bytes: a long name is cut for sharing.
-        auto name = facts.readable ? facts.song.replaceCharacters ("\r\n", "  ") : juce::String();
-        while (name.isNotEmpty() && text.getNumBytesAsUTF8() + name.getNumBytesAsUTF8() + 1 > maxBytes)
-            name = name.dropLastCharacters (1);
+        const int nameBytes = maxBytes - text.getNumBytesAsUTF8() - 1;
+        const auto name = facts.readable ? reference_ui::sharedReferenceSongLabel (facts.song, nameBytes) : juce::String();
         return text + name + "\n";
     }
 

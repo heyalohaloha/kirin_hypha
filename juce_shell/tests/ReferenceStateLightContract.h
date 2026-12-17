@@ -237,7 +237,7 @@ inline void verifyAccess (juce::Component& root, observatory::View& shell, int w
     panel.setOwned (true);
     verifyState ("owned-waiting", true, true);
     expect (!panel.getDescription().contains ("License not confirmed")
-                && panel.getDescription().contains ("Saved Reference presets"), "recognized ownership restores delivery guidance");
+                && panel.getDescription().contains ("Saved Reference sets"), "recognized ownership restores delivery guidance");
     panel.setOwned (false);
     verifyState ("unowned-restored", false, false);
     expect (panel.getDescription() == discovery && aboutCommands == 1 && recheckCommands == 1,

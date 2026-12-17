@@ -23,6 +23,8 @@ juce::String resultNote (const live_compare::LiveBlindStatus& current)
         note = (current.trial.usedPostFallback ? note + " / " : juce::String())
             + (current.candidate ? "Audio estimate: A may have been " : "Audio estimate: PRE may have been ")
             + juce::String (std::fabs (current.contentNoticeMs), 2) + " ms off";
+    if (current.trial.timingNotRelistened)
+        note += (note.isNotEmpty() ? juce::String (" / ") : juce::String()) + "Heard before re-listening at the confirmed timing";
     return note;
 }
 
@@ -35,7 +37,7 @@ blind_ui::Screen screenFor (const live_compare::LiveBlindStatus& current, bool p
     const bool finishing = current.stage == Stage::finishing;
     const bool failed = current.stage == Stage::failed;
     const bool stopped = current.stage == Stage::invalidated || current.trial.invalidated;
-    const auto guidance = live_compare_ui::blindRecovery (current, stopped);
+    const auto guidance = live_compare_ui::blindRecovery (current, stopped, revealed && !playing);
     // INV-LC10: after REVEAL a standing content notice gives way to RESULT, which states its amount.
     const bool noticeOnly = ! stopped && current.contentHeld
         && juce::String (guidance.instruction) == live_compare_ui::chainDelayNotice();
@@ -76,7 +78,8 @@ blind_ui::Screen screenFor (const live_compare::LiveBlindStatus& current, bool p
     else if (revealed)
         instruction = "Sources revealed; keep comparing";
     else if (live)
-        instruction = current.trial.played == 3 ? "Reveal the sources when ready" : "Try both sources while playing";
+        instruction = current.trial.played == 3 && current.trial.creditCoherent && !current.trial.needsRelisten
+            ? "Reveal the sources when ready" : "Try both sources while playing";
     else
         instruction = "";
     if (const auto note = revealed ? resultNote (current) : juce::String(); note.isNotEmpty())
@@ -99,7 +102,7 @@ blind_ui::Screen screenFor (const live_compare::LiveBlindStatus& current, bool p
     // The rise on END is named before anything else (INV-LC14).
     if (live && !revealed && repeatingAudio)
     {
-        screen.trialNotice = "Repeated audio: checked per block";
+        screen.trialNotice = "Repeated audio: position checked each time";
         if (! (returnDb > 0.05)) screen.detail = screen.trialNotice;
     }
     // INV-LC28: the same words for both sources; PRE kept playing at its clock position. A lowered
@@ -133,7 +136,8 @@ blind_ui::Screen screenFor (const live_compare::LiveBlindStatus& current, bool p
     screen.sourcesShown = live || (! screen.guidanceShown && (current.stage == Stage::preparing || current.stage == Stage::settling));
     screen.audible = current.trial.selected; // selected button, not an audio receipt
     screen.revealShown = live && ! revealed;
-    screen.revealEnabled = current.trial.played == 3 && (! guess.asked || guess.answer == 1 || guess.answer == 2);
+    screen.revealEnabled = current.trial.played == 3 && current.trial.creditCoherent && !current.trial.needsRelisten
+        && (! guess.asked || guess.answer == 1 || guess.answer == 2);
     if (guess.asked) screen.revealTitle = "Reveal the sources after choosing an answer";
     // Keep an earned REVEAL reachable; ALIGN OFF only replaces an unavailable action.
     screen.alignOffShown = !failed && !stopped && !finishing && current.prolongedWait
@@ -148,7 +152,7 @@ blind_ui::Screen screenFor (const live_compare::LiveBlindStatus& current, bool p
     if (guess.asked && live && (! revealed || guess.answer != 0))
     {
         screen.guessShown = true;
-        screen.guessOpen = ! revealed;
+        screen.guessOpen = !revealed && current.trial.creditCoherent && !current.trial.needsRelisten;
         screen.guessAnswer = guess.answer;
         screen.guessQuestion = current.candidate ? "Which one is B?" : "Which one is POST?";
         screen.guessRight = revealed && guess.answer == sourceOfB (current.trial);
@@ -166,9 +170,14 @@ Component::Component() : blind_ui::ScreenComponent ("live-blind"), preferences (
     {
         if (memory->activeRounds > 1) { choosePreference (source); return; }
         if (! screen().guessOpen || (source != 1 && source != 2)) return;  // the answer is fixed at REVEAL
+        const auto fresh = onPreferenceStatus ? onPreferenceStatus() : current;
+        if (fresh.stage != Stage::active || fresh.generation != current.generation || fresh.trial.epoch != current.trial.epoch
+            || fresh.trial.revealed || fresh.trial.invalidated || !fresh.trial.creditCoherent || fresh.trial.needsRelisten
+            || !(fresh.trial.answerPosition == current.trial.answerPosition)) return;
         memory->answer = source;
-        memory->answerGeneration = current.generation;
-        memory->answerEpoch = current.trial.epoch;
+        memory->answerGeneration = fresh.generation;
+        memory->answerEpoch = fresh.trial.epoch;
+        memory->answerPosition = fresh.trial.answerPosition;
         show();
     };
     onRounds = [this] (int value) {
@@ -228,9 +237,10 @@ void Component::show()
         displayed.trial.usedPostFallback |= memory->preferenceFallback;
         displayed.trial.fallbackForTiming |= memory->preferenceTimingFallback;
         displayed.trial.fallbackForCeiling |= memory->preferenceCeilingFallback;
+        displayed.trial.timingNotRelistened |= memory->preferenceTimingNotRelistened;
         displayed.contentNoticeMs = shownContentNoticeMs();
     }
-    auto next = screenFor (displayed, playing, actualPost, repeating, { memory->activeRounds <= 1 && guessOn, memory->answer });
+    auto next = screenFor (displayed, playing, actualPost, repeating, { memory->activeRounds <= 1 && guessOn, memory->guessAt (displayed) });
     if (memory->activeRounds != 0) decoratePreference (next);
     setScreen (next);
 }
@@ -241,7 +251,7 @@ blind_image::Facts Component::resultFacts() const
     facts.candidate = current.candidate;
     facts.firstPre = current.trial.firstPre;
     facts.selected = current.trial.selected;
-    facts.guess = guessOn && current.trial.revealed ? memory->answer : 0;
+    facts.guess = guessOn && current.trial.revealed ? memory->guessAt (current) : 0;
     facts.loweredDb = actualPost > 0.0f ? -20.0 * std::log10 (actualPost) : 0.0;
     auto noted = current;
     if (memory->activeRounds != 0 && current.trial.revealed && memory->preference.phase() == blind_preference::Phase::revealed) {
@@ -249,6 +259,7 @@ blind_image::Facts Component::resultFacts() const
         noted.trial.usedPostFallback |= memory->preferenceFallback;
         noted.trial.fallbackForTiming |= memory->preferenceTimingFallback;
         noted.trial.fallbackForCeiling |= memory->preferenceCeilingFallback;
+        noted.trial.timingNotRelistened |= memory->preferenceTimingNotRelistened;
         noted.contentNoticeMs = shownContentNoticeMs();
     }
     facts.note = resultNote (noted);
@@ -324,10 +335,12 @@ void Component::chooseImageFile()
     });
 }
 
-bool Component::imageOpeningStands (std::uint32_t opening) const noexcept
+bool Component::imageOpeningStands (std::uint32_t opening) const
 {
     return sheet->isVisible() && opening == imageOpening
-        && (! imageHeld || memory->holds (current.generation, current.trial.epoch));
+        && current.stage == Stage::active && current.trial.revealed && ! current.trial.invalidated
+        && (! imageHeld || memory->holds (current.generation, current.trial.epoch))
+        && (! onResultOwner || onResultOwner (current.generation, current.trial.epoch));
 }
 
 std::function<bool (const juce::File&)> Component::imageSave()
@@ -361,8 +374,20 @@ juce::File Component::imageSaveInitialDirectory() const
 bool Component::saveImageTo (const juce::File& file)
 {
     // Made on the message thread from the frozen RESULT; the audio is never touched.
-    if (! imageOpeningStands (imageOpening)) return false;
-    const auto saved = capture::writePng (blind_image::renderShared (sheet->facts()), file);
+    const auto opening = imageOpening;
+    const auto generation = current.generation;
+    const auto epoch = current.trial.epoch;
+    const auto stillOwned = [this, opening, generation, epoch]
+    {
+        return current.generation == generation && current.trial.epoch == epoch && imageOpeningStands (opening);
+    };
+    if (! stillOwned()) return false;
+    const auto saved = capture::writePng (blind_image::renderShared (sheet->facts()), file, stillOwned);
+    if (saved == capture::PngSave::retired)
+    {
+        setActionNotice ("Image not saved");
+        return false;
+    }
     if (saved != capture::PngSave::saved)
     {
         sheet->setReason (saved == capture::PngSave::notMade ? "The image could not be made; try again"

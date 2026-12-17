@@ -11,7 +11,7 @@ namespace hypha::shortcuts
 {
 enum class Command
 {
-    showLevel, showTime, showFrequency, showSpace, showReference,
+    showLevel, showTime, showFrequency, showSpace, showMeasure, showReference,
     showAbsolute, showDelta,
     previousTimePage, nextTimePage,
     startListen, listenPre, listenPost, matchListen, chooseFollow, endListen,
@@ -64,6 +64,7 @@ inline constexpr Binding bindings[] {
     { C::showTime,              S::everywhere,       '2', true,  "TIME" },
     { C::showFrequency,         S::everywhere,       '3', true,  "FREQ", true },
     { C::showSpace,             S::everywhere,       '4', true,  "SPACE" },
+    { C::showMeasure,           S::everywhere,       '5', false, "MEASURE", true },
     { C::showReference,         S::everywhere,       '5', true,  "REFERENCE", true },
     { C::showAbsolute,          S::everywhere,       'Z', false, "ABSOLUTE" },
     { C::showDelta,             S::everywhere,       'Z', true,  "DELTA", true },
@@ -121,6 +122,7 @@ inline constexpr Control controls[] {
     { "observatory-time", C::showTime },
     { "observatory-frequency", C::showFrequency },
     { "observatory-space", C::showSpace },
+    { "observatory-measure", C::showMeasure },
     { "observatory-reference", C::showReference },
     { "observatory-target", C::showAbsolute },
     { "observatory-delta", C::showDelta },
@@ -138,7 +140,6 @@ inline constexpr Control controls[] {
     { "time-page-cycle", C::previousTimePage },
     { "time-page-history", C::previousTimePage },
     { "time-page-run", C::previousTimePage },
-    { "time-page-drum", C::previousTimePage },
     { "time-page-sharp", C::previousTimePage },
     { "time-page-live", C::previousTimePage },
     { "reference-a", C::referenceA },

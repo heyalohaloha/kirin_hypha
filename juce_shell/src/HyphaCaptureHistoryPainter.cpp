@@ -5,6 +5,8 @@
 
 #include "HyphaChainActionPainter.h"
 #include "HyphaChannelClipText.h"
+#include "HyphaDisplayNumber.h"
+#include "HyphaLevelValueText.h"
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaTextStyle.h"
 #include "HyphaTheme.h"
@@ -42,20 +44,22 @@ void paintCurrentLoudness (juce::Graphics& g,
                            juce::Rectangle<float> plot,
                            const std::vector<KirinMeterHistoryEntry>& history,
                            bool delta,
-                           bool held,
+                           bool held, bool suppressLiveValue,
                            presentation::Context presentation)
 {
     if (history.empty())
         return;
     const auto value = history.back().lufs_m.mean;
-    if (! std::isfinite (value))
+    const auto hidden = suppressLiveValue && ! held;
+    if (! hidden && ! std::isfinite (value))
         return;
-    const auto y = yForLoudness (plot, value, delta);
+    const auto y = hidden ? plot.getY() + 10.0f : yForLoudness (plot, value, delta);
     const auto inspection = plot.getWidth() >= 650.0f;
     const auto belowFloor = ! delta && value < absoluteLoudnessMinimum;
-    const auto valueText = belowFloor
+    const auto displayValue = delta ? observatory::level_value_text::levelDeltaDisplayValue (value) : value;
+    const auto valueText = hidden ? juce::String ("---") : belowFloor
         ? juce::String ("< -36")
-        : (delta && value >= 0.0 ? "+" : "") + juce::String (value, 1);
+        : observatory::level_value_text::valueText (displayValue, 1, delta);
     const auto text = juce::String (held ? "HOLD  " : "NOW  ") + valueText;
     const auto font = monoFont (presentation, typography::TextRole::readout,
                                typography::Composition::visualization);
@@ -80,7 +84,7 @@ void paintCurrentLoudness (juce::Graphics& g,
 
 juce::String relativeTimeText (double seconds)
 {
-    return seconds < 0.05 ? "NOW" : "-" + juce::String (seconds, 1) + " S";
+    return seconds < 0.05 ? "NOW" : display_number::withMinus ("-" + juce::String (seconds, 1)) + " s";
 }
 
 juce::String measuredText (double value, bool delta = false)
@@ -305,7 +309,8 @@ void paint (juce::Graphics& g,
             const KirinChainSnapshot* chain,
             const std::vector<KirinChainPoint>* chainPoints,
             chain_action::GeometryCache* chainCache,
-            const KirinChainPoint* selectedChain)
+            const KirinChainPoint* selectedChain,
+            bool suppressLiveValue)
 {
     surface_material::paintPanel (g, area.toFloat(), 0.62f);
     main_frame::paint (g, area.toFloat()); // Keep LEVEL's recessed shadow above its glass fill.
@@ -320,7 +325,7 @@ void paint (juce::Graphics& g,
     auto loudnessLegend = meanings.removeFromLeft (delta ? meanings.getWidth() : meanings.getWidth() / 2);
     const auto axisEnd = history.empty() ? 0u : history.back().last_observed_frames;
     const auto chainView = chain_action::View { chain, chainPoints, axisEnd };
-    text_style::drawText (g, delta ? "M / POST - PRE / 60 S"
+    text_style::drawText (g, delta ? "M / POST - PRE / 60 s"
                       : chainView.visible() ? "CHAIN ACTION / PRE TO POST M"
                                             : "M / momentary LUFS",
                 loudnessLegend, juce::Justification::centredLeft);
@@ -352,12 +357,12 @@ void paint (juce::Graphics& g,
         detail = chainDetail (*selectedChain, layout.legend.getWidth() >= 700);
     else if (peakSummary.available && ! peakSummary.eventIndices.empty())
     {
-        detail = "60 S MAX TP " + history_inspection::peakText (peakSummary.windowMaximumDbtp) + " dBTP"
+        detail = "60 s MAX TP " + history_inspection::peakText (peakSummary.windowMaximumDbtp) + " dBTP"
                + " @ " + relativeTimeText (peakSummary.secondsBeforeEnd);
     }
     else
-        detail = delta ? juce::String ("M / 60 S AUDIO")
-                       : juce::String ("TP ") + emDash() + " / 60 S AUDIO";
+        detail = delta ? juce::String ("M / 60 s AUDIO")
+                       : juce::String ("TP ") + emDash() + " / 60 s AUDIO";
     if (contextFact.isNotEmpty())
         detail = contextFact + "   |   " + detail;
     text_style::drawText (g, detail, legend, juce::Justification::centredLeft);
@@ -443,7 +448,7 @@ void paint (juce::Graphics& g,
         paintClipPips (g, loudnessPlot, history, axis, sampleRate, meter);
     }
     paintCurrentLoudness (g, loudnessPlot, history, delta,
-                          contextFact == "HOLD", presentation);
+                          contextFact == "HOLD", suppressLiveValue, presentation);
     g.setColour (COL_MUTED.withAlpha (0.64f));
     g.setFont (monoFont (presentation, typography::TextRole::historyAxis,
                          typography::Composition::visualization));

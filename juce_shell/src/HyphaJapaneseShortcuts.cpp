@@ -9,7 +9,7 @@ const Entry entries[] = {
     { "Press Return to edit the PRE name", u8"Returnを押してPREの名前を編集します" },
     { "LISTEN is not active", u8"LISTENが有効ではありません" },
     { "MATCH first", u8"先にMATCHしてください" },
-    { "Reset Meter Session?", u8"Meter Sessionをリセットしますか" },
+    { "Reset Meter Session?", u8"メーターの集計をリセットしますか" },
     { "Available in POST", u8"POSTで使用できます" },
     { "Close KEYS", u8"KEYSを閉じます" },
     { "Available in REFERENCE", u8"REFERENCEで使えます" },

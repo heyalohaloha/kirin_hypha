@@ -339,6 +339,15 @@ void drawWrapped (juce::Graphics& graphics, const juce::String& text,
 }
 
 template <typename Area>
+void drawMeasuredText (juce::Graphics& graphics, const juce::String& text, Area area,
+                       const juce::Font& measured, juce::Justification justification)
+{
+    // The measured font already has this height. Do not choose another face or shape it again.
+    graphics.setFont (minimumLabelFont (measured, measured.getHeight()));
+    graphics.drawText (drawn (text, area.toFloat()), area, justification, false);
+}
+
+template <typename Area>
 void drawShown (juce::Graphics& graphics, const juce::String& text, Area area,
                 juce::Justification justification, bool useEllipsesIfTooLong,
                 LabelPolicy policy = LabelPolicy::localized)
@@ -382,10 +391,10 @@ void drawEllipsized (juce::Graphics& graphics, const juce::String& text,
 }
 
 void drawEllipsizedKeepingVersion (juce::Graphics& graphics, const juce::String& text,
-                                   juce::Rectangle<int> area, juce::Justification justification)
+                                   juce::Rectangle<int> area, juce::Justification justification, LabelPolicy policy)
 {
     if (area.isEmpty() || text.isEmpty()) return;
-    const auto shown = shownText (text);
+    const auto shown = shownText (text, policy);
     const ShownFont font (graphics, shown);
     graphics.drawText (drawn (ellipsizedKeepingVersion (shown, graphics.getCurrentFont(),
                                                         static_cast<float> (area.getWidth())), area.toFloat()),
@@ -421,6 +430,14 @@ void drawText (juce::Graphics& graphics, const juce::String& text, juce::Rectang
 {
     drawShown (graphics, text, area, justification, useEllipsesIfTooLong, policy);
 }
+
+void drawMeasured (juce::Graphics& graphics, const juce::String& text, juce::Rectangle<int> area,
+                   const juce::Font& font, juce::Justification justification)
+{ drawMeasuredText (graphics, text, area, font, justification); }
+
+void drawMeasured (juce::Graphics& graphics, const juce::String& text, juce::Rectangle<float> area,
+                   const juce::Font& font, juce::Justification justification)
+{ drawMeasuredText (graphics, text, area, font, justification); }
 
 void drawText (juce::Graphics& graphics, const juce::String& text, int x, int y, int width,
                int height, juce::Justification justification, bool useEllipsesIfTooLong)

@@ -3,6 +3,12 @@
 use super::keep_preparation::KeepFailure;
 use super::*;
 
+#[path = "keep_phase_cell.rs"]
+mod phase_cell;
+#[path = "keep_phase_observer.rs"]
+mod phase_observer;
+pub(crate) use phase_cell::KeepPhaseCell;
+
 /// B-102: keep の解決本体（`keep()` と broadcast 受信 closure が共有する単一実装）。
 /// POST単独 Record を作らないため、ここでは RecordStateMachine を Record にしない。
 /// double-keep guard → select_target_pre → reservation → write_pending の順で arming し、
@@ -26,12 +32,17 @@ pub(crate) fn resolve_and_enter_keep(
     // use the one-shot action channel below (R-28 without stale UI state).
     record_error_message: &Arc<RwLock<Option<String>>>,
     keep_action_notice: &Arc<RwLock<Option<String>>>,
-    keep_phase: &Arc<AtomicU8>,
+    keep_phase: &Arc<KeepPhaseCell>,
     keep_phase_generation_started_at_ms: &Arc<AtomicI64>,
     keep_record_generation: &Arc<AtomicU64>,
     started_at_position_samples: Option<i64>,
     capture_generation: Option<&CaptureGeneration>,
+    is_originating_all_keep: bool,
 ) -> bool {
+    // Shared by direct Keep and incoming All Keep, including an older peer.
+    if !kirin_measure::NEW_KEEP_STARTS_ENABLED {
+        return false;
+    }
     // B-071 double-keep guard: 既に Record 中なら no-op（既存 linkage 温存）。
     if record_sm.is_recording() {
         return false;
@@ -224,17 +235,22 @@ pub(crate) fn resolve_and_enter_keep(
             ) {
                 return false;
             }
-        } else if let Err(error) = spawn_keep_phase_observer(
-            base.clone(),
-            generation.capture_generation_id.clone(),
-            generation.started_at_ms,
-            Arc::clone(keep_control),
-            Arc::clone(keep_phase),
-            Arc::clone(keep_phase_generation_started_at_ms),
-        ) {
-            keep_phase.store(KIRIN_KEEP_PHASE_IDLE, Ordering::Release);
-            KeepFailure::WorkerUnavailable.report(keep_action_notice, "observer dispatch", &error);
-            return false;
+        } else if !is_originating_all_keep {
+            if let Err(error) = phase_observer::spawn_keep_phase_observer(
+                base.clone(),
+                project_hash.to_owned(),
+                post_iid.to_owned(),
+                generation.clone(),
+                Arc::clone(keep_phase),
+            ) {
+                keep_phase.store(KIRIN_KEEP_PHASE_IDLE, Ordering::Release);
+                KeepFailure::WorkerUnavailable.report(
+                    keep_action_notice,
+                    "observer dispatch",
+                    &error,
+                );
+                return false;
+            }
         }
         true
     } else {
@@ -252,59 +268,6 @@ pub(crate) fn resolve_and_enter_keep(
         keep_record_generation.store(0, Ordering::Release);
         false
     }
-}
-
-fn spawn_keep_phase_observer(
-    base: std::path::PathBuf,
-    capture_generation_id: String,
-    generation_started_at_ms: i64,
-    control: Arc<Mutex<()>>,
-    phase: Arc<AtomicU8>,
-    phase_generation: Arc<AtomicI64>,
-) -> std::io::Result<()> {
-    std::thread::Builder::new()
-        .name("hypha-arm-observer".to_string())
-        .spawn(move || {
-            let deadline =
-                Instant::now() + kirin_measure::capture_contract::CAPTURE_PRODUCER_READY_LIMIT;
-            loop {
-                if phase_generation.load(Ordering::Acquire) != generation_started_at_ms {
-                    return;
-                }
-                if kirin_measure::read_active_generation(&base)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|active| {
-                        active.capture_generation_id == capture_generation_id
-                            && active.started_at_ms == generation_started_at_ms
-                    })
-                {
-                    super::keep_preparation::with_current_generation(
-                        &control,
-                        &phase_generation,
-                        generation_started_at_ms,
-                        || phase.store(KIRIN_KEEP_PHASE_ARMED, Ordering::Release),
-                    );
-                    return;
-                }
-                let terminal = kirin_measure::read_generation_terminal(
-                    &base,
-                    &capture_generation_id,
-                    generation_started_at_ms,
-                );
-                if terminal.ok().flatten().is_some() || Instant::now() >= deadline {
-                    super::keep_preparation::with_current_generation(
-                        &control,
-                        &phase_generation,
-                        generation_started_at_ms,
-                        || phase.store(KIRIN_KEEP_PHASE_IDLE, Ordering::Release),
-                    );
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        })
-        .map(|_| ())
 }
 
 #[cfg(test)]

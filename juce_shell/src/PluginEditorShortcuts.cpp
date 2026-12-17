@@ -1,10 +1,21 @@
 #include "PluginEditor.h"
 
+#if JUCE_WINDOWS
+ #ifndef WIN32_LEAN_AND_MEAN
+  #define WIN32_LEAN_AND_MEAN
+ #endif
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#endif
+
 // The keys of this window: where a press goes, and what the window does with focus. The window has the
 // keys once it has been clicked, and gives them up as any window does. Keys it does not use go back to
 // the host, which also means a key the host takes first never arrives here.
 void KirinHyphaEditor::configureShortcuts()
 {
+    hypha::owned_popup::registry().addEditor (*this);
     keysPanel.onClose = [this] { closeKeysList(); };
     scaleRoot.addChildComponent (keysPanel);
 }
@@ -38,6 +49,9 @@ hypha::shortcuts::Context KirinHyphaEditor::shortcutContext() const
 
 bool KirinHyphaEditor::keyPressed (const juce::KeyPress& key)
 {
+    const auto* const focused = juce::Component::getCurrentlyFocusedComponent();
+    if (watchWindowId != 0 && isShowing() && (focused == this || (focused != nullptr && isParentOf (focused))))
+        { noteWatchLocalAction(); processorRef.touchWatchWindow (watchWindowId); }
     if (offeredEscape.nativeCopy (key)) return true;
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (matchChoicePopup.isVisible() && key.isKeyCode (juce::KeyPress::escapeKey))
@@ -69,12 +83,19 @@ bool KirinHyphaEditor::kirinHostKeyOffered (const juce::KeyPress& key, bool isKe
     {
         auto* peer = getPeer();
         if (! isShowing() || peer == nullptr) return false;
-        // Under a menu or a question the press goes to that layer's own window, and the host gets it
-        // back only when that layer did not use it.
+        // Only this editor's own layer may accept a host-offered Escape. An unrelated
+        // or unowned modal is not a reason to send the key to another peer.
         if (auto* modal = juce::Component::getCurrentlyModalComponent())
         {
-            auto* modalPeer = modal->getPeer();
-            return modalPeer != nullptr && modalPeer->handleKeyPress (press);
+            auto& popups = hypha::owned_popup::registry();
+            if (popups.childOf (*this, *modal))
+            {
+                auto* modalPeer = modal->getPeer();
+                return modalPeer != nullptr && modalPeer->handleKeyPress (press);
+            }
+            // A desktop popup or its submenu can share a host peer; ask the exact identified
+            // menu, not whichever component that peer has focused.
+            return popups.owns (*this, *modal, hypha::owned_popup::active) && modal->keyPressed (press);
         }
         auto* focused = juce::Component::getCurrentlyFocusedComponent();
         return focused == this || isParentOf (focused) ? peer->handleKeyPress (press) : keyPressed (press);
@@ -93,23 +114,21 @@ bool KirinHyphaEditor::keyStateChanged (bool isKeyDown)
             offeredEscape.clear();
     }
    #if JUCE_WINDOWS
+    const auto listening = shortcutsListening();
+    const auto winKeyDown = listening && ((GetAsyncKeyState (VK_LWIN) & 0x8000) != 0
+                                       || (GetAsyncKeyState (VK_RWIN) & 0x8000) != 0);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
-    if (isKeyDown && juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::escapeKey)
-        && (matchChoicePopup.isVisible() || (liveBlindView.imageSheetOpen()
-            && juce::Component::getNumCurrentlyModalComponents() == 0)))
-        return true;
+    const bool escapeLayer = matchChoicePopup.isVisible() || (liveBlindView.imageSheetOpen()
+        && juce::Component::getNumCurrentlyModalComponents() == 0);
+   #else
+    constexpr bool escapeLayer = false;
    #endif
-    // The key press comes with the WM_CHAR after this WM_KEYDOWN, which the host is sent unless it is
-    // used here. A key the window will use must not reach the host as well.
-    if (isKeyDown && shortcutsListening())
-    {
-        const auto context = shortcutContext();
-        const auto mods = juce::ModifierKeys::currentModifiers.withoutMouseButtons();
-        for (const auto& binding : hypha::shortcuts::table::bindings)
-            if (juce::KeyPress::isKeyCurrentlyDown (binding.key)
-                && hypha::shortcuts::resolve (hypha::shortcuts::normalise (juce::KeyPress (binding.key, mods, 0)), context).assigned)
-                return true;
-    }
+    // Let the host see uncertain pre-character events. The actual KeyPress handler
+    // still routes a known Hypha key or closes an editor-owned Escape layer.
+    return heldShortcutKeys.claimWindowsKeyDown (
+        isKeyDown, listening, isKeyDown && listening ? shortcutContext() : hypha::shortcuts::Context {},
+        juce::ModifierKeys::currentModifiers.withoutMouseButtons(),
+        [] (int key) { return juce::KeyPress::isKeyCurrentlyDown (key); }, escapeLayer, winKeyDown);
    #endif
     return false;
 }
@@ -117,8 +136,10 @@ bool KirinHyphaEditor::keyStateChanged (bool isKeyDown)
 // A click in the window gives it the keys, on a meter as on a button. A control does not keep them:
 // Return and the keypad's Enter stay the host's until someone chooses a control with Tab. A text field
 // and a graph that moves with the arrow keys do keep them.
-void KirinHyphaEditor::mouseDown (const juce::MouseEvent&)
+void KirinHyphaEditor::mouseDown (const juce::MouseEvent& event)
 {
+    if (watchWindowId != 0 && isShowing() && (event.originalComponent == this || (event.originalComponent != nullptr && isParentOf (event.originalComponent))))
+        { noteWatchLocalAction(); processorRef.touchWatchWindow (watchWindowId); }
     if (! shortcutsListening()) return;
     auto* focused = juce::Component::getCurrentlyFocusedComponent();
     const bool control = dynamic_cast<juce::Button*> (focused) != nullptr

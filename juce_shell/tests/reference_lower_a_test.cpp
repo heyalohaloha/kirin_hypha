@@ -404,8 +404,8 @@ void testReferenceLowerA (const juce::File& sandbox)
 
     // RETURN を B が鳴っているときに押す：B を止めてから A を上げる。B が出力を持つあいだ、出力は下げた A と B の
     // 音量を超えない（先に上げると B が自分の音量より大きく鳴る）。
-    for (int index = 0; index < 4; ++index) host();
-    require (closeTo (block.getSample (0, 479), songLevel), "B sounds at its own level before RETURN");
+    until ([&] { return sounded && closeTo (block.getSample (0, 479), songLevel); },
+           "B sounds at its own level before RETURN");
     const auto loweredNow = static_cast<float> (aLevel * std::pow (10.0, controller.heldAttenuationDb() / 20.0));
     controller.returnAToNormalLevel();
     require (controller.heldAttenuationDb() == 0.0 && ! controller.auditionHeld(), "RETURN gives up the held amount and the B selection");

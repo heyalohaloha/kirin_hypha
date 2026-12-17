@@ -67,7 +67,7 @@ inline void verifyReferenceVisualComparison()
             check (! control->isVisible() || !view->getBounds().intersects (control->getBounds()), "graphs never cover selectors or A/B/C");
         }
         view->keyPressed (juce::KeyPress (juce::KeyPress::rightKey)); const auto range = view->selectedRange();
-        state.bSelected = true; state.audibleComparisonSlot = 1; component.setState (state);
+        state.bSelected = state.audibleHeard = true; state.audibleComparisonSlot = 1; component.setState (state);
         check (view->selectedRange() == range && audioActions == 0, "view navigation never switches audio and A/B preserves selection");
         juce::Image image (juce::Image::ARGB,component.getWidth(),component.getHeight(),true);
         juce::Graphics g (image); component.paintEntireComponent (g,true);
@@ -76,7 +76,7 @@ inline void verifyReferenceVisualComparison()
         state.blindPhase = reference_ui::BlindPhase::active; component.setState (state);
         check (!view->isVisible() && view->getTitle().isEmpty(), "Blind hides waveform, controls and accessibility identity");
         state.blindPhase = reference_ui::BlindPhase::available; component.setState (state);
-        state.bSelected = false; state.audibleComparisonSlot = 0;
+        state.bSelected = state.audibleHeard = false; state.audibleComparisonSlot = 0;
     }
     const auto saved = state.visualPreferences->get();
     check (saved.valid(), "source-qualified view choice is saved");

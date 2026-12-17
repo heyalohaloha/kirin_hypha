@@ -1,5 +1,7 @@
 #include "PluginProcessor.h"
+#include "HyphaHostBlockGeometry.h"
 #include "ChannelRoles.h"
+#include "kirin_hypha_watch_metadata.h"
 #include "PluginEditor.h"
 #include "HyphaChainClockPolicy.h"
 #include "HyphaLiveCompareClockPolicy.h"
@@ -24,23 +26,32 @@ namespace
     // prepareToPlay allocation bounded at 262144 * numCh * sizeof(float) (≈2 MB stereo).
     // Pathological blocks beyond this ceiling are not reallocated; their frames are counted as
     // oversized drops (B-125 (c) / kirin_hypha_note_oversized_drop) while audio passes through.
-    constexpr int kOversizeHeadroomFrames = 262144;
 } // namespace
 
 void KirinHyphaProcessorBase::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    if (role == Role::Post)
+        playbackIngress.prepare (sampleRate, getTotalNumInputChannels(), samplesPerBlock);
+    prepareEngineForHost (sampleRate, samplesPerBlock);
+}
+
+void KirinHyphaProcessorBase::prepareEngineForHost (double sampleRate, int samplesPerBlock)
+{
+    // A native re-prepare revokes SIGNAL even when Record keeps the same Rust engine.
+   #if defined (KIRIN_HYPHA_U07Q)
+    qualification.invalidate();
+   #endif
+    signalMeasureCallback.invalidateForNativeRelease();
     const int numCh = getTotalNumInputChannels();
     // Pre-allocate the interleave scratch so processBlock never allocates (RT-safe).
     // B-125 (b): prealloc-max — size to max(declared block, kOversizeHeadroomFrames) frames
     // so realistic variable / offline-render blocks above the realtime maximum are absorbed
     // without an audio-thread realloc. This .assign runs in prepareToPlay (non-RT) — allowed.
-    const int   maxFrames = juce::jmax (juce::jmax (0, samplesPerBlock), kOversizeHeadroomFrames);
+    const int   maxFrames = hypha::preparedHostBlockFrames (samplesPerBlock);
     interleaveScratch.assign ((size_t) maxFrames * (size_t) juce::jmax (1, numCh), 0.0f);
     // B-125: cache the prepared capacity so processBlock re-checks against it (the oversized
     // fallback fires only for blocks beyond this) without re-deriving from samplesPerBlock.
     scratchCapacitySamples = interleaveScratch.size();
-    vuLiveTap.prepare (sampleRate, maxFrames);
-    spaceLiveTap.prepare (sampleRate);
     preparePrecisionScratch (maxFrames, numCh);
     const auto roles = kirin::channelRoles (getChannelLayoutOfBus (true, 0));
     const auto liveClock = hypha::live_compare_clock_policy::current (wrapperType, sampleRate);
@@ -51,6 +62,17 @@ void KirinHyphaProcessorBase::prepareToPlay (double sampleRate, int samplesPerBl
     if (nativeHostContext.reaper.needsService()) requestServiceTimer();
     stopLocalBlindCaptureForFormatChange (sampleRate, roles);
     const juce::ScopedLock sl (handleLock);
+    // Neither display tap depends on the maximum block size. During AU playback
+    // let the next input block check the actual position, reset and gap evidence.
+    const bool continuingAu = wrapperType == wrapperType_AudioUnit && ! isNonRealtime()
+        && hyphaHandle != nullptr && ! heldFormat.held && preparedFormat.matches (sampleRate, roles)
+        && lastProcessHadPosition && lastMeasurementTimelineActive.load (std::memory_order_acquire);
+    if (! continuingAu)
+    {
+        vuLiveTap.prepare (sampleRate, maxFrames);
+        spaceLiveTap.prepare (sampleRate);
+    }
+    if (hyphaHandle != nullptr) kirin_hypha_watch_retire_format_observations (hyphaHandle);
     // The estimate and its publication share this non-RT lock: a new epoch cannot expose old PCM.
     if (! preparedFormat.matches (sampleRate, roles))
     {
@@ -139,7 +161,7 @@ void KirinHyphaProcessorBase::prepareToPlay (double sampleRate, int samplesPerBl
         // A recalled Studio Pro session may deliver setActive(false) before prepareToPlay creates
         // the Rust engine. Apply the retained host fact to every fresh handle so an insert that
         // was already OFF at project-open reaches the same ABS state as an explicit live click.
-        kirin_hypha_set_host_component_active (hyphaHandle, hostComponentActive);
+        hostComponentActivation.publish (hyphaHandle, true);
         // Logic stopped-state fix: re-prepare needs a fresh enable, but Logic may not call processBlock until
         // playback. Start a message-thread fallback so Inactive presence/candidates are published
         // even while stopped. If setStateInformation already arrived for this instance, skip the
@@ -177,5 +199,5 @@ void KirinHyphaProcessorBase::applyHeldFormatIfRecordReleased()
     // suspendProcessing() is NOT the alternative here: it makes the host emit an empty buffer,
     // which would mute the user's audio. Blocking briefly keeps A passing (R-12).
     const juce::ScopedLock audioCallback (getCallbackLock());
-    prepareToPlay (sampleRate, blockFrames);
+    prepareEngineForHost (sampleRate, blockFrames); // no ingress join under the callback lock
 }

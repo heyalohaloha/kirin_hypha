@@ -38,8 +38,12 @@ impl KirinHyphaEngine {
         let Ok(mut watch_max) = self.watch_max.lock() else {
             return false;
         };
+        let Ok(published) = self.measure_result.lock() else {
+            return false;
+        };
         self.record_sm.reset_meter_session(&mut session);
-        watch_max.reset();
+        watch_max.reset_excluding(&published);
+        drop(published);
         if let Some(publication) = self.meter_session_publication.as_ref() {
             publication.publish(session.snapshot());
         }
@@ -95,7 +99,8 @@ pub(super) fn to_c_meter_session(snapshot: &MeterSessionSnapshot) -> KirinMeterS
         observed_frames: snapshot.observed_frames,
         sample_rate: snapshot.sample_rate,
         state,
-        reserved: [0; 3],
+        // [0]: a complete observation exists in the current playback run (cleared by pause/resume).
+        reserved: [u8::from(snapshot.continuous_observed_frames > 0), 0, 0],
         lufs_m: opt_f64(snapshot.current.lufs_m),
         lufs_s: opt_f64(snapshot.current.lufs_s),
         lufs_i: opt_f64(snapshot.summary.lufs_i),

@@ -114,7 +114,7 @@ struct SnapshotOwner {
 }
 
 fn read_snapshot_owner(snapshot_path: &Path) -> Option<(PathBuf, SnapshotOwner)> {
-    let bytes = fs::read(snapshot_path).ok()?;
+    let bytes = crate::pair_commit_budget::read(snapshot_path).ok()?;
     let snapshot = serde_json::from_slice::<SnapshotOwner>(&bytes).ok()?;
     let instance_dir = snapshot_path.parent()?.to_path_buf();
     Some((instance_dir, snapshot))
@@ -136,7 +136,7 @@ pub(crate) fn snapshot_owner_is_live(instance_dir: &Path, owner_id: &str) -> boo
 #[cfg(test)]
 pub(crate) fn sweep_released_owner_markers(instance_dir: &Path) -> usize {
     let owner_dir = instance_dir.join(OWNER_DIR);
-    let Ok(entries) = fs::read_dir(&owner_dir) else {
+    let Ok(entries) = crate::pair_commit_budget::read_dir(&owner_dir) else {
         return 0;
     };
 

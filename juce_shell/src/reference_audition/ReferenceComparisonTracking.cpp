@@ -9,13 +9,14 @@ int ReferenceComparisonController::liveWindowBlocks (int slot) const
 
 bool ReferenceComparisonController::pendingAuditionNeedsLevel() const
 {
-    if (preparingCheck() || preparingReference()) return true;
+    if (startView().kind == ReferenceStartIntent::Kind::versionBlind || preparingCheck() || preparingReference()) return true;
     const juce::ScopedLock lock (selectionLock);
     return activePendingIntent.load (std::memory_order_acquire) != 0 && ! pendingAudition.resume;
 }
 
 int ReferenceComparisonController::pendingLiveWindowBlocks() const
 {
+    if (startView().kind == ReferenceStartIntent::Kind::versionBlind) return liveWindowBlocks (1);
     if (preparingCheck()) return check.preparedMatchWindowBlocks();
     if (preparingReference()) return reference.matchWindowBlocks();
     int slot = 0;

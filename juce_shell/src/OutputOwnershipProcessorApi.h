@@ -7,3 +7,14 @@ hypha::output_owner::Decision outputDecision (hypha::output_owner::Activity) con
 hypha::output_owner::States externalOutputStates() const;
 // Reference の中の出力の状態（選んだ役・Blind・下げた A）。待たせた LISTEN が自分の RETURN と新しい試聴を分ける。
 hypha::output_owner::States referenceOwnOutputStates() const;
+#if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+    // No UI, persistence or global destination. Bind only a private test transport.
+    hypha::app_compare::RefOutput* appRefTrialEndpoint() noexcept
+    { return role == Role::Post ? &appRefOutput : nullptr; }
+   #if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
+    bool prepareAppTrialOwnershipFixture();
+    void appTrialHoldA();
+    void appTrialScheduleReturnInterleave();
+    bool withAppTrialOwnershipLocks (const std::function<void()>&);
+   #endif
+#endif

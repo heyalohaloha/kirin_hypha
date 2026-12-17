@@ -17,6 +17,8 @@ public:
     LocalBlindTrial* control() noexcept { return storage.control(); } // non-RT owner only
     const LocalBlindTrial* control() const noexcept { return storage.control(); }
     bool hasPublishedRealtime() const noexcept { return storage.hasPublishedRealtime(); }
+    template <typename F> bool withRealtimeTrial (F&& f) noexcept
+    { return storage.withRealtime (std::forward<F> (f)); }
 
     // True means this slot owned the callback, even if an invalidated trial kept the input intact.
     // A caller must not run a second output owner (Reference) behind that result.

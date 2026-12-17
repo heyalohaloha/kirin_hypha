@@ -1,18 +1,19 @@
 # Record mode and Kirin OS
 
-With a Kirin OS license, Keep records a playback's measurements and STOP writes them to the
-`.kirin` record. Session data goes to `plugin_data` as JSON. Without Kirin OS, Watch and the local
+Kirin Hypha 1.1.60 does not start new **Keep** or **All Keep** sessions. This does not change
+saved records, DAW recording or real-time measurement. Without Kirin OS, Watch and local
 PRE/POST Blind Compare still work.
 
 [Back to the README](../../README.md#the-full-manual)
 
 ## Record mode (Kirin OS required)
 
-With a Kirin OS license, POST can keep a session record.
+In earlier versions, **Keep** started a session record. If an earlier version is still
+running a session, use **STOP** in the footer or **MENU → Stop selected pair** to end it and
+write the record. A 1.1.59 POST paired with a 1.1.60 PRE returns after about three seconds when
+you press Keep; pressing it again does not start a session.
 
-1. Choose **MENU → Keep → Keep selected pair** (or **All Keep**) to begin a session recording.
-2. Press **STOP** in the footer, or choose **MENU → Stop selected pair**, to end the session. The
-   session is written to the `.kirin` record.
+The following describes records made with Keep in earlier versions.
 
 Integrated Loudness and session-maximum True Peak accumulate across DAW transport stops while the
 same Keep remains active. If the DAW loops during Keep, the Keep continues: the record's timeline
@@ -31,15 +32,14 @@ After Stop, the final Record display remains visible until the next playback pro
 newly computed Watch result; that result returns the grid to Watch without showing stale Watch data
 in between. Multiple pairs record independently.
 
-When both measurements are saved but their audio has not yet been linked, POST shows that it is
-waiting for Kirin OS audio. You can continue working; the saved measurements remain available for
-automatic linking when Kirin OS supplies the audio.
+Saved `.kirin` records and their `plugin_data` JSON remain available as files. Kirin OS 1.8.0
+does not display earlier Keep records in Drop Result.
 
 If measurement samples are ever dropped during a recording (for example, on a buffer overflow), the dropped-sample count and an integrity flag are written into the session data. Incomplete measurement is recorded as incomplete, never presented as complete.
 
 ## Kirin OS ecosystem
 
-Kirin Hypha is one piece of a larger ecosystem. With Kirin OS, session data is written to `plugin_data` in a structured JSON schema and can be bundled with C2PA provenance into a tamper-evident `.kirin` file alongside the audio.
+Existing `.kirin` files may contain structured `plugin_data` and C2PA provenance alongside the audio.
 
 Hypha itself remains **standalone and free** — Kirin OS is not required to use Watch mode or local
 PRE/POST Blind Compare.

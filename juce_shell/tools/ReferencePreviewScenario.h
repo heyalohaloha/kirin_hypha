@@ -38,6 +38,13 @@ inline hypha::reference_ui::State previewScenario (hypha::reference_ui::State st
         state.status = "ADD SONGS TO A CHECK SET IN KIRIN OS";
         return state;
     }
+    // Explicit B318 choices have their own fixed data and take no sample input.
+    const auto b318 = previewB318Mode (juce::SystemStats::getEnvironmentVariable ("KIRIN_PREVIEW_B", {}));
+    if (b318 != PreviewB318::none)
+    {
+        previewB318 (state, b318);
+        return state;
+    }
     const auto path = juce::SystemStats::getEnvironmentVariable ("KIRIN_PREVIEW_RANGES", {});
     if (path.isEmpty()) return state;
     const auto fixture = juce::JSON::parse (juce::File (path).loadFileAsString());
@@ -97,7 +104,7 @@ inline hypha::reference_ui::State previewScenario (hypha::reference_ui::State st
         state.gainLimited = true; state.peakShortfallDb = 5.8;
         state.action.kind = reference_ui::ActionKind::lowerAAndPlay;
         state.action.offer.db = -9.1;
-        state.actionText = "LOWER A 9.1 DB";
+        state.actionText = "LOWER A 9.1 dB";
     }
     auto measurement = std::make_shared<reference_audition::RuntimeDetailedMeasurement>();
     measurement->audio = { 48'000, 2, 16 * 48'000 };

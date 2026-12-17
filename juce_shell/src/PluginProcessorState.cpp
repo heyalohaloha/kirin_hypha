@@ -1,5 +1,7 @@
 #include "PluginProcessor.h"
 #include "HyphaObservatoryResizeContract.h"
+#include "HyphaObservatoryContract.h"
+#include "kirin_hypha_watch_metadata.h"
 
 void KirinHyphaProcessorBase::getStateInformation (juce::MemoryBlock& destData)
 {
@@ -28,9 +30,19 @@ void KirinHyphaProcessorBase::getStateInformation (juce::MemoryBlock& destData)
     xml.setAttribute ("loudness_view",
                       persistShortTermLoudness.load (std::memory_order_acquire) ? "S" : "M");
     spectrumAverage.write (xml);
+    if (role == Role::Post)
+    {
+        const auto selection = spectrumDisplaySelection();
+        const auto single = spectrumSingleChannelMode();
+        if (selection != KIRIN_SPECTRUM_CHANNEL_LR)
+            xml.setAttribute ("freq_display_selection", static_cast<int> (selection));
+        if (single != KIRIN_SPECTRUM_CHANNEL_LR)
+            xml.setAttribute ("freq_single_channel", static_cast<int> (single));
+    }
     displaySettings.write (xml);
     xml.setAttribute ("display_state_version", 5);
     xml.setAttribute ("observatory_domain", (int) observatoryDomainPreference());
+    if (role == Role::Post) xml.setAttribute ("measure_view_mode", (int) measureModePreference());
     xml.setAttribute ("observatory_target", (int) observatoryTargetPreference());
     xml.setAttribute ("observatory_time_range", (int) observatoryTimeRangePreference());
     xml.setAttribute ("observatory_size", (int) spectrumSizePreference());
@@ -59,9 +71,16 @@ void KirinHyphaProcessorBase::getStateInformation (juce::MemoryBlock& destData)
 }
 void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInBytes)
 {
+   #if defined (KIRIN_HYPHA_U07Q)
+    qualification.invalidate();
+   #endif
+    signalMeasureCallback.invalidateForNativeRelease();
     stateInformationSeen.store (true, std::memory_order_release);
     // Revoke the old output before waiting for any non-RT pair operation.
     const auto restore = liveCompare.authority.restoringState();
+    // Even a preset restoring the same visible page creates a new observation boundary.
+    { const juce::ScopedLock lock (handleLock);
+      if (hyphaHandle != nullptr) kirin_hypha_watch_retire_format_observations (hyphaHandle); }
    #ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
     if (hypha::live_compare::afterLiveBlindRestoreFenceForTest) hypha::live_compare::afterLiveBlindRestoreFenceForTest();
    #endif
@@ -75,8 +94,10 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
     juce::String restoredName, restoredPairName, restoredPairInstanceId, restoredPairProjectHash;
     hypha::display_settings::Values restoredDisplaySettings;
     auto restoredSpectrumAverage = hypha::spectrum_average::Choice::live;
+    uint8_t restoredFreqDisplay = KIRIN_SPECTRUM_CHANNEL_LR;
+    uint8_t restoredFreqSingle = KIRIN_SPECTRUM_CHANNEL_LR;
     bool restoredShortTermLoudness = false;
-    uint8_t restoredObservatoryDomain = 0;
+    uint8_t restoredObservatoryDomain = 0, restoredMeasureMode = 0;
     uint8_t restoredObservatoryTarget = 0;
     uint8_t restoredObservatoryTimeRange = 0, restoredLuChoice = 0, restoredMetricFace = 255;
     // A state with no size (older JUCE, nih-plug) opens at the default 200%, as a new one does.
@@ -100,6 +121,16 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
            #endif
             restoredDisplaySettings = hypha::display_settings::Preference::read (*xml);
             restoredSpectrumAverage = hypha::spectrum_average::Preference::read (*xml);
+            const auto freqValue = [&] (const auto* field, uint8_t max)
+            {
+                const auto value = xml->getStringAttribute (field);
+                if (value.length() != 1 || ! value.containsOnly ("0123"))
+                    return uint8_t { KIRIN_SPECTRUM_CHANNEL_LR };
+                const auto decoded = static_cast<uint8_t> (value.getIntValue());
+                return decoded <= max ? decoded : uint8_t { KIRIN_SPECTRUM_CHANNEL_LR };
+            };
+            restoredFreqDisplay = freqValue ("freq_display_selection", KIRIN_SPECTRUM_SELECTION_MID_SIDE);
+            restoredFreqSingle = freqValue ("freq_single_channel", KIRIN_SPECTRUM_CHANNEL_SIDE);
             automaticPair.disconnected.store (xml->getBoolAttribute ("pair_explicitly_disconnected", false));
             restoredInstanceId     = xml->getStringAttribute ("instance_id");
             restoredProjectUuid    = xml->getStringAttribute ("project_uuid");
@@ -109,11 +140,19 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
             restoredPairInstanceId = xml->getStringAttribute ("paired_pre_instance_id");
             restoredPairProjectHash = xml->getStringAttribute ("paired_pre_project_hash");
             restoredShortTermLoudness = xml->getStringAttribute ("loudness_view") == "S";
+            if (role == Role::Post)
+            {
+                const auto mode = xml->getIntAttribute ("measure_view_mode", 0);
+                if (mode >= 0 && mode <= 2) restoredMeasureMode = static_cast<uint8_t> (mode);
+            }
             const int displayStateVersion = xml->getIntAttribute ("display_state_version", 0);
             if (displayStateVersion >= 2)
             {
-                restoredObservatoryDomain = (uint8_t) juce::jlimit (
-                    0, 4, xml->getIntAttribute ("observatory_domain", 0));
+                namespace obs = hypha::observatory;
+                const auto savedDomain = xml->getIntAttribute ("observatory_domain", 0);
+                if (savedDomain >= 0 && savedDomain <= obs::stateValue (obs::Domain::measure))
+                    restoredObservatoryDomain = obs::stateValue (obs::domainFromState (
+                        role == Role::Post ? obs::Role::post : obs::Role::pre, static_cast<uint8_t> (savedDomain)));
                 restoredObservatoryTarget = (uint8_t) juce::jlimit (
                     0, 1, xml->getIntAttribute ("observatory_target", 0));
                 restoredObservatoryTimeRange = (uint8_t) juce::jlimit (
@@ -171,6 +210,24 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
     if (restored)
     {
         spectrumAverage.set (restoredSpectrumAverage);
+        if (role == Role::Post)
+        {
+            // Hosts may restore the chunk before negotiating stereo; the constructor's
+            // provisional mono bus is not an incompatible project layout. Format prepare
+            // normalises the selection once the actual layout is known.
+            const bool knownNonStereo = getSampleRate() > 0.0 && getTotalNumInputChannels() != 2;
+            const bool monoFallback = knownNonStereo && (restoredFreqDisplay == KIRIN_SPECTRUM_CHANNEL_SIDE
+                        || restoredFreqDisplay == KIRIN_SPECTRUM_SELECTION_MID_SIDE);
+            if (knownNonStereo && (monoFallback || restoredFreqSingle == KIRIN_SPECTRUM_CHANNEL_SIDE))
+                restoredFreqSingle = KIRIN_SPECTRUM_CHANNEL_LR;
+            if (monoFallback
+                || (restoredFreqDisplay == KIRIN_SPECTRUM_SELECTION_MID_SIDE
+                    && restoredObservatoryTarget != hypha::observatory::stateValue (
+                        hypha::observatory::ObservationTarget::absolute)))
+                restoredFreqDisplay = KIRIN_SPECTRUM_CHANNEL_LR;
+            preferredSpectrumChannelMode.store (restoredFreqSingle, std::memory_order_release);
+            preferredSpectrumDisplaySelection.store (restoredFreqDisplay, std::memory_order_release);
+        }
         displaySettings.set (restoredDisplaySettings);
         liveCompare.autoAlign.store (restoredAutoAlign, std::memory_order_release);
         liveCompare.wholeMatchPreferred.store (restoredWholeMatch, std::memory_order_release);
@@ -195,6 +252,7 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
             automaticPair.inhibited.store (true, std::memory_order_release);
         // Additive display state keeps established defaults for older JUCE and nih-plug states.
         persistShortTermLoudness.store (restoredShortTermLoudness, std::memory_order_release);
+        preferredMeasureMode.store (restoredMeasureMode, std::memory_order_release);
         preferredObservatoryDomain.store (restoredObservatoryDomain, std::memory_order_release);
         preferredObservatoryTarget.store (restoredObservatoryTarget, std::memory_order_release);
         preferredObservatoryTimeRange.store (restoredObservatoryTimeRange,
@@ -209,6 +267,10 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
         preferredHybridVuOnRecord.store (restoredHybridVuOnRecord, std::memory_order_release);
         preferredLuChoice.store (restoredLuChoice, std::memory_order_release);
         preferredMetricFace.store (restoredMetricFace, std::memory_order_release);
+        // This saved state has a TIME domain but no child-page field. Signal
+        // the accepted restore, not a context switch or a pairing revocation.
+        if (restoredObservatoryDomain == hypha::observatory::stateValue (hypha::observatory::Domain::time))
+            restoredTimeSerial.fetch_add (1, std::memory_order_release);
         // Once writes are enabled, the io_thread has already snapshotted path identity. Only the
         // live-editable name/pair fields may be applied at that point; the exact-path writer stays
         // coherent with its established identity.

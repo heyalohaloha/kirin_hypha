@@ -43,6 +43,58 @@ inline std::int64_t reaperRuntimeAge (const BlockClock& pre, const BlockClock& p
     return static_cast<std::int64_t> (post.maximumDelaySamples) + ReaperTimingLimits::scheduling;
 }
 
+struct ReaperCandidateAddresses
+{
+    std::int64_t address = 0;
+    unsigned count = 0;
+    void inspect (std::int64_t lowest, std::int64_t a, std::int64_t p, std::int64_t b,
+                  std::int64_t limit, std::int64_t oldest, const BlockClock& post) noexcept
+    {
+        std::int64_t offset = 0, candidate = 0, finish = 0;
+        if (lowest >= b || !checkedClockSubtract (post.project, p, offset)
+            || !checkedClockAdd (a, offset, candidate) || !checkedClockAdd (candidate, post.frames, finish)
+            || candidate < lowest || candidate >= b || candidate < oldest || finish > limit) return;
+        address = candidate; ++count;
+    }
+};
+
+// Non-LOOP only. Establish the complete bounded search region before counting candidates.
+// Do not use K to select one of two addresses, or treat a delay bound as a sample offset.
+inline bool reaperLinearUniqueAddress (const LoopAnchor& anchor, const BlockClock& pre,
+                                      const BlockClock& post, std::int64_t capacity,
+                                      std::int64_t& address) noexcept
+{
+    const auto upper = static_cast<std::int64_t> (pre.w5Pdc.delay) + ReaperTimingLimits::scheduling;
+    if (!reaperProcessing (pre) || !reaperProcessing (post) || !reaperRuntimeAge (pre, post)
+        || ! (W5PdcPair { pre.w5Pdc, post.w5Pdc }).valid() || pre.w5Pdc.delay != pre.maximumDelaySamples
+        || post.w5Pdc.delay != post.maximumDelaySamples || pre.runtimeExpired || post.runtimeExpired
+        || pre.loop.active || post.loop.active || !anchor.linearKnown || anchor.loopKnown
+        || !pre.playing || !post.playing || !pre.projectValid || !post.projectValid || !pre.clockValid || !post.clockValid
+        || pre.positionInterpolated || post.positionInterpolated || pre.afterGap || post.afterGap
+        || pre.wallGap || post.wallGap || pre.transportRestart || post.transportRestart
+        || pre.frames <= 0 || post.frames <= 0 || pre.frames > ReaperTimingLimits::scheduling
+        || post.frames > ReaperTimingLimits::scheduling || upper <= 0 || upper >= capacity) return false;
+    const auto& w = anchor.intervals;
+    std::int64_t end = 0, oldest = 0, splitOffset = 0, continued = 0;
+    if (!checkedClockAdd (pre.clock, pre.frames, end) || w.end != end
+        || !checkedClockSubtract (end, upper, oldest) || w.start > w.split || w.split > w.end
+        || oldest < w.start || oldest < anchor.runStart || w.start > pre.clock) return false;
+    ReaperCandidateAddresses possible;
+    // A grid split with the exact same linear map can be one continuous range. A second
+    // origin is counted independently, never merged with or preferred over another.
+    const bool sameMap = checkedClockSubtract (w.split, w.start, splitOffset)
+        && checkedClockAdd (w.project, splitOffset, continued) && continued == w.splitProject;
+    if (sameMap) possible.inspect (w.start, w.start, w.project, w.end, w.end, oldest, post);
+    else
+    {
+        possible.inspect (w.start, w.start, w.project, w.split, w.split, oldest, post);
+        possible.inspect (w.split, w.split, w.splitProject, w.end, w.end, oldest, post);
+    }
+    if (possible.count != 1) return false;
+    address = possible.address;
+    return true;
+}
+
 // Every possible address in [E-U,E) must be covered. Count mappings, not correlations or
 // the newest arrival. Across the first PRE wrap the previous map remains until it ages out;
 // POST can therefore still address its delayed tail before POST has observed any wrap.
@@ -69,18 +121,12 @@ inline bool reaperMappedAddress (const LoopAnchor& anchor, const BlockClock& pre
         || !checkedClockSubtract (end, upper, oldest) || (wholeAge && oldest < w.start)
         || w.start > w.split || w.split > w.end) return false;
     const bool joined = acrossWrap && w.start < w.split; // only a verified wrap leaves two maps
-    int candidates = 0;
-    const auto inspect = [&] (std::int64_t lowest, std::int64_t a, std::int64_t p, std::int64_t b, std::int64_t limit)
-    {
-        std::int64_t offset = 0, address = 0, finish = 0;
-        if (lowest >= b || !checkedClockSubtract (post.project, p, offset)
-            || !checkedClockAdd (a, offset, address) || !checkedClockAdd (address, post.frames, finish)
-            || address < lowest || address >= b || address < oldest || finish > limit) return;
-        start = address; ++candidates;
-    };
-    inspect (w.start, w.start, w.project, w.split, joined ? w.end : w.split);
-    inspect (joined ? std::max (oldest, w.start) : w.split, w.split, w.splitProject, w.end, w.end);
-    return candidates == 1;
+    ReaperCandidateAddresses possible;
+    possible.inspect (w.start, w.start, w.project, w.split, joined ? w.end : w.split, oldest, post);
+    possible.inspect (joined ? std::max (oldest, w.start) : w.split, w.split, w.splitProject,
+                      w.end, w.end, oldest, post);
+    if (possible.count == 1) start = possible.address;
+    return possible.count == 1;
 }
 
 // One whole callback inside one map: the only address that can bind a new K.

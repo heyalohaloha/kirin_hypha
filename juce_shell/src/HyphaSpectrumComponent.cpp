@@ -106,11 +106,35 @@ void SpectrumComponent::setGuideFrequencyOverlay (
     repaint();
 }
 
+void SpectrumComponent::refreshStoppedStatus (uint8_t status)
+{
+    // Preserve the stopped curves and cutoff; let explicit non-active status through.
+    if (status != KIRIN_SPECTRUM_ACTIVE && (! haveSnapshot || snapshot.status != status))
+    {
+        snapshot.status = status;
+        haveSnapshot = true;
+        repaint();
+    }
+}
+
 void SpectrumComponent::setSnapshot (const KirinSpectrumView& next)
 {
+    // POST-only facts also arrive with has_data == 0.
+    if (! signalActive) { refreshStoppedStatus (next.status); return; }
     if (haveSnapshot && std::memcmp (&snapshot, &next, sizeof (snapshot)) == 0)
         return;
     const bool nextValid = validSnapshot (next, absoluteObservation);
+    if (resumeCurve && haveSnapshot && havePendingSnapshot && validSnapshot (pendingSnapshot, absoluteObservation))
+    {
+        if (! nextValid)
+        {
+            snapshot.status = next.status;
+            repaint();
+            return; // Preserve the old cutoff as a fence across an unavailable poll.
+        }
+        if (sameLayoutDefinition (pendingSnapshot, next)
+            && next.presentation_end_samples <= pendingSnapshot.presentation_end_samples) return;
+    }
     const bool layoutChanged = nextValid && haveInteractionDefinition
         && ! sameLayoutDefinition (interactionDefinition, next);
     if (layoutChanged)
@@ -185,7 +209,7 @@ void SpectrumComponent::setSnapshot (const KirinSpectrumView& next)
     lastCurvePresentationMs = nowMs;
     lastCurveUpdateMs = nowMs;
     lastNumericPresentationMs = nowMs;
-    if (nextValid) { peakReadout.update (pendingPost, snapshot.min_hz, snapshot.max_hz, nowMs); notePeak (nowMs); }
+    if (nextValid) { peakReadout.update (pendingPost, snapshot.min_hz, snapshot.max_hz, nowMs, pendingSnapshot.presentation_end_samples); notePeak (nowMs); }
     else peakReadout.clear();
     repaint();
 }
@@ -195,22 +219,43 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
     KIRIN_FREQ_CADENCE(batchCalls);
     if (batch.count > KIRIN_SPECTRUM_BATCH_CAPACITY)
         return;
+    if (! signalActive) { setSnapshot (batch.latest); return; }
     const bool latestValid = validSnapshot (batch.latest, absoluteObservation);
     // The FFI batch may carry POST-only history while this component is presenting exact delta.
     // That history is invalid for the current target, but its latest status is still factual and
     // must replace a previously active delta instead of being rejected with the batch.
     if (! latestValid || batch.count == 0u)
     {
+        if ((latestValid || pairingLoopBlock == live_compare::LoopPairingBlock::auCycle)
+            && validSnapshot (batch.latest, true)
+            && acceptHistoryContinuities (postContinuity, latestValid && ! absoluteObservation ? deltaContinuity : 0u))
+        {
+            haveSnapshot = false; resumeCurve = false; markedContinuity = 0;
+        }
         setSnapshot (batch.latest);
         return;
     }
-    for (uint32_t index = 0u; index < batch.count; ++index)
+    const auto continuity = absoluteObservation ? postContinuity : deltaContinuity;
+    const bool knownPost = absoluteObservation && continuity != 0u;
+    uint32_t firstInBatch = 0u;
+    // A proven POST seek can leave a previous lap first in the rolling batch.
+    // Recover its new suffix, not arbitrary out-of-order packets in one lap.
+    if (knownPost)
+        for (uint32_t index = 1u; index < batch.count; ++index)
+            if (batch.frames[index].presentation_end_samples < batch.frames[index - 1u].presentation_end_samples)
+                firstInBatch = index;
+    // A later poll can still carry the same old prefix. It is eligible
+    // only if its suffix starts at or before an already accepted endpoint.
+    if (firstInBatch != 0u && continuity == spectrumContinuity
+        && (! havePendingSnapshot || batch.frames[firstInBatch].presentation_end_samples
+            > pendingSnapshot.presentation_end_samples)) return;
+    for (uint32_t index = firstInBatch; index < batch.count; ++index)
     {
         const auto& frame = batch.frames[index];
         if (! validSnapshot (frame, absoluteObservation)
             || ! sameLayoutDefinition (frame, batch.latest)
-            || (index > 0u && frame.presentation_end_samples
-                <= batch.frames[index - 1u].presentation_end_samples))
+            || (index > firstInBatch && (frame.presentation_end_samples < batch.frames[index - 1u].presentation_end_samples
+                || (! knownPost && frame.presentation_end_samples == batch.frames[index - 1u].presentation_end_samples))))
         {
             return;
         }
@@ -228,18 +273,25 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
     const bool presentationMovedBackwards = pendingValid
         && batch.latest.presentation_end_samples
             < pendingSnapshot.presentation_end_samples;
-    const auto continuity = absoluteObservation ? postContinuity : deltaContinuity;
     // A new producer segment may have completely displaced the old segment in the recovery ring.
     const bool continuityChanged = continuity != spectrumContinuity;
-    uint32_t first = 0u;
-    if (continuityChanged || ! pendingValid || definitionChanged || presentationMovedBackwards)
+    // A real relocation changes the producer identity; a same-segment older batch is stale.
+    if (continuity != 0 && ! continuityChanged && ! definitionChanged && presentationMovedBackwards) return;
+    if (resumeCurve && pendingValid && ! continuityChanged && ! definitionChanged
+        && batch.latest.presentation_end_samples <= pendingSnapshot.presentation_end_samples)
+        return;
+    const auto head = latestHistorySegment (batch, firstInBatch);
+    const bool historyChanged = acceptHistoryContinuities (postContinuity, absoluteObservation ? 0u : deltaContinuity);
+    uint32_t first = historyChanged ? head : firstInBatch;
+    if (historyChanged || continuityChanged || ! pendingValid || definitionChanged || presentationMovedBackwards)
     {
         peakReadout.clear();
-        if (continuityChanged) haveSnapshot = false;
+        if (historyChanged || continuityChanged) { haveSnapshot = false; resumeCurve = false; }
         KIRIN_FREQ_CADENCE(batchSeed);
-        setSnapshot (batch.frames[0]);
+        setSnapshot (batch.frames[first++]);
         spectrumContinuity = continuity;
-        first = 1u;
+        markedContinuity = 0; // Keep local MARK, retire its Watch receipt on a new segment.
+        watchSegmentStart = batch.frames[head].presentation_end_samples;
     }
     for (uint32_t index = first; index < batch.count; ++index)
     {
@@ -251,9 +303,9 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
         }
         else { KIRIN_FREQ_CADENCE(batchOldSkip); }
     }
-    if (continuityChanged)
+    if (historyChanged || continuityChanged)
     {
-        // Recover all measured history first, then seed the drawing from the current segment.
+        // Recover this measured segment first, then seed the drawing from the current segment.
         // History rejects this duplicate endpoint; a new identity still resets identical curves.
         peakReadout.clear();
         haveSnapshot = false;
@@ -266,6 +318,7 @@ void SpectrumComponent::setBatch (const KirinSpectrumBatch& batch, uint64_t post
 void SpectrumComponent::queueSnapshot (const KirinSpectrumView& next, uint64_t continuity)
 {
     KIRIN_FREQ_CADENCE(queueCalls);
+    if (! signalActive) { setSnapshot (next); return; }
     if (havePendingSnapshot && continuity == spectrumContinuity
         && std::memcmp (&pendingSnapshot, &next, sizeof (next)) == 0)
     {
@@ -278,13 +331,20 @@ void SpectrumComponent::queueSnapshot (const KirinSpectrumView& next, uint64_t c
     const bool layoutChanged = previousValid && nextValid
         && ! sameLayoutDefinition (pendingSnapshot, next);
     const bool identityChanged = continuity != spectrumContinuity;
+    if (continuity != 0 && ! identityChanged && previousValid && nextValid && ! layoutChanged
+        && next.presentation_end_samples < pendingSnapshot.presentation_end_samples) return;
     const bool clockBreak = previousValid && (identityChanged
         || next.presentation_end_samples <= pendingSnapshot.presentation_end_samples
-        || (continuity == 0 && next.presentation_end_samples - pendingSnapshot.presentation_end_samples
-            > static_cast<int64_t> (next.sample_rate / 20u)));
+        || (continuity == 0 && static_cast<uint64_t> (next.presentation_end_samples)
+            - static_cast<uint64_t> (pendingSnapshot.presentation_end_samples) > next.sample_rate / 20u));
     if (! haveSnapshot || ! previousValid || ! nextValid || layoutChanged || clockBreak || resumeCurve)
     {
-        if (resumeCurve || next.presentation_end_samples <= pendingSnapshot.presentation_end_samples) peakReadout.clear();
+        if (identityChanged || layoutChanged || resumeCurve || next.presentation_end_samples <= pendingSnapshot.presentation_end_samples) peakReadout.clear();
+        if (identityChanged || layoutChanged || clockBreak || ! previousValid || ! nextValid || resumeCurve)
+        {
+            markedContinuity = 0;
+            watchSegmentStart = next.presentation_end_samples;
+        }
         setSnapshot (next);
         spectrumContinuity = continuity;
         return;
@@ -344,7 +404,7 @@ void SpectrumComponent::clearSnapshot()
     clearInteractionState();
     haveSnapshot = false;
     havePendingSnapshot = false;
-    spectrumContinuity = 0;
+    acceptedPostHistory = acceptedDeltaHistory = spectrumContinuity = 0;
     curveDirty = false;
     numericDirty = false;
     hoverNeedsRepaint = false;
@@ -366,7 +426,7 @@ void SpectrumComponent::clearInteractionState() noexcept
     focusTrail.reset();
     peakReadout.clear();
     haveInteractionDefinition = false;
-    haveMark = false;
+    haveMark = false; markedContinuity = 0;
     hoverNormalisedX = -1.0f;
     focusFrequencyHz = -1.0f;
 }
@@ -410,7 +470,7 @@ void SpectrumComponent::presentationTickAt (double nowMs)
         needsRepaint = true;
     }
     if (lowScope && havePendingSnapshot && currentSnapshotValid()
-        && peakReadout.update (pendingPost, snapshot.min_hz, snapshot.max_hz, nowMs)) needsRepaint = true;
+        && peakReadout.update (pendingPost, snapshot.min_hz, snapshot.max_hz, nowMs, pendingSnapshot.presentation_end_samples)) needsRepaint = true;
     if (numericDirty && havePendingSnapshot
         && nowMs - lastNumericPresentationMs >= 1'000.0
             / (double) ui_contract::analysisNumericPresentationHz)

@@ -9,8 +9,9 @@ crates/kirin_hypha_ffi/src/meter_session_abi_tests.rs	3
 crates/kirin_hypha_ffi/src/pair_preview_service_tests.rs	1
 crates/kirin_hypha_ffi/tests/idle_keep_notice.rs	4
 crates/kirin_hypha_ffi/tests/measurement_pair_recovery.rs	2
-crates/kirin_hypha_ffi/tests/pairing_candidates.rs	4
-crates/kirin_hypha_ffi/tests/parity.rs	32
+crates/kirin_hypha_ffi/tests/pairing_candidates.rs	3
+crates/kirin_hypha_ffi/tests/parity.rs	31
+crates/kirin_hypha_ffi/tests/parity_parts/stale_keep.rs	1
 crates/kirin_hypha_ffi/tests/record_auxiliary_cuts.rs	1
 crates/kirin_hypha_ffi/tests/support/paired_record.rs	1
 crates/kirin_hypha_ffi/tests/support/pairing_candidates_local_blind.rs	2
@@ -19,7 +20,6 @@ crates/kirin_measure/src/attack_band_worker_tests.rs	4
 crates/kirin_measure/src/attack_observation_cadence_tests.rs	2
 crates/kirin_measure/src/attack_observation_worker_tests.rs	2
 crates/kirin_measure/src/attack_runtime_tests.rs	6
-crates/kirin_measure/src/pair_preview_tests.rs	1
 crates/kirin_measure/src/record_expected_tests.rs	2
 crates/kirin_measure/src/record_ingress_tests.rs	1
 crates/kirin_measure/src/spectrum_exchange_aax_clock_tests.rs	3
@@ -54,6 +54,6 @@ juce_shell/tests/reference_runtime_v2_refresh_test_support.h	2
 juce_shell/tests/reference_visual_test.cpp	1
 juce_shell/tests/reference_whole_song_fixture.h	2
 juce_shell/tests/storage_paths_test.cpp	1
-juce_shell/tests/update_checker_test.cpp	13
+juce_shell/tests/update_checker_test.cpp	5
 juce_shell/tests/update_runtime_integration_test.cpp	4
 juce_shell/tests/update_transport_mac_test.mm	4

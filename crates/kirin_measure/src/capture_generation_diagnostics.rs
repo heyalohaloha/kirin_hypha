@@ -108,6 +108,68 @@ pub(super) fn failure_reason(snapshot: &serde_json::Value) -> String {
         snapshot["measure_preparation_samples"], wait["since_progress_ms"], wait["safety_window_expired"])
 }
 
+/// Failure-only snapshot for the ignored FFI fixtures, using the actual writer claim parser.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn __keep_fixture_writer_summary(
+    base: &Path,
+    generation: &CaptureGeneration,
+) -> Vec<serde_json::Value> {
+    generation
+        .members
+        .iter()
+        .flat_map(|member| {
+            [
+                (Role::Pre, member.pre_instance_id.as_str()),
+                (Role::Post, member.post_instance_id.as_str()),
+            ]
+            .into_iter()
+            .map(move |(role, instance)| {
+                let claim = crate::record_writer_claim::writer_claim_readiness_diagnostic(
+                    base,
+                    &member.project_hash,
+                    &member.record_session_id,
+                    role,
+                    instance,
+                    &generation.capture_generation_id,
+                    generation.started_at_ms,
+                    generation.host_process_id,
+                );
+                let ready = [
+                    "project_matches",
+                    "session_matches",
+                    "role_matches",
+                    "instance_matches",
+                    "instance_nonempty",
+                    "artifact_ready",
+                    "generation_matches",
+                    "started_at_matches",
+                    "host_process_matches",
+                    "host_process_alive",
+                    "heartbeat_current",
+                ]
+                .into_iter()
+                .all(|key| claim[key] == true)
+                    && claim["closed"] == false;
+                serde_json::json!({
+                    "role": role.dir_name(),
+                    "instance": instance,
+                    "present": claim["claim_present"],
+                    "ready": ready,
+                    "artifacts_ready": claim["artifact_ready"],
+                    "generation_matches": claim["generation_matches"],
+                    "start_matches": claim["started_at_matches"],
+                    "owner_matches": claim["host_process_matches"],
+                    "owner_alive": claim["host_process_alive"],
+                    "heartbeat_current": claim["heartbeat_current"],
+                    "closed": claim["closed"],
+                    "read_error": claim["read_error"],
+                })
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 #[path = "capture_generation_diagnostics_tests.rs"]
 mod tests;

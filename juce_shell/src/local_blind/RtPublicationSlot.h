@@ -55,6 +55,43 @@ public:
         return true;
     }
 
+    // A non-RT token never converts to a raw pointer. It drops the count before
+    // the caller may collect that publication; early returns are safe.
+    class ControlBorrow
+    {
+    public:
+        ControlBorrow() = default;
+        ControlBorrow (const ControlBorrow&) = delete;
+        ControlBorrow& operator= (const ControlBorrow&) = delete;
+        ControlBorrow (ControlBorrow&& other) noexcept
+            : owner (std::exchange (other.owner, nullptr)), payload (std::exchange (other.payload, nullptr)) {}
+        ~ControlBorrow() { reset(); }
+        void reset() noexcept
+        {
+            if (owner != nullptr) owner->readers.fetch_sub (1, std::memory_order_seq_cst);
+            owner = nullptr;
+            payload = nullptr;
+        }
+        explicit operator bool() const noexcept { return payload != nullptr; }
+        bool operator==(std::nullptr_t) const noexcept { return payload == nullptr; }
+        bool operator!=(std::nullptr_t) const noexcept { return payload != nullptr; }
+        Payload* operator->() const & noexcept { return payload; }
+        Payload* operator->() const && = delete;
+    private:
+        friend class RtPublicationSlot<Payload>;
+        explicit ControlBorrow (RtPublicationSlot& slot) noexcept
+        {
+            slot.readers.fetch_add (1, std::memory_order_seq_cst);
+            payload = slot.current.load (std::memory_order_seq_cst);
+            if (payload != nullptr) owner = &slot;
+            else slot.readers.fetch_sub (1, std::memory_order_seq_cst);
+        }
+        RtPublicationSlot* owner = nullptr;
+        Payload* payload = nullptr;
+    };
+
+    ControlBorrow borrowControl() noexcept { return ControlBorrow (*this); }
+
     Payload* control() noexcept { return owned.get(); }
     const Payload* control() const noexcept { return owned.get(); }
     bool hasPublishedRealtime() const noexcept

@@ -286,8 +286,9 @@ void paintRidges (juce::Graphics& g, juce::Rectangle<float> plot, const std::vec
     // One device-resolution raster, drawn once: the ridges never go through path filling.
     const auto reported = g.getInternalContext().getPhysicalPixelScaleFactor();
     const auto dpi = std::isfinite (reported) && reported > 0.0f ? std::min (reported, 4.0f) : 1.0f;
-    const auto width = (int) std::ceil (plot.getWidth() * dpi);
-    const auto height = (int) std::ceil (plot.getHeight() * dpi);
+    const auto size = spectrum_display::rasterSize (plot, dpi);
+    if (! size) return;
+    const auto width = size->x, height = size->y;
     auto raster = material_cache::scratchImage (width, height);
     if (! raster.isValid())
         return;
@@ -343,10 +344,13 @@ bool renderLevelLandscape (juce::Image& image, float dpi, juce::Rectangle<float>
         return false;
     // The history keeps one sample rate: a change clears it.
     const auto rate = (double) std::max (1u, history.at (history.size() - 1u).sampleRate);
+    std::array<float, KIRIN_SPECTRUM_BAND_COUNT> tilt {};
+    for (size_t band = 0; band < tilt.size(); ++band)
+        tilt[band] = spectrum_display::tiltAt (band, minimumHz, maximumHz, settings.tiltDb());
     const Source source {
         history.size(),
         [&history, rate] (size_t index) { return (double) history.at (index).endpoint / rate; },
-        [&history, settings, minimumHz, maximumHz] (size_t index, float from, float to) {
+        [&history, &tilt, range = settings.rangeDb()] (size_t index, float from, float to) {
             // Every band whose centre lies in the column counts; a column narrower than one band
             // takes the band under its middle.
             const auto& bands = history.at (index).postDbfs;
@@ -357,11 +361,11 @@ bool renderLevelLandscape (juce::Image& image, float dpi, juce::Rectangle<float>
                 first = last = (int) std::lround (0.5f * (from + to) * (float) count - 0.5f);
             first = juce::jlimit (0, count - 1, first);
             last = juce::jlimit (0, count - 1, last);
-            auto peak = bands[(size_t) first];
+            const auto height = [&] (size_t band) { return bands[band] + tilt[band]; };
+            auto peak = height (static_cast<size_t> (first));
             for (int band = first + 1; band <= last; ++band)
-                peak = std::max (peak, bands[(size_t) band]);
-            return peak + spectrum_display::tiltAt (static_cast<size_t> ((first + last) / 2), minimumHz, maximumHz, settings.tiltDb())
-                        + settings.rangeDb(); } };
+                peak = std::max (peak, height (static_cast<size_t> (band)));
+            return peak + range; } };
     auto scale = levelScale (plot);
     scale.pixelsPerUnit = plot.getHeight() / settings.rangeDb(); scale.maximum = settings.rangeDb();
     draw (image, dpi, plot, sliceRidges (source, absolute_spectrum::historySeconds), scale,
@@ -373,13 +377,13 @@ bool paintLevelLandscape (juce::Graphics& g, juce::Rectangle<float> plot,
                           const absolute_spectrum::History& history, display_settings::Values settings,
                           float minimumHz, float maximumHz)
 {
-    if (history.size() < 2u || plot.getWidth() < minimumPlotWidth) return false;
-    const auto dpi = std::clamp (g.getInternalContext().getPhysicalPixelScaleFactor(), 1.0f, 4.0f);
-    const auto width = static_cast<int> (std::ceil (plot.getWidth() * dpi));
-    const auto height = static_cast<int> (std::ceil (plot.getHeight() * dpi));
+    if (history.size() < 2u || plot.isEmpty() || plot.getWidth() < minimumPlotWidth) return false;
+    const auto dpi = spectrum_display::cachePixelScale (g);
+    const auto size = spectrum_display::rasterSize (plot, dpi);
+    if (! size) return false;
+    const auto width = size->x, height = size->y;
     auto image = material_cache::scratchImage (width, height);
-    if (! image.isValid()) return false;
-    renderLevelLandscape (image, dpi, plot, history, settings, minimumHz, maximumHz);
+    if (! renderLevelLandscape (image, dpi, plot, history, settings, minimumHz, maximumHz)) return false;
     const juce::Graphics::ScopedSaveState saved (g);
     g.reduceClipRegion (plot.toNearestInt()); g.setOpacity (1);
     g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
@@ -391,12 +395,18 @@ juce::Rectangle<int> paintInstrumentNotes (juce::Graphics& g, juce::Rectangle<fl
                            const KirinSpectrumView& view, bool delta,
                            presentation::Context context, bool shape, bool backgroundOnly)
 {
-    if (plot.getWidth() < minimumPlotWidth || plot.getHeight() < 140.0f)
+    const bool showDecorations = plot.getHeight() >= 140.0f;
+    // A long footer notice may make a wide plot short without covering it. Keep its
+    // actual band readout independently of the decorative corners and formula.
+    constexpr float compactReadoutMinWidth = 400.0f;
+    constexpr int remainingPlotMinHeight = 72;
+    if (plot.getWidth() < minimumPlotWidth
+        || (! showDecorations && plot.getWidth() < compactReadoutMinWidth))
         return {};
     const auto inner = plot.reduced (2.0f);
     const auto notes = inner.reduced (10.0f, 6.0f).toNearestInt();
     g.setFont (monoFont (context, typography::TextRole::axis, typography::Composition::visualization));
-    if (! backgroundOnly)
+    if (! backgroundOnly && showDecorations)
     {
         // Corner marks frame the measuring field like the reticle of an instrument.
         constexpr float corner = 7.0f;
@@ -427,8 +437,11 @@ juce::Rectangle<int> paintInstrumentNotes (juce::Graphics& g, juce::Rectangle<fl
                         + juce::String ((int) KIRIN_SPECTRUM_BAND_COUNT) + " BANDS   "
                         + juce::String (ui_contract::spectrumPresentationHz) + " Hz";
         const auto height = juce::jmax (14, (int) std::ceil (g.getCurrentFont().getHeight()) + 2);
-        const auto width = juce::jmin (notes.getWidth(),
-            (int) std::ceil (text_style::shownWidth (g.getCurrentFont(), text)) + 2);
+        const auto textWidth = (int) std::ceil (text_style::shownWidth (g.getCurrentFont(), text)) + 2;
+        if (! showDecorations && (notes.getWidth() < textWidth
+                                  || notes.getHeight() - height < remainingPlotMinHeight))
+            return {};
+        const auto width = juce::jmin (notes.getWidth(), textWidth);
         const auto label = notes.withTop (notes.getBottom() - height).withWidth (width);
         if (backgroundOnly)
         {

@@ -4,6 +4,7 @@
 set(KIRIN_HYPHA_LANGUAGE_SOURCES
     "${CMAKE_CURRENT_LIST_DIR}/../src/HyphaLanguage.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../src/HyphaUiPreferences.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../src/HyphaMeterMaterialPreference.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../src/HyphaJapaneseObservatory.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../src/HyphaJapaneseAnalysis.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../src/HyphaJapaneseMenus.cpp"

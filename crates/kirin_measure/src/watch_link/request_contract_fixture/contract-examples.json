@@ -1,0 +1,1558 @@
+{
+  "format": "hyp300-synthetic-pairs-v1",
+  "cases": [
+    {
+      "case": "01-observed-transition",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass"
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once",
+        "take once using current editor generation",
+        "observe exact prior and requested new page",
+        "publish at synthetic Watch seq 11"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "applied",
+            "seq": 11
+          }
+        ],
+        "view_cause": "request:00000000-0000-4000-8000-000000000001",
+        "logical_page_action_calls": 1
+      }
+    },
+    {
+      "case": "02-no-observed-transition",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass"
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once",
+        "take once using current editor generation",
+        "suppress native observation",
+        "do not retry"
+      ],
+      "expected": {
+        "link_ack": [],
+        "view_cause": null,
+        "logical_page_action_calls": 1
+      }
+    },
+    {
+      "case": "03-already-current",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        },
+        "owner_proof": "synthetic-pass"
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once"
+      ],
+      "expected": {
+        "link_ack": [],
+        "view_cause": null,
+        "logical_page_action_calls": 0,
+        "decision": "already_current"
+      }
+    },
+    {
+      "case": "04-target-instance_id",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-b",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass"
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "not_target",
+            "seq": 11
+          }
+        ],
+        "view_cause": null,
+        "logical_page_action_calls": 0
+      }
+    },
+    {
+      "case": "05-target-daw_session_id",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-b",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass"
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "not_target",
+            "seq": 11
+          }
+        ],
+        "view_cause": null,
+        "logical_page_action_calls": 0
+      }
+    },
+    {
+      "case": "06-target-host_process_id",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 102,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass"
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "not_target",
+            "seq": 11
+          }
+        ],
+        "view_cause": null,
+        "logical_page_action_calls": 0
+      }
+    },
+    {
+      "case": "07-target-watch_owner_id",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000002"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass"
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "not_target",
+            "seq": 11
+          }
+        ],
+        "view_cause": null,
+        "logical_page_action_calls": 0
+      }
+    },
+    {
+      "case": "08-exact-replay",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass"
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once",
+        "take once using current editor generation",
+        "observe exact prior and requested new page",
+        "publish at synthetic Watch seq 11",
+        "deliver identical bytes within replay window again"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "applied",
+            "seq": 11
+          }
+        ],
+        "view_cause": "request:00000000-0000-4000-8000-000000000001",
+        "logical_page_action_calls": 1,
+        "replay_decision": "duplicate",
+        "new_link_ack_on_replay": false
+      }
+    },
+    {
+      "case": "09-expiry-exact-boundary",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 13000,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass"
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "expired",
+            "seq": 11
+          }
+        ],
+        "view_cause": null,
+        "logical_page_action_calls": 0
+      }
+    },
+    {
+      "case": "10-acceptance-off",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": false,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass"
+      },
+      "steps": [
+        "do not call ingress"
+      ],
+      "expected": {
+        "link_ack": [],
+        "view_cause": null,
+        "logical_page_action_calls": 0,
+        "watch_accepts": [],
+        "logical_ingress_calls": 0
+      }
+    },
+    {
+      "case": "11-recent-user",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 510,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass",
+        "user_touch_mono_ms": 10
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "busy_user",
+            "seq": 11
+          }
+        ],
+        "view_cause": null,
+        "logical_page_action_calls": 0
+      }
+    },
+    {
+      "case": "12-user-boundary",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 1010,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass",
+        "user_touch_mono_ms": 10
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once",
+        "take once using current editor generation",
+        "observe exact prior and requested new page",
+        "publish at synthetic Watch seq 11"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "applied",
+            "seq": 11
+          }
+        ],
+        "view_cause": "request:00000000-0000-4000-8000-000000000001",
+        "logical_page_action_calls": 1
+      }
+    },
+    {
+      "case": "13-keep",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass",
+        "keep": true
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "busy_keep",
+            "seq": 11
+          }
+        ],
+        "view_cause": null,
+        "logical_page_action_calls": 0
+      }
+    },
+    {
+      "case": "14-record",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass",
+        "record": true
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "busy_keep",
+            "seq": 11
+          }
+        ],
+        "view_cause": null,
+        "logical_page_action_calls": 0
+      }
+    },
+    {
+      "case": "15-listen",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass",
+        "listen": true
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "busy_listen",
+            "seq": 11
+          }
+        ],
+        "view_cause": null,
+        "logical_page_action_calls": 0
+      }
+    },
+    {
+      "case": "16-blind",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass",
+        "blind": true
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "busy_blind",
+            "seq": 11
+          }
+        ],
+        "view_cause": null,
+        "logical_page_action_calls": 0
+      }
+    },
+    {
+      "case": "17-offline",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass",
+        "offline": true
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "busy_offline",
+            "seq": 11
+          }
+        ],
+        "view_cause": null,
+        "logical_page_action_calls": 0
+      }
+    },
+    {
+      "case": "18-restoring",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass",
+        "restoring": true
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "busy_restore",
+            "seq": 11
+          }
+        ],
+        "view_cause": null,
+        "logical_page_action_calls": 0
+      }
+    },
+    {
+      "case": "19-closed-editor",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": null,
+        "visible_page": null,
+        "owner_proof": "synthetic-pass"
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "closed",
+            "seq": 11
+          }
+        ],
+        "view_cause": null,
+        "logical_page_action_calls": 0
+      }
+    },
+    {
+      "case": "20-unknown-kind",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "focus/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass"
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "unsupported",
+            "seq": 11
+          }
+        ],
+        "view_cause": null,
+        "logical_page_action_calls": 0
+      }
+    },
+    {
+      "case": "21-invalid-view",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "never"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass"
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "invalid",
+            "seq": 11
+          }
+        ],
+        "view_cause": null,
+        "logical_page_action_calls": 0
+      }
+    },
+    {
+      "case": "22-missing-required-field",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass"
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "invalid",
+            "seq": 11
+          }
+        ],
+        "view_cause": null,
+        "logical_page_action_calls": 0
+      }
+    },
+    {
+      "case": "23-ignore-extra-field",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        },
+        "fixture_extra": "ignored"
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass"
+      },
+      "steps": [
+        "deliver synthetic admitted bytes once",
+        "take once using current editor generation",
+        "observe exact prior and requested new page",
+        "publish at synthetic Watch seq 11"
+      ],
+      "expected": {
+        "link_ack": [
+          {
+            "request_id": "00000000-0000-4000-8000-000000000001",
+            "code": "applied",
+            "seq": 11
+          }
+        ],
+        "view_cause": "request:00000000-0000-4000-8000-000000000001",
+        "logical_page_action_calls": 1
+      }
+    },
+    {
+      "case": "24-owner-proof-missing",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-denied"
+      },
+      "steps": [
+        "do not decode bytes"
+      ],
+      "expected": {
+        "link_ack": [],
+        "view_cause": null,
+        "logical_page_action_calls": 0,
+        "logical_payload_reads": 0
+      }
+    },
+    {
+      "case": "25-input-too-large",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass",
+        "byte_length": 4097
+      },
+      "steps": [
+        "supply a synthetic over-limit verdict instead of decoding the illustrative envelope"
+      ],
+      "expected": {
+        "link_ack": [],
+        "view_cause": null,
+        "logical_page_action_calls": 0
+      }
+    },
+    {
+      "case": "26-old-ack-current-target-mismatch",
+      "request": {
+        "version": 1,
+        "request_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "view/1",
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "issuer": {
+          "product": "kirin-os",
+          "device": "test-device",
+          "epoch": "boot-1"
+        },
+        "issued_at_ms": 10000,
+        "ttl_ms": 3000,
+        "view": {
+          "domain": "time",
+          "page": "history",
+          "target": "absolute",
+          "time_range": "30s"
+        }
+      },
+      "context": {
+        "wall_ms": 10010,
+        "mono_ms": 10,
+        "target": {
+          "instance_id": "post-a",
+          "daw_session_id": "take-a",
+          "host_process_id": 101,
+          "watch_owner_id": "12345678-1234-4321-8000-000000000001"
+        },
+        "enabled": true,
+        "editor_generation": 7,
+        "visible_page": {
+          "domain": "level",
+          "page": "summary",
+          "target": "absolute",
+          "time_range": null
+        },
+        "owner_proof": "synthetic-pass",
+        "consumer_watch_match": false
+      },
+      "steps": [
+        "fixture for Kirin consumer only: present stale applied receipt with same ID but another owner"
+      ],
+      "expected": {
+        "link_ack": [],
+        "view_cause": null,
+        "logical_page_action_calls": 0,
+        "consumer_success": false,
+        "new_request_emitted": false
+      }
+    }
+  ]
+}

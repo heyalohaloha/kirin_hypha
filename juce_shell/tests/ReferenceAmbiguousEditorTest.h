@@ -51,16 +51,20 @@ inline void verifyInitialSourceRecoveryFromEditor (const juce::File& sandbox)
         song.fileName = "source.wav";
         writeOneSongLibrary (root, song);
         const auto file = writeInitialCheckSource (root, song), saved = root.getChildFile ("saved.wav");
-        ref::revision_detail::SnapshotStorage reservation;
-        if (storageFailure)
-            require (reservation.reserve (file, root.getBytesFreeOnVolume() - ref::revision_detail::SnapshotStorage::headroom - 1024 * 1024),
-                     "reserve temporary-copy capacity without allocating disk bytes");
-        else require (file.moveFileTo (saved), "remove the real source before its first verification");
-        struct Reset { ~Reset() {
-            ref::revision_detail::sourceReaderOpenHookForTest.store (nullptr);
-            ref::revision_detail::sourcePageOpenHookForTest.store (nullptr);
-            ref::revision_detail::sourceInitialFormatOpenHookForTest.store (nullptr);
-        } } reset;
+        // A real volume can gain space between setup and opening C. Keep the
+        // temporary volume below the copy threshold until the rig is destroyed.
+        struct Reset
+        {
+            const juce::int64 previousFreeBytes;
+            ~Reset()
+            {
+                ref::revision_detail::sourceReaderOpenHookForTest.store (nullptr);
+                ref::revision_detail::sourcePageOpenHookForTest.store (nullptr);
+                ref::revision_detail::sourceInitialFormatOpenHookForTest.store (nullptr);
+                ref::revision_detail::snapshotFreeBytesForTest.store (previousFreeBytes);
+            }
+        } reset { ref::revision_detail::snapshotFreeBytesForTest.exchange (storageFailure ? 0 : -1) };
+        if (!storageFailure) require (file.moveFileTo (saved), "remove the real source before its first verification");
         if (failure >= 2)
         {
             editorOpenSource = file; editorOpenSaved = saved; editorOpenClaimed.store (false); editorOpenFailed.store (false);
@@ -74,6 +78,8 @@ inline void verifyInitialSourceRecoveryFromEditor (const juce::File& sandbox)
         r.clock.playing = !stopped; r.expectOrdinaryAudio = false;
         r.post->refreshLicenseForUserAction();
         r.view().onDomainChange (observatory::Domain::reference);
+        const bool verifyAt200 = failure == 1 && stopped && !cancel;
+        if (verifyAt200) r.editor->setSize (600, 400);
         auto due = std::chrono::steady_clock::now();
         const auto period = std::chrono::nanoseconds (512LL * 1'000'000'000LL / 48000);
         std::uint64_t callbackCount = 0;
@@ -112,7 +118,8 @@ inline void verifyInitialSourceRecoveryFromEditor (const juce::File& sandbox)
             const auto state = r.post->referenceAuditionSnapshot();
             std::cerr << "initial source wait ended: hook=" << editorOpenFailed.load() << " checkReady=" << state.checkReady
                       << " selection=" << (state.checkSelection ? 1 : 0) << " code="
-                      << (state.checkSelection ? state.checkSelection->rejectionCode : juce::String ("-")) << std::endl;
+                      << (state.checkSelection ? state.checkSelection->rejectionCode : juce::String ("-"))
+                      << " storage=" << (state.checkSelection ? state.checkSelection->sourceStorageNotice : juce::String ("-")) << std::endl;
             return false; }(), "the shipping processor reaches the actual initial source open boundary");
         (r.editor.get()->*privateMember (NoticeEditorTick {}))();
         const auto* panel = component<reference_ui::Component> (*r.editor);
@@ -125,8 +132,22 @@ inline void verifyInitialSourceRecoveryFromEditor (const juce::File& sandbox)
                  "the real editor exposes the source state before the press");
         auto* button = dynamic_cast<juce::Button*> (find (*r.editor, "reference-c"));
         require (button != nullptr, "the shipping editor exposes the real C button");
-        button->onClick(); feed();
+        const auto hostBounds = r.editor->getBounds();
+        const auto pressed = r.post->referenceAuditionSnapshot();
+        button->onClick();
+        if (verifyAt200)
+        {
+            require (hostBounds.getWidth() == 600 && hostBounds.getHeight() == 400
+                     && r.editor->getBounds() == hostBounds, "one C press does not request a resize at 200%");
+            r.editor->setBounds (hostBounds); // host retains its 200% bounds before playback.
+        }
+        feed();
         const auto queued = r.post->referenceAuditionSnapshot();
+        if (queued.switchingSlot != 2 && !queued.pendingAudition.waiting() && !queued.bSelected)
+            std::cerr << "C press lost: visible=" << button->isVisible() << " enabled=" << button->isEnabled()
+                      << " library=" << panel->state().libraryReceived << " step=" << int (panel->state().checkStep)
+                      << " generation=" << (pressed.checkSelection ? juce::String (pressed.checkSelection->selectionGeneration) : "-")
+                      << " pending=" << int (queued.pendingAudition.stage) << " reason=" << queued.pendingAudition.reasonCode << std::endl;
         require ((failure == 1 && !stopped && queued.bSelected)
                      || queued.switchingSlot == 2 || (queued.pendingAudition.waiting() && queued.pendingAudition.slot == 2),
                  "the stopped source button reaches the controller and retains its press during the read failure");
@@ -144,12 +165,21 @@ inline void verifyInitialSourceRecoveryFromEditor (const juce::File& sandbox)
         ref::revision_detail::sourceInitialFormatOpenHookForTest.store (nullptr);
         if (failure != 1) require (saved.moveFileTo (file), "restore the same real source object");
         require (wait ([&] { return r.post->referenceAuditionSnapshot().checkReady; }), "the original selection recovers");
+        if (storageFailure)
+        {
+            const auto recovered = r.post->referenceAuditionSnapshot();
+            require (recovered.checkSelection && recovered.checkSelection->sourceStorageNotice == "reference_source_cache_full",
+                     "C recovers through verified direct reads while temporary copy space remains unavailable");
+        }
         if (stopped) require (r.post->referenceOutputSlot() == 0, "recovery while stopped starts no audio");
         r.clock.playing = true;
         if (!cancel) require (wait ([&] { return r.post->referenceOutputSlot() == 2; }),
                               "playback completes the held request without another press");
         for (int n = 0; n < 8; ++n) feed();
         const auto completed = r.post->referenceAuditionSnapshot();
+        if (verifyAt200)
+            require (completed.audibleComparisonSlot == 2 && r.editor->getBounds() == hostBounds,
+                     "the same 200% press reaches C audio with retained host bounds");
         require (!cancel || (!completed.pendingAudition.waiting() && completed.switchingSlot == 0),
                  "A cancels every pending start after source recovery and live callbacks");
         double power = 0.0, sine = 0.0, cosine = 0.0;
@@ -212,8 +242,9 @@ inline void verifyAmbiguousVersionFromEditor (const juce::File& sandbox)
         r.wallClock.advanceBlock (512, 48000); r.clock.position += 512;
         (r.post.get()->*privateMember (NoticeProcessorTick {}))();
         (r.editor.get()->*privateMember (NoticeEditorTick {}))();
-        due += std::chrono::nanoseconds (512LL * 1000000000LL / 48000);
-        if (std::chrono::steady_clock::now() < due) std::this_thread::sleep_until (due);
+        // Never faster than real time, and no burst after a slow callback: the workers keep their share.
+        due = std::max (due, std::chrono::steady_clock::now()) + std::chrono::nanoseconds (512LL * 1000000000LL / 48000);
+        std::this_thread::sleep_until (due);
     };
     for (int n = 0; n < 200 && r.post->referenceAuditionSnapshot().versions.empty(); ++n) feed();
     auto snapshot = r.post->referenceAuditionSnapshot();

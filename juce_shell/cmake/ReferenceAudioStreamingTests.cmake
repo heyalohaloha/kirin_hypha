@@ -3,6 +3,7 @@ juce_add_console_app(KirinReferenceAudioStreamingTests
 target_sources(KirinReferenceAudioStreamingTests PRIVATE
     tests/reference_audio_streaming_test.cpp
     src/reference_audition/ReferenceAudioPages.cpp
+    ${KIRIN_REFERENCE_DEVICE_IO_SOURCE}
     src/reference_audition/ReferenceVisualAudio.cpp
     src/reference_audition/ReferenceAudioPageRender.cpp
     src/reference_audition/ReferenceAuditionProtocol.cpp)

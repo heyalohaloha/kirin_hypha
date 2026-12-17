@@ -181,6 +181,12 @@ if(KIRIN_HYPHA_BUILD_LOCAL_BLIND_TESTS OR KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     target_link_libraries(KirinLiveBlindProductTests PRIVATE KirinHyphaPOST juce::juce_recommended_warning_flags)
     add_test(NAME kirin_live_blind_product COMMAND KirinLiveBlindProductTests
         "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav")
+    add_test(NAME kirin_maximum_peak_resume_product COMMAND KirinLiveBlindProductTests
+        "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav" --maximum-peak-resume-only)
+    set_tests_properties(kirin_maximum_peak_resume_product PROPERTIES TIMEOUT 90)
+    add_test(NAME kirin_candidate_post_prepare_start_product COMMAND KirinLiveBlindProductTests
+        "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav" --candidate-post-prepare-start-only)
+    set_tests_properties(kirin_candidate_post_prepare_start_product PROPERTIES TIMEOUT 60)
     add_test(NAME kirin_candidate_tail_all_product COMMAND KirinLiveBlindProductTests
         "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav" --candidate-tail-all-only)
     set_tests_properties(kirin_candidate_tail_all_product PROPERTIES TIMEOUT 90)
@@ -193,9 +199,14 @@ if(KIRIN_HYPHA_BUILD_LOCAL_BLIND_TESTS OR KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     add_test(NAME kirin_live_blind_reuse_product COMMAND KirinLiveBlindProductTests
         "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav" --reuse)
     set_tests_properties(kirin_live_blind_reuse_product PROPERTIES TIMEOUT 170)
-    # The full run also walks thirty REAPER loops sample by sample through every wrap.
-    # The hosted Windows runner (two cores) needs more than the 420 s a desktop needs.
-    set_tests_properties(kirin_live_blind_product PROPERTIES TIMEOUT 900)
+    # An Intel Mac reached the end of the Cubase cases at the 900 s cutoff.
+    # The 35 remaining loop cases alone cover 2190 s of simulated playback
+    # before setup, seeks and the final BLIND. Keep all scenario deadlines.
+    if(APPLE)
+        set_tests_properties(kirin_live_blind_product PROPERTIES TIMEOUT 3600)
+    else()
+        set_tests_properties(kirin_live_blind_product PROPERTIES TIMEOUT 900)
+    endif()
     add_test(NAME kirin_live_blind_loop_product COMMAND KirinLiveBlindProductTests
         "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav" --loop)
     # 100 real-time named PRE laps + 100 real-time Blind laps, plus setup/END assertions.
@@ -324,6 +335,7 @@ if(KIRIN_HYPHA_BUILD_LOCAL_BLIND_TESTS OR KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     target_link_libraries(KirinEditorSurfaceProductTests PRIVATE KirinHyphaPOST
         juce::juce_recommended_warning_flags)
     add_test(NAME kirin_editor_surface_product COMMAND KirinEditorSurfaceProductTests)
+    add_test(NAME kirin_watch_transient_editor COMMAND KirinEditorSurfaceProductTests --watch-transient-only)
     add_test(NAME kirin_editor_keep_tail_timeout_product COMMAND KirinEditorSurfaceProductTests --keep-tail-timeout-only)
     set_tests_properties(kirin_editor_keep_tail_timeout_product PROPERTIES TIMEOUT 90)
     # A passing run on a virtual macOS runner has taken 239 seconds, and one a little slower was cut
@@ -343,6 +355,17 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     target_link_libraries(KirinAutomaticPairProductTests PRIVATE KirinHyphaPOST juce::juce_recommended_warning_flags)
     add_test(NAME kirin_automatic_pair_product COMMAND KirinAutomaticPairProductTests)
     set_tests_properties(kirin_automatic_pair_product PROPERTIES TIMEOUT 45)
+    add_executable(KirinAutomaticPairContentionTests tests/automatic_pair_product_test.cpp)
+    if(APPLE)
+        target_sources(KirinAutomaticPairContentionTests PRIVATE tests/BlindProductMacRunLoop.mm)
+    endif()
+    target_compile_features(KirinAutomaticPairContentionTests PRIVATE cxx_std_17)
+    target_compile_options(KirinAutomaticPairContentionTests PRIVATE ${KIRIN_SOURCE_ENCODING_ARGS})
+    target_compile_definitions(KirinAutomaticPairContentionTests PRIVATE "$<TARGET_PROPERTY:KirinHyphaPOST,COMPILE_DEFINITIONS>" KIRIN_HYPHA_AUTO_PAIR_CONTENTION_FIXTURE=1)
+    target_include_directories(KirinAutomaticPairContentionTests PRIVATE "$<TARGET_PROPERTY:KirinHyphaPOST,INCLUDE_DIRECTORIES>")
+    target_link_libraries(KirinAutomaticPairContentionTests PRIVATE KirinHyphaPOST juce::juce_recommended_warning_flags)
+    add_test(NAME kirin_automatic_pair_contention COMMAND KirinAutomaticPairContentionTests)
+    set_tests_properties(kirin_automatic_pair_contention PROPERTIES TIMEOUT 45)
 endif()
 
 if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
@@ -355,7 +378,16 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     target_compile_definitions(KirinAutomaticPairGuardTests PRIVATE "$<TARGET_PROPERTY:KirinHyphaPOST,COMPILE_DEFINITIONS>")
     target_include_directories(KirinAutomaticPairGuardTests PRIVATE "$<TARGET_PROPERTY:KirinHyphaPOST,INCLUDE_DIRECTORIES>")
     target_link_libraries(KirinAutomaticPairGuardTests PRIVATE KirinHyphaPOST juce::juce_recommended_warning_flags)
-    foreach(scenario multiple manual disconnect restore owned playing listen blind record stale late menu_disconnect)
+    add_test(NAME kirin_metric_try_read_format_lock COMMAND KirinAutomaticPairGuardTests metric-try-read-format-lock)
+    set_tests_properties(kirin_metric_try_read_format_lock PROPERTIES TIMEOUT 40)
+    add_test(NAME kirin_headless_watch_context_restore COMMAND KirinAutomaticPairGuardTests headless-watch-context-restore)
+    set_tests_properties(kirin_headless_watch_context_restore PROPERTIES TIMEOUT 40)
+    add_test(NAME kirin_restore_without_host_dirty COMMAND KirinAutomaticPairGuardTests restore-without-host-dirty)
+    set_tests_properties(kirin_restore_without_host_dirty PROPERTIES TIMEOUT 40)
+    add_test(NAME kirin_freq_project_state COMMAND KirinAutomaticPairGuardTests freq-project-state)
+    add_test(NAME kirin_freq_mono_transition COMMAND KirinAutomaticPairGuardTests freq-mono-transition)
+    set_tests_properties(kirin_freq_project_state PROPERTIES TIMEOUT 40)
+    foreach(scenario multiple manual manual_retry disconnect restore owned playing listen blind record stale late menu_disconnect badge_expired badge_refresh badge_focus)
         add_test(NAME kirin_automatic_pair_${scenario} COMMAND KirinAutomaticPairGuardTests ${scenario})
         set_tests_properties(kirin_automatic_pair_${scenario} PROPERTIES TIMEOUT 40)
     endforeach()

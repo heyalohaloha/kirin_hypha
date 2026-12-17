@@ -1,6 +1,8 @@
 #include "PluginEditor.h"
+#include "HyphaWatchReferenceVersionState.h"
 #include "HyphaReferenceTargetView.h"
 #include "HyphaReferencePendingUI.h"
+#include "HyphaUnavailableReason.h"
 #if ! KIRIN_HYPHA_PRE_DISPLAY
 #include <algorithm>
 #include <cmath>
@@ -11,7 +13,9 @@
 #include "HyphaReferenceRuntimeStatus.h"
 #include "HyphaReferenceNotices.h"
 #include "PluginEditorLu.h"
+#include "HyphaLuReferenceFacts.h"
 #include "HyphaVersionBlindScreen.h"
+#include "HyphaVersionBlindPress.h"
 using namespace hypha::reference_ui::runtime_view;
 void KirinHyphaEditor::configureReferenceAudition()
 {
@@ -24,13 +28,24 @@ void KirinHyphaEditor::configureReferenceAudition()
         referenceAccessView.setRecheckUnconfirmed (! processorRef.licenseIsOs());
     };
     scaleRoot.addChildComponent (referenceAccessView);
+   #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    scaleRoot.addChildComponent (referenceAppEntry);
+    using AppAction = hypha::app_compare::PostAppAction;
+    const auto requestApp = [this] (AppAction action)
+    {
+        if (! referenceAppEntry.isShowing() || informationBlockedByBlind()) return;
+        if (processorRef.requestPostAppAction (action) != hypha::app_compare::PostAppRequestResult::accepted)
+            showToast ("APP request not accepted. Try again.");
+    };
+    referenceAppEntry.request = requestApp;
+   #endif
     referenceView.onSelectA = [this] { referenceRematchUntil = liveCompareStartAfterReturnUntil = 0.0; afterTail = {}; processorRef.selectReferenceA(); };
     referenceView.onSelectVisualSlot = [this] (int slot) { processorRef.selectReferenceVisualSlot (slot); };
     // 開いている間に役や状態が替わったリストの回答は断られる（何も変えず、変わっていないと言う）。
     referenceView.onSelectAWindow = [this] (auto target, auto choice, int seconds)
-    { if (! processorRef.selectReferenceAWindow (target, choice, seconds)) showToast ("A window was not changed"); };
+    { if (! processorRef.selectReferenceAWindow (target, choice, seconds)) showToast ("A span was not changed"); };
     referenceView.onResetAWindow = [this] (auto target)
-    { if (! processorRef.resetReferenceAWindow (target)) showToast ("A window was not changed"); };
+    { if (! processorRef.resetReferenceAWindow (target)) showToast ("A span was not changed"); };
     referenceView.onExplain = [this] (const juce::String& reason) { showToast (reason); };
     referenceView.onOverlayChange = [this] (const auto& overlay) { processorRef.setReferenceOverlay (overlay); };
     referenceView.onSetCheckSong = [this] (bool song) { processorRef.setReferenceCheckSong (song); };  // C の CUE／SONG
@@ -60,7 +75,7 @@ void KirinHyphaEditor::configureReferenceAudition()
         {
             const auto latest = processorRef.referenceAuditionSnapshot();
             const auto& slot = latest.checkSelection ? *latest.checkSelection : latest;
-            showToast (hypha::reference_ui::notice::roleUnavailable (2, slotStep (slot, latest.transportPlaying), slot.matchFailure, rejectionCodeOf (slot)));
+            showToast (hypha::reference_ui::notice::roleUnavailable (2, slotStep (slot, latest.transportPlaying, &latest), slot.matchFailure, rejectionCodeOf (slot)));
         }
     };
     referenceView.onSelectVersion = [this](const juce::String& id){if(!processorRef.selectReferenceVersion(id))showToast("Version selection was not changed");};
@@ -68,7 +83,7 @@ void KirinHyphaEditor::configureReferenceAudition()
     {
         referenceRematchUntil = 0.0;
         if (! processorRef.selectReferencePreset (id))
-            showToast ("Check Preset selection was not changed");
+            showToast ("CHECK SET selection was not changed");
     };
     referenceView.onSelectCheck = [this] (const juce::String& id)
     {
@@ -97,9 +112,7 @@ void KirinHyphaEditor::configureReferenceAudition()
         {
             case ActionKind::lowerAAndPlay: approveOfferedLowerA (state.action.offer); break;
             case ActionKind::approveBlindLowerA:
-                if (outputRefused (hypha::output_owner::Activity::versionBlind)) break;
-                if (! processorRef.approveReferenceBlindLowerA (state.aIntegratedLoudness, state.aMaximumTruePeakDbtp))
-                    showToast ("Blind Compare could not start");
+                pressVersionBlind (true);
                 break;
             case ActionKind::retryPresetPreparation: unreachable (processorRef.retryReferencePresetSelection()); break;
             case ActionKind::retryCandidatePreparation: unreachable (processorRef.retryReferenceCandidatePreparation()); break;
@@ -110,25 +123,13 @@ void KirinHyphaEditor::configureReferenceAudition()
             case ActionKind::none: break;
         }
     };
-    referenceView.onStartBlind = [this]
-    {
-        if (outputRefused (hypha::output_owner::Activity::versionBlind)) return;  // A を下げている・ほかの比較のあいだは断る
-        // 小さい窓は広げてそのまま始める（一押し）。広げた大きさは Blind の終わりで元へ戻す。
-        const bool widened = getWidth() < 900 || getHeight() < 600;
-        if (widened && ! ensureReferenceRoom()) return;
-        const auto& state = referenceView.state();
-        if (! processorRef.startReferenceBlind (state.aIntegratedLoudness,
-                                                 state.aMaximumTruePeakDbtp))
-        {
-            if (widened) returnToHeldSize (referenceReturnSize);
-            showToast ("Blind Compare could not start");
-        }
-        else if (widened) referenceReturnOnBlindEnd = true;
-    };
+    referenceView.onStartBlind = [this] { pressVersionBlind(); };
     // 始めた VERSION BLIND は PRE/POST Blind と同じ画面（versionBlindView）が窓全体に出して操作を受ける。失敗は Blind の画面が言う。
     hypha::reference_ui::wireVersionBlindScreen (versionBlindView,
         { [this] (int stimulus) { return processorRef.selectReferenceBlindStimulus (stimulus); },
-          [this] { return processorRef.revealReferenceBlind(); }, [this] { processorRef.endReferenceBlind(); } },
+          [this] { return processorRef.revealReferenceBlind(); }, [this] {
+              processorRef.endReferenceBlind (displayedBlindId);
+          } },
         [this] (const auto& notice) { versionBlindNotice = notice; versionBlindNoticeUntil = juce::Time::getMillisecondCounter() + 5000; });
     scaleRoot.addChildComponent (versionBlindView);
     referenceView.onTargetRequest = [this] (const auto& request) {
@@ -163,6 +164,33 @@ void KirinHyphaEditor::configureReferenceAudition()
     };
     scaleRoot.addChildComponent (referenceView);
 }
+bool KirinHyphaEditor::pressVersionBlind (bool approveLower)
+{
+    if (outputRefused (hypha::output_owner::Activity::versionBlind)) return false;
+    const auto pressed = displayedBlindPress;
+    const auto& screen = referenceView.state();
+    if (screen.playbackWait == hypha::reference_ui::PlaybackWait::postBypassed) return false;
+    if (!approveLower && !hypha::reference_ui::canStartBlind (screen) && !hypha::reference_ui::canArmVersionBlind (screen))
+        return false;
+    if (hypha::reference_ui::versionBlindHeldByOtherRole (screen))
+    {
+        showToast (hypha::reference_ui::versionBlindHeldNotice (screen));
+        return false;
+    }
+    const bool widened = getWidth() < 900 || getHeight() < 600;
+    if (widened && !ensureReferenceRoom()) return false;
+    const auto id = getWidth() >= 900 && getHeight() >= 600 ? processorRef.requestReferenceBlind (pressed, approveLower) : 0;
+    if (!id)
+    {
+        if (widened) returnToHeldSize (referenceReturnSize);
+        showToast ("Blind Compare could not start"); return false;
+    }
+    if (displayedBlindId != id) versionBlindNotice = {};
+    displayedBlindId = id;
+    publishWatchWindow (isVisible() && (getPeer() == nullptr || isShowing()));
+    if (widened) referenceReturnOnBlindEnd = true;
+    return true;
+}
 void KirinHyphaEditor::layoutReferenceAudition()
 {
     // A selected domain survives VU/Blind replacement, but does not own the visible surface.
@@ -170,7 +198,9 @@ void KirinHyphaEditor::layoutReferenceAudition()
     const bool reference = observatoryDomain == hypha::observatory::Domain::reference
         && ! observatoryView.hybridVuVisible() && ! localBlindOpen && ! liveBlindOpen;
     const bool access = hypha::reference_ui::needsAccessPanel (referenceView.state());
-    processorRef.setReferenceViewPresented (reference);
+    const auto presented = reference && isVisible() && (getPeer() == nullptr || isShowing());
+    processorRef.setReferenceViewPresented (presented, this);
+    if (!presented || access) processorRef.stageReferenceSeriesWatch (nullptr, nullptr, this);
     const bool referenceWasVisible = referenceView.isVisible(), accessWasVisible = referenceAccessView.isVisible();
     referenceView.setVisible (reference && ! access);
     if (referenceView.isVisible() && ! referenceWasVisible) referenceView.toFront (false);
@@ -178,6 +208,29 @@ void KirinHyphaEditor::layoutReferenceAudition()
     if (referenceAccessView.isVisible() && ! accessWasVisible) referenceAccessView.toFront (false);
     layoutLocalBlindProduct();
     layoutBodyAndFeedback();
+}
+void KirinHyphaEditor::layoutReferenceBody (juce::Rectangle<int> body)
+{
+   #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    const bool referenceVisible = referenceView.isVisible() || referenceAccessView.isVisible();
+    const auto snapshot = referenceVisible && ! informationBlockedByBlind()
+        ? processorRef.postAppSnapshot() : hypha::app_compare::PostAppSnapshot {};
+    const auto& ref = referenceView.state();
+    const bool keepReference = ref.libraryReceived || ref.osOnline || ref.bSelected
+        || ref.kirinOsRequest || ref.audibleComparisonSlot != 0 || ref.switchingSlot != 0
+        || ref.versionBlindArmed || ref.heldAttenuationDb < 0.0 || ref.targetSelected;
+    const bool returnControl = ref.bSelected || ref.heldAttenuationDb < 0.0 || ref.versionBlindArmed;
+    body = referenceAppEntry.layoutIn (body, snapshot, keepReference, referenceAccessView.isVisible(), returnControl);
+    // A covered Reference must not be reachable by keyboard behind APP.
+    hypha::unavailable::set (referenceView, ! body.isEmpty(), "This view is not available here.");
+    hypha::unavailable::set (referenceAccessView, ! body.isEmpty(), "This view is not available here.");
+    if (referenceAppEntry.isVisible()
+        && (scaleRoot.getIndexOfChildComponent (&referenceAppEntry) < scaleRoot.getIndexOfChildComponent (&referenceView)
+            || scaleRoot.getIndexOfChildComponent (&referenceAppEntry) < scaleRoot.getIndexOfChildComponent (&referenceAccessView)))
+        referenceAppEntry.toFront (false);
+   #endif
+    referenceView.setBounds (body);
+    referenceAccessView.setBounds (body);
 }
 void KirinHyphaEditor::showReferenceInformationMenu()
 {
@@ -189,6 +242,9 @@ void KirinHyphaEditor::showReferenceInformationMenu()
     menu.addItem (static_cast<int> (Action::osEnglish), "About Kirin OS (English)");
     menu.addItem (static_cast<int> (Action::osJapanese),
                   juce::String::fromUTF8 ("Kirin OSについて（日本語）"));
+    menu.addItem (static_cast<int> (Action::referralEnglish), "Get a referral code (English)");
+    menu.addItem (static_cast<int> (Action::referralJapanese),
+                  juce::String::fromUTF8 ("紹介コードを受け取る"));
     menu.addSeparator();
     menu.addItem (static_cast<int> (Action::copyOsEnglish), "Copy official URL (English)");
     menu.addItem (static_cast<int> (Action::copyOsJapanese), "Copy official URL (Japanese)");
@@ -205,10 +261,21 @@ void KirinHyphaEditor::showReferenceInformationMenu()
         [safe] (int selected) { if (safe != nullptr) safe->handleInformationMenu (selected); });
 }
 void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& frame,
-                                                  bool frameAvailable)
+                                                  bool frameAvailable, int observedPairState)
 {
+    const auto sharpAuthority = processorRef.restoreOrPairTicket();
+    const auto sharpFormat = processorRef.watchViewEngineGeneration();
     auto runtime = processorRef.referenceAuditionSnapshot();
-    hypha::lu_editor::refreshPost (observatoryView, processorRef, runtime); // the VU's LU face reads its 0 here
+    const auto needle = hypha::lu_editor::refreshPost (observatoryView, processorRef, runtime, observedPairState);
+    const KirinWatchSharpNeedleV1 sharp { needle.context.referenceRevision, needle.median, hypha::metric_needle::reading (needle).own };
+    const auto showSharp = observatoryView.hybridVuVisible() && observatoryView.metricFaceActive()
+        && needle.face == hypha::metric_needle::Face::sharp && needle.status == hypha::metric_needle::Status::ready
+        && needle.context.playing && processorRef.licenseIsOs() && runtime.libraryReceived
+        && ! informationBlockedByBlind();
+    processorRef.stageWatchSharp (watchWindowId, nullptr, nullptr, showSharp ? &sharp : nullptr, true, sharpAuthority, sharpFormat);
+    const bool preNeedle = observatoryView.hybridVuVisible() && observatoryView.metricFaceActive()
+        && processorRef.licenseIsOs() && runtime.libraryReceived && ! informationBlockedByBlind();
+    processorRef.stageWatchPreNeedle (watchWindowId, preNeedle ? &needle : nullptr);
     const auto& checkSelection = runtime.checkSelection ? *runtime.checkSelection : runtime;
     const auto& versionSelection = runtime.versionSelection ? *runtime.versionSelection : runtime;
     const auto& referenceSelection = runtime.referenceSelection ? *runtime.referenceSelection : runtime;
@@ -225,6 +292,8 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
     state.comparisonSlot = runtime.comparisonSlot;
     state.audibleComparisonSlot = runtime.audibleComparisonSlot;
     state.transportPlaying = runtime.transportPlaying;
+    state.playbackWait = hypha::reference_ui::playbackWaitFor (
+        callbackLive, runtime.transportPositionValid, runtime.transportPlaying, processorRef.signalStateLive());
     state.versionArmable = runtime.versionArmable;
     state.checkArmable = runtime.checkArmable;
     state.pendingAudition = runtime.pendingAudition;
@@ -239,12 +308,11 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
     state.auditionBuffered = callbackLive && runtime.transportPlaying
         && runtime.transportPositionValid && runtime.auditionBuffered;
     // 見ている画面ではなく、鳴らしている役の音が届いているか（状態の行の「C PAGE · V PLAYING」の V か A か）。
-    const auto* heardRole = runtime.audibleComparisonSlot == 1 ? runtime.versionSelection.get()
-        : runtime.audibleComparisonSlot == 2 ? runtime.checkSelection.get()
-        : runtime.audibleComparisonSlot == 3 ? runtime.referenceSelection.get() : nullptr;
-    state.audibleHeard = callbackLive && runtime.transportPlaying && runtime.transportPositionValid
-        && heardRole != nullptr && heardRole->bSelected && heardRole->auditionBuffered;
+    state.audibleHeard = callbackLive
+        && hypha::watch_reference_state::renderedAudition (runtime, runtime.audibleComparisonSlot);
     state.title = runtime.title;
+    if (connected && processorRef.stereoWorkflowsSupported() && processorRef.licenseIsOs())
+        if (const auto* role = hypha::lu_needle::zeroRole (runtime)) state.meterReferenceSong = role->candidateName;
     state.sourceLabel = sourceLabel (runtime.sourceKind);
     state.alignmentLabel = runtime.separateComparisons && runtime.comparisonSlot == 1
         ? (runtime.versionReady ? "CONTENT ALIGNED" : "ALIGNING") : runtime.alignmentMode
@@ -263,7 +331,15 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
     state.blindRequiredAAttenuationDb = runtime.blindRequiredAAttenuationDb;
     state.blindReveal = runtime.blindReveal;
     state.blindOneIsComparison = runtime.blindStimulusOneIsComparison;
-    state.blindPaused = runtime.blindPhase == hypha::reference_audition::BlindPhase::active && !runtime.transportPlaying;
+    state.versionMediaWaiting = runtime.versionSelection && runtime.versionSelection->versionMediaWaiting;
+    const auto report = processorRef.hostTransportReport();
+    const bool blindActive = runtime.blindPhase == hypha::reference_audition::BlindPhase::active;
+    state.blindPaused = hypha::reference_ui::versionBlindHostStopped (
+        blindActive, report == KirinHyphaProcessorBase::HostTransportReport::stopped);
+    const bool hostTransportReported = report != KirinHyphaProcessorBase::HostTransportReport::absent;
+    if (blindActive && ! hostTransportReported)
+        state.playbackWait = hypha::reference_ui::versionBlindWaitFor (
+            state.playbackWait, false, false, hostTransportReported);
     state.blindOutsideSong = runtime.blindPhase == hypha::reference_audition::BlindPhase::active && runtime.transportPlaying && runtime.activeBlindStimulus == 0;
     const bool liveA = frameAvailable
         && frame.meter.state != KIRIN_METER_SESSION_EMPTY
@@ -281,7 +357,8 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
         ? audible.aMaximumTruePeakDbtp
         : liveA ? frame.meter.max_true_peak : hypha::reference_ui::unavailableValue();
     const bool blindAvailable = callbackLive && runtime.blindEligible
-        && (runtime.separateComparisons ? hypha::reference_ui::canHearVersion (state)
+        && (runtime.separateComparisons ? connected && runtime.transportPlaying && runtime.transportPositionValid
+                                           && processorRef.licenseIsOs() && state.aAvailable
                                        : hypha::reference_ui::canSelectB (state));
     state.blindPhase = referenceBlindPhase (runtime.blindPhase, blindAvailable);
     state.presetId = hypha::reference_audition::runtimePresetDisplaySelection (checkSelection);
@@ -356,11 +433,42 @@ void KirinHyphaEditor::refreshReferenceAudition (const KirinObservatoryFrame& fr
             && ! (state.kirinOsRequest && state.action.kind != hypha::reference_ui::ActionKind::none))
         state.status = pending;  // 見ている役に上限超えの承認を出していれば、承認の文を残す
     hypha::reference_ui::applyMeasuredTarget (state, processorRef.referenceTargetSnapshot(), processorRef.licenseIsOs());
+    using SI = hypha::reference_audition::ReferenceStartIntent;
+    displayedBlindPress = { { runtime.referenceEditorEpoch, versionSelection.selectionGeneration,
+        runtime.referenceRestoreEpoch, runtime.referenceSafetyEpoch, runtime.offlineRenderEpoch },
+        runtime.aWindowTarget.epoch, runtime.pendingAudition.intentId,
+        { versionSelection.blindCalibrationGeneration, state.blindRequiredAAttenuationDb } };
+    if (displayedBlindId && displayedBlindId == runtime.expiredCrossRoleBlindId)
+        showToast (hypha::reference_ui::versionBlindExpiredCrossRoleNotice (state, runtime.expiredCrossRoleSlot));
+    const auto id = runtime.startIntent.kind == SI::Kind::versionBlind ? runtime.startIntent.id : 0;
+    if (displayedBlindId != id) versionBlindNotice = {};
+    displayedBlindId = id;
+    if (id && (runtime.startIntent.phase == SI::Phase::waiting || runtime.startIntent.phase == SI::Phase::committing))
+    {
+        state.versionBlindArmed = true;
+        state.blindPhase = hypha::reference_ui::BlindPhase::starting;
+        state.playbackWait = hypha::reference_ui::versionBlindWaitFor (state.playbackWait,
+            runtime.startIntent.reason == SI::Reason::noHeartbeat,
+            report == KirinHyphaProcessorBase::HostTransportReport::stopped, hostTransportReported);
+        if (runtime.startIntent.reason == SI::Reason::outside) state.versionStep = hypha::reference_ui::SourceStep::outsideVersion;
+    }
+    processorRef.stageReferenceCompareWatch (&state, &runtime, this);
     referenceView.setState (std::move (state));
-    serviceReferenceOpenedNotice();  // C・V を開いて 0.2 秒後、今の状態で窓と押下を確かめて言う
     if (juce::Time::getMillisecondCounter() > versionBlindNoticeUntil) versionBlindNotice = {};
     versionBlindView.setScreen (hypha::reference_ui::versionBlindScreen (referenceView.state(), versionBlindNotice));
     referenceAccessView.setOwned (processorRef.licenseIsOs());
     layoutReferenceAudition();
+    if (referenceView.isVisible() && isVisible() && (getPeer() == nullptr || isShowing()))
+    {
+        const auto selection = referenceView.watchVersionSelection();
+        const auto group = referenceView.watchVersionGroup();
+        const auto at = juce::Time::getMillisecondCounterHiRes();
+        const auto* identified = referenceIdentifyAtMs > at && referenceIdentifyAtMs - at <= 3000.0
+            ? &referenceVersionIdentity : nullptr;
+        const auto state = hypha::watch_reference_version_state::capture (runtime, selection, group, identified,
+                                                                          referenceView.state().audibleHeard);
+        processorRef.stageReferenceSeriesWatch (&referenceView.state(), &runtime, this,
+                                                 group, &selection, runtime.comparisonSlot == 1 ? &state : nullptr);
+    }
 }
 #endif

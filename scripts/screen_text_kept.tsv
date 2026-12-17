@@ -2,11 +2,11 @@
 # Labels, legends, units and names stay as written; the rest never reaches the screen as prose.
 KIRIN_HYPHA_VU_CALIBRATION_V1\n	VU calibration preference file version marker; never screen text
 KIRIN_HYPHA_LU_ZERO_V1	LU face shared 0 file version marker; never screen text
-10 ms RMS / 6 S   PRE trace / POST body   bars POST - PRE	DRUM legend
-RMS / 6 S / bars POST-PRE	DRUM legend
+10 ms RMS / 6 s   PRE trace / POST body   bars POST - PRE	DRUM legend
+RMS / 6 s / bars POST-PRE	DRUM legend
 bars POST-PRE	DRUM legend
-10 ms RMS / 6 S   POST body   bars POST values	DRUM legend
-RMS / 6 S / POST values	DRUM legend
+10 ms RMS / 6 s   POST body   bars POST values	DRUM legend
+RMS / 6 s / POST values	DRUM legend
 POST values	DRUM legend
 +/-1 acum	DRUM lane scale
 0..8 acum	DRUM lane scale
@@ -119,6 +119,9 @@ C / KIRIN OS	Reference comparison source selector label
 Song 1	Synthetic preview song title, treated as a user-provided name
 Song 2	Synthetic preview song title, treated as a user-provided name
 Example target	Synthetic preview target name, treated as a user-provided name
+Synthetic Reference Set	Synthetic preview set title, treated as a user-provided name
+Synthetic B 1	Synthetic preview song title, treated as a user-provided name
+Synthetic B 2	Synthetic preview song title, treated as a user-provided name
 MONO / STEREO	channel layout names retained in both languages
 ALIGN OFF	Fixed action label for explicitly disabling automatic alignment during a Blind timing wait; its explanation is localized
 PRE1 → A → PRE2 → B → POST	User-confirmed insertion order; role and candidate labels stay identical in both languages
@@ -138,4 +141,48 @@ LEVEL / NUM RATE	LEVEL display cadence menu label
 /oct	FREQ compact tilt unit
 Application Support	OS filesystem directory component in StorageWritePathPolicy protected-root discovery; never displayed UI text
 KIRIN_HYPHA_LU_LEASE_V2	LU shared-zero owner lease file version marker; never displayed UI text
-Which do you prefer?	Fixed English label for the BLIND choice; explanatory text still localizes.
+Check Preset	Fixed product name, retained in both languages; typography wrapping token (not a separate UI label)
+Hypha APP QA	Fixed diagnostic-only test helper window identifier; separate from the shipped editor and its localized instructions
+Hypha APP (private)	Fixed Core Audio aggregate endpoint identifier for the private test helper; not a user instruction
+anchor apple generic and identifier "com.kirinmastering.hypha.apphelper" and certificate leaf[subject.OU] = "7N8BSMA684"	署名検証条件（非表示）
+Kirin Hypha	製品フォルダ名（変更しない）
+/Library/Application Support/Kirin Hypha/APP/HyphaAppHelper.app/Contents/MacOS/HyphaAppHelper	実行ファイルの固定パス（非表示）
+/Library/Application Support/Kirin Hypha/APP/HyphaAppHelper.app	補助アプリの固定パス（非表示）
+Hypha APP	固定製品名（翻訳しない）
+Choose an app	アプリを選んでください（補助バンドルの ja.lproj で翻訳）
+
+# Existing APP/AUTO boundaries: identifiers, invariant legends, and strings localized before this layer.
+Pro Audio	Windows MMCSS task identifier, passed to AvSetMmThreadCharacteristicsW, not screen text
+pro tools	lower-case selection/identity match key, not app row label
+studio one	lower-case selection/identity match key, not app row label
+ableton live	lower-case selection/identity match key, not app row label
+bitwig studio	lower-case selection/identity match key, not app row label
+logic pro	lower-case selection/identity match key, not app row label
+kirin hypha	lower-case selection/identity match key, not app row label
+logic pro x	lower-case selection/identity match key, not app row label
+fl studio	lower-case selection/identity match key, not app row label
+digital performer	lower-case selection/identity match key, not app row label
+Logic Pro X	official app or plugin identity matching string, not translated
+Kirin Hypha PRE	official app or plugin identity matching string, not translated
+Kirin Hypha POST	official app or plugin identity matching string, not translated
+PRE_NOT_ASSIGNED	diagnostic reject identifier, not localized UI prose
+PAIR_DUPLICATE_POST	diagnostic reject identifier, not localized UI prose
+PAIR_DUPLICATE_PRE	diagnostic reject identifier, not localized UI prose
+PAIR_MISSING_OR_BUSY	diagnostic reject identifier, not localized UI prose
+HOST_FORMAT_OR_IDENTITY	diagnostic reject identifier, not localized UI prose
+HOST_WITNESS_OR_IDENTITY	diagnostic reject identifier, not localized UI prose
+PAIR_NO_SLOT	diagnostic reject identifier, not localized UI prose
+CUBASE_GEOMETRY_ONLY	diagnostic reject identifier, not localized UI prose
+CPU STATE UNKNOWN	status protocol fragment; AutoInventoryPainter uses the Japanese CPU unknown and reason words inline
+CPU STATE UNKNOWN 	status protocol fragment; AutoInventoryPainter uses the Japanese CPU unknown and reason words inline
+  CPU STATE UNKNOWN 	status protocol fragment; AutoInventoryPainter uses the Japanese CPU unknown and reason words inline
+ extra point	already localized inline: 追加 followed by count and 点
+ extra points	already localized inline: 追加 followed by count and 点
+Check that the master meter is silent before pressing.	MeasurePlanControlsLayout already supplies the exact Japanese branch inline
+Check -60 dBFS	MeasurePlanControlsLayout already supplies the exact Japanese branch inline
+Start measurement	MeasurePlanControlsLayout already supplies the exact Japanese branch inline
+Δ  POST − PRE       INTERSAMPLE  ·  POST TP − POST SP	compact measurement legend/symbol, no prose
+P50   median	compact measurement legend/symbol, no prose
+P99   tail	compact measurement legend/symbol, no prose
+min γ² 	compact measurement legend/symbol, no prose
+No apps available	APP helper localized through ja.lproj/Localizable.strings and NSLocalizedString

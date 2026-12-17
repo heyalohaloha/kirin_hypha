@@ -1,4 +1,6 @@
 #include "HyphaReferenceComponent.h"
+#include "HyphaReferenceEmptySetNotice.h"
+#include "HyphaReferenceChartFirstGeometry.h"
 
 #include "HyphaMainFrame.h"
 #include "HyphaReferenceBalance.h"
@@ -19,32 +21,71 @@ bool Component::keepPanelStatus (juce::Rectangle<int> area) const
             || (current.referenceStep == SourceStep::playDaw && current.preparationOverdue.isEmpty()
                 && current.publicationReturn == 0 && ! current.kirinOsRequest
                 && current.pendingAudition.stage == reference_audition::PendingAuditionView::Stage::none))
-        && ! current.targets.measuring && current.targets.issue.isEmpty() && current.publicationIssue.isEmpty()
+        && ! emptySongSetShown (current) && ! current.targets.measuring && current.targets.issue.isEmpty() && current.publicationIssue.isEmpty()
         && current.peakShortfallDb <= 0.05 && std::abs (current.rangeShortfallDb) <= 0.5
         && current.heldAttenuationDb >= -0.05 && current.status != "LOW DISK SPACE / REFERENCE AVAILABLE"
         && current.status != "TEMPORARY STORAGE UNAVAILABLE / REFERENCE AVAILABLE") return false;
     return true;
 }
 
-bool Component::showCheckPurpose() const noexcept
+bool Component::showCheckPurpose (juce::Rectangle<int> area) const noexcept
 {
     if (! presentationContext.referenceCheck || presentationContext.referenceCompact) return false;
     if (guideShown && ! detailedLayout()) return false;
-    if (detailedLayout() && ! rolePage() && actionButton.isVisible() && statusRowHeight() > 24) return false;
-    return detailedLayout() || current.viewBindings.empty() || ! current.viewBindings.front().startsWith ("spectrum_");
+    if (detailedLayout() && current.cueKirin && ! current.viewBindings.empty()
+        && current.viewBindings.front().startsWith ("spectrum_")) return false;
+    if (presentationContext.density == observatory::Density::observatory)
+    {
+        // A split approval still gets the extra height rather than shrinking its C chart.
+        if (actionButton.isVisible() && statusRowHeight() > 24) return false;
+        const auto chartFloor = listeningCheck() ? 20 : 96 + 2 * main_frame::insetFor (presentationContext);
+        // Give the configured-playback line priority over optional spectrum bands.
+        return area.getHeight() >= 16 + panelGap() + (keepPanelStatus (area) ? statusRowHeight() : 0) + chartFloor;
+    }
+    if (standardCheckChart() && ! listeningCheck() && ! current.viewBindings.empty())
+        return area.getHeight() >= 16 + panelGap() + (keepPanelStatus (area) ? statusRowHeight() : 0)
+            + checkFooterHeight() + 96 + 2 * main_frame::insetFor (presentationContext);
+    const bool compactSpectrum = ! detailedLayout() && ! current.viewBindings.empty()
+        && current.viewBindings.front().startsWith ("spectrum_");
+    if (! compactSpectrum) return true;
+    const int inPanelStatus = keepPanelStatus (area) ? statusRowHeight() : 0;
+    // The new 16 px row yields before the 18 px bands and the 20 px minimum metric boxes.
+    return area.getHeight() >= 16 + panelGap() + inPanelStatus + 18 + 20;
+}
+
+int Component::observationTopGap() const noexcept
+{
+    if (presentationContext.referenceCheck && presentationContext.logicalWidth == 600
+        && presentationContext.density == observatory::Density::observatory
+        && detailedLayout() && ! guideShown && ! isBlindSession (current.blindPhase)
+        && ! detailsOpen && ! listeningCheck() && ! current.viewBindings.empty())
+        return 0; // The full frame bevel remains between the controls and the chart.
+    return panelGap();
 }
 
 void Component::resized()
 {
-    if (targetBar.isVisible())
-        targetBar.setBounds (getLocalBounds().reduced (6, shortPanel() ? 3 : 6).removeFromBottom (targetBar.rowHeight()));
-    const int comparisonWidth = comparisonButtonWidth();
-    connectionStatus.setBounds (getWidth() - comparisonWidth * (current.separateComparisons ? 4 : 2) - 42, 6, 24, 18);
-    auto area = panelArea();
-    auto header = area.removeFromTop (panelHeaderHeight());
-    const auto place = [this,&header] (juce::Component& button, int width)
+    const bool chartFirst = chartFirstB();
+    if (targetBar.isVisible() && ! chartFirst)
     {
-        button.setBounds (header.removeFromRight (width).reduced (0, shortPanel() ? 1 : 4));
+        targetBar.setInterceptsMouseClicks (true, true);
+        targetBar.setBounds (getLocalBounds().reduced (6, shortPanel() ? 3 : 6).removeFromBottom (targetBar.rowHeight()));
+    }
+    const int width = presentationContext.logicalWidth;
+    const int comparisonWidth = chartFirst ? chart_first::roleWidth (width) : comparisonButtonWidth();
+    auto area = panelArea();
+    if (denseStatusCChart()) area = area.expanded (0, 2);
+    auto header = area.removeFromTop (chartFirst ? chart_first::firstHeight (width) : panelHeaderHeight());
+    connectionStatus.setBounds (getWidth() - comparisonWidth * (current.separateComparisons ? 4 : 2) - 42,
+                                chartFirst ? header.getCentreY() - 9 : 6, 24, 18);
+    juce::Rectangle<int> chartControlRow;
+    const auto place = [this, &header, chartFirst] (juce::Component& button, int buttonWidth)
+    {
+        auto bounds = header.removeFromRight (buttonWidth);
+        if (chartFirst) button.setBounds (bounds);
+        else if ((presentationContext.referenceCheck || versionSharedRail()) && detailedLayout()) button.setBounds (bounds.withSizeKeepingCentre (
+            buttonWidth, presentationContext.density == observatory::Density::observatory ? 24 : 28));
+        else button.setBounds (bounds.reduced (0, shortPanel() ? 1 : 4));
         header.removeFromRight (3);
     };
     const bool blindSession = isBlindSession (current.blindPhase);
@@ -63,6 +104,31 @@ void Component::resized()
     auto selectors = header.withRight (juce::jmin (header.getRight(), connectionStatus.getX() - 10));
     if (guideShown && targetBar.isVisible() && ! current.libraryReceived) {} // Leave the initial guide clear.
     else if (checkPage() || versionPage()) layoutCheckPage (area, selectors);  // C・V の画面（HyphaReferenceCheckPage.cpp）
+    else if (chartFirst)
+    {
+        const auto setWidth = width >= 900 ? 230 : chart_first::compactChart (width) ? 76 : chart_first::firstChoiceWidth;
+        songSetBox.setBounds (selectors.removeFromLeft (juce::jmin (setWidth, selectors.getWidth() / 2)));
+        selectors.removeFromLeft (chart_first::rowGap);
+        songBox.setBounds (selectors);
+        area.removeFromTop (chart_first::controlsGapFor (width));
+        chartControlRow = area.removeFromTop (chart_first::secondHeight);
+        auto modes = chartControlRow;
+        modes.removeFromLeft (chart_first::targetWidth (width) + chart_first::rowGap);
+        layoutPlayback (modes);
+        if (targetBar.isVisible())
+        {
+            const int height = chart_first::secondHeight;
+            const int detailsWidth = chart_first::detailsWidth (width);
+            const auto expandedHeight = targetBar.isExpanded() ? height : 0;
+            auto target = chartControlRow.withHeight (height + expandedHeight);
+            auto left = target.withZeroOrigin().withWidth (chart_first::targetWidth (width)).withHeight (height);
+            auto right = target.withZeroOrigin().removeFromTop (height).removeFromRight (detailsWidth);
+            targetBar.setInterceptsMouseClicks (false, true);
+            targetBar.setBounds (target);
+            targetBar.setChartFirstSlots (left, right);
+            area.removeFromTop (expandedHeight);
+        }
+    }
     else if (rolePage() && current.comparisonSlot == 3)
     {
         // B の画面：B SET と曲。V・C の選択欄と Preset・Cue は B では出さない。
@@ -73,22 +139,37 @@ void Component::resized()
         if (playbackButtons[1].isVisible())  // 流し方とずらしの段（曲の一覧と BALANCE の上）
         { area.removeFromTop (panelGap()); layoutPlayback (area.removeFromTop (26)); }
     }
-    else if (presentationContext.referenceCheck && ! detailedLayout() && ! blindSession)
+    else if (presentationContext.referenceCheck && ! checkPage() && ! blindSession
+        && (! detailedLayout() || presentationContext.density == observatory::Density::observatory))
     {
-        area.removeFromTop (panelGap());
-        auto row = area.removeFromTop (panelPickerHeight());
-        if (presentationContext.referenceCompact)
+        if (detailedLayout())
         {
-            const auto width = (row.getWidth() - 4) * 40 / 100;
-            presetBox.setBounds (row.removeFromLeft (width)); row.removeFromLeft (4);
-            checkBox.setBounds (row);
+            auto row = selectors;
+            // The muted SET caption now sits inside the picker.
+            const auto height = 24;
+            const auto setWidth = juce::jmin (154, (row.getWidth() - 6) / 2);
+            presetBox.setBounds (row.removeFromLeft (setWidth).withSizeKeepingCentre (setWidth, height));
+            row.removeFromLeft (6);
+            checkBox.setBounds (row.withSizeKeepingCentre (row.getWidth(), height));
+            area.removeFromTop (6);
         }
         else
         {
-            const auto width = (row.getWidth() - 8) * 30 / 100;
-            presetBox.setBounds (row.removeFromLeft (width)); row.removeFromLeft (4);
-            cueBox.setBounds (row.removeFromRight ((row.getWidth() - 4) * 35 / 100)); row.removeFromRight (4);
-            checkBox.setBounds (row);
+            area.removeFromTop (panelGap());
+            auto row = area.removeFromTop (panelPickerHeight());
+            if (presentationContext.referenceCompact)
+            {
+                const auto width = (row.getWidth() - 4) * 40 / 100;
+                presetBox.setBounds (row.removeFromLeft (width)); row.removeFromLeft (4);
+                checkBox.setBounds (row);
+            }
+            else
+            {
+                const auto width = (row.getWidth() - 8) * 30 / 100;
+                presetBox.setBounds (row.removeFromLeft (width)); row.removeFromLeft (4);
+                cueBox.setBounds (row.removeFromRight ((row.getWidth() - 4) * 35 / 100)); row.removeFromRight (4);
+                checkBox.setBounds (row);
+            }
         }
     }
     else if (current.separateComparisons && ! blindSession)
@@ -174,7 +255,8 @@ void Component::resized()
         auto row = area.withTrimmedTop (panelGap()).removeFromTop (panelPickerHeight()).removeFromRight (width);
         layoutPlayback (row);
     }
-    if (presentationContext.referenceCheck && ! detailedLayout() && ! blindSession
+    if (presentationContext.referenceCheck && ! checkPage() && ! blindSession
+        && (! detailedLayout() || presentationContext.density == observatory::Density::observatory)
         && (! presentationContext.referenceCompact || detailsOpen))
     {
         auto row = area.removeFromTop (panelPickerHeight());
@@ -187,13 +269,20 @@ void Component::resized()
         }
         if (presentationContext.referenceCompact && cueBox.isVisible())
         { cueBox.setBounds (row.removeFromRight (70)); row.removeFromRight (3); }
+        else if (presentationContext.density == observatory::Density::observatory && cueBox.isVisible())
+        { cueBox.setBounds (row.removeFromLeft (juce::jmin (154, row.getWidth() / 3))); row.removeFromLeft (6); }
         layoutPlayback (row);
     }
-    if (! blindSession && showCheckPurpose()) area.removeFromTop (16);
-    area.removeFromTop (panelGap());
+    if (! blindSession && showCheckPurpose (area)) area.removeFromTop (16);
+    area.removeFromTop (chartFirst ? chart_first::chartTopGapFor (width) : observationTopGap());
     const bool rowInPanel = keepPanelStatus (area);
     auto footer = rowInPanel ? area.removeFromBottom (statusRowHeight()) : juce::Rectangle<int> {};
-    if (checkPage()) area.removeFromBottom (checkFooterHeight());
+    if (checkPage()) area.removeFromBottom (checkFooterHeightFor (area));
+    else if (presentationContext.referenceCheck && presentationContext.density == observatory::Density::observatory
+             && ! current.viewBindings.empty()
+             && current.viewBindings.front() == "spectrum_low" && ! listeningCheck()
+             && area.getHeight() >= 18 + 96 + 2 * main_frame::insetFor (presentationContext))
+        area.removeFromBottom (18);
     // The page's main window, in the frame the page draws around it (paint). B の一覧と BALANCE は枠の外の広さのまま。
     observationArea = area.reduced (main_frame::insetFor (presentationContext), main_frame::insetFor (presentationContext));
     auto comparisonBounds = observationArea;
@@ -204,17 +293,31 @@ void Component::resized()
         comparisonView.setVisible(!expanded);
     }
     comparisonView.setBounds (comparisonBounds);
-    songList.setBounds (area.withWidth (juce::roundToInt (static_cast<float> (area.getWidth()) * 0.52f)));
-    balanceBounds = area.withTrimmedTop (panelGap()).withTrimmedLeft (songList.getWidth() + 6);
+    auto chartRow = area;
+    if (chartFirst) chartRow.removeFromBottom (chart_first::chartBottomGapFor (width));
+    songList.setBounds (chartRow.withWidth (juce::roundToInt (static_cast<float> (chartRow.getWidth()) * (chartFirst ? 0.42f : 0.52f))));
+    balanceBounds = chartFirst
+        ? (songList.isVisible() ? chartRow.withTrimmedLeft (songList.getWidth() + chart_first::chartGap) : chartRow)
+        : area.withTrimmedTop (panelGap()).withTrimmedLeft (songList.getWidth() + 6);
     const auto switchWidth = OverlaySwitch::widthFor (current.overlay.all, presentationContext);  // 描き方は ALL の時だけ
+    if (! chartFirst) overlaySwitch.clearChartRows();
     if (presentationContext.referenceCompact && current.comparisonSlot == 3)
     {
         overlaySwitch.setBounds (targetBar.getBounds().removeFromTop (24).removeFromLeft (OverlaySwitch::width));
         if (overlaySwitch.isVisible()) overlaySwitch.toFront (false);
     }
+    else if (chartFirst)
+    {
+        if (targetBar.isVisible()) chartControlRow.removeFromRight (chart_first::detailsWidth (width) + chart_first::rowGap);
+        auto drawing = juce::Rectangle<int> {};
+        if (current.overlay.all)
+            drawing = balanceBounds.reduced (9, 0).withTrimmedTop (27).removeFromTop (OverlaySwitch::height + 2)
+                .removeFromRight (switchWidth - OverlaySwitch::width - OverlaySwitch::gap);
+        overlaySwitch.setChartRows (chartControlRow.removeFromRight (OverlaySwitch::width), drawing);
+    }
     else
         overlaySwitch.setBounds (juce::Rectangle<int> (switchWidth, OverlaySwitch::height)
-                                     .withPosition (balanceBounds.getRight() - 9 - switchWidth, balanceBounds.getY() + 3));
+                                     .withPosition (balanceBounds.getRight() - 9 - switchWidth, balanceBounds.getY() + (chartFirst ? 27 : 3)));
     layoutAWindowControls();
     // 状態の行（ボタンは StatusStrip の子）。足元の段に出すときはエディターが置く（REF の中では隠す）。
     if (statusStrip.getParentComponent() == this)
@@ -254,17 +357,21 @@ void Component::configureAWindowControls()
 void Component::layoutAWindowControls()
 {
     std::array<juce::Rectangle<int>, 3> areas {};
-    if (detailedLayout() && ! guideShown && ! isBlindSession (current.blindPhase) && ! comparisonView.isVisible())
+    if (chartFirstB() && ! comparisonView.isVisible())
+        areas[0] = referenceBalanceAWindowArea (balanceBounds.toFloat(), current, presentationContext, true);
+    else if (detailedLayout() && ! guideShown && ! isBlindSession (current.blindPhase) && ! comparisonView.isVisible())
     {
         if (songList.isVisible()) areas[0] = referenceBalanceAWindowArea (balanceBounds.toFloat(), current, presentationContext);
-        else if (! (current.separateComparisons && current.comparisonSlot == 3) && ! (current.separateComparisons && current.comparisonSlot == 2 && listeningCheck()))
+        else if (! (current.separateComparisons && current.comparisonSlot == 3) && ! (current.separateComparisons && current.comparisonSlot == 2 && listeningCheck())
+                 && (presentationContext.density != observatory::Density::observatory || ! presentationContext.referenceCheck
+                     || ! observationWindowBounds().isEmpty()))
             areas = referenceAWindowAreas (observationArea.toFloat(), current, presentationContext);
     }
     for (size_t index = 0; index < aWindowControls.size(); ++index)
     {
         auto& control = aWindowControls[index];
         control.setChoice (current.aWindows.of (current.comparisonSlot), current.aWindows.secondsOf (current.comparisonSlot));
-        control.setFromStart (! songList.isVisible() && current.song.shown);  // C の SONG の図は A FROM START
+        control.setFromStart (! chartFirstB() && ! songList.isVisible() && current.song.shown);  // C の SONG の図は A FROM START
         control.setTarget (current.aWindowTarget);
         control.setBounds (areas[index]);
         control.setVisible (! areas[index].isEmpty());
@@ -278,8 +385,11 @@ juce::Rectangle<int> Component::observationWindowBounds() const noexcept
     if (guideShown || isBlindSession (current.blindPhase)) return {};
     if (changeNotesView.isVisible() && changeNotesView.isExpanded()) return changeNotesView.getBounds();
     if (comparisonView.isVisible()) return observationArea;
-    if (detailedLayout() && ! songList.isVisible() && ! (current.separateComparisons && current.comparisonSlot == 3)
+    if (chartFirstB()) return balanceBounds;
+    if ((detailedLayout() || standardCheckChart()) && ! songList.isVisible() && ! (current.separateComparisons && current.comparisonSlot == 3)
         && ! (current.separateComparisons && current.comparisonSlot == 2 && listeningCheck())
+        && ((! standardCheckChart() && presentationContext.density != observatory::Density::observatory)
+            || ! presentationContext.referenceCheck || observationArea.getHeight() >= 96)
         && configuredReferenceViewsFit (observationArea.toFloat(), current))
         return observationArea;
     return {};

@@ -89,7 +89,9 @@ impl KeepFailure {
             | StorageError::Read(error)
             | StorageError::Rename(error) => Self::from_storage_io(error.kind()),
             StorageError::Parse(_) => Self::SetupChanged,
-            StorageError::NoHome | StorageError::MissingEnv(_) => Self::StorageUnavailable,
+            StorageError::NoHome | StorageError::MissingEnv(_) | StorageError::InvalidTestRoot => {
+                Self::StorageUnavailable
+            }
         }
     }
 

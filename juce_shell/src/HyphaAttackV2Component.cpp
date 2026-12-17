@@ -12,9 +12,15 @@ bool AttackComponent::setNavigationV2 (const KirinSnapshotHeader& h,
     const auto before = v2->navigationHeader();
     if (! v2->navigate (h, keys, post, pre, now, realtime)) return false;
     analysisUnavailable.clear();
-    if (before.source.generation != 0 && (! attack_v2::sameSource (before.source, h.source)
-        || before.authority_revision != h.authority_revision || before.target != h.target
-        || h.cutoff_sample < before.cutoff_sample)) evidenceV2.reset();
+    if (before.source.generation != 0)
+    {
+        // State::navigate discards the selection on this exact source cut.
+        // The widget's old value-axis coordinates belong to that selection too.
+        const auto retired = ! attack_v2::sameSource (before.source, h.source)
+            || before.authority_revision != h.authority_revision || h.cutoff_sample < before.cutoff_sample;
+        if (retired) { selectionLaneV2 = -1; selectionPlotV2 = {}; }
+        if (retired || before.target != h.target) { evidenceV2.reset(); evidenceScrollV2 = 0; }
+    }
     resizeV2(); repaint(); return true;
 }
 bool AttackComponent::setSummarySnapshotV2 (const KirinAttackBandSummaryV2& p, double now)
@@ -25,14 +31,24 @@ void AttackComponent::setAnalysisUnavailable (const juce::String& reason)
 {
     if (analysisUnavailable == reason) return;
     v2->retire (KIRIN_REASON_WORKER_UNAVAILABLE);
+    // The first recovery packet has no preceding navigation to compare.
+    // Retire the old evidence now, so it cannot reappear under that packet.
+    evidenceV2.reset(); evidenceScrollV2 = 0; selectionLaneV2 = -1; selectionPlotV2 = {};
     v2->enabled = true;
     analysisUnavailable = reason;
     repaint();
 }
 void AttackComponent::retireV2 (bool preserveReadout)
-{ v2->retire (KIRIN_REASON_SOURCE_CHANGED, preserveReadout); evidenceV2.reset(); evidenceScrollV2 = 0; selectionLaneV2 = -1; selectionPlotV2 = {}; repaint(); }
+{
+    // Availability belongs to the retired source, not to the next snapshot.
+    analysisUnavailable.clear();
+    v2->retire (KIRIN_REASON_SOURCE_CHANGED, preserveReadout);
+    evidenceV2.reset(); evidenceScrollV2 = 0; selectionLaneV2 = -1; selectionPlotV2 = {};
+    repaint();
+}
 void AttackComponent::beginSnapshotV2()
 {
+    analysisUnavailable.clear();
     v2->begin(); evidenceV2.reset(); evidenceScrollV2 = 0; selectionLaneV2 = -1; selectionPlotV2 = {};
     repaint();
 }
@@ -64,11 +80,14 @@ void AttackComponent::resizeV2()
     if (selectionLaneV2 >= 0 && ! selectionPlotV2.isEmpty())
     {
         const auto plot = shape.lanes[static_cast<std::size_t> (selectionLaneV2)].axis;
-        if (! plot.isEmpty())
+        if (! plot.isEmpty() && plot.getWidth() > 1 && selectionPlotV2.getWidth() > 1)
         {
+            // Match the painted endpoint (right - 1); keep the last usable
+            // scale through a resize that temporarily hides or collapses the lane.
+            const auto factor = static_cast<float> (plot.getWidth() - 1)
+                              / static_cast<float> (selectionPlotV2.getWidth() - 1);
             for (auto& e : v2->selection.frozen)
             {
-                const auto factor = static_cast<float> (plot.getWidth()) / selectionPlotV2.getWidth();
                 e.x = plot.getX() + (e.x - selectionPlotV2.getX()) * factor; e.halfWidth *= factor;
             }
             selectionPlotV2 = plot;
@@ -96,7 +115,7 @@ bool AttackComponent::mouseDownV2 (juce::Point<int> point)
     { v2->selection.live = false; v2->changedSelection(); repaint(); return true; }
     if (chosenBand != 0 && v2->cohort && v2->cohort->header.target == v2->target)
         for (std::size_t i = 0; i < shape.lanes.size(); ++i)
-            if (! shape.lanes[i].axis.isEmpty() && shape.lanes[i].axis.contains (point))
+            if (shape.lanes[i].axis.getWidth() > 1 && shape.lanes[i].axis.contains (point))
             {
                 const auto scale = attack_lanes::scaleFor (attack_lanes::bandLanes[i], v2->target == KIRIN_TARGET_DELTA);
                 std::vector<attack_v2::LocatedEvent> dots;
@@ -114,12 +133,17 @@ bool AttackComponent::mouseDownV2 (juce::Point<int> point)
                         ? location (e.interval.upper.value) : left;
                     dots.push_back ({ v2->cohort->events[hit], (left + right) * .5f, std::abs (right - left) * .5f });
                 }
-                selectionLaneV2 = static_cast<int> (i); selectionPlotV2 = shape.lanes[i].axis;
+                // A click on another value axis is not another click on
+                // the previous lane's cluster, even at the same screen x.
+                const auto lane = static_cast<int> (i);
+                if (selectionLaneV2 != lane) v2->selection.escape();
+                selectionLaneV2 = lane; selectionPlotV2 = shape.lanes[i].axis;
                 v2->selection.begin (dots, static_cast<float> (point.x));
                 if (v2->selection.live) v2->goLive(); else v2->changedSelection();
                 repaint(); return true;
             }
     if (! shape.history.contains (point)) return false;
+    if (selectionLaneV2 >= 0) v2->selection.escape(); // The history uses a time axis.
     selectionLaneV2 = -1; selectionPlotV2 = {};
     v2->selection.begin (attack_v2::visibleEvents (*v2, shape), static_cast<float> (point.x));
     if (v2->selection.live) v2->goLive(); else v2->changedSelection();
@@ -127,6 +151,12 @@ bool AttackComponent::mouseDownV2 (juce::Point<int> point)
 }
 void AttackComponent::mouseDragV2 (juce::Point<int> point)
 {
+    // The keyboard can open Evidence during a drag that started outside it.
+    if (evidenceV2)
+    {
+        v2->selection.dragging = false;
+        return;
+    }
     const auto old = v2->selection.selected;
     v2->selection.drag (static_cast<float> (point.x));
     if (v2->selection.selected && (! old || ! attack_v2::sameEvent (*old, *v2->selection.selected)))
@@ -156,6 +186,9 @@ bool AttackComponent::keyPressedV2 (const juce::KeyPress& key)
     if (evidenceV2 && (key == juce::KeyPress::upKey || key == juce::KeyPress::downKey))
     { evidenceScrollV2 = std::clamp (evidenceScrollV2 + (key == juce::KeyPress::downKey ? 28 : -28), 0, 1600); repaint(); return true; }
     if (key != juce::KeyPress::leftKey && key != juce::KeyPress::rightKey && key != juce::KeyPress::homeKey) return false;
+    // Evidence is a frozen readout. Its keys must not select or request
+    // another hit behind that overlay.
+    if (evidenceV2) return true;
     std::vector<KirinSnapshotEventKey> window;
     const auto shape = attack_v2::geometry (getWidth(), getHeight(), presentationContext, chosenBand == 0);
     if (v2->selection.dragging)
@@ -167,9 +200,9 @@ bool AttackComponent::keyPressedV2 (const juce::KeyPress& key)
         // Ordinary keyboard LOCK navigates the current window; the visible pointer cohort stays
         // at its adopted cutoff. Cluster and an active drag retain their pointer-down keys.
         const auto& h = v2->navigationHeader();
+        const auto oldest = attack_v2::historyStart (h.cutoff_sample, h.source.sample_rate);
         for (const auto& e : v2->events)
-            if (e.event_sample <= h.cutoff_sample
-                && h.cutoff_sample - e.event_sample <= static_cast<std::int64_t> (h.source.sample_rate) * 6) window.push_back (e);
+            if (e.event_sample >= oldest && e.event_sample <= h.cutoff_sample) window.push_back (e);
         if (window.size() > 8) window.erase (window.begin(), window.end() - 8);
     }
     const auto old = v2->selection.selected; const bool wasLive = v2->selection.live;

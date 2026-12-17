@@ -1,5 +1,6 @@
 #include "HyphaPairLabels.h"
 #include "PluginEditor.h"
+#include "HyphaKeepAvailability.h"
 #include "HyphaGuideInformationFacts.h"
 #include "HyphaSurfacePresentation.h"
 #include <algorithm>
@@ -129,9 +130,9 @@ void KirinHyphaEditor::showDomainMenu()
     juce::Component::SafePointer<KirinHyphaEditor> safe (this);
     menu.showMenuAsync (options, [safe] (int result)
     {
-        if (safe == nullptr || result < 300 || result >= 304) return;
-        safe->requestObservatoryDomain (
-            static_cast<hypha::observatory::Domain> (result - 300));
+        constexpr auto choices = hypha::surface_presentation::measurementDomains;
+        if (safe == nullptr || result < 300 || static_cast<size_t> (result - 300) >= choices.size()) return;
+        safe->requestObservatoryDomain (choices[static_cast<size_t> (result - 300)]);
     });
 }
 
@@ -257,6 +258,7 @@ void KirinHyphaEditor::showFeedbackInformationMenu()
 void KirinHyphaEditor::handleCandidateMenu (
     int result, const juce::Array<KirinHyphaProcessorBase::PreCandidate>& candidates)
 {
+    if (! hypha::keep_release::newStartsEnabled() && hypha::keep_release::isStartAction (result)) return;
     if (result == 4 && processorRef.pairStatus() == KIRIN_PAIR_STATUS_UNPAIRED)
     {
         showToast (hypha::pair_labels::choose);

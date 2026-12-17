@@ -1,4 +1,6 @@
 #pragma once
+#include "HyphaMeasurePainter.h"
+#include "HyphaObservationEquality.h"
 #include "HyphaLevelReadout.h"
 #include "HyphaSessionPresentation.h"
 #include <functional>
@@ -7,6 +9,7 @@
 #include "kirin_hypha_level_snapshot.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "HyphaCaptureContract.h"
+#include "HyphaCaptureNow.h"
 #include "HyphaLiveCompareFooter.h"
 #include "HyphaLevelMetricContract.h"
 #include "HyphaMeterContext.h"
@@ -25,17 +28,15 @@
 #include "HyphaLuFace.h"
 #include "HyphaMetricFaceState.h"
 #include "HyphaObservatoryButton.h"
-#include "kirin_hypha_ffi.h"
+#include "HyphaW5LevelPresentation.h"
 #include "HyphaMonoSumHistory.h"
 #include "HyphaSpaceLiveDisplay.h"
 #include "HyphaHistoryInspection.h"
 #include "HyphaChainActionPainter.h"
 #include "HyphaTimeSnapshotPresentation.h"
 #include "kirin_hypha_navigation_snapshot_ffi.h"
-namespace hypha::observatory
-{
-class View final : public juce::Component, public juce::SettableTooltipClient
-{
+namespace hypha::observatory {
+class View final : public juce::Component, public juce::SettableTooltipClient {
 public:
     explicit View (Role roleIn, std::shared_ptr<const metric_face::MetricChassisPair> candidateChassis = {});
     void requestHybridVuToggle();
@@ -78,7 +79,7 @@ public:
     juce::Component& feedbackDetailsAnchor() noexcept { return statusButton; }
     void setDomain (Domain);
     Domain domain() const noexcept { return selectedDomain; }
-    void setSurroundMeasurementOnly (bool enabled);
+    void setSurroundMeasurementOnly (bool enabled); void setCandidateMeasurementIsolated (bool isolated);
     void setMeasurementFormatHeld (bool held)
     {
         if (measurementFormatHeld == held) return;
@@ -184,6 +185,8 @@ public:
     capture::PresentationStamp capturePresentationStamp() const noexcept;
     void setDeltaSnapshot (const KirinDelta&, bool available);
     void setObservatoryFrame (const KirinObservatoryFrame&, bool available);
+    bool w5LevelVisible() const noexcept; void setW5Level (const KirinObservatoryFrame&, const KirinW5LevelDelta*);
+    void expireW5Level();
     const KirinObservatoryFrame& frameForPoll() const noexcept { return observatoryFrame; }
     void setLevelObservation (const KirinLevelSnapshot*, std::vector<KirinMeterHistoryEntry>,
                               const KirinChainPoint*, const KirinObservatoryFrame* fallback = nullptr);
@@ -225,13 +228,13 @@ public:
     bool recordDisplayShowingForTest() const noexcept { return recordBodyActive(); }
     void setCompactMaximum (bool);
     bool compactMaximum() const noexcept { return compactShowsMaximum; }
-    void setMeterContext (meter_context::MeterContext);
+    void setMeterContext (meter_context::MeterContext); void setMeterMaterial (meter_material::Material);
+    meter_material::Material meterMaterial() const noexcept { return meterFinish; }
     meter_context::MeterContext meterContext() const noexcept { return selectedMeterContext; }
     void setScaleMode (meter_context::ScaleMode);
     meter_context::ScaleMode scaleMode() const noexcept { return selectedScaleMode; }
     void setExternalAnalysisBodyActive (bool);
-    void setRunSummaryMode (bool);
-    bool runSummaryAvailable() const noexcept { return runSummary.available(); }
+    #include "HyphaObservatoryRun.h"
     void setReferenceOwned (bool owned)
     {
         referenceOwned = owned;
@@ -256,7 +259,7 @@ public:
     ConnectionState connection() const noexcept { return connectionState; }
     void setGuide (juce::String primary, juce::String detail, bool emphasized);
     void clearGuide();
-    void setHistory (std::vector<KirinMeterHistoryEntry> entries);
+    void setHistory (std::vector<KirinMeterHistoryEntry> entries); void observeLatestHistoryEntry (const KirinMeterHistoryEntry&) noexcept;
     // The editor may render a physical preset through a scaled logical viewport. This affects
     // only the size label/cycle identity; measurement and shell layout keep using local bounds.
     void setDisplayedEditorSize (int width, int height);
@@ -284,7 +287,7 @@ public:
         uint8_t resolution = KIRIN_METER_HISTORY_10_HZ;
         size_t maxEntries = 300;
         size_t maxOutputEntries = 300;
-        const char* label = "30 S";
+        const char* label = "30 s";
     };
     HistoryRequest historyRequest() const noexcept;
     juce::Image createCaptureImage (int pixelWidth, int pixelHeight,
@@ -389,7 +392,7 @@ private:
     Domain selectedDomain = Domain::level;
     ObservationTarget selectedTarget = ObservationTarget::absolute;
     TimeRange timeRange = TimeRange::seconds30;
-    KirinObservatoryFrame observatoryFrame {};
+    KirinObservatoryFrame observatoryFrame {}; W5LevelPresentation w5Level;
     level_readout::Display levelReadout;
     mono_sum_history::History monoSumHistory;
     space_live::Display spaceLive { *this, [this] { repaint (spaceTraceBounds()); } };
@@ -406,14 +409,13 @@ private:
     bool hostRecording = false;
     bool hybridVuOnRecordEnabled = true;
     bool hybridVuDismissedForCurrentRecording = false;
-    bool manualHybridVuSelected = false, vuFrameTestMode = false; float vuRepaintPositions[2] {};
+    bool manualHybridVuSelected = false, vuFrameTestMode = false; float vuRepaintPositions[2] {}; meter_material::Material vuPaintMaterial = meter_material::Material::glass;
     std::unique_ptr<hybrid_vu::NeedleAnimator> vuAnimator;
     hybrid_vu::LayerCache vuLayerCache;
     bool compactShowsMaximum = false;
     meter_context::MeterContext selectedMeterContext = meter_context::defaultContext;
     meter_context::ScaleMode selectedScaleMode = meter_context::defaultScale;
     bool externalAnalysisBodyActive = false;
-    bool showRunSummary = false;
     analysis_navigation::Page analysisPage = analysis_navigation::Page::meters;
     bool attackPaired = false;
     bool deltaTargetEnabled = true;
@@ -433,13 +435,12 @@ private:
     juce::String guideDetail;
     bool guideEmphasized = false;
     bool captureFrame = false;
-    bool jungleAppearance = false;
+    bool jungleAppearance = false; meter_material::Material meterFinish = meter_material::Material::glass;
     presentation::OutputTarget presentationOutput = presentation::OutputTarget::editor;
     juce::String captureTimestamp;
     juce::String captureVersion;
     capture::DisplayMetadata captureMetadata;
-    std::vector<KirinMeterHistoryEntry> history;
-    run_summary::Result runSummary;
+    std::vector<KirinMeterHistoryEntry> history; capture_history::LiveReadout nowReadout;
     juce::Rectangle<int> bodyArea;
     juce::Rectangle<int> connectionArea;
     juce::Rectangle<int> guideArea;
@@ -459,11 +460,9 @@ private:
     observatory_world::Backdrop background;
     int displayedEditorWidth = 0;
     juce::String displayedSizeLabel;
-
-    Button levelButton { "LEVEL", true };
-    Button timeButton { "TIME", true };
-    Button frequencyButton { "FREQ", true };
-    Button spaceButton { "SPACE", true };
+    Button levelButton { "LEVEL", true }, timeButton { "TIME", true },
+           frequencyButton { "FREQ", true }, spaceButton { "SPACE", true };
+    #include "HyphaObservatoryMeasure.h"
     Button referenceButton { "REFERENCE", false };
     Button domainCycleButton { {}, true };
     Button targetButton { {}, false };

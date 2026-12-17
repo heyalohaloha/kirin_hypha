@@ -16,11 +16,11 @@ export function verifyReadmeMedia(repoRoot) {
   const published = pages.map(({ text }) => text).join('\n');
   const shownPaths = referencedPaths(pages);
   // Captures of the released plug-in playing music (the Reference views with Kirin OS reference songs),
-  // scaled to 1800 x 1200. SPACE uses the current editor renderer with synthetic stereo samples;
-  // the DRUM BAND example below stays a labelled synthetic figure.
+  // scaled to 1800 x 1200. SPACE uses the current editor renderer with synthetic stereo samples.
+  // Closed DRUM assets remain byte-verified but are no longer shown in the public manual.
   const media = [
     ['vu.jpg', 'aa9dbdb668850b5866addf47dc1445cdb251470ac489d5fe569f7dae681f339d'],
-    ['tour.gif', '61e9422a128eafd1596feba2a07c85af3ecc4655bf6b33b91ff1989d31092c4a'],
+    ['tour.gif', 'd3606f30820f0624059f3065bd0797f6996c8df981bba18c23308ebe98f927cf'],
     ['level.jpg', 'a59a108541c5dc2ecf44388e1d29c9a171fef0ceb3cd08ec8141d206f29891f3'],
     ['blind.jpg', '9f3e93faa159329cc7b2dd827a4e2f251268ecb9c449b400713cb90f7e8054c7'],
     ['ref_c.jpg', 'bde856d0d8a06a4221ee2a6e53447344a171a4b6f4c2d89a6bbb31a203bbe805'],
@@ -36,7 +36,8 @@ export function verifyReadmeMedia(repoRoot) {
   ];
   const replacements = {};
   assert.match(readme, /This SPACE example uses synthetic stereo samples rendered by the current editor\./);
-  const currentPng = [
+  const withheldReadmeMedia = new Set(['drum.jpg']);
+  const withheldPng = [
     ['docs/planning/hypha_drum_psr_g2_20261008/drum-v2-900-en.png', '65ee009ac500710559147593d1bcfed9efc7b3fa1adeee91ba2f49db2912a01f'],
   ];
   const signatures = { '.jpg': Buffer.from([0xff, 0xd8, 0xff]), '.gif': Buffer.from('GIF89a') };
@@ -46,7 +47,11 @@ export function verifyReadmeMedia(repoRoot) {
     const assetPath = path.join(repoRoot, relativePath);
     const signature = signatures[path.extname(name)];
     const shown = replacements[name] ?? relativePath;
-    assert.ok(shownPaths.has(shown), `${shown} must be shown in README or docs/manual`);
+    if (withheldReadmeMedia.has(name)) {
+      assert.ok(!shownPaths.has(relativePath), `${relativePath} stays archived and must not be shown`);
+    } else {
+      assert.ok(shownPaths.has(shown), `${shown} must be shown in README or docs/manual`);
+    }
     if (replacements[name]) assert.ok(!shownPaths.has(relativePath), `${relativePath} is superseded`);
     assert.ok(fs.statSync(assetPath).size > 10_000, `${relativePath} must not be empty`);
     assert.equal(sha256File(assetPath), digest, `${relativePath} digest`);
@@ -58,15 +63,14 @@ export function verifyReadmeMedia(repoRoot) {
     'the reviewed legacy media inventory remains controlled',
   );
 
-  for (const [relativePath, digest] of currentPng) {
+  for (const [relativePath, digest] of withheldPng) {
     const file = path.join(repoRoot, relativePath), bytes = fs.readFileSync(file);
-    assert.ok(shownPaths.has(relativePath), `${relativePath} must be visible`);
+    assert.ok(!shownPaths.has(relativePath), `${relativePath} stays archived and must not be shown`);
     assert.ok(bytes.length > 10_000, `${relativePath} must not be empty`);
     assert.equal(sha256File(file), digest, `${relativePath} digest`);
     assert.deepEqual(bytes.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
-    assert.match(published, /The BAND example uses synthetic measurements/);
-    assert.doesNotMatch(published, /\bG[234]\b/);
   }
+  assert.doesNotMatch(published, /\bG[234]\b/);
 
   for (const retired of [
     'docs/images/hypha_record_mode.jpg',

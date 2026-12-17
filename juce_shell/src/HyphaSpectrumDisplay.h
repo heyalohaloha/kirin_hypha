@@ -4,6 +4,8 @@
 #include "HyphaSpectrumPeaks.h"
 #include "kirin_hypha_ffi.h"
 #include "kirin_hypha_display_ffi.h"
+#include <cmath>
+#include <optional>
 #include <limits>
 
 namespace hypha::spectrum_display
@@ -60,18 +62,20 @@ inline Bins spatial (const Bins& source, float minimumHz, float maximumHz, int c
 class PeakReadout
 {
 public:
-    void clear() noexcept { peaks = {}; updated = 0; initialized = false; }
-    bool update (const Bins& values, float minimumHz, float maximumHz, double now)
+    void clear() noexcept { peaks = {}; updated = 0; endSample = 0; initialized = false; }
+    bool update (const Bins& values, float minimumHz, float maximumHz, double now, int64_t measuredEnd = 0)
     {
         if (initialized && now - updated < 1000.0) return false;
         Bins hz;
         for (size_t i = 0; i < hz.size(); ++i)
             hz[i] = minimumHz * std::pow (maximumHz / minimumHz, (static_cast<float> (i) + 0.5f) / 256);
         peaks = spectrum_peaks::find (hz.data(), values.data(), values.size());
-        updated = now; initialized = true; return true;
+        updated = now; endSample = measuredEnd; initialized = true; return true;
     }
     spectrum_peaks::Peaks peaks;
     double updated = 0;
+    int64_t endSample = 0;
+    bool ready() const noexcept { return initialized; }
 private:
     bool initialized = false;
 };
@@ -86,18 +90,34 @@ public:
         const auto step = delta ? 0.01 : 0.05;
         return std::min (1.0, std::max (delta ? 0.02 : 0.10, std::ceil (peak / step) * step));
     }
-    void clear() noexcept { ready = false; shown.fill (0); ceiling = 0; }
-    void accept (const KirinPsbView& frame, bool valid, double now)
+    void clear() noexcept
+    { ready = false; latestValid.reset(); stopFence.reset(); shown.fill (0); ceiling = 0; }
+    void stop() noexcept
     {
-        const bool continuous = ready && valid && frame.is_delta == previous.is_delta
-            && frame.sample_rate == previous.sample_rate && frame.channels == previous.channels
-            && frame.state_epoch_samples == previous.state_epoch_samples
+        if (latestValid) stopFence = latestValid;
+        ready = false;
+    }
+    bool olderThanLatest (const KirinPsbView& frame) const noexcept
+    {
+        return latestValid && sameScope (scopeOf (frame), *latestValid)
+            && frame.presentation_end_samples < latestValid->end;
+    }
+    bool accept (const KirinPsbView& frame, bool valid, double now)
+    {
+        if (valid && stopFence && sameScope (scopeOf (frame), *stopFence)
+            && frame.presentation_end_samples <= stopFence->end)
+            return false;
+        if (valid) stopFence.reset();
+        const bool continuous = ready && valid && sameScope (scopeOf (frame), scopeOf (previous))
             && frame.presentation_end_samples >= previous.presentation_end_samples
-            && frame.presentation_end_samples - previous.presentation_end_samples <= frame.aperture_samples;
+            && static_cast<std::uint64_t> (frame.presentation_end_samples)
+                - static_cast<std::uint64_t> (previous.presentation_end_samples) <= frame.aperture_samples;
         std::copy (std::begin (frame.shares), std::end (frame.shares), target.begin());
         targetCeiling = ceilingFor (target, frame.is_delta != 0);
         if (! continuous) { shown = target; ceiling = targetCeiling; lastTick = now; }
         previous = frame; ready = valid;
+        if (valid) latestValid = scopeOf (frame);
+        return valid;
     }
     bool advance (double now)
     {
@@ -120,11 +140,47 @@ public:
     std::array<double, 20> shown {};
     double ceiling = 0;
 private:
+    struct Evidence
+    {
+        std::int64_t epoch, end;
+        std::uint32_t rate;
+        std::uint8_t channels, delta;
+    };
+    static Evidence scopeOf (const KirinPsbView& frame) noexcept
+    {
+        return { frame.state_epoch_samples, frame.presentation_end_samples, frame.sample_rate,
+                 frame.channels, frame.is_delta };
+    }
+    static bool sameScope (const Evidence& a, const Evidence& b) noexcept
+    {
+        return a.epoch == b.epoch && a.rate == b.rate && a.channels == b.channels && a.delta == b.delta;
+    }
     std::array<double, 20> target {};
     KirinPsbView previous {};
+    std::optional<Evidence> latestValid;
+    std::optional<Evidence> stopFence;
     double lastTick = 0, targetCeiling = 0;
     bool ready = false;
 };
+
+inline float cachePixelScale (juce::Graphics& g)
+{
+    const auto dpi = g.getInternalContext().getPhysicalPixelScaleFactor();
+    // std::clamp does not turn NaN into a finite value.
+    return std::isfinite (dpi) ? std::clamp (dpi, 1.0f, 4.0f) : 1.0f;
+}
+
+// Keep ARGB row/bitmap byte counts representable before converting canvas dimensions.
+inline std::optional<juce::Point<int>> rasterSize (juce::Rectangle<float> plot, float dpi) noexcept
+{
+    const auto width = std::ceil (plot.getWidth() * dpi);
+    const auto height = std::ceil (plot.getHeight() * dpi);
+    constexpr auto maxPixels = double (std::numeric_limits<int>::max()) / 4.0;
+    if (! std::isfinite (width) || ! std::isfinite (height)
+        || width < 1 || height < 1 || double (width) * double (height) > maxPixels)
+        return std::nullopt;
+    return juce::Point<int> { static_cast<int> (width), static_cast<int> (height) };
+}
 
 // Only the measured background is cached. Live curves, probes and labels are painted every
 // frame. The instance owns the image, so one editor cannot invalidate another editor's field.
@@ -137,10 +193,11 @@ public:
                 display_settings::Values settings, Draw&& draw)
     {
         if (! enabled) { draw (g); ++builds; return; }
-        const auto dpi = pixelScale (g);
+        const auto dpi = cachePixelScale (g);
         if (needs (plot, revision, settings, dpi))
         {
             prepare (plot, dpi);
+            if (! image.isValid()) { draw (g); ++builds; return; }
             juce::Graphics target (image);
             target.addTransform (juce::AffineTransform::translation (-plot.getX(), -plot.getY()).scaled (dpi));
             draw (target);
@@ -151,14 +208,18 @@ public:
     // The terrain already rasterizes its pixels. Keep that raster itself, avoiding a second
     // full-size image and compositing pass at every 30 Hz observation.
     template <typename Draw>
-    void paintRaster (juce::Graphics& g, juce::Rectangle<float> plot, uint64_t revision,
+    bool paintRaster (juce::Graphics& g, juce::Rectangle<float> plot, uint64_t revision,
                       display_settings::Values settings, Draw&& draw)
     {
-        const auto dpi = pixelScale (g);
+        const auto dpi = cachePixelScale (g);
         if (needs (plot, revision, settings, dpi))
         {
             prepare (plot, dpi);
-            draw (image, dpi);
+            if (! image.isValid() || ! draw (image, dpi))
+            {
+                image = {};
+                return false; // The caller retains its flat history fallback.
+            }
             remember (plot, revision, settings, dpi);
         }
         const juce::Graphics::ScopedSaveState saved (g);
@@ -166,18 +227,18 @@ public:
         g.setOpacity (1);
         g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
         g.drawImage (image, { plot.getX(), plot.getY(), static_cast<float> (image.getWidth()) / dpi, static_cast<float> (image.getHeight()) / dpi });
+        return true;
     }
     unsigned builds = 0;
     bool enabled = true;
 private:
-    static float pixelScale (juce::Graphics& g)
-    { return std::clamp (g.getInternalContext().getPhysicalPixelScaleFactor(), 1.0f, 4.0f); }
     bool needs (juce::Rectangle<float> plot, uint64_t revision, display_settings::Values settings, float dpi) const
     { return ! image.isValid() || plot != lastPlot || std::abs (dpi - lastDpi) > 0 || revision != lastRevision || settings != lastSettings; }
     void prepare (juce::Rectangle<float> plot, float dpi)
     {
-        const auto width = static_cast<int> (std::ceil (plot.getWidth() * dpi));
-        const auto height = static_cast<int> (std::ceil (plot.getHeight() * dpi));
+        const auto size = rasterSize (plot, dpi);
+        if (! size) { image = {}; return; }
+        const auto width = size->x, height = size->y;
         if (! image.isValid() || image.getWidth() != width || image.getHeight() != height)
             image = juce::Image (juce::Image::ARGB, width, height, true);
         else

@@ -12,7 +12,10 @@ inline void ScreenComponent::layoutTrial (bool choosingRounds)
     const bool steady = shown.roundsShown && shown.guessShown;
     status.setFont (labelFont (context, shown.votingComplete && getHeight() < 360 ? typography::TextRole::compactExplanation
         : typography::TextRole::body, typography::Composition::information));
-    question.setFont (labelFont (context, typography::TextRole::body, typography::Composition::information));
+    // A localized question is read, not only recognised: never below 12 px.
+    const auto questionFont = labelFont (context, typography::TextRole::body, typography::Composition::information);
+    question.setFont (questionFont.getHeight() >= 12.0f ? questionFont
+        : labelFont (context, typography::TextRole::compactExplanation, typography::Composition::information));
     outcome.setFont (labelFont (context, steady && getHeight() < 360 ? typography::TextRole::listenAction : typography::TextRole::body,
                                 typography::Composition::information));
     const auto guidanceRole = shown.cause == live_compare_ui::preProcessingCause

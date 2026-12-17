@@ -74,6 +74,9 @@ pub(super) fn poll_record_signal_ack_with_base(
         );
     }
     if !record_sm.is_recording() {
+        if !crate::NEW_KEEP_STARTS_ENABLED {
+            return;
+        }
         // A durable ACK is historical state, not permission to start a producer after an IO/DAW
         // restart. Only the exact live preparation lease may re-arm this POST. Once a generation
         // is committed, `preparing.json` is retired and an already-running writer continues from

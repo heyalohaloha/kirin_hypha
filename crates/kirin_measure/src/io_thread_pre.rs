@@ -25,7 +25,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -375,14 +375,35 @@ fn wait_for_measure_ready(record_sm: &RecordStateMachine, generation: u64) -> bo
     }
     let deadline = Instant::now() + MEASURE_READY_TIMEOUT;
     loop {
-        if record_sm.measure_ready_generation() >= generation {
-            return true;
+        if !record_sm.is_recording() || record_sm.generation() != generation {
+            return false;
+        }
+        if record_sm.measure_ready_generation() == generation {
+            // Stop/replacement may race a Measure receipt. Never use a newer receipt for this wait.
+            return record_sm.is_recording() && record_sm.generation() == generation;
         }
         if Instant::now() >= deadline {
             return false;
         }
         thread::sleep(MEASURE_READY_POLL);
     }
+}
+
+#[test]
+fn exact_pre_wait_never_reuses_replacement_measure_receipt() {
+    let sm = RecordStateMachine::new();
+    sm.try_enter_record(License::Os).unwrap();
+    let first = sm.generation();
+    sm.mark_measure_ready(first);
+    assert!(wait_for_measure_ready(&sm, first));
+    sm.exit_record();
+    assert!(!wait_for_measure_ready(&sm, first));
+    sm.try_enter_record(License::Os).unwrap();
+    let replacement = sm.generation();
+    assert!(replacement > first);
+    sm.mark_measure_ready(replacement);
+    assert!(!wait_for_measure_ready(&sm, first));
+    assert!(wait_for_measure_ready(&sm, replacement));
 }
 
 struct PreRecordEntryContext<'a> {
@@ -585,7 +606,7 @@ pub fn spawn_io_thread_pre(
     record_acknowledged: Arc<AtomicBool>,
     license: impl Into<crate::LiveLicense>,
     result: Arc<Mutex<MeasureResult>>,
-    signal_state: Arc<AtomicU8>,
+    signal_state: Arc<crate::SignalStateWord>,
     shutdown: Arc<AtomicBool>,
     name: Arc<RwLock<String>>,
     // io_thread → GUI ステータス行への通知 channel。
@@ -607,12 +628,11 @@ pub fn spawn_io_thread_pre(
     // B-125: 累積 oversized_drop（JUCE 殻のみ計上 / egui は常に 0）。overflow とは別カウンタ。
     // run_record_tick が同位相で snapshot/差分し、合算を dropped_samples へ焼く。
     oversized_drop: Arc<std::sync::atomic::AtomicU64>,
-    // JUCE measurement shell supplies the optional on-demand Spectrum coordinator. The legacy
-    // egui shell passes None so its IO cadence, filesystem surface, and worker lifecycle remain
-    // exactly as before B-494.
+    // JUCE shells supply these existing non-RT endpoints. Legacy shells pass None, which keeps
+    // their IO cadence, filesystem surface and worker lifecycle exactly as before B-494.
     spectrum: Option<Arc<crate::SpectrumCoordinator>>,
-    // JUCE Observatory only. Legacy shells pass None and keep their filesystem surface intact.
     meter_history: Option<Arc<crate::MeterDeltaHistoryExchange>>,
+    watch_display: Option<Arc<crate::watch_link::LocalWatchDisplay>>,
 ) -> JoinHandle<()> {
     let license = license.into();
     thread::spawn(move || {
@@ -673,9 +693,10 @@ pub fn spawn_io_thread_pre(
             let name_owned_for_write = read_instance_id_arc(&name);
             let dir = io_dir(&project_hash, instance_id_ref);
             let file_path = dir.join("pre.json");
-            if let Err(e) = watch_lease.bind(&dir) {
-                log::warn!("[IOThread PRE] watch lease bind error: {}", e);
-            }
+            let watch_bound = watch_lease
+                .bind(&dir)
+                .map_err(|e| log::warn!("[IOThread PRE] watch lease bind error: {}", e))
+                .is_ok();
 
             // POST-only Spectrum UI requests one exact PRE through this dedicated namespace.
             // The normal IO work remains 10 Hz; an active exact Spectrum pair advances on its own
@@ -686,11 +707,9 @@ pub fn spawn_io_thread_pre(
             }
 
             // ① pre.json（Watch 値）書き込み
-            // path は PRE 自身の `project_hash` で構築する。POST 側 io_thread
-            // の B-021 filesystem-discovery (`pre_discovery::discover_active_pre_dir`)
-            // が `$TMPDIR/kirin/` 配下を全 project_uuid 横断で scan するため、
-            // PRE/POST の project_hash が乖離していても POST はこの pre.json を
-            // 拾える。本 path は B-022 では変更しない。
+            // path は PRE 自身の `project_hash` で構築する。POST の B-021 filesystem-discovery
+            // (`pre_discovery::discover_active_pre_dir`) は `$TMPDIR/kirin/` 配下を全 project_uuid
+            // 横断で scan するため、PRE/POST の project_hash が乖離していてもこの pre.json を拾える。
             if let Err(e) = write_json(
                 &file_path,
                 instance_id_ref,
@@ -700,6 +719,7 @@ pub fn spawn_io_thread_pre(
                 &result,
                 &signal_state,
                 layout,
+                watch_display.as_deref().filter(|_| watch_bound),
             ) {
                 log::warn!("[IOThread PRE] write error: {}", e);
             }
@@ -933,6 +953,10 @@ pub fn io_dir(project_hash: &str, instance_id: &str) -> PathBuf {
         .join(&*iid)
 }
 
+fn admits_new_keep_pending(status: SignalStatus, starts_enabled: bool) -> bool {
+    status == SignalStatus::Pending && starts_enabled
+}
+
 /// record_signal を 1 度だけ poll し、PRE 側の record state を同期する。
 ///
 /// 未接続時は PRE 固有 inbox 1ファイル、接続後は既知 POST の canonical 1ファイルだけを読む。
@@ -954,7 +978,7 @@ fn poll_record_signal(
     license: &LiveLicense,
     partner: &mut Option<PartnerInfo>,
     paired_pre_name: &str,
-    signal_state: &Arc<AtomicU8>,
+    signal_state: &Arc<crate::SignalStateWord>,
     sample_rate: u32,
     record_ingress: &crate::RecordIngress,
 ) {
@@ -1103,12 +1127,12 @@ fn poll_record_signal(
         }
     }
 
-    // One PRE has one direct inbox and one reservation owner. All Keep rejects duplicate PRE
-    // members before publication, so a PRE never needs to enumerate or arbitrate N POST files.
+    // One direct PRE inbox, with duplicates rejected before All Keep publication. Gate only new
+    // Pending here (including older POSTs); current-partner and authorized Stop ran above.
     let pending_signals: Vec<(String, record_signal::RecordSignal)> = matching
         .into_iter()
         .filter(|(post_iid, signal)| {
-            signal.status == SignalStatus::Pending
+            admits_new_keep_pending(signal.status, crate::NEW_KEEP_STARTS_ENABLED)
                 && signal_generation_is_authorized(
                     &base,
                     &signal_project_hash,
@@ -1525,65 +1549,12 @@ mod tests {
         }
     }
 
-    /// poll_record_signal の挙動を検証するため、tmp_kirin_base に依存しない薄いラッパー。
-    /// 実装と同じロジック（scan_signals_dir + target_pre_instance_id 単一 filter
-    /// + B-024 signal_state guard）を直接回す。
-    ///
-    /// B-022 段階 3: daw_session_id filter 撤廃に追従。
-    /// B-024: signal_state guard を追加。既存テストは `SignalState::Active` を
-    /// 渡す `poll_with_base` に集約。signal_state ガードのテストは
-    /// `poll_with_base_state` 経由で `Bypassed` / `Inactive` を渡す。
-    #[allow(clippy::too_many_arguments)]
-    fn poll_with_base(
-        base: &Path,
-        record_sm: &Arc<RecordStateMachine>,
-        recording: &Arc<AtomicBool>,
-        record_acknowledged: &Arc<AtomicBool>,
-        license: &Arc<License>,
-        partner: &mut Option<PartnerInfo>,
-        instance_id: &str,
-    ) {
-        poll_with_base_state(
-            base,
-            record_sm,
-            recording,
-            record_acknowledged,
-            license,
-            partner,
-            instance_id,
-            SignalState::Active,
-        );
-    }
-
-    /// signal_state を明示指定する版。B-024 の signal_state guard をテスト
-    /// するために用意する (production の poll_record_signal と等価動作)。
-    #[allow(clippy::too_many_arguments)]
-    fn poll_with_base_state(
-        base: &Path,
-        record_sm: &Arc<RecordStateMachine>,
-        recording: &Arc<AtomicBool>,
-        record_acknowledged: &Arc<AtomicBool>,
-        license: &Arc<License>,
-        partner: &mut Option<PartnerInfo>,
-        instance_id: &str,
-        signal_state: SignalState,
-    ) {
-        poll_with_base_state_measure_ready(
-            base,
-            record_sm,
-            recording,
-            record_acknowledged,
-            license,
-            partner,
-            instance_id,
-            signal_state,
-            true,
-        );
-    }
+    include!("io_thread_pre_pending_policy_tests.rs");
 
     /// MeasureThread readiness を明示制御する版。通常テストは ready=true で
     /// production の ACK barrier を通し、ready=false で ACK 保留/Record巻き戻しを固定する。
     #[allow(clippy::too_many_arguments)]
+    // Legacy handshake scenarios explicitly model an older open build.
     fn poll_with_base_state_measure_ready(
         base: &Path,
         record_sm: &Arc<RecordStateMachine>,
@@ -1594,6 +1565,33 @@ mod tests {
         instance_id: &str,
         signal_state: SignalState,
         measure_ready: bool,
+    ) {
+        poll_with_base_keep_policy(
+            base,
+            record_sm,
+            recording,
+            record_acknowledged,
+            license,
+            partner,
+            instance_id,
+            signal_state,
+            measure_ready,
+            true,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn poll_with_base_keep_policy(
+        base: &Path,
+        record_sm: &Arc<RecordStateMachine>,
+        recording: &Arc<AtomicBool>,
+        record_acknowledged: &Arc<AtomicBool>,
+        license: &Arc<License>,
+        partner: &mut Option<PartnerInfo>,
+        instance_id: &str,
+        signal_state: SignalState,
+        measure_ready: bool,
+        starts_enabled: bool,
     ) {
         let signals = record_signal::scan_signals_dir(base, TEST_PH);
         let matching: Vec<_> = signals
@@ -1698,7 +1696,7 @@ mod tests {
         // と同期。Vec 列挙 + 順次 ack で N Pending 並列処理を再現する。
         let pending_signals: Vec<(String, RecordSignal)> = matching
             .into_iter()
-            .filter(|(_, s)| s.status == SignalStatus::Pending)
+            .filter(|(_, s)| admits_new_keep_pending(s.status, starts_enabled))
             .collect();
         if pending_signals.is_empty() {
             return;
@@ -3795,7 +3793,7 @@ mod tests {
             "restart must recover Released context so the exact Stop remains actionable"
         );
 
-        poll_with_base(
+        poll_with_base_keep_policy(
             &base,
             &sm,
             &recording,
@@ -3803,6 +3801,9 @@ mod tests {
             &license,
             &mut partner,
             TEST_PRE_IID,
+            SignalState::Active,
+            true,
+            crate::NEW_KEEP_STARTS_ENABLED,
         );
 
         assert_eq!(sm.current(), RecordState::Watch);
@@ -3933,7 +3934,7 @@ mod tests {
         .join();
         assert!(result.is_poisoned());
 
-        let signal_state = Arc::new(AtomicU8::new(SignalState::Active as u8));
+        let signal_state = Arc::new(crate::SignalStateWord::new(SignalState::Active));
         write_json(
             &file,
             "pre-instance",
@@ -3943,6 +3944,7 @@ mod tests {
             &result,
             &signal_state,
             crate::channel_layout::ChannelLayout::stereo(),
+            None,
         )
         .expect("poisoned result must not stop Watch JSON");
 
@@ -4550,83 +4552,7 @@ mod startup_clear_acks_tests {
     }
 }
 
-#[cfg(test)]
-mod capture_generation_commit_tests {
-    use super::*;
-    use crate::{CaptureGeneration, CaptureGenerationMember, CaptureGenerationTransaction};
-
-    #[test]
-    fn pre_can_arm_from_preparing_generation_without_consumer_commit() {
-        let base = tempfile::tempdir().unwrap();
-        let generation = CaptureGeneration::new_for_members(
-            "post-a".into(),
-            "daw-a".into(),
-            std::process::id(),
-            vec![CaptureGenerationMember {
-                project_hash: "project-a".into(),
-                post_instance_id: "post-a".into(),
-                pre_instance_id: "pre-a".into(),
-                record_session_id: String::new(),
-            }],
-        );
-        let mut transaction =
-            CaptureGenerationTransaction::begin(base.path(), &generation).unwrap();
-        transaction.stage().unwrap();
-        let signal = record_signal::write_pending_claiming_expected_and_clock_for_generation(
-            base.path(),
-            "project-a",
-            "post-a",
-            "pre-a".into(),
-            "daw-a".into(),
-            None,
-            &generation,
-        )
-        .unwrap();
-
-        assert!(signal_generation_is_authorized(
-            base.path(),
-            "project-a",
-            "post-a",
-            "pre-a",
-            &signal,
-        ));
-        assert!(
-            crate::capture_generation::read_active_generation(base.path())
-                .unwrap()
-                .is_none(),
-            "producer preparation must not expose an active Drop generation"
-        );
-
-        let member = generation.members.first().unwrap();
-        let mut pre_claim = crate::record_writer_claim::claim_writer_for_generation(
-            base.path(),
-            &member.project_hash,
-            &member.record_session_id,
-            crate::plugin_data::Role::Pre,
-            &member.pre_instance_id,
-            &generation.capture_generation_id,
-            generation.started_at_ms,
-        )
-        .unwrap();
-        let mut post_claim = crate::record_writer_claim::claim_writer_for_generation(
-            base.path(),
-            &member.project_hash,
-            &member.record_session_id,
-            crate::plugin_data::Role::Post,
-            &member.post_instance_id,
-            &generation.capture_generation_id,
-            generation.started_at_ms,
-        )
-        .unwrap();
-        pre_claim.mark_ready().unwrap();
-        post_claim.mark_ready().unwrap();
-        transaction.commit_when_ready(Duration::ZERO).unwrap();
-        assert!(
-            !signal_generation_is_authorized(base.path(), "project-a", "post-a", "pre-a", &signal,),
-            "active Drop roster must not retain producer start authority"
-        );
-    }
-}
+include!("io_thread_pre_capture_generation_tests.rs");
 
 #[path = "io_thread_pre_layout.rs"]
 mod layout_provenance;

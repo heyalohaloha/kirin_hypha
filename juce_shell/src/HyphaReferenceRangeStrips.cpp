@@ -146,7 +146,7 @@ struct Sides
     reference_audition::DynamicsHops a, other;
     bool aReady = false;
     const char* crestName = "CREST";
-    double shift = 0.0;  // 比べる側の gain（合わせていなければ 0）
+    double shift = nan;  // NaN = gain unknown; display raw observations but not a matched delta
     const char* letter = "C";
 };
 
@@ -162,10 +162,11 @@ std::vector<Prepared> prepare (const std::vector<Row>& rows, const Sides& sides)
 {
     const auto dash = juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94"));
     std::vector<Prepared> prepared;
+    const bool matched = std::isfinite (sides.shift);
     for (const auto& row : rows)
     {
         Prepared item { row, { reference_audition::rangeOf (sides.a[row.fact]), sides.aReady, 0.0 },
-                        { reference_audition::rangeOf (sides.other[row.fact]), true, row.asHeard ? sides.shift : 0.0 } };
+                        { reference_audition::rangeOf (sides.other[row.fact]), true, row.asHeard && matched ? sides.shift : 0.0 } };
         item.aBar.shown = item.aBar.shown && item.aBar.range.valid();
         item.otherBar.shown = item.otherBar.range.valid();
         item.minimum = row.minimum;
@@ -182,7 +183,7 @@ std::vector<Prepared> prepare (const std::vector<Row>& rows, const Sides& sides)
         const auto value = [&row] (const Bar& bar) { return row.spread ? bar.range.p90 - bar.range.p10 : bar.range.median + bar.shift; };
         item.aText = item.aBar.shown ? valueText (row.unit, value (item.aBar)) : dash;  // 測れていない側は「—」（凡例が A WAITING と言う）
         item.otherText = item.otherBar.shown ? valueText (row.unit, value (item.otherBar)) : dash;
-        if (item.aBar.shown && item.otherBar.shown)
+        if (item.aBar.shown && item.otherBar.shown && (! row.asHeard || matched))
             item.difference = differenceText (row, { value (item.aBar), value (item.otherBar) }, sides.letter[0]);
         prepared.push_back (std::move (item));
     }
@@ -359,26 +360,34 @@ bool paintCueRangeStrips (juce::Graphics& g, juce::Rectangle<float> bounds, cons
     const auto* measurement = cueMeasurement (state);
     const auto rate = measurement != nullptr ? static_cast<double> (measurement->audio.sampleRateHz) : 48'000.0;
     Sides sides;
-    if (measurement != nullptr)
+    auto measuredPart = state.cuePart;
+    if (measurement != nullptr && measurement->audio.totalSampleFrames > 0)
     {
-        const auto start = std::isfinite (state.cueStartSeconds) ? std::llround (state.cueStartSeconds * rate) : 0;
-        const auto end = std::isfinite (state.cueEndSeconds) ? std::llround (state.cueEndSeconds * rate) : measurement->audio.totalSampleFrames;
-        sides.other = reference_audition::kirinHops (*measurement, start, end);
+        const auto frames = measurement->audio.totalSampleFrames;
+        const auto length = static_cast<double> (frames) / rate;
+        const bool haveBounds = std::isfinite (state.cueStartSeconds) && std::isfinite (state.cueEndSeconds)
+            && state.cueStartSeconds >= 0.0 && state.cueEndSeconds > state.cueStartSeconds
+            && state.cueEndSeconds <= length && state.cueSubstitute != CueSubstitute::wholeSong;
+        const auto start = haveBounds ? std::llround (state.cueStartSeconds * rate) : 0;
+        const auto end = haveBounds ? std::llround (state.cueEndSeconds * rate) : frames;
+        const bool haveCue = haveBounds && start < end && end <= frames;
+        sides.other = reference_audition::kirinHops (*measurement, haveCue ? start : 0, haveCue ? end : frames);
+        if (!haveCue) measuredPart = reference_audition::CuePart::whole;
         sides.crestName = reference_audition::crestLabel (measurement);
     }
     const auto timeline = state.visualTimeline;
     const auto& ticks = timeline ? timeline->aTicks : nullptr;
     const auto window = timeline ? std::clamp (timeline->binding.matchWindowBlocks, minimumATicks, reference_audition::DynamicsTicks::capacity) : 0;
     const auto used = ticks ? std::min (static_cast<int> (ticks->size()), window) : 0;
-    const auto binsPerHop = sides.other.hopSamples > 0
-        ? std::max (1, static_cast<int> (std::llround (static_cast<double> (sides.other.hopSamples) * 10.0 / rate))) : 1;
-    if (used >= minimumATicks)
+    const auto binsPerHop = sides.other.hopSamples > 0 && measurement != nullptr
+        ? reference_audition::exactTicksPerHop (sides.other.hopSamples, measurement->audio.sampleRateHz) : 1;
+    if (binsPerHop > 0 && used >= minimumATicks)
         sides.a = reference_audition::aggregateHops (ticks->data() + (ticks->size() - static_cast<size_t> (used)), static_cast<size_t> (used),
                                                      binsPerHop, timeline->aTickChannels);
     sides.aReady = sides.a.size() > 0;
     const auto gain = comparisonGainDb (state);
     const bool matched = std::isfinite (gain);
-    sides.shift = matched ? gain : 0.0;
+    sides.shift = gain;
     const auto prepared = prepare (rows, sides);
     bool anyHeard = false;
     for (const auto& item : prepared) anyHeard = anyHeard || item.row.asHeard;
@@ -386,9 +395,13 @@ bool paintCueRangeStrips (juce::Graphics& g, juce::Rectangle<float> bounds, cons
     surface_material::paintPanel (g, bounds, 0.72f);
     window_material::paintInterior (g, frame, bounds);
     help::note (bounds.withHeight (28.0f), help_text::strips);
-    const auto aLegend = sides.aReady ? "A LAST " + juce::String (juce::roundToInt (used / 10.0)) + " S" : juce::String ("A WAITING");
+    const auto usedTicks = static_cast<int> (sides.a.size()) * binsPerHop;
+    const auto usedSeconds = usedTicks % 10 == 0 ? juce::String (usedTicks / 10) : juce::String (usedTicks / 10.0, 1);
+    const auto aLegend = sides.aReady
+        ? "A LAST " + usedSeconds + " s"
+        : binsPerHop == 0 ? i18n::tr ("A WINDOW NOT COMPARABLE") : juce::String ("A WAITING");
     paintReferenceHeader (g, bounds, binding.toUpperCase(),
-        aLegend + " / " + cuePartLegend ("C", state.cuePart, nan, nan, false)
+        aLegend + " / " + cuePartLegend ("C", measuredPart, nan, nan, false)
                 + (anyHeard && ! matched ? " / LEVEL NOT MATCHED" : ""), context);
     paintRows (g, bounds.reduced (14.0f, 8.0f), prepared, sides, context);
     return true;
@@ -408,7 +421,7 @@ bool paintVersionRangeStrips (juce::Graphics& g, juce::Rectangle<float> area, co
                                                      timeline->pairTickChannels);
     sides.aReady = sides.a.size() > 0;
     sides.letter = "V";
-    sides.shift = std::isfinite (gainDb) ? gainDb : 0.0;
+    sides.shift = gainDb;
     const auto prepared = prepare (rows, sides);
     if (area.getHeight() < 75.0f)
     {

@@ -35,7 +35,8 @@ enum class RematchResult : std::uint8_t
     notPlaying,        // C が鳴っていない（押すと C を鳴らす。選ぶときに合わせる）
     original,          // Kirin OS で「元の音量」にした Check（合わせない）
     peakMatch,         // True Peak で合わせる Check（選ぶときに合わせる。A を押してから C でやり直す）
-    levelUnavailable   // A の窓（Cue と同じ長さ）が足りない・Cue の値が無い
+    levelUnavailable,  // A の窓（Cue と同じ長さ）が足りない
+    sourceLevelUnavailable  // C 側の確定音量または上げるためのピークが無い
 };
 
 struct TrackingStep
@@ -106,6 +107,8 @@ public:
     }
 
     float value() const noexcept { return current; }
+    bool constantFor (float wanted, int rampFrames) const noexcept
+    { return current == wanted && target == wanted && position >= std::max (1, rampFrames); }
 
 private:
     float start = 1.0f, current = 1.0f, target = 1.0f;

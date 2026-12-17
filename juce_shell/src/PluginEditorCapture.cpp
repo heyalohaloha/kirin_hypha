@@ -14,6 +14,7 @@ const char* captureDomainName (hypha::observatory::Domain domain)
         case hypha::observatory::Domain::time:      return "TIME";
         case hypha::observatory::Domain::frequency: return "FREQ";
         case hypha::observatory::Domain::space:     return "SPACE";
+        case hypha::observatory::Domain::measure:   return "MEASURE";
         case hypha::observatory::Domain::reference: return "REF";
     }
     return "LEVEL";
@@ -27,6 +28,7 @@ juce::String captureDomainId (hypha::observatory::Domain domain)
         case hypha::observatory::Domain::time:      return "time";
         case hypha::observatory::Domain::frequency: return "frequency";
         case hypha::observatory::Domain::space:     return "space";
+        case hypha::observatory::Domain::measure:   return "measure";
         case hypha::observatory::Domain::reference: return "reference";
     }
     return "level";
@@ -77,7 +79,10 @@ void KirinHyphaEditor::beginObservatoryCapture()
     else if (isPost && osOwned)
         menu.addItem (20, "Attach to Work - connect from Kirin OS", false, false);
     else if (isPost)
+    {
         menu.addItem (20, "Attach to Work - Kirin OS required", false, false);
+        addOsTrialMenuItem (menu, osOwned, OsTrialMenuPlace::attach);
+    }
 #endif
     menu.addSeparator();
     menu.addSectionHeader ("Privacy - private by default");
@@ -85,6 +90,7 @@ void KirinHyphaEditor::beginObservatoryCapture()
     menu.addItem (10, ! osOwned ? "Include OS Guide: Kirin OS required"
                       : guideAvailable ? "Include OS Guide" : "Include OS Guide: no guide shown",
                   osOwned && guideAvailable, osOwned && guideAvailable && capturePrivacy.includeGuide);
+    addOsTrialMenuItem (menu, osOwned, OsTrialMenuPlace::guide);
     menu.addItem (11, metadata.preName.isNotEmpty() ? "Include PRE name" : "Include PRE name: no PRE name",
                   metadata.preName.isNotEmpty(), capturePrivacy.includePreName);
     menu.addItem (12, metadata.postName.isNotEmpty() ? "Include POST name" : "Include POST name: no POST name",
@@ -104,6 +110,7 @@ void KirinHyphaEditor::beginObservatoryCapture()
     {
         if (safeThis == nullptr || result == 0)
             return;
+        if (safeThis->handleOsTrialMenu (result)) return;
         if (result == 1) safeThis->chooseObservatoryCapture (1'200, 630);
         else if (result == 2) safeThis->chooseObservatoryCapture (1'080, 1'080);
         else if (result == 3) safeThis->chooseObservatoryCapture (1'080, 1'350);
@@ -191,7 +198,7 @@ hypha::capture::Snapshot KirinHyphaEditor::freezeObservatoryCapture (int width, 
                                              : static_cast<juce::Component*> (&perceptualView);
         else if (analysisPage == AnalysisPage::absolute)
             external = &absoluteView;
-        else if (analysisPage == AnalysisPage::attack)
+        else if (hypha::analysis_navigation::drumEntryInRelease && analysisPage == AnalysisPage::attack)
         {
             external = &attackView;
             attackView.advanceCapturePresentationAt (juce::Time::getMillisecondCounterHiRes());

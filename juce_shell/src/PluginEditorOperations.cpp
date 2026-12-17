@@ -1,7 +1,26 @@
 #include "PluginEditor.h"
+#include "HyphaFeedbackLink.h"
+#include "HyphaKeepAvailability.h"
+#include "HyphaLanguage.h"
+#include "HyphaMeterMaterialPreference.h"
+#include "HyphaMeterMaterialMenu.h"
 
 namespace
 {
+    constexpr int measureSaveOverflowAction = 25, measureAbPinAAction = 26,
+                  measureAbPinBAction = 27, measureAbCompareAction = 28;
+    enum class MenuRoute { ordinary, save, ab, language, signal, qualification, none };
+    struct MenuRange { int first, last; MenuRoute route; };
+
+    template <size_t N>
+    constexpr bool disjointMenuRanges (const MenuRange (&ranges)[N])
+    {
+        for (size_t i = 0; i < N; ++i)
+            if (ranges[i].first <= 0 || ranges[i].last < ranges[i].first
+                || (i && ranges[i - 1].last >= ranges[i].first)) return false;
+        return true;
+    }
+
     juce::String allKeepMenuLabel (int nReady)
     {
         return juce::String ("All Keep: ") + juce::String (nReady) + " ready POST"
@@ -10,13 +29,116 @@ namespace
 
 }
 
+void KirinHyphaEditor::requestSignal (hypha::signal_measure::NativeCallback::UserAction action,
+                                      std::uint64_t generation, std::uint64_t modeRevision)
+{
+    using Action = hypha::signal_measure::NativeCallback::UserAction;
+    if (action == Action::start
+        && (! isVisible() || (getPeer() != nullptr && ! isShowing())
+            || ! observatoryView.measureResponsePresented()
+           #if defined (KIRIN_HYPHA_U07Q)
+            || observatoryView.hasSelectedPlan()
+           #else
+            || ! observatoryView.hasSelectedPlan()
+           #endif
+            || observatoryView.measureFileModeGeneration() != modeRevision || informationBlockedByBlind()))
+        return;
+   #if ! defined (KIRIN_HYPHA_U07Q)
+    if (action == Action::start)
+    {
+        if (! observatoryView.requestProductStart (false, generation, modeRevision))
+            showActionNotice (hypha::i18n::tr ("SIGNAL request not accepted"));
+        return;
+    }
+   #endif
+    if (! processorRef.handleSignalUserAction (action, generation))
+        showActionNotice (hypha::i18n::tr ("SIGNAL request not accepted"));
+    else if (action == Action::stop)
+        showActionNotice (hypha::i18n::tr ("SIGNAL stop requested"));
+    else if (action == Action::releaseQuietTail)
+        showActionNotice (hypha::i18n::tr ("Waiting for the quiet tail to clear"));
+}
+
 void KirinHyphaEditor::showOperationsMenu()
 {
     processorRef.refreshLicenseForUserAction();
     const auto options = hypha::kirin_popup::options (observatoryView.operationsMenuAnchor(), *this, getWidth());
     juce::Component::SafePointer<KirinHyphaEditor> safe (this);
-    operationsMenu().showMenuAsync (options, [safe] (int result)
-    { if (safe != nullptr) safe->handleOperationsMenu (result); });
+    const auto saveResult = observatoryView.measureFileOverflowToken();
+    const auto saveModeGeneration = observatoryView.measureFileModeGeneration();
+    const auto abOffer = observatoryView.measureAbMenuOffer();
+    const auto signalGeneration = processorRef.signalUserGeneration();
+    operationsMenu().showMenuAsync (options, [safe, saveResult, saveModeGeneration, abOffer, signalGeneration] (int result)
+    {
+        if (safe == nullptr) return;
+        // Positive leaf IDs only. Disabled descriptions (-1), cancellation
+        // (0) and unassigned IDs must never enter an audio command.
+        static constexpr MenuRange ranges[] {
+            { 1, 5, MenuRoute::ordinary },                 // KEEP
+            { 10, jungleModeMenuAction, MenuRoute::ordinary },
+            { 20, 24, MenuRoute::ordinary },               // reset, capture, note, blind, keys
+            { measureSaveOverflowAction, measureSaveOverflowAction, MenuRoute::save },
+            { measureAbPinAAction, measureAbCompareAction, MenuRoute::ab },
+            { languageEnglishAction, languageJapaneseAction, MenuRoute::language },
+            { hypha::meter_material::glassAction, hypha::meter_material::ivoryAction, MenuRoute::ordinary },
+            { 40, 47, MenuRoute::ordinary },               // LISTEN
+            { signalStartAction, signalReleaseAction, MenuRoute::signal },
+            { 481, 490, MenuRoute::ordinary },             // rounds
+            { 498, 499, MenuRoute::ordinary },             // span
+            { 700, 704, MenuRoute::qualification },        // 705 is display only
+            { hypha::display_settings::firstAction,
+              hypha::display_settings::firstAction + hypha::display_settings::fieldCount * 10 - 1, MenuRoute::ordinary },
+            { hypha::feedback_link::menuAction, hypha::feedback_link::menuAction, MenuRoute::ordinary },
+            { osTrialMenuFirst, osTrialMenuFirst + static_cast<int> (OsTrialMenuPlace::count) - 1, MenuRoute::ordinary }
+        };
+        static_assert (disjointMenuRanges (ranges), "overlapping operations menu IDs");
+        static_assert (languageJapaneseAction == languageEnglishAction + 1);
+        static_assert (signalStopAction == signalStartAction + 1 && signalReleaseAction == signalStopAction + 1);
+        static_assert (measureAbPinBAction == measureAbPinAAction + 1 && measureAbCompareAction == measureAbPinBAction + 1);
+        auto route = MenuRoute::none;
+        for (const auto& range : ranges)
+            if (result >= range.first && result <= range.last) { route = range.route; break; }
+        if (route == MenuRoute::none) return;
+        if (route == MenuRoute::language)
+        {
+            safe->handleOperationsMenu (result); // keep the Blind guard
+            return;
+        }
+   #if defined (KIRIN_HYPHA_U07Q)
+        if (route == MenuRoute::qualification)
+        {
+            safe->showActionNotice (safe->processorRef.qualification.action (safe->processorRef, result));
+            return;
+        }
+   #endif
+        if (route == MenuRoute::signal)
+        {
+            using Action = hypha::signal_measure::NativeCallback::UserAction;
+            const auto action = result == signalStartAction ? Action::start
+                              : result == signalStopAction ? Action::stop : Action::releaseQuietTail;
+            safe->requestSignal (action, signalGeneration, saveModeGeneration);
+            return;
+        }
+        if (route == MenuRoute::save)
+        {
+            // The same result token can reappear after switching away and
+            // back. Do not let the old menu authorize a new save chooser.
+            if (saveResult != 0 && safe->observatoryView.measureFileModeGeneration() == saveModeGeneration)
+                safe->chooseMeasureResultFile (saveResult);
+            return;
+        }
+        if (route == MenuRoute::ab)
+        {
+            if (! safe->informationBlockedByBlind())
+            {
+                const auto slot = static_cast<std::uint8_t> (result == measureAbPinAAction ? KIRIN_MEASURE_AB_SLOT_A
+                    : result == measureAbPinBAction ? KIRIN_MEASURE_AB_SLOT_B : 0);
+                safe->observatoryView.selectMeasureAbFromMenu (abOffer, slot);
+            }
+            return;
+        }
+        if (route == MenuRoute::ordinary) safe->handleOperationsMenu (result);
+    });
 }
 
 // MENU as it stands now, every level (built apart from showing it, so a test reads what is offered).
@@ -30,7 +152,23 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
     const int nReady = processorRef.keepReadyCount();
     juce::PopupMenu menu;
     menu.setLookAndFeel (&pairMenuLookAndFeel());
-    if (isPost && stereoWorkflows)
+   #if defined (KIRIN_HYPHA_U07Q)
+    menu.addSectionHeader ("KIRIN_U07Q_ONLY_v1 / NOT FOR DISTRIBUTION");
+    menu.addItem (705, processorRef.qualification.status(), false);
+    if (isPost)
+    {
+        menu.addItem (703, "Save passive settings / reset series");
+        menu.addItem (704, "Prepare next SIGNAL take");
+    }
+    else
+    {
+        menu.addItem (700, "Use as source PRE");
+        menu.addItem (701, "Passive A after PRE");
+        menu.addItem (702, "Passive B after POST");
+    }
+   #endif
+
+    if (isPost && stereoWorkflows && (keepActive || hypha::keep_release::newStartsEnabled()))
     {
         menu.addSectionHeader ("Keep");
         if (keepActive)
@@ -41,24 +179,66 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
         else
         {
             menu.addItem (4, osOwned ? "Keep selected pair" : "Keep selected pair: Kirin OS required", osOwned);
+            addOsTrialMenuItem (menu, osOwned, OsTrialMenuPlace::selectedKeep);
             menu.addItem (1, osOwned ? allKeepMenuLabel (nReady)
                                      : "All Keep: Kirin OS required",
                           osOwned && nReady >= 1);
+            addOsTrialMenuItem (menu, osOwned, OsTrialMenuPlace::allKeep);
         }
         menu.addSeparator();
     }
-    else if (isPost)
+    else if (isPost && ! stereoWorkflows)
     {
-        menu.addSectionHeader ("Keep");
-        menu.addItem (3, "Record / Keep: mono / stereo only", false, false);
-        menu.addSeparator();
+        if (hypha::keep_release::newStartsEnabled())
+        {
+            menu.addSectionHeader ("Keep");
+            menu.addItem (3, "Record / Keep: mono / stereo only", false, false);
+            menu.addSeparator();
+        }
     }
     menu.addSectionHeader ("Measurement");
     menu.addItem (20, "Reset Meter Session");
+    if (isPost && observatoryView.measureResponsePresented()
+       #if defined (KIRIN_HYPHA_U07Q)
+        && ! observatoryView.hasSelectedPlan()
+       #endif
+        && ! informationBlockedByBlind())
+    {
+        const bool ready = processorRef.signalUserCanStart()
+           #if ! defined (KIRIN_HYPHA_U07Q)
+            && observatoryView.canRequestProductStart (false, processorRef.signalUserGeneration(),
+                                                       observatoryView.measureFileModeGeneration())
+           #endif
+            ;
+        menu.addItem (signalStartAction, hypha::i18n::tr (ready ? "Start SIGNAL measurement"
+                                                              : "SIGNAL measurement is not ready"), ready);
+    }
+    if (isPost && processorRef.signalUserGeneration() != 0)
+    {
+        // Stop does not depend on the editor still displaying the measurement.
+        menu.addItem (signalStopAction, hypha::i18n::tr ("Stop SIGNAL measurement"));
+        menu.addItem (signalReleaseAction, hypha::i18n::tr ("Release SIGNAL output after quiet"));
+    }
     if (isPost)
     {
         if (recording && stereoWorkflows)
+        {
             menu.addItem (22, osOwned ? "Add NOTE at current position" : "Add NOTE: Kirin OS required", osOwned);
+            addOsTrialMenuItem (menu, osOwned, OsTrialMenuPlace::note);
+        }
+        if (! informationBlockedByBlind())
+        {
+            if (observatoryView.measureFileOverflowToken() != 0)
+                menu.addItem (measureSaveOverflowAction, "Save result");
+            const auto abOffer = observatoryView.measureAbMenuOffer();
+            if (abOffer.pin)
+            {
+                menu.addItem (measureAbPinAAction, hypha::i18n::tr ("Keep this result as A"));
+                menu.addItem (measureAbPinBAction, hypha::i18n::tr ("Keep this result as B"));
+            }
+            if (abOffer.compare)
+                menu.addItem (measureAbCompareAction, hypha::i18n::tr ("Show A | B comparison"), true, abOffer.selected);
+        }
         if (observatoryDomain != hypha::observatory::Domain::reference)
             menu.addItem (21, "Save measurement image");
         else
@@ -69,6 +249,7 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
     }
     menu.addSeparator();
     menu.addSectionHeader ("Display");
+    hypha::meter_material::addMenu (menu, hypha::MeterMaterialPreference::shared().material());
     hypha::display_settings::addMenu (menu, processorRef.displaySettings.get(), isPost);
     if (stereoWorkflows)
     {
@@ -84,6 +265,8 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
     if (appearanceSnapshot.activationSeen)
         menu.addItem (jungleModeMenuAction, "Jungle Mode", true,
                       observatoryView.jungleAppearanceEnabled());
+    if (hypha::feedback_link::available (informationBlockedByBlind()))
+        menu.addItem (hypha::feedback_link::menuAction, hypha::feedback_link::menuLabel);
     return menu;
 }
 
@@ -91,9 +274,24 @@ void KirinHyphaEditor::handleOperationsMenu (int result)
 {
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (liveBlindOpen || localBlindOpen) return;
-    if (handleLiveCompareMenu (result)) return;
    #endif
     if (handleLanguageMenu (result)) return;
+   #if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (handleLiveCompareMenu (result)) return;
+   #endif
+    if (result == hypha::feedback_link::menuAction)
+    {
+        openProductFeedback();
+        return;
+    }
+    if (handleOsTrialMenu (result)) return;
+    if (const auto material = hypha::meter_material::menuChoice (result))
+    {
+        const auto persisted = hypha::MeterMaterialPreference::shared().setMaterial (*material);
+        observatoryView.setMeterMaterial (*material);
+        if (! persisted) showToast ("Meter finish changed for this session only");
+        return;
+    }
     auto display = processorRef.displaySettings.get();
     if (hypha::display_settings::choose (display, result))
     { processorRef.setDisplaySettingsPreference (display); refreshWatchSnapshot();

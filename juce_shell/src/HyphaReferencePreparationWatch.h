@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_core/juce_core.h>
+#include <cstdint>
 
 #include "HyphaReferenceGuide.h"
 #include "reference_audition/ReferencePendingAudition.h"
@@ -31,7 +32,7 @@ public:
     // 画面で訳す）、超えていなければ空。measuringA は MATCH のために A の音量を待っているとき。
     // pressWaits は押した役が自動で進む段階（確認・読み込み・音量）を待っているとき。
     juce::String observe (int slot, SourceStep step, bool measuringA, bool kirinOsOnline, bool playing, double nowSeconds,
-                          bool pressWaits = false);
+                          bool pressWaits = false, bool outsideVersion = false, std::uint64_t intentId = 0);
 
     static constexpr const char* pressOverdueLine = "A PLAYS UNTIL READY / PRESS A TO STOP WAITING";
 
@@ -42,6 +43,7 @@ private:
     bool watchedA = false, watchedOnline = false;
     double since = 0.0, played = 0.0, last = 0.0;
     int pressSlot = 0;
+    std::uint64_t pressIntent = 0;
     double pressSince = 0.0;
 };
 }

@@ -58,6 +58,7 @@ namespace hypha::spectrum_chrome
         const spectrum_peaks::Peaks* peaks = nullptr;
         spectrum_display::Backdrop* backdrop = nullptr;
         spectrum_painter::PathWorkspace* paths = nullptr;
+        bool waitingForResume = false;
     };
 
     void paint (juce::Graphics& graphics,

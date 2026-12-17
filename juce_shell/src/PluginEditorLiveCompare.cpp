@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 #include "HyphaQueuedStartText.h"
 #include "HyphaKeepPreWait.h"
+#include "HyphaKeepAvailability.h"
 #include "HyphaLiveCompareActionResult.h"
 #include "HyphaLiveCompareRecoveryText.h"
 #include "HyphaReferenceAuditionRecoveryText.h"
@@ -18,33 +19,7 @@ namespace
 using hypha::live_compare::MatchChoice;
 using hypha::live_compare::MatchFailure;
 using hypha::live_compare::MatchPlan;
-juce::String signedDb (double db)
-{
-    const auto hundredths = juce::roundToInt (db * 100.0);
-    if (hundredths == 0)
-        return "0.00 dB";
-    const auto magnitude = std::abs (hundredths);
-    return juce::String (hundredths > 0 ? "+" : "-") + juce::String (magnitude / 100) + "."
-         + juce::String (magnitude % 100).paddedLeft ('0', 2) + " dB";
-}
-juce::String magnitudeDb (double db)
-{
-    return signedDb (std::fabs (db)).trimCharactersAtStart ("+");
-}
-// INV-LC7: the offset as a fact, without a judgement (R-22), in milliseconds at the rate the ring
-// counts in. The host's rate is not read here: a processor prepared without it reports none.
-juce::String offsetText (std::int64_t lag, double sampleRate, bool candidate)
-{
-    if (sampleRate <= 0.0)
-        return {};
-    const auto ms = std::fabs (static_cast<double> (lag)) * 1000.0 / sampleRate;
-    return juce::String (candidate ? "A " : "PRE ") + juce::String (ms, 2) + (lag < 0 ? " ms early" : " ms late");
-}
-// INV-LC28: the amount the audition's read position already takes up.
-juce::String alignedText (double ms, bool candidate)
-{
-    return juce::String (candidate ? "A " : "PRE ") + juce::String (ms, 2) + " ms aligned";
-}
+#include "HyphaLiveCompareValueText.h"
 juce::String matchFailure (MatchFailure failure)
 {
     switch (failure)
@@ -196,19 +171,22 @@ bool KirinHyphaEditor::monitorLiveCompareOffset (const hypha::live_compare::Stat
     const auto alignedMs = processorRef.liveCompareAlignMs();
     // INV-LC10: past 3 s a strong estimate the clock cannot act on is told with its amount; PRE plays.
     const auto notice = offsetText (status.contentJumpLagFrames, observed.sampleRate, processorRef.candidateCompareActive());
+    const bool unconfirmed = status.active && !(status.prolongedWait && status.contentHeld)
+        && !status.contentNotRemeasured && processorRef.candidateAlignUnconfirmed();
     liveCompareWarning = status.active && status.prolongedWait && status.contentHeld
         ? (notice.isEmpty() ? juce::String() : notice + " / ") + hypha::live_compare_ui::chainDelayNotice()
         : status.active && status.contentNotRemeasured ? hypha::live_compare_ui::notRemeasuredNotice()
-        : status.active && processorRef.candidateAlignUnconfirmed() ? hypha::live_compare_ui::candidateUnconfirmedNotice()
+        : unconfirmed ? hypha::live_compare_ui::positionUnknown
         : status.active && status.verdict == hypha::live_compare::Verdict::accepted
             && processorRef.liveCompareAlignPending() ? (processorRef.candidateCompareActive() ? "Aligning A" : "Aligning PRE")
         : status.active && status.contentUnmeasured
             ? juce::String (hypha::live_compare_ui::unmeasuredNotice()) + " / " + hypha::live_compare_ui::chainDelayNotice()
-        : status.active && observed.verifySamples ? "Repeated audio: checked per block"
+        : status.active && observed.verifySamples ? "Repeated audio: position checked each time"
         : status.active && alignedMs > 0.0 ? alignedText (alignedMs, processorRef.candidateCompareActive())
         : status.active && observed.settled && std::llabs (observed.lagFrames) > 1
             ? offsetText (observed.lagFrames, observed.sampleRate, processorRef.candidateCompareActive()) : juce::String();
-    return false;
+    // Only the named editor identifies a side. A timing estimate is not a fault.
+    return unconfirmed;
 }
 
 bool KirinHyphaEditor::refreshLiveCompare()
@@ -261,12 +239,27 @@ bool KirinHyphaEditor::refreshLiveCompare()
         newFault = true;
     }
     liveCompareActiveSeen = status.active && ! status.finishing;
-    newFault = monitorLiveCompareOffset (status, now) || newFault;
+    const bool unconfirmed = monitorLiveCompareOffset (status, now);
     // B, C or V in REF may hold the output; past 3 s LISTEN says so. The choice stays.
     const auto auditionSlot = processorRef.referenceOutputSlot();
-    const auto presentation = hypha::live_compare_ui::candidateNamedPresentation (status,
+    const bool candidate = processorRef.candidateCompareActive();
+    const bool inactive = processorRef.candidateHostInactive(), bypassed = processorRef.candidateBypassed();
+    auto presentation = hypha::live_compare_ui::candidateNamedPresentation (status,
         hypha::live_compare_ui::currentListenPresentation (status, processorRef.liveCompareAdmission (false), auditionSlot),
-        processorRef.candidateCompareActive(), processorRef.candidateHostInactive(), processorRef.candidateBypassed());
+        candidate, inactive, bypassed);
+    bool lightA = status.preSelected;
+    const bool ambiguity = presentation.reason == hypha::live_compare::RecoveryReason::contentAmbiguous
+        && presentation.action == hypha::live_compare_ui::RecoveryAction::none;
+    if (candidate && (unconfirmed || ambiguity))
+    {
+        const bool live = !liveBlindOpen && !inactive && !bypassed && auditionSlot == 0
+            && processorRef.hostTransportReport() == KirinHyphaProcessorBase::HostTransportReport::playing
+            && processorRef.heartbeatLive();
+        const auto position = hypha::live_compare_ui::candidatePosition (status, live);
+        lightA = position.lightA;
+        if (unconfirmed) liveCompareWarning = position.text;
+        if (ambiguity) presentation.instruction = position.text;
+    }
     liveCompareStory.clear();
     if (*presentation.instruction != 0)
     {
@@ -318,13 +311,13 @@ bool KirinHyphaEditor::refreshLiveCompare()
     footer.entryEnabled = processorRef.liveCompareSupported()
         && hypha::live_compare_ui::entryOffered (processorRef.liveCompareAdmission (false));
     footer.active = status.active;
-    footer.candidate = processorRef.candidateCompareActive();
+    footer.candidate = candidate;
     footer.finishing = status.finishing && ! processorRef.candidateReturning();
     footer.blindAvailable = hypha::live_compare_ui::entryOffered (processorRef.liveCompareAdmission (true));
     footer.entrySupported = processorRef.liveCompareSupported();
     footer.entryRefusal = liveCompareEntryRefusal (false);
     footer.blindRefusal = liveCompareEntryRefusal (true);
-    footer.preSelected = status.active && status.preSelected;
+    footer.preSelected = status.active && lightA;
     footer.preWaiting = false; // selected PRE remains selected during quiet timing recovery
     footer.contentHeld = status.active && status.contentHeld; // INV-LC10 notice; PRE still sounds
     footer.compensationOff = status.active && status.compensationOff;
@@ -447,7 +440,7 @@ void KirinHyphaEditor::dropReferenceAfterTail() noexcept
 void KirinHyphaEditor::serviceAfterTailPress()
 {
     using hypha::live_compare_ui::AfterTail;
-    if (afterTail.action == AfterTail::none) return;
+    if (hypha::keep_release::skipAfterTail (afterTail)) return;
     const bool reference = afterTail.action == AfterTail::referenceV || afterTail.action == AfterTail::referenceC
                         || afterTail.action == AfterTail::referenceB;
     const auto pair = processorRef.pairWaitSnapshot();

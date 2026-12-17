@@ -1,4 +1,4 @@
-//! Executable BL-04 admission probe, test-only: two real Analysis slots, one Blind reservation.
+//! Executable BL-04 admission probe, test-only: eight real Analysis slots, one Blind reservation.
 //! The borrow proves that the underlying slot cannot be released while its reservation lives.
 //! This does NOT yet prove DAW participant scope, Record arbitration or RT output completion.
 
@@ -38,27 +38,32 @@ impl Drop for Reservation<'_> {
     }
 }
 
-fn paths(root: &Path) -> [PathBuf; 2] {
-    [root.join("analysis.0.lease"), root.join("analysis.1.lease")]
+fn paths(root: &Path) -> [PathBuf; ANALYSIS_SLOT_COUNT] {
+    analysis_slot_paths(root, "analysis")
 }
 
 #[test]
-fn blind_requires_one_of_the_existing_two_slots_and_never_creates_a_third() {
+fn blind_requires_one_of_eight_slots_and_never_creates_a_ninth() {
     let root = tempfile::tempdir().unwrap();
     let mut first = AnalysisLease::at_paths(paths(root.path()));
-    let mut second = AnalysisLease::at_paths(paths(root.path()));
-    let mut third = AnalysisLease::at_paths(paths(root.path()));
+    let mut others: [_; ANALYSIS_SLOT_COUNT - 1] =
+        std::array::from_fn(|_| AnalysisLease::at_paths(paths(root.path())));
+    let mut ninth = AnalysisLease::at_paths(paths(root.path()));
     assert!(Reservation::try_new(&mut first).unwrap().is_none());
     assert!(first.try_acquire().unwrap());
-    assert!(second.try_acquire().unwrap());
+    for (index, lease) in others.iter_mut().enumerate() {
+        assert!(lease.try_acquire().unwrap());
+        assert_eq!(lease.held_slot(), Some(index + 1));
+    }
     let reservation = Reservation::try_new(&mut first).unwrap().unwrap();
-    assert!(Reservation::try_new(&mut second).unwrap().is_none());
-    assert!(!third.try_acquire().unwrap());
-    assert!(Reservation::try_new(&mut third).unwrap().is_none());
+    for lease in &mut others {
+        assert!(Reservation::try_new(lease).unwrap().is_none());
+    }
+    assert!(!ninth.try_acquire().unwrap());
+    assert!(Reservation::try_new(&mut ninth).unwrap().is_none());
     drop(reservation);
     assert_eq!(first.held_slot(), Some(0));
-    assert_eq!(second.held_slot(), Some(1));
-    assert!(Reservation::try_new(&mut second).unwrap().is_some());
+    assert!(Reservation::try_new(&mut others[6]).unwrap().is_some());
 }
 
 #[test]

@@ -1,9 +1,11 @@
 #include "ReferenceRuntimeV2Source.h"
+#include "ReferencePinnedSource.h"
 #include "ReferenceSourceRevisionService.h"
 #include "ReferenceSourceSnapshot.h"
 
 #include <charconv>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <regex>
 #include <set>
@@ -91,10 +93,24 @@ namespace hypha::reference_audition
             if (stream == nullptr || ! stream->openedOk())
                 return false;
             bytes.setSize (static_cast<size_t> (receipt.bytes), false);
-            if (stream->read (bytes.getData(), static_cast<int> (receipt.bytes)) != receipt.bytes
+            auto* buffer = static_cast<char*> (bytes.getData());
+            for (int offset = 0; offset < receipt.bytes;)
+            {
+                const auto received = stream->read (buffer + offset, static_cast<int> (receipt.bytes) - offset);
+                if (received <= 0) return false;
+                offset += received;
+            }
+            // The receipt covers the entire opened stream, not a prefix of a
+            // file that grew after the path's size was read.
+            char extra {};
+            if (stream->read (&extra, 1) != 0 || stream->getStatus().failed()
                 || juce::SHA256 (bytes).toHexString() != receipt.sha256)
                 return false;
             const auto* raw = static_cast<const char*> (bytes.getData());
+            // JSON cannot contain a raw NUL. Reject before JUCE's text view
+            // can interpret a valid-looking prefix as the complete document.
+            if (std::memchr (raw, 0, static_cast<size_t> (receipt.bytes)) != nullptr)
+                return false;
             if (receipt.bytes >= 3 && static_cast<unsigned char> (raw[0]) == 0xef
                 && static_cast<unsigned char> (raw[1]) == 0xbb
                 && static_cast<unsigned char> (raw[2]) == 0xbf)
@@ -349,7 +365,15 @@ namespace hypha::reference_audition
                     result.changedTimeNs);
            #else
             struct stat info {};
-            if (::lstat (file.getFullPathName().toRawUTF8(), &info) != 0 || ! S_ISREG (info.st_mode))
+           #if JUCE_MAC
+            if (auto* io = revision_detail::DeviceIO::forPath (file))
+            {
+                if (!io->stat (true, info)) return false;
+            }
+            else
+           #endif
+            if (::lstat (file.getFullPathName().toRawUTF8(), &info) != 0) return false;
+            if (! S_ISREG (info.st_mode))
                 return false;
             result.deviceId = unsignedText (static_cast<std::uint64_t> (info.st_dev));
             result.fileId = unsignedText (static_cast<std::uint64_t> (info.st_ino));
@@ -419,12 +443,35 @@ namespace hypha::reference_audition
             ? juce::String {} : juce::String ("reference_source_revalidating");
     }
 
+    std::shared_ptr<revision_detail::PinnedSource> RuntimeV2SourceRepository::prepareDetachedReader (
+        std::shared_ptr<const RuntimeSource> source, const revision_detail::VerifiedDevice& expected) const
+    {
+        return revision_detail::PinnedSource::prepareDetached (std::move (source), expected, currentRevision);
+    }
+
+    #include "ReferencePreparePrivateReattach.h"
+
     juce::String RuntimeV2SourceRepository::verifySourceFile (const RuntimeSource& source, bool freshAttempt) const
     {
         if (freshAttempt) revision_detail::service().retry (source);
         RuntimeFileRevision current;
         if (!currentRevision (juce::File (source.absolutePath), current))
         { return "reference_source_read_failed"; }
+        // A verified revision and the chosen reader must agree; a retained copy is not
+        // a proof about the registered path, especially after a device is reattached.
+        const auto finishSelection = [&] {
+            auto& cache = revision_detail::snapshotCache();
+            auto snapshot = cache.prepared (source);
+            if (!snapshot || !revision_detail::equal (current, snapshot->revision()))
+                snapshot = cache.get (source, nullptr, &current, currentRevision);
+            if (!snapshot->available()) return snapshot->reason();
+            RuntimeFileRevision after;
+            if (!currentRevision (juce::File (source.absolutePath), after)
+                || !revision_detail::equal (current, snapshot->revision())
+                || !revision_detail::equal (current, after))
+                return juce::String ("reference_source_revalidating");
+            return juce::String {};
+        };
         if (!revision_detail::equal (current, source.revision))
         {
             const auto state = checkSourceRevision (source);
@@ -435,9 +482,9 @@ namespace hypha::reference_audition
             if (!currentRevision (juce::File (source.absolutePath), after)
                 || !revision_detail::equal (current, state.revision)
                 || !revision_detail::equal (current, after)) return "reference_source_revalidating";
-            return revision_detail::snapshotFor (source)->reason();
+            return finishSelection();
         }
         const auto failure = revision_detail::service().verifyInitial (source, current, currentRevision);
-        return failure.isNotEmpty() ? failure : revision_detail::snapshotFor (source)->reason();
+        return failure.isNotEmpty() ? failure : finishSelection();
     }
 }

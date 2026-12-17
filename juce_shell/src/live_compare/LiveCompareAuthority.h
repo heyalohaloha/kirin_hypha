@@ -75,6 +75,7 @@ inline StartResult startResultFor (const output_owner::Decision& decision) noexc
         case Reason::blindRunning:
         case Reason::recordRunning:
         case Reason::auditionRunning:
+        case Reason::signalMeasurement:
         case Reason::none:               break;
     }
     return StartResult::comparisonBusy;

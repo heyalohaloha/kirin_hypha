@@ -27,18 +27,18 @@
  */
 #ifndef KIRIN_HYPHA_FFI_H
 #define KIRIN_HYPHA_FFI_H
-
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "kirin_hypha_channels.h"
 #include "kirin_hypha_capture_clock.h"
 #include "kirin_hypha_reference_ffi.h"
-
+#include "kirin_hypha_record_binding_ffi.h"
+#include "kirin_hypha_measure_display_ffi.h"
+#include "kirin_hypha_watch_reference_ffi.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* C / C++ shell が Rust ABI の数値を直書きしないための共有状態契約. */
 #define KIRIN_SIGNAL_STATE_INACTIVE 0u
 #define KIRIN_SIGNAL_STATE_ACTIVE 1u
 #define KIRIN_SIGNAL_STATE_BYPASSED 2u
@@ -63,7 +63,7 @@ extern "C" {
 #define KIRIN_SPECTRUM_CHANNEL_LR 0u
 #define KIRIN_SPECTRUM_CHANNEL_MID 1u
 #define KIRIN_SPECTRUM_CHANNEL_SIDE 2u
-#define KIRIN_ANALYSIS_SLOT_COUNT 2u
+#define KIRIN_ANALYSIS_SLOT_COUNT 8u
 #define KIRIN_ANALYSIS_OWNER_NAME_CAPACITY 65u
 
 #define KIRIN_RECORD_DISPLAY_WATCH 0u
@@ -246,10 +246,10 @@ typedef struct {
   KirinAbsoluteView frames[KIRIN_ABSOLUTE_BATCH_CAPACITY];
 } KirinAbsoluteBatch;
 
-/* 2枠が使用中のとき、そのkernel leaseを保持するpair名。UTF-8 null終端、slot順。 */
+/* Occupied kernel slots are counted separately from available UTF-8 names. */
 typedef struct {
-  uint8_t count;
-  uint8_t reserved[7];
+  uint8_t count, occupied;
+  uint8_t reserved[6];
   char names[KIRIN_ANALYSIS_SLOT_COUNT][KIRIN_ANALYSIS_OWNER_NAME_CAPACITY];
 } KirinAnalysisOwners;
 

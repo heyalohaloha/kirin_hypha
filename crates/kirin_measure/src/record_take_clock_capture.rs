@@ -32,6 +32,11 @@ impl RecordTakeTracker {
         self.capture_clock_slots[index].read(epoch)
     }
 
+    /// Sole Audio producer, after it has committed the non-empty window.
+    pub fn admitted_capture_epoch(&self) -> u64 {
+        self.capture_last_span_sequence.load(Ordering::Acquire)
+    }
+
     /// Full callback-local clock transaction. Auxiliary samples remain raw host evidence; they
     /// are never substituted for the established Record/WAV position mapping.
     #[allow(clippy::too_many_arguments)]
@@ -149,6 +154,8 @@ impl RecordTakeTracker {
             && previous_generation == 0
             && previous_sequence > 0
             && watch_candidate == previous_sequence
+            // ACK may override its own forced edge; an explicit host LOOP may not.
+            && !host_loop_wrap
             && mapping_contiguous;
 
         let extended = if promote_watch_offline {

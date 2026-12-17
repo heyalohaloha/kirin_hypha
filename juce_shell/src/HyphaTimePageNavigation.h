@@ -44,7 +44,7 @@ private:
     Page selectedPage = Page::meters;
     bool direct = false;
     bool runAvailable = false;
-    bool drumAvailable = true;
+    bool drumAvailable = analysis_navigation::publicDrumAvailable (true);
     presentation::Context presentationContext = presentation::defaultContext();
     observatory::Button compactCycle { {}, false };
     observatory::Button historyButton { "HISTORY", true };

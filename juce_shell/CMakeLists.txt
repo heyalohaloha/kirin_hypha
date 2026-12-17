@@ -64,28 +64,8 @@ include(cmake/HyphaShortcuts.cmake)
 include(cmake/HyphaSnapshotSources.cmake)
 kirin_hypha_configure_aax(KIRIN_HYPHA_AAX_ENABLED)
 
-# B-376: The C ABI symbol name does not encode its argument list, so an old staticlib can link
-# successfully against a newer header and fail only at runtime. For the default local path on every
-# platform, always ask Cargo to refresh the release staticlib before JUCE compiles or links. Cargo's
-# own dependency graph makes an unchanged build a no-op. CMake canonicalises FILEPATH cache values,
-# so compare normalised absolute paths rather than the original strings (whose default contains `..`).
-# Explicit universal/staticlib overrides remain owned by scripts/build_juce_universal.sh and are not
-# rebuilt here.
-set(_KIRIN_FFI_SELECTED_PATH "${KIRIN_FFI_LIB}")
-set(_KIRIN_FFI_DEFAULT_PATH "${_KIRIN_FFI_DEFAULT}")
-cmake_path(ABSOLUTE_PATH _KIRIN_FFI_SELECTED_PATH NORMALIZE
-    OUTPUT_VARIABLE _KIRIN_FFI_SELECTED_ABS)
-cmake_path(ABSOLUTE_PATH _KIRIN_FFI_DEFAULT_PATH NORMALIZE
-    OUTPUT_VARIABLE _KIRIN_FFI_DEFAULT_ABS)
-if("${_KIRIN_FFI_SELECTED_ABS}" STREQUAL "${_KIRIN_FFI_DEFAULT_ABS}")
-    find_program(KIRIN_CARGO_EXECUTABLE cargo REQUIRED)
-    add_custom_target(KirinHyphaRustFFI
-        COMMAND ${KIRIN_CARGO_EXECUTABLE} build --release -p kirin_hypha_ffi --locked
-        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/..
-        BYPRODUCTS ${KIRIN_FFI_LIB}
-        VERBATIM
-        COMMENT "B-376: refresh kirin_hypha_ffi release staticlib before JUCE link")
-endif()
+option(KIRIN_HYPHA_U07Q "Non-distributable U07 qualification only" OFF)
+include(cmake/RustArchive.cmake)
 
 if(APPLE)
     set(KIRIN_PLUGIN_FORMATS AU VST3)
@@ -139,6 +119,14 @@ option(KIRIN_HYPHA_KIMERA_APP_LICENSE_CONFIRMED
     "Confirm that the supplied Kimera file is covered by an App License for Kirin Hypha" OFF)
 option(KIRIN_HYPHA_AAX_DISTRIBUTION_BUILD
     "Stamp AAX bundles as distribution candidates independently of optional typography" OFF)
+
+if(APPLE OR WIN32)
+    set(_app_default ON)
+else()
+    set(_app_default OFF)
+endif()
+option(KIRIN_HYPHA_APP_REF_TRIAL "Build APP comparison into POST; OFF removes it" ${_app_default})
+include(cmake/AppProductTargets.cmake)
 
 set(KIRIN_HYPHA_DATA_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../crates/hypha_gui/assets/bg_mycelium.png
@@ -200,11 +188,13 @@ set(KIRIN_REFERENCE_AUDITION_SOURCES
     src/reference_audition/ReferenceRuntimeV2Tracking.cpp
     src/reference_audition/ReferenceComparisonTracking.cpp
     src/reference_audition/ReferenceRuntimeV2Resume.cpp
+    src/reference_audition/ReferenceVersionMountProbe.cpp
     src/reference_audition/ReferenceResumePolicy.cpp
     src/reference_audition/ReferenceLibraryRecovery.cpp
     src/reference_audition/ReferenceRuntimeV2PresetParsing.cpp
     src/reference_audition/ReferenceRuntimeV2Controller.cpp
     src/reference_audition/ReferenceComparisonController.cpp
+    src/reference_audition/ReferenceComparisonStartIntent.cpp
     src/reference_audition/ReferenceComparisonPending.cpp
     src/reference_audition/ReferenceComparisonRoles.cpp
     src/reference_audition/ReferenceComparisonRealtime.cpp
@@ -217,9 +207,14 @@ set(KIRIN_REFERENCE_AUDITION_SOURCES
     src/reference_audition/ReferenceRuntimeSongSwitch.cpp
     src/reference_audition/ReferenceRuntimeV2BlindPreparation.cpp
     src/reference_audition/ReferenceRuntimeV2Lifecycle.cpp
+    src/reference_audition/ReferenceVReaderSwap.cpp
     src/reference_audition/ReferenceVisualAudio.cpp
     src/reference_audition/ReferenceVisualBinding.cpp
     src/reference_audition/ReferenceVisualObservation.cpp
+    src/reference_audition/ReferenceBoardObservation.cpp
+    src/reference_audition/ReferenceWatchMeters.cpp
+    src/reference_audition/ReferenceWatchBalance.cpp
+    src/reference_audition/ReferenceWatchVersion.cpp
 
 
 
@@ -253,6 +248,7 @@ set(KIRIN_REFERENCE_AUDITION_SOURCES
     src/reference_audition/ReferenceRuntimeV2Presentation.cpp
     src/reference_audition/ReferenceRuntimeV2Source.cpp
     src/reference_audition/ReferenceRuntimeV2SourceCache.cpp)
+include(cmake/ReferenceDeviceReader.cmake)
 
 # B-070: PRE and POST are two plugin targets sharing one role-parameterized base
 # (KirinHyphaProcessorBase). They link the same kirin_hypha_ffi staticlib and compile the
@@ -305,7 +301,7 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
         src/PluginEditorTimeSnapshots.cpp
         src/PluginEditorDrumSnapshots.cpp
         src/HostExecutableIdentity.cpp
-        src/PluginProcessor.cpp src/PluginProcessorPrecision.cpp src/PluginProcessorLifecycle.cpp src/PluginProcessorService.cpp src/PluginProcessorFormat.cpp src/PluginProcessorCandidates.cpp src/HyphaPairPreview.cpp src/PluginProcessorState.cpp src/PluginProcessorIdentity.cpp src/PluginProcessorPairReadback.cpp src/PluginProcessorAudition.cpp src/PluginProcessorPairing.cpp
+        src/PluginProcessor.cpp src/PluginProcessorPrecision.cpp src/PluginProcessorLifecycle.cpp src/PluginProcessorService.cpp src/HyphaMeasureLocalFileMove.cpp src/PluginProcessorFormat.cpp src/PluginProcessorCandidates.cpp src/HyphaPairPreview.cpp src/PluginProcessorState.cpp src/PluginProcessorIdentity.cpp src/PluginProcessorPairReadback.cpp src/PluginProcessorAudition.cpp src/PluginProcessorPairing.cpp
         src/PluginProcessorLocalBlindTransport.cpp
         src/PluginProcessorContentTiming.cpp
         src/PluginProcessorLiveMatchRequest.cpp
@@ -313,11 +309,9 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
         src/PluginProcessorLiveCompareRealtime.cpp
         src/PluginProcessorLiveBlind.cpp
         src/PluginProcessorBlindPreference.cpp
-        src/PluginProcessorLiveComparePin.cpp
         src/live_compare/LiveCompareSharedRing.cpp
         src/live_compare/LiveCompareMatch.cpp
         src/live_compare/LiveCompareOffset.cpp
-        src/live_compare/LiveComparePin.cpp
         src/live_compare/LiveCompareAaxGroup.cpp
         src/local_blind/LocalBlindCaptureService.cpp
         src/local_blind/CapturePairComparison.cpp
@@ -331,12 +325,14 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
         src/PluginProcessorMeasurementIngress.cpp
         src/PluginProcessorValidation.cpp
         src/PluginProcessorDisplayState.cpp
-        src/PluginProcessorGuideTransport.cpp src/PluginProcessorReference.cpp src/PluginProcessorReferenceLowerA.cpp
+        src/PluginProcessorReferenceWatch.cpp
+        src/PluginProcessorGuideTransport.cpp src/PluginProcessorReference.cpp src/PluginProcessorReferenceLowerA.cpp src/PluginProcessorPostApp.cpp
         src/PluginProcessorOutputOwnership.cpp src/PluginProcessorKeep.cpp
         src/PluginProcessorNote.cpp
         src/PluginEditor.cpp
         ${KIRIN_HYPHA_SHORTCUT_EDITOR_SOURCES} src/PluginEditorFeedback.cpp
         src/PluginEditorLifecycle.cpp
+        src/PluginEditorWatchRequest.cpp
         src/PluginEditorHelpLine.cpp
         src/PluginEditorLanguage.cpp
         src/PluginEditorPairPreview.cpp
@@ -370,6 +366,7 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
         src/HyphaObservatoryLevelStrips.cpp
         src/HyphaTimePageNavigation.cpp
         src/HyphaSpacePainter.cpp
+        src/HyphaMeasurePainter.cpp
         src/HyphaMonoSumPainter.cpp
         src/HyphaTimeHistoryLayout.cpp
         src/HyphaTimeHistoryPainter.cpp
@@ -395,6 +392,16 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
         ${MAIN_SRC})
 
     target_compile_definitions(${TARGET} PRIVATE KIRIN_HYPHA_GUIDE_TRANSPORT=1)
+    if(APPLE)
+        # Keep JUCE's .mm units on CXX; Clang selects ObjC++ from this bridge's suffix.
+        target_sources(${TARGET} PRIVATE src/HyphaMeasureOpenMac.mm)
+        target_link_libraries(${TARGET} PRIVATE "-framework AppKit")
+    else()
+        target_sources(${TARGET} PRIVATE src/HyphaMeasureOpenDesktop.cpp)
+        if(WIN32)
+            target_link_libraries(${TARGET} PRIVATE shell32 shlwapi)
+        endif()
+    endif()
     hypha_add_update_checking(${TARGET})
     target_link_libraries(${TARGET} PRIVATE juce::juce_cryptography)
 
@@ -450,13 +457,17 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
             src/HyphaReferenceRuntimeStatus.cpp
             src/HyphaReferenceCheckTabs.cpp
             src/HyphaReferenceCheckPage.cpp
+            src/HyphaReferenceChartMenu.cpp
+            src/HyphaReferencePaint.cpp
             src/HyphaReferenceNavigation.cpp
             src/HyphaReferenceAComparison.cpp
-            src/HyphaReferenceCueSummary.cpp
+            src/HyphaReferenceCueSummary.cpp src/HyphaReferenceCueText.cpp src/HyphaReferenceCompareFacts.cpp
+            src/HyphaReferenceCheckNow.cpp
             src/HyphaReferenceVersionPage.cpp
             src/HyphaReferencePreparationWatch.cpp
             src/HyphaReferenceMetricPainter.cpp
             src/HyphaReferenceVisuals.cpp
+            src/HyphaReferenceCBandPlot.cpp
             src/HyphaReferenceRangeStrips.cpp
 
             src/HyphaReferenceComparisonView.cpp
@@ -476,6 +487,29 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
             ${KIRIN_REFERENCE_AUDITION_SOURCES})
         target_link_libraries(${TARGET} PRIVATE juce::juce_audio_formats)
         target_compile_definitions(${TARGET} PRIVATE KIRIN_HYPHA_PRE_DISPLAY=0)
+        if(KIRIN_HYPHA_APP_REF_TRIAL)
+            target_compile_definitions(${TARGET} PUBLIC KIRIN_HYPHA_APP_REF_TRIAL=1)
+            if(APPLE)
+                target_sources(${TARGET} PRIVATE src/app_compare/PostHelperMacBundleInspection.cpp
+                    src/app_compare/PostHelperMacLaunch.cpp
+                    src/app_compare/PostHelperMacActivation.mm)
+                set_source_files_properties(src/app_compare/PostHelperMacActivation.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+                target_link_libraries(${TARGET} PRIVATE "-framework CoreFoundation" "-framework Security")
+                # Do not advertise native APP from POST if its paired helper
+                # cannot mount an independently verified admission provider.
+                if(TARGET hypha_mac_post_app_product_service AND TARGET hypha_app_native_admission)
+                    target_link_libraries(${TARGET} PRIVATE hypha_mac_post_app_product_service)
+                    target_compile_definitions(${TARGET} PRIVATE HYPHA_POST_APP_PRODUCT_SERVICE_TARGET=1)
+                endif()
+            elseif(WIN32)
+                # In-process, user-picked application loopback. No external Windows helper.
+                target_sources(${TARGET} PRIVATE src/app_compare/PostAppWinCapture.cpp
+                    src/app_compare/PostAppWinIcon.cpp)
+                target_link_libraries(${TARGET} PRIVATE mmdevapi ole32 version shell32 avrt
+                    advapi32 user32 gdi32)
+                target_compile_definitions(${TARGET} PRIVATE HYPHA_POST_APP_PRODUCT_SERVICE_TARGET=1)
+            endif()
+        endif()
     endif()
 
     if(TARGET KirinHyphaRustFFI)
@@ -486,7 +520,7 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
     target_include_directories(${TARGET} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/JUCE/modules/juce_audio_processors/format_types/VST3_SDK
         ${CMAKE_CURRENT_SOURCE_DIR}/../crates/kirin_hypha_ffi/include)
-
+    include(cmake/ProductSignal.cmake)
     # B-054: link the embedded mycelium PNG (provides BinaryData.h to the editor).
     target_link_libraries(${TARGET} PRIVATE ${KIRIN_FFI_LIB} KirinHyphaData ${KIRIN_RUST_NATIVE_LIBS})
 
@@ -520,6 +554,21 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
     add_dependencies(${TARGET} HyphaBuildIdentity)
     target_include_directories(${TARGET} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
+    if(APPLE OR WIN32)
+        # Check the policy in every linked plug-in binary, not merely the source or FFI archive.
+        string(REPLACE ";" "," _KIRIN_KEEP_ARCHS "${CMAKE_OSX_ARCHITECTURES}")
+        foreach(format IN LISTS KIRIN_PLUGIN_FORMATS)
+            add_custom_command(TARGET ${TARGET}_${format} POST_BUILD
+                COMMAND "${CMAKE_COMMAND}"
+                    "-DHYPHA_BINARY=$<TARGET_FILE:${TARGET}_${format}>"
+                    "-DHYPHA_U07Q=${KIRIN_HYPHA_U07Q}"
+                    "-DHYPHA_MACOS=${APPLE}"
+                    "-DHYPHA_ARCHS=${_KIRIN_KEEP_ARCHS}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyClosedKeep.cmake"
+                VERBATIM)
+        endforeach()
+    endif()
+
     if(APPLE AND KIRIN_HYPHA_AAX_ENABLED)
         # These keys are added before PACE/Developer-ID signing. Distribution verification reads
         # them from the signed Info.plist, preventing a version-equal stale AAX from entering a
@@ -547,6 +596,14 @@ function(add_kirin_plugin TARGET CODE PRODUCT DISPLAY_NAME MAIN_SRC BUNDLE_ID)
             juce::juce_recommended_warning_flags)
 
     if(APPLE)
+        foreach(format IN LISTS KIRIN_PLUGIN_FORMATS)
+            if("${TARGET}" STREQUAL "KirinHyphaPOST")
+                kirin_embed_device_reader(${TARGET}_${format})
+            endif()
+            target_link_options(${TARGET}_${format} PRIVATE
+                "LINKER:-unexported_symbol,_kirin_hypha_private_confirm_current_watch"
+                "LINKER:-unexported_symbol,_kirin_hypha_private_watch_reference_match_deadline")
+        endforeach()
         hypha_au_resource_usage(${TARGET})
     endif()
 endfunction()
@@ -554,6 +611,7 @@ endfunction()
 add_kirin_plugin(KirinHyphaPRE  Khpr "Kirin Hypha PRE"  "PRE Kirin Hypha"  src/PluginMainPRE.cpp  "com.kirinmastering.hypha.pre")
 add_kirin_plugin(KirinHyphaPOST Khpo "Kirin Hypha POST" "POST Kirin Hypha" src/PluginMainPOST.cpp "com.kirinmastering.hypha.post")
 
+include(cmake/U07Q.cmake)
 include(cmake/PdcValidation.cmake)
 
 option(KIRIN_HYPHA_BUILD_AUDIO_TRANSPARENCY_TESTS
@@ -583,6 +641,28 @@ if(KIRIN_HYPHA_BUILD_AUDIO_TRANSPARENCY_TESTS)
         juce::juce_gui_basics
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
+endif()
+
+option(KIRIN_HYPHA_BUILD_SURROUND_ADMISSION_TEST
+    "Build the isolated surround admission contract, without loading a host" OFF)
+if(KIRIN_HYPHA_BUILD_SURROUND_ADMISSION_TEST)
+    enable_testing()
+    juce_add_console_app(KirinSurroundProductAdmissionContractTests
+        PRODUCT_NAME "Kirin Surround Product Admission Contract Tests")
+    target_sources(KirinSurroundProductAdmissionContractTests PRIVATE
+        tests/SurroundProductAdmissionContractTest.cpp)
+    target_include_directories(KirinSurroundProductAdmissionContractTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../crates/kirin_hypha_ffi/include)
+    target_compile_definitions(KirinSurroundProductAdmissionContractTests PRIVATE
+        JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_compile_options(KirinSurroundProductAdmissionContractTests PRIVATE
+        ${KIRIN_SOURCE_ENCODING_ARGS})
+    target_link_libraries(KirinSurroundProductAdmissionContractTests PRIVATE
+        juce::juce_audio_processors
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+    add_test(NAME kirin_surround_product_admission_contract
+        COMMAND KirinSurroundProductAdmissionContractTests)
 endif()
 
 option(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS
@@ -617,13 +697,17 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_PREVIEW_RENDERER)
         src/HyphaReferenceRuntimeStatus.cpp
         src/HyphaReferenceCheckTabs.cpp
         src/HyphaReferenceCheckPage.cpp
+        src/HyphaReferenceChartMenu.cpp
+        src/HyphaReferencePaint.cpp
         src/HyphaReferenceNavigation.cpp
         src/HyphaReferenceAComparison.cpp
-        src/HyphaReferenceCueSummary.cpp
+        src/HyphaReferenceCueSummary.cpp src/HyphaReferenceCueText.cpp src/HyphaReferenceCompareFacts.cpp
+        src/HyphaReferenceCheckNow.cpp
         src/HyphaReferenceVersionPage.cpp
         src/HyphaReferencePreparationWatch.cpp
         src/HyphaReferenceMetricPainter.cpp
         src/HyphaReferenceVisuals.cpp
+        src/HyphaReferenceCBandPlot.cpp
         src/HyphaReferenceRangeStrips.cpp
         src/reference_audition/ReferenceDynamicsRange.cpp
 
@@ -643,6 +727,7 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_PREVIEW_RENDERER)
         src/HyphaObservatoryLiveCompare.cpp
         src/HyphaObservatoryViewState.cpp
         src/HyphaSpacePainter.cpp
+        src/HyphaMeasurePainter.cpp
         src/HyphaMonoSumPainter.cpp
         src/HyphaTimeHistoryLayout.cpp
         src/HyphaTimeHistoryPainter.cpp
@@ -679,6 +764,12 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     add_executable(KirinVuNeedleMotionTests tests/VuNeedleMotionTest.cpp)
     target_compile_features(KirinVuNeedleMotionTests PRIVATE cxx_std_17)
     add_test(NAME kirin_vu_needle_motion COMMAND KirinVuNeedleMotionTests)
+    add_executable(KirinMeasureSurfaceContractTests tests/measure_surface_contract_test.cpp)
+    target_compile_features(KirinMeasureSurfaceContractTests PRIVATE cxx_std_17)
+    target_include_directories(KirinMeasureSurfaceContractTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../crates/kirin_hypha_ffi/include)
+    target_link_libraries(KirinMeasureSurfaceContractTests PRIVATE juce::juce_gui_basics)
+    add_test(NAME kirin_measure_surface_contract COMMAND KirinMeasureSurfaceContractTests)
     juce_add_console_app(KirinUiRenderContractTests
         PRODUCT_NAME "Kirin UI Render Contract Tests")
     target_sources(KirinUiRenderContractTests PRIVATE
@@ -687,7 +778,7 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
         ${KIRIN_HYPHA_ATTACK_V2_SOURCES}
         tests/TimeSnapshotContractTest.cpp
         tests/SessionCoverageContractTest.cpp
-        tests/ui_render_contract_test.cpp
+        tests/ui_render_contract_test.cpp src/HyphaMeasureLocalFileMove.cpp
         src/HostExecutableIdentity.cpp
         tests/SpectrumRenderTest.cpp
         tests/AbsoluteTimelineContractTest.cpp
@@ -699,6 +790,7 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
         tests/SpectrumPresentationContractTest.cpp
         tests/GuideFrequencyOverlayContractTest.cpp
         tests/HybridVuContractTest.cpp
+        tests/IvoryVuContractTest.cpp
         tests/LuNeedleContractTest.cpp
         tests/LuNeedleFaceContractTest.cpp
         tests/MetricFaceContractTest.cpp
@@ -744,6 +836,7 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
         src/HyphaObservatoryLevelStrips.cpp
         src/HyphaTimePageNavigation.cpp
         src/HyphaSpacePainter.cpp
+        src/HyphaMeasurePainter.cpp
         src/HyphaMonoSumPainter.cpp
         src/HyphaTimeHistoryLayout.cpp
         src/HyphaTimeHistoryPainter.cpp
@@ -784,13 +877,17 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
         src/HyphaReferenceRuntimeStatus.cpp
         src/HyphaReferenceCheckTabs.cpp
         src/HyphaReferenceCheckPage.cpp
+        src/HyphaReferenceChartMenu.cpp
+        src/HyphaReferencePaint.cpp
         src/HyphaReferenceNavigation.cpp
         src/HyphaReferenceAComparison.cpp
-        src/HyphaReferenceCueSummary.cpp
+        src/HyphaReferenceCueSummary.cpp src/HyphaReferenceCueText.cpp src/HyphaReferenceCompareFacts.cpp
+        src/HyphaReferenceCheckNow.cpp
         src/HyphaReferenceVersionPage.cpp
         src/HyphaReferencePreparationWatch.cpp
         src/HyphaReferenceMetricPainter.cpp
         src/HyphaReferenceVisuals.cpp
+        src/HyphaReferenceCBandPlot.cpp
         src/HyphaReferenceRangeStrips.cpp
         src/reference_audition/ReferenceDynamicsRange.cpp
         src/reference_audition/ReferenceLiveWindowLoudness.cpp
@@ -842,7 +939,12 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     add_test(NAME kirin_vu_layer_parity COMMAND KirinUiRenderContractTests --vu-layer-only)
     add_test(NAME kirin_vu_frame_trace COMMAND KirinUiRenderContractTests --vu-frame-trace-only)
     add_test(NAME kirin_ui_render_contract COMMAND KirinUiRenderContractTests)
+    add_test(NAME kirin_p07_notice_language_contract COMMAND KirinUiRenderContractTests --language-only)
+    add_test(NAME kirin_p07_notice_footer_contract COMMAND KirinUiRenderContractTests --footer-short-notice-only)
+    add_test(NAME kirin_ui_feedback_link_contract COMMAND KirinUiRenderContractTests --feedback-link-only)
     add_test(NAME kirin_spectrum_path_reuse COMMAND KirinUiRenderContractTests --freq-path-reuse-only)
+    add_test(NAME kirin_spectrum_aperture_row COMMAND KirinUiRenderContractTests --freq-aperture-row-only)
+    add_test(NAME kirin_reference_preparation_status COMMAND KirinUiRenderContractTests --reference-preparation-only)
     include(cmake/SnapshotContracts.cmake)
     add_test(NAME kirin_product_entry_contract
         COMMAND KirinUiRenderContractTests --product-entry-only)
@@ -1014,6 +1116,26 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_AUDITION_TESTS)
     add_executable(KirinOutputOwnershipTests tests/output_ownership_test.cpp)
     target_compile_features(KirinOutputOwnershipTests PRIVATE cxx_std_17)
     add_test(NAME kirin_output_ownership COMMAND KirinOutputOwnershipTests)
+    add_executable(KirinAppCompareMeasurementTests tests/app_compare_measurement_test.cpp
+        src/reference_audition/ReferenceLiveWindowLoudness.cpp)
+    target_include_directories(KirinAppCompareMeasurementTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../crates/kirin_hypha_ffi/include)
+    if(TARGET KirinHyphaRustFFI)
+        add_dependencies(KirinAppCompareMeasurementTests KirinHyphaRustFFI)
+    endif()
+    target_link_libraries(KirinAppCompareMeasurementTests PRIVATE ${KIRIN_FFI_LIB} ${KIRIN_RUST_NATIVE_LIBS})
+    if(APPLE)
+        # This standalone target has no JUCE module to supply the framework
+        # used by the Rust static library's macOS time-zone support.
+        target_link_libraries(KirinAppCompareMeasurementTests PRIVATE "-framework CoreFoundation")
+    endif()
+    target_compile_features(KirinAppCompareMeasurementTests PRIVATE cxx_std_17)
+    foreach(case RANGE 1 6)
+        add_test(NAME kirin_app_compare_match_${case} COMMAND KirinAppCompareMeasurementTests match ${case})
+    endforeach()
+    foreach(case RANGE 1 8)
+        add_test(NAME kirin_app_compare_latency_${case} COMMAND KirinAppCompareMeasurementTests latency ${case})
+    endforeach()
     juce_add_console_app(KirinReferenceAuditionRuntimeTests
         PRODUCT_NAME "Kirin Reference Audition Runtime Tests")
     target_sources(KirinReferenceAuditionRuntimeTests PRIVATE
@@ -1035,6 +1157,7 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_AUDITION_TESTS)
         tests/reference_dynamics_range_test.cpp
         tests/reference_kirin_fingerprint_test.cpp
         tests/reference_pending_audition_test.cpp
+        tests/ReferenceStartIntentTableTest.cpp
         tests/reference_calibration_regression_test.cpp
         tests/reference_content_alignment_test.cpp tests/reference_mono_version_test.cpp
         tests/reference_real_content_alignment_test.cpp
@@ -1063,6 +1186,11 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_AUDITION_TESTS)
         ${KIRIN_RUST_NATIVE_LIBS}
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
+    if(APPLE)
+        # Exercise the production status row with the actual two-cycle V resume fixture.
+        target_sources(KirinReferenceAuditionRuntimeTests PRIVATE
+            src/HyphaReferenceStatusModel.cpp src/HyphaReferenceStages.cpp src/HyphaReferenceCueText.cpp)
+    endif()
     include(cmake/ReferenceSwitchTests.cmake)
     add_test(NAME kirin_reference_audition_runtime
         COMMAND KirinReferenceAuditionRuntimeTests)
@@ -1072,6 +1200,7 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_AUDITION_TESTS)
     target_sources(KirinReferenceAudioPagesTests PRIVATE
         tests/reference_audio_pages_test.cpp
         src/reference_audition/ReferenceAudioPages.cpp
+        ${KIRIN_REFERENCE_DEVICE_IO_SOURCE}
         src/reference_audition/ReferenceVisualAudio.cpp
         src/reference_audition/ReferenceAudioPageRender.cpp
         src/reference_audition/ReferenceAuditionProtocol.cpp)
@@ -1093,7 +1222,7 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_AUDITION_TESTS)
     target_sources(KirinReferenceAuditionComponentTests PRIVATE
         ${KIRIN_HYPHA_TIME_SNAPSHOT_SOURCES}
         tests/reference_audition_component_test_main.cpp
-        tests/ReferenceAuditionComponentContractTest.cpp src/HyphaVersionBlindScreen.cpp
+        tests/ReferenceAuditionComponentContractTest.cpp src/HyphaVersionBlindScreen.cpp src/HyphaBlindScreen.cpp
 
         src/HyphaCaptureHistoryAnalysis.cpp
         src/HyphaCaptureHistoryPainter.cpp
@@ -1110,13 +1239,17 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_AUDITION_TESTS)
         src/HyphaReferenceRuntimeStatus.cpp
         src/HyphaReferenceCheckTabs.cpp
         src/HyphaReferenceCheckPage.cpp
+        src/HyphaReferenceChartMenu.cpp
+        src/HyphaReferencePaint.cpp
         src/HyphaReferenceNavigation.cpp
         src/HyphaReferenceAComparison.cpp
-        src/HyphaReferenceCueSummary.cpp
+        src/HyphaReferenceCueSummary.cpp src/HyphaReferenceCueText.cpp src/HyphaReferenceCompareFacts.cpp
+        src/HyphaReferenceCheckNow.cpp
         src/HyphaReferenceVersionPage.cpp
         src/HyphaReferencePreparationWatch.cpp
         src/HyphaReferenceMetricPainter.cpp
         src/HyphaReferenceVisuals.cpp
+        src/HyphaReferenceCBandPlot.cpp
         src/HyphaReferenceRangeStrips.cpp
         src/reference_audition/ReferenceDynamicsRange.cpp
         src/HyphaReferenceComparisonView.cpp
@@ -1133,6 +1266,7 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_AUDITION_TESTS)
         src/HyphaObservatoryLiveCompare.cpp
         src/HyphaObservatoryViewState.cpp
         src/HyphaSpacePainter.cpp
+        src/HyphaMeasurePainter.cpp
         src/HyphaMonoSumPainter.cpp
         src/HyphaTimeHistoryLayout.cpp
         src/HyphaTimeHistoryPainter.cpp
@@ -1168,6 +1302,17 @@ include(cmake/ShortcutTests.cmake)
 include(cmake/ReferenceMetricTests.cmake)
 include(cmake/NativeTestLibraries.cmake)
 include(cmake/ReferenceBalanceAlignmentTests.cmake)
+include(cmake/AppCompareWireTests.cmake)
+if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
+    # Portable PCM packet proof; the SDK-facing Objective-C++ target remains
+    # an explicit standalone build and is not linked into shipping products.
+    add_executable(hypha_app_compare_mac_packet_contract
+        tools/app_compare_mac/TapFormatContractTest.cpp)
+    target_compile_features(hypha_app_compare_mac_packet_contract PRIVATE cxx_std_17)
+    add_test(NAME hypha_app_compare_mac_packet_contract COMMAND hypha_app_compare_mac_packet_contract)
+    add_test(NAME hypha_app_compare_mac_process_identity COMMAND hypha_app_compare_mac_packet_contract --identity-only)
+endif()
+include(tools/app_compare_mac/HelperTarget.cmake)
 include(cmake/NativeStorageGuard.cmake)
 include(cmake/NativeTestTargets.cmake)
 include(cmake/NativeTestLabels.cmake)

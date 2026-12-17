@@ -174,7 +174,7 @@ template<class Require> void verifyCandidateCompensation (Require require)
                 editor->setSize (size.width, size.height); candidateTick (*editor);
                 const auto namedText = text_style::shownText ("Compensation off: enable it (POST)");
                 if (language == i18n::Language::japanese)
-                    require (namedText == juce::String::fromUTF8 (u8"遅延補正（PDC）を有効にしてください（POST）"),
+                    require (namedText == juce::String::fromUTF8 (u8"遅延補正（PDC）を有効に（今はPOST）"),
                              "Japanese guidance explicitly enables delay compensation");
                 if (blind)
                 {

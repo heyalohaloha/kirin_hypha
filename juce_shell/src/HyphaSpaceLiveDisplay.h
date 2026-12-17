@@ -2,6 +2,7 @@
 #include "HyphaSpaceLiveTap.h"
 #include "live_compare/CallbackWallClock.h"
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <cmath>
 #include <functional>
 
 namespace hypha::space_live
@@ -62,11 +63,13 @@ public:
 
     void paint (juce::Graphics& g, juce::Rectangle<float> plot)
     {
-        if (snapshot.samples.empty()) return;
-        const auto scale = g.getInternalContext().getPhysicalPixelScaleFactor();
-        const int pixels = juce::jlimit (32, 1024, juce::roundToInt (plot.getWidth() * scale));
+        if (snapshot.samples.empty() || plot.isEmpty() || ! std::isfinite (plot.getWidth())) return;
+        const auto dpi = g.getInternalContext().getPhysicalPixelScaleFactor();
+        const auto scale = std::isfinite (dpi) && dpi > 0 ? dpi : 1.0f;
+        constexpr float maximum = 1024.0f;
+        const int pixels = juce::roundToInt (juce::jlimit (32.0f, maximum, plot.getWidth() * scale));
         if (! raster.isValid() || raster.getWidth() != pixels) buildRaster (pixels);
-        g.drawImage (raster, plot);
+        if (raster.isValid()) g.drawImage (raster, plot);
     }
 
 private:

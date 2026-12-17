@@ -147,6 +147,13 @@ Guide guide (const State& state)
             result.detail = versionStoppedText (state).fromFirstOccurrenceOf (" / ", false, false);
             return result;
         }
+        const auto& reason = state.pendingAudition.reasonCode;
+        if (state.pendingAudition.slot == 2 && state.pendingAudition.waiting()
+            && (reason == "reference_follow_past_end" || reason == "reference_follow_before_start"))
+        {
+            result.detail = pendingAuditionText (state);
+            return result;
+        }
         result.detail = state.pendingAudition.stage == reference_audition::PendingAuditionView::Stage::sourceLevelUnavailable
             ? juce::String ("Prepare this source in Kirin OS. A stays live.")
             : pendingAuditionReason (state) + " / "
@@ -166,6 +173,12 @@ Guide guide (const State& state)
         : version ? result.version : result.check;
     result.heading = stageHeading (first, version ? 1 : 2);
     result.detail = stageOf (first).detail;
+    if (first == SourceStep::playDaw && state.playbackWait != PlaybackWait::unknown)
+    {
+        const juce::String line (playbackWaitText (state.playbackWait));
+        result.heading = line.upToFirstOccurrenceOf (" / ", false, false);
+        result.detail = line.fromFirstOccurrenceOf (" / ", false, false);
+    }
     // 断られた理由のコードを残す（2026-10-18。知らない理由も、コードで Kirin OS 側と照らせる）。
     if (const auto& code = version ? state.versionRejectionCode : state.checkRejectionCode;
         code.isNotEmpty() && kindOf (first) == StatusKind::unable)
@@ -185,15 +198,13 @@ void Component::syncSourceButtons()
     cButton.setButtonText ("C");
     bButton.setAttention ((waiting && current.pendingAudition.slot == 1) || current.switchingSlot == 1);
     cButton.setAttention ((waiting && current.pendingAudition.slot == 2) || current.switchingSlot == 2);
-    // 100%より大きく300%未満の C は押すと広げる。100% と V は今の大きさで使う。
-    const bool opensLarge = current.separateComparisons && ! current.blindLargeScreen && presentationContext.logicalWidth != 300;
     unavailable::set (bButton, current.separateComparisons || versionAudible, unavailableText (current, true));
     bButton.setReady (! current.separateComparisons || versionAudible || bQueue);
     bButton.setTooltip (bQueue ? "Queue V for DAW playback. A stays live until ready; press A to cancel."
         : ! current.separateComparisons || versionAudible
         ? help_text::versionMixContext : unavailableText (current, true));
-    cButton.setReady (! opensLarge && (checkAudible || cQueue));
-    cButton.setTooltip (opensLarge ? "Open C at 300%" : cQueue ? "Queue C for DAW playback. A stays live until ready; press A to cancel."
+    cButton.setReady (checkAudible || cQueue);
+    cButton.setTooltip (cQueue ? "Queue C for DAW playback. A stays live until ready; press A to cancel."
         : checkAudible ? help_text::checkPurpose : unavailableText (current, false));
     guideShown = guide (current).shown;
 }

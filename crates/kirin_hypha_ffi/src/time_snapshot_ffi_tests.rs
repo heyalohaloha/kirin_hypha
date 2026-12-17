@@ -295,11 +295,13 @@ pub(super) fn joined(now: Instant) -> (TimeRawPoint, Authority, TimeComparisonVi
             endpoint: Some(48000),
             clock: 1,
             usable: true,
+            auxiliary: None,
             continuous_frames: 144000,
             latency_known: true,
             clock_origin: Some(0),
             playback_start: None,
             crest: Some(1.0),
+            timing: Default::default(),
             values: [Some(1.0); 6],
         },
         completed: now,
@@ -337,7 +339,9 @@ pub(super) fn joined(now: Instant) -> (TimeRawPoint, Authority, TimeComparisonVi
         post_run: 8,
         cutoff: 48000,
         point: Some(point.clone()),
+        paired_pre: None,
         reason: TimeComparisonReason::Active,
+        reference_window_pending: false,
         history: Vec::new(),
     };
     (point, authority, view)

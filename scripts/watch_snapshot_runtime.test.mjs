@@ -54,10 +54,13 @@ test('shipping Watch snapshots reach the display model and respect publication r
     const source = join(directory, 'watch.cpp'), binary = join(directory, process.platform === 'win32' ? 'watch.exe' : 'watch');
     writeFileSync(source, `
 #include "watch_snapshot_runtime.h"
+#include "PluginEditorObservatoryW5.h"
+#include "HyphaLiveDeltaFramePoll.h"
+#include "HyphaSessionPresentation.h"
 ${method(view, 'bool View::setWatchDisplay')}
 ${method(session, 'void View::invalidateSessionPresentation()')}
 ${method(session, 'bool View::retainSessionPoll')}
-${method(session, 'bool covers (')}
+using hypha::session_presentation::covers;
 ${method(session, 'auto displayedSummary (')}
 ${method(session, 'void View::setSessionCoverage')}
 ${method(meter, 'void KirinHyphaEditor::refreshWatchSnapshot()')}
@@ -95,17 +98,24 @@ int main() {
   }
   assert(editor.observatoryView.paints == 2);
 #if ! KIRIN_HYPHA_PRE_DISPLAY
+  editor.processorRef.pairState = 2;
+  editor.refreshObservatory();
+  assert(editor.observedReferencePairState == 2);
   editor.processorRef.available = true;
   editor.processorRef.next.current.lufs_m = -45.0;
   editor.refreshWatchSnapshot();
   for (bool live : {true, false}) {
     editor.liveBlindOpen = live; editor.localBlindOpen = !live;
+    editor.processorRef.isolation = true;
     editor.refreshObservatory();
+    assert(editor.observatoryView.candidateIsolated);
     assert(editor.observatoryView.watchDisplay.current.lufs_m == -31.0);
     assert(editor.observatoryView.paints == 2);
   }
   editor.liveBlindOpen = editor.localBlindOpen = false;
+  editor.processorRef.isolation = false;
   editor.refreshObservatory();
+  assert(!editor.observatoryView.candidateIsolated);
   assert(editor.observatoryView.watchDisplay.current.lufs_m == -45.0);
   assert(editor.observatoryView.paints == 3);
 #endif
@@ -128,15 +138,42 @@ int main() {
   editor.processorRef.next.current.lufs_m = -20;
   editor.refreshWatchSnapshot(); editor.refreshObservatory();
   assert(editor.observatoryView.watchDisplay.current.lufs_m == -20);
+  assert(editor.observatoryView.w5Available);
   editor.processorRef.coverageStatus = KIRIN_SNAPSHOT_BUSY;
   frame.meter.active_frames = frame.meter.observed_frames = 9600;
   editor.processorRef.next.current.lufs_m = -8;
   editor.refreshWatchSnapshot();
   juce::Time::nowMs = 999; editor.refreshObservatory();
   assert(editor.observatoryView.watchDisplay.current.lufs_m == -20);
+  assert(editor.observatoryView.w5Available); // B-10838: a same-generation wait keeps the measured W5 until its original deadline
   juce::Time::nowMs = 1000; editor.refreshObservatory();
   assert(editor.observatoryView.watchDisplay.current.lufs_m == -8);
   assert(!editor.observatoryView.haveSessionCoverage);
+#if ! KIRIN_HYPHA_PRE_DISPLAY
+  // Compile and exercise the shipping refresh, not a second resize policy.
+  editor.editorSizeWritten = { 600, 400 };
+  editor.processorRef.editorSizePreference = hypha::observatory::packEditorSize ({ 600, 400 });
+  editor.editorSizeStoredStamp = editor.processorRef.editorSizePreference; // already-seen host stamp: not a new restore
+  editor.setSize (900, 600);
+  editor.referenceSizeHeld = true;
+  editor.refreshObservatory(); editor.refreshObservatory();
+  assert(editor.getWidth() == 900 && editor.getHeight() == 600);
+  editor.processorRef.editorSizePreference = hypha::observatory::packEditorSize ({ 450, 300 });
+  editor.refreshObservatory();
+  assert(editor.getWidth() == 450 && editor.getHeight() == 300);
+  // A legacy TIME restore on the already-selected domain is consumed only once.
+  editor.processorRef.preferredDomain = Domain::time;
+  editor.setObservatoryDomain(Domain::time);
+  editor.analysisPage = KirinHyphaEditor::AnalysisPage::attack;
+  editor.refreshObservatory();
+  assert(editor.analysisPage == KirinHyphaEditor::AnalysisPage::attack);
+  ++editor.processorRef.legacyTimeSerial;
+  editor.refreshObservatory();
+  assert(editor.analysisPage == KirinHyphaEditor::AnalysisPage::meters);
+  editor.analysisPage = KirinHyphaEditor::AnalysisPage::attack;
+  editor.refreshObservatory();
+  assert(editor.analysisPage == KirinHyphaEditor::AnalysisPage::attack);
+#endif
 }
 `);
     const compiler = process.env.CXX || (process.platform === 'win32' ? 'clang++' : 'c++');

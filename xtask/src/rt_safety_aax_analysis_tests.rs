@@ -13,6 +13,14 @@ fn process_block_calls_only_rt_safe_ffi_surface() {
         ),
         (AUDITION_OUTPUT_CPP, PROCESS_COMPARISON_SIGNATURE),
         (
+            include_str!("../../juce_shell/src/live_compare/W5WatchLane.h"),
+            "void finishW5Post (",
+        ),
+        (
+            include_str!("../../juce_shell/src/live_compare/W5CallbackFacts.h"),
+            "inline KirinW5PreInterval proveW5Post (",
+        ),
+        (
             MEASUREMENT_INGRESS_CPP,
             "bool KirinHyphaProcessorBase::feedMeasurementInput",
         ),
@@ -33,6 +41,9 @@ fn process_block_calls_only_rt_safe_ffi_surface() {
             "kirin_hypha_note_record_window",
             "kirin_hypha_note_oversized_drop",
             "kirin_hypha_push_samples",
+            "kirin_hypha_push_w5",
+            "kirin_hypha_w5_admits",
+            "kirin_hypha_w5_covers_pre",
             "kirin_hypha_set_signal_state",
             "kirin_hypha_push_paired_analysis",
         ]
@@ -51,6 +62,22 @@ fn aax_analysis_callees_are_rt_safe_and_consume_original_input_after_timing() {
         (
             MEASUREMENT_INGRESS_CPP,
             "void KirinHyphaProcessorBase::pushPairedAnalysis",
+        ),
+        (
+            include_str!("../../crates/kirin_hypha_ffi/src/w5_watch_ffi.rs"),
+            "pub unsafe extern \"C\" fn kirin_hypha_push_w5",
+        ),
+        (
+            include_str!("../../crates/kirin_hypha_ffi/src/w5_binding_ffi.rs"),
+            "pub unsafe extern \"C\" fn kirin_hypha_w5_admits",
+        ),
+        (
+            include_str!("../../crates/kirin_hypha_ffi/src/w5_binding_ffi.rs"),
+            "pub unsafe extern \"C\" fn kirin_hypha_w5_covers_pre",
+        ),
+        (
+            include_str!("../../crates/kirin_measure/src/w5_watch.rs"),
+            "pub fn covers(",
         ),
         (
             OPTIONAL_ANALYSIS_CLOCK_RS,
@@ -110,4 +137,42 @@ fn aax_analysis_callees_are_rt_safe_and_consume_original_input_after_timing() {
     assert!(ffi.contains("frames.swap(0"));
     assert!(ffi.contains("staged != num_frames"));
     assert!(!ffi.contains("write_role"));
+}
+
+#[test]
+fn w5_watch_pcm_reservation_keeps_copy_before_proof_and_release() {
+    fn ordered(source: &str, marks: &[&str]) {
+        let mut tail = source;
+        for mark in marks {
+            let at = tail.find(mark).unwrap_or_else(|| panic!("missing ordered {mark}"));
+            tail = &tail[at + mark.len()..];
+        }
+    }
+    let callback = function_body(FFI_AUDIO_PUSH_RS, "fn push_audio_with_watch(");
+    let watch = callback
+        .split_once(".with_watch_and_w5_from_audio(")
+        .expect("current Watch producer has both PCM and optional sideband")
+        .1;
+    ordered(watch, &[
+        "producer.slots() < interleaved.len()",
+        "with_watch_reservation(producer, interleaved,",
+        "admit_clock();",
+        ".admit_watch_samples(interleaved.len() as u64)",
+        "watch.finish(",
+    ]);
+    let reserve = function_body(
+        include_str!("../../crates/kirin_measure/src/w5_watch.rs"),
+        "pub fn with_watch_reservation(",
+    );
+    ordered(&reserve, &[
+        "producer.write_chunk_uninit(samples.len())",
+        "dst.write(*src)",
+        "finish(&mut commit)",
+        "commit.publish()",
+    ]);
+    let release = function_body(
+        include_str!("../../juce_shell/src/live_compare/W5WatchLane.h"),
+        "void finish (W5CallbackFacts* facts, const KirinW5MeterReceipt* receipt, BeforePcm",
+    );
+    ordered(&release, &["supply (release.context, receipt)", "beforePcm (admitted)", "flush()"]);
 }

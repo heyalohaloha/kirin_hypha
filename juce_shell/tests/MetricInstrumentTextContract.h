@@ -182,7 +182,18 @@ inline void verifyScene (const Scene& scene, int width, const std::shared_ptr<co
                 {
                     const auto p = mf::candidatePoint (dial, static_cast<float> (step) / static_cast<float> (groups * sub));
                     const bool end = step == 0 || step == groups * sub;
-                    const auto reach = end ? mf::endTickReach (dial, scene.face, presentation::forEditor (width, height))
+                    const auto ctx = presentation::forEditor (width, height);
+                    const bool prePsr = scene.role == observatory::Role::pre && scene.face == Face::psr;
+                    if (end && prePsr)
+                    {
+                        const auto length = [&] (bool upper) {
+                            const auto radial = mf::candidatePoint (dial, upper ? 1.0f : 0.0f) - dial.pivot;
+                            return radial.getDistanceFromOrigin() * (mf::prePsrEndReach (dial, upper, ctx) - 1.0f);
+                        };
+                        check (std::abs (length (true) - length (false)) < 0.01f, "PRE PSR end ticks have equal ink length");
+                    }
+                    const auto reach = end ? (prePsr ? mf::prePsrEndReach (dial, step == groups*sub, ctx)
+                                                     : mf::endTickReach (dial, scene.face, ctx))
                                            : step % sub == 0 ? 1.13f : 1.06f;
                     check (! end || reach > 1.035f, "an end tick is still seen");
                     check (! crosses (digits, { p, dial.pivot + (p - dial.pivot) * reach }, 0.5f), "an end figure stays off the ticks");

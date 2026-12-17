@@ -88,7 +88,8 @@ fn delayed_chain(reported: bool, delay: usize) {
         std::fs::create_dir_all(&instance).unwrap();
         let pre_json = instance.join("pre.json");
         std::fs::write(&pre_json, br#"{"instance_id":"pre","watch_owner_id":"pre-owner","signal_state":"active","daw_session_id":"fixture"}"#).unwrap();
-        let target = MeterHistoryTarget::from_pre_json("pre".into(), &pre_json).unwrap();
+        let target =
+            crate::meter_delta_history::chain_exchange_tests::bound_target(&pre_json).unwrap();
         let pre_tracker = new_record_take_tracker();
         let post_tracker = new_record_take_tracker();
         let mut delayed = VecDeque::from(vec![0.0; delay]);

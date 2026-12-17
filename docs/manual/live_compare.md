@@ -7,7 +7,7 @@ One / Studio Pro and REAPER.
 
 [Back to the README](../../README.md#the-full-manual)
 
-The user decision of 2026-10-13 makes ordinary experimentation continuous: adjust intervening
+Ordinary experimentation is continuous: adjust intervening
 plug-ins, track faders, mute/solo or automation, edit loop ranges, and open or close windows while
 comparing. Unrelated project edits do not change the chain proof. Unverified PRE is never played;
 LISTEN and BLIND retain your choice and return automatically when fresh proof is available.
@@ -64,7 +64,7 @@ selection or MATCH permission.
 The first loop can establish its offset using REAPER's live `chain_pdc_actual` observation.
 The supported route is a normal two-channel track with mono/stereo inserts, exactly one PRE and
 one POST in that order in the main serial FX chain. Input/take FX, containers, parallel FX,
-oversampling, external hardware inserts, special PDC modes and unreadable identities are withheld from this new route.
+oversampling, outboard inserts, special PDC modes and unreadable identities are withheld from this new route.
 The message thread reads the public host API, binds every FX GUID and its order to the live
 project/track/process, and discards pre-playback observations even when the API reports success.
 Two agreeing observations with callback progress are required. API/identity/configuration changes,
@@ -125,7 +125,7 @@ if it still does not work, use the on-screen buttons to do the same thing instea
    A press before that waits, and matches by itself once three seconds have played. If no match can be
    made within 10 seconds the notice says why and LISTEN keeps its level; for a span that stayed too short
    it is **No MATCH: play at least 3 seconds** (**3秒以上再生してからMATCHしてください。** in Japanese).
-   Keep playing, then press MATCH again.
+   Keep playing, then press MATCH again. A difference beyond ±24 dB is not applied, however long you play.
    If ALL PLAYED loses some audio, the notice is **ALL PLAYED lost audio. END and restart.**
    Use END and start a new LISTEN rather than continuing to wait in the same session.
    The project remembers the span but does not start LISTEN when opened.
@@ -135,7 +135,7 @@ if it still does not work, use the on-screen buttons to do the same thing instea
    does not change AUTO, Reference MATCH or A/B MATCH. The PRE control shows the
    applied gain, for example **PRE +3.2 dB**. If PRE would have to rise above the larger of −1 dBTP and
    the measured true peaks, which is common with a loud, limited master, MATCH asks first:
-   - **Lower POST** by the whole difference and keep PRE at its own level. POST then reads, for
+   - **LOWER POST** by the whole difference and keep PRE at its own level. POST then reads, for
      example, **POST -7.0 dB**.
    - Or raise PRE only up to that ceiling. MATCH reads **TP LIMIT**, PRE stays quieter than POST,
      and Hypha reports the gain a full match would need.
@@ -168,7 +168,7 @@ if it still does not work, use the on-screen buttons to do the same thing instea
    the return state during that quiet. The first audio block afterward starts on POST and uses the
    same short ramp to reach normal level; the ramp may continue across short blocks.
 6. Closing and reopening the window keeps LISTEN, MATCH and the same BLIND trial running, with its
-   answers and its RESULT.
+   answers and its **BLIND RESULT**. Open **SAVE IMAGE** again from that result if you want to save it.
    A changed pair, format or restored saved state ends the old comparison and holds approved attenuation.
    **RETURN +7.0 dB**, for example, explicitly restores normal level. Offline render, a bypass
    the DAW reports, and another audition are never attenuated. Measurements remain before this path.
@@ -282,8 +282,12 @@ closed. If lowering POST is needed, it still asks for approval when the editor i
   While PRE sounds, a seek, stop or timing interruption alone does not move it. When a delay
   changes during the trial (an effect that reports no delay was added while playing), both sources
   show **Delay unmeasured** until two windows agree and then **Delay changed: hear both sources**:
-  PRE takes the new position while you listen to the other source, so the line stays, the same for
-  both sources, until you have listened to each of them for half a second. After a seek or a
+  PRE takes the new position while you listen to the other source. The line stays for either
+  anonymous source until you switch and hear both at the new timing for half a second each.
+  Continuing at PRE's former position does not count; an already earned REVEAL stays available.
+  古い位置の音は聴いたことに数えません。切り替えて新しい位置で両方を0.5秒ずつ聴くと、この表示が消えます。
+  すでに REVEAL を押せる状態なら、表示が出ていても押せます。
+  After a seek or a
   restart, while PRE is still silent, the position may move to the newly confirmed one; both sources
   do this at the same block, so it does not show which one is PRE.
   When the clock mapping changes, an unverified correction uses POST until fresh content

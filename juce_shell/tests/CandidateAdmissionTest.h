@@ -79,7 +79,7 @@ template<class Require> void verifyCandidatePreAdmission (Require require)
         {
             require (result == StartResult::preMultiMono, "either multi-mono PRE is refused");
             const auto& state = LiveTimingFixtureAccess::candidateStateForTest (post);
-            const auto* mapping = LiveTimingFixtureAccess::publishedRing (pre2);
+            const auto mapping = LiveTimingFixtureAccess::publishedRing (pre2);
             require (!post.candidateCompareActive() && !post.candidateMeasurementIsolated() && state.scope == 0
                 && state.token.load() == 0 && !post.liveCompareStatus().active && post.pairedPreInstanceId() == pre1.instanceId()
                 && mapping && mapping->ring() && mapping->ring()->header.candidate.owner.load() == 0,

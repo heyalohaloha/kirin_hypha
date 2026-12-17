@@ -218,6 +218,23 @@ inline void verifyReferenceLightContract()
                  "V frames its actual comparison window" + size);
         requireRenderedFrame (panel, panel.observationWindowBounds(), "V" + size);
         requireControlsOutside (panel, panel.observationWindowBounds(), "V" + size);
+        if (preset.width == 600 || preset.width == 900)
+        {
+            const auto chart = panel.observationWindowBounds();
+            const int floor = preset.width == 600 ? 180 : 345;
+            std::cout << "REF_V_CHART width=" << preset.width << " chart=" << chart.toString()
+                      << " body=" << shell.analysisBodyBounds().toString() << '\n';
+            require (chart.getHeight() >= floor, "V actual chart height matches its approved floor" + size
+                                                  + ": " + chart.toString());
+            const auto* version = findById (panel, "reference-version");
+            const auto* details = findById (panel, "reference-check-details");
+            require (version && version->isVisible() && details && details->isVisible()
+                    && ! version->getBounds().isEmpty() && ! details->getBounds().isEmpty()
+                    && version->getBottom() <= details->getY()
+                    && details->getBottom() <= chart.getY(), "V selector and Details occupy distinct rails above the chart" + size);
+            require (version->getProperties().getWithDefault (reference_ui::ReferenceSelectorLookAndFeel::inlinePrefix, {}).toString().isNotEmpty(),
+                     "V selector carries its inside VERSION caption" + size);
+        }
 
         state.comparisonSlot = 2;
         for (const auto* layout : { "equal", "main" })
@@ -230,8 +247,10 @@ inline void verifyReferenceLightContract()
                 const auto where = "C configured " + juce::String (count) + " / " + layout + size;
                 require (!comparison->isVisible(), where + ": configured charts paint in the parent");
                 const auto window = panel.observationWindowBounds();
-                if (observatory::isFullDensity (preset.density))
+                if (observatory::isFullDensity (preset.density) || preset.density == observatory::Density::standard)
                 {
+                    if (preset.density == observatory::Density::standard)
+                        require (window.getHeight() >= 96, where + ": 150% configured chart retains the 96px frame");
                     requireRenderedFrame (panel, window, where);
                     requireControlsOutside (panel, window, where);
                 }
@@ -241,8 +260,7 @@ inline void verifyReferenceLightContract()
         // 300% の C の画面は、耳で聴き比べる Check に図の代わりの案内を出す（その案内は囲まない）。
         state.listeningChecks = { state.checkId.upToFirstOccurrenceOf ("/", false, false) };
         panel.setState (state);
-        if (preset.density == observatory::Density::inspection)
-            require (panel.observationWindowBounds().isEmpty(), "a Check compared by ear stays quiet" + size);
+        require (panel.observationWindowBounds().isEmpty(), "a Check compared by ear stays quiet" + size);
         state.listeningChecks.clear();
         state.viewBindings.clear();
         panel.setState (state);
@@ -250,9 +268,25 @@ inline void verifyReferenceLightContract()
 
         state = named ("ready");
         state.comparisonSlot = 3;
+        state.referenceReady = state.referenceArmable = true;
+        state.referenceStep = reference_ui::SourceStep::ready;
+        state.blindLargeScreen = preset.width >= 900;
+        state.songs = {{ "fixture-song", "Fixture song" }};
+        state.songId = "fixture-song";
         panel.setState (state);
-        require (panel.observationWindowBounds().isEmpty() && !comparison->isVisible(),
-                 "B's song list and BALANCE stay quiet" + size);
+        const auto bWindow = panel.observationWindowBounds();
+        const auto* songs = findById (panel, "reference-song-list");
+        require (! comparison->isVisible(), "B never substitutes the V comparison child" + size);
+        if (preset.width < 450)
+            require (bWindow.isEmpty() && ! visibleIn (panel, songs), "Legacy B keeps the quiet presentation" + size);
+        else
+        {
+            requireRenderedFrame (panel, bWindow, "B chart-first" + size);
+            requireControlsOutside (panel, bWindow, "B chart-first" + size);
+            require (visibleIn (panel, songs) == (preset.width >= 900)
+                         && (! visibleIn (panel, songs) || bWindow.getX() > songs->getRight()),
+                     "B frames the chart, not the song list" + size);
+        }
         for (const auto* name : { "stopped", "no_check", "no_library" })
         {
             state = named (name);

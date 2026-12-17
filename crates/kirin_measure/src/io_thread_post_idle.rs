@@ -1,6 +1,5 @@
 //! POST-owned idle Record stop policy and its explicit user-facing result.
 
-use std::sync::atomic::AtomicU8;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -44,8 +43,7 @@ impl IdleRecordStop {
         &mut self,
         now: Instant,
         record_sm: &Arc<RecordStateMachine>,
-        signal_state: &Arc<AtomicU8>,
-        writer_exists: bool,
+        signal_state: &Arc<crate::SignalStateWord>,
         completion_notice: &Arc<RwLock<Option<String>>>,
         paired_pre_target: &Arc<Mutex<Option<String>>>,
         project_hash: &str,
@@ -82,19 +80,20 @@ impl IdleRecordStop {
         }
         exit_record_preserve_pair(record_sm);
         if let Ok(mut message) = completion_notice.write() {
-            *message = Some(idle_stop_message(timeout, writer_exists));
+            // A stop starts finalization; it does not prove the take was saved.
+            *message = Some(idle_stop_message(timeout, false));
         }
     }
 }
 
-fn idle_stop_message(timeout: Duration, writer_exists: bool) -> String {
+fn idle_stop_message(timeout: Duration, save_confirmed: bool) -> String {
     let seconds = timeout.as_secs();
     let duration = if seconds.is_multiple_of(60) {
         format!("{} min", seconds / 60)
     } else {
         format!("{seconds} sec")
     };
-    if writer_exists {
+    if save_confirmed {
         format!("Auto-stopped after {duration} idle. Take saved.")
     } else {
         format!("Auto-stopped after {duration} idle.")

@@ -59,6 +59,7 @@ namespace hypha::reference_audition
         preservedPeakCeilingDbtp = plan.preservedPeakCeilingDbtp;
         liveScratch.setSize (channels, 8192);
         wholeSong = true;
+        ++calibrationSerial;
         int expected = preparing;
         return lifecycle.compare_exchange_strong (expected,
             plan.lowerAApprovalRequired ? approvalRequired : prepared, std::memory_order_acq_rel);

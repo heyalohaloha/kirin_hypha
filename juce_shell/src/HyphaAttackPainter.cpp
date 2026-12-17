@@ -15,8 +15,10 @@ void drawEnvelope (juce::Graphics& g, const KirinAttackWaveformBatch& batch,
     // Detail values cannot alter its shape, colour or apparent duration.
     const auto dpi = g.getInternalContext().getPhysicalPixelScaleFactor();
     const auto& depth = attack_depth::look();
+    const auto geometryDpi = std::isfinite (dpi) && dpi >= 1.0f ? dpi : 1.0f;
     const auto shape = attack_envelope::geometry (batch, area.toFloat(), first, latest, rate,
-                                                  .05f / juce::jmax (1.0f, dpi));
+                                                  .05f / geometryDpi);
+    if (shape.edge.isEmpty() && shape.body.isEmpty()) return;
     const bool reference = style == WaveformStyle::trace;
     const auto colour = reference ? juce::Colour (attack_ui::preTraceColour) : juce::Colour (attack_ui::waveformColour);
     const auto plot = area.toFloat();
@@ -41,10 +43,14 @@ void drawEnvelope (juce::Graphics& g, const KirinAttackWaveformBatch& batch,
         shapeOnly != nullptr ? target.fillPath (*shapeOnly) : target.fillRect (at);
     };
     const auto scale = std::isfinite (dpi) && dpi > 0 && dpi <= 4 ? dpi : 0.0f;
-    const auto texture = scale > 0.0f && ! reference
+    const auto pixelWidth = plot.getWidth() * scale;
+    const auto pixelHeight = plot.getHeight() * scale;
+    // Apply the image cache's dimension limit before converting to integers.
+    const auto texture = scale > 0.0f && ! reference && ! plot.isEmpty()
+        && pixelWidth <= 4'096.0f && pixelHeight <= 4'096.0f
         ? material_cache::image ({ 3, { alpha, 0.0f, 0.0f, 0.0f }, plot.getWidth(), plot.getHeight(), scale },
-                                 static_cast<int> (std::ceil (plot.getWidth() * scale)),
-                                 static_cast<int> (std::ceil (plot.getHeight() * scale)),
+                                 static_cast<int> (std::ceil (pixelWidth)),
+                                 static_cast<int> (std::ceil (pixelHeight)),
                                  [&] (juce::Graphics& pixels) {
                                      pixels.addTransform (juce::AffineTransform::scale (scale));
                                      fillBody (pixels, plot.withZeroOrigin(), nullptr); })

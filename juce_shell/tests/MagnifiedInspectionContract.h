@@ -94,6 +94,7 @@ inline void verifyMagnifiedInspectionBudget()
         { "LEVEL", viewPage (observatory::Domain::level) },
         { "TIME", viewPage (observatory::Domain::time) },
         { "SPACE", viewPage (observatory::Domain::space) },
+        { "MEASURE", viewPage (observatory::Domain::measure) },
         { "FREQ landscape", [&shell, &landscape] (juce::Graphics& g) {
               if (shell.domain() != observatory::Domain::frequency)
                   shell.setDomain (observatory::Domain::frequency);

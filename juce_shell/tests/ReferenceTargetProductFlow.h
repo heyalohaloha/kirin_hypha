@@ -21,7 +21,7 @@ template <auto Timeline, auto Deadline, auto Refresh> struct HoldAccess
         editor.*Timeline = std::move (timeline);
         editor.*Deadline = juce::Time::getMillisecondCounterHiRes() + 3000;
     }
-    friend void refresh (KirinHyphaEditor& editor, HoldTag) { (editor.*Refresh) ({}, false); }
+    friend void refresh (KirinHyphaEditor& editor, HoldTag) { (editor.*Refresh) ({}, false, -1); }
 };
 template struct HoldAccess<&KirinHyphaEditor::referenceSwitchTimeline, &KirinHyphaEditor::referenceSwitchHoldUntilMs,
                           &KirinHyphaEditor::refreshReferenceAudition>;

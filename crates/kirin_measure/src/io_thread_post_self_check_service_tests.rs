@@ -41,7 +41,7 @@ fn foreign_claim_releases_only_after_three_exact_confirmations() {
     let _foreign = foreign_claim(temp.path());
     let record_sm = RecordStateMachine::new();
     let is_playing = AtomicBool::new(false);
-    let signal_state = AtomicU8::new(SignalState::Inactive as u8);
+    let signal_state = crate::SignalStateWord::new(SignalState::Inactive);
     let releases = Arc::new(AtomicUsize::new(0));
     let release_count = Arc::clone(&releases);
     let release: ReleasePairBindingIfCurrentFn = Arc::new(move |name, generation| {
@@ -120,7 +120,7 @@ fn playback_resets_partial_conflict_confirmations() {
     let _foreign = foreign_claim(temp.path());
     let record_sm = RecordStateMachine::new();
     let is_playing = AtomicBool::new(false);
-    let signal_state = AtomicU8::new(SignalState::Inactive as u8);
+    let signal_state = crate::SignalStateWord::new(SignalState::Inactive);
     let releases = Arc::new(AtomicUsize::new(0));
     let release_count = Arc::clone(&releases);
     let release: ReleasePairBindingIfCurrentFn = Arc::new(move |_, _| {

@@ -3,9 +3,11 @@
 #include "HyphaSessionPresentation.h"
 #include "HyphaObservatoryContract.h"
 #include "kirin_hypha_level_snapshot.h"
+#include "kirin_hypha_w5.h"
 #include "kirin_hypha_navigation_snapshot_ffi.h"
 #include <array>
 #include <cassert>
+#include <optional>
 #include <vector>
 #include <tuple>
 #include <utility>
@@ -40,10 +42,14 @@ struct View {
     void repaint(int) { ++paints; }
     bool setWatchDisplay(const KirinWatchDisplay&, bool);
     void setSurroundMeasurementOnly(bool) {} void setMeasurementFormatHeld(bool) {}
+    bool candidateIsolated = false;
+    void setCandidateMeasurementIsolated(bool value) { candidateIsolated = value; }
+    bool measureLiveSelected() const { return false; } // MEASURE AUTO/SOUND (B-10926) is not under test here
     bool setHybridVuOnRecordEnabled(bool) { return false; } bool setHostRecording(bool) { return false; }
     void setVuCalibration(int, bool) {} bool hybridVuVisible() const { return false; } void toFront(bool) {}
     bool isReferenceOwned() const { return false; } void setReferenceOwned(bool) {}
     Target target() const { return selectedTarget; } Target preferredTarget() const { return selectedTarget; }
+    int vuCalibration() const { return 0; } bool compactMaximum() const { return false; } bool sessionSummaryPending() const { return false; }
     void setTarget(Target value) { selectedTarget = value; }
     hypha::observatory::TimeRange selectedTimeRange() const { return hypha::observatory::TimeRange::seconds30; }
     void setTimeRange(hypha::observatory::TimeRange) {}
@@ -53,6 +59,15 @@ struct View {
     bool fullCockpit() const { return false; } Bounds bodyBounds() const { return {}; }
     uint64_t levelChainRevision(bool) const { return 0; }
     template <typename... T> void setLevelObservation(T&&...) {}
+    bool w5LevelVisible() const { return true; }
+    // B-10838: a retained packet keeps its original deadline; only expiry clears it (as View::expireW5Level).
+    void expireW5Level() { if (w5Available && juce::Time::getMillisecondCounterHiRes() >= w5Expires) w5Available = false; }
+    void setW5Level(const KirinObservatoryFrame&, const KirinW5LevelDelta* value)
+    {
+        w5Available = value != nullptr;
+        if (value) w5Expires = juce::Time::getMillisecondCounterHiRes() + value->remaining_ms;
+    }
+    bool w5Available = false; double w5Expires = 0;
     void setObservatoryFrame(const KirinObservatoryFrame&, bool) {} void clearChainObservation() {}
     void setShortTermLoudness(bool) {} void setSessionCoverage(const KirinMeterSessionV2&);
     struct Capabilities { bool historyRange = false; }; Capabilities capabilities() const { return {}; }
@@ -62,9 +77,14 @@ struct Processor {
     struct DisplayOptions { double ms = 200; double numericMs() const { return ms; } };
     struct DisplayPreference { DisplayOptions options; DisplayOptions get() const { return options; } } displaySettings;
     KirinWatchDisplay next {}; bool available = false, levelReady = false;
+    bool isolation = false;
+    bool candidateMeasurementIsolated() const { return isolation; }
     Target preferredTarget = Target::absolute;
     KirinObservatoryFrame frame {};
     KirinMeterSessionV2 coverage {}; unsigned coverageStatus = KIRIN_SNAPSHOT_BUSY;
+    bool pollW5LevelDelta(const KirinObservatoryFrame&, KirinW5LevelDelta& value) { value.remaining_ms = 1000; return true; }
+    void stageWatchTimePair(uint64_t, bool, const KirinObservatoryFrame*) noexcept {}
+    void stageWatchMeterDetail(uint64_t, const KirinMeterSession*, int, bool, bool) noexcept {}
     bool pollWatchDisplay(KirinWatchDisplay& value) { value = next; return available; }
     template <typename... T> bool pollLevelSnapshot(KirinLevelSnapshot& value,T&&...) { value.frame = frame; return levelReady; }
     bool pollObservatoryFrame(KirinObservatoryFrame& value) { value = frame; return true; }
@@ -73,12 +93,17 @@ struct Processor {
     bool hybridVuOnRecordPreference() const { return false; } int refreshHybridVuCalibration() { return 0; }
     juce::String hybridVuCalibrationScope() const { return {}; }
     bool stereoWorkflowsSupported() const { return true; } bool licenseIsOs() const { return false; }
-    uint8_t observatoryDomainPreference() const { return hypha::observatory::stateValue(Domain::level); }
+    Domain preferredDomain = Domain::level;
+    uint8_t observatoryDomainPreference() const { return hypha::observatory::stateValue(preferredDomain); }
+    uint32_t legacyTimeSerial = 0;
+    uint32_t legacyTimeRestoreSerial() const noexcept { return legacyTimeSerial; }
     uint8_t observatoryTargetPreference() const { return hypha::observatory::stateValue(preferredTarget); }
     int observatoryTimeRangePreference() const { return 0; } int meterContextPreference() const { return 0; }
     int scaleModePreference() const { return 0; } int spectrumSizePreference() const { return 0; }
-    int observatoryEditorSizePreference() const { return 0; } bool useShortTermLoudness() const { return false; }
-    int pairStatus() const { return 0; } juce::String pairDisplayName() const { return {}; }
+    uint32_t editorSizePreference = 0;
+    uint32_t observatoryEditorSizePreference() const { return editorSizePreference; } bool useShortTermLoudness() const { return false; }
+    int pairState = 0;
+    int pairStatus() const { return pairState; } juce::String pairDisplayName() const { return {}; }
     juce::String preName() const { return {}; }
     template <typename... T> bool pollMeterDeltaHistory(T&&...) { return false; }
     bool localBlindProductSupported() const { return true; }
@@ -96,6 +121,10 @@ struct KirinHyphaEditor {
     KirinWatchDisplay observatoryWatchDisplay {}; bool haveObservatoryWatchDisplay = false;
     Domain observatoryDomain = Domain::level; bool isPost = !KIRIN_HYPHA_PRE_DISPLAY;
     bool localBlindOpen = false, liveBlindOpen = false;
+    uint64_t watchWindowId = 0; bool informationBlockedByBlind() const { return false; }
+    uint32_t seenLegacyTimeRestore = 0;
+    bool watchRestoredView = false; uint8_t watchUserTimeRange = 255; void publishUserWatchView() {}
+    struct { std::optional<int> base; bool ownsLocalTime = false; } watchTransient;  // No remote view request is shown here.
     double localBlindPresentationAt = 0, observedHostProcessHeartbeatAt = 0;
     uint64_t observedHostProcessHeartbeat = 0; size_t observatorySizeIndex = 0;
     enum class AnalysisPage { spectrum, attack, meters }; AnalysisPage analysisPage = AnalysisPage::meters;
@@ -107,7 +136,21 @@ struct KirinHyphaEditor {
     double nowSecs() const { return 1; } void resized() {} void configureSpectrumAnalysis() {}
     void setAnalysisPage(AnalysisPage value) { analysisPage = value; } void updateTimePageNavigation() {}
     void leaveDrumOutsideTrack() {}
-    void updateResizeLimits() {} int getWidth() const { return 300; } int getHeight() const { return 200; }
-    void setSize(int, int) {} void refreshComparisonNotice(const KirinObservatoryFrame&) {}
-    void refreshReferenceAudition(const KirinObservatoryFrame&, bool) {} void refreshTimeSnapshot() {}
+    hypha::observatory::EditorSize editorSizeWritten {}, editorSize { 300, 200 };
+    std::uint32_t editorSizeStoredStamp = 0;
+    bool referenceSizeHeld = false;
+    bool referenceHoldsEditorSize() const { return referenceSizeHeld; }
+    void updateResizeLimits() {} int getWidth() const { return editorSize.width; } int getHeight() const { return editorSize.height; }
+    void setSize(int width, int height) { editorSize = { width, height }; }
+    void applyObservedEditorSize(std::uint32_t stamp, hypha::observatory::EditorSize size) {
+        editorSizeStoredStamp = stamp; editorSizeWritten = size; setSize(size.width, size.height);
+    }
+    void refreshComparisonNotice(const KirinObservatoryFrame&) {}
+    int observedReferencePairState = -1;
+    void refreshReferenceAudition(const KirinObservatoryFrame&, bool, int pairState) { observedReferencePairState = pairState; }
+    void refreshTimeSnapshot() {}
+    std::uint64_t measureFileRequest {}; void refreshMeasureSound(const KirinObservatoryFrame*, int) {}
 };
+
+namespace hypha::observatory { using View = ::View; }
+using KirinHyphaProcessorBase = Processor;

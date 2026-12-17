@@ -27,7 +27,7 @@ typedef struct {
   uint64_t observed_frames; /* 全指標が共有する100ms測定境界 */
   uint32_t sample_rate;
   uint8_t state;            /* KIRIN_METER_SESSION_* */
-  uint8_t reserved[3];
+  uint8_t reserved[3];      /* [0]: 現在の再生区間に完成した観測がある=1（停止・再開で0）。[1..]=0 */
   double lufs_m;
   double lufs_s;
   double lufs_i;

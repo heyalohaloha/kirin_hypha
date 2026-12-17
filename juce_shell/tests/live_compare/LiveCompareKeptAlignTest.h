@@ -47,7 +47,7 @@ struct Session
     }
     void render (Listener& l) noexcept
     {
-        AlignPlayback playback; playback.context = context; playback.verify = true;
+        AlignPlayback playback; playback.context = context; playback.verify = true; playback.host = host;
         const auto update = l.alignment.update (playback, blind, l.pre, l.weight, wasValid ? run : unknown, rate, frames);
         l.alignment.resolve (k, l.weight);
         const bool accepted = l.address() <= run;

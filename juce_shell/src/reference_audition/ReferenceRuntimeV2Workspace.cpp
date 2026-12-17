@@ -6,9 +6,7 @@
 #include "ReferenceRuntimePresetOptions.h"
 #include "ReferenceTestCommitObserver.h"
 #include "ReferenceChangeNotesReader.h"
-
 #include <cmath>
-
 namespace hypha::reference_audition
 {
 #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
@@ -28,7 +26,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         {
             appendRuntimePresetOptions (snapshot, workspace, trackChannels);
         }
-
         const RuntimeCheck* findCheck (const RuntimePreset& preset, const juce::String& id)
         {
             for (const auto& check : preset.checks)
@@ -36,7 +33,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
                     return &check;
             return nullptr;
         }
-
         const RuntimeCandidate* findCandidate (const RuntimeCheck& check, const juce::String& id)
         {
             for (const auto& candidate : check.candidates)
@@ -44,7 +40,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
                     return &candidate;
             return nullptr;
         }
-
         const RuntimeCue* findCue (const RuntimeCandidate& candidate, const juce::String& id)
         {
             for (const auto& cue : candidate.cues)
@@ -52,7 +47,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
                     return &cue;
             return nullptr;
         }
-
         // V は Cue に関わらず曲全体を鳴らす。
         RuntimeCue wholeVersionCue (const RuntimeCue& cue, const RuntimeSource& source)
         {
@@ -64,7 +58,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             whole.label = "Full song";
             return whole;
         }
-
         // 0：同じ音を鳴らし続けられる。1：区間（Cue）か音源が変わった。2：曲・Check・区間が公開から無くなった。
         int audibleSelectionChange (const RuntimeWorkspace& publication, const Snapshot& audible,
                                     RuntimeV2SourceRepository& sources, int channels, bool wholeVersion)
@@ -84,7 +77,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             appendPlaybackIdentity (key, juce::String (channels));
             return key == audible.playbackIdentity ? 0 : 1;
         }
-
         std::int64_t outputSample (std::int64_t sourceSample, std::int64_t sourceRate,
                                    std::int64_t outputRate)
         {
@@ -93,9 +85,7 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             return static_cast<std::int64_t> (std::llround (
                 static_cast<long double> (sourceSample) * outputRate / sourceRate));
         }
-
     }
-
     void RuntimeV2Controller::refreshWorkspace (const Configuration& configuration,
                                                 std::int64_t nowMs)
     {
@@ -103,14 +93,14 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             return;
         if (servicePreparedWorkspace (configuration)) return;
         if (! configuration.identity.library) writeCapability (root, configuration.identity, nowMs);
-        libraryOnline.store (configuration.identity.library && repository.libraryOnline (nowMs),
-                             std::memory_order_release);
+        const bool online = configuration.identity.library && repository.libraryOnline (nowMs);
         {
             auto preparation = configuration.identity.library ? repository.libraryPreparation (nowMs) : nullptr;
             auto adopted = configuration.identity.library && versionComparison ? repository.adoptedVersions() : nullptr;
             const juce::ScopedLock lock (stateLock);
-            libraryPreparation = std::move (preparation);
-            adoptedVersions = std::move (adopted);
+            if (requestedConfiguration.generation != configuration.generation) return;
+            libraryOnline.store (online, std::memory_order_release);
+            libraryPreparation = std::move (preparation); adoptedVersions = std::move (adopted);
         }
         KIRIN_REFERENCE_STAGE_FOR_TEST (this, "authority_load"); activeABinding = aBindingRepository.loadCurrent (configuration.identity);
         KIRIN_REFERENCE_STAGE_FOR_TEST (this, "authority_load_done");
@@ -119,14 +109,17 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         serviceACapture (configuration);
         const auto loaded = configuration.identity.library ? repository.refreshLibrary (workspace)
             : repository.refresh (configuration.identity.workId, workspace);
+        if (versionComparison) serviceVersionReattachObservation (configuration, selection, loaded);
         if (loaded.workspace == nullptr || loaded.rejectionCode == "reference_library_rejected"
             || loaded.rejectionCode == "reference_manifest_rejected")
         {
+            const juce::ScopedLock lock (stateLock);
+            if (requestedConfiguration.generation != configuration.generation
+                || requestedSelection.generation != selection.generation) return;
             failClosedToA();
             Snapshot next;
             if (loaded.workspace != nullptr)
             {
-                const juce::ScopedLock lock (stateLock);
                 // Only catalog presentation survives rejection; measured readiness and playback authority end.
                 const auto& previous = currentSnapshot;
                 next.presets = previous.presets; next.checks = previous.checks;
@@ -159,16 +152,24 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         if (prepareBeforeReturn.load (std::memory_order_acquire) && publicationChanged
             && bSelected.load (std::memory_order_acquire))
         {
-            Snapshot audible;
-            { const juce::ScopedLock lock (stateLock); audible = currentSnapshot; }
+            Snapshot audible; std::uint64_t gate;
+            { const juce::ScopedLock lock (stateLock); audible = currentSnapshot; gate = activeOutputGateToken.load(); }
             if (const auto change = audibleSelectionChange (*loaded.workspace, audible, sourceRepository,
                                                             configuration.channels, versionComparison); change != 0)
             {
-                publicationReturn.store (change, std::memory_order_release);  // 画面が A へ戻した理由を言う
-                failClosedToA();
+                const juce::ScopedLock lock (stateLock);
+                if (requestedConfiguration.generation == configuration.generation && gate != 0 && gate == activeOutputGateToken.load()
+                    && currentSnapshot.playbackIdentity == audible.playbackIdentity && bSelected.load())
+                {
+                    publicationReturn.store (change, std::memory_order_release);  // 画面が A へ戻した理由を言う
+                    failClosedToA();
+                }
             }
         }
-        { const juce::ScopedLock lock (stateLock); workspace = loaded.workspace; }  // visualBinding がメッセージスレッドから読む
+        // visualBinding の読む workspace は現行構成からだけ。
+        { const juce::ScopedLock lock (stateLock);
+          if (requestedConfiguration.generation != configuration.generation) return;
+          workspace = loaded.workspace; }
         if (versionComparison && workspace->independentVersions)
         {
             const ReferenceChoice original { selection.presetId, selection.checkId, selection.candidateId, selection.cueId };
@@ -180,7 +181,7 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
                 if (id.isNotEmpty())
                 {
                     const juce::ScopedLock lock (stateLock);
-                    if (requestedSelection.generation == selection.generation)
+                    if (requestedSelection.generation == selection.generation && requestedConfiguration.generation == configuration.generation)
                     {
                         legacyVersionChoice = original.target();
                         selection.presetId = id; selection.checkId = id; selection.candidateId = id; selection.cueId = id;
@@ -193,8 +194,11 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         if (reportsLibraryReceived.load (std::memory_order_acquire))
             libraryReceivedWriter.observe (configuration.identity, *workspace, nowMs);
         appliedSelectionGeneration.store (selection.generation, std::memory_order_release);
-        const auto missingSelection = [&] {
-            failClosedToA();
+        const auto missingSelection = [&] (bool libraryVersionOmitted = false) {
+            const juce::ScopedLock lock (stateLock);
+            if (requestedConfiguration.generation != configuration.generation
+                || requestedSelection.generation != selection.generation) return;
+            failClosedToA (libraryVersionOmitted);
             Snapshot next;
             next.state = RuntimeState::waiting;
             next.rejectionCode = "reference_selection_unavailable";
@@ -204,9 +208,17 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             appendPresetOptions (next, *workspace, configuration.channels);
             publish (std::move (next));
         };
+        const auto publishUnavailable = [&] (Snapshot next) {
+            const juce::ScopedLock lock (stateLock);
+            if (requestedConfiguration.generation != configuration.generation
+                || requestedSelection.generation != selection.generation) return;
+            failClosedToA();
+            publish (std::move (next));
+        };
         const RuntimePreset* preset = findPreset (*workspace, selection.presetId);
         if (workspace->library && selection.presetId.isNotEmpty() && preset == nullptr)
-        { missingSelection(); return; }
+        { missingSelection (workspace->independentVersions && workspace->versionListingUnambiguous
+            && workspace->listedVersionEntries.count (selection.presetId) == 0); return; }
         if (songsOnly.load (std::memory_order_acquire) && (preset == nullptr || ! preset->songEntry))
         { missingSelection(); return; }  // B は曲を選ぶまで何も準備しない
         if (preset == nullptr)
@@ -215,14 +227,13 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             preset = &workspace->presets.front();
         if (preset == nullptr || preset->checks.empty())
         {
-            failClosedToA();
             Snapshot next;
             next.state = RuntimeState::waiting;
             next.rejectionCode = "reference_checks_empty";
             if (preset != nullptr) { next.presetId = preset->sourcePresetArtifact.presetId; next.presetName = preset->name; }
             next.manifestRevision = workspace->manifest.revision;
             appendPresetOptions (next, *workspace, configuration.channels);
-            publish (std::move (next));
+            publishUnavailable (std::move (next));
             return;
         }
         const RuntimeCheck* check = findCheck (*preset, selection.checkId);
@@ -231,7 +242,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         if (check == nullptr) check = &preset->checks.front();
         if (check->candidates.empty())
         {
-            failClosedToA();
             Snapshot next;
             next.state = RuntimeState::waiting;
             next.rejectionCode = "reference_candidates_empty";
@@ -245,7 +255,7 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             appendPresetOptions (next, *workspace, configuration.channels);
             for (const auto& item : preset->checks)
                 next.checks.push_back ({ item.checkId, item.label, {}, false });
-            publish (std::move (next));
+            publishUnavailable (std::move (next));
             return;
         }
         const RuntimeCandidate* candidate = findCandidate (*check, selection.candidateId);
@@ -260,7 +270,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         }
         if (candidate == nullptr || ! candidate->prepared || candidate->cues.empty())
         {
-            failClosedToA();
             Snapshot next;
             next.state = RuntimeState::waiting;
             next.rejectionCode = candidate != nullptr && ! candidate->prepared
@@ -280,7 +289,7 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             for (const auto& item : check->candidates)
                 next.candidates.push_back ({ item.candidateId, item.displayName,
                     preset->sourcePresetArtifact.revisionId, ! item.prepared });
-            publish (std::move (next));
+            publishUnavailable (std::move (next));
             return;
         }
         // B の曲（songEntry）は Kirin OS が決めた既定の Cue だけで鳴らす（B に Cue を選ぶ画面は無い）。
@@ -290,7 +299,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         { missingSelection(); return; }
         if (cue == nullptr) cue = findCue (*candidate, candidate->defaultCueId);
         if (cue == nullptr) cue = &candidate->cues.front();
-
         Snapshot next;
         if (versionComparison && preset->versionEntry && preset->changeNotesReceipt)
         {
@@ -345,9 +353,10 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
                 preset->sourcePresetArtifact.revisionId, ! item.prepared });
         for (const auto& item : candidate->cues)
             next.cues.push_back ({ item.cueId, item.label, {}, false });
-
-        const auto selectedSource = loadVerifiedSelectionSource (*candidate, selection, next, nowMs);
+        const auto selectedSource = loadVerifiedSelectionSource (*candidate, selection, configuration.generation, next, nowMs);
         if (! selectedSource) return;
+        if (versionComparison && preset->versionEntry)
+            observeVersionRemount (configuration, selection, loaded, *candidate, *selectedSource);
         const auto selectedCueLabel = cue->label;
         RuntimeCue wholeCue;
         if (versionComparison && candidate->sourceKind == "work_version")
@@ -370,7 +379,11 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         if (!keepsAudible && publicationKey != activePublishedSelectionKey)
         {
             revokeAuditionPublication();
-            if (blind.ongoing()) invalidateBlind(); else selectA();
+            if (blind.ongoing())
+            {
+                if (!versionBlindWaiting.load (std::memory_order_acquire)) invalidateBlind();
+            }
+            else selectA();
         }
         next.sourceSampleRateHz = selectedSource->audio.sampleRateHz;
         // OS-prepared display evidence is independent of permission to resample audition audio.
@@ -381,8 +394,7 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
             next.detailedMeasurement = measurement.measurement;
             next.measurementAvailable = true;
         }
-        // Cue の Kirin OS の値（ranges）。C の Match と B の追従に使う。V は曲全体の位置合わせで合わせる。
-        // 曲全体の範囲（SONG の比べる値）も同じ ranges から読む。
+        // ranges から C の MATCH・B の追従・SONG の値を読む。V は曲全体の位置を合わせる。
         if (! versionComparison)
         {
             const auto levels = readRangeLevels (root, *workspace, *candidate, *cue, *selectedSource);
@@ -398,11 +410,12 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         }
         next.cueWindowBlocks = cueWindowBlocks (cue->startSample, cue->endSample, cue->sampleRateHz);
         next.cueLengthBlocks = cueLengthBlocks (cue->startSample, cue->endSample, cue->sampleRateHz);
-        if (cue->sampleRateHz > 0 && selectedSource->audio.sampleRateHz > 0)  // C の画面の Cue の時間軸
+        if (selectedSource->audio.sampleRateHz > 0)
+            next.sourceDurationSeconds = static_cast<double> (selectedSource->audio.totalSampleFrames) / static_cast<double> (selectedSource->audio.sampleRateHz);
+        if (cue->sampleRateHz > 0)  // C の画面の Cue の時間軸
         {
             next.cueStartSeconds = static_cast<double> (cue->startSample) / static_cast<double> (cue->sampleRateHz);
             next.cueEndSeconds = static_cast<double> (cue->endSample) / static_cast<double> (cue->sampleRateHz);
-            next.sourceDurationSeconds = static_cast<double> (selectedSource->audio.totalSampleFrames) / static_cast<double> (selectedSource->audio.sampleRateHz);
             next.cueLoops = cue->loopEnabled;
         }
         for (const auto& binding : check->profileBindings)
@@ -415,7 +428,6 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         const bool rateDiffers = selectedSource->audio.sampleRateHz != next.hostSampleRateHz;
         const auto mappedCueStart = outputSample (cue->startSample, cue->sampleRateHz, next.hostSampleRateHz);
         const auto mappedCueEnd = outputSample (cue->endSample, cue->sampleRateHz, next.hostSampleRateHz);
-
         WorkspaceSelection prepared;
         prepared.configuration = configuration; prepared.selection = selection;
         prepared.next = std::move (next); prepared.candidate = *candidate;
@@ -440,15 +452,18 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
                              || (!ready.load (std::memory_order_acquire) && !openAlready)))
         {
             prepared.staged = true;
+            if (vSwap)
+            {
+                { const juce::ScopedLock lock (stateLock); cancelVReaderSwapLocked(); }
+                if (retireVReaderSwap (vSwap->serial) != AudioPages::Retirement::released) return;
+            }
+            if (!releaseDiscardedBank()) return;
             auto& staging = nextPages();
             const auto pinned = std::make_shared<revision_detail::PinnedSource> (selectedSource);
            #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
             observeReferenceSwitchPages (this, selection.generation, *selectedSource, true);
            #endif
-            const auto failure = staging.open (*selectedSource, configuration.sampleRate, configuration.channels, true,
-                [this, pinned] (RuntimeFileRevision& revision) { return pinned->verified (sourceRepository, revision); }, pinned->input(),
-                [pinned] { return pinned->sameIdentity(); }, [pinned] { return pinned->wasRejected(); },
-                pinned->authorityOwner(), pinned->invalidation(), pinned->initialInvalidation(), [pinned] { return pinned->readSucceeded(); },
+            const auto failure = staging.openPinned (pinned, sourceRepository, configuration.sampleRate, configuration.channels, true,
                 songsOnly.load (std::memory_order_acquire) ? mappedCueStart : std::int64_t { -1 });
            #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
             observeReferenceSwitchPages (this, selection.generation, *selectedSource, false);
@@ -458,6 +473,11 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
                 if (holdSelectionForSourceRetry (failure, failure != "reference_source_revalidating")) return;
                 failClosedToA(); prepared.next.state = failure == "reference_source_revalidating" ? RuntimeState::waiting : RuntimeState::rejected;
                 prepared.next.rejectionCode = failure; publish (std::move (prepared.next)); return;
+            }
+            if (versionComparison)
+            {
+                prepared.stagedBank = &staging;
+                prepared.stagedOpen = staging.openGeneration();
             }
             staging.setPinnedCue (mappedCueStart, mappedCueEnd, true);
             staging.request (mappedCueStart); staging.service();
@@ -477,5 +497,4 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         }
         KIRIN_REFERENCE_STAGE_FOR_TEST (this, "finish_selection"); finishWorkspaceSelection (std::move (prepared));
     }
-
 }

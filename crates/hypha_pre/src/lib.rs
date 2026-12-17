@@ -1,6 +1,5 @@
 mod editor;
 mod vst3_identity;
-
 use kirin_measure::{
     add_watch_ring_cursor_samples, daw_session_id, ensure_legacy_cleanup_done,
     identity_instance_attach, identity_instance_detach, live_window, load_license_safe,
@@ -15,12 +14,11 @@ use kirin_measure::{
 };
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::Instant;
 use uuid::Uuid;
-
 /// Kirin Hypha PRE — upstream measurement plugin.
 ///
 /// # 4層隔離
@@ -66,7 +64,7 @@ pub struct HyphaPre {
     watchdog_handle: Option<JoinHandle<()>>,
     measure_alive: Arc<AtomicBool>,
 
-    signal_state: Arc<AtomicU8>,
+    signal_state: Arc<kirin_measure::SignalStateWord>,
     heartbeat: Arc<AtomicU32>,
     process_mode_offline: AtomicBool,
     /// Audio-thread-local host mode edge. Unlike Record state, this survives the PRE notification
@@ -196,7 +194,7 @@ impl Default for HyphaPre {
             watchdog_shutdown: Arc::new(AtomicBool::new(false)),
             watchdog_handle: None,
             measure_alive: Arc::new(AtomicBool::new(true)),
-            signal_state: Arc::new(AtomicU8::new(SignalState::Inactive as u8)),
+            signal_state: Arc::new(kirin_measure::SignalStateWord::new(SignalState::Inactive)),
             heartbeat,
             process_mode_offline: AtomicBool::new(false),
             capture_last_offline: false,
@@ -474,6 +472,7 @@ impl Plugin for HyphaPre {
             Arc::clone(&oversized_drop), // B-125: egui は常に 0（per-sample で overflow に計上済）
             None, // Spectrum is JUCE-shell-only; preserve the legacy egui IO surface.
             None, // Observatory Meter History exchange is JUCE-shell-only.
+            None, // Local Watch display is JUCE-shell-only.
         );
 
         let restart_io = {
@@ -518,6 +517,7 @@ impl Plugin for HyphaPre {
                     Arc::clone(&oversized_drop), // B-125: egui は常に 0
                     None, // Spectrum is JUCE-shell-only; preserve the legacy egui IO surface.
                     None, // Observatory Meter History exchange is JUCE-shell-only.
+                    None, // Local Watch display is JUCE-shell-only.
                 )
             }
         };

@@ -40,6 +40,7 @@ enum class State : std::uint8_t
     audition,            // B・C・V が出力を持っている
     candidateSession,    // explicit unsaved A/B, including the return quarantine
     auditionHeld,        // B・C・V の選択を保っている（停止・シークの後に戻す控え、押した後の待ち）
+    signalMeasure,       // explicit SIGNAL holds POST through its safe tail
 };
 inline constexpr int stateCount = 17;
 
@@ -57,6 +58,7 @@ enum class Reason : std::uint8_t
     recordRunning,       // 先に Keep・Record を終える
     referenceReturning,  // A を通常の音量へ戻している途中
     auditionRunning,     // 先に REF で A を押す（B・C・V を止める）
+    signalMeasurement,  // no other output may take over a live SIGNAL fence
 };
 
 struct Rule
@@ -103,12 +105,16 @@ constexpr Rule table[activityCount][stateCount] {
 
 constexpr Rule rule (Activity activity, State state) noexcept
 {
+    if (state == State::signalMeasure) return detail::refuse (Reason::signalMeasurement);
     return detail::table[static_cast<int> (activity)][static_cast<int> (state)];
 }
 
 // 断る状態があれば、並びの最初の理由で断る。無ければ、取って代わる状態をまとめて返す。
 constexpr Decision decide (Activity activity, States states) noexcept
 {
+    // SIGNAL is an exclusive fence, outside the legacy takeover table.
+    if (has (states, State::signalMeasure))
+        return { Verdict::refuse, Reason::signalMeasurement, State::signalMeasure, 0 };
     Decision decision;
     for (int index = 0; index < stateCount; ++index)
     {

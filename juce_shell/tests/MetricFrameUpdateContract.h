@@ -45,6 +45,73 @@ void verifyMetricFrameUpdate (Check check)
     auto play = equal; play.context.playing = true;
     check (admission.replace (play) && !admission.replace (play) && admission.current().context.playing,
            "one repaint request for observed play, none for subsequent equal updates");
+    for (auto face : { Face::psr, Face::crest })
+    {
+        Frame ready;
+        ready.face = face;
+        ready.status = Status::ready;
+        ready.context.playing = true;
+        ready.context.playbackRun = 2;
+        ready.context.sampleRate = 48000;
+        ready.context.channels = 2;
+        ready.context.pairRevision = 17;
+        ready.context.pairState = 2;
+        ready.own = 10.0; ready.pre = 12.0; ready.liveWindowPending = face == Face::psr;
+        Frame busy = ready;
+        busy.liveMetricBusy = true;
+        busy.context.pairState = -1;
+        busy.own = busy.pre = missing; busy.liveWindowPending = false;
+        FrameUpdate display;
+        display.replace (ready);
+        check (!display.replace (busy) && display.current().pre == 12.0 && display.current().own == 10.0,
+               "a contended POST metric read does not publish new values or remove PRE");
+        check (display.current().liveWindowPending == ready.liveWindowPending,
+               "busy preserves the previously accepted comparison reason");
+        auto invalid = busy; invalid.liveMetricBusy = false; invalid.own = 11.0;
+        check (display.replace (invalid) && std::isnan (display.current().pre) && display.current().own == 11.0,
+               "the next available Rust reading invalidates PRE without carrying its old value");
+        const auto rejects = [&] (auto change, const char* message) {
+            FrameUpdate newDisplay;
+            newDisplay.replace (ready);
+            auto updated = busy;
+            change (updated);
+            check (newDisplay.replace (updated) && std::isnan (newDisplay.current().pre), message);
+        };
+        rejects ([=] (auto& f) { f.face = face == Face::psr ? Face::crest : Face::psr; }, "changed face rejects busy values");
+        rejects ([] (auto& f) { f.context.sampleRate = 44100; }, "changed format rejects busy values");
+        rejects ([] (auto& f) { ++f.context.pairRevision; }, "changed pair authority rejects busy values");
+        rejects ([] (auto& f) { f.context.pairState = 0; }, "observed unpaired state rejects busy values");
+        rejects ([] (auto& f) { f.ownIsPre = true; }, "changed role rejects busy values");
+        rejects ([] (auto& f) { ++f.context.playbackRun; }, "changed playback rejects busy values");
+        rejects ([] (auto& f) { f.liveMetricBusy = false; }, "missing handle is not contention and clears PRE");
+    }
+    FrameUpdate held;
+    const auto origin = FrameUpdate::Clock::time_point {};
+    const auto at = [&] (int ms) { return origin + std::chrono::milliseconds (ms); };
+    Frame sample;
+    sample.status = Status::ready;
+    sample.context.playing = true;
+    sample.own = 10.0;
+    held.replace (sample, at (0));
+    for (int i = 1; i <= 10; ++i)
+    {
+        sample.own = 10.0 + i;
+        held.replace (sample, at (i * 40));
+    }
+    check (held.current().readoutOwn == 10.0 && held.current().own == 20.0,
+           "hold numeric readout without slowing needle frames");
+    sample.own = 21.0;
+    held.replace (sample, at (500));
+    check (held.current().readoutOwn == 21.0, "refresh the numeric readout at 500 ms");
+    sample.context.playing = false;
+    sample.own = 22.0;
+    held.replace (sample, at (501));
+    check (held.current().readoutOwn == 22.0, "stop flushes the final numeric value immediately");
+    sample.own = missing;
+    held.replace (sample, at (502));
+    sample.own = 23.0;
+    held.replace (sample, at (503));
+    check (held.current().readoutOwn == 23.0, "first available numeric value is immediate");
     frame.own = 0.0;
     changes ([] (auto& next) { next.own = -0.0; }, "preserve signed zero until the painter");
     changes ([] (auto& next) { next.own = 0.001; }, "unequal values are not rounded for the cache");

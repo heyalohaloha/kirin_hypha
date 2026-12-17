@@ -21,9 +21,9 @@ stale read, or temporary absence never claims that PRE was bypassed. An inactive
 **PRE NOT RUNNING — CHECK PRE IS ENABLED**; stopping POST pauses the comparison. A distinct
 POST-bypass reason is displayed only when supplied by the measurement ABI. LUFS-M and LUFS-S each keep
 their own MAX value for the current Watch playback pass.
-In LEVEL, the live 400 ms True Peak and its playback-pass MAX are distinct facts. Starting **Keep**
-(MENU → Keep) changes the presented result context; **Max TP** then means the maximum for the whole Keep session,
-including across transport stops. Watch, every MAX, and everything Keep and Record write are raw.
+In LEVEL, the live 400 ms True Peak and its playback-pass MAX are distinct facts. In saved Keep records
+from earlier versions, **MAX TP** means the whole recorded session maximum, including across transport
+stops. Watch, every MAX, and saved measurement values are raw.
 
 ## FREQ: Spectrum (on demand)
 
@@ -82,7 +82,7 @@ aperture, FFT size, band count, and presentation rate — read from the frame it
 
 In the POST target, **M/S** is a fourth display choice beside LR / MID / SIDE. It overlays solid
 cyan Mid and violet Side curves calculated from the same aperture, with a shared
-0 to −96 dBFS scale and a two-value probe at every editor size. M/S is an absolute POST observation:
+scale (0 to −96 dBFS by default; MENU → Display → FREQ → RANGE sets 60, 90 or 120 dB) and a two-value probe at every editor size. M/S is an absolute POST observation:
 the Δ target is disabled until LR, MID, or SIDE is selected, and M/S is disabled while Δ is active.
 M/S retains AVG and a locked frequency when the UI skips continuous observations; a new analysis
 aperture segment resets the curve without interpolating across the gap.
@@ -172,8 +172,8 @@ cached between observations. Default settings retain the established range, smoo
 and peak line. At compact sizes FREQ leaves the bottom axis clear of the status strip.
 The unpaired badge keeps its copper frame with neutral text.
 
-**MENU → Display → LEVEL / NUM RATE** selects **LIVE** (the established cadence), **0.2 S**, **0.5 S**
-or **1 S** for numerical readings. Slower choices hold one measured reading rather than average it,
+**MENU → Display → LEVEL / NUM RATE** selects **LIVE** (the established cadence), **0.2 s**, **0.5 s**
+or **1 s** for numerical readings. Slower choices hold one measured reading rather than average it,
 including the MAX TP lower-bound number while its Session summary is pending.
 State and availability boundaries appear immediately. Measurement, history, meter movement,
 Capture, Record, Keep and Kirin OS output retain their raw values. Like FREQ AVG, these display
@@ -183,7 +183,7 @@ the established defaults.
 ## TIME / SHARP: Perceptual Δ (on demand)
 
 From **TIME**, **SHARP** opens Perceptual Δ; the top-level **FREQ** domain opens Spectrum. The first
-Perceptual Δ observation is **Δ Sharpness History**. It plots the signed Sharpness difference
+Perceptual Δ observation is **Sharpness Delta**. It plots the signed Sharpness difference
 `POST − PRE` over the latest six seconds, with the newest exact value shown in acum. The measured
 difference is not clipped; the stable display scale is ±2 acum. The curve is spatially rounded for
 legibility, but no temporal smoothing delays it. The curve keeps the same visual strength across the
@@ -249,12 +249,16 @@ LUFS-M and recent True Peak reuse Watch's measurement definitions; recent True P
 arithmetic-mean definition. Switching **ATTACK**, **FREQ**, **SHARP**, and **LIVE** replaces only the
 analyzer in the owned slot. A non-analysis domain or editor close releases it and discards history.
 
-At most two of ATTACK, FREQ, SHARP, and LIVE run per DAW process. This supports a mix bus plus one
-working track without starting 12 costly analyzers. A third view names the two owners and waits.
-PRE/POST pairs, Watch, Record, and audio pass-through have no such two-slot limit. Switching optional
+At most eight of ATTACK, FREQ, SHARP, and LIVE run at once, so a large session does not start dozens
+of costly analyzers. A further view shows ANALYSIS IN USE, with the owners' names when Hypha knows them,
+and starts by itself once a slot frees: switch another analysis view to LEVEL or close it.
+PRE/POST pairs, Watch, Record, and audio pass-through have no such slot limit. Switching optional
 views keeps ownership; only a non-analysis domain or editor close releases it.
 
 ## Record mode (Kirin OS required)
+
+These measurements describe records from earlier Keep sessions. Kirin Hypha 1.1.60 does not start
+new Keep or All Keep sessions.
 
 | Metric | Window / Unit | Standard |
 |---|---|---|
@@ -270,9 +274,11 @@ and Sharpness; Integrated Loudness and Max True Peak remain absolute POST sessio
 Integrated value spans transport stops within one Keep. After Stop, the final Record result remains
 visible until the first newly computed Watch result arrives.
 When a plug-in between PRE and POST reports latency (for example, a look-ahead limiter), POST may not
-find a moment it shares with PRE; the Δ values may then keep showing **MEASURING** instead of a value,
-while POST's own values are shown as usual.
-PSR always uses the engine's 3 s Short-term loudness.
+find a moment it can verify on both sides. The values remain blank and LEVEL shows
+**MATCHED PAIR — NO COMMON TIME**. Check that the intervening effects report their latency
+and that the DAW compensates it; if Δ still cannot be verified, switch to absolute LEVEL.
+Restarting playback is not a guarantee that a common time exists. POST’s own values remain available as usual.
+PSR always uses the engine’s 3 s Short-term loudness.
 
 **On True Peak.** Two distinct True Peak quantities are reported. The *recent peak* is the maximum inter-sample peak within the last 400 ms (the same window as LUFS-M) and is shown live in Watch mode; it is not held, so a transient drops out of the reading once that window has passed. The *session maximum* is the running maximum inter-sample peak over the whole recording and is what the Record data stores. When a single dBTP figure is quoted for a file, it is the session maximum. Peak windows are tracked by sample count, so offline / faster-than-real-time rendering does not shift them.
 
@@ -283,3 +289,7 @@ even though it is no longer one of the six DAW display cells. For multichannel R
 Sharpness are measured independently per input channel and combined by arithmetic mean. They do not
 sum the waveform before the nonlinear psychoacoustic pipeline. Perceptual Δ uses that same definition
 for LR, while its explicit MID and SIDE selections intentionally measure `(L+R)/2` and `(L−R)/2`.
+
+### Needle meter finish
+
+Glass is the default. To use the lighter dial face, choose **Menu → Display → Meter finish → Ivory (Kirin OS)**. The finish changes the appearance of the needle meters, not the values, audio, calibration, or clip history. The preference applies across windows and does not travel with the project.

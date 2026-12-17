@@ -1,8 +1,13 @@
 //! Exact raw joins; original POST completion time is the only comparison TTL origin.
 use super::*;
 use crate::meter_session::time_observation::{TimeRawPoint, TimeSourceSpan, TimeWirePoint};
+#[path = "time_pair_auxiliary.rs"]
+mod auxiliary;
 #[path = "time_pair_seek.rs"]
 mod seek;
+#[path = "time_pair_sound.rs"]
+mod sound;
+pub use sound::SoundPairPoint;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct TimePublication {
@@ -54,18 +59,32 @@ pub struct TimeComparisonView {
     pub post_run: u64,
     pub cutoff: u64,
     pub point: Option<TimeRawPoint>,
+    /// Original PRE at this proved join, not reconstructed from rounded values.
+    pub paired_pre: Option<TimeWirePoint>,
     pub reason: TimeComparisonReason,
+    /// Internal REFERENCE UI fact; does not change the existing TIME reason or wire shape.
+    pub reference_window_pending: bool,
     pub history: Vec<MeterHistoryEntry>,
+}
+
+struct PreProgress {
+    span: TimeSourceSpan,
+    run: u64,
+    observed: u64,
+    post_token: u64,
 }
 
 #[derive(Default)]
 pub(super) struct TimeComparisonState {
+    sound: sound::SoundPairHistory,
     pre_span: Option<TimeSourceSpan>,
     post_span: Option<TimeSourceSpan>,
     pre_run: u64,
     post_run: u64,
     point: Option<TimeRawPoint>,
+    paired_pre: Option<TimeWirePoint>,
     reason: TimeComparisonReason,
+    reference_window_pending: bool,
     last_joined: u64,
     last_cutoff: u64,
     last_consumed_pre: u64,
@@ -74,26 +93,41 @@ pub(super) struct TimeComparisonState {
     joined_run: u64,
     seeks: seek::SeekAdmission,
     passes: seek::PassAlignment,
+    auxiliary: auxiliary::Alignment,
     /// The latest PRE publication's meter progress, for the UI's wait qualification only.
-    pre_observed: Option<u64>,
+    pre_progress: Option<PreProgress>,
 }
 
 impl TimeComparisonState {
-    pub(super) fn pre_observed(&self) -> Option<u64> {
-        self.pre_observed
+    pub(super) fn pre_progress(&self, post_token: u64) -> Option<(TimeSourceSpan, u64, u64)> {
+        let progress = self.pre_progress.as_ref()?;
+        (progress.post_token == post_token).then_some((
+            progress.span,
+            progress.run,
+            progress.observed,
+        ))
     }
 
     pub(super) fn fail(&mut self, reason: TimeComparisonReason) {
+        self.sound.clear();
         self.point = None;
+        self.paired_pre = None;
         self.reason = reason;
+        self.reference_window_pending = false;
         if matches!(
             reason,
             TimeComparisonReason::Stopped | TimeComparisonReason::Incompatible
         ) {
             self.seeks.clear_pending();
+            self.auxiliary.clear_pair_progress();
             // Both sides start their next playback from a common origin.
             self.passes.reset();
         }
+    }
+
+    pub(super) fn fail_without_pre(&mut self, reason: TimeComparisonReason) {
+        self.pre_progress = None;
+        self.fail(reason);
     }
 
     pub(super) fn ingest(
@@ -103,34 +137,44 @@ impl TimeComparisonState {
         history: &mut MeterHistory,
     ) {
         let Some(pre) = publication.filter(|p| p.valid()) else {
-            self.fail(TimeComparisonReason::Incompatible);
+            self.fail_without_pre(TimeComparisonReason::Incompatible);
             return;
         };
         let Some(latest) = post.last() else {
-            self.fail(TimeComparisonReason::Waiting);
+            self.fail_without_pre(TimeComparisonReason::Waiting);
             return;
         };
         let Some(pre_latest) = pre.points.last() else {
-            self.fail(TimeComparisonReason::Waiting);
+            self.fail_without_pre(TimeComparisonReason::Waiting);
             return;
         };
-        self.pre_observed = Some(pre_latest.observed);
+        let pre_progress = Some(PreProgress {
+            span: pre_latest.span,
+            run: pre_latest.run,
+            observed: pre_latest.observed,
+            post_token: latest.wire.span.token,
+        });
         if post.iter().any(|p| !p.wire.valid(latest.wire.span))
             || !latest.wire.span.valid()
             || latest.wire.span.sample_rate != pre.span.sample_rate
             || latest.wire.span.channels != pre.span.channels
         {
-            self.fail(TimeComparisonReason::Incompatible);
+            self.fail_without_pre(TimeComparisonReason::Incompatible);
             history.reset();
             return;
         }
         if !pre.clock_compatible(post) {
+            self.pre_progress = pre_progress;
             // Different latest transport starts can be publication lag across a wrap. Retain
             // the accumulated pass displacement: equal start numbers on later passes do not
             // authorize a new correspondence. Source/span changes still retire it below.
+            self.sound.clear();
             self.point = None;
+            self.paired_pre = None;
             self.reason = TimeComparisonReason::Incompatible;
+            self.reference_window_pending = false;
             self.seeks.clear_pending();
+            self.auxiliary.clear_pair_progress();
             history.reset();
             return;
         }
@@ -166,6 +210,9 @@ impl TimeComparisonState {
             self.pre_span = Some(pre.span);
             self.post_span = Some(latest.wire.span);
         }
+        // Set this after the scope reset; the first real progress of the new
+        // PRE must not disappear along with the old comparison state.
+        self.pre_progress = pre_progress;
         self.pre_admission_floor = if (pre_changed && post_changed) || common_seek {
             0
         } else {
@@ -212,11 +259,21 @@ impl TimeComparisonState {
             self.fail(TimeComparisonReason::Missing);
             return;
         }
-        let last_joined = self.last_joined;
-        for local in post
-            .iter()
-            .filter(|p| p.wire.run == self.post_run && p.wire.observed > last_joined)
-        {
+        // A complete contiguous run longer than one second is positive evidence that
+        // its current coordinates were not continuously cycling on a shorter interval.
+        // The newest points have the longest coverage; the candidate still has to be
+        // in each of those same runs, with compatible auxiliary provenance.
+        let rate = u64::from(latest.wire.span.sample_rate);
+        let proved_long = pre_latest
+            .continuous_frames
+            .min(latest.wire.continuous_frames)
+            > rate;
+        let post_run = self.post_run;
+        for local in post.iter().filter(|p| p.wire.run == post_run) {
+            // An earlier match from this batch may already have advanced it.
+            if local.wire.observed <= self.last_joined {
+                continue;
+            }
             let Some(key) = local.wire.exact_key() else {
                 continue;
             };
@@ -237,6 +294,13 @@ impl TimeComparisonState {
             {
                 continue;
             }
+            if self.auxiliary.observe_pair(**remote, local.wire) {
+                self.fail(TimeComparisonReason::Missing);
+            }
+            self.auxiliary.learn(**remote, local.wire, proved_long);
+            if !self.auxiliary.allows(**remote, local.wire, proved_long) {
+                continue;
+            }
             let values = std::array::from_fn(|i| {
                 if !local.wire.window_proven(i) || !remote.window_proven(i) {
                     None
@@ -244,6 +308,7 @@ impl TimeComparisonState {
                     difference(local.wire.values[i], remote.values[i])
                 }
             });
+            self.sound.observe(**remote, local.wire, values[0]);
             let joined = TimeRawPoint {
                 wire: TimeWirePoint {
                     values,
@@ -283,7 +348,12 @@ impl TimeComparisonState {
             self.last_consumed_pre = remote.observed;
             self.last_joined = local.wire.observed;
             self.last_cutoff = local.wire.observed;
+            // A paired 400 ms CREST is positive evidence of signal on both sides;
+            // a missing PSR after the correct full window is not a warm-up.
+            self.reference_window_pending = joined.wire.crest.is_some()
+                && !(local.wire.window_proven(3) && remote.window_proven(3));
             self.point = values.iter().any(Option::is_some).then_some(joined);
+            self.paired_pre = self.point.as_ref().map(|_| **remote);
             self.reason = if self.point.is_some() {
                 TimeComparisonReason::Active
             } else {
@@ -297,21 +367,51 @@ impl TimeComparisonState {
             post_counts.get(&key) == Some(&1)
                 && ((pre_counts.get(&key) == Some(&1)
                     && by_key.get(&key).is_some_and(|p| {
-                        (p.observed > self.last_consumed_pre
-                            && p.observed > self.pre_admission_floor
-                            && latest.wire.observed > self.post_admission_floor)
-                            || self
-                                .point
-                                .as_ref()
-                                .is_some_and(|p| p.wire.observed == latest.wire.observed)
+                        self.auxiliary.allows(**p, latest.wire, proved_long)
+                            && ((p.observed > self.last_consumed_pre
+                                && p.observed > self.pre_admission_floor
+                                && latest.wire.observed > self.post_admission_floor)
+                                || self
+                                    .point
+                                    .as_ref()
+                                    .is_some_and(|p| p.wire.observed == latest.wire.observed))
                     }))
                     || pre_latest
                         .exact_key()
                         .is_some_and(|end| end.0 == key.0 && end.1 < key.1))
         });
-        if !valid_latest {
+        if !valid_latest
+            || self
+                .auxiliary
+                .awaiting_calibration(*pre_latest, latest.wire)
+        {
             self.fail(TimeComparisonReason::Missing);
         }
+    }
+
+    pub(super) fn sound_window(
+        &self,
+        expected: &TimeComparisonView,
+        cutoff: u64,
+    ) -> Option<Vec<SoundPairPoint>> {
+        // A cache refresh between the two UI try-locks cannot substitute a
+        // new playback lineage under the earlier authority and cutoff.
+        if self.reason != TimeComparisonReason::Active
+            || expected.post_span.channels != 2
+            || self.post_span != Some(expected.post_span)
+            || self.pre_span != Some(expected.pre_span)
+            || self.pre_run != expected.pre_run
+            || self.post_run != expected.post_run
+            || !sound::both_current(expected.point.as_ref(), self.point.as_ref())
+        {
+            return None;
+        }
+        // Preserve the upper endpoint selected by the first lock, even if
+        // more joined points from the same run arrived before this read.
+        Some(
+            self.sound
+                .recent(cutoff, expected.cutoff, expected.post_span.sample_rate),
+        )
     }
 
     pub(super) fn view(
@@ -348,7 +448,9 @@ impl TimeComparisonState {
             post_run: self.post_run,
             cutoff: self.last_cutoff,
             point: self.point.clone(),
+            paired_pre: self.paired_pre,
             reason: self.reason,
+            reference_window_pending: self.reference_window_pending,
             history: history
                 .map(|history| history.time_range(resolution, lower, endpoint, capacity))
                 .transpose()?
@@ -388,3 +490,11 @@ mod transport_start_tests;
 #[cfg(test)]
 #[path = "time_pair_transport_lag_tests.rs"]
 mod transport_lag_tests;
+
+#[cfg(test)]
+#[path = "time_pair_w5_tests.rs"]
+mod time_pair_w5_tests;
+
+#[cfg(test)]
+#[path = "pair_timing_exchange_tests.rs"]
+mod pair_timing_exchange_tests;

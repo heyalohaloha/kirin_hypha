@@ -2,6 +2,7 @@
 #include "HyphaAnalysisUiText.h"
 
 #include "HyphaSpectrumGeometry.h"
+#include "HyphaSpectrumScope.h"
 #include "HyphaSpectrumUiContract.h"
 #include "HyphaKeyLight.h"
 #include "HyphaSurfaceMaterial.h"
@@ -109,7 +110,7 @@ void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
             return;
         const bool stereoOnly = requestedMode == KIRIN_SPECTRUM_CHANNEL_SIDE
                              || requestedMode == KIRIN_SPECTRUM_SELECTION_MID_SIDE;
-        const bool unavailable = (stereoOnly && inputChannels != 2u)
+        const bool unavailable = (stereoOnly && controlInputChannels() != 2u)
                               || (requestedMode == KIRIN_SPECTRUM_SELECTION_MID_SIDE
                                   && ! absoluteObservation);
         const bool accepted = ! unavailable && onChannelModeChange
@@ -119,33 +120,13 @@ void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
             // Says what is missing: M/S needs the POST target, M/S and SIDE need a stereo input.
             const bool midSide = requestedMode == KIRIN_SPECTRUM_SELECTION_MID_SIDE;
             modeActionNotice = ! unavailable ? "MODE --"
-                : inputChannels != 2u ? (midSide ? "M/S: stereo only" : "SIDE: stereo only")
+                : controlInputChannels() != 2u ? (midSide ? "M/S: stereo only" : "SIDE: stereo only")
                 : "M/S: select POST";
             modeActionNoticeUntilMs = juce::Time::getMillisecondCounterHiRes() + 1'500.0;
             requestInteractionRepaint();
             return;
         }
-        snapshot = {};
-        pendingSnapshot = {};
-        displayedPre.fill (0.0f);
-        displayedPost.fill (0.0f);
-        displayedDelta.fill (0.0f);
-        readoutPre.fill (0.0f);
-        readoutPost.fill (0.0f);
-        readoutDelta.fill (0.0f);
-        pendingPre.fill (0.0f);
-        pendingPost.fill (0.0f);
-        pendingDelta.fill (0.0f);
-        displayedDeltaValid.fill (0u);
-        readoutDeltaValid.fill (0u);
-        pendingDeltaValid.fill (0u);
-        clearInteractionState();
-        haveSnapshot = false;
-        havePendingSnapshot = false;
-        curveDirty = false;
-        numericDirty = false;
-        channelMode = requestedMode;
-        midSideObservation = requestedMode == KIRIN_SPECTRUM_SELECTION_MID_SIDE;
+        setDisplaySelection (requestedMode);
         requestInteractionRepaint();
         return;
     }
@@ -204,6 +185,8 @@ void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
         {
             markedDelta = pendingDelta;
             markedDeltaValid = pendingDeltaValid;
+            markedEnd = (havePendingSnapshot ? pendingSnapshot : snapshot).presentation_end_samples;
+            markedContinuity = spectrumContinuity;
             haveMark = true;
         }
         else
@@ -229,4 +212,65 @@ void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
     hoverNormalisedX = normalised;
     requestInteractionRepaint();
 }
+bool SpectrumComponent::captureWatchLowPeaks (KirinWatchSpectrumLowPeaksV1& out) const noexcept
+{
+    if (! isShowing() || ! lowScope || psbObservation || midSideObservation || ! signalActive || resumeCurve
+        || ! currentSnapshotValid() || ! currentPostSnapshotValid() || ! peakReadout.ready()
+        || spectrumContinuity == 0 || peakReadout.endSample < watchSegmentStart
+        || (! absoluteObservation && pairingLoopBlock == live_compare::LoopPairingBlock::auCycle)
+        || spectrum_geometry::viewOnly (spectrum_geometry::visualScaleFor (getLocalBounds().toFloat()))
+        || snapshot.min_hz != spectrum_scope::lowMinimumHz || snapshot.max_hz != spectrum_scope::lowMaximumHz)
+        return false;
+    out.sample_rate = snapshot.sample_rate;
+    out.end_sample = peakReadout.endSample;
+    out.continuity = spectrumContinuity;
+    out.count = static_cast<uint32_t> (peakReadout.peaks.count);
+    for (size_t i = 0; i < peakReadout.peaks.count; ++i)
+    {
+        out.hz[i] = peakReadout.peaks.found[i].hz;
+        out.db[i] = peakReadout.peaks.found[i].level;
+    }
+    return true;
+}
+
+bool SpectrumComponent::captureWatchMarks (KirinWatchSpectrumMarksV1& out) const noexcept
+{
+    if (! isShowing() || absoluteObservation || psbObservation || midSideObservation
+        || pairingLoopBlock == live_compare::LoopPairingBlock::auCycle
+        || ! currentSnapshotValid() || ! signalActive || resumeCurve || ! haveSnapshot || spectrumContinuity == 0
+        || !(snapshot.max_hz > snapshot.min_hz)) return false;
+    out.sample_rate = snapshot.sample_rate;
+    out.min_hz = snapshot.min_hz;
+    out.max_hz = snapshot.max_hz;
+    out.shape = shapeObservation ? 1 : 0;
+    out.focus_hz = focusFrequencyHz > 0.0f ? focusFrequencyHz : hoverNormalisedX >= 0.0f
+        ? spectrum_geometry::frequencyForProbeNormalisedX (
+            hoverNormalisedX, snapshot.min_hz, snapshot.max_hz) : -1.0f;
+    if (focusTrail && focusTrail->currentSampleRate() == snapshot.sample_rate && focusFrequencyHz > 0.0f)
+    {
+        const auto x = spectrum_geometry::clampToBandCentreRange (
+            spectrum_geometry::normalisedXForFrequency (focusFrequencyHz, snapshot.min_hz, snapshot.max_hz));
+        size_t first = 0;
+        while (first < focusTrail->size() && focusTrail->endpointAt (first) < watchSegmentStart)
+            ++first;
+        const auto available = focusTrail->size() - first;
+        const auto count = std::min (available, static_cast<size_t> (KIRIN_WATCH_FOCUS_TRAIL_CAPACITY));
+        for (size_t i = 0; i < count; ++i)
+        {
+            const auto at = first + (count > 1 ? i * (available - 1) / (count - 1) : available - 1);
+            out.trail_end[i] = focusTrail->endpointAt (at);
+            out.trail_db[i] = focusTrail->valueAt (at, x);
+        }
+        out.trail_count = static_cast<uint32_t> (count);
+    }
+    if (haveMark && markedContinuity == spectrumContinuity && markedEnd >= watchSegmentStart)
+    {
+        out.have_mark = 1;
+        out.mark_end = markedEnd;
+        std::copy (markedDelta.begin(), markedDelta.end(), out.mark_db);
+        std::copy (markedDeltaValid.begin(), markedDeltaValid.end(), out.mark_valid);
+    }
+    return true;
+}
+
 }

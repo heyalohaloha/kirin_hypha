@@ -39,18 +39,18 @@ public:
     }
     ~ChunkedPost() { post->releaseResources(); pre->releaseResources(); }
 
-    void chunk (bool service = true)
+    void chunk (bool service = true, int hostPacketFrames = chunkFrames)
     {
         // PRE first, one chunk ahead of POST's clock.
-        const auto ahead = wrapped (transport + chunkFrames);
-        preClock.engine = engine + chunkFrames;
+        const auto ahead = wrapped (transport + hostPacketFrames);
+        preClock.engine = engine + hostPacketFrames;
         preClock.project = ahead;
-        juce::AudioBuffer<float> preAudio (channels, chunkFrames);
+        juce::AudioBuffer<float> preAudio (channels, hostPacketFrames);
         for (int ch = 0; ch < channels; ++ch)
-                for (int i = 0; i < chunkFrames; ++i) preAudio.setSample (ch, i, source (preClock.engine + i, ch));
+                for (int i = 0; i < hostPacketFrames; ++i) preAudio.setSample (ch, i, source (preClock.engine + i, ch));
         juce::MidiBuffer midi;
         pre->processBlock (preAudio, midi);
-        for (int offset = 0; offset < chunkFrames; offset += bufferFrames)
+        for (int offset = 0; offset < hostPacketFrames; offset += bufferFrames)
         {
             postClock.engine = engine + offset;
             postClock.project = compensated(); // one position for the whole chunk
@@ -59,10 +59,13 @@ public:
                 for (int i = 0; i < bufferFrames; ++i) audio.setSample (ch, i, input (postClock.engine + i, ch));
             post->processBlock (audio, midi);
             if (auditOutput) audit (audio, postClock.engine);
+            if (answerabilityTexture != AnswerabilityTexture::ordinary)
+                if (const auto trial = post->liveBlindStatus().trial; trial.audible != 0 && post->liveCompareStatus().preAudible)
+                    answerabilityPreFrames += bufferFrames;
         }
-        engine += chunkFrames;
+        engine += hostPacketFrames;
         transport = ahead;
-        wallClock.advanceBlock (chunkFrames, 48000);
+        wallClock.advanceBlock (hostPacketFrames, 48000);
         if (service) LiveTimingFixtureAccess::serviceProcessorTimer (*post); // the content monitor runs here
     }
 
@@ -132,6 +135,10 @@ public:
     hypha::tests::ProductTestClock wallClock;
     int channels, bufferFrames, exact = 0, withheld = 0;
     bool requireContentPosition = false, tonal = false, oppositePolarity = false;
+    enum class AnswerabilityTexture { ordinary, tone1000, noise70 };
+    AnswerabilityTexture answerabilityTexture = AnswerabilityTexture::ordinary;
+    std::int64_t answerabilityBroadFrom = std::numeric_limits<std::int64_t>::max();
+    std::int64_t answerabilityPreFrames = 0;
     bool chord = false, limited = false; // music-like PRE; POST through EQ, a limiter and dither
     bool bass = false; // a strong bass line under swelling noise: two thirds of the windows are narrow
     const hypha::tests::chain_music::Tracks* music = nullptr; // PRE music; POST through its EQ and limiter
@@ -169,7 +176,11 @@ private:
         if (haasFrames != 0 && channel == 1) return signal (clock - haasFrames, 0);
         if (music != nullptr) return music->preAt (clock, channel);
         if (oppositePolarity) return channel == 0 ? noise (clock, 0) : -noise (clock, 0);
-        if (tonal) return static_cast<float> (0.1 * std::sin (static_cast<double> (clock % 48) * (2.0 * 3.14159265358979323846 / 48.0) + channel));
+        // The quiet texture has -70 dBFS RMS (uniform noise peak = 0.1).
+        if (answerabilityTexture == AnswerabilityTexture::noise70 && clock < answerabilityBroadFrom)
+            return noise (clock, channel) * 0.005477225575f;
+        if (tonal || (answerabilityTexture == AnswerabilityTexture::tone1000 && clock < answerabilityBroadFrom))
+            return static_cast<float> (0.1 * std::sin (static_cast<double> (clock % 48) * (2.0 * 3.14159265358979323846 / 48.0) + channel));
         if (bass)
         {
             const double t = static_cast<double> (clock) / 48000.0, pi = 3.14159265358979323846;

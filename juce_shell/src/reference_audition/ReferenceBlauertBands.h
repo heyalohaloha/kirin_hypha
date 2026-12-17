@@ -27,12 +27,14 @@ inline constexpr double blauertSilenceDb = -100.0;
 
 inline double blauertContrastDb (const std::vector<double>& centersHz, const std::vector<float>& levelsDb) noexcept
 {
+    if (centersHz.empty() || centersHz.size() != levelsDb.size())
+        return std::numeric_limits<double>::quiet_NaN();
     std::array<double, 3> means {};
     for (size_t zone = 0; zone < blauertZones.size(); ++zone)
     {
         double sum = 0.0;
         int count = 0;
-        for (size_t band = 0; band < centersHz.size() && band < levelsDb.size(); ++band)
+        for (size_t band = 0; band < centersHz.size(); ++band)
         {
             if (centersHz[band] < blauertZones[zone].lowHz || centersHz[band] > blauertZones[zone].highHz) continue;
             const auto level = static_cast<double> (levelsDb[band]);
@@ -50,8 +52,15 @@ inline double blauertContrastDb (const std::vector<double>& centersHz, const std
 inline bool blauertBandsAligned (const std::vector<double>& aCentersHz, const std::vector<double>& otherCentersHz) noexcept
 {
     if (aCentersHz.empty() || aCentersHz.size() != otherCentersHz.size()) return false;
+    double previousA = 0.0, previousOther = 0.0;
     for (size_t band = 0; band < aCentersHz.size(); ++band)
-        if (! (std::abs (aCentersHz[band] / otherCentersHz[band] - 1.0) <= 1.0e-3)) return false;
+    {
+        const auto a = aCentersHz[band], other = otherCentersHz[band];
+        if (! std::isfinite (a) || ! std::isfinite (other) || a <= previousA || other <= previousOther
+            || std::abs (a / other - 1.0) > 1.0e-3) return false;
+        previousA = a;
+        previousOther = other;
+    }
     return true;
 }
 }

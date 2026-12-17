@@ -45,6 +45,13 @@ void KirinHyphaEditor::configureLiveBlind()
     liveBlindView.onPreferenceAnswer = [this] (int source, std::uint64_t generation, std::uint32_t epoch)
     { return processorRef.acceptLiveBlindPreference (source, generation, epoch); };
     liveBlindView.onPreferenceStatus = [this] { return processorRef.liveBlindStatus(); };
+    liveBlindView.onResultOwner = [this] (std::uint64_t generation, std::uint32_t epoch)
+    {
+        processorRef.serviceLiveBlind(); // a PRE loss can arrive before the next editor timer tick
+        const auto status = processorRef.liveBlindStatus();
+        return status.stage == BlindStage::active && status.trial.revealed && !status.trial.invalidated
+            && status.generation == generation && status.trial.epoch == epoch;
+    };
     liveBlindView.onPreferenceNext = [this] (std::uint64_t generation, std::uint32_t epoch)
     {
         const bool next = processorRef.nextLiveBlindPreferenceRound (generation, epoch);
@@ -55,7 +62,11 @@ void KirinHyphaEditor::configureLiveBlind()
     {
         if (liveBlindView.preferenceTrial().planned() > 0)
             processorRef.revealLiveBlindPreference (liveBlindView.state().generation, liveBlindView.state().trial.epoch);
-        else processorRef.revealLiveBlind();
+        else
+        {
+            refreshLiveBlind(); // a new settled position can revoke a GUESS before the next editor timer
+            if (liveBlindView.screen().revealEnabled) processorRef.revealLiveBlind();
+        }
         refreshLiveBlind();
     };
 }
@@ -96,6 +107,7 @@ void KirinHyphaEditor::openLiveBlind (std::optional<std::uint64_t> waitedTicket)
     }
     liveCompareAuto = {}; // freeze the last explicit MATCH; AUTO never enters Blind
     liveBlindOpen = true;
+    publishWatchWindow (isVisible() && (getPeer() == nullptr || isShowing()));
     juce::PopupMenu::dismissAllActiveMenus();
     // Isolate every measurement, tooltip and accessibility sibling BEFORE publishing an anonymous source.
     layoutLocalBlindProduct();
@@ -112,6 +124,7 @@ void KirinHyphaEditor::refreshLiveBlind()
         const auto stage = processorRef.liveBlindStatus().stage;
         if (stage == BlindStage::idle || stage == BlindStage::finishing) return;
         liveBlindOpen = true;
+        publishWatchWindow (isVisible() && (getPeer() == nullptr || isShowing()));
         layoutLocalBlindProduct();
     }
     monitorLiveCompareOffset (processorRef.liveCompareStatus(), nowSecs());
@@ -169,7 +182,7 @@ void KirinHyphaEditor::addLiveCompareMenu (juce::PopupMenu& menu, bool keepActiv
             if (liveCompareAuto.on) menu.addItem (47, "Stop AUTO", ! live.finishing);
             else hypha::unavailable::addItem (menu, 47, processorRef.candidateCompareActive() ? "AUTO: follow B within 0.5 dB"
                 : "AUTO: follow POST within 0.5 dB", ! live.finishing && matchOn && ! live.matchLimited,
-                live.matchOff ? "AUTO needs MATCH on" : live.matchLimited ? "AUTO needs a MATCH without TP LIMIT" : "");
+                live.matchOff ? "AUTO needs MATCH on" : live.matchLimited ? "AUTO is off after a MATCH that reached the TP limit" : "");
         }
         menu.addItem (42, processorRef.candidateCompareActive() ? "A" : "PRE", ! live.finishing);
         menu.addItem (43, processorRef.candidateCompareActive() ? "B" : "POST", ! live.finishing);

@@ -40,6 +40,25 @@ int main()
         layout.outputBuses.set (0, juce::AudioChannelSet::stereo());
         require (post.setBusesLayout (layout), "each wrapper negotiates stereo, not an unknown AAX multi-mono group");
         hypha::tests::prepareFixtureProcessor (post, 48000, 512);
+        if (wrapper == juce::AudioProcessor::wrapperType_AudioUnit)
+        {
+            struct Host final : juce::AudioPlayHead {
+                PositionInfo info;
+                juce::Optional<PositionInfo> getPosition() const override { return info; }
+            } host;
+            post.setPlayHead (&host);
+            juce::AudioBuffer<float> audio (2, 512);
+            juce::MidiBuffer midi;
+            const auto render = [&] { audio.clear(); post.processBlock (audio, midi); return post.hostTransportReport(); };
+            using Report = Processor::HostTransportReport;
+            host.info.setTimeInSamples (512);
+            require (render() == Report::absent, "AU render position alone must not report stopped to VERSION BLIND");
+            host.info.setIsPlaying (false);
+            require (render() == Report::stopped, "explicit AU stop survives even without a project timeline");
+            host.info.setIsPlaying (true);
+            require (render() == Report::playing, "explicit AU play survives even without a project timeline");
+            post.setPlayHead (nullptr);
+        }
         LiveTimingFixtureAccess::heldGains (post);
         auto estimate = LiveTimingFixtureAccess::noticeContent (post);
         require (post.liveCompareStatus().contentHeld, "strong content change raises the timing notice");

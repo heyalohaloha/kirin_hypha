@@ -2,6 +2,10 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
 #include "HyphaPresentationContext.h"
 #include "reference_audition/ReferenceCuePart.h"
 
@@ -35,6 +39,14 @@ inline constexpr const char* songUnsupportedText = "SONG works on Spectrum Check
 inline constexpr const char* songUnsupportedNotice = "SONG unavailable; using CUE";
 // 「A FROM START 2:41」。`slots` は値のある 100 ms の区切りの数。
 juce::String songALegend (int slots);
+inline juce::String referenceCueClock (double seconds)
+{
+    if (! std::isfinite (seconds) || seconds > static_cast<double> (std::numeric_limits<int>::max()))
+        return juce::String::fromUTF8 (u8"—");
+    const auto whole = static_cast<int> (std::floor (std::max (0.0, seconds)));
+    return juce::String (whole / 60) + ":" + juce::String (whole % 60).paddedLeft ('0', 2);
+}
+bool cueComparisonWindowReady (const State&) noexcept;
 // A と C の値が同じ帯域の並びで揃っているか（64 帯域、中心が 0.1% 以内）。
 bool kirinComparable (const State&) noexcept;
 void paintBandSummary (juce::Graphics&, juce::Rectangle<int>, const State&, presentation::Context);
@@ -48,7 +60,7 @@ bool paintCueSpectrum (juce::Graphics&, juce::Rectangle<float> area, const State
 juce::String matchReadout (const State&);
 // A の窓に実際に入っている長さ：「A LAST 4 S」、1 分からは「A LAST 4:05」。`frames` は 100 ms のフレーム数。
 juce::String aWindowLegend (int frames);
-// 見比べの凡例：「A LAST 30 S / C CUE / TARGET RANGE」（A の窓が 3 秒に満たなければ A WAITING、音量をそろえられなければ
+// 見比べの凡例：「A LAST 30 s / C CUE / TARGET RANGE」（A の窓が 3 秒に満たなければ A WAITING、音量をそろえられなければ
 // LEVEL NOT MATCHED を足す）。
 juce::String cueSpectrumLegend (const State&, bool targetRange = true);
 // その図に描く凡例。図が低くて凡例が図を潰すときは目標の範囲の札を外す（帯は図に残る）。

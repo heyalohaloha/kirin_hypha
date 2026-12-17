@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "HyphaFeedbackLink.h"
 #include "HyphaBuildIdentity.h"
 #include "HyphaChainTimingPreference.h"
 #include "HyphaChainTimingText.h"
@@ -53,6 +54,44 @@ bool KirinHyphaEditor::informationBlockedByBlind() const
             && hypha::local_blind_ui::blocksDisclosure (processorRef.localBlindProductView())));
 }
 
+void KirinHyphaEditor::openProductFeedback()
+{
+    const bool japanese = hypha::i18n::current() == hypha::i18n::Language::japanese;
+    if (! hypha::feedback_link::available (informationBlockedByBlind()))
+        return;
+    const auto system = operatingSystem();
+    // JUCE recognizes hosts, but does not report a verified installed host version.
+    const juce::PluginHostType host;
+    const std::string_view daw = host.type != juce::PluginHostType::UnknownHost
+        ? std::string_view (host.getHostDescription()) : std::string_view {};
+    const auto os = system.note.empty() ? system.line.substr (0, system.line.find (" (")) : std::string {};
+    const auto destination = hypha::feedback_link::url (
+        japanese, { JucePlugin_VersionString, os, daw, hypha::plugin_format::name (processorRef.wrapperType) });
+    if (! juce::URL (toString (destination)).launchInDefaultBrowser())
+        showToast ("Could not open the browser");
+}
+
+void KirinHyphaEditor::addOsTrialMenuItem (juce::PopupMenu& menu, bool osOwned,
+                                              OsTrialMenuPlace place) const
+{
+    if (update::osTrialMenuAvailable (osOwned, informationBlockedByBlind()))
+        menu.addItem (osTrialMenuFirst + static_cast<int> (place),
+                      toString (update::osTrialMenuLabel (hypha::i18n::current() == hypha::i18n::Language::japanese)));
+}
+
+bool KirinHyphaEditor::handleOsTrialMenu (int result)
+{
+    if (result < osTrialMenuFirst || result >= osTrialMenuFirst + static_cast<int> (OsTrialMenuPlace::count))
+        return false;
+    // The menu may have been open when Blind started or entitlement changed.
+    if (informationBlockedByBlind()) return true;
+    processorRef.refreshLicenseForUserAction();
+    if (update::osTrialMenuAvailable (processorRef.licenseIsOs(), informationBlockedByBlind()))
+        handleInformationMenu (static_cast<int> (update::osTrialAction (
+            hypha::i18n::current() == hypha::i18n::Language::japanese)));
+    return true;
+}
+
 void KirinHyphaEditor::showInformationMenu()
 {
     // UI actions only. In particular, opening this menu never performs a release check.
@@ -98,6 +137,7 @@ juce::PopupMenu KirinHyphaEditor::informationMenu()
                       hypha::ChainTimingFooterPreference::shared().isEnabled());
     }
     addUpdateCheckMenu (menu);
+    addWatchRequestMenu (menu);
    #if JUCE_DEBUG
     juce::PopupMenu validation;
     int diagnosticId = 1000;
@@ -133,7 +173,7 @@ juce::PopupMenu KirinHyphaEditor::informationMenu()
 void KirinHyphaEditor::handleInformationMenu (int result)
 {
     if (result == 0) return;
-    if (handleUpdateCheckMenu (result)) return;
+    if (handleUpdateCheckMenu (result) || handleWatchRequestMenu (result)) return;
     if (result == 11)
     {
         const bool enabled = ! processorRef.hybridVuOnRecordPreference();
@@ -182,12 +222,17 @@ void KirinHyphaEditor::handleInformationMenu (int result)
         showToast ("Available after Blind Compare");
     else if (outcome == update::Outcome::openFailed)
     {
+        const auto fallback = update::copyAction (static_cast<update::Action> (result));
+        if (fallback == update::Action::none)
+        {
+            showToast ("Could not open the browser");
+            return;
+        }
         // A readable, user-action error even at 300x200; do not truncate it into the footer.
         juce::PopupMenu failure;
         failure.setLookAndFeel (&pairMenuLookAndFeel());
         failure.addSectionHeader ("Could not open the browser");
-        failure.addItem (static_cast<int> (update::copyAction (
-            static_cast<update::Action> (result))), "Copy official URL");
+        failure.addItem (static_cast<int> (fallback), "Copy official URL");
         const juce::Component::SafePointer<KirinHyphaEditor> safe (this);
         failure.showMenuAsync (juce::PopupMenu::Options()
             .withTargetComponent (observatoryView.informationAnchor())

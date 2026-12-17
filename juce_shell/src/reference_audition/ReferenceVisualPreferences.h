@@ -50,9 +50,9 @@ inline const char* aWindowLabel (AWindowChoice choice) noexcept
 {
     switch (choice)
     {
-        case AWindowChoice::seconds3: return "3 S";
-        case AWindowChoice::seconds10: return "10 S";
-        case AWindowChoice::seconds30: return "30 S";
+        case AWindowChoice::seconds3: return "3 s";
+        case AWindowChoice::seconds10: return "10 s";
+        case AWindowChoice::seconds30: return "30 s";
         case AWindowChoice::cue: return "CUE";
         case AWindowChoice::custom: return "SECONDS";
         case AWindowChoice::all: break;

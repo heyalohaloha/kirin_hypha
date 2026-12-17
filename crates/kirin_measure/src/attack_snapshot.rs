@@ -1,8 +1,7 @@
 //! Typed observation facts. No field here changes the detector or a band measurement.
 use super::{AttackEvent, AttackOdfFrame};
 use crate::attack_perception::band::{
-    frames_for_micros, AttackBand, AttackBandMeasure, BandSpanEnd, ATTACK_BAND_HEAD_LEAD_MICROS,
-    ATTACK_BAND_HEAD_POINTS, ATTACK_BAND_HEAD_SPAN_MICROS, ATTACK_BAND_TAIL_MICROS,
+    envelope_sample, AttackBand, AttackBandMeasure, BandSpanEnd, ATTACK_BAND_HEAD_POINTS,
     ATTACK_BAND_TAIL_POINTS,
 };
 
@@ -137,17 +136,12 @@ impl AttackBandObservation {
         result.measure = measure;
         if let Some(value) = measure {
             let rate = event.sample_rate;
-            let lead = frames_for_micros(rate, ATTACK_BAND_HEAD_LEAD_MICROS);
-            let head = frames_for_micros(rate, ATTACK_BAND_HEAD_SPAN_MICROS);
-            let tail = frames_for_micros(rate, ATTACK_BAND_TAIL_MICROS);
             for (index, valid) in result.head_valid.iter_mut().enumerate() {
-                let sample = event.event_sample - lead
-                    + head * (2 * index as i64 + 1) / (2 * ATTACK_BAND_HEAD_POINTS as i64);
+                let sample = envelope_sample(rate, event.event_sample, true, index);
                 *valid = u8::from(sample < value.span_end_sample);
             }
             for (index, valid) in result.tail_valid.iter_mut().enumerate() {
-                let sample = event.event_sample
-                    + tail * (2 * index as i64 + 1) / (2 * ATTACK_BAND_TAIL_POINTS as i64);
+                let sample = envelope_sample(rate, event.event_sample, false, index);
                 *valid = u8::from(sample < value.span_end_sample);
             }
         }
@@ -160,8 +154,12 @@ impl AttackBandObservation {
             && self.actual_end <= self.requested_end
             && self.measure.is_none_or(|value| {
                 value.has_valid_layout()
+                    && value.sample_rate == self.event.sample_rate
+                    && value.channels == self.event.channels
                     && value.event_sample == self.event.event_sample
                     && value.span_end_sample == self.actual_end
+                    && ((value.span_end == BandSpanEnd::AudioEnd)
+                        == (self.finish == AttackFinish::AudioEnd))
             })
             && self
                 .head_valid

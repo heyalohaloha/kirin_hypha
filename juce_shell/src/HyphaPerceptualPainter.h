@@ -22,6 +22,7 @@ namespace hypha::perceptual_painter
         bool signalActive = true;
         presentation::Context presentation = presentation::defaultContext();
         live_compare::LoopPairingBlock pairingLoopBlock = live_compare::LoopPairingBlock::none;
+        bool waitingForFresh = false;
     };
 
     void paint (juce::Graphics& graphics,

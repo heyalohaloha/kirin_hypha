@@ -3,6 +3,7 @@
 #include <map>
 #include <set>
 #include "ReferencePendingAudition.h"
+#include "ReferenceStartIntent.h"
 #include "ReferenceTrackingState.h"
 
 #include <atomic>
@@ -64,6 +65,7 @@ namespace hypha::reference_audition
 
     struct Snapshot
     {
+        std::shared_ptr<const ReferenceWatchMeterReceipt> referenceWatchMeters;
         std::shared_ptr<const ChangeNotes> changeNotes;
         juce::String changeNotesIssue;
         std::uint64_t changeNotesConfigurationGeneration = 0, changeNotesSelectionGeneration = 0;
@@ -88,9 +90,12 @@ namespace hypha::reference_audition
         std::uint64_t matchFailureSerial = 0;  // 失敗と承認の下げ幅を作った・消したときだけ変わる番号
         // 承認して A（POST の出力全体）を下げている量（0 以下）。比較の制御が出す（役の値ではない）。
         double heldAttenuationDb = 0.0;
+        bool watchAReturning = false;
+        bool watchCrossRoleWaiting = false;
         // 窓に一度出した承認の申し出（役と失敗の番号）。窓を開き直しても出し直さない。比較の制御が出す。
         juce::String playbackIdentity; // Worker-published, same complete condition used to revoke audio.
         std::uint64_t selectionGeneration = 0; // 作業スレッドがこの状態を出したときに反映していた選択の世代
+        bool selectionRetargeting = false; // Request owner changed before the worker publication.
         AlignmentMode alignmentMode = AlignmentMode::referenceCue;
         double sourceIntegratedLoudness = 0.0;
         double sourceMaximumTruePeakDbtp = 0.0;
@@ -128,6 +133,12 @@ namespace hypha::reference_audition
         double followOffsetSeconds = 0.0;
         int followOutside = 0;
         double followPositionSeconds = std::numeric_limits<double>::quiet_NaN();  // FOLLOW A：A の位置＋ずらしが指す曲の位置（曲の中だけ。表示用）
+        std::int64_t followHostRateSample = -1; // Matching point in the opened playback copy (host-rate).
+        void setFollowPosition (std::int64_t sample, double rate) noexcept
+        {
+            followHostRateSample = rate == static_cast<double> (hostSampleRateHz) ? sample : -1;
+            followPositionSeconds = static_cast<double> (sample) / rate;
+        }
         // Kirin OS の公開で鳴っていた区間が変わった（1）・曲や区間が無くなった（2）ので A へ戻した。次に鳴らすまで残る。
         int publicationReturn = 0;
         // Kirin OS の新しい公開を読めず前の公開のまま（版の巻き戻し・同じ版の別内容・中身の不正など）。読めたら空。
@@ -140,6 +151,9 @@ namespace hypha::reference_audition
         bool auditionBuffered = false;
         bool auditionOutsideCue = false;
         bool blindEligible = false;
+        bool versionMediaWaiting = false;
+        uint8_t watchVersionMedia = 0, watchVersionContent = 0;
+        uint32_t watchVersionRemainingMs = UINT32_MAX;
         BlindPhase blindPhase = BlindPhase::inactive;
         int activeBlindStimulus = 0;
         int pendingBlindStimulus = 0;
@@ -149,6 +163,7 @@ namespace hypha::reference_audition
         juce::String blindReveal;
         bool blindStimulusOneIsComparison = false;  // 開示の後：1 が比べる側（V、1 曲だけの B）
         bool blindLowerAApprovalRequired = false;
+        std::uint64_t blindCalibrationGeneration = 0;
         double blindRequiredAAttenuationDb = 0.0;
         juce::String presetId;
         juce::String checkId;
@@ -180,16 +195,25 @@ namespace hypha::reference_audition
         bool versionAuto = false; // 選んでいる Version は AUTO が選んだ（AUTO が選び直せる）
         bool separateComparisons = false, versionReady = false, checkReady = false;
         int comparisonSlot = 2, audibleComparisonSlot = 0;
+        int renderedComparisonSlot = 0;  // latest audio block output, not requested selection
         bool versionArmable = false, checkArmable = false;
         // B（REF）。選んだ B SET と曲、その役の状態（referenceSelection）。
         std::shared_ptr<const Snapshot> referenceSelection;
         juce::String selectedSongSetId, selectedSongId;
         bool referenceReady = false, referenceArmable = false;
+        ReferenceStartIntent::View startIntent;
+        ReferenceStartIntent::Id expiredCrossRoleBlindId = 0;
+        int expiredCrossRoleSlot = 0;
+        double expiredCrossRoleWatchAtMs = -1.0;
         PendingAuditionView pendingAudition;
         std::shared_ptr<const RuntimeDetailedMeasurement> detailedMeasurement;
         std::shared_ptr<const VisualTimeline> visualTimeline;
         double visualPositionSeconds = -1.0;
         std::shared_ptr<VisualPreferences> visualPreferences;
+        std::uint64_t offlineRenderEpoch = 0;
+        std::uint64_t referenceSafetyEpoch = 0;
+        std::uint64_t referenceRestoreEpoch = 0;
+        std::uint64_t referenceEditorEpoch = 0; // 0 unless the actual REFERENCE surface is presented.
         AWindowTarget aWindowTarget;  // 今の A の窓のリストの役と世代
         std::vector<std::shared_ptr<const RuntimeProfile>> profiles;
         std::int64_t sourceSampleRateHz = 0;

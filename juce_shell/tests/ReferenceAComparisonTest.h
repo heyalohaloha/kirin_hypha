@@ -2,7 +2,7 @@
 
 // 2026-10-04：符号つきの差では、A が多いのか少ないのかが分かりにくかった。
 // 比べる側との差は A を主語にして言葉で言う（「A 3.7 LESS」、日本語は「Aが3.7少ない」）。符号は付けず、表示の桁で 0 なら
-// 「A SAME AS C」。300% の C と V の 4 帯域の欄は、見出し（CよりA（dB））が主語を言い、名前と差の文を省略せずに
+// 「A SAME AS C」。300% の C と V の 4 帯域の欄は、見出し（A − C（dB））が主語を言い、名前と差の文を省略せずに
 // 収める（両言語）。
 #include "ReferenceCheckPageTest.h"
 #include "../src/HyphaReferenceAComparison.h"
@@ -53,13 +53,13 @@ inline void verifyReferenceAComparison()
                  && japanese ("A 1.1 LU QUIETER") == juce::String (juce::CharPointer_UTF8 ("A\xe3\x81\x8c" "1.1 LU\xe5\xb0\x8f\xe3\x81\x95\xe3\x81\x84"))
                  && japanese ("A 12 pt WIDER") == juce::String (juce::CharPointer_UTF8 ("A\xe3\x81\x8c" "12 pt\xe5\xba\x83\xe3\x81\x84"))
                  && japanese ("A SAME AS C") == juce::String (juce::CharPointer_UTF8 ("A\xe3\x81\xaf" "C\xe3\x81\xa8\xe5\x90\x8c\xe3\x81\x98"))
-                 && japanese ("A VS C (dB)") != "A VS C (dB)" && japanese ("A VS V (dB)") != "A VS V (dB)"
+                 && japanese ("A - C (dB)") != "A - C (dB)" && japanese ("A - V (dB)") != "A - V (dB)"
                  && japanese ("A 0.4 dB LARGER") != "A 0.4 dB LARGER" && japanese ("A 0.4 dB SMALLER") != "A 0.4 dB SMALLER"
                  && japanese ("A 1.5 dB HIGHER") != "A 1.5 dB HIGHER" && japanese ("A 1.1 LU LOUDER") != "A 1.1 LU LOUDER"
                  && japanese ("A 12 pt NARROWER") != "A 12 pt NARROWER",
              "the difference reads in Japanese (A\u304c3.7\u5c11\u306a\u3044 / A\u306fC\u3068\u540c\u3058)");
 
-    // 4 帯域の欄（見出し「CよりA（dB）」が主語）：「3.7 LESS」（「3.7少ない」）、0 なら「SAME」（「差なし」）。
+    // 4 帯域の欄（見出し「A − C（dB）」が主語）：「3.7 LESS」（「3.7少ない」）、0 なら「SAME」（「差なし」）。
     using reference_ui::compareBand;
     require (compareBand ({ 0.0, 3.74 }).text == "3.7 LESS" && compareBand ({ 0.0, 3.74 }).number == "3.7"
                  && compareBand ({ 6.25, 0.0 }).text == "6.3 MORE" && compareBand ({ 0.04, 0.0 }).text == "SAME"
@@ -72,12 +72,12 @@ inline void verifyReferenceAComparison()
              "a band cell reads in Japanese (3.7\u5c11\u306a\u3044 / \u5dee\u306a\u3057), and the A sentence keeps its subject");
 
     // 指標の欄（INTEGRATED LOUDNESS・MAXIMUM TRUE PEAK、200% 以下の LUFS-I・MAX TP）の差の列の見出しと下の段。
-    require (japanese ("A VS C") == juce::String (juce::CharPointer_UTF8 ("C\xe3\x82\x88\xe3\x82\x8a" "A"))
-                 && japanese ("A VS C  LUFS-I") == juce::String (juce::CharPointer_UTF8 ("C\xe3\x82\x88\xe3\x82\x8a" "A LUFS-I"))
-                 && japanese ("A VS C (dB)") == juce::String (juce::CharPointer_UTF8 ("C\xe3\x82\x88\xe3\x82\x8a" "A\xef\xbc\x88" "dB\xef\xbc\x89"))
+    require (japanese ("A - C") == juce::String::fromUTF8 (u8"A − C")
+                 && japanese ("A - C  LUFS-I") == juce::String::fromUTF8 (u8"A − C　LUFS-I")
+                 && japanese ("A - C (dB)") == juce::String::fromUTF8 (u8"A − C（dB）")
                  && japanese ("LU QUIETER") == juce::String (juce::CharPointer_UTF8 ("LU\xe5\xb0\x8f\xe3\x81\x95\xe3\x81\x84"))
                  && japanese ("LU LOUDER") != "LU LOUDER" && japanese ("dB HIGHER") != "dB HIGHER" && japanese ("dB LOWER") != "dB LOWER",
-             "the metric difference reads CyoriA / 1.2 / LU smaller in Japanese");
+             "the metric difference reads A minus C / 1.2 / LU smaller in Japanese");
 
     // 300% の C の画面：4 帯域の 1 段は、名前と大きな差の文を省略せずに収める（両言語）。幅は図と同じ。
     auto state = named ("ready");
@@ -105,9 +105,9 @@ inline void verifyReferenceAComparison()
         const i18n::ScopedLanguage shown (language);
         const auto where = juce::String (language == i18n::Language::japanese ? " (Japanese)" : " (English)");
         require (reference_ui::bandSummaryFits (rowWidth, context), "the four band names and their differences fit on one line at 300%" + where);
-        // V の欄は 2 行（名前の下に差の文）。見出し「VよりA（dB）」の残りを等分する。
+        // V の欄は 2 行（名前の下に差の文）。見出し「A − V（dB）」の残りを等分する。
         const auto words = labelFont (context, typography::TextRole::unit, typography::Composition::information);
-        const auto inner = (rowWidth - static_cast<int> (std::ceil (text_style::shownWidth (words, "A VS V (dB)"))) - 10 - 6 * 3) / 4 - 16;
+        const auto inner = (rowWidth - static_cast<int> (std::ceil (text_style::shownWidth (words, "A - V (dB)"))) - 10 - 6 * 3) / 4 - 16;
         for (const auto* name : { "LOW 20-250", "LOW-MID 250-2k", "MID 2k-8k", "HIGH 8k-20k" })
             require (text_style::shownWidth (words, name) <= static_cast<float> (inner)
                          && reference_ui::aComparisonWidth (compareBand ({ 0.0, 24.5 }), context) <= static_cast<float> (inner),

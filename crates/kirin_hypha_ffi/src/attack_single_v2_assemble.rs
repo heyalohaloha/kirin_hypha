@@ -3,6 +3,7 @@ use super::*;
 use crate::attack_snapshot_classify::{
     classify_all_lanes, classify_band_lanes, AllSideEvidence, BandSideEvidence,
 };
+use kirin_measure::attack_perception::band::{envelope_sample, ATTACK_BAND_HEAD_POINTS};
 use kirin_measure::attack_runtime::single::{AttackSingleReason, AttackSingleSnapshot};
 use kirin_measure::attack_runtime::snapshot::{
     AttackBandObservation, AttackFinish, AttackSourceEvidence,
@@ -149,13 +150,18 @@ pub(super) fn assemble(
             &mut snapshot.post_valid,
         );
         for at in 0..160 {
-            let rate = i64::from(request.local_source.sample_rate);
-            let sample = if at < 96 {
-                request.event.event_sample - rate * 20 / 1000
-                    + rate * 60 / 1000 * (2 * at as i64 + 1) / 192
+            let head = at < ATTACK_BAND_HEAD_POINTS;
+            let index = if head {
+                at
             } else {
-                request.event.event_sample + rate * 300 / 1000 * (2 * (at - 96) as i64 + 1) / 128
+                at - ATTACK_BAND_HEAD_POINTS
             };
+            let sample = envelope_sample(
+                request.local_source.sample_rate,
+                request.event.event_sample,
+                head,
+                index,
+            );
             let supports = proof.is_some_and(|proof| {
                 proof.validates_span(
                     band,

@@ -26,12 +26,11 @@ use analysis_commands::AnalysisCommands;
 mod analysis_selection;
 use analysis_selection::AnalysisSelection;
 
-#[path = "spectrum_runtime_assemblers.rs"]
-mod assemblers;
 #[cfg(test)]
 use crate::perceptual::PerceptualFrame;
 #[cfg(test)]
 use crate::spectrum::{SpectrumAnalyzer, SpectrumFrame};
+use crate::spectrum_runtime_assemblers as assemblers;
 #[cfg(test)]
 use assemblers::SpectrumAssembler;
 
@@ -43,6 +42,8 @@ mod worker;
 
 #[path = "spectrum_runtime_ingress.rs"]
 mod ingress;
+#[path = "spectrum_runtime_low_segment.rs"]
+mod low_segment;
 #[path = "spectrum_runtime_state.rs"]
 mod state;
 pub use ingress::{SpectrumClockKind, SpectrumInputClock};
@@ -50,6 +51,10 @@ use state::StampedSnapshot;
 pub use state::{
     PerceptualHistory, SpectrumHistory, SpectrumRuntimeStats, PERCEPTUAL_HISTORY_CAPACITY,
     SPECTRUM_HISTORY_CAPACITY,
+};
+pub(crate) use state::{
+    SnapshotIdentity, SpectrumHistoryRead, SpectrumLapOrigin, WatchSpectrumFrames,
+    WatchSpectrumProof,
 };
 
 // Two time-normalized apertures cover worker scheduling jitter. The ring exists even while hidden,
@@ -84,6 +89,10 @@ pub struct SpectrumRuntime {
     selection_update: Mutex<()>,
     spectrum_scope_edge: AtomicU64,
     spectrum_window_short: AtomicBool,
+    low_segment: AtomicU64,
+    spectrum_transport_lap: AtomicU64,
+    spectrum_lap_origin_epoch: AtomicU64,
+    low_history_continuity: AtomicU64,
     analysis_commands: AnalysisCommands,
     requested_perceptual_state_epoch: AtomicI64,
     applied_selection: AtomicU64,
@@ -146,6 +155,10 @@ impl SpectrumRuntime {
             analysis_commands: AnalysisCommands::new(initial_selection.generation),
             spectrum_scope_edge: AtomicU64::new(0),
             spectrum_window_short: AtomicBool::new(false),
+            low_segment: AtomicU64::new(0),
+            spectrum_transport_lap: AtomicU64::new(0),
+            spectrum_lap_origin_epoch: AtomicU64::new(0),
+            low_history_continuity: AtomicU64::new(0),
             requested_perceptual_state_epoch: AtomicI64::new(NO_PRESENTATION_POSITION),
             applied_selection: AtomicU64::new(0),
             stream_generation: AtomicU64::new(1),

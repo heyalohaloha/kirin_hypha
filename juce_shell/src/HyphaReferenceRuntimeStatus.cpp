@@ -19,17 +19,22 @@ RuntimeStatus runtimeStatus (const reference_audition::Snapshot& runtime, const 
         : runtime.bSelected ? selected->auditionPages : runtime.auditionPages;
     if (runtime.blindPhase == hypha::reference_audition::BlindPhase::invalidated)
         result.status = runtime.blindRequiredAAttenuationDb > 0.0
-            ? "BLIND STOPPED / A HELD -"
+            ? "BLIND STOPPED / A STAYS AT -"
                 + juce::String (runtime.blindRequiredAAttenuationDb, 1)
-                + " dB / RETURN A EXPLICITLY"
-            : "BLIND STOPPED / RETURN A EXPLICITLY";
+                + " dB / PRESS RETURN TO RESTORE A"
+            : "BLIND STOPPED / PRESS RETURN TO RESTORE A";
     else if (pages == reference_audition::AuditionPageState::sourceUnavailable)
         result.status = stageLine (runtime_view::slotStep (
             blindListening && runtime.versionSelection ? *runtime.versionSelection : *selected, true), runtime.comparisonSlot);
-    else if (runtime.blindPhase == hypha::reference_audition::BlindPhase::active && !runtime.transportPlaying)
+    else if (runtime.blindPhase == hypha::reference_audition::BlindPhase::active
+        && state.playbackWait == PlaybackWait::postBypassed)
+        result.status = juce::String::fromUTF8 (u8"POST BYPASSED — ENABLE POST TO COMPARE");
+    else if (runtime.blindPhase == hypha::reference_audition::BlindPhase::active && state.blindPaused)
         result.status = "PAUSED / PLAY TO RESUME BLIND";
     else if (runtime.blindPhase == hypha::reference_audition::BlindPhase::active
-        && runtime.activeBlindStimulus == 0)
+        && state.playbackWait != PlaybackWait::unknown)
+        result.status = playbackWaitText (state.playbackWait);
+    else if (runtime.blindPhase == hypha::reference_audition::BlindPhase::active && state.blindOutsideSong)
         result.status = "PLAY WITHIN THE SONG / A REMAINS LIVE";
     else if (runtime.blindPhase == hypha::reference_audition::BlindPhase::starting)
         result.status = "BLIND / WAITING FOR FIRST AUDIBLE BLOCK";
@@ -57,8 +62,11 @@ RuntimeStatus runtimeStatus (const reference_audition::Snapshot& runtime, const 
     else if (runtime.bSelected && selected->sourceStorageNotice.isNotEmpty())
         result.status = selected->sourceStorageNotice == "reference_source_cache_full"
             ? "LOW DISK SPACE / REFERENCE AVAILABLE" : "TEMPORARY STORAGE UNAVAILABLE / REFERENCE AVAILABLE";
+    else if (runtime.bSelected && state.playbackWait != PlaybackWait::unknown)
+        result.status = playbackWaitText (state.playbackWait);
     else if (runtime.bSelected)
-        result.status = selected->auditionBuffered
+        // A prefetched page is not proof the selected role reached the output.
+        result.status = state.audibleHeard
             ? juce::String (hypha::reference_ui::roleLetter (runtime.audibleComparisonSlot)) + " AUDITION / PRE DELTA PAUSED"
             : "LOADING " + juce::String (hypha::reference_ui::roleLetter (runtime.audibleComparisonSlot))
                 + " AT PLAYHEAD / KEEP PLAYING";
@@ -73,7 +81,8 @@ RuntimeStatus runtimeStatus (const reference_audition::Snapshot& runtime, const 
             : runtime.auditionOutsideCue ? "OUTSIDE " + juce::String (hypha::reference_ui::roleLetter (runtime.comparisonSlot))
                 + " CUE / MOVE OR CHOOSE LONGER CUE"
             : state.aAvailable ? "LOADING " + juce::String (hypha::reference_ui::roleLetter (runtime.comparisonSlot))
-                + " AT PLAYHEAD / KEEP PLAYING" : "PLAY A TO AUDITION";
+                + " AT PLAYHEAD / KEEP PLAYING"
+            : state.playbackWait == PlaybackWait::unknown ? "PLAY A TO AUDITION" : playbackWaitText (state.playbackWait);
     else if (runtime.rejectionCode == "reference_selection_unavailable")
         result.status = "SAVED CHOICE UNAVAILABLE / CHOOSE AGAIN";
     else if (runtime.state == Runtime::verifying)
@@ -96,13 +105,13 @@ RuntimeStatus runtimeStatus (const reference_audition::Snapshot& runtime, const 
     if (runtime.presetSelectionStatus == "pending")
     {
         result.request = true;
-        result.status = "KIRIN OS PREPARING CHECK PRESET / A REMAINS LIVE";
+        result.status = "KIRIN OS PREPARING CHECK SET / A REMAINS LIVE";
         act (ActionKind::none, {});
     }
     else if (runtime.presetSelectionStatus == "prepared")
     {
         result.request = true;
-        result.status = "CHECK PRESET READY / A REMAINS LIVE";
+        result.status = "CHECK SET READY / A REMAINS LIVE";
         act (ActionKind::none, {});
     }
     else if (runtime.presetSelectionStatus == "timed_out")
@@ -134,7 +143,7 @@ RuntimeStatus runtimeStatus (const reference_audition::Snapshot& runtime, const 
              || runtime.presetSelectionStatus == "publication_failed")
     {
         result.request = true;
-        result.status = "CHECK PRESET NOT REFRESHED / A REMAINS LIVE";
+        result.status = "CHECK SET NOT REFRESHED / A REMAINS LIVE";
         act (ActionKind::retryPresetPreparation, "RETRY PREPARATION");
     }
     else if (runtime.presetSelectionStatus == "work_unavailable"
@@ -234,6 +243,11 @@ RuntimeStatus runtimeStatus (const reference_audition::Snapshot& runtime, const 
     }
     else if (hypha::reference_ui::opensKirinOsPreset (runtime))
         act (ActionKind::openReference, "OPEN REFERENCE");
+    // Kirin OS request progress is independent of the DAW's audio. Keep
+    // its action and reason, but do not promise A is playing after a stop.
+    if (result.request && state.playbackWait != PlaybackWait::unknown
+        && result.status.endsWith (" / A REMAINS LIVE"))
+        result.status = result.status.dropLastCharacters (juce::String (" / A REMAINS LIVE").length());
     return result;
 }
 }

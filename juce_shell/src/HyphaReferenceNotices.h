@@ -15,6 +15,8 @@ inline juce::String roleUnavailable (int slot, SourceStep step, reference_auditi
 {
     if (const auto text = runtime_view::matchFailureText (failure); text.isNotEmpty()) return text;
     const juce::String letter (roleLetter (slot));
+    if (slot == 1 && rejectionCode == "reference_reattach_choose_source")
+        return letter + ": " + stepText (SourceStep::reattachChooseSource);
     if (step == SourceStep::attention && rejectionCode.isNotEmpty())  // 文の無い理由はコードで言う（2026-10-18）
         return letter + ": " + juce::String ("Not usable in Hypha (%1)").replace ("%1", rejectionCode);
     return step == SourceStep::ready ? letter + " could not switch at this playhead. A remains live; retry when " + letter + " is ready."
@@ -24,7 +26,7 @@ inline juce::String roleUnavailable (int slot, SourceStep step, reference_auditi
 // 申し出のボタンの文。足りない量は状態の行が言う。
 inline juce::String lowerAOfferAction (double neededAttenuationDb)
 {
-    return "LOWER A " + juce::String (-neededAttenuationDb, 1) + " DB";
+    return "LOWER A " + juce::String (-neededAttenuationDb, 1) + " dB";
 }
 
 // Kirin OS の項目を外した：最初の名前と数、なぜ（名前の字）と直し方（Kirin OS で名前を直す。ほかは準備し直す）。
@@ -45,16 +47,4 @@ inline juce::String librarySkipped (const std::vector<reference_audition::Runtim
                  : name + " and " + more + " more were not read. Prepare them again in Kirin OS.";
 }
 
-// 300% 未満で C を押して、その画面を開いた。
-inline juce::String pageOpened (int slot, bool playable)
-{
-    const juce::String letter (roleLetter (slot));
-    return playable ? letter + " opened at 300%. Press " + letter + " to listen." : letter + " opened at 300%.";
-}
-
-// C を押して広げた窓が元に戻ったときは、今の事実と次の手を言う。
-inline juce::String roomRequired()
-{
-    return "C opens at 300%. Choose 300% from the size menu.";
-}
 }

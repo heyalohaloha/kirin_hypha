@@ -76,25 +76,53 @@ bool KirinHyphaProcessorBase::automaticPairNeedsService() const
         && persistPairProjectHash.isEmpty() && pairStatus() == KIRIN_PAIR_STATUS_UNPAIRED;
 }
 
-bool KirinHyphaProcessorBase::tryAutomaticPair (const KirinPairPreview* preview,
-                                                 const KirinPairPreviewValue& observed)
+KirinPairCandidateResult KirinHyphaProcessorBase::tryAutomaticPair (const KirinPairPreview* preview,
+                                                 const KirinPairPreviewValue& observed,
+                                                 bool* manualTrackChoice)
 {
-    if (! automaticPairNeedsService()) return false;
-    bool changed = false;
+    if (manualTrackChoice) *manualTrackChoice = false;
+    if (! automaticPairNeedsService()) return KIRIN_PAIR_CANDIDATE_REJECTED;
+    // REAPER's host API is message-thread only; never call it under the pairing or FFI locks.
+    using hypha::live_compare::AutomaticPairTrack;
+    const auto observedId = juce::String::fromUTF8 (observed.candidate.instance_id);
+    const auto track = nativeHostContext.reaper.automaticPairTrackFor (observedId);
+    bool rememberedOther = false;
     {
         const juce::ScopedLock pairLock (automaticPair.lock);
+        if (track == AutomaticPairTrack::different) automaticPair.differentTrackId = observedId;
+        else if (track == AutomaticPairTrack::same && automaticPair.differentTrackId == observedId)
+            automaticPair.differentTrackId.clear();
+        rememberedOther = track == AutomaticPairTrack::unknown && automaticPair.differentTrackId == observedId;
+    }
+    if (hypha::live_compare::deferAutomaticPair (track) || rememberedOther)
+    {
+        if (manualTrackChoice) *manualTrackChoice = true;
+        return KIRIN_PAIR_CANDIDATE_REJECTED;
+    }
+    auto result = KIRIN_PAIR_CANDIDATE_REJECTED;
+    {
+        const juce::ScopedLock pairLock (automaticPair.lock);
+        if (automaticPair.failedManualId.isNotEmpty()
+            && automaticPair.failedManualId != juce::String::fromUTF8 (observed.candidate.instance_id))
+            return KIRIN_PAIR_CANDIDATE_REJECTED;
         const auto eligible = [this] { return automaticPairNeedsService(); };
         KirinPairPreviewValue current {};
         if (! eligible() || ! preview || ! pairPreviewMatches (preview)
             || ! kirin_hypha_pair_preview_poll (preview, &current) || ! current.complete
             || ! current.has_single || current.generation != observed.generation
             || juce::String::fromUTF8 (current.candidate.instance_id)
-                != juce::String::fromUTF8 (observed.candidate.instance_id)) return false;
+                != juce::String::fromUTF8 (observed.candidate.instance_id)) return KIRIN_PAIR_CANDIDATE_REJECTED;
+        struct CommitBudget
+        {
+            bool owned = kirin_hypha_auto_pair_commit_begin();
+            ~CommitBudget() { if (owned) kirin_hypha_auto_pair_commit_end(); }
+        } budget;
+        if (! budget.owned) return KIRIN_PAIR_CANDIDATE_REJECTED;
         // Re-read the menu's candidate and claim lists immediately before exact selection.
         const auto candidates = enumeratePreCandidates();
-        if (candidates.size() >= 32) return false; // The fixed FFI buffer may be truncated.
+        if (! kirin_hypha_auto_pair_commit_allowed() || candidates.size() >= 32) return KIRIN_PAIR_CANDIDATE_REJECTED; // The fixed FFI buffer may be truncated.
         const auto claims = enumeratePostPairClaims();
-        if (claims.size() >= 32) return false;
+        if (! kirin_hypha_auto_pair_commit_allowed() || claims.size() >= 32) return KIRIN_PAIR_CANDIDATE_REJECTED;
         const auto ownId = instanceId();
         const auto id = juce::String::fromUTF8 (current.candidate.instance_id);
         int available = 0;
@@ -114,12 +142,13 @@ bool KirinHyphaProcessorBase::tryAutomaticPair (const KirinPairPreview* preview,
         if (available != 1 || ! sameCandidate || ! pairPreviewMatches (preview)
             || ! kirin_hypha_pair_preview_poll (preview, &confirmed) || ! confirmed.complete
             || ! confirmed.has_single || confirmed.generation != current.generation
-            || juce::String::fromUTF8 (confirmed.candidate.instance_id) != id || ! eligible()) return false;
-        changed = applyPairCandidate (id, juce::String::fromUTF8 (current.candidate.name));
-        if (changed) automaticPair.inhibited.store (true, std::memory_order_release);
+            || juce::String::fromUTF8 (confirmed.candidate.instance_id) != id || ! eligible()) return KIRIN_PAIR_CANDIDATE_REJECTED;
+        if (! kirin_hypha_auto_pair_commit_allowed()) return KIRIN_PAIR_CANDIDATE_REJECTED;
+        result = applyPairCandidate (id, juce::String::fromUTF8 (current.candidate.name), true);
+        if (result == KIRIN_PAIR_CANDIDATE_SELECTED) automaticPair.inhibited.store (true, std::memory_order_release);
     }
-    if (changed) updateHostDisplay (ChangeDetails {}.withNonParameterStateChanged (true));
-    return changed;
+    if (result == KIRIN_PAIR_CANDIDATE_SELECTED) updateHostDisplay (ChangeDetails {}.withNonParameterStateChanged (true));
+    return result;
 }
 
 void KirinHyphaProcessorBase::clearPairCandidate()
@@ -127,6 +156,7 @@ void KirinHyphaProcessorBase::clearPairCandidate()
     automaticPair.inhibited.store (true, std::memory_order_release);
     {
         const juce::ScopedLock pairLock (automaticPair.lock);
+        automaticPair.failedManualId.clear();
         automaticPair.disconnected.store (true, std::memory_order_release);
         invalidateLiveComparePair();
         {

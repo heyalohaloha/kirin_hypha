@@ -18,13 +18,15 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_layout(crate::channel_layout::ChannelLayout::stereo())
+    }
+
+    fn with_layout(layout: crate::channel_layout::ChannelLayout) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let pre_json = temp.path().join("pre").join("pre.json");
         crate::atomic_file::write_bytes_atomic(&pre_json, b"{}").unwrap();
-        let pre_runtime =
-            SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
-        let post_runtime =
-            SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
+        let pre_runtime = SpectrumRuntime::new(48_000, layout);
+        let post_runtime = SpectrumRuntime::new(48_000, layout);
         let pre = SpectrumCoordinator::new(48_000, Arc::clone(&pre_runtime));
         let post = SpectrumCoordinator::new(48_000, Arc::clone(&post_runtime));
         let clock = super::clock::TestClock::new();
@@ -87,15 +89,28 @@ fn feed_level(
     clock: impl Fn(i64) -> SpectrumInputClock,
     amplitude: f32,
 ) {
-    for position in (0..10_240).step_by(256) {
+    feed_positioned(runtime, 0, 10_240, clock, amplitude);
+}
+
+fn feed_positioned(
+    runtime: &SpectrumRuntime,
+    start: i64,
+    samples: i64,
+    clock: impl Fn(i64) -> SpectrumInputClock,
+    amplitude: f32,
+) {
+    assert!(samples >= 256 && samples % 256 == 0);
+    let end = start + samples;
+    let channels = runtime.num_channels();
+    for position in (start..end).step_by(256) {
         let samples = (position..position + 256)
             .flat_map(|index| {
                 let sample = (std::f32::consts::TAU * 1_000.0 * index as f32 / 48_000.0).sin();
-                [sample * amplitude, sample * amplitude]
+                std::iter::repeat_n(sample * amplitude, channels)
             })
             .collect::<Vec<_>>();
         assert!(
-            runtime.push_block_from_audio_with_clock(&samples, 2, Some(clock(position))),
+            runtime.push_block_from_audio_with_clock(&samples, channels, Some(clock(position))),
             "input refused at {position}: {:?}",
             runtime.stats()
         );
@@ -104,9 +119,10 @@ fn feed_level(
     let history = runtime.try_history();
     assert!(
         history.is_some_and(|history| {
-            history
-                .newest()
-                .is_some_and(|frame| frame.presentation_end_samples >= 9_600)
+            history.newest().is_some_and(|frame| {
+                let hop = i64::from(frame.sample_rate / crate::spectrum::SPECTRUM_PRESENTATION_HZ);
+                frame.presentation_end_samples >= end.div_euclid(hop) * hop
+            })
         }),
         "actual Spectrum worker failed to publish after completing every input"
     );
@@ -138,6 +154,21 @@ fn local_post_keeps_absolute_spectrum_and_immediately_retires_an_old_delta_lease
         &fixture.post_runtime,
         SpectrumInputClock::LegacyPresentation,
     );
+    assert!(fixture.post.post_tick("post", Some(fixture.target.clone())));
+    // A retired PRE window is not the new presentation occurrence. Deliver
+    // any replacement request before the independently completed windows.
+    fixture.renew_request();
+    assert!(fixture.pre.pre_tick("pre", &fixture.target.instance_dir));
+    for runtime in [&fixture.pre_runtime, &fixture.post_runtime] {
+        feed_positioned(
+            runtime,
+            10_240,
+            10_240,
+            SpectrumInputClock::LegacyPresentation,
+            1.0,
+        );
+    }
+    assert!(fixture.pre.pre_tick("pre", &fixture.target.instance_dir));
     assert!(fixture.post.post_tick("post", Some(fixture.target.clone())));
     assert!(fixture.post.try_view().unwrap().difference.is_some());
 }
@@ -244,7 +275,7 @@ fn known_clock_cutover_replaces_same_endpoint_pre_bytes_and_post_delta_timeline(
             .fold(f32::NEG_INFINITY, f32::max)
     };
     assert!((peak(&old.history) - peak(&new.history) - 6.0206).abs() < 0.1);
-    for (source, latency, amplitude, expected) in [
+    for (index, (source, latency, amplitude, expected)) in [
         (crate::PresentationLatencySource::Vst3, 2_048, 0.25, -6.0206),
         (
             crate::PresentationLatencySource::Vst3,
@@ -258,7 +289,16 @@ fn known_clock_cutover_replaces_same_endpoint_pre_bytes_and_post_delta_timeline(
             0.0625,
             -18.0618,
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if index != 0 {
+            // The first PRE observation was published above. Each subsequent
+            // source/latency cutover needs a newly acquired PRE observation.
+            feed_level(&fixture.pre_runtime, |p| known(p, source, latency), 0.5);
+            assert!(fixture.pre.pre_tick("pre", &fixture.target.instance_dir));
+        }
         feed_level(
             &fixture.post_runtime,
             |p| known(p, source, latency),
@@ -282,13 +322,9 @@ fn known_clock_cutover_replaces_same_endpoint_pre_bytes_and_post_delta_timeline(
             .unwrap()
             .0;
         assert!((difference.raw_db[strongest] - expected).abs() < 0.1);
-        assert!(view
-            .spectrum_timeline
-            .frames()
-            .all(
-                |frame| (frame.post_dbfs[strongest] - frame.pre_dbfs[strongest] - expected).abs()
-                    < 0.1
-            ));
+        assert!(view.spectrum_timeline.frames().all(|frame| {
+            (frame.post_dbfs[strongest] - frame.pre_dbfs[strongest] - expected).abs() < 0.1
+        }));
     }
 }
 
@@ -361,11 +397,10 @@ fn cloned_view_cannot_borrow_a_concurrently_published_new_clock_revision() {
     let retired = fixture
         .post
         .try_view_after_clone(|| {
-            feed_level(
-                &fixture.post_runtime,
-                |p| known(p, crate::PresentationLatencySource::Vst3, 2_048),
-                0.5,
-            );
+            let new_clock = |p| known(p, crate::PresentationLatencySource::Vst3, 2_048);
+            feed_level(&fixture.pre_runtime, new_clock, 1.0);
+            assert!(fixture.pre.pre_tick("pre", &fixture.target.instance_dir));
+            feed_level(&fixture.post_runtime, new_clock, 0.5);
             assert!(fixture.post.post_tick("post", Some(fixture.target.clone())));
             assert!(fixture.post.try_view().unwrap().difference.is_some());
         })
@@ -425,3 +460,6 @@ mod content_clock_tests;
 
 #[path = "spectrum_exchange_injected_clock_tests.rs"]
 mod injected_clock_tests;
+
+#[path = "spectrum_exchange_history_contention_tests.rs"]
+mod history_contention_tests;

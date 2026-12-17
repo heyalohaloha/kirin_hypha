@@ -16,10 +16,11 @@
 #include "EditorResizeGripCheck.h"
 #include "ObservatoryHelpLineCheck.h"
 #include "ReferenceStatusPlacementCheck.h"
-#include "TestProcessorStorage.h"
 #include "SpectrumLowScopeContract.h"
 #include "HeaderReferenceExitTest.h"
 #include "LuProcessorEditorTest.h"
+#include "WatchTransientEditorProbe.h"
+#include "WatchTransientLinkedProbe.h"
 #include <thread>
 #include <chrono>
 #include <cstdlib>
@@ -29,8 +30,7 @@
 #if JUCE_MAC
 void initialiseBlindProductHostApplication();
 #endif
-namespace {
-using Processor = KirinHyphaProcessorBase;
+namespace { using Processor = KirinHyphaProcessorBase;
 static_assert (std::is_same_v<decltype (&Processor::selectReferenceB), bool (Processor::*)()>);
 static_assert (std::is_same_v<decltype (&Processor::selectReferenceC), bool (Processor::*)()>);
 using Domain = hypha::observatory::Domain;
@@ -382,7 +382,6 @@ private:
     bool pre = false;
 };
 }
-
 // TIME's tab row: one rectangle per tab decides what is drawn, what a pointer hits and what
 // accessibility reports, at every size and whether or not HISTORY's range / scale controls
 // narrow the row. A press on the right part of SHARP must never land on LIVE.
@@ -472,6 +471,7 @@ int main (int argc, char** argv)
     hypha::i18n::holdLanguage (true);
     if (argc > 1 && juce::String (argv[1]) == "--keep-tail-timeout-only") { hypha::tests::editor_product::verifyWaitingRequests(); return EXIT_SUCCESS; } if (argc > 1 && juce::String (argv[1]) == "--header-reference-only") { hypha::tests::editor_product::verifyHeaderReferenceExitProduct (sandbox.directory()); return EXIT_SUCCESS; }
     if (argc > 1 && juce::String (argv[1]) == "--automatic-notice-only") return hypha::tests::editor_product::runAutomaticNoticeDelivery(); if (argc > 1 && juce::String (argv[1]) == "--reference-compact-notice-only") { hypha::tests::editor_product::verifyCompactReferenceNotices(); return EXIT_SUCCESS; }
+    if (argc > 1 && juce::String (argv[1]) == "--reference-room-size-only") { hypha::tests::editor_product::verifyReferenceRoomSize(); hypha::tests::editor_product::verifyReferenceHostShrinkNotice(); return EXIT_SUCCESS; }
     if (argc > 1 && juce::String (argv[1]) == "--shell-repairs-only")
     {
         verifyEditorShellRepairs();
@@ -479,7 +479,7 @@ int main (int argc, char** argv)
         return EXIT_SUCCESS;
     }
     if (argc > 1 && juce::String (argv[1]) == "--lu-processor-only") { hypha::tests::editor_product::verifyLuProcessorEditor (sandbox.directory()); return EXIT_SUCCESS; }
-    if (std::getenv ("KIRIN_HYPHA_DISPLAY_SETTINGS_ONLY") != nullptr) { verifyDisplaySettingsProduct(); return EXIT_SUCCESS; }
+    if (std::getenv ("KIRIN_HYPHA_DISPLAY_SETTINGS_ONLY") != nullptr) { verifyDisplaySettingsProduct(); return EXIT_SUCCESS; } if (argc > 1 && juce::String (argv[1]) == "--watch-transient-only") { hypha::tests::editor_product::verifyWatchTransientEditor (sandbox.directory()); hypha::tests::watch_linked_product::verifyIfMac(); return EXIT_SUCCESS; }
     verifyVuTapProduct(); hypha::tests::editor_product::verifySpaceLiveProduct(); verifyRecordBodyOwnership(); hypha::tests::editor_product::verifyAutomaticNoticeDelivery(); hypha::tests::editor_product::verifyCompactReferenceNotices();
     hypha::tests::editor_product::verifyHiddenAutoStops();
     hypha::tests::editor_product::verifyLiveInputThroughMusicalRests();

@@ -2,6 +2,14 @@
 #include "HyphaAnalysisUiText.h"
 #include "HyphaAnalysisFfiAdapter.h"
 
+// Local curves belong to the measurement engine. Watch requests and in-flight
+// polls still use the stricter per-prepare stamp, including block-size changes.
+std::uint64_t KirinHyphaProcessorBase::analysisDisplayGeneration() const
+{
+    const juce::ScopedLock lock (handleLock);
+    return hyphaHandle != nullptr && ! measurementFormatHeld() ? analysisApplication.generation() : 0;
+}
+
 void KirinHyphaProcessorBase::normalizeSpectrumSelectionForInputChannels (int channels) noexcept
 {
     if (role != Role::Post || channels == 2)
@@ -12,15 +20,14 @@ void KirinHyphaProcessorBase::normalizeSpectrumSelectionForInputChannels (int ch
         analysisApplication.requestChanged();
         return;
     }
-    if (preferredSpectrumChannelMode.load (std::memory_order_acquire)
-            == KIRIN_SPECTRUM_CHANNEL_SIDE)
-        preferredSpectrumChannelMode.store (
-            KIRIN_SPECTRUM_CHANNEL_LR, std::memory_order_release);
-    if (preferredSpectrumDisplaySelection.load (std::memory_order_acquire)
-            == KIRIN_SPECTRUM_SELECTION_MID_SIDE)
-        preferredSpectrumDisplaySelection.store (
-            preferredSpectrumChannelMode.load (std::memory_order_acquire),
-            std::memory_order_release);
+    const auto displayed = preferredSpectrumDisplaySelection.load (std::memory_order_acquire);
+    const bool stereoSelection = displayed == KIRIN_SPECTRUM_CHANNEL_SIDE
+                              || displayed == KIRIN_SPECTRUM_SELECTION_MID_SIDE;
+    if (stereoSelection || preferredSpectrumChannelMode.load (std::memory_order_acquire)
+                              == KIRIN_SPECTRUM_CHANNEL_SIDE)
+        preferredSpectrumChannelMode.store (KIRIN_SPECTRUM_CHANNEL_LR, std::memory_order_release);
+    if (stereoSelection)
+        preferredSpectrumDisplaySelection.store (KIRIN_SPECTRUM_CHANNEL_LR, std::memory_order_release);
 
     auto demand = requestedAnalysisDemand();
     if (demand.kind == hypha::analysis::Kind::midSideSpectrum)
@@ -31,7 +38,8 @@ void KirinHyphaProcessorBase::normalizeSpectrumSelectionForInputChannels (int ch
         analysisApplication.requestChanged();
     }
     else if (hypha::analysis::usesChannelMode (demand.kind)
-             && demand.channelMode == KIRIN_SPECTRUM_CHANNEL_SIDE)
+             && (demand.channelMode == KIRIN_SPECTRUM_CHANNEL_SIDE
+                 || (stereoSelection && demand.kind == hypha::analysis::Kind::spectrum)))
     {
         demand.channelMode = KIRIN_SPECTRUM_CHANNEL_LR;
         analysisDemandOwner.replaceCurrentRequest (demand);
@@ -247,8 +255,30 @@ bool KirinHyphaProcessorBase::attackStats (KirinAttackStats& out) const
 bool KirinHyphaProcessorBase::pollPsb (KirinPsbView& out) const
 {
     const juce::ScopedLock sl (handleLock);
-    return role == Role::Post && hyphaHandle != nullptr
-        && kirin_hypha_poll_psb (hyphaHandle, &out);
+    return role == Role::Post && hyphaHandle != nullptr && kirin_hypha_poll_psb (hyphaHandle, &out);
+}
+
+bool KirinHyphaProcessorBase::canShareLiveAnalysisWatch() const noexcept
+{
+    const auto channels = getTotalNumInputChannels();
+    return role == Role::Post && (channels == 1 || channels == 2) && heartbeatLive()
+        && hostTransportReport() == HostTransportReport::playing && ! liveCompare.authority.restoring()
+        && ! candidateMeasurementIsolated() && (bypassParam == nullptr || ! bypassParam->get())
+        && ! isNonRealtime() && ! isHostRecording() && ! formatChangeHeld.load (std::memory_order_acquire);
+}
+
+void KirinHyphaProcessorBase::stageWatchPsb (uint64_t window, const KirinPsbView* shown, bool busyWhileShown,
+                                            uint64_t authority, uint64_t format) const
+{
+    if (role != Role::Post || window == 0 || watchWindows.selectedId() != window) return;
+    const juce::ScopedTryLock sl (handleLock);
+    if (! sl.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window
+        || format == 0 || format != watchViewEngineGeneration() || authority != restoreOrPairTicket()) return;
+    const bool eligible = canShareLiveAnalysisWatch()
+        && analysisPairingLoopBlock() != hypha::live_compare::LoopPairingBlock::auCycle;
+    if (! eligible || ! busyWhileShown)
+        kirin_hypha_watch_spectrum_psb (hyphaHandle, eligible ? shown : nullptr,
+                                      eligible && shown != nullptr ? sizeof (*shown) : 0);
 }
 
 bool KirinHyphaProcessorBase::setSpectrumChannelMode (uint8_t channelMode)
@@ -288,6 +318,18 @@ bool KirinHyphaProcessorBase::setSpectrumDisplaySelection (
     return true;
 }
 
+void KirinHyphaProcessorBase::stageSpectrumWatchMarks (uint64_t window, const KirinWatchSpectrumMarksV1* payload,
+    const KirinWatchSpectrumLowPeaksV1* peaks, uint64_t authority, uint64_t format) noexcept
+{
+    if (role != Role::Post || window == 0) return;
+    const juce::ScopedTryLock lock (handleLock);
+    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window
+        || format == 0 || format != watchViewEngineGeneration() || authority != restoreOrPairTicket()) return;
+    const bool active = canShareLiveAnalysisWatch();
+    kirin_hypha_watch_spectrum_marks (hyphaHandle, active ? payload : nullptr, active && payload != nullptr ? sizeof (*payload) : 0);
+    kirin_hypha_watch_spectrum_low_peaks (hyphaHandle, active ? peaks : nullptr, active && peaks != nullptr ? sizeof (*peaks) : 0);
+}
+
 bool KirinHyphaProcessorBase::pollSpectrum (KirinSpectrumView& out) const
 {
     if (role != Role::Post)
@@ -296,26 +338,47 @@ bool KirinHyphaProcessorBase::pollSpectrum (KirinSpectrumView& out) const
     return hyphaHandle != nullptr && kirin_hypha_poll_spectrum (hyphaHandle, &out);
 }
 
-bool KirinHyphaProcessorBase::pollSpectrumBatch (KirinSpectrumBatch& out, uint64_t* postContinuity, uint64_t* deltaContinuity) const
+bool KirinHyphaProcessorBase::pollSpectrumBatch (KirinSpectrumBatch& out, uint64_t* postContinuity, uint64_t* deltaContinuity, uint64_t watchWindow, bool canShare) const
 {
     if (role != Role::Post)
         return false;
     const juce::ScopedLock sl (handleLock);
+    if (hyphaHandle == nullptr) return false;
     uint64_t ignoredPost = 0, ignoredDelta = 0;
-    return hyphaHandle != nullptr && kirin_hypha_poll_spectrum_batch_continuous (hyphaHandle, &out,
-        postContinuity != nullptr ? postContinuity : &ignoredPost,
-        deltaContinuity != nullptr ? deltaContinuity : &ignoredDelta);
+    auto* post = postContinuity != nullptr ? postContinuity : &ignoredPost;
+    auto* delta = deltaContinuity != nullptr ? deltaContinuity : &ignoredDelta;
+    if (watchWindow == 0 || watchWindows.selectedId() != watchWindow)
+        return kirin_hypha_poll_spectrum_batch_continuous (hyphaHandle, &out, post, delta);
+    return kirin_hypha_poll_spectrum_batch_watch (hyphaHandle, &out, post, delta,
+        canShare && canShareLiveAnalysisWatch()
+            && analysisPairingLoopBlock() != hypha::live_compare::LoopPairingBlock::auCycle);
 }
 
-bool KirinHyphaProcessorBase::pollMidSideSpectrum (KirinMidSideSpectrumView& out, uint64_t* continuity) const
+bool KirinHyphaProcessorBase::pollMidSideSpectrum (KirinMidSideSpectrumView& out, uint64_t* continuity, uint64_t watchWindow) const
 {
     if (role != Role::Post)
         return false;
     const juce::ScopedLock sl (handleLock);
     uint64_t ignored = 0;
+    if (hyphaHandle != nullptr && watchWindow != 0 && watchWindows.selectedId() == watchWindow)
+        kirin_hypha_watch_spectrum_psb (hyphaHandle, nullptr, 0);
     return hyphaHandle != nullptr
         && kirin_hypha_poll_mid_side_spectrum_continuous (hyphaHandle, &out,
                                                        continuity != nullptr ? continuity : &ignored);
+}
+
+void KirinHyphaProcessorBase::stageWatchSharp (uint64_t window, const KirinPerceptualView* pair,
+    const KirinAbsoluteView* absolute, const KirinWatchSharpNeedleV1* needle, bool needleMode,
+    uint64_t authority, uint64_t format) noexcept
+{
+    if (role != Role::Post || ! window || watchWindows.selectedId() != window) return;
+    const juce::ScopedTryLock lock (handleLock);
+    if (! lock.isLocked() || hyphaHandle == nullptr || watchWindows.selectedId() != window
+        || format == 0 || format != watchViewEngineGeneration() || authority != restoreOrPairTicket()) return;
+    const bool active = canShareLiveAnalysisWatch();
+    const bool pairOk = active && ! analysisPairingLoopBlocked();
+    kirin_hypha_watch_time_sharp (hyphaHandle, pairOk ? pair : nullptr,
+        active ? absolute : nullptr, active ? needle : nullptr, needleMode);
 }
 
 bool KirinHyphaProcessorBase::pollPerceptual (KirinPerceptualView& out) const
@@ -342,32 +405,33 @@ bool KirinHyphaProcessorBase::pollAbsoluteBatch (KirinAbsoluteBatch& out) const
     return hyphaHandle != nullptr && kirin_hypha_poll_absolute_batch (hyphaHandle, &out);
 }
 
-bool KirinHyphaProcessorBase::pollAnalysisOwnerNames (juce::String& out) const
+bool KirinHyphaProcessorBase::pollAnalysisSlotLabel (juce::String& out) const
 {
     if (role != Role::Post)
         return false;
+    static_assert (sizeof (KirinAnalysisOwners) == 528u, "Analysis owner ABI must match Rust");
     KirinAnalysisOwners owners {};
     const juce::ScopedLock sl (handleLock);
     if (hyphaHandle == nullptr || ! kirin_hypha_poll_analysis_owners (hyphaHandle, &owners))
         return false;
-    if (owners.count != KIRIN_ANALYSIS_SLOT_COUNT)
-    {
-        out.clear();
-        return true;
-    }
-    // A name that could not be read keeps its slot counted ("another Hypha"); the other name stays
-    // (one unnamed holder used to hide both).
-    juce::StringArray names;
-    for (size_t index = 0u; index < KIRIN_ANALYSIS_SLOT_COUNT; ++index)
-        names.add (juce::String (juce::CharPointer_UTF8 (owners.names[index])));
-    out = hypha::analysis_ui::slotOwnerNames (names);
+    // File-lock observations, not the number of available names, determine fullness.
+    out = hypha::analysis_ui::slotOccupancyLabel (owners.occupied);
     return true;
 }
 
-bool KirinHyphaProcessorBase::pollReferenceLiveMetrics (KirinReferenceLiveMetricFrame& output) const
+hypha::metric_needle::ReadStatus KirinHyphaProcessorBase::pollReferenceLiveMetrics (
+    KirinReferenceLiveMetricFrame& output, std::uint64_t& pairRevision) const
 {
-    const juce::ScopedLock lock (handleLock);
-    return hyphaHandle != nullptr && kirin_hypha_poll_reference_live_metrics (hyphaHandle, &output);
+    using Status = hypha::metric_needle::ReadStatus;
+    const juce::ScopedTryLock lock (handleLock);
+    pairRevision = liveCompare.authority.generation();
+    if (! lock.isLocked()) return Status::busy;
+    if (hyphaHandle == nullptr
+        || ! kirin_hypha_poll_reference_live_metrics (hyphaHandle, &output)
+        || output.version != KIRIN_REFERENCE_LIVE_METRIC_ABI_VERSION
+        || output.struct_size != sizeof (output))
+        return Status::missing;
+    return Status::ready;
 }
 
 // Deferred: PRE own SHARP exceeded the CPU acceptance budget. These inert entry

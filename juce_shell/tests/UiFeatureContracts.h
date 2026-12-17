@@ -36,6 +36,7 @@
 #include "HyphaInformationContractTest.h"
 #include "ChainTimingTextContract.h"
 #include "HybridVuContractTest.h"
+#include "MeterMaterialPreferenceContract.h"
 #include "LocalBlindUiContractTest.h"
 #include "LocalBlindNamedUiContractTest.h"
 #include "LiveBlindUiContractTest.h"
@@ -66,6 +67,14 @@ namespace hypha::tests
 {
 inline bool verifyUiFeatureContracts (int argc, char** argv)
 {
+    if (argc == 2 && std::string_view (argv[1]) == "--feedback-link-only")
+    {
+        verifyFeedbackLinkContract ([] (bool ok, const char* message)
+        {
+            if (! ok) { std::cerr << "Feedback Link: " << message << '\n'; std::exit (1); }
+        });
+        return true;
+    }
     if (argc == 2 && std::string_view (argv[1]) == "--footer-short-notice-only")
     { verifyFooterShortNoticeBoundary(); return true; }
     if (argc == 2 && std::string_view (argv[1]) == "--name-select-all-only")
@@ -188,6 +197,7 @@ inline bool verifyUiFeatureContracts (int argc, char** argv)
     if (hybridVuOnly)
     {
         verifyHybridVuContract();
+        verifyMeterMaterialPreferenceContract();
         return true;
     }
     if (focusOnly)
@@ -235,6 +245,7 @@ inline bool verifyUiFeatureContracts (int argc, char** argv)
     verifyAbsoluteSpectrumContract();
     verifyPerceptualRenderingContract();
     verifyHybridVuContract();
+    verifyMeterMaterialPreferenceContract();
     verifyLuNeedleContract();
     verifyObservatoryViewContract();
     verifyCaptureHistoryContract();

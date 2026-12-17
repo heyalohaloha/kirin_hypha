@@ -159,10 +159,15 @@ RematchResult RuntimeV2Controller::rematch (double aLoudness, double aSessionPea
         : summary && summary->loudnessLufsI ? *summary->loudnessLufsI : unavailable);
     const auto sourcePeak = cueLevel && std::isfinite (cuePeak) ? cuePeak
         : summary && summary->maximumTruePeakDbtp ? *summary->maximumTruePeakDbtp : unavailable;
+    if (! std::isfinite (sourceLoudness)) return RematchResult::sourceLevelUnavailable;
+    if (! std::isfinite (aLoudness)) return RematchResult::levelUnavailable;
     const auto required = aLoudness - sourceLoudness;
-    if (! std::isfinite (required) || required < -100.0 || required > 100.0) return RematchResult::levelUnavailable;
+    const auto held = heldAttenuationDb.load (std::memory_order_acquire);
+    if (! std::isfinite (required) || required < -100.0 || required > 100.0
+        || (required + held > 0.0 && ! std::isfinite (sourcePeak)))
+        return RematchResult::sourceLevelUnavailable;
     const auto aPeak = louder (aSessionPeakDbtp, selectionAPeak);
-    const auto shortfall = referencePeakShortfallDb (required, sourcePeak, aPeak, heldAttenuationDb.load (std::memory_order_acquire));
+    const auto shortfall = referencePeakShortfallDb (required, sourcePeak, aPeak, held);
 
     const juce::ScopedLock lock (stateLock);
     if (normalSelectionGeneration.load (std::memory_order_acquire) != generation || ! bSelected.load (std::memory_order_acquire))

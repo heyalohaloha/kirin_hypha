@@ -192,6 +192,17 @@ impl SpectrumRuntime {
         } else {
             self.output_latency_unavailable.store(0, Ordering::Release);
         }
+        if interleaved.is_empty()
+            && num_channels == self.num_channels
+            && decoded.is_some_and(|selection| selection.mode == AnalysisViewMode::Spectrum)
+            && self.clock_definition.load(Ordering::Acquire) == definition
+            && self.latest_presentation_end.load(Ordering::Acquire) == presentation_start_samples
+        {
+            // No audio was expected or lost at this exact boundary. Count the
+            // rejected input without revoking the already proved FREQ window.
+            self.dropped_blocks.fetch_add(1, Ordering::Relaxed);
+            return false;
+        }
         if num_channels != self.num_channels
             || interleaved.is_empty()
             || !interleaved.len().is_multiple_of(num_channels)

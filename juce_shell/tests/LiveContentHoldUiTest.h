@@ -35,11 +35,16 @@ void verifyLiveContentHoldUi (Require require)
                         "a short notice keeps the trial and source controls without a waiting notice");
                     state.prolongedWait = true;
                     const auto prolonged = live_blind_ui::screenFor (state, playing, 0.5f);
-                    const bool told = stage != BlindStage::invalidated;
+                    // A RESULT whose DAW is stopped says that first: neither source sounds until it plays.
+                    const bool resultStopped = stage == BlindStage::active && ! playing;
+                    const bool told = stage != BlindStage::invalidated && ! resultStopped;
                     require (prolonged.guidanceShown && (prolonged.recovery == live_compare_ui::chainDelayNotice()) == told
                         && (! told || prolonged.cause == live_compare_ui::cause (RecoveryReason::preLate))
                         && ! (told && prolonged.recovery.contains ("POST")) && ! prolonged.alignOffShown,
                         "a long content notice names the chain delay without an output, ALIGN OFF or END");
+                    require (! resultStopped || (prolonged.cause == live_compare_ui::cause (RecoveryReason::stopped)
+                            && prolonged.recovery == "DAW stopped: play to resume (POST)"),
+                        "a stopped RESULT names the stopped DAW before the chain delay");
                     live_blind_ui::Component view;
                     view.setSize (width, width * 2 / 3); view.setState (state, playing, 0.5f);
                     const auto image = view.createComponentSnapshot (view.getLocalBounds());
@@ -90,7 +95,7 @@ void verifyLiveContentHoldUi (Require require)
         revealed.trial.active = revealed.trial.revealed = true; revealed.trial.played = 3;
         const bool english = language == i18n::Language::english;
         const auto estimate = english ? juce::String ("Audio estimate: PRE may have been 0.40 ms off")
-                                      : juce::String::fromUTF8 (u8"音の推定：PREが0.40 msずれていた可能性");
+                                      : juce::String::fromUTF8 (u8"音からの推定：PREが約0.40 msずれた可能性");
         const auto resultFor = [&] (const LiveBlindStatus& state) { return live_blind_ui::screenFor (state, true, 1.0f); };
         require (i18n::tr (resultFor (revealed).instruction) == estimate,
                  "RESULT tells the estimate in both languages, without claiming POST played");

@@ -10,16 +10,23 @@ namespace ui = hypha::ui_contract;
 
 void KirinHyphaEditor::configureSpectrumCallbacks()
 {
+    spectrumView.setInputLayoutChannels (processorRef.getTotalNumInputChannels());
     spectrumView.setDisplaySettings (processorRef.displaySettings.get());
     spectrumView.setAverageChoice (processorRef.spectrumAverage.get());
     spectrumView.onAverageChange = [this] (auto value) { processorRef.setSpectrumAveragePreference (value); };
     spectrumView.onChannelModeChange = [this] (uint8_t channelMode)
     {
+        const auto previous = processorRef.spectrumDisplaySelection();
+        const auto previousSingle = processorRef.spectrumSingleChannelMode();
         const bool accepted = processorRef.setSpectrumDisplaySelection (
             channelMode,
             observatoryView.target() == hypha::observatory::ObservationTarget::absolute);
         if (accepted)
         {
+            if (previous != processorRef.spectrumDisplaySelection()
+                || previousSingle != processorRef.spectrumSingleChannelMode())
+                processorRef.updateHostDisplay (
+                    juce::AudioProcessorListener::ChangeDetails {}.withNonParameterStateChanged (true));
             observatoryView.setDeltaTargetEnabled (
                 channelMode != KIRIN_SPECTRUM_SELECTION_MID_SIDE);
             syncAnalysisDemand();
@@ -38,42 +45,37 @@ void KirinHyphaEditor::configureSpectrumCallbacks()
             || processorRef.spectrumDisplaySelection() != KIRIN_SPECTRUM_SELECTION_MID_SIDE);
         configureSpectrumAnalysis();
     };
-    // The DRUM band is the view's own state; the engine follows it and PRE follows the engine.
-    attackView.onBandChange = [this] (std::uint8_t band) {
-        nextDrumSummaryMs = 0.0;
-        processorRef.setAttackBand (band);
-    };
-    attackView.singleRequestSource = [this] (const KirinAttackSingleV2Request& request, std::uint64_t& token) {
-        return hypha::snapshots::Source (processorRef).requestSingle (request, token);
-    };
-    attackView.singleCancelSource = [this] (std::uint64_t token) {
-        hypha::snapshots::Source (processorRef).cancelSingle (token);
-    };
-    attackView.bandEnvelopeSource = [this] (std::int64_t sample, KirinAttackBandHitEnvelope& out)
-    { return processorRef.pollAttackBandEnvelope (sample, out); };
+    if (hypha::analysis_navigation::drumEntryInRelease)
+    {
+        // The DRUM band is the view's own state; the engine follows it and PRE follows the engine.
+        attackView.onBandChange = [this] (std::uint8_t band) {
+            nextDrumSummaryMs = 0.0;
+            processorRef.setAttackBand (band);
+        };
+        attackView.singleRequestSource = [this] (const KirinAttackSingleV2Request& request, std::uint64_t& token) {
+            return hypha::snapshots::Source (processorRef).requestSingle (request, token);
+        };
+        attackView.singleCancelSource = [this] (std::uint64_t token) {
+            hypha::snapshots::Source (processorRef).cancelSingle (token);
+        };
+        attackView.bandEnvelopeSource = [this] (std::int64_t sample, KirinAttackBandHitEnvelope& out)
+        { return processorRef.pollAttackBandEnvelope (sample, out); };
+    }
 }
 
 void KirinHyphaEditor::leaveDrumOutsideTrack()
 {
-    if (hypha::meter_context::drumAttackAvailable (processorRef.meterContextPreference()))
-    {
-        showAutomaticNotice ("2MIX has no DRUM; showing TIME / HISTORY", false);
-        return;
-    }
-    if (analysisPage != AnalysisPage::attack) return;
-    setAnalysisPage (AnalysisPage::meters);
-    showAutomaticNotice ("2MIX has no DRUM; showing TIME / HISTORY");
+    if (analysisPage == AnalysisPage::attack
+        && ! hypha::analysis_navigation::publicDrumAvailable (
+            hypha::meter_context::drumAttackAvailable (processorRef.meterContextPreference())))
+        setAnalysisPage (AnalysisPage::attack); // The release policy maps a legacy DRUM page to HISTORY.
 }
 
 void KirinHyphaEditor::setAnalysisPage (AnalysisPage page)
 {
     tooltip.hideTip();
-    if (page == AnalysisPage::attack
-        && ! hypha::meter_context::drumAttackAvailable (processorRef.meterContextPreference()))
-    {
-        if (analysisPage == AnalysisPage::attack) showActionNotice ("2MIX has no DRUM; showing TIME / HISTORY");
-        page = AnalysisPage::meters;
-    }
+    page = hypha::analysis_navigation::publicPage (page,
+        hypha::meter_context::drumAttackAvailable (processorRef.meterContextPreference()));
     if (! isPost || analysisPage == page)
         return;
     spectrumView.clearSnapshot();
@@ -191,7 +193,8 @@ hypha::analysis::Demand KirinHyphaEditor::desiredAnalysisDemand() const noexcept
         observatoryView.target() == hypha::observatory::ObservationTarget::absolute,
         processorRef.spectrumDisplaySelection() == KIRIN_SPECTRUM_SELECTION_MID_SIDE,
         sharpnessUsesAbsolute, processorRef.spectrumSingleChannelMode(),
-        hypha::meter_context::drumAttackAvailable (processorRef.meterContextPreference()),
+        hypha::analysis_navigation::publicDrumAvailable (
+            hypha::meter_context::drumAttackAvailable (processorRef.meterContextPreference())),
         processorRef.spectrumLowScope() });
 }
 
@@ -217,7 +220,8 @@ void KirinHyphaEditor::updateAnalysisBodyPresentation()
         external && analysisPage == AnalysisPage::perceptual && ! sharpnessUsesAbsolute);
     absoluteView.setVisible (
         external && (analysisPage == AnalysisPage::absolute || sharpnessUsesAbsolute));
-    attackView.setVisible (external && analysisPage == AnalysisPage::attack);
+    attackView.setVisible (external && hypha::analysis_navigation::drumEntryInRelease
+        && analysisPage == AnalysisPage::attack);
 }
 
 void KirinHyphaEditor::syncAnalysisDemand()
@@ -246,7 +250,7 @@ bool KirinHyphaEditor::refreshAnalysisViews (
         led.setState (hypha::deriveLedState (
             alive, signalState, recording && armed, acknowledged, presetAvailable));
     };
-    if (analysisPage == AnalysisPage::attack)
+    if (hypha::analysis_navigation::drumEntryInRelease && analysisPage == AnalysisPage::attack)
     {
         refreshDrumSnapshots (liveInput);
         updateLed();
@@ -254,65 +258,124 @@ bool KirinHyphaEditor::refreshAnalysisViews (
     }
 
     juce::String ownerNames;
-    const bool haveOwners = processorRef.pollAnalysisOwnerNames (ownerNames);
+    processorRef.pollAnalysisSlotLabel (ownerNames);
     if (analysisPage == AnalysisPage::spectrum)
     {
+        // The host bus layout is available before any measurement, including stopped FREQ.
+        spectrumView.setInputLayoutChannels (processorRef.getTotalNumInputChannels());
         spectrumView.setGuideFrequencyOverlay (hypha::guide_frequency::fromGuidePresentation (
             processorRef.guidePresentationSnapshot()));
-        if (haveOwners) spectrumView.setAnalysisOwnerNames (ownerNames);
+        spectrumView.setAnalysisOwnerNames (ownerNames);
         spectrumView.setAverageChoice (processorRef.spectrumAverage.get());
         spectrumView.setDisplaySettings (processorRef.displaySettings.get());
-        if (spectrumAuthorityTicket != processorRef.restoreOrPairTicket())
-        { spectrumView.clearSnapshot(); spectrumAuthorityTicket = processorRef.restoreOrPairTicket(); }
+        const auto authority = processorRef.restoreOrPairTicket();
+        const auto format = processorRef.watchViewEngineGeneration();
+        const auto sameSource = [&] {
+            return authority == processorRef.restoreOrPairTicket() && format == processorRef.watchViewEngineGeneration();
+        };
+        const auto engine = processorRef.analysisDisplayGeneration();
+        if (spectrumAuthorityTicket != authority || spectrumEngineGeneration != engine)
+        {
+            spectrumView.clearSnapshot();
+            spectrumAuthorityTicket = authority; spectrumEngineGeneration = engine;
+        }
         spectrumView.setSignalActive (liveInput);
         spectrumView.setPairingLoopBlock (processorRef.analysisPairingLoopBlock());
-        if (spectrumView.isPsbObservation())
+        const auto selection = processorRef.spectrumDisplaySelection();
+        const bool psb = spectrumView.isPsbObservation();
+        const bool canShare = spectrumView.isShowing() && ! informationBlockedByBlind();
+        // A host restore can change the processor selection without any button callback.
+        observatoryView.setDeltaTargetEnabled (psb || selection != KIRIN_SPECTRUM_SELECTION_MID_SIDE);
+        if (! psb) spectrumView.setDisplaySelection (selection);
+        if (psb)
         {
             KirinPsbView frame {};
-            if (processorRef.pollPsb (frame)) spectrumView.setPsbSnapshot (frame);
+            const auto received = processorRef.pollPsb (frame);
+            if (sameSource())
+            {
+                if (received) spectrumView.setPsbSnapshot (frame);
+                const auto shown = canShare && spectrumView.canSharePsbDelta();
+                processorRef.stageWatchPsb (watchWindowId, received && shown ? &frame : nullptr,
+                                            ! received && shown, authority, format);
+            }
         }
         else
         {
-            if (processorRef.spectrumDisplaySelection() == KIRIN_SPECTRUM_SELECTION_MID_SIDE)
+            if (selection == KIRIN_SPECTRUM_SELECTION_MID_SIDE)
             {
                 KirinMidSideSpectrumView frame {};
                 uint64_t continuity = 0;
-                if (processorRef.pollMidSideSpectrum (frame, &continuity))
+                if (processorRef.pollMidSideSpectrum (frame, &continuity, watchWindowId) && sameSource())
                     spectrumView.setMidSideSnapshot (frame, continuity);
             }
             else
             {
                 KirinSpectrumBatch batch {};
                 uint64_t postContinuity = 0, deltaContinuity = 0;
-                if (processorRef.pollSpectrumBatch (batch, &postContinuity, &deltaContinuity))
+                const bool canShareDelta = canShare && observatoryView.target() == hypha::observatory::ObservationTarget::delta;
+                if (processorRef.pollSpectrumBatch (batch, &postContinuity, &deltaContinuity, watchWindowId, canShareDelta) && sameSource())
                     spectrumView.setBatch (batch, postContinuity, deltaContinuity);
             }
         }
         spectrumView.presentationTick(); // Acquire first; VBlank advances between source polls.
+        if (watchWindowId != 0)
+        {
+            KirinWatchSpectrumMarksV1 marks {};
+            KirinWatchSpectrumLowPeaksV1 lowPeaks {};
+            const bool shown = canShare && spectrumView.captureWatchMarks (marks);
+            const bool lowShown = canShare && spectrumView.captureWatchLowPeaks (lowPeaks);
+            processorRef.stageSpectrumWatchMarks (watchWindowId, shown ? &marks : nullptr,
+                                                 lowShown ? &lowPeaks : nullptr, authority, format);
+        }
     }
     else if (analysisPage == AnalysisPage::perceptual)
     {
+        const auto authority = processorRef.restoreOrPairTicket();
+        const auto format = processorRef.watchViewEngineGeneration();
+        const auto engine = processorRef.analysisDisplayGeneration();
+        if (sharpAuthorityTicket != authority || sharpEngineGeneration != engine)
+        {
+            perceptualView.clearSnapshot();
+            absoluteView.clearSnapshot();
+            sharpAuthorityTicket = authority;
+            sharpEngineGeneration = engine;
+        }
+        const auto sameSource = [&] {
+            return format == processorRef.watchViewEngineGeneration()
+                && authority == processorRef.restoreOrPairTicket();
+        };
         if (sharpnessUsesAbsolute)
         {
             absoluteView.setSignalActive (liveInput);
-            if (haveOwners) absoluteView.setAnalysisOwnerNames (ownerNames);
+            absoluteView.setAnalysisOwnerNames (ownerNames);
             KirinAbsoluteBatch batch {};
-            if (processorRef.pollAbsoluteBatch (batch)) absoluteView.setBatch (batch);
+            const auto received = processorRef.pollAbsoluteBatch (batch);
+            if (received && sameSource()) absoluteView.setBatch (batch);
+            const auto* shown = absoluteView.isShowing() && liveInput && ! informationBlockedByBlind()
+                ? absoluteView.displayedSharp() : nullptr;
+            // A busy try-read is neither a fresh measurement nor loss of the displayed one.
+            if (received || shown == nullptr)
+                processorRef.stageWatchSharp (watchWindowId, nullptr, shown, nullptr, false, authority, format);
         }
         else
         {
             perceptualView.setSignalActive (liveInput);
-            if (haveOwners) perceptualView.setAnalysisOwnerNames (ownerNames);
+            perceptualView.setAnalysisOwnerNames (ownerNames);
             perceptualView.setPairingLoopBlock (processorRef.analysisPairingLoopBlock());
             perceptualView.presentationTick();
             KirinPerceptualBatch batch {};
-            if (processorRef.pollPerceptualBatch (batch)) perceptualView.setBatch (batch);
+            const auto received = processorRef.pollPerceptualBatch (batch);
+            if (received && sameSource()) perceptualView.setBatch (batch);
+            const auto* shown = perceptualView.isShowing() && liveInput && ! informationBlockedByBlind()
+                ? perceptualView.displayedSharp() : nullptr;
+            if (received || shown == nullptr)
+                processorRef.stageWatchSharp (watchWindowId, shown, nullptr, nullptr, false, authority, format);
         }
     }
     else if (analysisPage == AnalysisPage::absolute)
     {
         absoluteView.setSignalActive (liveInput);
-        if (haveOwners) absoluteView.setAnalysisOwnerNames (ownerNames);
+        absoluteView.setAnalysisOwnerNames (ownerNames);
         KirinAbsoluteBatch batch {};
         if (processorRef.pollAbsoluteBatch (batch)) absoluteView.setBatch (batch);
     }

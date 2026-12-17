@@ -26,6 +26,7 @@ enum class Domain
     frequency,
     space,
     reference,
+    measure,
 };
 
 enum class ObservationTarget
@@ -360,7 +361,7 @@ constexpr bool targetAllowed (Role role, ObservationTarget target) noexcept
 constexpr bool targetAllowed (Role role, Domain domain, ObservationTarget target) noexcept
 {
     return targetAllowed (role, target)
-        && ((domain != Domain::space && domain != Domain::reference)
+        && ((domain != Domain::space && domain != Domain::reference && domain != Domain::measure)
             || target == ObservationTarget::absolute);
 }
 
@@ -379,6 +380,7 @@ struct DomainCapabilities
     bool frequency = false;
     bool space = true;
     bool reference = false;
+    bool measure = false;
 
     constexpr bool allows (Domain domain) const noexcept
     {
@@ -389,6 +391,7 @@ struct DomainCapabilities
             case Domain::frequency: return frequency;
             case Domain::space:     return space;
             case Domain::reference: return reference;
+            case Domain::measure:   return measure;
         }
         return false;
     }
@@ -396,7 +399,7 @@ struct DomainCapabilities
 
 constexpr DomainCapabilities domainCapabilities (Role role) noexcept
 {
-    return { true, true, role == Role::post, true, role == Role::post };
+    return { true, true, role == Role::post, true, role == Role::post, role == Role::post };
 }
 
 constexpr Domain sanitizeDomain (Role role, Domain requested) noexcept
@@ -407,12 +410,13 @@ constexpr Domain sanitizeDomain (Role role, Domain requested) noexcept
 constexpr Domain nextDomain (Role role, Domain current) noexcept
 {
     auto candidate = current;
-    for (int attempts = 0; attempts < 5; ++attempts)
+    for (int attempts = 0; attempts < 6; ++attempts)
     {
         candidate = candidate == Domain::level ? Domain::time
                   : candidate == Domain::time ? Domain::frequency
                   : candidate == Domain::frequency ? Domain::space
-                  : candidate == Domain::space ? Domain::reference : Domain::level;
+                  : candidate == Domain::space ? Domain::measure
+                  : candidate == Domain::measure ? Domain::reference : Domain::level;
         if (domainCapabilities (role).allows (candidate))
             return candidate;
     }
@@ -436,7 +440,7 @@ constexpr std::uint8_t stateValue (TimeRange value) noexcept
 
 constexpr Domain domainFromState (Role role, std::uint8_t value) noexcept
 {
-    const auto decoded = value <= stateValue (Domain::reference)
+    const auto decoded = value <= stateValue (Domain::measure)
         ? static_cast<Domain> (value) : Domain::level;
     return sanitizeDomain (role, decoded);
 }
@@ -486,5 +490,8 @@ static_assert (! domainCapabilities (Role::pre).allows (Domain::frequency));
 static_assert (domainCapabilities (Role::post).allows (Domain::frequency));
 static_assert (! domainCapabilities (Role::pre).allows (Domain::reference));
 static_assert (domainCapabilities (Role::post).allows (Domain::reference));
+static_assert (stateValue (Domain::reference) == 4 && stateValue (Domain::measure) == 5);
+static_assert (domainFromState (Role::post, stateValue (Domain::measure)) == Domain::measure);
+static_assert (domainFromState (Role::pre, stateValue (Domain::measure)) == Domain::level);
 static_assert (nextDomain (Role::pre, Domain::time) == Domain::space);
 }

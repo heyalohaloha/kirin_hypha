@@ -147,6 +147,7 @@ impl KirinHyphaEngine {
                         &keep_record_generation,
                         None,
                         Some(generation),
+                        false,
                     )
                 },
             )
@@ -223,6 +224,17 @@ impl KirinHyphaEngine {
             let spectrum = Arc::clone(&self.spectrum);
             let meter_delta_history = self.meter_delta_history.as_ref().map(Arc::clone);
             let comparison_audition_active = self.audition.active_handle();
+            let watch_display = Arc::new(
+                kirin_measure::watch_link::LocalWatchDisplay::new(
+                    self.meter_session_publication.as_ref().map(Arc::clone),
+                    Arc::clone(&self.watch_share),
+                    layout.channel_count(),
+                )
+                .with_capture_tracker(Arc::clone(&record_take_tracker))
+                .with_signal_state(Arc::clone(&signal_state))
+                .with_audition(Arc::clone(&comparison_audition_active))
+                .with_spectrum(Arc::clone(&self.spectrum_runtime)),
+            );
             let sample_rate = self.sample_rate;
             Box::new(move || {
                 let io_shutdown = Arc::new(AtomicBool::new(false));
@@ -261,6 +273,7 @@ impl KirinHyphaEngine {
                     Arc::clone(&latched_pre),   // B-108: display/keep 共有ラッチ
                     Some(Arc::clone(&spectrum)),
                     meter_delta_history.as_ref().map(Arc::clone),
+                    Some(Arc::clone(&watch_display)),
                     Arc::clone(&comparison_audition_active),
                 );
                 IoThreadHandle {

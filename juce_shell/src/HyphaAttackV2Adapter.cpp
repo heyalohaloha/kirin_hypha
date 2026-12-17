@@ -80,7 +80,7 @@ juce::String unitFor (bool band, std::size_t index, std::uint8_t target)
 bool validSummary (const KirinAttackBandSummaryV2& s) noexcept
 {
     if (! validHeader (s.header) || s.header.kind != KIRIN_SNAPSHOT_BAND_SUMMARY
-        || s.header.struct_size != sizeof (s) || s.cohort_count > 8
+        || s.header.target > KIRIN_TARGET_DELTA || s.header.struct_size != sizeof (s) || s.cohort_count > 8
         || s.has_representative_pre > 1 || s.has_representative_post > 1) return false;
     const auto detail = [&] (const KirinAttackDetail& d) {
         return d.sample_rate == s.header.source.sample_rate && d.channels == s.header.source.channels
@@ -89,9 +89,10 @@ bool validSummary (const KirinAttackBandSummaryV2& s) noexcept
     if ((s.has_representative_pre && ! detail (s.representative_pre))
         || (s.has_representative_post && ! detail (s.representative_post))) return false;
     const auto count = s.cohort_count;
+    const auto oldest = historyStart (s.header.cutoff_sample, s.header.source.sample_rate);
     for (std::size_t i = 0; i < count; ++i)
     {
-        if (s.events[i].event_sample > s.header.cutoff_sample || s.pair_kind[i] > 4
+        if (s.events[i].event_sample < oldest || s.events[i].event_sample > s.header.cutoff_sample || s.pair_kind[i] > 4
             || (i > 0 && s.events[i].event_sample < s.events[i - 1].event_sample)) return false;
         for (const auto& e : s.evidence[i]) if (! validEvidence (e)) return false;
     }
@@ -103,6 +104,7 @@ bool validSummary (const KirinAttackBandSummaryV2& s) noexcept
             || l.whole_median_available > 1 || l.whole_numeric_informative > 1 || l.whole_within_resolution > 1
             || ! std::isfinite (l.resolution) || l.resolution < 0
             || (l.exact_count > 0 && (! std::isfinite (l.exact_median)
+                || l.exact_latest_event_sample < oldest
                 || l.exact_latest_event_sample > s.header.cutoff_sample))) return false;
         if (l.whole_median_available && ! validInterval (l.whole_interval)) return false;
         if (l.render_kind == KIRIN_RENDER_WHOLE_POINT && (l.whole_interval.lower.kind != KIRIN_ENDPOINT_FINITE
@@ -194,9 +196,9 @@ juce::String laneReason (const Lane& lane)
 {
     if (lane.count == 0 && lane.reason != 0) return reasonText (lane.reason);
     if (lane.scope == Scope::single) return lane.number.valid ? juce::String {} : reasonText (lane.reason);
-    if (lane.unbounded) return words ("Unbounded", u8"Unbounded");
+    if (lane.unbounded) return words ("Unbounded", u8"範囲なし");
     if (lane.scope == Scope::wholePoint || lane.scope == Scope::wholeInterval)
-        return lane.withinResolution ? words ("Within RES", u8"RES内") : juce::String {};
+        return lane.withinResolution ? words ("Within RES", u8"測れる細かさの範囲内") : juce::String {};
     for (const auto code : { KIRIN_SCALAR_NOT_APPLICABLE, KIRIN_SCALAR_UNKNOWN, KIRIN_SCALAR_PENDING })
         if (lane.counts[code] > 0) return words (code == KIRIN_SCALAR_NOT_APPLICABLE ? "N/A "
             : code == KIRIN_SCALAR_UNKNOWN ? "Unknown " : "Pending ",

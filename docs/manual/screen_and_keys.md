@@ -19,9 +19,66 @@ only what is drawn; plug-in names shown by the host, Record, `plugin_data`, the 
 Kirin OS, and every measurement stay the same.
 
 A control that cannot be used now is greyed. Clicking it, or pressing its key, shows why on the
-notice line and what makes it usable, for example **Choose the PRE first** or **Finish Keep / Record
-before PRE / POST Blind**. A greyed menu item has its reason on the line under it. When Hypha changes
-the view by itself, the notice line says why, for example **2MIX has no DRUM; showing TIME / HISTORY**.
+notice line and what makes it usable, for example **Choose the PRE first**. A greyed menu item has
+its reason on the line under it. In both TRACK and 2MIX, TIME cycles through **HISTORY / RUN / SHARP / LIVE**.
+
+## Meter finish
+
+**MENU → Display → Meter finish** offers **Glass (Hypha)** (the default) and **Ivory (Kirin OS)**,
+even when the needle meter is not visible. The finish is shared by the open Hypha windows. It
+does not change readings, audio, the DAW project, or saved measurement images. If Hypha cannot
+save the preference, the change lasts only for this session.
+
+## MEASURE in POST
+
+Play the song and open **MEASURE**. **SOUND** shows the current POST loudness.
+To compare, put a stereo PRE on the track feeding the stereo POST and select that PRE at the top
+right if needed. Once both readings cover the same 400 ms, the screen also shows PRE and the
+difference in LU. After resuming playback, wait for a fresh POST reading before comparing. If you
+need to change an existing connection, stop playback first.
+
+In **SOUND**, wait for **Save result** to appear. If the window is narrow, look under
+**MENU → Save result**. To check the measurement time first, stop playback and keep SOUND open
+with the same PRE selected. Choose **Save result** and save to a new **.hyphameasure** file
+(which contains JSON). If you see **Cannot save this reading**, wait for a valid comparison.
+The time appears beside the button only when there is room.
+The file contains the three values for that 400 ms window, not the six-second graph or the
+audio. Hypha waits for you to choose where to save each result. After a complete save, choose
+**Open in Kirin OS**. If it does not appear or does not open, in Kirin OS go to
+**Lens → Hypha → Open MEASURE result** and select the saved file.
+
+
+### AUTO and SIGNAL
+
+Stop DAW playback before starting a measurement. In POST, open **MEASURE** and select the PRE
+that feeds it. For **AUTO**, choose **AUTO MEASURE** when it is ready. When Hypha asks for confirmation,
+the button label can change to **Start measurement** or, for example, **Check -60 dBFS**.
+Check the level shown at each stage and make sure the master meter is silent before pressing it.
+In Logic Pro, AUTO and SIGNAL need macOS 14.2 or later. On an older macOS, when Hypha reaches the
+buffer check, **MEASURE** names the OS instead of asking you to change the buffer size.
+
+You can read the results as they appear. **NOT MEASURED**, **BELOW FLOOR**, **OUT OF RANGE**,
+or **UNSETTLED** means there is no confirmed value for that item. AUTO continues with the next
+eligible item. You can resume playback after AUTO finishes without losing its results.
+The time to finish depends on what the signal does and whether AUTO adds measurements.
+
+When **Save result** is available for AUTO, it saves a **.hyphameasure** file (JSON)
+and a CSV with the same base name. **JSON saved. CSV could not be saved.** means only the
+JSON was written; **Open in Kirin OS** does not appear then, so use the Lens route above. After a
+complete save, use **Open in Kirin OS** or the Lens route above.
+
+For **SIGNAL**, choose a **PLAN**. **WAVE** and **Hz** offer only choices that work with the current
+plan and sample rate. If there is nothing to choose, the field shows the current value without
+opening a menu. A previously measured, locked plan keeps its original settings. When ready, use
+**REMEASURE** or choose **Start SIGNAL measurement** from **MENU**. A confirmation button may
+show a level, for example **Check -60 dBFS**. Check the level shown at each stage before pressing it.
+
+If you use **Stop** during a test tone, POST may show **TAIL ACTIVE** while its output is still
+muted. With the monitoring level set safely, resume playback. Wait for the measured delay plus
+one second, or three seconds if there is no delay measurement. When the signal has gone quiet,
+choose **Release SIGNAL output after quiet** from **MENU**. The wait is counted while the host
+processes audio, not while it is idle.
+
 
 ## Keys
 
@@ -34,6 +91,7 @@ the on-screen buttons to do the same thing instead.
 | Keys | Does |
 |---|---|
 | Shift+1 to Shift+5 | LEVEL, TIME, FREQ, SPACE, REFERENCE |
+| 5 | MEASURE (POST) |
 | Q, W, E | LISTEN, A/B (asks for PRE2 and the placement first), BLIND (Version Blind in REF) |
 | 1, 2 | PRE and POST in LISTEN, A and B in A/B, SOURCE 1 and 2 in BLIND |
 | 1, 2, 3, 4 | A, B, C and V in REF |
@@ -47,4 +105,7 @@ the on-screen buttons to do the same thing instead.
 | V, Shift+F, Shift+V | Hybrid VU, TP / Clip CLEAR, RESET (asks first) |
 | Tab, Return, Esc | Next control, press it, close the list |
 
-Approving a level change, Record / Keep and the pair have no key of their own: Tab reaches them.
+While BLIND is on in POST, the letter and number keys work only for BLIND (1, 2, Shift+E, T) and
+**F** for the list; other assigned shortcuts show "End Blind Compare first".
+
+Approving a level change and selecting the pair have no key of their own: Tab reaches them.

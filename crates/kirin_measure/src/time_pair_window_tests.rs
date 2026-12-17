@@ -51,9 +51,17 @@ fn resumed_pair_cannot_compare_the_old_window_with_a_new_instances_window() {
                 local.last().unwrap().wire.continuous_frames,
                 (slot as u64 + 1) * 4800
             );
-            if slot < 3 {
-                assert!(state.point.is_none());
-            }
+            // The old window started POST's clock elsewhere: without a reported latency nothing
+            // proves that both clocks agree, so there is neither a comparison nor a reason to wait.
+            assert_eq!(
+                state.reference_window_pending,
+                reported_latency && (3..29).contains(&slot)
+            );
+            assert_eq!(
+                state.point.is_some(),
+                reported_latency && slot >= 3,
+                "only a proven clock compares, from the exact 400 ms CREST boundary"
+            );
             if let Some(point) = &state.point {
                 if slot < 29 {
                     assert!(point.wire.values[3].is_none());
@@ -65,6 +73,27 @@ fn resumed_pair_cannot_compare_the_old_window_with_a_new_instances_window() {
             }
         }
         assert_eq!(post.snapshot().active_frames, 62 * 4800);
+        state.fail(TimeComparisonReason::Stopped);
+        assert!(!state.reference_window_pending);
+        let mut silence = pre.time_raw_tail(32);
+        for point in &mut silence {
+            point.wire.crest = None;
+            point.wire.continuous_frames = 4800 * 29;
+        }
+        let mut no_signal = TimeComparisonState::default();
+        let remote = TimePublication {
+            span: silence[0].wire.span,
+            points: silence.into_iter().map(|p| p.wire).collect(),
+        };
+        no_signal.ingest(
+            Some(&remote),
+            &post.time_raw_tail(32),
+            &mut MeterHistory::new(),
+        );
+        assert!(
+            !no_signal.reference_window_pending,
+            "missing real paired CREST is not a positive window reason"
+        );
     }
 }
 

@@ -17,6 +17,7 @@
 #include "HyphaEditorSizeConstrainer.h"
 #include "HyphaFeedbackStrip.h"
 #include "HyphaHelpLineBar.h"
+#include "HyphaMeasureOpen.h"
 #include "HyphaHoverHelpPreference.h"
 #include "HyphaKeysPanel.h"
 #include "HyphaObservatoryView.h"
@@ -27,23 +28,12 @@
 #include "HyphaTimePageNavigation.h"
 #include "HyphaTooltipLookAndFeel.h"
 #include "HyphaUiPreferences.h"
+#include "HyphaWatchTransientView.h"
 #include "HyphaUnavailableReason.h"
 #include "HyphaWidgets.h"
 #include "appearance/AppearanceService.h"
 #include "update/UpdateChecker.h"
-#if ! KIRIN_HYPHA_PRE_DISPLAY
- #include "HyphaSpectrumComponent.h"
- #include "HyphaPerceptualComponent.h"
- #include "HyphaAbsoluteComponent.h"
- #include "HyphaAttackComponent.h"
- #include "HyphaReferenceComponent.h"
-#include "HyphaVersionBlindScreen.h"
- #include "HyphaReferencePreparationWatch.h"
- #include "HyphaReferenceAccessPanel.h"
- #include "HyphaLocalBlindComponent.h"
- #include "HyphaLiveBlindComponent.h"
- #include "HyphaMatchChoicePopup.h"
-#endif
+#include "HyphaPostEditorComponents.h"
 
 // B-054: full UI rebuild to egui parity (crates/hypha_pre/editor.rs + hypha_post/editor.rs +
 // hypha_gui). 300×200 mycelium-textured panel. No measurement logic lives here (R-12 / R-22):
@@ -103,8 +93,12 @@ private:
     using PairMenuLookAndFeel = hypha::kirin_popup::LookAndFeel;
 
     void timerCallback() override;
-    // The language every hosted editor shows follows LanguagePreference; a change lays the whole
-    // editor out again, since text widths change (PluginEditorLanguage.cpp).
+    void publishWatchWindow (bool showing, hypha::watch::Cause = hypha::watch::Cause::host);
+    void publishUserWatchView();
+    bool watchRestoredView = false; std::uint8_t watchUserTimeRange = 255;
+    std::uint64_t watchWindowId = 0;
+    #include "WatchRequestEditorApi.h"
+    // A language change lays the whole editor out again (PluginEditorLanguage.cpp).
     void syncLanguage (bool layOutOnChange = true);
     void applyLanguage();
     void addLanguageMenu (juce::PopupMenu&) const;
@@ -151,7 +145,7 @@ private:
     using AnalysisPage = hypha::analysis_navigation::Page;
     void requestTimePage (AnalysisPage page);
     void setAnalysisPage (AnalysisPage page);
-    void leaveDrumOutsideTrack(); // DRUM open in 2MIX: METERS, and the notice says why
+    void leaveDrumOutsideTrack(); // Normalize stale DRUM to HISTORY without a notice.
     void configureSharpnessAnalysis (int pairStatus);
     void configureSpectrumAnalysis();
     hypha::analysis::Demand desiredAnalysisDemand() const noexcept;
@@ -165,14 +159,15 @@ private:
     std::unique_ptr<KirinAttackBandSummaryV2> drumSummary;
     std::vector<KirinSnapshotEventKey> drumNavigationKeys;
     void configureSpectrumCallbacks();
-    std::uint64_t spectrumAuthorityTicket = 0;
+    std::uint64_t spectrumAuthorityTicket = 0, spectrumEngineGeneration = 0;
+    std::uint64_t sharpAuthorityTicket = 0, sharpEngineGeneration = 0;
     void updateTimePageNavigation();
     void cycleSpectrumSize();
     void updateSpectrumSizeControl();
     void configureReferenceAudition();
     void showReferenceInformationMenu();
     void layoutReferenceAudition();
-    void refreshReferenceAudition (const KirinObservatoryFrame&, bool frameAvailable);
+    void refreshReferenceAudition (const KirinObservatoryFrame&, bool frameAvailable, int observedPairState = -1);
     void wireReferenceRoles();  // B（REF）の押し方と B の曲・B SET（PluginEditorReferenceRoles.cpp）
     void applyReferenceRoles (hypha::reference_ui::State&, const hypha::reference_audition::Snapshot&);
     bool ensureReferenceRoom();
@@ -190,15 +185,9 @@ private:
     bool referenceRematchQuiet = false;  // 押した MATCH ではなく、窓がたまった時の合わせ直し
     std::shared_ptr<const hypha::reference_audition::VisualTimeline> referenceSwitchTimeline;
     double referenceSwitchHoldUntilMs = 0.0;
-    void openReferenceLarge (int slot); void showMeterReferenceMenu();
+    void showMeterReferenceMenu();
     // A host may put the widened window back (REAPER's FX chain). The page-opened notice waits for a
     // tick 0.2 s later, only for the press it answers (its role, selection and page, no later notice).
-    int referenceOpenedSlot = 0;
-    double referenceOpenedAt = 0.0, referenceOpenedToastUntil = 0.0;
-    juce::Point<int> referenceOpenedFrom;
-    juce::String referenceOpenedKey;
-    juce::String referenceOpenedTarget (int slot) const;
-    void serviceReferenceOpenedNotice();
     // 2026-10-03（R-12）：上限超えの MATCH を、承認して A を下げて合わせる（PluginEditorReferenceLowerA.cpp）。
     void approveOfferedLowerA (const hypha::reference_audition::LowerAOffer&);
     void applyReferenceLowerA (hypha::reference_ui::State&, const hypha::reference_audition::Snapshot&);
@@ -250,6 +239,8 @@ private:
     void followLiveCompare (const hypha::live_compare::Status&, double now);
     void stopLiveCompareAuto (const juce::String& notice);
     double liveCompareStartAfterReturnUntil = 0.0;  // INV-LC14：RETURN してから始める LISTEN の押し
+    KirinWatchChainAbV1 chainWatchMenu {};
+    double chainWatchMenuUntil = 0.0; uint64_t chainWatchMenuTicket = 0;
     juce::String liveCompareStartAfterReturnCandidate; // PRE2 for this unsaved, confirmed press
     juce::String liveCompareStartAfterReturnKey;     // 押したときの組み（PRE が替われば捨てる）
     bool liveCompareStartAfterReturnBlind = false;   // その押しが BLIND（false は LISTEN）
@@ -265,7 +256,10 @@ private:
                                int pairStatus);
 #endif
 
+    // JUCE submenus return their leaf ID to the same operations callback.
     static constexpr int jungleModeMenuAction = 13;
+    static constexpr int languageEnglishAction = 30, languageJapaneseAction = 31;
+    static constexpr int signalStartAction = 50, signalStopAction = 51, signalReleaseAction = 52;
     static constexpr int chainFooterMenuAction = 690; // information menu, POST only
     juce::String chainFooterText; // the footer chain readout while it is turned on; POST only
     void refreshWatchSnapshot();
@@ -275,13 +269,13 @@ private:
     void selectPairPreview();
     void unpairAutomaticNotice();
     hypha::pair_preview::Ticket pairPreview;
-    KirinPairPreviewValue pairPreviewShown {};
+    KirinPairPreviewValue pairPreviewShown {}, pairPreviewPainted {}, pairPreviewPressed {};
     bool pairPreviewWasFocused = false;
-    double pairPreviewRefreshAt = 0;
-    double pairPreviewNextDemandAt = 0;
+    double pairPreviewPressedAt = 0, pairPreviewRefreshAt = 0, pairPreviewNextDemandAt = 0;
     double pairPreviewRetrySeconds = 1.05;
     std::uint64_t pairPreviewObservedGeneration = 0;
     void showOperationsMenu();
+    void requestSignal (hypha::signal_measure::NativeCallback::UserAction, std::uint64_t, std::uint64_t);
     juce::PopupMenu operationsMenu();
     void showTimeRangeMenu();
     void applyMeterContextChoice (hypha::meter_context::MeterContext);
@@ -290,9 +284,14 @@ private:
     void showGuideInformationMenu();
     void showFeedbackInformationMenu();
     void handleOperationsMenu (int result);
+    void openProductFeedback();
     void showInformationMenu();
     juce::PopupMenu informationMenu();
     void handleInformationMenu (int result);
+    static constexpr int osTrialMenuFirst = 51073;
+    enum class OsTrialMenuPlace { selectedKeep, allKeep, note, attach, guide, count };
+    void addOsTrialMenuItem (juce::PopupMenu&, bool osOwned, OsTrialMenuPlace) const;
+    bool handleOsTrialMenu (int result);
     bool informationBlockedByBlind() const;
     void configureUpdateChecking();
     void refreshUpdateChecking();
@@ -351,7 +350,16 @@ private:
     hypha::StatusLed          led;
     hypha::EditableName       nameField;                  // PRE name / POST exact-pair selector
     hypha::FeedbackStrip      feedbackStrip;              // compact sizes: toast > persistent error > Keeping
-    std::unique_ptr<juce::FileChooser> captureChooser;
+    std::unique_ptr<juce::FileChooser> captureChooser, measureFileChooser;
+    std::uint64_t measureFileRequest {}, measureFileChosenPresentation {};
+    hypha::measure_open::SavedResultNotice measureSavedNotice;
+    std::uint64_t measureSavedModeGeneration {};
+    void configureMeasureSavedNotice();
+    void layoutMeasureSavedNotice();
+    void chooseMeasureResultFile (std::uint64_t presentation);
+    void pinMeasureAbResult (std::uint64_t token, std::uint8_t slot);
+    void cancelMeasureResultFile();
+    void refreshMeasureSound (const KirinObservatoryFrame*, int);
     std::unique_ptr<juce::AlertWindow> noteDialog, meterResetDialog;
     hypha::capture::PrivacyOptions capturePrivacy;         // editor-lifetime, private by default
     hypha::PairDropdownButton pairDropdown;                // POST: vector arrow / candidate / All Keep / All Stop
@@ -366,11 +374,18 @@ private:
     hypha::AttackComponent attackView;         // POST ATTACK product view
     hypha::reference_ui::Component referenceView; // POST-only Kirin OS prepared A/B
     hypha::reference_ui::AccessPanel referenceAccessView;
+    void layoutReferenceBody (juce::Rectangle<int>);
+   #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    hypha::reference_ui::AppEntry referenceAppEntry;
+   #endif
     hypha::local_blind_ui::Component localBlindView;
     hypha::live_blind_ui::Component liveBlindView;
     hypha::blind_ui::ScreenComponent versionBlindView { "version-blind" };  // REF の VERSION BLIND（LIVE BLIND と同じ画面）
     hypha::reference_ui::VersionBlindNotice versionBlindNotice;  // VERSION BLIND の操作の失敗（Blind の画面が言う）
     juce::uint32 versionBlindNoticeUntil = 0;
+    bool pressVersionBlind (bool approveLower = false);
+    std::uint64_t displayedBlindId = 0;
+    hypha::reference_audition::ReferenceStartIntent::Press displayedBlindPress;
     bool liveBlindOpen = false;
     bool liveCompareFinishingSeen = false;
 #endif
@@ -383,6 +398,7 @@ private:
     size_t observatorySizeIndex = 0;
 #if ! KIRIN_HYPHA_PRE_DISPLAY
     AnalysisPage analysisPage = AnalysisPage::meters;
+    std::uint32_t seenLegacyTimeRestore = 0;
     bool sharpnessUsesAbsolute = false;
     KirinAttackEventBatch cachedAttackEvents {};
     KirinAttackWaveformBatch cachedAttackWaveform {};
@@ -413,25 +429,7 @@ private:
     bool liveCompareLimited = false;
     bool liveCompareInterruptSeen = false;
     bool liveCompareActiveSeen = false;
-    // INV-LC7 / LC10: the content offset, measured every two seconds of proven playback.
-    struct LiveCompareOffsetWatch
-    {
-        std::uint32_t run = 0;
-        double nextAt = 0.0, warningUntil = 0.0, rate = 0.0;
-        std::int64_t lag = 0;
-        hypha::live_compare::OffsetMonitor monitor;
-    };
-    LiveCompareOffsetWatch liveCompareOffset;
-    // INV-LC16: AUTO and the point the last explicit MATCH approved (PRE gain, true-peak ceiling).
-    struct LiveCompareAuto
-    {
-        bool on = false, hiddenStopNoticePending = false;
-        double approvedPreDb = 0.0, ceilingDbtp = 0.0, nextAt = 0.0;
-        bool matchKnown = false;  // approvedPreDb and ceilingDbtp hold this LISTEN's MATCH
-        hypha::live_compare::FollowLimit limit = hypha::live_compare::FollowLimit::none;
-        double shortDb = 0.0, peakDbtp = -std::numeric_limits<double>::infinity();
-    };
-    LiveCompareAuto liveCompareAuto;
+    #include "PluginEditorLiveCompareStateMembers.h"
     juce::String referenceSetsIssueShown;    // Kirin OS のセットの一部を読めなかったことを一度だけ知らせる
     juce::String liveCompareWarning;
     juce::StringArray liveCompareStory; // its cause and its next step, for the help line and the status window
@@ -446,11 +444,12 @@ private:
     juce::String automaticPairNoticeId;
     double toastUntil  = 0.0;
     double editorSizeLastChangedAt = 0.0;
-    bool editorSizePersistenceReady = false;
-    bool editorSizeStateDirty = false;
+    bool editorSizePersistenceReady = false, editorSizeStateDirty = false;
     // The size this editor last wrote. A relayout at that same size (a page or VU change while a
     // restored state waits to be applied) must not write it back over the restored size.
     hypha::observatory::EditorSize editorSizeWritten {};
+    std::uint32_t editorSizeStoredStamp = 0; // Raw preference, before the display limits it.
+    void applyObservedEditorSize (std::uint32_t stamp, hypha::observatory::EditorSize size);
     // Local Blind holds the editor at 900 x 600 for a while; that size is not the user's to save.
     bool blindHoldsEditorSize() const noexcept
     {

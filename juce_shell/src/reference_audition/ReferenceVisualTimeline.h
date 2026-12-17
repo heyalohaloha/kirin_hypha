@@ -9,13 +9,19 @@
 #include "kirin_hypha_reference_visual_ffi.h"
 namespace hypha::reference_audition
 {
+struct ReferenceWatchMeterReceipt;
+struct ReferenceWatchBalance;
+struct ReferenceWatchVersion;
 struct VisualBinding
 {
     std::shared_ptr<const RuntimeSource> source;
     std::shared_ptr<const RuntimeDetailedMeasurement> overview;
-    juce::String key, presetId, presetRevisionId, checkId;
+    juce::String key, presetId, presetRevisionId, checkId, candidateId, cueId;
     std::int64_t hostRate = 0, hostAnchor = 0, sourceAnchor = 0, hostPosition = -1;
     int channels = 0;
+    uint32_t boardRole = 0; // controller's actually selected C or V, not the requested board
+    std::uint64_t boardMapping = 0;
+    bool boardGainQualified = false;
     bool aligned = false, hidden = false, hostPositionValid = false;
     bool mapPosition (std::int64_t host, std::int64_t& output) const noexcept
     {
@@ -39,9 +45,26 @@ struct VisualPairBin
     KirinReferenceVisualBin a {}, b {};
     std::uint64_t pass = 0;
 };
+struct WatchObservationEnd
+{
+    std::int64_t sample = -1;
+    double observedAtMs = 0;
+    bool fresh (double now) const noexcept
+    {
+        const auto age = now - observedAtMs;
+        return sample >= 0 && age >= 0.0 && age < 1500.0;
+    }
+    void retain (std::int64_t next, double now) noexcept
+    {
+        if (next < 0) { *this = {}; return; }
+        if (sample != next) { sample = next; observedAtMs = now; }
+    }
+};
 struct VisualTimeline
 {
     VisualBinding binding;
+    std::shared_ptr<const ReferenceWatchMeterReceipt> watchMeters; // immutable worker receipt, never the board handle
+    WatchObservationEnd watchAEnd, watchPairTickEnd, watchPairToneEnd;
     std::vector<VisualPairBin> bins;
     std::shared_ptr<const KirinSpectrumWindow> aKirin; // A の直近の窓（Kirin OS の Cue と同じ定義。長さは binding.aDisplayWindowBlocks）
     LiveWindowLoudness aTargetLoudness; // Fresh-filter Integrated of exactly aKirin's ticks.
@@ -61,9 +84,9 @@ struct VisualTimeline
     std::int64_t hop = 0;
     std::uint64_t pass = 0, revision = 0;
     bool observing = false, pairedObserving = false;
-    // A の値（スペクトル・範囲の帯・位置合わせした区間・指紋）があるか。見ている役が替わっても A の値は残す。
+    // 他の役に属さない A の値だけ。位置合わせした区間は役の変更で無効になる。
     bool hasAData() const noexcept
-    { return aKirin || aTicks || aPairTicks || vPairTicks || aPairKirin || vPairKirin || aFingerprint; }
+    { return aKirin || aTicks || aSong || aFingerprint; }
     static std::int64_t outputSample (std::int64_t source, std::int64_t sourceRate, std::int64_t hostRate) noexcept
     {
         if (source < 0 || sourceRate < 8000 || sourceRate > 768000 || hostRate < 8000 || hostRate > 768000) return -1;

@@ -1,12 +1,13 @@
 #include "ShortcutKeyRig.h"
+#include "ShortcutWindowsSpaceContractTest.h"
 #include "BlindNoticeFocusContractTest.h"
 #include "HostOfferedEscapeContractTest.h"
 #include "../src/HyphaShortcutText.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <set>
 #include <string>
-
 namespace hypha::tests
 {
 namespace
@@ -204,6 +205,31 @@ void verifyBlindKeys (ShortcutKeyRig& rig)
     rig.press ('F');
     screen.sourceTwoEnabled = screen.revealEnabled = true;
     blind.setScreen (screen);
+    auto* sourceFocus = blind.findChildWithID ("live-blind-source-1");
+    require (sourceFocus != nullptr, "BLIND source focus target exists");
+    const auto priorEditorSize = rig.editor->getLocalBounds();
+    for (const auto width : { 300, 1080 })
+    {
+        sourceFocus->grabKeyboardFocus();
+        require (rig.press ('F') && rig.keys().isVisible(), "open KEYS from a BLIND source");
+        rig.editor->setSize (width, width == 300 ? 200 : 720);
+        auto* root = rig.keys().getParentComponent();
+        auto* hit = root->getComponentAt (root->getLocalBounds().getCentre());
+        auto* focused = juce::Component::getCurrentlyFocusedComponent();
+        require (rig.keys().isEnabled() && rig.keys().getBounds() == root->getLocalBounds()
+            && (hit == &rig.keys() || (hit != nullptr && rig.keys().isParentOf (hit)))
+            && (focused == &rig.keys() || (focused != nullptr && rig.keys().isParentOf (focused))),
+            "resizing to compact or large keeps enabled KEYS visibly on top and focused");
+        const auto before = chosen;
+        rig.press ('1'); rig.press ('2');
+        require (chosen == before, "open KEYS never routes number keys to the covered BLIND controls");
+        require (rig.press ('F') && !rig.keys().isVisible()
+            && juce::Component::getCurrentlyFocusedComponent() == sourceFocus,
+            "closing KEYS restores the exact BLIND control that opened it");
+        require (rig.press ('1') && chosen == 1 && rig.press ('2') && chosen == 2,
+            "both BLIND numbers route normally again after the close");
+    }
+    rig.editor->setSize (priorEditorSize.getWidth(), priorEditorSize.getHeight());
     require (rig.press ('2') && chosen == 2 && rig.pressShift ('E') && reveals == 1 && rig.press ('T') && ends == 1,
              "the keys reach the same requests as the buttons");
     screen.votingComplete = true;
@@ -213,7 +239,7 @@ void verifyBlindKeys (ShortcutKeyRig& rig)
     screen.guidanceShown = true;
     screen.cause = live_compare_ui::preProcessingCause;
     screen.recovery = "Keep playing; resumes when confirmed";
-    screen.trialNotice = juce::String ("Repeated audio: checked per block") + "\n"
+    screen.trialNotice = juce::String ("Repeated audio: position checked each time") + "\n"
         + live_compare_ui::unappliedNotice();
     const auto originalBounds = blind.getBounds();
     blind.setSize (300, 200);
@@ -404,11 +430,14 @@ void verifyShortcutKeys()
     rig.pressShift ('1');
     rig.editor->grabKeyboardFocus();
 
+    shortcut_windows_space_test::verify (require);
     verifyKeysGoBackToTheHost (rig);
     verifyTextAndMenusComeFirst (rig);
     verifyOnePressOneAction (rig);
     verifyKeysList (rig);
+    offered_escape_test::verifyModalOwnership (require);
     offered_escape_test::verifyKeysList (rig, require);
+    offered_escape_test::verifyOwnedPopupPeers (rig, require);
 
     // A control does not keep the keys after a click, so Return stays the host's.
     auto* button = view.findChildWithID ("observatory-time");
@@ -443,17 +472,16 @@ void verifyShortcutKeys()
     rig.up();
     require (rig.toast() == "LISTEN is not active", "still one notice");
 
-    // TIME's pages, round and round, and DRUM only where it can be read.
     auto& pages = rig.editor.get()->*shortcutMember (ShortcutTimePages {});
     using Page = analysis_navigation::Page;
-    rig.pressShift ('2');
-    require (view.domain() == Domain::time && pages.page() == Page::meters, "TIME opens on HISTORY");
-    rig.press ('C');
-    require (pages.page() == Page::run, "C is the next page");
-    rig.press ('X');
-    require (pages.page() == Page::meters, "X is the page before");
-    rig.press ('X');
-    require (pages.page() == Page::absolute, "the pages go round");
+    for (const auto context : { meter_context::MeterContext::trackStem, meter_context::MeterContext::twoMix })
+    {
+        rig.pressShift ('1'); rig.processor.setMeterContextPreference (context, false); rig.pressShift ('2');
+        require (view.domain() == Domain::time && pages.page() == Page::meters, "TIME opens on HISTORY");
+        for (const auto& step : std::array<std::pair<char, Page>, 5> {{ { 'C', Page::run }, { 'C', Page::perceptual },
+                   { 'X', Page::run }, { 'X', Page::meters }, { 'X', Page::absolute } }})
+        { rig.press (step.first); require (pages.page() == step.second, "real TIME shortcut skips DRUM in both meter contexts"); }
+    }
     rig.pressShift ('1');
     rig.clearToast();
     rig.press ('C');

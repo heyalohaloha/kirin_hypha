@@ -1,0 +1,29 @@
+--- a/modules/juce_audio_basics/audio_play_head/juce_AudioPlayHead.h
++++ b/modules/juce_audio_basics/audio_play_head/juce_AudioPlayHead.h
+@@ -418,7 +418,17 @@
+         bool getIsPlaying() const                                       { return getFlag (flagIsPlaying); }
+ 
+         /** @see getIsPlaying() */
+-        void setIsPlaying (bool isPlayingIn)                            {        setFlag (flagIsPlaying, isPlayingIn); }
++        void setIsPlaying (bool isPlayingIn)
++        {
++           #if KIRIN_HYPHA_AU_CLOCK_PROVENANCE
++            setFlag (flagKirinPlayingReported, true);
++           #endif
++            setFlag (flagIsPlaying, isPlayingIn);
++        }
++
++       #if KIRIN_HYPHA_AU_CLOCK_PROVENANCE
++        bool getKirinPlayingReported() const { return getFlag (flagKirinPlayingReported); }
++       #endif
+ 
+         /** True if the transport is currently recording.
+ 
+@@ -514,6 +524,7 @@
+             flagIsLooping       = 1 << 13,
+            #if KIRIN_HYPHA_AU_CLOCK_PROVENANCE
+             flagKirinAuHostTransport = 1 << 14,
++            flagKirinPlayingReported = 1 << 18,
+            #endif
+            #if KIRIN_HYPHA_PRESENTATION_CLOCK
+             flagKirinInputPresentationLatency = 1 << 15,

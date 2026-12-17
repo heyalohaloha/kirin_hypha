@@ -27,12 +27,12 @@ template struct FixturePositionAccess<&Runtime::mappingWriteLock, &Runtime::mapp
     &Runtime::bHostAnchor, &Runtime::bSourceAnchor>;
 struct ReaderTag {};
 std::unique_ptr<juce::AudioFormatReader>& readerFor (reference_audition::AudioPages&, ReaderTag);
-template <auto Member> struct ReaderAccess
+template <auto Decoder> struct ReaderAccess
 {
     friend std::unique_ptr<juce::AudioFormatReader>& readerFor (reference_audition::AudioPages& p, ReaderTag)
-    { return p.*Member; }
+    { return (p.*Decoder)->reader; }
 };
-template struct ReaderAccess<&reference_audition::AudioPages::reader>;
+template struct ReaderAccess<&reference_audition::AudioPages::decode>;
 }
 
 class UnreadablePageReader final : public juce::AudioFormatReader

@@ -5,7 +5,6 @@
 //! should see, keep, or keep latched.
 
 use std::collections::HashSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -392,7 +391,8 @@ fn collect_selected_pre_from_dirs(
 
     let mut valid: Vec<ScopedSelectedPre> = Vec::new();
     for c in named {
-        let Ok(content) = fs::read_to_string(&c.path) else {
+        // Recheck the candidate under the same automatic-commit budget.
+        let Ok(content) = crate::pair_commit_budget::read_text(&c.path) else {
             continue;
         };
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&content) else {
@@ -801,7 +801,7 @@ pub struct LatchedPreState {
 /// stays bound to this file until the POST pair name changes or a confirmed current owner
 /// explicitly releases its lease. A restored locator is not confirmed by previous-process residue.
 pub fn read_pre_at(pre_json: &Path) -> Option<LatchedPreState> {
-    let content = fs::read_to_string(pre_json).ok()?;
+    let content = crate::pair_commit_budget::read_text(pre_json).ok()?;
     let v: serde_json::Value = serde_json::from_str(&content).ok()?;
     let instance_id = v
         .get("instance_id")

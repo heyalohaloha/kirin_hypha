@@ -2,12 +2,6 @@
 
 #include <functional>
 
-namespace
-{
-    constexpr int languageEnglishAction = 30;
-    constexpr int languageJapaneseAction = 31;
-}
-
 void KirinHyphaEditor::syncLanguage (bool layOutOnChange)
 {
     // A hosted editor shows the language chosen in MENU, or the system's until a choice is made.

@@ -123,7 +123,7 @@ inline ReferenceHeaderLayout referenceHeaderLayout (juce::Rectangle<float> bound
     layout.height = shared ? 28.0f : float (titleHeight + legendHeight + 2);
     auto header = bounds.removeFromTop (layout.height).reduced (9.0f, 1.0f).toNearestInt();
     layout.title = shared ? header.removeFromLeft (layout.titleWidth + 12) : header.removeFromTop (titleHeight);
-    layout.legend = header;
+    layout.legend = shared ? header.withSizeKeepingCentre (header.getWidth(), legendHeight) : header;
     return layout;
 }
 

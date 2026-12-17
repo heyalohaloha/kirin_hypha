@@ -34,22 +34,40 @@
         require (facts.a_cue_true_peak_millidbtp <= -1000,
                  "rendered output true peak stays within the ceiling through the MATCH on ramp");
     }
+    struct RestoreReadyMark { int stage = -1, reason = -1, observation = -1, played = -1; } restoreReadyMark;
     void restore (bool endRequested = false)
     {
+        const auto trace = [this, beganRestore = Steady::now()] (const char* checkpoint)
+        {
+            std::cerr << "Restore fixture: " << checkpoint << " blocks=" << blocks.load();
+            if (mode == "restore-invalid")
+                std::cerr << " restore_ms="
+                          << std::chrono::duration_cast<std::chrono::milliseconds> (Steady::now() - beganRestore).count();
+            std::cerr << '\n';
+        };
+        trace ("waiting for pause");
         pause.store (true);
         waitWithoutMessageService ([this] { return paused.load(); });
+        trace ("pause acknowledged");
         held = post->liveCompareStatus().postActual;
         const auto approval = post->liveBlindStatus().generation;
         const auto oldMatch = post->measureLiveCompare();
         juce::MemoryBlock saved;
         post->getStateInformation (saved);
         if (endRequested) post->finishLiveCompare();
+        trace ("dispatching host restore");
         std::thread host ([&]
         {
-            if (mode == "restore-invalid") post->setStateInformation (nullptr, 0);
+            if (mode == "restore-invalid")
+            {
+                trace ("host restore entered");
+                post->setStateInformation (nullptr, 0);
+                trace ("host restore returned");
+            }
             else post->setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
         });
         host.join();
+        trace ("host restore joined");
         require (! post->revealLiveBlind() && ! post->selectLiveBlind (1), "old trial controls rejected before service");
         require (! post->liveCompareStatus().matched && ! post->liveCompareStatus().active,
                  "MATCH and output permission immediately revoked");
@@ -60,8 +78,10 @@
         const auto before = blocks.load();
         expectedPost.store (held);
         verifyPost.store (! endRequested);
+        trace ("awaiting first resumed block");
         pause.store (false);
         waitWithoutMessageService ([&] { return blocks.load() > before; });
+        trace ("first resumed block seen");
         require (postErrors.load() == 0, "first buffer is held POST only without message service");
         if (! endRequested) require (std::abs (post->liveCompareStatus().postActual - held) <= 0.0f, "restore never raises POST");
         require (! post->approveLiveBlindMatch (approval), "old approval rejected");

@@ -54,7 +54,7 @@ inline void verifyCaptureLabelSpacing (observatory::View& post, const std::vecto
             if (text.contains ("ITU-R BS.1770"))
             {
                 footer = true;
-                const auto status = text.upToFirstOccurrenceOf (" S  |", false, false);
+                const auto status = text.upToFirstOccurrenceOf (" s  |", false, false);
                 const auto word = status.upToLastOccurrenceOf (" ", false, false);
                 require (status.contains (" ") && word.isNotEmpty() && word.containsOnly ("ABCDEFGHIJKLMNOPQRSTUVWXYZ "),
                          "the footer keeps a space between the state and the seconds: " + text);

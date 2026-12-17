@@ -8,6 +8,7 @@
 #include "LiveBlindLoopFixture.h"
 #include "TestProcessorStorage.h"
 #include "CandidateProductTest.h"
+#include "MaximumPeakResumeProductContract.h"
 #include <atomic>
 #include <array>
 #include <chrono>
@@ -34,11 +35,8 @@ namespace
 {
 using Processor = KirinHyphaProcessorBase;
 using Phase = hypha::local_blind::ProductSessionPhase;
-
 #include "LiveBlindEndContractTest.h"
-
 #include "LiveBlindProductClock.h"
-
 class BlindContract final : private juce::Timer
 {
 public:
@@ -468,13 +466,15 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI init;
     hypha::i18n::holdLanguage (true);
     if (argc == 3 && std::string (argv[2]) == "--cubase-cycle-only") { hypha::tests::verifyCubaseCycleProduct (require); return 0; }
+    if (argc == 3 && std::string (argv[2]) == "--candidate-post-prepare-start-only") { hypha::tests::verifyCandidateStartAcrossPostPrepare (require); return 0; }
     if (argc == 3 && std::string (argv[2]) == "--candidate-stopped-return-only") { hypha::tests::verifyCandidateStoppedSourceReturn (require); return 0; }
     if (argc == 3 && std::string (argv[2]) == "--candidate-return-only") { hypha::tests::writeCandidateFixtureIdentity (require, sandbox->directory()); hypha::tests::verifyCandidateGenericLoopReturn (require); return 0; }
     if (argc == 3 && std::string (argv[2]) == "--return-entry-only") { hypha::tests::writeCandidateFixtureIdentity (require, sandbox->directory()); hypha::tests::verifyCandidateReturnEntry (require); hypha::tests::verifyCandidateBypassedReturnEntry (require); hypha::tests::verifyCandidateOfflineReturnEntry (require); return 0; }
     if (argc == 3 && std::string (argv[2]) == "--after-tail-only") { hypha::tests::writeCandidateFixtureIdentity (require, sandbox->directory()); hypha::tests::verifyAfterTailBlockedReturn (require); return 0; }
     if (argc == 3 && std::string (argv[2]) == "--candidate-blind-start-only") { hypha::tests::writeCandidateFixtureIdentity (require, sandbox->directory()); hypha::tests::verifyCandidateBlindStart (require); return 0; }
     if (argc == 3 && std::string (argv[2]) == "--candidate-tail-loop-only") { hypha::tests::verifyCandidateShortLoopTail (require); return 0; }
-    if (argc == 3 && std::string (argv[2]) == "--candidate-tail-pair-only") { hypha::tests::verifyCandidateTailAfterBusyStart (require); hypha::tests::verifyCandidateTailWithdrawalReceipt (require, false); hypha::tests::verifyCandidateTailWithdrawalReceipt (require, true); hypha::tests::verifyCandidateExpiredSourceTail (require, false); hypha::tests::verifyCandidateExpiredSourceTail (require, true); hypha::tests::verifyTailSurvivesPairChange (require); hypha::tests::verifyCandidatePostOnlyReturn (require); return 0; }
+    if (argc == 3 && std::string (argv[2]) == "--candidate-tail-pair-only") { hypha::tests::verifyCandidateTailPairWithDiagnostics (require); return 0; }
+    if (argc == 3 && std::string (argv[2]) == "--maximum-peak-resume-only") { hypha::tests::writeCandidateFixtureIdentity (require, sandbox->directory()); hypha::tests::verifyMaximumPeakResumeProduct (require); return 0; }
     if (argc == 3 && std::string (argv[2]) == "--candidate-tail-all-only") { hypha::tests::writeCandidateFixtureIdentity (require, sandbox->directory()); hypha::tests::verifyCandidateTailOwnership (require); hypha::tests::verifyAllKeepWaitsForOtherTail (require); return 0; }
     if (argc == 3 && std::string (argv[2]) == "--blind-deadline-only") { hypha::tests::verifyLiveBlindPreparationDeadline (require); hypha::tests::verifyLiveBlindDeadlineReturnsPost (require); return 0; }
     if (argc == 3 && hypha::tests::runWholeMatchSpanProductMode (argv[2], require, sandbox->directory())) return 0;

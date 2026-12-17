@@ -4,6 +4,7 @@
 #include "../src/HyphaObservatoryView.h"
 #include "ReferenceValidationStorageSandbox.h"
 #include "TestProcessorStorage.h"
+#include "LiveTimingFixtureAccess.h"
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -196,6 +197,40 @@ private:
                     break;
                 // The mechanism through the processor (no entry calls it in 1.1.52), as the old
                 // entry did: pin, then end the live session.
+               #ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
+                if (! switchedFormatForPin)
+                {
+                    // Real control-side prepare during the narrow handoff. Suspend only this
+                    // fixture's audio before prepare, as the real host contract requires.
+                    formatFixture = this;
+                    hypha::live_compare::afterPinCopyForTest = []
+                    {
+                        auto& f = *formatFixture;
+                        f.running.store (false);
+                        f.audio.join();
+                        require (LiveTimingFixtureAccess::ringStorageRetained (*f.post), "PIN fixture reached published storage");
+                        hypha::tests::prepareFixtureProcessor (*f.post, 96000, blockFrames);
+                        require (! LiveTimingFixtureAccess::ringStorageRetained (*f.post),
+                                 "after PIN copy, format retire collects with no counted reader left");
+                        f.switchedFormatForPin = true;
+                    };
+                    const auto stale = post->pinLiveCompareForBlind (post->meterContextPreference());
+                    hypha::live_compare::afterPinCopyForTest = nullptr;
+                    formatFixture = nullptr;
+                    require (! stale.pinned, "a PIN captured for the old format does not start Local Blind");
+                    if (! switchedFormatForPin) break; // the four-second range was not ready yet
+                    const auto view = post->localBlindProductView();
+                    require (view.phase == Phase::idle || view.phase == Phase::returned,
+                             "the stale PIN did not leave an active product capture");
+                    // The same-format control starts through normal fresh pairing and LISTEN.
+                    hypha::tests::prepareFixtureProcessor (*post, 48000, blockFrames);
+                    play.store (false);
+                    running.store (true);
+                    audio = std::thread ([this] { processAudio(); });
+                    preview.reset(); demanded = false; stage = 0;
+                    break;
+                }
+               #endif
                 if (const auto result = post->pinLiveCompareForBlind (post->meterContextPreference()); ! result.pinned)
                 {
                     // A pending worker result may refuse PIN; retry only after another full
@@ -269,6 +304,10 @@ private:
     hypha::pair_preview::Ticket preview;
     int stage = 0, pinAttempts = 0;
     bool demanded = false;
+   #ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
+    inline static thread_local PinContract* formatFixture = nullptr;
+    bool switchedFormatForPin = false;
+   #endif
 };
 }
 

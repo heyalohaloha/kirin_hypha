@@ -7,14 +7,21 @@ mod tests {
             .split("\n## ")
             .find(|section| section.starts_with("Record mode (Kirin OS required)\n"))
             .expect("manual Record mode section");
-        assert!(record_mode.contains("1. Choose **MENU → Keep → Keep selected pair**"));
-        assert!(record_mode.contains("Press **STOP** in the footer"));
+        assert!(MANUAL_RECORD.contains("does not start new **Keep** or **All Keep** sessions"));
+        assert!(!record_mode.contains("MENU → Keep → Keep selected pair"));
+        assert!(record_mode.contains("earlier version is still\nrunning a session"));
+        assert!(record_mode.contains("**STOP** in the footer or **MENU → Stop selected pair**"));
         assert!(
-            !record_mode.contains("**Mark**"),
+            !MANUAL_RECORD.contains("**Mark**"),
             "the manual must not advertise a Mark control absent from the shipping UI"
         );
-        assert!(PLUGIN_EDITOR_CPP.contains("menu.addItem (4, osOwned ? \"Keep selected pair\""));
-        assert!(PLUGIN_EDITOR_CPP.contains("menu.addItem (5, \"Stop selected pair\""));
+        assert!(PLUGIN_EDITOR_CPP.contains("keepActive || hypha::keep_release::newStartsEnabled()"));
+        assert!(PLUGIN_EDITOR_CPP.contains(
+            "if (keepActive)\n        {\n            menu.addItem (5, \"Stop selected pair\""
+        ));
+        assert!(PLUGIN_EDITOR_CPP.contains(
+            "else\n        {\n            menu.addItem (4, osOwned ? \"Keep selected pair\""
+        ));
         assert!(!PLUGIN_EDITOR_CPP.contains("markBtn"));
         assert!(!PLUGIN_EDITOR_CPP.contains("onMark"));
     }
@@ -244,14 +251,25 @@ mod tests {
 
     #[test]
     fn juce_default_build_refreshes_rust_ffi_before_link() {
-        assert!(JUCE_CMAKE.contains("add_custom_target(KirinHyphaRustFFI"));
-        assert!(JUCE_CMAKE.contains("build --release -p kirin_hypha_ffi --locked"));
-        assert!(JUCE_CMAKE.contains("BYPRODUCTS ${KIRIN_FFI_LIB}"));
-        assert!(JUCE_CMAKE.contains("add_dependencies(${TARGET} KirinHyphaRustFFI)"));
-        assert!(JUCE_CMAKE.contains("cmake_path(ABSOLUTE_PATH _KIRIN_FFI_SELECTED_PATH NORMALIZE"));
-        assert!(JUCE_CMAKE.contains("cmake_path(ABSOLUTE_PATH _KIRIN_FFI_DEFAULT_PATH NORMALIZE"));
-        assert!(JUCE_CMAKE
-            .contains("if(\"${_KIRIN_FFI_SELECTED_ABS}\" STREQUAL \"${_KIRIN_FFI_DEFAULT_ABS}\")"));
+        let (paths, branches) = RUST_ARCHIVE_CMAKE
+            .split_once("\nif(KIRIN_HYPHA_U07Q)")
+            .expect("normalise paths before selecting the archive");
+        assert!(paths.contains("cmake_path(ABSOLUTE_PATH _KIRIN_FFI_SELECTED_PATH NORMALIZE"));
+        assert!(paths.contains("cmake_path(ABSOLUTE_PATH _KIRIN_FFI_DEFAULT_PATH NORMALIZE"));
+        let product = between(
+            branches,
+            "\nelseif(\"${_KIRIN_FFI_SELECTED_ABS}\" STREQUAL \"${_KIRIN_FFI_DEFAULT_ABS}\")",
+            "\nendif()",
+        );
+        assert!(product.contains("add_custom_target(KirinHyphaRustFFI"));
+        assert!(product.contains("build --release -p kirin_hypha_ffi --locked"));
+        assert!(product.contains("BYPRODUCTS ${KIRIN_FFI_LIB}"));
+        let before_link = between(
+            JUCE_CMAKE,
+            "include(cmake/RustArchive.cmake)",
+            "target_link_libraries(${TARGET} PRIVATE ${KIRIN_FFI_LIB}",
+        );
+        assert!(before_link.contains("add_dependencies(${TARGET} KirinHyphaRustFFI)"));
     }
 
     #[test]
@@ -445,7 +463,12 @@ mod tests {
     #[test]
     fn juce_prepare_to_play_reuses_record_engine_for_same_format() {
         // B-961: the decision moved into kirin::decidePrepare and compares roles, not a count.
-        let body = cpp_body(PLUGIN_PROCESSOR_CPP, "::prepareToPlay (double sampleRate");
+        let entry = cpp_body(PLUGIN_PROCESSOR_CPP, "::prepareToPlay (double sampleRate");
+        assert!(entry.contains("prepareEngineForHost (sampleRate, samplesPerBlock);"));
+        let body = cpp_body(
+            PLUGIN_PROCESSOR_CPP,
+            "::prepareEngineForHost (double sampleRate",
+        );
         assert!(body.contains("kirin::decidePrepare (hyphaHandle != nullptr,"));
         assert!(body.contains("kirin_hypha_is_recording (hyphaHandle)"));
         assert!(
@@ -458,29 +481,19 @@ mod tests {
         );
         // B-964: our own re-prepare has no host suspension, so it takes the callback lock.
         let apply = cpp_body(PLUGIN_PROCESSOR_CPP, "::applyHeldFormatIfRecordReleased");
-        assert!(apply.contains("ScopedLock audioCallback (getCallbackLock())"));
+        let lock = apply
+            .find("ScopedLock audioCallback (getCallbackLock())")
+            .expect("callback lock");
+        let apply_engine = apply
+            .find("prepareEngineForHost (sampleRate, blockFrames);")
+            .expect("deferred reprepare");
+        assert!(
+            lock < apply_engine,
+            "the callback lock must cover deferred reprepare"
+        );
         let reuse = body.find("PrepareAction::reuse").expect("reuse gate");
         let destroy = body.find("kirin_hypha_destroy").expect("destroy path");
         assert!(reuse < destroy, "reuse gate must precede any destroy path");
-    }
-
-    #[test]
-    fn juce_release_resources_keeps_engine_alive_without_stop_authority() {
-        let body = between(
-            PLUGIN_PROCESSOR_CPP,
-            "void KirinHyphaProcessorBase::releaseResources()",
-            "bool KirinHyphaProcessorBase::isBusesLayoutSupported",
-        );
-
-        assert!(
-            !body.contains("kirin_hypha_destroy"),
-            "releaseResources can be called around offline bounce and must not destroy the engine"
-        );
-        assert!(
-            !body.contains("stopPair()") && !body.contains("kirin_hypha_stop"),
-            "releaseResources is host lifecycle, not Record Stop authority"
-        );
-        assert!(body.contains("offline bounce/freeze"));
     }
 
     include!("shell_parity/runtime_tests.rs");

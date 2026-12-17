@@ -1,5 +1,6 @@
 // Native C-header consumer of the actual Rust archive; no GUI or real host is involved.
 #include "../src/SnapshotAbiContract.h"
+#include "WatchWindowLifecycleProbe.h"
 #include "kirin_hypha_ffi.h"
 #include "kirin_hypha_navigation_snapshot_ffi.h"
 
@@ -241,7 +242,8 @@ int main()
     for (const auto byte : guarded.tail)
         if (! expect (byte == 0xa5, "oversized caller tail"))
             return 1;
-    if (! attackVersionStatuses() || ! g2BoundaryCanaries() || ! runTimeSnapshotProbe()) return 1;
+    if (! attackVersionStatuses() || ! g2BoundaryCanaries() || ! runTimeSnapshotProbe()
+        || ! expect (runWatchWindowLifecycleProbe(), "Watch editor/metadata lifecycle")) return 1;
     std::puts ("snapshot ABI native contract: PASS");
     return 0;
 }

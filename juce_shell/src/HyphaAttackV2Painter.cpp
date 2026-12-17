@@ -50,18 +50,36 @@ std::uint32_t historyRate (const State& state)
 void representativeLoupe (juce::Graphics& g, const RepresentativeLoupe& loupe,
                           juce::Rectangle<int> area, const presentation::Context& context)
 {
+    const auto& s = *loupe.packet;
+    const auto paint = [&] (juce::Graphics& target, juce::Rectangle<int> bounds) {
+        attack_loupe::paint (target, bounds, s.has_representative_pre ? &s.representative_pre : nullptr,
+                             s.has_representative_post ? &s.representative_post : nullptr, context);
+    };
+    const auto paintDirect = [&] {
+        juce::Graphics::ScopedSaveState saved (g);
+        g.reduceClipRegion (area);
+        paint (g, area);
+    };
     const auto dpi = g.getInternalContext().getPhysicalPixelScaleFactor();
     const auto scale = std::isfinite (dpi) && dpi > 0 && dpi <= 4 ? dpi : 1.0f;
-    const auto width = static_cast<int> (std::ceil (area.getWidth() * scale));
-    const auto height = static_cast<int> (std::ceil (area.getHeight() * scale));
+    const auto pixelWidth = std::ceil (area.getWidth() * scale);
+    const auto pixelHeight = std::ceil (area.getHeight() * scale);
+    // This retained cache is optional. Bound it like the attack envelope's temporary raster.
+    if (pixelWidth <= 0 || pixelHeight <= 0 || pixelWidth > 4096 || pixelHeight > 4096
+        || pixelWidth * pixelHeight > 2 * 1024 * 1024)
+    {
+        paintDirect();
+        return;
+    }
+    const auto width = static_cast<int> (pixelWidth);
+    const auto height = static_cast<int> (pixelHeight);
     if (! loupe.image.isValid() || loupe.image.getWidth() != width || loupe.image.getHeight() != height
         || loupe.context != context || loupe.scale != scale || loupe.language != i18n::revision())
     {
         loupe.image = juce::Image (juce::Image::ARGB, width, height, true);
+        if (! loupe.image.isValid()) { paintDirect(); return; }
         juce::Graphics pixels (loupe.image); pixels.addTransform (juce::AffineTransform::scale (scale));
-        const auto& s = *loupe.packet;
-        attack_loupe::paint (pixels, area.withZeroOrigin(), s.has_representative_pre ? &s.representative_pre : nullptr,
-                             s.has_representative_post ? &s.representative_post : nullptr, context);
+        paint (pixels, area.withZeroOrigin());
         loupe.context = context; loupe.scale = scale; loupe.language = i18n::revision();
     }
     g.drawImageTransformed (loupe.image, juce::AffineTransform::scale (1.0f / scale)
@@ -73,10 +91,10 @@ void timeStrip (juce::Graphics& g, const State& state, const Geometry& shape, co
     const auto* cohort = state.cohort.get();
     const auto end = historyEnd (state);
     const auto rate = historyRate (state);
+    const auto first = historyStart (end, rate);
     attack_stage::paint (g, shape.history.toFloat(), 3, .18f, all || shape.head.isEmpty());
     if (all || shape.head.isEmpty())
     {
-        const auto first = end - static_cast<std::int64_t> (rate) * 6;
         attack_painter::drawEnvelope (g, state.waveform, shape.history, first, end, rate,
                                      attack_painter::WaveformStyle::continuous, 0.8f);
         if (state.target == KIRIN_TARGET_DELTA)
@@ -97,25 +115,26 @@ void timeStrip (juce::Graphics& g, const State& state, const Geometry& shape, co
     if (all) text (g, words ("Full-band 6s history", u8"全帯域6秒履歴"), axis, c, typography::TextRole::axis, COL_NORMAL);
     else
     {
-        auto label = cohort ? words ("Cohort ", u8"対象") + juce::String (cohort->cohort_count) + " /6s"
-                            : words ("Cohort waiting", u8"対象打音待ち");
+        const bool editor = c.output != presentation::OutputTarget::capture;
+        auto label = cohort ? words ("Cohort ", editor ? u8"対象の打音" : u8"対象") + juce::String (cohort->cohort_count) + " /6s"
+                            : words ("Cohort waiting", editor ? u8"打音を待っています" : u8"対象打音待ち");
         if (shape.head.isEmpty()) label = words ("Full-band ", u8"全帯域 ") + label;
         if (! shape.head.isEmpty())
         {
             label += state.target == KIRIN_TARGET_DELTA ? " PRE/POST" : " POST";
-            if (cohort) label += " " + words ("Set change: gap", u8"組が変わる所で線を切る");
+            if (cohort) label += " " + words ("Set change: gap", editor ? u8"打音の組が替わる所は線を切ります" : u8"組が変わる所で線を切る");
         }
         text (g, label, axis, c, typography::TextRole::axis, COL_NORMAL,
               juce::Justification::centred);
-        if (rate != 0)
+        if (rate != 0 && (! navigationHistory (state) || state.clock.ceiling() >= 0))
         {
-            text (g, juce::String (static_cast<double> (end) / rate - 6.0, 2) + "s", axis, c, typography::TextRole::axis, COL_NORMAL);
+            text (g, juce::String (static_cast<double> (first) / rate, 2) + "s", axis, c, typography::TextRole::axis, COL_NORMAL);
             text (g, juce::String (static_cast<double> (end) / rate, 2) + "s", axis, c, typography::TextRole::axis, COL_NORMAL,
                   juce::Justification::centredRight);
         }
     }
 }
-juce::String caption (const State& state)
+juce::String caption (const State& state, const presentation::Context& context)
 {
     const auto& p = state.adopted;
     const juce::String band = attack_band::labelFor (state.band);
@@ -129,11 +148,15 @@ juce::String caption (const State& state)
     if (p.single || state.needsSingle())
     {
         const auto event = state.selection.selected;
-        const bool past = event && (event->event_sample < p.viewport - static_cast<std::int64_t> (event->source.sample_rate) * 6);
+        const bool past = event && (event->event_sample < historyStart (p.viewport, event->source.sample_rate));
         const bool ahead = event && event->event_sample > p.viewport;
-        return band + " " + target + " " + (event ? juce::String (static_cast<double> (event->event_sample)
-             / event->source.sample_rate, 2) + "s" + (past ? words (" Past", u8" 過去") : ahead ? words (" Ahead", " Ahead") : "")
-             : words ("Waiting", u8"待機"));
+        if (!event) return band + " " + target + " " + words ("Waiting", u8"待機");
+        const auto stamp = juce::String (static_cast<double> (event->event_sample) / event->source.sample_rate, 2);
+        if (past && i18n::current() == i18n::Language::japanese)
+            return (state.band == 0 ? juce::String::fromUTF8 (u8"全帯域 ") : band + " ") + target + " " + stamp
+                + juce::String::fromUTF8 (u8"秒（過去の打音）");
+        return band + " " + target + " " + stamp + "s" + (past ? " Past" : ahead
+            ? words (" Ahead", context.output == presentation::OutputTarget::capture ? " Ahead" : u8" 先") : "");
     }
     const auto count = p.summary ? p.summary->cohort_count : 0;
     const auto span = p.summary && count > 1 ? static_cast<double> (p.summary->events[count - 1].event_sample
@@ -148,8 +171,9 @@ std::vector<LocatedEvent> visibleEvents (const State& state, const Geometry& sha
     const auto rate = historyRate (state);
     const auto end = historyEnd (state);
     result.reserve (navigationHistory (state) ? state.events.size() : 9);
+    const auto oldest = historyStart (end, rate);
     const auto add = [&] (const KirinSnapshotEventKey& key) {
-        if (key.event_sample > end || end - key.event_sample > static_cast<std::int64_t> (rate) * 6) return;
+        if (key.event_sample > end || key.event_sample < oldest) return;
         result.push_back ({key, eventX (key.event_sample, end, rate, shape.history)});
     };
     if (navigationHistory (state)) for (const auto& key : state.events) add (key);
@@ -176,7 +200,7 @@ void paintV2 (juce::Graphics& g, const State& state, const Geometry& shape, cons
     }
     text (g, state.overlay ? "VIEW OVERLAY" : "VIEW 2 ROWS", shape.view, c, typography::TextRole::action,
           COL_NORMAL, juce::Justification::centredRight);
-    auto label = caption (state);
+    auto label = caption (state, c);
     if (state.selection.clustered)
     {
         label = words ("Choice ", u8"候補") + juce::String (state.selection.index + 1) + "/"

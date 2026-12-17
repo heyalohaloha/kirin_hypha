@@ -48,6 +48,7 @@ fn slow_watch_preparation(stall: bool) -> (bool, Duration) {
     let origin = Instant::now();
     let elapsed = Cell::new(Duration::ZERO);
     let mut writers = Vec::new();
+    let mut progress = crate::capture_generation_tx::ready::ProducerProgress::default();
     let ready = wait_for_producers(
         TIMEOUT,
         || {
@@ -77,10 +78,7 @@ fn slow_watch_preparation(stall: bool) -> (bool, Duration) {
                     writers.push(claim);
                 }
             }
-            crate::capture_generation_tx::ready::producer_readiness_observation(
-                temp.path(),
-                &generation,
-            )
+            progress.observe(temp.path(), &generation)
         },
         2,
         || origin + elapsed.get(),

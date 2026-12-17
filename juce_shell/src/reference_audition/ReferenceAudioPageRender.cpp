@@ -22,6 +22,25 @@ namespace hypha::reference_audition
     }
    #endif
 
+    void AudioPages::request (std::int64_t sourcePosition) noexcept
+    {
+        if (sourcePosition >= 0)
+            requestedPosition.store (sourcePosition, std::memory_order_release);
+    }
+
+    void AudioPages::setPinnedCue (std::int64_t cueStart,
+                                   std::int64_t cueEnd,
+                                   bool loopEnabled) noexcept
+    {
+        {
+            const juce::ScopedLock lock (cueLock);
+            pinnedCueStart = cueStart;
+            pinnedCueEnd = cueEnd;
+            pinnedCueLoops = loopEnabled && cueStart >= 0 && cueEnd > cueStart;
+        }
+        notify();
+    }
+
     bool AudioPages::containsReady (std::int64_t pageStart,
                                     std::uint64_t expectedGeneration) const noexcept
     {
@@ -92,8 +111,17 @@ namespace hypha::reference_audition
         const auto first = (sourcePosition / framesPerPage) * framesPerPage;
         const auto lastPosition = sourcePosition + tailFrames;
         const auto last = (lastPosition / framesPerPage) * framesPerPage;
-        return containsReady (first, generation)
-            && (first == last || containsReady (last, generation));
+        if ((last - first) / framesPerPage >= static_cast<std::int64_t> (pageCount))
+            return false;
+        // Both ends can be cached while an interior page is still missing.
+        for (auto page = first;; page += framesPerPage)
+        {
+            if (!containsReady (page, generation)) return false;
+            if (page == last) break;
+        }
+        return openState.load (std::memory_order_acquire)
+            && sourceVerified.load (std::memory_order_acquire)
+            && activeGeneration.load (std::memory_order_acquire) == generation;
     }
 
     bool AudioPages::render (juce::AudioBuffer<float>& destination,
@@ -257,6 +285,9 @@ namespace hypha::reference_audition
        #endif
         const bool stillVerified = sourceVerified.load (std::memory_order_acquire) && pagesRemainValid();
         releaseAll();
+        // A concurrent close can retire the generation while owned cells are still readable.
+        if (generation != activeGeneration.load (std::memory_order_acquire)
+            || !openState.load (std::memory_order_acquire)) return RenderResult::invalid;
         return stillVerified ? RenderResult::rendered : RenderResult::waitingForPages;
     }
 }

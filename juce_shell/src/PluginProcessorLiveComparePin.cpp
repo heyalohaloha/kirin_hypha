@@ -19,16 +19,63 @@ hypha::live_compare::LivePinResult KirinHyphaProcessorBase::pinLiveCompareForBli
         || ! liveCompare.authority.permitted()
         || liveCompareAdmission (false) != hypha::live_compare::StartResult::started)
         return result;
-    const auto* mapping = liveCompare.ring.control();
-    if (mapping == nullptr || mapping->ring() == nullptr)
-        return result;
-    const auto rate = mapping->rate();
-    const int channels = static_cast<int> (preparedFormat.channelRoles.size());
-    auto pin = hypha::live_compare::pinLatest (*mapping->ring(), liveCompare.renderer,
-                                               static_cast<std::int64_t> (rate) * 4, channels);
+    kirin::PreparedFormat pinnedFormat;
+    hypha::local_blind::ExactPairBinding pinnedPair;
+    hypha::live_compare::AlignContext pinnedOwner;
+    std::uint64_t formatEpoch = 0, listen = 0, session = 0, ticket = 0;
+    std::uint32_t rate = 0;
+    int channels = 0;
+    hypha::live_compare::PinnedWindow pin;
+    {
+        // Lock order is format then reader, never reader then format. Copy the PCM while
+        // the renderer's format is stable, and let both guards go before admission.
+        const juce::ScopedLock lock (handleLock);
+        if (hyphaHandle == nullptr || formatChangeHeld.load (std::memory_order_acquire)
+            || ! liveCompare.sessionActive.load (std::memory_order_acquire)
+            || ! liveCompare.authority.permitted() || ! localBlindPairBinding (pinnedPair))
+            return result;
+        pinnedFormat = preparedFormat;
+        formatEpoch = liveCompare.formatGeneration.load (std::memory_order_acquire);
+        listen = liveCompare.listenSession.load (std::memory_order_acquire);
+        session = liveCompare.sessionGeneration.load (std::memory_order_acquire);
+        ticket = liveCompare.authority.ticket();
+        const auto mapping = liveCompare.ring.borrowControl();
+        if (mapping == nullptr || mapping->ring() == nullptr
+            || mapping->key() != hypha::live_compare::pairKeyForPreInstance (pinnedPair.preInstanceId))
+            return result;
+        pinnedOwner = hypha::live_compare::alignOwner ({}, *mapping->ring());
+        rate = mapping->rate();
+        channels = static_cast<int> (pinnedFormat.channelRoles.size());
+        if (static_cast<double> (rate) != pinnedFormat.sampleRate) return result;
+        pin = hypha::live_compare::pinLatest (*mapping->ring(), liveCompare.renderer,
+                                              static_cast<std::int64_t> (rate) * 4, channels);
+    }
     result.pin = pin.failure;
     if (! pin.ok())
         return result;
+   #ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
+    if (hypha::live_compare::afterPinCopyForTest) hypha::live_compare::afterPinCopyForTest();
+   #endif
+
+    // Called only under handleLock. The short second read stamps current ring ownership;
+    // it does not carry a borrowed object into FFI, another lock acquisition, or a wait.
+    const auto stillCurrent = [&]
+    {
+        hypha::local_blind::ExactPairBinding currentPair;
+        if (hyphaHandle == nullptr || formatChangeHeld.load (std::memory_order_acquire)
+            || ! preparedFormat.matches (pinnedFormat.sampleRate, pinnedFormat.channelRoles)
+            || liveCompare.formatGeneration.load (std::memory_order_acquire) != formatEpoch
+            || liveCompare.listenSession.load (std::memory_order_acquire) != listen
+            || liveCompare.sessionGeneration.load (std::memory_order_acquire) != session
+            || ! liveCompare.sessionActive.load (std::memory_order_acquire)
+            || liveCompare.authority.ticket() != ticket || ! liveCompare.authority.permitted()
+            || ! localBlindPairBinding (currentPair) || currentPair != pinnedPair)
+            return false;
+        const auto mapping = liveCompare.ring.borrowControl();
+        return mapping != nullptr && mapping->ring() != nullptr && mapping->rate() == rate
+            && mapping->key() == hypha::live_compare::pairKeyForPreInstance (pinnedPair.preInstanceId)
+            && hypha::live_compare::alignOwner ({}, *mapping->ring()) == pinnedOwner;
+    };
 
     result.admission = localBlindCaptureAvailability();
     hypha::local_blind::HostClockProbeSnapshot clock;
@@ -47,7 +94,7 @@ hypha::live_compare::LivePinResult KirinHyphaProcessorBase::pinLiveCompareForBli
     bool admitted = false;
     {
         const juce::ScopedLock lock (handleLock);
-        admitted = hyphaHandle != nullptr && kirin_hypha_begin_local_blind (hyphaHandle, &scopeEpoch);
+        admitted = stillCurrent() && kirin_hypha_begin_local_blind (hyphaHandle, &scopeEpoch);
     }
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (referenceAuditionController)
@@ -68,7 +115,11 @@ hypha::live_compare::LivePinResult KirinHyphaProcessorBase::pinLiveCompareForBli
         ? hypha::local_blind::GainMatchPolicy::exactTrackEventEnergyV1
         : hypha::local_blind::GainMatchPolicy::alignedActiveBlocksV1;
     hypha::local_blind::ExactCaptureRequest request;
-    if (! liveCompare.authority.permitted() || generation == 0 || ! localBlindPairBinding (request.pair)
+    if (! liveCompare.authority.permitted() || liveCompare.authority.ticket() != ticket || generation == 0
+        || liveCompare.formatGeneration.load (std::memory_order_acquire) != formatEpoch
+        || liveCompare.listenSession.load (std::memory_order_acquire) != listen
+        || liveCompare.sessionGeneration.load (std::memory_order_acquire) != session
+        || ! localBlindPairBinding (request.pair) || request.pair != pinnedPair
         || ! localBlindProductSession.beginCapture (
                scopeEpoch, generation, policy,
                { clock.source, clock.presentationSource, clock.inputLatency, clock.outputLatency,

@@ -7,6 +7,7 @@
 #include "HyphaUnavailableReason.h"
 
 #include <array>
+#include <cmath>
 #include <tuple>
 
 namespace hypha::blind_ui
@@ -17,7 +18,7 @@ bool Screen::operator== (const Screen& other) const noexcept
     {
         return std::tie (screen.title, screen.instruction, screen.detail, screen.endExplanation, screen.trialNotice, screen.guidanceShown, screen.cause, screen.recovery, screen.reservedCause, screen.reservedRecovery, screen.unguidedInstruction,
                          screen.sourcesShown, screen.sourceOneEnabled, screen.sourceTwoEnabled, screen.audible,
-                         screen.sourceOne, screen.sourceTwo, screen.sourceReason, screen.revealShown, screen.revealEnabled, screen.revealTitle, screen.alignOffShown,
+                         screen.sourceOne, screen.sourceTwo, screen.sourceReason, screen.revealReason, screen.revealShown, screen.revealEnabled, screen.revealTitle, screen.alignOffShown,
                          screen.approveShown, screen.approveText, screen.approveTitle, screen.approveDescription,
                          screen.endEnabled, screen.endTitle, screen.guessShown, screen.guessOpen, screen.guessRight, screen.votingComplete,
                          screen.guessAnswer, screen.guessQuestion, screen.guessOutcome, screen.saveImageShown, screen.matchedGainText, screen.preferenceResultText, screen.preferenceResultNote, screen.roundsShown, screen.roundsEnabled, screen.roundsValue, screen.roundsProgress, screen.guessQuestionFixed);
@@ -209,7 +210,8 @@ void ScreenComponent::apply()
     }
     reveal.setVisible (shown.revealShown && !shown.alignOffShown);
     unavailable::set (reveal, shown.revealShown && shown.revealEnabled,
-                      shown.guessOpen && shown.guessAnswer == 0 ? "Choose an answer first" : "Hear both sources first");
+                      shown.revealReason.isNotEmpty() ? shown.revealReason
+                          : juce::String (shown.guessOpen && shown.guessAnswer == 0 ? "Choose an answer first" : "Hear both sources first"));
     reveal.setTitle (shown.revealTitle);
     reveal.setDescription (shown.revealTitle);
     reveal.setTooltip (shown.revealTitle);
@@ -286,12 +288,21 @@ void ScreenComponent::setCovered (bool next)
 void ScreenComponent::resized()
 {
     look.wrappedContext = context = presentation::forEditor (getWidth(), getHeight());
-    const bool result = resultRows (shown);
+    // A single, unmatched RESULT can still have an outcome from its SAVE IMAGE sheet.
+    const bool resultActionNotice = ! covered && shown.saveImageShown && actionNotice.isNotEmpty();
+    const bool result = resultRows (shown) || resultActionNotice;
     const bool choosingRounds = !covered && !result && shown.roundsShown && shown.roundsEnabled;
     roundsLabel.setVisible (choosingRounds);
     roundsLabel.setText ("ROUNDS", juce::dontSendNotification);
     outcome.setVisible (!covered && shown.guessShown && shown.guessOutcome.isNotEmpty());
-    notice.setVisible (false);
+    notice.setVisible (resultActionNotice);
+    if (resultActionNotice)
+    {
+        for (auto* label : { &status, &detail, &cause, &recovery }) label->setVisible (false);
+        notice.setText (actionNotice, juce::dontSendNotification);
+        notice.setTitle (text_style::shownText (actionNotice));
+        notice.setFont (labelFont (context, typography::TextRole::compactExplanation, typography::Composition::information));
+    }
     if (covered || result) moreNotices.setNotices ({});
     roundsLabel.setFont (labelFont (context, typography::TextRole::listenAction, typography::Composition::information));
     int roundIndex = 0;
@@ -328,7 +339,12 @@ void ScreenComponent::resized()
         // Try the normal two-row actions first, using the actual wrapped text
         // at its final width. A narrow width alone does not select dense mode.
         auto normal = getLocalBounds().reduced (24);
-        normal.removeFromTop (40); normal.removeFromBottom (80 + rowGap);
+        // The whole notice as it is drawn: wrapped at its own width, never cut.
+        const auto noticeBorder = notice.getBorderSize();
+        const int noticeSpace = ! resultActionNotice ? 0 : juce::jmax (18, noticeBorder.getTopAndBottom() + 2
+            + juce::roundToInt (std::ceil (text_style::shownWrappedHeight (actionNotice, notice.getFont(),
+                juce::jmax (1, normal.getWidth() - noticeBorder.getLeftAndRight())))));
+        normal.removeFromTop (40 + noticeSpace); normal.removeFromBottom (80 + rowGap);
         const std::array<juce::TextEditor*, 3> bodies { &preferenceResultBody, &matchedGainBody, &preferenceNoteBody };
         std::array<int, 3> heights {};
         auto measure = [&] (juce::Rectangle<int> bounds, float scale, int padding)
@@ -342,19 +358,31 @@ void ScreenComponent::resized()
         auto panel = getLocalBounds().reduced (denseResult ? denseInset : 24);
         if (denseResult) panel.removeFromTop (24 - denseInset); // same 24px top inset as normal
         title.setBounds (panel.removeFromTop (denseResult ? 18 : 40));
-        saveImage.setVisible (! covered && shown.saveImageShown && ! (denseResult && shown.alignOffShown));
+        if (resultActionNotice) notice.setBounds (panel.removeFromTop (noticeSpace));
+        saveImage.setVisible (! covered && shown.saveImageShown);
         auto actions = panel.removeFromBottom (denseResult ? 24 : 40);
         if (denseResult)
         {
-            // Keep all four actions available without spending two rows on them. While ALIGN OFF is offered it
-            // takes SAVE IMAGE's place: five names do not fit one row here. SAVE IMAGE returns when the wait ends.
-            const int cell = actions.getWidth() / 4;
-            one.setBounds (actions.removeFromLeft (cell).reduced (2, 0));
-            two.setBounds (actions.removeFromLeft (cell).reduced (2, 0));
-            const auto third = actions.removeFromLeft (cell).reduced (2, 0);
-            alignOff.setBounds (third);
-            saveImage.setBounds (third);
-            end.setBounds (actions.reduced (2, 0));
+            if (shown.alignOffShown && shown.saveImageShown)
+            {
+                const int cell = actions.getWidth() / 3;
+                alignOff.setBounds (actions.removeFromLeft (cell).reduced (2, 0));
+                saveImage.setBounds (actions.removeFromLeft (cell).reduced (2, 0));
+                end.setBounds (actions.reduced (2, 0));
+                auto sources = panel.removeFromBottom (24);
+                one.setBounds (sources.removeFromLeft (sources.getWidth() / 2).reduced (2, 0));
+                two.setBounds (sources.reduced (2, 0));
+            }
+            else
+            {
+                const int cell = actions.getWidth() / 4;
+                one.setBounds (actions.removeFromLeft (cell).reduced (2, 0));
+                two.setBounds (actions.removeFromLeft (cell).reduced (2, 0));
+                const auto third = actions.removeFromLeft (cell).reduced (2, 0);
+                alignOff.setBounds (third);
+                saveImage.setBounds (third);
+                end.setBounds (actions.reduced (2, 0));
+            }
         }
         else
         {

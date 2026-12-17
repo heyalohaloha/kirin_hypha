@@ -148,6 +148,7 @@ fn spectrum_status_and_signed_display_values_have_stable_c_mapping() {
         perceptual_timeline: Default::default(),
         absolute_timeline: Default::default(),
         analysis_owner_names: Default::default(),
+        analysis_occupied_slots: 0,
     };
     let out = to_c_spectrum(snapshot.clone());
     assert_eq!(out.status, KIRIN_SPECTRUM_ACTIVE);
@@ -211,6 +212,7 @@ fn unpaired_post_spectrum_is_distinct_from_exact_delta_at_the_abi() {
         perceptual_timeline: Default::default(),
         absolute_timeline: Default::default(),
         analysis_owner_names: Default::default(),
+        analysis_occupied_slots: 0,
     };
     let out = to_c_spectrum(snapshot);
     assert_eq!(out.status, KIRIN_SPECTRUM_NO_PAIR);
@@ -263,6 +265,7 @@ fn perceptual_view_preserves_signed_raw_sharpness_and_exact_endpoint() {
         perceptual_timeline,
         absolute_timeline: Default::default(),
         analysis_owner_names: Default::default(),
+        analysis_occupied_slots: 0,
     };
     let out = to_c_perceptual(snapshot.clone());
     assert_eq!(out.status, KIRIN_SPECTRUM_ACTIVE);
@@ -320,6 +323,7 @@ fn absolute_batch_preserves_exact_post_facts_without_delta() {
         perceptual_timeline: Default::default(),
         absolute_timeline,
         analysis_owner_names: Default::default(),
+        analysis_occupied_slots: 0,
     });
     assert_eq!(batch.count, 1);
     assert_eq!(batch.latest.lufs_m, -18.5);
@@ -331,16 +335,30 @@ fn absolute_batch_preserves_exact_post_facts_without_delta() {
 
 #[test]
 fn analysis_owner_names_are_bounded_utf8_and_null_terminated() {
-    assert_eq!(std::mem::size_of::<KirinAnalysisOwners>(), 138);
-    let owners = to_c_analysis_owners(["Mix".to_string(), "Vocal".to_string()]);
-    assert_eq!(owners.count, 2);
+    assert_eq!(std::mem::size_of::<KirinAnalysisOwners>(), 528);
+    let owners = to_c_analysis_owners(
+        [
+            "Mix", "Vocal", "Guitar", "Drum", "Bass", "Keys", "Fx", "Back",
+        ]
+        .map(str::to_owned),
+        8,
+    );
+    assert_eq!(owners.count, 8);
+    assert_eq!(owners.occupied, 8);
+    assert_eq!(&owners.names[7][..5], b"Back\0");
     assert_eq!(&owners.names[0][..4], b"Mix\0");
     assert_eq!(&owners.names[1][..6], b"Vocal\0");
     assert!(owners.names[0][4..].iter().all(|byte| *byte == 0));
     assert!(owners.names[1][6..].iter().all(|byte| *byte == 0));
+    assert_eq!(&owners.names[2][..7], b"Guitar\0");
+    assert!(owners.names[2][7..].iter().all(|byte| *byte == 0));
 
-    let unicode = to_c_analysis_owners(["ボーカル".to_string(), String::new()]);
+    let unicode = to_c_analysis_owners(
+        ["", "ボーカル", "", "", "", "", "", ""].map(str::to_owned),
+        2,
+    );
     assert_eq!(unicode.count, 1);
+    assert_eq!(unicode.occupied, 2);
     let nul = unicode.names[0].iter().position(|byte| *byte == 0).unwrap();
     assert_eq!(
         std::str::from_utf8(&unicode.names[0][..nul]).unwrap(),

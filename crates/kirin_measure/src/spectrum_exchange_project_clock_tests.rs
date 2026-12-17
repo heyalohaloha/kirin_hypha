@@ -72,12 +72,24 @@ fn project_pair_waits_for_both_complete_native_windows() {
     assert!(read_snapshot(&fixture.target.instance_dir).is_none());
     assert!(fixture.post.post_tick("post", Some(fixture.target.clone())));
     assert!(fixture.post.try_view().unwrap().difference.is_none());
-    feed(&fixture.pre_runtime, SpectrumInputClock::LocalProject);
+    feed_positioned(
+        &fixture.pre_runtime,
+        256,
+        9_984,
+        SpectrumInputClock::LocalProject,
+        1.0,
+    );
     assert!(fixture.serve_pre());
     assert!(read_snapshot(&fixture.target.instance_dir).is_some());
     assert!(fixture.post.post_tick("post", Some(fixture.target.clone())));
     assert!(fixture.post.try_view().unwrap().difference.is_none());
-    feed(&fixture.post_runtime, SpectrumInputClock::LocalProject);
+    feed_positioned(
+        &fixture.post_runtime,
+        256,
+        9_984,
+        SpectrumInputClock::LocalProject,
+        1.0,
+    );
     assert!(fixture.post.post_tick("post", Some(fixture.target.clone())));
     assert_eq!(
         fixture.post.try_view().unwrap().status,

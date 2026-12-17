@@ -23,9 +23,12 @@ const offScreen = [
   /^juce_shell\/src\/HyphaUpdateContract\.h$/,
   /^juce_shell\/src\/PluginProcessorValidation\.cpp$/,
   /^juce_shell\/src\/CaptureWorkAttachment\.cpp$/,
+  /^juce_shell\/src\/HostExecutableIdentity\.(cpp|h)$/,
   /^juce_shell\/src\/appearance\//,
   /^juce_shell\/src\/update\//,
   /^juce_shell\/src\/local_blind\//,
+  // U07Q: certification-only build (KIRIN_HYPHA_U07Q=ON), never distributed; evidence JSON values.
+  /^juce_shell\/src\/u07q\//,
   /^juce_shell\/src\/reference_audition\/(?!ReferenceComparisonController\.cpp|ReferenceRuntimeV2Workspace\.cpp)/,
   /^juce_shell\/src\/pre_display\/(?!PreDisplayProjection\.cpp)/,
 ];

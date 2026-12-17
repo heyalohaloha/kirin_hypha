@@ -18,7 +18,7 @@
 use std::fs;
 #[cfg(test)]
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
@@ -45,8 +45,6 @@ use crate::record::RecordStateMachine;
 use crate::record_signal;
 #[cfg(test)]
 use crate::record_signal::{SignalStatus, SIGNALS_SUBDIR};
-#[cfg(test)]
-use crate::record_writer::parse_iso8601_to_epoch_ms;
 use crate::record_writer::RecordingCtx;
 use crate::{load_signal_state, MeasureResult, RecordTakeTracker, RecordTraceQueue, SignalState};
 
@@ -230,7 +228,7 @@ pub fn spawn_io_thread_post(
     record_sm: Arc<RecordStateMachine>,
     post_result: Arc<Mutex<MeasureResult>>,
     delta_result: Arc<Mutex<DeltaResult>>,
-    signal_state: Arc<AtomicU8>,
+    signal_state: Arc<crate::SignalStateWord>,
     is_playing: Arc<AtomicBool>,
     preset_available: Arc<AtomicBool>,
     _license: impl Into<crate::LiveLicense>,
@@ -273,11 +271,10 @@ pub fn spawn_io_thread_post(
     // B-108: display と keep/Arm が共有する単一ラッチ。io_thread が毎 tick 維持し、shell 側の
     // keep/keep_all/broadcast 受信が `resolve_arm_target` で読む（egui/JUCE 両殻が同実体を渡す）。
     latched_pre: Arc<Mutex<Option<LatchedPre>>>,
-    // JUCE measurement shell supplies the optional on-demand Spectrum coordinator. The legacy
-    // egui shell passes None so its pair/IO behavior remains unchanged.
+    // JUCE shells supply these; the legacy egui shell passes None and keeps its pair/IO behavior.
     spectrum: Option<Arc<crate::SpectrumCoordinator>>,
-    // JUCE Observatory exact TIME join. Legacy shells pass None.
     meter_history: Option<Arc<crate::MeterDeltaHistoryExchange>>,
+    watch_display: Option<Arc<crate::watch_link::LocalWatchDisplay>>,
     comparison_audition_active: Arc<AtomicBool>,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
@@ -294,6 +291,7 @@ pub fn spawn_io_thread_post(
                 signal_state: Arc::clone(&signal_state),
                 is_playing,
                 comparison_audition_active,
+                watch_display,
             },
             PostPairObservationDeps {
                 paired_pre_target: Arc::clone(&paired_pre_target),
@@ -369,7 +367,6 @@ pub fn spawn_io_thread_post(
                 Instant::now(),
                 &record_sm,
                 &signal_state,
-                recording.is_some(),
                 &pair_release_notice,
                 &paired_pre_target,
                 project_hash_ref,

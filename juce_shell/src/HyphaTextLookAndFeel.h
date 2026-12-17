@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "HyphaComparisonSurfaceMaterial.h"
+#include "HyphaOwnedPopup.h"
 #include "HyphaSelectMenu.h"
 #include "HyphaTextStyle.h"
 
@@ -21,6 +22,21 @@ public:
     // allows it, so the Kirin Select window keeps its rounded corners (HyphaSelectMenu.h).
     TextLookAndFeel() { setColour (juce::PopupMenu::backgroundColourId, juce::Colours::transparentBlack); }
 
+    juce::Component* getParentComponentForMenuOptions (const juce::PopupMenu::Options& options) override
+    {
+        popupCreation.begin (options);
+        return juce::LookAndFeel_V4::getParentComponentForMenuOptions (options);
+    }
+
+    void preparePopupMenuWindow (juce::Component& window) override
+    {
+        juce::LookAndFeel_V4::preparePopupMenuWindow (window);
+        popupCreation.finish (window);
+    }
+
+private:
+    owned_popup::MenuCreation popupCreation;
+public:
     void drawPopupMenuBackground (juce::Graphics& g, int width, int height) override
     {
         select_menu::paintWindow (g, { 0.0f, 0.0f, static_cast<float> (width), static_cast<float> (height) },

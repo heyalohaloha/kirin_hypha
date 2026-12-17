@@ -13,7 +13,7 @@ A free, open-source loudness meter and gain-matched A/B (before/after) compariso
 ![Kirin Hypha POST: the Hybrid VU with true-peak bars, clip lamps and the latest loudness, true peak and crest](docs/media/readme/vu.jpg)
 
 <p align="center">
-<a href="#download"><b>Download 1.1.59</b></a> &nbsp;·&nbsp;
+<a href="#download"><b>Download free for macOS and Windows</b></a> &nbsp;·&nbsp;
 <a href="#start-in-under-a-minute"><b>Start in a minute</b></a> &nbsp;·&nbsp;
 <a href="#what-you-can-do"><b>What you can do</b></a> &nbsp;·&nbsp;
 <a href="#the-full-manual"><b>Manual</b></a> &nbsp;·&nbsp;
@@ -31,16 +31,17 @@ passes through unchanged with zero added latency.
 |---|---|
 | Price | Free |
 | License | GPLv3 ([LICENSE](LICENSE)); the source is this repository |
-| Latest version | 1.1.59 ([release notes](https://github.com/heyalohaloha/kirin_hypha/releases/tag/v1.1.59)) |
+| Latest release | [See the version and its release notes](https://github.com/heyalohaloha/kirin_hypha/releases/latest) |
 | Download | macOS PKG and Windows EXE under [Download](#download) and on [GitHub Releases](https://github.com/heyalohaloha/kirin_hypha/releases) |
 | macOS | macOS 12 or later, Universal (Apple Silicon and Intel): AU, VST3 and AAX Native, signed and notarized |
 | Windows | Windows 10 or 11, x64: VST3 and AAX Native in an Authenticode-signed installer |
+| APP and Logic AUTO | APP needs macOS 14.2 or later, or Windows 11. AUTO and SIGNAL in Logic Pro need macOS 14.2 or later |
 | DAWs | A VST3 DAW, an Audio Unit DAW on macOS, or Pro Tools for AAX |
 | Hosts with checked PRE/POST timing | Pro Tools (AAX), Logic Pro (AU), Studio One 6–7 / Studio Pro 8 (VST3), Cubase 16.0.5 on macOS (VST3) and REAPER (VST3); live comparison in Pro Tools uses 12.6 or later ([details](docs/manual/observation_domains.md#freq--where-the-chain-changed)) |
 | Plug-in names | PRE Kirin Hypha and POST Kirin Hypha |
 | Channels | Mono and stereo |
 | Pairs | Up to 12 PRE/POST pairs per project |
-| Kirin OS | Not required. Reference, Record and `plugin_data` output need a Kirin OS license ([kirinmastering.com](https://kirinmastering.com)) |
+| Kirin OS | Not required for Watch or local comparison. Reference needs a Kirin OS license ([kirinmastering.com](https://kirinmastering.com)). |
 | Built with | A Rust measurement core and a JUCE plug-in shell ([Building from source](#building-from-source)) |
 
 ### Where PRE and POST go
@@ -87,12 +88,15 @@ Commands and prerequisites are in [Building from source](#building-from-source).
 ## Start in under a minute
 
 1. Insert **POST Kirin Hypha** on a bus or master.
-2. Open **LEVEL** to read loudness, true peak and crest. POST works on its own; Kirin OS is not
+2. Open **LEVEL** to read loudness, true peak and PSR. POST works on its own; Kirin OS is not
    required for real-time measurement.
 3. To compare your processing, insert **PRE Kirin Hypha** before the processors and keep POST
    after them. With POST's window open, POST pairs with that PRE on its own and says **Paired with
    PRE**; **Unpair** is right there if you did not want it. When more than one PRE is free, click
-   the badge at POST's top right, then choose that exact PRE under **PRE connection**.
+   the badge at POST's top right, then choose that exact PRE under **PRE connection**. In REAPER, if
+   POST identifies a PRE on another track, check the track and click the named badge once to pair.
+   If it says only **+ PRE**, use the arrow beside it to open **PRE connection** and check
+   the PRE before pairing.
 4. Choose **POST** for the output's own readings or **Δ** for the difference from PRE. Explore
    **TIME**, **FREQ** and **SPACE** as you need them; **REF** compares references from Kirin OS.
 
@@ -105,9 +109,9 @@ verified matching observations.
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/media/readme/level.jpg" alt="LEVEL: momentary, short-term and integrated loudness, true peak, LRA, PLR and crest above 60 seconds of history">
+<img src="docs/media/readme/level.jpg" alt="LEVEL: momentary, short-term and integrated loudness, true peak, LRA, PLR and PSR above 60 seconds of history">
 <br><b>Loudness now, and the last minute</b> · LEVEL<br>
-Loudness (M / S / I), true peak, LRA, PLR and crest above a minute of history.
+Loudness (M / S / I), true peak, LRA, PLR and PSR above a minute of history.
 Click a moment to hold it while measurement continues; step through every peak above −1 dBTP.
 </td>
 <td width="50%" valign="top">
@@ -119,10 +123,10 @@ any frequency.
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/media/readme/drum.jpg" alt="DRUM on a drum track: one hit locked, its PRE and POST envelopes, and the transient, strength, crest and sharpness differences">
-<br><b>How the same drum hit changed</b> · TIME / DRUM<br>
-Every hit measured on PRE and POST: transient, strength, crest and sharpness, read as the median of
-up to eight recent hits. Pick an octave band to compare each hit's delay, attack, release and level.
+<img src="docs/media/readme/time.jpg" alt="TIME HISTORY: momentary and short-term loudness and true peak, with PLR, correlation and PSR below">
+<br><b>What changed over time</b> · TIME / HISTORY<br>
+Follow momentary and short-term loudness and true peak, with PLR, correlation and PSR as
+supporting readings.
 </td>
 <td width="50%" valign="top">
 <img src="docs/media/readme/space.jpg" alt="SPACE: stereo trace, L/R balance, correlation and the mono sum">
@@ -165,8 +169,8 @@ compares another version of the same song from the same place.
 </table>
 
 <p align="center">
-<img src="docs/media/readme/tour.gif" width="760" alt="A tour of Kirin Hypha: Hybrid VU, LEVEL, TIME, DRUM, FREQ, SPACE, LISTEN and PRE/POST Blind">
-<br><sub>A tour: Hybrid VU, LEVEL, TIME, DRUM, FREQ, SPACE, LISTEN and PRE/POST Blind</sub>
+<img src="docs/media/readme/tour.gif" width="760" alt="An earlier Kirin Hypha tour">
+<br><sub>Earlier walkthrough: Hybrid VU, LEVEL, TIME, FREQ, SPACE, LISTEN and PRE/POST Blind</sub>
 </p>
 
 In REF, drop an audio file on B to measure a target in the background, or use **MAKE TARGET** to save
@@ -183,20 +187,21 @@ time your chain takes between PRE and POST, and a screen in English or Japanese.
 
 **Free, and more with Kirin OS.** Everything above except Reference works on its own, free — up to
 12 PRE/POST pairs per project. With a Kirin OS license, Reference compares your mix with your own
-library, and Keep / Record saves a playback's measurements with the song. See [Modes](#modes).
+library. In 1.1.60 new Keep and All Keep sessions do not start; saved records, DAW recording and
+live measurements are unchanged. See [Modes](#modes).
 
 ## Download
 
-**Hypha 1.1.59 is available for macOS and Windows.** Both installers include PRE and POST.
+Download the latest public release from the buttons below. Both installers include PRE and POST.
 
 | Platform | Installer | Plug-in formats |
 |---|---|---|
-| macOS 12+, Intel and Apple Silicon | [Download Universal PKG](https://github.com/heyalohaloha/kirin_hypha/releases/download/v1.1.59/Kirin-Hypha-1.1.59-macOS-Universal.pkg) | AU · VST3 · AAX Native |
-| Windows 10/11 x64 | [Download Windows EXE](https://github.com/heyalohaloha/kirin_hypha/releases/download/v1.1.59/Kirin-Hypha-1.1.59-Windows-x64-Setup.exe) | VST3 · AAX Native |
+| macOS 12+, Intel and Apple Silicon | [Download macOS Universal PKG](https://kirinmastering.com/downloads/kirin-hypha/macos?src=readme) | AU · VST3 · AAX Native |
+| Windows 10/11 x64 | [Download Windows x64 EXE](https://kirinmastering.com/downloads/kirin-hypha/windows?src=readme) | VST3 · AAX Native |
 
 Official macOS release packages and plug-ins are signed and notarized. Official Windows release
 installers and plug-ins are Authenticode-signed. Close your DAW, run the installer, then reopen the DAW.
-[Installation details](#installation) · [Release notes, checksums, source and recovery ZIP](https://github.com/heyalohaloha/kirin_hypha/releases/tag/v1.1.59).
+[Installation details](#installation) · [Release notes](https://github.com/heyalohaloha/kirin_hypha/releases/latest) · [All releases, with notes, checksums, source and recovery ZIP](https://github.com/heyalohaloha/kirin_hypha/releases).
 
 <details>
 <summary>Download verification and release provenance</summary>
@@ -218,7 +223,8 @@ xattr -d com.apple.quarantine "Kirin-Hypha-<version>-macOS-Universal.pkg"
 
 The installer package has companion `.pkg.sha256` and artifact JSON assets on the Releases page.
 Each release also includes a signed, notarized macOS Universal ZIP for manual recovery. Use the PKG
-for normal installation.
+for normal installation. If you have a recovery ZIP, its included INSTALL.txt identifies its version. Use that matching
+release and its companion manifest and checksums to verify the ZIP and source commit.
 
 The Windows 10/11 x64 release is one signed installer EXE containing PRE and POST in VST3 and AAX,
 built from the same release commit as macOS. The VST3 and AAX payloads, installer, and generated
@@ -237,31 +243,20 @@ SHAs, SemVer tags, and PR numbers are authoritative; historical B numbers are su
 </details>
 
 <a id="optional-update-information"></a>
-## Update information in 1.1.59
+## Update information
 
-In PRE, the comparison meter is one central dial. In POST, PRE is on the left and POST on the right.
-The meter faces have a new background. The difference history leaves a gap when PRE and POST
-timing cannot be verified; the POST reading remains available.
+The [latest public release](https://github.com/heyalohaloha/kirin_hypha/releases/latest) lists its changes
+and installers. To update, download the installer for your platform above, close your DAW, run
+the installer and reopen the DAW.
 
-BALANCE shows frequency and level only while you point at it. The BLIND result is easier to read
-in English and Japanese. When timing changes during a live BLIND round, listen to both sources
-again before answering.
-
-In live PRE/POST LISTEN, MENU > MATCH SPAN, chosen before you start LISTEN, sets what MATCH
-measures: LAST 4 s (default) or ALL PLAYED, all audio played and confirmed during the LISTEN
-session. Both need at least 3 seconds of playback. BLIND uses the match you set in LISTEN.
-
-The [release notes](https://github.com/heyalohaloha/kirin_hypha/releases/tag/v1.1.59) list all changes. To update, download the installer for your platform above, close your
-DAW, run the installer and reopen the DAW.
-
-**Automatic update checking is disabled in this release.** Use the Information menu's English or
+**Automatic update checking is disabled: Hypha makes no update-check request.** Use the Information menu's English or
 Japanese official download link to get a newer version. Hypha does not install updates automatically.
 
 <details>
 <summary>Update-check implementation for contributors</summary>
 
 The source contains an optional checker and offline tests. No production verification key or
-published update service is provisioned, so this release hides update status, automatic checking
+published update service is provisioned, so Hypha hides update status, automatic checking
 and Check now, and makes no update-check HTTP request.
 
 When a future release enables the service, checks use one fixed official manifest and a shared
@@ -275,37 +270,33 @@ protocol, clock handling, storage failures and service qualification requirement
 
 </details>
 
-## 1.1.59 の更新情報
+## 更新情報
 
-PRE の比較メーターは中央に 1 つの盤、POST は左に PRE、右に POST を表示します。計器の盤の背景を新しくしました。
-PRE と POST の時間位置が確認できないときは、差分の履歴を空けます。POST 自体の値は引き続き表示します。
-
-BALANCE の周波数とレベルは、指している間だけ表示します。BLIND の結果表示を日英ともに読みやすくしました。
-ライブ BLIND の途中でタイミングが変わった場合は、回答する前に両方のソースを聴き直してください。
-
-ライブの PRE/POST の LISTEN で、MATCH が測る範囲を、LISTEN を始める前に MENU の MATCH SPAN で選べます。LAST 4 s（直近 4 秒、既定）か
-ALL PLAYED（その LISTEN で再生して確かめた音のすべて）です。どちらも 3 秒以上の再生が要ります。BLIND は LISTEN で合わせた MATCH をそのまま使います。
+変更内容は[最新版のページ](https://github.com/heyalohaloha/kirin_hypha/releases/latest)に、インストーラーは上の [Download](#download) にあります。DAW を閉じてインストーラーを実行し、終わったら DAW を開き直してください。
 
 ## Modes
 
 | Feature | Standalone | With Kirin OS |
 |---|---|---|
 | Watch mode | ✓ | ✓ |
-| POST on-demand DRUM / FREQ / SHARP / LIVE | ✓ | ✓ |
+| POST on-demand FREQ / SHARP / LIVE | ✓ | ✓ |
 | Local PRE/POST Blind Compare | ✓ | ✓ |
 | Live PRE/POST compare | ✓ | ✓ |
+| [MEASURE in POST](docs/manual/screen_and_keys.md#measure-in-post): AUTO, SIGNAL and SOUND | ✓ | ✓ |
+| [Compare your mix with another app](docs/manual/reference.md#compare-your-mix-with-another-app): APP | ✓ on supported systems | ✓ on supported systems |
 | Reference A · B · C · V and VERSION BLIND | — | ✓ |
-| Record mode | — | ✓ |
-| plugin_data output | — | ✓ |
+| Saved Keep records and `plugin_data` from earlier versions | — | See [Record mode and Kirin OS](docs/manual/record.md) |
 
-Kirin Hypha is free, and everything without Kirin OS above works as a standalone plug-in. Reference and Record
-mode require a Kirin OS license.
+Kirin Hypha is free, and everything without Kirin OS above works as a standalone plug-in.
+Reference libraries and Version Blind require a Kirin OS license. APP compares locally playing audio in POST on supported systems; the Reference-library license does not apply to it. Opening a saved MEASURE result in Kirin OS requires a compatible Kirin OS installation.
 
 ## Requirements
 
 - macOS 12 or later (Apple Silicon and Intel)
 - Windows 10 or 11, 64-bit
 - A VST3-compatible DAW, an Audio Unit-compatible DAW on macOS, or Pro Tools for AAX
+- APP (comparing your mix with another app): macOS 14.2 or later, or Windows 11
+- AUTO and SIGNAL in Logic Pro: macOS 14.2 or later
 
 macOS delivers signed, notarized PRE/POST AU, VST3 and AAX plug-ins as Universal binaries. Windows
 delivers PRE/POST VST3 and AAX x64 in an Authenticode-signed installer. The AAX plug-ins use Native
@@ -336,8 +327,10 @@ The manual is in [`docs/manual/`](docs/manual/). Each page starts with a short s
   does to the audio, display smoothing, the measurement audit, and mono / stereo scope.
 - <a id="screen-language"></a><a id="keys"></a>[Screen language and keys](docs/manual/screen_and_keys.md):
   the English or Japanese screen and the keyboard shortcuts.
+- [MEASURE in POST](docs/manual/screen_and_keys.md#measure-in-post):
+  AUTO and SIGNAL measurements, SOUND, saving results and opening saved files in Kirin OS.
 - <a id="observation-domains"></a>[Observation domains](docs/manual/observation_domains.md): LEVEL,
-  TIME (HISTORY, RUN, DRUM, SHARP, LIVE), FREQ, SPACE and chain time, with the host clock rules for
+  TIME (HISTORY, RUN, SHARP, LIVE), FREQ, SPACE and chain time, with the host clock rules for
   PRE/POST differences.
 - <a id="what-it-measures"></a>[What it measures](docs/manual/what_it_measures.md): every metric
   with its window, unit and standard.
@@ -355,8 +348,10 @@ The manual is in [`docs/manual/`](docs/manual/). Each page starts with a short s
   two processors compared with PRE1 → A → PRE2 → B → POST.
 - <a id="reference-from-kirin-os"></a>[Reference from Kirin OS](docs/manual/reference.md): A, B, C
   and V, measured targets and Version Blind (Kirin OS license).
+- [Compare your mix with another app](docs/manual/reference.md#compare-your-mix-with-another-app):
+  select an app in POST, match its level and switch between it and your DAW.
 - <a id="record-mode-kirin-os-required"></a><a id="kirin-os-ecosystem"></a>[Record mode and Kirin OS](docs/manual/record.md):
-  Keep, Stop, `.kirin` records and `plugin_data`.
+  Keep availability, Stop, saved `.kirin` records and `plugin_data`.
 - [Building from source](docs/manual/building_from_source.md): prerequisites, full-format builds and
   pluginval.
 - <a id="maintainer-release-packaging"></a>[Maintainer release packaging](docs/manual/release_packaging.md):

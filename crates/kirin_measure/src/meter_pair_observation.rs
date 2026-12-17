@@ -20,6 +20,7 @@ pub(super) struct DeltaHistoryState {
     /// Allocate its bounded retention only after receiving a qualified TIME publication.
     pub(super) time_history: Option<Box<MeterHistory>>,
     pub(super) time: time_pair::TimeComparisonState,
+    pub(super) w5: Option<w5_level_reader::W5LevelDelta>,
     joined_order: VecDeque<JoinedPoint>,
     joined: HashSet<JoinedPoint>,
     consumed_pre_order: VecDeque<JoinedPoint>,
@@ -42,7 +43,8 @@ impl DeltaHistoryState {
         prepared: &mut Option<(u64, Box<MeterHistory>)>,
     ) {
         if !pre.is_some_and(TimePublication::valid) {
-            self.time.fail(TimeComparisonReason::Incompatible);
+            self.time
+                .fail_without_pre(TimeComparisonReason::Incompatible);
             return;
         }
         if self.time_history.is_none()
@@ -55,7 +57,7 @@ impl DeltaHistoryState {
         let Some(history) = self.time_history.as_mut() else {
             // A concurrent RESET/pair change retired the prepared allocation. Next IO tick
             // prepares the new generation without reviving the old one or blocking a UI reader.
-            self.time.fail(TimeComparisonReason::Waiting);
+            self.time.fail_without_pre(TimeComparisonReason::Waiting);
             return;
         };
         self.time.ingest(pre, post, history);
@@ -98,6 +100,7 @@ impl DeltaHistoryState {
         self.history.reset();
         self.time_history = None;
         self.time = time_pair::TimeComparisonState::default();
+        self.w5 = None;
         self.joined_order.clear();
         self.joined.clear();
         self.consumed_pre_order.clear();

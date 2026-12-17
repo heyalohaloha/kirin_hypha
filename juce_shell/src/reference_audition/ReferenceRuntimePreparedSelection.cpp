@@ -84,8 +84,7 @@ juce::String RuntimeV2Controller::verifySourceBehindWorker (
     if (!running.check.valid())
     {
         // 走っている hash は止められない。古い押下が空くまで最後の押下だけを持ち、確かめを積み上げない。
-        retireBehindWorker (running.check, retiredSourceVerifications);
-        sourceCheckBlocked = retiredSourceVerifications.size() > retiredSourceCheckLimit;
+        sourceCheckBlocked = sourceChecksInFlight() >= sourceCheckLimit;
         if (sourceCheckBlocked) return "reference_source_revalidating";
         try
         {
@@ -108,29 +107,62 @@ juce::String RuntimeV2Controller::verifySourceBehindWorker (
     return failure;
 }
 
+size_t RuntimeV2Controller::sourceChecksInFlight()
+{
+    std::future<juce::String> nothingToRetire;
+    retireBehindWorker (nothingToRetire, retiredSourceVerifications);
+    const auto running = [] (const auto& check) {
+        return check.valid() && check.wait_for (std::chrono::seconds (0)) == std::future_status::timeout;
+    };
+    return retiredSourceVerifications.size() + size_t (running (sourceVerification.check))
+        + size_t (running (songPreload.check));
+}
+
 bool RuntimeV2Controller::sourceCheckSlotFreed()
 {
     if (!sourceCheckBlocked) return false;
-    std::future<juce::String> nothingToRetire;
-    retireBehindWorker (nothingToRetire, retiredSourceVerifications);
-    return !(sourceCheckBlocked = retiredSourceVerifications.size() > retiredSourceCheckLimit);
+    sourceCheckBlocked = sourceChecksInFlight() >= sourceCheckLimit;
+    return !sourceCheckBlocked;
 }
 
 // 探すのは別の thread。作れなければ空を返す（作業スレッドで探さず、次の周期にやり直す）。
 std::future<RuntimeContentAlignment> RuntimeV2Controller::searchAlignment (
     std::shared_ptr<const RuntimeACaptureAudio> capture, std::shared_ptr<const RuntimeSource> source,
-    std::shared_ptr<const RuntimeDetailedMeasurement> measurement, std::optional<std::int64_t> expected)
+    std::shared_ptr<const RuntimeDetailedMeasurement> measurement, std::optional<std::int64_t> expected,
+    chain_trace::VersionSearch branch)
 {
+    const bool traced = captureTrace.enabled.load (std::memory_order_acquire);
+    if (traced) captureTrace.publishSearch (branch, chain_trace::SearchState::requested);
     try
     {
-        return std::async (stagedSearchLaunch, [capture = std::move (capture), source = std::move (source), measurement = std::move (measurement), expected]
+        auto result = std::async (stagedSearchLaunch, [capture = std::move (capture), source = std::move (source), measurement = std::move (measurement), expected]
             { return alignReferenceContent (*capture, *source, *measurement, true, expected); });
+        if (traced) captureTrace.publishSearch (branch, chain_trace::SearchState::launched);
+        return result;
     }
-    catch (const std::system_error&) { return {}; }
+    catch (const std::system_error&)
+    {
+        if (traced) captureTrace.publishSearch (branch, chain_trace::SearchState::launchFailed);
+        return {};
+    }
 }
 
-void RuntimeV2Controller::clearPreparedWorkspace()
+bool RuntimeV2Controller::releaseDiscardedBank()
 {
+    if (!discardedBank) return true;
+    if (discardedBank != activePages.load() && discardedBank->openGeneration() == discardedOpen
+        && discardedBank->tryRetireVersion (discardedOpen) == AudioPages::Retirement::busy) return false;
+    discardedBank = nullptr;
+    return true;
+}
+
+void RuntimeV2Controller::clearPreparedWorkspace (bool transferring)
+{
+    if (!transferring && preparedWorkspace && preparedWorkspace->stagedBank)
+    {
+        discardedBank = preparedWorkspace->stagedBank;
+        discardedOpen = preparedWorkspace->stagedOpen;
+    }
     if (preparedWorkspace) retireVersionSearch (preparedWorkspace->versionPosition.search);
     preparedWorkspace.reset();
     const juce::ScopedLock lock (stateLock);
@@ -200,6 +232,10 @@ bool RuntimeV2Controller::servicePreparedWorkspace (const Configuration& configu
     staging.service();
     if (staging.sourceInvalidated())
     {
+        const juce::ScopedLock lock (stateLock);
+        if (requestedConfiguration.generation != prepared.configuration.generation
+            || requestedSelection.generation != prepared.selection.generation)
+        { clearPreparedWorkspace(); return false; }
         auto rejected = prepared.next;
         rejected.state = RuntimeState::rejected; rejected.rejectionCode = "reference_source_changed";
         clearPreparedWorkspace(); failClosedToA(); publish (std::move (rejected)); return true;
@@ -226,7 +262,7 @@ bool RuntimeV2Controller::servicePreparedWorkspace (const Configuration& configu
     if (deferredRevokeWaiting()) return true;
     auto completed = std::move (prepared);
     retireVersionSearch (completed.versionPosition.search);
-    clearPreparedWorkspace();
+    clearPreparedWorkspace (true);
     finishWorkspaceSelection (std::move (completed));
     return true;
 }
@@ -261,7 +297,7 @@ bool RuntimeV2Controller::stagedVersionReady (WorkspaceSelection& prepared, Audi
         const auto capture = aCapture.currentAudio();
         if (capture == nullptr || capture->continuity != continuity || capture == staged.capture) return false;
         staged.capture = capture;
-        staged.search = searchAlignment (capture, prepared.source, prepared.next.detailedMeasurement, std::nullopt);
+        staged.search = searchAlignment (capture, prepared.source, prepared.next.detailedMeasurement, std::nullopt, chain_trace::VersionSearch::staged);
         if (!staged.search.valid()) staged.capture.reset();
         return false;
     }

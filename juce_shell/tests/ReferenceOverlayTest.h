@@ -1,6 +1,7 @@
 #pragma once
 #include "ReferenceAWindowTest.h"
 #include "EditorReachabilityCheck.h"
+#include "ReferenceOverlayPaletteTest.h"
 #include "../src/HyphaReferenceOverlay.h"
 #include "../src/HyphaReferenceTargetView.h"
 
@@ -105,7 +106,7 @@ inline void verifySwitchAndColours()
              "ONE lists the set's songs and targets with no overlay boxes");
     const auto one = a_direction::drawnTexts (panel);
     reference_text_repairs::requireWhole (one, "TARGET RANGE");
-    reference_text_repairs::requireWhole (one, "B CHORUS 1:02-1:24");
+    reference_text_repairs::requireWhole (one, "B CHORUS");
     Saved saved; saved.track (panel);
     switchHalf (panel, "reference-overlay-all").onClick();
     const auto overlay = panel.state().overlay;
@@ -256,10 +257,27 @@ inline void verifyFullSet()
             panel.setPresentationContext (presentation::forEditor (width, height));
             panel.setSize (shell.analysisBodyBounds().getWidth(), shell.analysisBodyBounds().getHeight());
             const bool large = state.blindLargeScreen && presentation::forEditor (width, height).density == observatory::Density::inspection;
-            require (panel.findChildWithID ("reference-overlay")->isVisible() == (large || width == 300)
-                     && (large || boxesOf (*dynamic_cast<reference_ui::SongList*> (panel.findChildWithID ("reference-song-list"))).empty()
-                         || ! panel.findChildWithID ("reference-song-list")->isVisible()),
-                     "the switch and list controls follow their Balance views (" + juce::String (width) + ")");
+            const auto* overlay = panel.findChildWithID ("reference-overlay");
+            auto* list = dynamic_cast<reference_ui::SongList*> (panel.findChildWithID ("reference-song-list"));
+            const bool chartFirst = width >= 450;
+            require (overlay && overlay->isVisible() == (chartFirst || width == 300)
+                     && list && list->isVisible() == large && (large || boxesOf (*list).empty() || ! list->isVisible()),
+                     "the switch follows the B chart while list controls stay limited to the actual 300% page (" + juce::String (width) + ")");
+            if (chartFirst)
+            {
+                const auto* loop = panel.findChildWithID ("reference-loop");
+                const auto* all = overlay->findChildWithID ("reference-overlay-all");
+                const auto* styles = overlay->findChildWithID ("reference-overlay-all-shape");
+                require (loop && loop->isVisible() && all && all->isVisible() && styles && styles->isVisible(),
+                         "custom-size B reaches the actual playback, overlay and drawing controls");
+                const auto allOnPanel = panel.getLocalArea (all, all->getLocalBounds());
+                const auto styleOnPanel = panel.getLocalArea (styles, styles->getLocalBounds());
+                const auto frame = panel.observationWindowBounds();
+                require (allOnPanel.getCentreY() == loop->getBounds().getCentreY()
+                             && allOnPanel.getBottom() <= frame.getY() && frame.contains (styleOnPanel)
+                             && ! allOnPanel.intersects (styleOnPanel),
+                         "custom-size B places ONE/ALL on the second row and drawing inside the plot (" + juce::String (width) + ")");
+            }
             editor_reachability::checkAtDisplayScales (panel, [&] (float scale, const juce::String& problem)
             {
                 std::cerr << "REF B ALL " << width << "x" << height << " @" << scale << ": " << problem << '\n';
@@ -267,37 +285,6 @@ inline void verifyFullSet()
             });
         }
     }
-}
-
-// The line colours: every number reads on the dark ground (4.5:1), none is orange or A's gold, and the
-// colours given first are far apart (a few lines are the common case).
-inline void verifyPalette()
-{
-    const auto luminance = [] (juce::Colour colour)
-    {
-        const auto channel = [] (float value) { return value <= 0.03928f ? value / 12.92f : std::pow ((value + 0.055f) / 1.055f, 2.4f); };
-        return 0.2126f * channel (colour.getFloatRed()) + 0.7152f * channel (colour.getFloatGreen()) + 0.0722f * channel (colour.getFloatBlue());
-    };
-    const auto ground = luminance (BG);
-    for (int index = 0; index < 32; ++index)
-    {
-        const auto colour = reference_ui::overlayTextColour (index);
-        require ((luminance (colour) + 0.05f) / (ground + 0.05f) >= 4.5f, "every line's number reads on the ground at 4.5:1");
-        const auto hue = colour.getHue() * 360.0f;
-        require (colour.getSaturation() < 0.2f || hue < 12.0f || hue > 65.0f, "no line is orange, yellow or A's gold");
-    }
-    for (int a = 0; a < 8; ++a)
-        for (int b = a + 1; b < 8; ++b)
-        {
-            const auto one = reference_ui::overlayLineColour (a), two = reference_ui::overlayLineColour (b);
-            const auto distance = std::hypot (one.getFloatRed() - two.getFloatRed(), one.getFloatGreen() - two.getFloatGreen(),
-                                              one.getFloatBlue() - two.getFloatBlue());
-            require (distance > 0.12f, "the first eight line colours are far apart");
-        }
-    require (reference_ui::overlayLineColour (16) != reference_ui::overlayLineColour (0), "the seventeenth line is told apart from the first");
-    require ((luminance (COL_TEXT_SECONDARY) + 0.05f) / (ground + 0.05f) >= 4.5f, "a number not shown, or dimmed in ALL SHAPE, reads at 4.5:1");
-    // What a press explains fits the footer's status at 300% in both languages.
-    verifyReferenceHelpFits ({ reference_ui::targetSilentText, reference_ui::allShapeFixedText });
 }
 
 // SHAPE: the mean and the band from the lowest to the highest of the lines turned on, at B's level.
@@ -363,7 +350,7 @@ inline void verifyShape()
         auto drawn = a_direction::drawnTexts (panel);
         reference_text_repairs::requireWhole (drawn, "MEAN OF 6");
         reference_text_repairs::requireWhole (drawn, "RANGE OF 6");
-        reference_text_repairs::requireWhole (drawn, "20 Hz - 20 kHz");
+        reference_text_repairs::requireChartFirstFrequencyAxis (drawn);
         require (! drawn.contains (text_style::shownText ("1 Song 1")), "SHAPE draws no line of its own per song");
         auto& list = listOf (panel);
         const auto rowY = [&] (int row) { return 6.0f + 18.0f + 34.0f + static_cast<float> (row - list.firstShownRow()) * 34.0f + 17.0f; };

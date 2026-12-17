@@ -16,11 +16,15 @@ use serde::{Deserialize, Serialize};
 mod pair_observation;
 #[path = "meter_history_publisher.rs"]
 mod publisher;
+#[path = "w5_level_exchange.rs"]
+mod w5_exchange;
+#[path = "w5_level_reader.rs"]
+pub mod w5_level_reader;
 use pair_observation::DeltaHistoryState;
 #[path = "time_pair_observation.rs"]
 mod time_pair;
 use time_pair::TimePublication;
-pub use time_pair::{TimeComparisonReason, TimeComparisonView};
+pub use time_pair::{SoundPairPoint, TimeComparisonReason, TimeComparisonView};
 #[path = "chain_observation.rs"]
 pub mod chain;
 #[path = "meter_chain_join.rs"]
@@ -46,7 +50,8 @@ use crate::{
 pub const METER_HISTORY_EXCHANGE_FILE: &str = "meter_history.json";
 /// One same-version PRE/POST envelope for TIME and qualified content observations. An older
 /// peer is rejected as a unit; no cross-version comparison or partial TIME claim is inferred.
-pub const METER_HISTORY_EXCHANGE_SCHEMA: u8 = 9;
+/// 10: every complete TIME cell carries its timing evidence (`PairTiming`, B17).
+pub const METER_HISTORY_EXCHANGE_SCHEMA: u8 = 10;
 pub const METER_HISTORY_EXCHANGE_POINTS: usize = 32;
 const LOCAL_JOIN_POINTS: usize = METER_HISTORY_EXCHANGE_POINTS * 2;
 const MAX_EXCHANGE_BYTES: u64 = 64 * 1024;
@@ -110,6 +115,9 @@ impl MeterHistoryTarget {
     }
 }
 
+#[path = "meter_pair_heading_name.rs"]
+mod heading_name;
+
 pub struct MeterDeltaHistoryExchange {
     sample_rate: u32,
     layout: MeasurementLayout,
@@ -117,6 +125,7 @@ pub struct MeterDeltaHistoryExchange {
     meter_session: Arc<Mutex<MeterSession>>,
     delta: Mutex<DeltaHistoryState>,
     publisher: Mutex<publisher::HistoryPublisher>,
+    pair_heading: Mutex<Option<heading_name::PairHeading>>,
     time_authority: AtomicU64,
     time_post_span: Arc<AtomicU64>,
 }
@@ -136,6 +145,7 @@ impl MeterDeltaHistoryExchange {
             meter_session,
             delta: Mutex::new(DeltaHistoryState::default()),
             publisher: Mutex::new(publisher::HistoryPublisher::default()),
+            pair_heading: Mutex::default(),
         })
     }
 
@@ -178,6 +188,7 @@ impl MeterDeltaHistoryExchange {
 
     pub fn service_post_endpoint(&self, target: Option<MeterHistoryTarget>) {
         let Some(target) = target else {
+            self.observe_pair_heading(None);
             lock_recover(&self.delta).clear_pair();
             return;
         };
@@ -189,12 +200,19 @@ impl MeterDeltaHistoryExchange {
         }
         lock_recover(&self.delta).clear_if_different_target(&target);
         let Ok(identity) = read_pre_identity(&target.pre_json) else {
-            lock_recover(&self.delta)
-                .time
-                .fail(TimeComparisonReason::Missing);
+            self.observe_pair_heading(None);
+            let mut delta = lock_recover(&self.delta);
+            delta.w5 = None;
+            delta.time.fail_without_pre(TimeComparisonReason::Missing);
             return;
         };
+        self.observe_pair_heading(heading_name::PairHeading::from_read(&target, &identity));
         if identity.instance_id != target.pre_instance_id || identity.watch_owner_id.is_empty() {
+            let mut delta = lock_recover(&self.delta);
+            delta.w5 = None;
+            delta
+                .time
+                .fail_without_pre(TimeComparisonReason::Incompatible);
             return;
         }
         // An owner replacement invalidates history before the replacement publishes a file.
@@ -206,26 +224,41 @@ impl MeterDeltaHistoryExchange {
             post_binding: target.post_binding.clone(),
         });
         if identity.signal_state != "active" {
-            lock_recover(&self.delta)
-                .time
-                .fail(TimeComparisonReason::Stopped);
+            let mut delta = lock_recover(&self.delta);
+            delta.w5 = None;
+            delta.time.fail_without_pre(TimeComparisonReason::Stopped);
             return;
         }
         let Ok(publication) = read_publication(&target.instance_dir) else {
-            lock_recover(&self.delta)
-                .time
-                .fail(TimeComparisonReason::Missing);
+            let mut delta = lock_recover(&self.delta);
+            delta.w5 = None;
+            delta.time.fail_without_pre(TimeComparisonReason::Missing);
             return;
         };
         if !publication.valid_for(&identity, self.sample_rate, &self.layout) {
-            lock_recover(&self.delta)
+            let mut delta = lock_recover(&self.delta);
+            delta.w5 = None;
+            delta
                 .time
-                .fail(TimeComparisonReason::Incompatible);
+                .fail_without_pre(TimeComparisonReason::Incompatible);
             return;
         }
+        let w5_peer = w5_exchange::read(&target, &identity);
         let Ok(session) = self.meter_session.try_lock() else {
             return;
         };
+        let w5 = w5_exchange::pair(
+            w5_peer.as_ref(),
+            publication
+                .time
+                .as_ref()
+                .filter(|time| time.valid())
+                .and_then(|time| time.points.last()),
+            session.latest_w5_measurement(),
+            session.time_raw_latest(),
+            &target,
+            std::time::Instant::now(),
+        );
         let local = session.recent_history(MeterHistoryResolution::Hz10, LOCAL_JOIN_POINTS);
         let snapshot = session.snapshot();
         let raw = session.time_raw_tail(LOCAL_JOIN_POINTS);
@@ -261,6 +294,14 @@ impl MeterDeltaHistoryExchange {
             daw_session_id: identity.daw_session_id,
             post_binding: target.post_binding,
         });
+        // This supplements only the explicitly incompatible legacy clock, never an active
+        // old comparison or a stopped, unknown, or unrelated measurement.
+        delta.w5 = w5.filter(|_| {
+            publication
+                .time
+                .as_ref()
+                .is_some_and(|time| !time.clock_compatible(&raw))
+        });
         delta.chain.begin(
             &publication,
             &local_content,
@@ -285,9 +326,33 @@ impl MeterDeltaHistoryExchange {
         if publication.time.is_some() {
             delta.ingest_time(publication.time.as_ref(), &raw, &mut prepared_time_history);
         } else {
-            delta.time.fail(TimeComparisonReason::Incompatible);
+            delta
+                .time
+                .fail_without_pre(TimeComparisonReason::Incompatible);
         }
         delta.chain.finish();
+    }
+
+    // Pair selection retires the old authority synchronously, before the IO
+    // worker can replace its cached history. Both legacy-format UI readers
+    // must stop returning that old pair's rows as soon as authority changes.
+    fn current_pair_rows(
+        &self,
+        read: impl FnOnce(&MeterHistory) -> Vec<MeterHistoryEntry>,
+    ) -> Vec<MeterHistoryEntry> {
+        let delta = lock_recover(&self.delta);
+        let expected = delta
+            .pair_key()
+            .and_then(|pair| pair.post_binding.as_ref())
+            .map_or(0, |binding| binding.generation);
+        if self.time_authority_revision() != expected {
+            return Vec::new();
+        }
+        let rows = read(&delta.history);
+        if self.time_authority_revision() != expected {
+            return Vec::new();
+        }
+        rows
     }
 
     pub fn recent(
@@ -295,9 +360,7 @@ impl MeterDeltaHistoryExchange {
         resolution: MeterHistoryResolution,
         max_entries: usize,
     ) -> Vec<MeterHistoryEntry> {
-        lock_recover(&self.delta)
-            .history
-            .recent(resolution, max_entries)
+        self.current_pair_rows(|history| history.recent(resolution, max_entries))
     }
 
     pub fn recent_decimated(
@@ -306,9 +369,9 @@ impl MeterDeltaHistoryExchange {
         max_entries: usize,
         max_output: usize,
     ) -> Vec<MeterHistoryEntry> {
-        lock_recover(&self.delta)
-            .history
-            .recent_decimated(resolution, max_entries, max_output)
+        self.current_pair_rows(|history| {
+            history.recent_decimated(resolution, max_entries, max_output)
+        })
     }
 
     pub fn reset(&self) {
@@ -339,7 +402,19 @@ impl MeterDeltaHistoryExchange {
         limit: usize,
     ) -> Option<chain::Snapshot> {
         let mut delta = self.delta.try_lock().ok()?;
-        delta.chain.progress(snapshot);
+        let bound = delta
+            .pair_key()
+            .and_then(|pair| pair.post_binding.as_ref())
+            .map_or(0, |binding| binding.generation);
+        if self.time_authority_revision() == bound {
+            delta.chain.progress(snapshot);
+            let next = delta.chain.history.snapshot_limit(known_revision, limit);
+            if self.time_authority_revision() == bound {
+                return next;
+            }
+        }
+        // A missing packet would leave the editor's previous CHAIN points drawn.
+        delta.chain.retire_pair();
         delta.chain.history.snapshot_limit(known_revision, limit)
     }
 }

@@ -1,6 +1,7 @@
 #include "ReferenceAuditionComponentContractTest.h"
 #include "ReferenceDisplayRegressionTest.h"
 #include "ReferenceJapaneseNamesTest.h"
+#include "ReferenceBChartFirstTest.h"
 #include "ReferenceVisualComparisonTest.h"
 #include "ReferenceSelectionWorkflowTest.h"
 #include "MetricPresentationWorkflowTest.h"
@@ -19,85 +20,18 @@
 
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaReferenceComponent.h"
+#include "../src/HyphaReferenceRuntimeView.h"
+#include "../src/HyphaReferenceStages.h"
+#include "../src/HyphaReferenceVersionPage.h"
 #include "../src/HyphaVersionBlindScreen.h"
 
 #include <cstdlib>
 #include <iostream>
 #include "ReferenceChangeNoteActivationTest.h"
+#include "ReferenceAuditionComponentContractHelpers.h"
 
 namespace hypha::tests
 {
-namespace
-{
-void require (bool condition, const char* expression, int line)
-{
-    if (condition)
-        return;
-    std::cerr << "Reference UI contract failed at line " << line
-              << ": " << expression << '\n';
-    std::exit (EXIT_FAILURE);
-}
-
-#define KIRIN_REF_REQUIRE(expression) require ((expression), #expression, __LINE__)
-
-juce::Image render (reference_ui::Component& component)
-{
-    juce::Image image (juce::Image::ARGB, component.getWidth(), component.getHeight(), true);
-    juce::Graphics graphics (image);
-    component.paintEntireComponent (graphics, true);
-    return image;
-}
-
-void writeImageIfRequested (const juce::Image& image, const char* variable)
-{
-    const auto path = juce::SystemStats::getEnvironmentVariable (variable, {});
-    if (path.isEmpty())
-        return;
-    juce::FileOutputStream stream { juce::File { path } };
-    KIRIN_REF_REQUIRE (stream.setPosition (0) && stream.truncate().wasOk());
-    KIRIN_REF_REQUIRE (juce::PNGImageFormat().writeImageToStream (image, stream));
-}
-
-int differentPixels (const juce::Image& left, const juce::Image& right)
-{
-    KIRIN_REF_REQUIRE (left.getBounds() == right.getBounds());
-    int different = 0;
-    for (int y = 0; y < left.getHeight(); ++y)
-        for (int x = 0; x < left.getWidth(); ++x)
-            different += left.getPixelAt (x, y).getARGB()
-                      != right.getPixelAt (x, y).getARGB();
-    return different;
-}
-
-reference_ui::State readyState()
-{
-    reference_ui::State state;
-    state.readiness = reference_ui::Readiness::ready;
-    state.title = "Mix v4";
-    state.sourceLabel = "WORK VERSION";
-    state.status = "READY / B FOLLOWS A";
-    state.alignmentLabel = "PROJECT TIMELINE";
-    state.osAccess = os_access::State::ready;
-    state.auditionBuffered = true;
-    state.blindPhase = reference_ui::BlindPhase::available;
-    state.aAvailable = true;
-    state.aIntegratedLoudness = -14.0;
-    state.aMaximumTruePeakDbtp = -1.8;
-    state.presetId = "preset-a";
-    state.checkId = "check-a";
-    state.candidateId = "reference-a";
-    state.cueId = "cue-a";
-    state.presetName = "Mix Reference";
-    state.checkLabel = "Low End";
-    state.candidateName = "Mix v4";
-    state.cueLabel = "Full Track";
-    state.presets = { { "preset-a", "Mix Reference" }, { "preset-b", "Mastering" } };
-    state.checks = { { "check-a", "Low End" }, { "check-b", "Dynamics" } };
-    state.candidates = { { "reference-a", "Mix v4" }, { "reference-b", "Mix v3" } };
-    state.cues = { { "cue-a", "Full Track" }, { "cue-b", "Chorus" } };
-    return state;
-}
-}
 
 void verifyReferenceChangeNotesUiContract()
 {
@@ -111,6 +45,40 @@ void verifyReferenceChangeNotesUiContract()
 void verifyReferenceAuditionComponentContract()
 {
     verifyReferenceChangeNotesUiContract();
+    {
+        using namespace reference_ui;
+        reference_audition::Snapshot slot;
+        slot.state = reference_audition::RuntimeState::waiting;
+        slot.rejectionCode = reference_audition::versionLevelUnavailable;
+        KIRIN_REF_REQUIRE (runtime_view::slotStep (slot, true) == SourceStep::sourceLevelUnavailable);
+        const auto missingSourceLevel = stageLine (runtime_view::slotStep (slot, true), 1);
+        KIRIN_REF_REQUIRE (i18n::translate (missingSourceLevel, i18n::Language::english)
+            == "Source measurements are missing. / Prepare this source again in Kirin OS.");
+        KIRIN_REF_REQUIRE (i18n::translate (missingSourceLevel, i18n::Language::japanese)
+            == juce::String::fromUTF8 (u8"音源の計測値なし／Kirin OSで準備し直してください"));
+        for (const auto* reason : { "reference_source_revalidating", "reference_version_preparing",
+                                    "reference_blind_gain_unavailable", "reference_blind_calibration_unavailable" })
+        {
+            slot.rejectionCode = reason;
+            KIRIN_REF_REQUIRE (stageOf (runtime_view::slotStep (slot, true)).budget != WaitBudget::alignmentPlay);
+        }
+        slot.rejectionCode = "reference_alignment_waiting_for_content";
+        KIRIN_REF_REQUIRE (stageOf (runtime_view::slotStep (slot, true)).budget == WaitBudget::alignmentPlay);
+        for (const auto width : { 300, 500 })
+        {
+            const auto image = [width] (bool audible)
+            {
+                juce::Image out (juce::Image::ARGB, width, 160, true);
+                juce::Graphics g (out);
+                paintVersionSameSection (g, out.getBounds(), nullptr, "Tone", 0.0,
+                                         { "spectrum_full" }, false, presentation::forEditor (width, 160),
+                                         { -1.0f, -1.0f }, true, {}, audible);
+                return out;
+            };
+            KIRIN_REF_REQUIRE (differentPixels (image (false), image (true)) > 0);
+        }
+    }
+
     verifyReferenceBlindReason();
     verifyVersionCompact();
     verifyReferencePageWaitStatus();
@@ -120,6 +88,7 @@ void verifyReferenceAuditionComponentContract()
     verifyReferenceLightContract();
     verifyReferenceVisualComparison();
     if (juce::SystemStats::getEnvironmentVariable ("KIRIN_REFERENCE_VISUAL_ONLY", {}) == "1") return;
+    verifyReferenceBChartFirst();
     verifyReferenceDisplayRegression();
     verifyReferenceJapaneseNames();
     constexpr auto presentationContext = presentation::forEditor (450, 300);
@@ -242,6 +211,16 @@ void verifyReferenceAuditionComponentContract()
     startBlind->onClick();
     KIRIN_REF_REQUIRE (requestedA && requestedB && requestedBlind);
 
+    auto swapping = readyState();
+    swapping.separateComparisons = swapping.libraryReceived = swapping.transportPlaying = swapping.blindLargeScreen = true;
+    swapping.comparisonSlot = 1; swapping.versionId = "version";
+    swapping.versionReady = swapping.auditionBuffered = requestedBlind = false;
+    component.setPresentationContext (presentation::forEditor (900, 600));
+    component.setState (swapping);
+    startBlind->onClick();
+    KIRIN_REF_REQUIRE (startBlind->isVisible() && startBlind->isEnabled() && requestedBlind);
+    component.setPresentationContext (presentation::forEditor (300, 200));
+
     auto startingState = readyState();
     startingState.blindPhase = reference_ui::BlindPhase::starting;
     startingState.status = "BLIND / WAITING FOR FIRST AUDIBLE BLOCK";
@@ -270,15 +249,16 @@ void verifyReferenceAuditionComponentContract()
     blindState.adjustedBIntegratedLoudness = -28.0;
     blindState.adjustedBMaximumTruePeakDbtp = -12.0;
     blindState.appliedGainDb = -14.0;
-    blindState.bSelected = true;
+    blindState.bSelected = blindState.audibleHeard = true;
     component.setState (blindState);
     const auto concealedB = render (component);
     KIRIN_REF_REQUIRE (differentPixels (concealedA, concealedB) == 0);
 
     auto invalidated = blindState;
     invalidated.blindPhase = reference_ui::BlindPhase::invalidated;
+    invalidated.audibleHeard = false;
     invalidated.blindRequiredAAttenuationDb = 4.2;
-    invalidated.status = "BLIND STOPPED / A HELD -4.2 dB / RETURN A EXPLICITLY";
+    invalidated.status = "BLIND STOPPED / A STAYS AT -4.2 dB / PRESS RETURN TO RESTORE A";
     component.setState (invalidated);
     const auto invalidatedA = render (component);
     invalidated.title = "Must remain concealed after invalidation";
@@ -290,6 +270,7 @@ void verifyReferenceAuditionComponentContract()
                        && differentPixels (invalidatedA, invalidatedB) == 0);
 
     blindState.blindPhase = reference_ui::BlindPhase::revealed;
+    blindState.audibleHeard = false;
     blindState.blindReveal = "1 = B  /  2 = A";
     component.setState (blindState);
     const auto revealed = render (component);
@@ -299,7 +280,7 @@ void verifyReferenceAuditionComponentContract()
 
     auto selected = readyState();
     selected.blindLargeScreen = false;
-    selected.bSelected = true;
+    selected.bSelected = selected.audibleHeard = true;
     selected.status = "B AUDITION / PRE DELTA PAUSED";
     selected.adjustedBIntegratedLoudness = -14.0;
     selected.adjustedBMaximumTruePeakDbtp = -1.0;
@@ -335,7 +316,7 @@ void verifyReferenceAuditionComponentContract()
     KIRIN_REF_REQUIRE (requestedPreset == "preset-b" && requestedCheck == "check-b"
                        && requestedCandidate == "reference-b" && requestedCue == "cue-b");
     auto pendingCandidate = selected;
-    pendingCandidate.bSelected = false;
+    pendingCandidate.bSelected = pendingCandidate.audibleHeard = false;
     pendingCandidate.auditionBuffered = false;
     pendingCandidate.status = "KIRIN OS PREPARING REFERENCE / A REMAINS LIVE";
     pendingCandidate.candidateId = "reference-b";
@@ -404,16 +385,19 @@ void verifyReferenceAuditionComponentContract()
         component.setState (abc);
         KIRIN_REF_REQUIRE (a->isVisible() && b->isVisible() && c->isVisible()
             && c->getToggleState() && ! b->getToggleState() && ! a->getToggleState());
-        // 300% の C は CHECK SET・Check の選択欄・曲で選ぶ（V は V の画面）。
+        // C はどの寸法でも V の選択欄を出さない。150% と 300% は Check と曲を別に選ぶ。
         auto* tabs = component.findChildWithID ("reference-check-tabs");
         auto* choice = component.findChildWithID ("reference-check-choice");
         auto* song = component.findChildWithID ("reference-check-song");
-        KIRIN_REF_REQUIRE (preset->isVisible() && (width == 900
-            ? ! version->isVisible() && ! check->isVisible() && tabs != nullptr && ! tabs->isVisible() && choice != nullptr
-                && choice->isVisible() && song != nullptr && song->isVisible() && component.getLocalBounds().contains (choice->getBounds())
-            : ! component.detailedLayout() ? ! version->isVisible() && check->isVisible() && component.getLocalBounds().contains (check->getBounds())
-            : version->isVisible() && check->isVisible() && ! version->getBounds().intersects (check->getBounds())
-                && component.getLocalBounds().contains (version->getBounds())
+        KIRIN_REF_REQUIRE (preset->isVisible() && ! preset->getBounds().isEmpty() && ! version->isVisible() && ((width == 450 || width == 900)
+            ? ! check->isVisible() && tabs != nullptr && ! tabs->isVisible() && choice != nullptr
+                && choice->isVisible() && song != nullptr && song->isVisible()
+                && component.getLocalBounds().contains (choice->getBounds())
+                && component.getLocalBounds().contains (song->getBounds())
+                && ! preset->getBounds().intersects (song->getBounds())
+                && ! song->getBounds().intersects (choice->getBounds())
+            : check->isVisible() && ! check->getBounds().isEmpty()
+                && ! preset->getBounds().intersects (check->getBounds())
                 && component.getLocalBounds().contains (check->getBounds())));
         if (width == 300) writeImageIfRequested (render (component), "KIRIN_REFERENCE_UI_ABC_COMPACT_OUTPUT");
         if (width == 900) writeImageIfRequested (render (component), "KIRIN_REFERENCE_UI_ABC_OUTPUT");
@@ -426,6 +410,7 @@ void verifyReferenceAuditionComponentContract()
     abc.readiness = reference_ui::Readiness::waiting;
     abc.osAccess = os_access::State::connectedUnprepared;
     abc.checkReady = false;
+    abc.audibleHeard = false;
     component.setState (abc);
     // C cannot be heard yet: it stays clickable and says why instead of selecting (INV-S41).
     juce::String explained;
@@ -438,6 +423,7 @@ void verifyReferenceAuditionComponentContract()
     abc.osAccess = os_access::State::ready;
     abc.comparisonSlot = 1; abc.audibleComparisonSlot = 0; abc.bSelected = false;
     abc.blindPhase = reference_ui::BlindPhase::available;
+    abc.transportPlaying = false; abc.versionArmable = true;
     abc.alignmentLabel = "CONTENT ALIGNED"; abc.status = "READY / A REMAINS LIVE";
     component.setState (abc);
     KIRIN_REF_REQUIRE (! cue->isVisible() && startBlind->isEnabled());  // 300% の V の画面に C の Cue は出さない

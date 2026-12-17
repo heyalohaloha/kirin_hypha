@@ -5,9 +5,11 @@ mod abi;
 pub use abi::*;
 #[path = "time_snapshot_revision.rs"]
 mod revision;
+#[path = "time_snapshot_rows.rs"]
+mod rows;
 use kirin_measure::meter_delta_history::{TimeComparisonReason, TimeComparisonView};
 use kirin_measure::meter_session::{TimeRawPoint, TimeSourceSpan};
-use std::hash::{Hash, Hasher};
+use revision::opaque;
 use std::time::Instant;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -44,15 +46,13 @@ fn authority(engine: &KirinHyphaEngine) -> Option<Authority> {
 }
 #[path = "level_comparison_values.rs"]
 mod level;
+#[path = "w5_level_ffi.rs"]
+mod w5_level;
 pub(super) use level::{level_values, paired_boundary_values, LevelBusy, PairedBoundary};
 #[path = "time_comparison_current.rs"]
 mod current;
-
-fn opaque(value: impl Hash) -> u64 {
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    value.hash(&mut hash);
-    hash.finish()
-}
+#[path = "time_measure_sound_ffi.rs"]
+mod measure_sound;
 
 fn comparison_matches(
     view: &TimeComparisonView,
@@ -246,6 +246,10 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
         } else {
             KIRIN_TARGET_PRE
         };
+        // The two display strips usually request the same range/output budget.
+        // Filter/refine/reduce that history once, then copy after releasing the meter lock.
+        let shared_history =
+            main_target == psr_target && main_capacity == psr_capacity && psr_capacity != 0;
         let resolution = match request.resolution {
             0 => MeterHistoryResolution::Hz10,
             1 => MeterHistoryResolution::Hz1,
@@ -260,7 +264,7 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
         };
         let span = session.time_source_span();
         let snapshot = session.snapshot();
-        let local = session.time_raw_tail(1).pop();
+        let local = session.time_raw_latest().cloned();
         let cutoff = snapshot.observed_frames;
         let lower = cutoff.saturating_sub(request.duration_frames);
         let local_main = if main_target != KIRIN_TARGET_DELTA {
@@ -271,7 +275,7 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
         } else {
             Vec::new()
         };
-        let local_psr = if psr_target != KIRIN_TARGET_DELTA {
+        let local_psr = if !shared_history && psr_target != KIRIN_TARGET_DELTA {
             match session.time_history(resolution, lower, cutoff, psr_capacity as usize) {
                 Ok(history) => history,
                 Err(_) => return KIRIN_SNAPSHOT_UNSUPPORTED,
@@ -328,31 +332,31 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
         let delta_history = comparison
             .as_ref()
             .map_or(&[][..], |v| v.history.as_slice());
-        let main_entries = if main_target == KIRIN_TARGET_DELTA {
-            match kirin_measure::meter_history::reduce_time_history(
-                delta_history,
-                main_capacity as usize,
-                resolution,
-            ) {
-                Ok(history) => history,
-                Err(_) => return KIRIN_SNAPSHOT_UNSUPPORTED,
-            }
-        } else {
-            local_main
+        let Ok(main_entries) = rows::for_target(
+            main_target == KIRIN_TARGET_DELTA,
+            local_main,
+            delta_history,
+            main_capacity,
+            resolution,
+        ) else {
+            return KIRIN_SNAPSHOT_UNSUPPORTED;
         };
-        let psr_entries = if psr_target == KIRIN_TARGET_DELTA {
-            match kirin_measure::meter_history::reduce_time_history(
-                delta_history,
-                psr_capacity as usize,
-                resolution,
-            ) {
-                Ok(history) => history,
-                Err(_) => return KIRIN_SNAPSHOT_UNSUPPORTED,
-            }
+        let separate_psr = if shared_history {
+            None
         } else {
-            local_psr
+            let Ok(rows) = rows::for_target(
+                psr_target == KIRIN_TARGET_DELTA,
+                local_psr,
+                delta_history,
+                psr_capacity,
+                resolution,
+            ) else {
+                return KIRIN_SNAPSHOT_UNSUPPORTED;
+            };
+            Some(rows)
         };
-        if main_entries.iter().chain(&psr_entries).any(|p| {
+        let psr_entries = separate_psr.as_deref().unwrap_or(&main_entries);
+        if main_entries.iter().chain(psr_entries).any(|p| {
             p.measurement_epoch != span.epoch
                 || p.generation != span.generation
                 || p.last_observed_frames > cutoff
@@ -360,7 +364,10 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
             return KIRIN_SNAPSHOT_BUSY;
         }
         let now = Instant::now();
-        let active = before.signal == 1 && snapshot.state == MeterSessionState::Active;
+        // A stalled meter may retain fully qualified history but no live point.
+        let active = before.signal == 1
+            && snapshot.state == MeterSessionState::Active
+            && !crate::observatory_progress::stalled_meter(engine, &snapshot, before.signal);
         let main_component = if main_target == KIRIN_TARGET_DELTA {
             compared(
                 comparison.as_ref(),
@@ -410,7 +417,7 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
                 &main_component,
                 &psr_component,
                 &main_entries,
-                &psr_entries,
+                psr_entries,
                 (
                     span,
                     cutoff,
@@ -438,12 +445,12 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
         if before != after {
             return KIRIN_SNAPSHOT_RETIRED;
         }
-        for (i, entry) in main_entries.into_iter().enumerate() {
+        for (i, entry) in main_entries.iter().copied().enumerate() {
             unsafe {
                 main.add(i).write(entry.into());
             }
         }
-        for (i, entry) in psr_entries.into_iter().enumerate() {
+        for (i, entry) in psr_entries.iter().copied().enumerate() {
             unsafe {
                 psr.add(i).write(entry.into());
             }
@@ -462,3 +469,14 @@ mod current_tests;
 #[cfg(test)]
 #[path = "time_snapshot_ffi_tests.rs"]
 mod tests;
+
+#[path = "watch_run_summary_ffi.rs"]
+mod watch_run_summary;
+#[path = "watch_time_pair_ffi.rs"]
+mod watch_time_pair;
+
+#[path = "watch_pre_needle_ffi.rs"]
+mod watch_pre_needle;
+
+#[path = "watch_reference_lu_detail_ffi.rs"]
+mod watch_reference_lu_detail;

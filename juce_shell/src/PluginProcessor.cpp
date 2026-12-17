@@ -1,8 +1,12 @@
+#include "SurroundProductAdmission.h"
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "HyphaPluginFormat.h"
 #include "ChannelRoles.h"
 #include <algorithm>
+#if defined (KIRIN_HYPHA_PRODUCT_SIGNAL_BOUNDARY)
+extern "C" void kirin_hypha_product_signal_boundary_v1();
+#endif
 #include <cmath> // B-107: std::abs(float) for the silence peak threshold
 namespace
 {
@@ -59,6 +63,9 @@ KirinHyphaProcessorBase::KirinHyphaProcessorBase (Role roleIn)
       localBlindProductSession ([this] (std::uint64_t epoch) { return releaseLocalBlindProductScope (epoch); }),
       localBlindCapture (localBlindCaptureSide (roleIn), localBlindCaptureHooks (*this))
 {
+   #if defined (KIRIN_HYPHA_PRODUCT_SIGNAL_BOUNDARY)
+    kirin_hypha_product_signal_boundary_v1();
+   #endif
     // Host bypass keeps audio unchanged while reporting the matching signal state.
     addParameter (bypassParam = new juce::AudioParameterBool ({ "bypass", 1 }, "Bypass", false));
     // Defer even on the message thread: construction must not synchronously start service.
@@ -75,7 +82,15 @@ void KirinHyphaProcessorBase::releaseResources()
     // editor fall back to Watch/Keep mid-bounce. Keep the handle alive until destructor or an
     // incompatible prepareToPlay rebuild.
     // Offline bounce end is not user intent either. Record stop authority stays with explicit
-    // Stop/All Stop and the IO-thread idle timeout; this callback intentionally does nothing.
+    // Stop/All Stop and the IO-thread idle timeout. Drain only the independent playback ingress.
+   #if defined (KIRIN_HYPHA_U07Q)
+    qualification.invalidate();
+   #endif
+    signalMeasureCallback.invalidateForNativeRelease();
+    playbackIngress.release();
+#if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+    appRefOutput.stop();
+#endif
 }
 
 void KirinHyphaProcessorBase::updateTrackProperties (const TrackProperties& properties)
@@ -85,6 +100,8 @@ void KirinHyphaProcessorBase::updateTrackProperties (const TrackProperties& prop
     hostTrackDisplayName = properties.name;
     liveCompare.candidate.trackHash.store (properties.name.isNotEmpty()
         ? hypha::live_compare::pairKeyForPreInstance (properties.name.toStdString()) : 0, std::memory_order_release);
+    const juce::ScopedLock sl (handleLock);
+    publishWatchTrackUnderHandleLock();
 }
 
 void KirinHyphaProcessorBase::hostComponentActivationChanged (bool active)
@@ -94,25 +111,22 @@ void KirinHyphaProcessorBase::hostComponentActivationChanged (bool active)
     // (sample-rate reconfigure / offline render / teardown). Rust applies the shared heartbeat
     // grace before publishing Bypassed, so transient host reconfiguration remains Inactive.
     const juce::ScopedLock sl (handleLock);
-    hostComponentActive = active;
+   #if defined (KIRIN_HYPHA_U07Q)
+    if (! active) qualification.invalidate();
+   #endif
+    hostComponentActivation.observe (active);
     liveCompare.candidate.hostActive.store (active, std::memory_order_release);
     if (role == Role::Pre)
-        if (const auto* mapping = liveCompare.ring.control(); mapping && mapping->ring())
+        if (const auto mapping = liveCompare.ring.borrowControl(); mapping && mapping->ring())
             mapping->ring()->header.candidate.hostInactive.store (!active, std::memory_order_release);
     if (hyphaHandle != nullptr)
-        kirin_hypha_set_host_component_active (hyphaHandle, active);
+        hostComponentActivation.publish (hyphaHandle, false);
 }
 
 bool KirinHyphaProcessorBase::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-    const auto& mainIn  = layouts.getMainInputChannelSet();
-    const auto& mainOut = layouts.getMainOutputChannelSet();
-
-    if (mainIn != mainOut)
-        return false;
-
-    // Exact 5.1 stays in the measurement core; hosts are not offered it until surround acceptance.
-    return mainOut == juce::AudioChannelSet::mono() || mainOut == juce::AudioChannelSet::stereo();
+    // No authoritative wrapper witness is passed by the product. Keep 5.1 closed.
+    return kirin::surround_product_admission::supports (layouts);
 }
 
 #include "chain_trace/ChainTraceScope.h"

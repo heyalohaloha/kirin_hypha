@@ -33,9 +33,10 @@ inline void configureWholeSongCapture (ref::ReferenceComparisonController& contr
 class WholeSongInputClock
 {
 public:
-    template <class Predicate>
-    bool waitFor (ref::ReferenceComparisonController& controller,
-                  const WholeSongFixture& fixture, int& cursor, Predicate ready, int channels = 2, int watchdogSeconds = 300)
+    template <class Predicate, class AfterBlock = std::nullptr_t>
+    bool waitFor (ref::ReferenceComparisonController& controller, const WholeSongFixture& fixture,
+                  int& cursor, Predicate ready, int channels = 2, int watchdogSeconds = 300,
+                  AfterBlock afterBlock = nullptr)
     {
         namespace control = hypha::tests::reference_control;
         const auto complete = [&] { return ready (controller.snapshot()); };
@@ -89,7 +90,9 @@ public:
                 std::chrono::duration<double> (static_cast<double> (suppliedFrames) / 48000.0));
             if (std::chrono::steady_clock::now() < due)
                 std::this_thread::sleep_until (std::min (due, stalledAt));
+            const auto blockStart = cursor;
             observeWholeSongFixture (controller, fixture, cursor, channels);
+            if constexpr (!std::is_same_v<AfterBlock, std::nullptr_t>) afterBlock (blockStart);
             suppliedFrames += wholeSongObservationFrames;
             --remainingInBurst;
         }

@@ -28,6 +28,19 @@ use ready::{generation_producers_ready, wait_for_producers_report};
 use ready::{acknowledged_member_count, wait_for_producers};
 #[path = "capture_generation_diagnostics.rs"]
 mod diagnostics;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use diagnostics::__keep_fixture_writer_summary;
+
+#[path = "capture_generation_publication.rs"]
+mod publication;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use publication::__keep_fixture_ready_writer;
+pub use publication::{
+    capture_publication_still_pending, try_activate_capture_publication,
+    wait_for_capture_publication, CaptureActivation, CapturePublication,
+};
 
 const PUBLISH_LOCK_FILENAME: &str = ".publish.lock";
 
@@ -170,9 +183,10 @@ impl CaptureGenerationTransaction {
             )));
         }
         let total = self.generation.members.len() * 2;
+        let mut progress = ready::ProducerProgress::default();
         let report = wait_for_producers_report(
             timeout,
-            || ready::producer_readiness_observation(&self.base_dir, &self.generation),
+            || progress.observe(&self.base_dir, &self.generation),
             total,
             now,
             pause,

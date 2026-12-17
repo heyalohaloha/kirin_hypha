@@ -1,4 +1,5 @@
 #pragma once
+#include "../src/HyphaFooterNoticeFont.h"
 #include "../src/AtomicFile.h"
 #include "../src/HyphaTextLookAndFeel.h"
 #include "TestTemporaryDirectory.h"
@@ -9,6 +10,7 @@
 #include "JapanesePhraseContract.h"
 #include "KeepPreparationNoticeContract.h"
 #include "AnalysisSlotOwnersContract.h"
+#include "ReferenceHeaderFitTest.h"
 #include "../src/HyphaComparisonPresentation.h"
 #include "../src/HyphaHoverHelpPreference.h"
 #include "../src/HyphaJapaneseCatalog.h"
@@ -69,20 +71,22 @@ inline void verifyLookup()
                                       "Compare sections such as verse and chorus. Showing its maximum "
                                       "since the last Meter Session reset.")
                             == utf8 (u8"POSTのShort-term Loudness（S）：直近3秒の音量。Aメロとサビなど、場面ごとの"
-                                     u8"大きさを比べます。最後にMeter Sessionをリセットしてからの最大値を表示しています。"));
+                                     u8"大きさを比べます。最後にメーターの集計をリセットしてからの最大値を表示しています。"));
     KIRIN_LANGUAGE_REQUIRE (japanese ("All Keep: 3 ready POSTs") == utf8 (u8"All Keep：準備済みのPOST 3"));
     KIRIN_LANGUAGE_REQUIRE (japanese ("All Keep: 1 ready POST") == utf8 (u8"All Keep：準備済みのPOST 1"));
 
     // Facts joined by " / " or "  ·  " translate one by one, using the Japanese prose separator.
     KIRIN_LANGUAGE_REQUIRE (japanese ("INACTIVE / POST SHARPNESS") == utf8 (u8"入力なし ／ POST SHARPNESS"));
-    KIRIN_LANGUAGE_REQUIRE (japanese ("BLIND STOPPED / A HELD -3.0 dB / RETURN A EXPLICITLY")
-                            == utf8 (u8"Blindを中止 ／ Aを-3.0 dBで保持中 ／ Aは手動で戻す"));
+    KIRIN_LANGUAGE_REQUIRE (japanese ("BLIND STOPPED / A STAYS AT -3.0 dB / PRESS RETURN TO RESTORE A")
+                            == utf8 (u8"Blindを中止 ／ Aは-3.0 dBのままです ／ RETURNでAを元の音量に戻す"));
     KIRIN_LANGUAGE_REQUIRE (japanese ("LOADING B AT PLAYHEAD / KEEP PLAYING")
-                            == utf8 (u8"再生位置でBを読み込み中 ／ 再生を継続"));
+                            == utf8 (u8"再生位置のBを読み込み中 ／ 再生を継続"));
     KIRIN_LANGUAGE_REQUIRE (japanese (utf8 (u8"Legacy guide  ·  No timed items  ·  Retained"))
                             == utf8 (u8"旧形式のGuide  ·  時刻指定なし  ·  保持"));
     KIRIN_LANGUAGE_REQUIRE (japanese ("ANALYSIS IN USE / POST Kirin") == utf8 (u8"解析を使用中 ／ POST Kirin"));
     KIRIN_LANGUAGE_REQUIRE (japanese ("L / R") == "L / R");
+    KIRIN_LANGUAGE_REQUIRE (japanese ("B could not switch at this playhead. A remains live; retry when C is ready.")
+                            == utf8 (u8"今はAのまま。Cの準備ができたらBを押し直す"));
 
     // A detail of several lines translates line by line.
     KIRIN_LANGUAGE_REQUIRE (
@@ -172,8 +176,16 @@ inline void verifyCatalog()
             KIRIN_LANGUAGE_REQUIRE (english.isNotEmpty() && translation.isNotEmpty());
             KIRIN_LANGUAGE_REQUIRE (seen.insert (english).second);
             KIRIN_LANGUAGE_REQUIRE (! requiresJapaneseGlyphs (english));
-            KIRIN_LANGUAGE_REQUIRE (requiresJapaneseGlyphs (translation)
-                || (keptEnglishFactsLabel (english) && translation == english));
+            // This approved formula localises only the subtraction sign. Keep its exact pair
+            // separate from translated prose and from Facts labels retained in English.
+            const auto subtractionLabel = english == "A - %1";
+            // The graph legend is a formula and unit, identical in both languages.
+            const auto graphFormula = english == utf8 (u8"POST − PRE · LU");
+            KIRIN_LANGUAGE_REQUIRE (subtractionLabel
+                ? translation == utf8 (u8"A − %1")
+                : graphFormula ? translation == english
+                : requiresJapaneseGlyphs (translation)
+                    || (keptEnglishFactsLabel (english) && translation == english));
             KIRIN_LANGUAGE_REQUIRE (text_style::shownText (translation, text_style::LabelPolicy::fixed) == translation);
             for (int slot = 1; slot <= 3; ++slot)
             {
@@ -201,6 +213,11 @@ inline void verifyWidths()
         {
             const auto english = utf8 (section.entries[index].english);
             const auto translation = utf8 (section.entries[index].japanese);
+            if (english == "OPEN REFERENCE")
+            {
+                reference_text_repairs::verifyOpenReferenceFits(); // adaptive action: actual bounds, not the fixed status cap
+                continue;
+            }
             if (translation.containsChar ('\n'))
                 continue;
             const auto width = japaneseFont.getStringWidthFloat (translation);
@@ -209,6 +226,18 @@ inline void verifyWidths()
             const auto limit = notice ? 270.0f
                              : capitals ? englishFont.getStringWidthFloat (english) + 2.0f * character + 1.0f
                                         : std::numeric_limits<float>::max();
+            if (notice && footer_notice_font::needsTwoLineNotice (english))
+            {
+                const auto expected = english == "Could not confirm whether this PRE is in use. Select it again."
+                    ? utf8 (u8"このPREが使用中か確かめられませんでした。もう一度選んでください。") : english.startsWith ("C is")
+                    ? utf8 (u8"Cを試聴中です。先にAを押してください") : utf8 (u8"試聴中です。先にAを押してください");
+                const auto lines = text_style::japaneseLines (translation, japaneseFont, limit);
+                KIRIN_LANGUAGE_REQUIRE (translation == expected && lines.size() >= 1 && lines.size() <= 2
+                    && lines.joinIntoString ({}) == translation);
+                for (const auto& line : lines)
+                    KIRIN_LANGUAGE_REQUIRE (japaneseFont.getStringWidthFloat (line) <= limit);
+                continue;
+            }
             if (width > limit)
             {
                 std::cerr << "Japanese too wide (" << width << " > " << limit << "): " << english

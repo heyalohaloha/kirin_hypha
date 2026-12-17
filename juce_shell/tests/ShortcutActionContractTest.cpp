@@ -188,7 +188,7 @@ void verifyShortcutEditorActions()
         throw std::runtime_error ("Domain menu choice after BLIND began was not refused on the BLIND screen");
    #endif
     if (i18n::translate ("Reset Meter Session?", i18n::Language::japanese)
-        != juce::String::fromUTF8 (u8"Meter Sessionをリセットしますか"))
+        != juce::String::fromUTF8 (u8"メーターの集計をリセットしますか"))
         throw std::runtime_error ("RESET Japanese lookup failed");
     if (i18n::translate ("Press Return to choose a PRE", i18n::Language::japanese)
         != juce::String::fromUTF8 (u8"Returnを押してPREを選びます"))
@@ -282,7 +282,7 @@ void verifyShortcutEditorActions()
         throw std::runtime_error ("Reference or PRE/POST BLIND action unavailable");
     reference_ui::State versionChosen;
     versionChosen.separateComparisons = versionChosen.libraryReceived = versionChosen.aAvailable = true;
-    versionChosen.versionReady = true;
+    versionChosen.versionReady = versionChosen.versionArmable = true;
     versionChosen.osAccess = os_access::State::ready;
     versionChosen.comparisonSlot = 1;
     versionChosen.versionId = "v1";

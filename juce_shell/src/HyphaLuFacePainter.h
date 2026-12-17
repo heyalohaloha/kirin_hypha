@@ -32,6 +32,7 @@ struct TextBox
     float fontHeight = 0.0f;
 };
 
+void paintIvoryLuScale (juce::Graphics&, juce::Rectangle<int>, const State&);
 // The scale that never moves: arc, ticks and figures. Drawn over hybrid_vu::paintStatic.
 void paintScale (juce::Graphics&, juce::Rectangle<int>, const State&, std::vector<TextBox>* = nullptr);
 // The right-hand set band, both dials and the Reference-zero row.

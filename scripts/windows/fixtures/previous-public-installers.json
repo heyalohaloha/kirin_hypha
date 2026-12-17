@@ -73,6 +73,14 @@
       "sha256": "54a31ee7ee1e84d69056a73b97271861f538ea60ff36fa1d1d1f3681b1495468",
       "default_scope": "all-users",
       "formats": ["VST3", "AAX"]
+    },
+    {
+      "version": "1.1.59",
+      "file_name": "Kirin-Hypha-1.1.59-Windows-x64-Setup.exe",
+      "bytes": 38323752,
+      "sha256": "15fa37017877e3b9a2ca5e3984d865b28dfcbe0e2c68b3d74f14a5ecb55a9039",
+      "default_scope": "all-users",
+      "formats": ["VST3", "AAX"]
     }
   ],
   "scenarios": [
@@ -137,6 +145,12 @@
       "expect": "replaced"
     },
     {
+      "id": "all-users-1.1.59",
+      "previous": [{ "version": "1.1.59", "scope": "default" }],
+      "new_scope": "all-users",
+      "expect": "replaced"
+    },
+    {
       "id": "current-user-1.1.50-locked-then-retried",
       "previous": [{ "version": "1.1.50", "scope": "default" }],
       "new_scope": "all-users",
@@ -169,6 +183,7 @@
     "all-users-1.1.56",
     "all-users-1.1.57",
     "all-users-1.1.58",
+    "all-users-1.1.59",
     "current-user-1.1.50-locked-then-retried",
     "current-user-1.1.50-post-locked-then-retried"
   ]

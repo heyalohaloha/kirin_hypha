@@ -42,6 +42,11 @@
 use hmac::Hmac;
 use serde::{Deserialize, Serialize};
 
+#[path = "plugin_data_wall_clock.rs"]
+mod wall_clock;
+pub use wall_clock::compact_wall_clock;
+use wall_clock::now_iso8601;
+
 #[path = "plugin_data_write.rs"]
 mod write;
 use sha2::Sha256;
@@ -525,6 +530,15 @@ impl PluginDataWriter {
         pair_pre_name: Option<String>,
     ) -> Result<Self, WriterError> {
         if let Some(parent) = paths.final_path.parent() {
+            let root = plugin_data_root_from_final_path(&paths.final_path)
+                .filter(|root| !root.as_os_str().is_empty())
+                .ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "record save is missing its configured root",
+                    )
+                })?;
+            crate::atomic_file::durable::validate_record_parent(&root, parent)?;
             crate::atomic_file::durable::create_dir_all(parent)?;
         }
         let data = PluginDataFile::new(
@@ -3844,30 +3858,6 @@ fn find_latest_json(dir: &Path) -> Option<PathBuf> {
 }
 
 // ── ヘルパ ────────────────────────────────────────────────────────────────────
-
-/// ISO 8601（秒精度・UTC）。
-fn now_iso8601() -> String {
-    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
-}
-
-/// ISO 8601 (`2026-04-17T14:32:08Z`) → local compact (`YYYYMMDDTHHMMSS`).
-///
-/// plugin_data の session_id は G-50-30 により local wall clock。ISO/RFC3339
-/// 入力はローカルタイムゾーンへ変換してから compact 化する。書式が想定と違えば
-/// 旧実装と同じ「非数字・非 T を除去」の安全側に倒す。
-pub fn compact_wall_clock(iso: &str) -> String {
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(iso) {
-        return dt
-            .with_timezone(&chrono::Local)
-            .format("%Y%m%dT%H%M%S")
-            .to_string();
-    }
-
-    iso.chars()
-        .take_while(|c| c.is_ascii_digit() || matches!(*c, '-' | ':' | 'T'))
-        .filter(|c| c.is_ascii_digit() || *c == 'T')
-        .collect()
-}
 
 /// 1 桁丸め。
 #[allow(clippy::too_many_arguments)]

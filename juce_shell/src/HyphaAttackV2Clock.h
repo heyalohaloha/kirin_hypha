@@ -26,6 +26,9 @@ public:
         if (! anchored)
         {
             const auto behind = static_cast<std::int64_t> (lag * rate / 1000.0);
+            // Within one clock definition, a short resumed advance must not rewind the plot.
+            // Hold its prior point until the factual ceiling restores the full look-behind.
+            if (state == ClockState::hold && (c < behind || c - behind < viewport)) return;
             if (c < behind) { viewport = 0; state = ClockState::initial; return; }
             anchorSample = c - behind; anchorTime = now; viewport = anchorSample;
             anchored = true; state = ClockState::moving;
@@ -35,13 +38,13 @@ public:
     void tick (double now) noexcept
     {
         if (! anchored || state != ClockState::moving || ! std::isfinite (now)) return;
-        const auto desired = anchorSample + static_cast<std::int64_t> (
-            std::max (0.0, now - anchorTime) * rate / 1000.0);
-        if (now - factTime >= freshness || desired >= cutoff)
-        {
-            viewport = std::min (desired, cutoff); state = ClockState::hold; anchored = false;
-        }
-        else viewport = desired;
+        const auto elapsed = std::max (0.0L, static_cast<long double> (now) - anchorTime) * rate / 1000.0L;
+        const auto remaining = cutoff - anchorSample; // observed clock and anchor are nonnegative
+        const auto within = elapsed < static_cast<long double> (remaining);
+        // Clamp before converting or adding; a late UI tick is not permission to pass the last fact.
+        viewport = within ? anchorSample + static_cast<std::int64_t> (elapsed) : cutoff;
+        if (now - factTime >= freshness || ! within)
+        { state = ClockState::hold; anchored = false; }
     }
     ClockState status() const noexcept { return state; }
     std::int64_t position() const noexcept { return viewport; }

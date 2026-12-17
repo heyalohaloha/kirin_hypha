@@ -18,6 +18,7 @@ bool ReferenceComparisonController::armResume()
 {
     if (! resumeWanted() || trialActive()) return false;
     const int slot = normalOutputSlot.load (std::memory_order_acquire);
+    if (slot < 1 || slot > 3) return false;
     auto& target = slotController (slot);
     PendingIntent next;
     if (switchSlot.load (std::memory_order_acquire) == slot)
@@ -25,12 +26,25 @@ bool ReferenceComparisonController::armResume()
         const auto state = target.snapshot();
         std::uint64_t wanted = 0;
         { const juce::ScopedLock lock (selectionLock); wanted = switchGeneration; }
+        // An explicit press can target the default B/C before its first successful read.
+        if ((slot == 1 && !wanted) || target.requestedGeneration() != wanted || state.selectionGeneration > wanted)
+        {
+            // A newer publication changes the owner's target, even when it
+            // happens to retain the same file. Never start it for an old press.
+            auto selected = slot;
+            switchSlot.compare_exchange_strong (selected, 0, std::memory_order_acq_rel);
+            selected = slot;
+            normalOutputSlot.compare_exchange_strong (selected, 0, std::memory_order_acq_rel);
+            target.forgetHeldSelection();
+            return false;
+        }
         if (state.selectionGeneration < wanted) return true;  // まだ新しい選択が公開されていない。timer は回し続ける
         if (state.state == RuntimeState::rejected
             || state.rejectionCode == "reference_selection_unavailable" || state.rejectionCode == "reference_version_unselected")
         { dropResume(); return false; }                        // 待っても鳴らない（選んだものが消えた）
         if (state.playbackIdentity.isEmpty()) return true;     // 準備中
         next.identity = state.playbackIdentity;
+        next.pressSelection = wanted;
         next.switching = true;
     }
     else
@@ -39,6 +53,21 @@ bool ReferenceComparisonController::armResume()
         if (next.identity.isEmpty()) return false;
         next.resume = true;
     }
+    // A stopped V no longer owns a running audition. Bind its pending intent to
+    // the same published version so the replacement worker can finish before resume.
+    if (slot == 1)
+    {
+        const juce::ScopedLock state (version.stateLock);
+        const juce::ScopedLock mapping (version.mappingWriteLock);
+        if (version.currentSnapshot.playbackIdentity == next.identity
+            && version.requestedSelection.generation == version.currentSnapshot.selectionGeneration)
+        {
+            next.pressBank = version.readVersionBankBinding();
+            next.pressSelection = version.currentSnapshot.selectionGeneration;
+            next.pressTicket = version.normalSelectionTicket();
+            next.pressAuditionEpoch = version.auditionEpoch.load (std::memory_order_acquire);
+        }
+    }
     next.safetyEpoch = pendingSafetyEpoch.load (std::memory_order_acquire);
     next.view = { slot, PendingAuditionView::Stage::play };
     const juce::ScopedLock lock (selectionLock);
@@ -46,10 +75,10 @@ bool ReferenceComparisonController::armResume()
     if (next.switching && rememberedPress.slot == slot && rememberedPress.generation == switchGeneration)
     { next.pressLoudness = rememberedPress.loudness; next.pressPeak = rememberedPress.peak; }  // 曲の外で押した時の A
     rememberedPress = {};
-    next.intentId = ++pendingSequence;
+    if (!recordAuditionIntent (next)) return false;
     pendingAudition = std::move (next);
     version.setQueuedContentObservationEnabled (slot == 1);
-    activePendingIntent.store (pendingSequence, std::memory_order_release);
+    activePendingIntent.store (pendingAudition.intentId, std::memory_order_release);
     return true;
 }
 
@@ -78,6 +107,8 @@ void ReferenceComparisonController::reconcileOutputMark()
         || activePendingIntent.load (std::memory_order_acquire) != 0) return;
     const auto& target = slotController (marked);
     if (target.outputSelected() || target.hasOutputPath() || target.hasHeldSelection()) return;
+    // Retain the chosen role, without retaining its old reader or authorizing output.
+    if (marked == 1 && target.versionReattachWaiting()) return;
     auto expected = marked;
     normalOutputSlot.compare_exchange_strong (expected, 0, std::memory_order_acq_rel);
 }
@@ -114,11 +145,26 @@ void ReferenceComparisonController::settleSwitchBack()
     if (slot < 1 || slot > 3 || ! slotController (slot).outputSelected()) return;
     std::uint64_t wanted = 0;
     { const juce::ScopedLock lock (selectionLock); wanted = switchGeneration; }
-    if (slotController (slot).snapshot().selectionGeneration >= wanted)
+    if ((slot != 1 || wanted != 0) && slotController (slot).requestedGeneration() == wanted
+        && slotController (slot).snapshot().selectionGeneration == wanted)
         switchSlot.compare_exchange_strong (slot, 0, std::memory_order_acq_rel);
 }
 
 // 仕様 A：鳴っている役はそのまま（利用者が選んで聴いている）。A に戻っている選択と、押した後の待ちを忘れる。
+void ReferenceComparisonController::cancelVersionMediaReattach (const void* editor) noexcept
+{
+    const juce::ScopedLock transaction (targetChoiceLock);
+    // A DAW can leave a retired editor hidden or destroy it after opening its successor.
+    if (editor != nullptr && presentingEditor != nullptr && presentingEditor != editor) return;
+    if (!version.cancelVersionReattach()) return;
+    if (pendingSlot() == 1) clearPendingAudition();
+    if (!version.outputSelected())
+    {
+        int slot = 1;
+        normalOutputSlot.compare_exchange_strong (slot, 0, std::memory_order_acq_rel);
+    }
+}
+
 void ReferenceComparisonController::forgetHeldAudition()
 {
     clearPendingAudition();

@@ -77,9 +77,16 @@ inline bool readReferenceLibraryVersions (const juce::File& root, const juce::va
     const auto* array = values.getArray();
     if (array == nullptr || array->size() > 512) return false;
     std::set<juce::String> ids;
+    workspace.versionListingUnambiguous = true;
     for (const auto& value : *array)
+    {
+        const auto rawId = value["entry_id"];
+        if (value.getDynamicObject() == nullptr || ! rawId.isString() || ! uuidV4 (rawId.toString())
+            || ! workspace.listedVersionEntries.insert (rawId.toString()).second)
+            workspace.versionListingUnambiguous = false;
         if (RuntimeSkippedItem skipped; ! readReferenceLibraryVersion (root, value, ids, workspace, skipped))
             workspace.librarySkipped.push_back (skipped);
+    }
     workspace.independentVersions = true;
     return true;
 }

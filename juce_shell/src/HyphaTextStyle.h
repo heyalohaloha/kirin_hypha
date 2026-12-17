@@ -32,7 +32,7 @@ void draw (juce::Graphics&, const juce::String&, juce::Rectangle<int>,
 void drawEllipsized (juce::Graphics&, const juce::String&, juce::Rectangle<int>,
                      juce::Justification);
 void drawEllipsizedKeepingVersion (juce::Graphics&, const juce::String&, juce::Rectangle<int>,
-                                   juce::Justification);
+                                   juce::Justification, LabelPolicy = LabelPolicy::localized);
 // The lines Japanese `shown` breaks into at `width` in `font`: a line never starts with closing
 // punctuation or a small kana, never ends with an opening bracket, and keeps phrases and fixed terms whole.
 juce::StringArray japaneseLines (const juce::String& shown, const juce::Font&, float width);
@@ -55,6 +55,13 @@ void drawText (juce::Graphics&, const juce::String&, juce::Rectangle<float>,
                juce::Justification, bool useEllipsesIfTooLong, LabelPolicy);
 void drawText (juce::Graphics&, const juce::String&, int x, int y, int width, int height,
                juce::Justification, bool useEllipsesIfTooLong = true);
+
+// A user name already fitted in a chosen font. Keep the same face and exact rectangle,
+// including the original integer or fractional placement; do not translate or refit it.
+void drawMeasured (juce::Graphics&, const juce::String&, juce::Rectangle<int>,
+                   const juce::Font&, juce::Justification);
+void drawMeasured (juce::Graphics&, const juce::String&, juce::Rectangle<float>,
+                   const juce::Font&, juce::Justification);
 
 // What the screen said, for tests: while a log lives on this thread, every call above that draws
 // appends the text it drew (in the current language, after any ellipsis), in drawing order, and the

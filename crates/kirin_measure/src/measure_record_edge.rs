@@ -41,7 +41,7 @@ pub(super) struct RecordEdge<'a> {
     pub(super) record_sm: &'a Arc<RecordStateMachine>,
     pub(super) record_take_tracker: &'a Arc<RecordTakeTracker>,
     pub(super) record_ingress: &'a Arc<crate::RecordIngress>,
-    pub(super) signal_state: &'a Arc<AtomicU8>,
+    pub(super) signal_state: &'a Arc<crate::SignalStateWord>,
     pub(super) meter_session: &'a Option<Arc<Mutex<MeterSession>>>,
     pub(super) meter_session_publication: &'a Option<Arc<MeterSessionPublication>>,
     pub(super) session_summary: &'a Arc<Mutex<Option<SessionSummary>>>,

@@ -298,6 +298,8 @@ int main()
     live_compare_release_resend_test::settingChangeIsNoClockMove();
     live_compare_release_resend_test::blindPathUsesTheSameRequestSnapshot();
     live_compare_release_resend_test::releaseSurvivesAnEndedContext();
+    live_compare_release_resend_test::differentHostReleaseCannotEraseRetainedCorrection();
+    scopedReleasePreservesPublicationAndIdentity();
     alignTransportStormWithoutHostStability();
     std::printf ("live compare correspondence: all checks passed\n");
     return 0;

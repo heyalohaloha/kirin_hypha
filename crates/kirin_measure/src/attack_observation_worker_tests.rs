@@ -97,8 +97,10 @@ fn pre_only_hit_measures_silent_post_with_no_post_detector_event() {
             .filter(|snapshot| snapshot.source.is_some_and(|s| s.pcm_end >= 48_000))
     });
     let post_source = post_snapshot.source.unwrap();
-    assert!(post.try_history().unwrap().frames().len() > 0);
-    assert_eq!(post.try_history().unwrap().events().len(), 0);
+    // Take both assertions from one acquired snapshot; a busy writer is not a failed assertion.
+    let post_history = wait(|| post.try_history());
+    assert!(post_history.frames().len() > 0);
+    assert_eq!(post_history.events().len(), 0);
     assert_ne!(
         pre_snapshot.source.unwrap().source.generation,
         post_source.source.generation
@@ -259,23 +261,29 @@ fn invalid_pcm_keeps_unaffected_terminal_hits_and_worker_stop_retires_them() {
             Some(band),
         ))
         .unwrap();
-    wait(|| {
+    let terminal = wait(|| {
         runtime
             .poll_single(token)
             .filter(|s| s.finish == AttackFinish::Full)
     });
     let before = runtime.generation.load(Ordering::Acquire);
-    let terminal = runtime.poll_single(token).unwrap();
     assert!(runtime.push_block_from_audio(&[f32::NAN; 1_024], 2, Some(48_000)));
-    wait(|| {
+    let after_invalid_pcm = wait(|| {
         runtime.try_observation_snapshot().filter(|snapshot| {
             snapshot
                 .source
                 .is_some_and(|source| source.pcm_end >= 48512)
-        })
+        })?;
+        match runtime.try_poll_single(token) {
+            Ok(value) => Some(value),
+            Err(crate::attack_runtime::single::AttackSinglePollError::Busy) => None,
+            Err(crate::attack_runtime::single::AttackSinglePollError::Missing) => {
+                panic!("invalid PCM must not retire the unaffected selected token")
+            }
+        }
     });
     assert_eq!(runtime.generation.load(Ordering::Acquire), before);
-    assert_eq!(runtime.poll_single(token).unwrap(), terminal);
+    assert_eq!(after_invalid_pcm, terminal);
     // A real worker stop, unlike a bad sample, retires the producer authority.
     runtime.shutdown.store(true, Ordering::Release);
     runtime.wake.1.notify_all();

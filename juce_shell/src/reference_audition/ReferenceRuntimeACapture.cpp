@@ -106,10 +106,14 @@ namespace hypha::reference_audition
                                    std::int64_t startSample,
                                    bool positionValid,
                                    bool playing,
-                                   bool aSelected) noexcept
+                                   bool aSelected, chain_trace::VersionTraceProbe* trace) noexcept
     {
         const auto frames = input.getNumSamples();
         const auto channels = input.getNumChannels();
+        // With no PCM there is no sample interval to add or retire. The next
+        // real block still has to join the last observed sample exactly.
+        if (frames == 0 && positionValid && playing && aSelected && (channels == 1 || channels == 2)
+            && captureEnabled.load (std::memory_order_acquire)) return;
         const bool active = captureEnabled.load (std::memory_order_acquire)
                          && positionValid && playing && aSelected && startSample >= 0
                          && frames > 0 && frames <= maximumBlockFrames
@@ -117,6 +121,7 @@ namespace hypha::reference_audition
                          && startSample <= maximumSafeInteger - frames;
         if (! active)
         {
+            if (trace) trace->observe (1);
             if (producerActive)
                 markDiscontinuity();
             producerActive = false;
@@ -127,6 +132,7 @@ namespace hypha::reference_audition
         const auto nextWrite = (currentWrite + 1u) % queueSlotCount;
         if (nextWrite == readSlot.load (std::memory_order_acquire))
         {
+            if (trace) trace->observe (3);
             markDiscontinuity();
             producerActive = false;
             return;
@@ -152,6 +158,7 @@ namespace hypha::reference_audition
                 destination[static_cast<size_t> (frame * channels + channel)]
                     = input.getReadPointer (channel)[frame];
         writeSlot.store (nextWrite, std::memory_order_release);
+        if (trace) trace->observe (2);
     }
 
     void RuntimeACapture::discardQueued() noexcept
@@ -432,6 +439,7 @@ namespace hypha::reference_audition
         if (generation != consumedGeneration)
         {
             KIRIN_REFERENCE_CAPTURE_RESET_FOR_TEST (this, "continuity_changed", nowMs);
+            if (!local) removeReceiptFile();
             resetAccumulator();
             discardQueued();
             consumedGeneration = generation;
@@ -440,10 +448,14 @@ namespace hypha::reference_audition
             maximumCaptureFrames, activeSampleRateHz * captureSeconds);
         captureEnabled.store (true, std::memory_order_release);
         observationArmed.store (local && gridEnabled, std::memory_order_release);
+        const bool hadFileReceipt = !local && receipt.has_value();
+        // Drain only this published batch. A continuing producer cannot occupy
+        // the control worker indefinitely by adding audio while it is reading.
+        const auto drainUntil = writeSlot.load (std::memory_order_acquire);
         for (;;)
         {
             const auto currentRead = readSlot.load (std::memory_order_relaxed);
-            if (currentRead == writeSlot.load (std::memory_order_acquire))
+            if (currentRead == drainUntil)
                 break;
             const auto block = blocks[currentRead];
             const auto* samples = queueSamples.data()
@@ -453,12 +465,26 @@ namespace hypha::reference_audition
                             std::memory_order_release);
             KIRIN_REFERENCE_COMMIT_FOR_TEST();
         }
+        // A discontinuity can arrive while a completed block is being hashed.
+        // Do not refresh the old file's lease or keep it after its PCM is retired.
+        if (continuityGeneration.load (std::memory_order_acquire) != consumedGeneration)
+        {
+            if (!local) removeReceiptFile();
+            resetAccumulator();
+            return;
+        }
+        if (hadFileReceipt && !receipt) removeReceiptFile();
         if (receipt && nowMs > receipt->capturedAtMs + maximumReceiptAgeMs)
         {
             KIRIN_REFERENCE_CAPTURE_RESET_FOR_TEST (this, "capture_expired", nowMs);
             removeReceiptFile();
             resetAccumulator();
         }
-        if (!local) publishReceipt (*binding, nowMs);
+        if (!local)
+        {
+            publishReceipt (*binding, nowMs);
+            if (continuityGeneration.load (std::memory_order_acquire) != consumedGeneration)
+                removeReceiptFile();
+        }
     }
 }

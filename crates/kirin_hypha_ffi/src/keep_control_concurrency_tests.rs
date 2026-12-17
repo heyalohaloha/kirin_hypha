@@ -213,3 +213,164 @@ fn accepted_keep_and_all_keep_with_repeated_controls_and_generation_changes_fini
         assert!(engine.drain_keep_action_notice().is_none());
     }
 }
+
+#[test]
+fn all_stop_returns_while_the_receivers_generation_lock_is_held() {
+    let temporary = tempfile::tempdir().unwrap();
+    let _storage = StorageRoot(std::env::var_os(kirin_measure::TEST_STORAGE_ROOT_ENV));
+    std::env::set_var(kirin_measure::TEST_STORAGE_ROOT_ENV, temporary.path());
+    let paths = PlatformPaths::default_current().unwrap();
+    let engine = paired_engine(&paths);
+    let base = paths.storage.plugin_data_dir();
+    let generation = CaptureGeneration::new_single_named(
+        "project".into(),
+        "post".into(),
+        "pre".into(),
+        "session".into(),
+        current_host_process_id(),
+        Some("mix".into()),
+    );
+    let mut transaction = CaptureGenerationTransaction::begin(&base, &generation).unwrap();
+    transaction.stage().unwrap();
+    let lock_path =
+        kirin_measure::generation_terminal_path(&base, &generation.capture_generation_id)
+            .with_extension("lock");
+    std::fs::create_dir_all(lock_path.parent().unwrap()).unwrap();
+    let shared = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)
+        .unwrap();
+    shared.lock_shared().unwrap();
+
+    let (entered, entered_rx) = mpsc::channel();
+    let (returned, returned_rx) = mpsc::channel();
+    let task = std::thread::spawn(move || {
+        entered.send(()).unwrap();
+        let worker = engine.stop_all_dispatch();
+        returned.send(worker).ok();
+    });
+    entered_rx.recv_timeout(TIMEOUT).unwrap();
+    let returned_while_held = returned_rx.recv_timeout(Duration::from_secs(2));
+    drop(shared);
+    task.join().unwrap();
+    let worker = returned_while_held
+        .expect("All Stop must return before the shared generation lock is released")
+        .expect("the exact Stop worker must start");
+    worker.join().unwrap();
+    assert!(kirin_measure::read_generation_terminal(
+        &base,
+        &generation.capture_generation_id,
+        generation.started_at_ms,
+    )
+    .unwrap()
+    .is_some());
+}
+
+#[test]
+fn all_keep_originator_delivers_timeout_notice_exactly_once() {
+    let temporary = tempfile::tempdir().unwrap();
+    let _storage = StorageRoot(std::env::var_os(kirin_measure::TEST_STORAGE_ROOT_ENV));
+    std::env::set_var(kirin_measure::TEST_STORAGE_ROOT_ENV, temporary.path());
+    let paths = PlatformPaths::default_current().unwrap();
+    let engine = paired_engine(&paths);
+    crate::keep_preparation::FORCE_ONE_MISSING_WRITER.with(|force| force.set(true));
+    assert!(
+        engine.keep_all(),
+        "fixture must invoke the real All Keep entry"
+    );
+    wait_for_preparation_worker(
+        paths.storage.plugin_data_dir(),
+        &engine,
+        true,
+        "one writer missing",
+    );
+    assert_eq!(
+        engine.drain_keep_action_notice().as_deref(),
+        Some("PRE and POST timed out. Try Keep again."),
+        "the All Keep originator must receive the existing timeout notice",
+    );
+    assert_eq!(engine.keep_phase(), KIRIN_KEEP_PHASE_IDLE);
+    assert_eq!(engine.drain_keep_action_notice(), None);
+}
+
+#[test]
+fn all_stop_does_not_publish_unscoped_broadcast_when_terminal_write_fails() {
+    let temporary = tempfile::tempdir().unwrap();
+    let _storage = StorageRoot(std::env::var_os(kirin_measure::TEST_STORAGE_ROOT_ENV));
+    std::env::set_var(kirin_measure::TEST_STORAGE_ROOT_ENV, temporary.path());
+    let paths = PlatformPaths::default_current().unwrap();
+    let engine = paired_engine(&paths);
+    let base = paths.storage.plugin_data_dir();
+    let generation = CaptureGeneration::new_single_named(
+        "project".into(),
+        "post".into(),
+        "pre".into(),
+        "session".into(),
+        current_host_process_id(),
+        Some("mix".into()),
+    );
+    let mut transaction = CaptureGenerationTransaction::begin(&base, &generation).unwrap();
+    transaction.stage().unwrap();
+    let terminal =
+        kirin_measure::generation_terminal_path(&base, &generation.capture_generation_id);
+    std::fs::create_dir_all(terminal.with_extension("lock")).unwrap();
+    engine
+        .stop_all_dispatch()
+        .expect("worker must start")
+        .join()
+        .unwrap();
+    assert!(
+        kirin_measure::read_stop_broadcast(&base, "project", "post").is_none(),
+        "a failed exact terminal write must not publish an originator broadcast",
+    );
+    assert!(
+        kirin_measure::read_current_stop_broadcast(&base, "project").is_none(),
+        "a failed exact terminal write must not replace the receiver's current broadcast",
+    );
+    assert_eq!(engine.keep_phase(), KIRIN_KEEP_PHASE_IDLE);
+}
+
+#[test]
+fn all_stop_partial_delivery_preserves_the_generation_address_on_reachable_shelves() {
+    let temporary = tempfile::tempdir().unwrap();
+    let _storage = StorageRoot(std::env::var_os(kirin_measure::TEST_STORAGE_ROOT_ENV));
+    std::env::set_var(kirin_measure::TEST_STORAGE_ROOT_ENV, temporary.path());
+    let paths = PlatformPaths::default_current().unwrap();
+    let engine = paired_engine(&paths);
+    let base = paths.storage.plugin_data_dir();
+    let generation = CaptureGeneration::new_for_members(
+        "post".into(),
+        "session".into(),
+        current_host_process_id(),
+        vec![
+            CaptureGenerationMember {
+                project_hash: "project".into(),
+                post_instance_id: "post".into(),
+                pre_instance_id: "pre".into(),
+                record_session_id: String::new(),
+            },
+            CaptureGenerationMember {
+                project_hash: "other-project".into(),
+                post_instance_id: "other-post".into(),
+                pre_instance_id: "other-pre".into(),
+                record_session_id: String::new(),
+            },
+        ],
+    );
+    let mut transaction = CaptureGenerationTransaction::begin(&base, &generation).unwrap();
+    transaction.stage().unwrap();
+    // A directory at the per-originator file path refuses the atomic publication on one shelf.
+    let blocked = kirin_measure::all_stop_signal_path(&base, "other-project", "post");
+    std::fs::create_dir_all(&blocked).unwrap();
+    engine.stop_all_dispatch().unwrap().join().unwrap();
+    assert!(blocked.is_dir());
+    let delivered = kirin_measure::read_stop_broadcast(&base, "project", "post").unwrap();
+    assert_eq!(
+        delivered.capture_generation_id,
+        generation.capture_generation_id
+    );
+    assert_eq!(delivered.generation_started_at_ms, generation.started_at_ms);
+}

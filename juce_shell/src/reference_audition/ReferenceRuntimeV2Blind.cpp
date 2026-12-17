@@ -193,6 +193,7 @@ namespace hypha::reference_audition
             || candidate.sourceVersionId.isEmpty() || cue.sampleRateHz != source->audio.sampleRateHz
             || a->sampleRateHz < 8'000 || a->sampleRateHz > 768'000
             || (a->channels != 1 && a->channels != 2) || a->frameCount < a->sampleRateHz * 3
+            || a->frameCount > 3'072'000
             || a->interleaved.size() != static_cast<size_t> (a->frameCount * a->channels))
         {
             reject ("reference_blind_identity_unavailable");
@@ -201,7 +202,9 @@ namespace hypha::reference_audition
         juce::AudioFormatManager formats;
         formats.registerBasicFormats();
         auto reader = revision_detail::snapshotReader (formats, *source);
-        if (reader == nullptr || reader->numChannels != static_cast<unsigned> (source->audio.channels)
+        if (reader == nullptr || ! std::isfinite (reader->sampleRate)
+            || reader->sampleRate < 8'000 || reader->sampleRate > 768'000
+            || reader->numChannels != static_cast<unsigned> (source->audio.channels)
             || (source->audio.channels != a->channels && ! (source->audio.channels == 1 && a->channels == 2))
             || (std::abs (reader->sampleRate - a->sampleRateHz) > 0.001
                 && ! sampleRateConversionApproved))
@@ -214,8 +217,12 @@ namespace hypha::reference_audition
         const auto cueEnd = juce::jlimit<std::int64_t> (
             cueStart, reader->lengthInSamples, cue.endSample);
         const auto aligned = alignedSourceStart (*a, *reader, cueStart, cueEnd);
-        if (! aligned || ! readReferenceProbe (*reader, *aligned, a->frameCount,
-                                        static_cast<int> (a->sampleRateHz), a->channels, frozenB))
+        const auto sourceSpan = static_cast<std::int64_t> (std::ceil (
+            static_cast<long double> (a->frameCount) * reader->sampleRate / a->sampleRateHz));
+        if (! aligned || *aligned < cueStart || *aligned >= cueEnd || sourceSpan > cueEnd - *aligned
+            || ! readReferenceProbe (*reader, *aligned, a->frameCount,
+                static_cast<int> (a->sampleRateHz), a->channels, frozenB,
+                ReferenceProbeSourceBounds {cueStart, cueEnd}))
         {
             reject ("reference_blind_alignment_unavailable");
             return false;
@@ -243,8 +250,7 @@ namespace hypha::reference_audition
         loopEnabled = cue.loopEnabled;
         bStartSample = *aligned;
         bSampleRateHz = static_cast<int> (std::llround (reader->sampleRate));
-        bEndSample = bStartSample + static_cast<std::int64_t> (std::ceil (
-            static_cast<long double> (frameCount) * bSampleRateHz / sampleRateHz));
+        bEndSample = bStartSample + sourceSpan;
         dawRevisionId = a->dawRevisionId;
         aCuePcmSha256 = a->cuePcmSha256;
         bCuePcmSha256 = frozenBHash;
@@ -258,18 +264,17 @@ namespace hypha::reference_audition
         bGainDb = gainPlan.bGainDb;
         requiredAAttenuationDb = gainPlan.requiredAAttenuationDb;
         preservedPeakCeilingDbtp = gainPlan.preservedPeakCeilingDbtp;
+        ++calibrationSerial;
         if (gainPlan.lowerAApprovalRequired)
         {
             requiredAAttenuationDb = bGainDb;
             int expected = preparing;
-            lifecycle.compare_exchange_strong (expected, approvalRequired,
-                                                std::memory_order_acq_rel);
-            return true;
+            return lifecycle.compare_exchange_strong (expected, approvalRequired,
+                                                      std::memory_order_acq_rel);
         }
         int expected = preparing;
-        lifecycle.compare_exchange_strong (expected, prepared,
-                                            std::memory_order_acq_rel);
-        return true;
+        return lifecycle.compare_exchange_strong (expected, prepared,
+                                                  std::memory_order_acq_rel);
     }
 
     int RuntimeV2Blind::sideForStimulus (int stimulus) const noexcept
@@ -282,8 +287,15 @@ namespace hypha::reference_audition
         const auto state = lifecycle.load (std::memory_order_acquire);
         if ((state != active && state != revealed) || (stimulus != 1 && stimulus != 2))
             return false;
-        requestedStimulus.store (stimulus, std::memory_order_relaxed);
-        requestSequence.fetch_add (1, std::memory_order_release);
+        auto previous = stimulusRequest.load (std::memory_order_relaxed);
+        do
+        {
+            if (previous < 4 || (previous >> 2) == (~std::uint64_t { 0 } >> 2))
+                return false;
+        }
+        while (! stimulusRequest.compare_exchange_weak (previous,
+            (((previous >> 2) + 1) << 2) | static_cast<std::uint64_t> (stimulus),
+            std::memory_order_release, std::memory_order_relaxed));
         return true;
     }
 

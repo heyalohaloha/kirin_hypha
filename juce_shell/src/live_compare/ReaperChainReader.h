@@ -84,7 +84,7 @@ inline ReaperPdcObservation readReaperChain (const ReaperChainApi& api, void* pr
     if (count < (returnOnly ? 1 : 2) || count > 256) return {};
     const auto channels = api.trackInfo (track, "I_NCHAN");
     if (!(channels <= 2 && channels >= 2)) return reject (ReaperChainRestriction::channels); // mono inserts on a two-channel track are allowed
-    ReaperFingerprint hash, values;
+    ReaperFingerprint hash, values, observedPdc;
     hash.number (returnOnly);
     hash.number (process); hash.number (reinterpret_cast<std::uintptr_t> (project));
     const auto* trackId = api.trackGuid (track);
@@ -151,6 +151,7 @@ inline ReaperPdcObservation readReaperChain (const ReaperChainApi& api, void* pr
         if (parallel != 0 || (!returnOnly && (instanceOversample != 0 || chainOversample != 0))) return reject (ReaperChainRestriction::routing);
         // chain_pdc_actual is the live fill of the delay buffer. It can lie below the report and
         // move between two FX read a moment apart, so it only ever raises the bound.
+        observedPdc.number (pdc); observedPdc.number (delay); observedPdc.number (reporting);
         actual = std::max ({ actual, delay, reporting });
         if (!returnOnly && actual > ReaperTimingLimits::delay) return {};
         reported += pdc;
@@ -161,6 +162,7 @@ inline ReaperPdcObservation readReaperChain (const ReaperChainApi& api, void* pr
         || (api.playing (project) & 3) != 1) return {};
     if (restriction) *restriction = ReaperChainRestriction::none;
     auto full = hash; full.number (values.a); full.number (values.b);
-    return { full.a, full.b, actual, full.a != 0 && full.b != 0, hash.a, hash.b, reported };
+    return { full.a, full.b, actual, full.a != 0 && full.b != 0, hash.a, hash.b, reported,
+             observedPdc.a, observedPdc.b };
 }
 }

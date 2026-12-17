@@ -45,7 +45,7 @@ public:
     void setRows (std::vector<Row>, presentation::Context);
     void setOverlay (bool all, bool fixed = false);  // ALL の時だけ番号を箱にする（fixed：ALL SHAPE、箱は薄く）
     // A の直近の窓の音量（LUFS）と秒数。有限なら見出しの下に A の行を出す。
-    void setLive (double loudness, int seconds);
+    void setLive (double loudness, int seconds, bool followA);
     const std::vector<Row>& rows() const noexcept { return items; }
     int firstShownRow() const noexcept { return firstRow; }
     int shownRowCount() const noexcept { return layout().visible; }
@@ -77,6 +77,7 @@ private:
     juce::String shownSelection, pointed;
     double liveLoudness = std::numeric_limits<double>::quiet_NaN();
     int liveSeconds = 0;
+    bool liveFollowsA = false;
     presentation::Context context = presentation::defaultContext();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SongList)

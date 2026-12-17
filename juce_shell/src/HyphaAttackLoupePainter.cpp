@@ -18,20 +18,16 @@ const auto preColour = juce::Colour (attack_ui::preTraceColour); // the HISTORY 
 constexpr float preThickness = 1.8f;
 constexpr float postThickness = 2.6f;
 
-// An ivory dashed PRE over a broader gold POST remains identifiable even at identical levels.
+// A thin PRE over a broader gold POST remains identifiable even at identical levels.
 void paintPreTrace (juce::Graphics& g, const juce::Path& path)
 {
-    constexpr float dashes[] { 6.0f, 4.0f };
-    juce::Path outline;
-    juce::PathStrokeType (preThickness, juce::PathStrokeType::curved).createDashedStroke (
-        outline, path, dashes, 2, {}, g.getInternalContext().getPhysicalPixelScaleFactor());
     g.setColour (preColour);
-    g.fillPath (outline);
+    g.strokePath (path, juce::PathStrokeType (preThickness, juce::PathStrokeType::curved));
 }
 
 void paintLegend (juce::Graphics& g, juce::Rectangle<int>& title, bool pre, bool post)
 {
-    const auto label = [&] (const char* name, juce::Colour colour, bool dashed) {
+    const auto label = [&] (const char* name, juce::Colour colour, float thickness) {
         auto cell = title.removeFromRight (juce::roundToInt (std::ceil (
             text_style::shownWidth (g.getCurrentFont(), name))) + 17);
         const auto line = cell.removeFromLeft (14).toFloat();
@@ -39,14 +35,13 @@ void paintLegend (juce::Graphics& g, juce::Rectangle<int>& title, bool pre, bool
         juce::Path path;
         path.startNewSubPath (line.getX(), line.getCentreY());
         path.lineTo (line.getRight(), line.getCentreY());
-        if (dashed) paintPreTrace (g, path);
-        else { g.setColour (colour); g.strokePath (path, juce::PathStrokeType (postThickness)); }
         g.setColour (colour);
+        g.strokePath (path, juce::PathStrokeType (thickness, juce::PathStrokeType::curved));
         text_style::drawText (g, name, cell, juce::Justification::centredRight, false);
         title.removeFromRight (4);
     };
-    if (post) label ("POST", juce::Colour (attack_ui::waveformColour), false);
-    if (pre) label ("PRE", preColour, true);
+    if (post) label ("POST", juce::Colour (attack_ui::waveformColour), postThickness);
+    if (pre) label ("PRE", preColour, preThickness);
 }
 
 bool usable (const KirinAttackDetail* detail) noexcept

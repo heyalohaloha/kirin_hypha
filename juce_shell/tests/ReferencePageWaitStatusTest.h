@@ -38,8 +38,11 @@ inline void verifyReferencePageWaitStatus()
         throw std::runtime_error ("a sustained source outage reports automatic retry");
     runtime.auditionPages = reference_audition::AuditionPageState::waiting;
     ui.auditionBuffered = runtime.auditionBuffered = true;
+    if (reference_ui::runtimeStatus (runtime, ui).status.contains ("AUDITION"))
+        throw std::runtime_error ("prefetched pages alone do not prove audible output");
+    ui.audibleHeard = true;
     if (!reference_ui::runtimeStatus (runtime, ui).status.contains ("AUDITION"))
-        throw std::runtime_error ("the selected Version reports audition once pages are ready");
+        throw std::runtime_error ("the selected Version reports audition when output is heard");
     // Inspecting another ready role must not hide the selected role's page wait.
     runtime.separateComparisons = true;
     auto selected = std::make_shared<reference_audition::Snapshot>();
@@ -47,10 +50,10 @@ inline void verifyReferencePageWaitStatus()
     for (const int slot : { 1, 2, 3 })
     {
         runtime.audibleComparisonSlot = slot;
-        selected->auditionBuffered = false;
+        selected->auditionBuffered = false; ui.audibleHeard = false;
         if (!reference_ui::runtimeStatus (runtime, ui).status.containsIgnoreCase ("loading"))
             throw std::runtime_error ("waiting status follows the selected role across views");
-        selected->auditionBuffered = true;
+        selected->auditionBuffered = true; ui.audibleHeard = true;
         if (!reference_ui::runtimeStatus (runtime, ui).status.contains ("AUDITION"))
             throw std::runtime_error ("ready status follows the selected role across views");
     }
@@ -76,8 +79,8 @@ inline void verifyReferencePageWaitStatus()
         const auto update = [&] {
             reference_ui::runtime_view::setSourceSteps (ui, runtime);
             ui.referenceStep = reference_ui::runtime_view::referenceStep (runtime, *selected, true);
-            ui.status = reference_ui::runtimeStatus (runtime, ui).status;
             ui.audibleHeard = selected->auditionBuffered;  // 編集画面と同じ：鳴らしている役の音が届いているか
+            ui.status = reference_ui::runtimeStatus (runtime, ui).status;
         };
         selected->auditionBuffered = false;
         selected->auditionPages = reference_audition::AuditionPageState::sourceUnavailable;
@@ -147,7 +150,7 @@ inline void verifyReferencePageWaitStatus()
             const auto step = reference_ui::runtime_view::slotStep (failed, true);
             for (const bool playing : { false, true })
             {
-                auto queued = ui; queued.bSelected = false; queued.transportPlaying = playing;
+                auto queued = ui; queued.bSelected = queued.audibleHeard = false; queued.transportPlaying = playing;
                 queued.versionArmable = queued.checkArmable = queued.referenceArmable = false;
                 queued.versionStep = queued.checkStep = queued.referenceStep = step;
                 panel.setState (queued); requested = explained = 0;
@@ -198,7 +201,7 @@ inline void verifyReferencePageWaitStatus()
             ? reference_ui::BlindPhase::starting : reference_ui::BlindPhase::active;
         runtime.transportPlaying = ui.transportPlaying = playing;
         runtime.comparisonSlot = ui.comparisonSlot = viewed;
-        runtime.bSelected = ui.bSelected = false;
+        runtime.bSelected = ui.bSelected = ui.audibleHeard = false;
         runtime.activeBlindStimulus = 0;
         runtime.auditionPages = reference_audition::AuditionPageState::ready;
         selected->auditionPages = reference_audition::AuditionPageState::sourceUnavailable;

@@ -30,8 +30,7 @@ public:
     /// is not a new exact observation carrying measured bands.
     bool append (const KirinMeterSession& meter) noexcept
     {
-        if (meter.mono_sum_band_count != KIRIN_MONO_SUM_BAND_COUNT || meter.sample_rate == 0u)
-            return false;
+        if (meter.sample_rate == 0u) return false;
 
         if (count > 0u)
         {
@@ -39,14 +38,17 @@ public:
             // The same observation arriving again is not a new row. A session reset or a rate
             // change makes the stored ages meaningless, so the field starts over rather than
             // mixing two timelines.
-            if (meter.observed_frames == newest.observedFrames)
-                return false;
             if (meter.observed_frames < newest.observedFrames
                 || meter.sample_rate != newest.sampleRate
                 || meter.generation != generation
                 || meter.measurement_epoch != measurementEpoch)
                 clear();
+            else if (meter.observed_frames == newest.observedFrames)
+                return false;
         }
+        // An empty first packet may prove a new session, but is not a measured row.
+        if (meter.mono_sum_band_count != KIRIN_MONO_SUM_BAND_COUNT) return false;
+
         generation = meter.generation;
         measurementEpoch = meter.measurement_epoch;
 

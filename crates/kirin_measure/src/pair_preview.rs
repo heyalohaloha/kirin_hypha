@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 pub mod budget;
 #[path = "pair_preview_root.rs"]
 mod root;
-use budget::{Budget, Statistics, Stop};
+use budget::{Budget, Statistics, Stop, MAX_ENTRIES};
 
 pub const FILTER_REVISION: u32 = 1;
 pub const MAX_CANDIDATES: usize = 32;
@@ -50,7 +50,10 @@ impl Snapshot {
 }
 
 pub fn scan(scope: Scope, cancelled: &dyn Fn() -> bool) -> Snapshot {
-    let mut budget = Budget::new(cancelled);
+    scan_with(scope, Budget::new(cancelled))
+}
+
+fn scan_with(scope: Scope, mut budget: Budget<'_>) -> Snapshot {
     let mut result = Snapshot {
         filter_revision: FILTER_REVISION,
         scope,
@@ -85,7 +88,7 @@ fn walk(path: &Path, depth: u8, out: &mut Snapshot, budget: &mut Budget<'_>) -> 
     let mut entries = budget.operation(|| fs::read_dir(path))?;
     loop {
         // At the exact bound we cannot assume EOF without visiting one extra entry.
-        if budget.stats.entries == 512 {
+        if budget.stats.entries == MAX_ENTRIES {
             return Err(Stop::Limit);
         }
         let Some(entry) = budget.operation(|| entries.next().transpose())? else {

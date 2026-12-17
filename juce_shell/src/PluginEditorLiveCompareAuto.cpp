@@ -29,7 +29,7 @@ void KirinHyphaEditor::chooseLiveCompareFollow()
     if (liveCompareAuto.on)
         menu.addItem (2, "Stop AUTO");
     else if (liveCompareLimited)
-        menu.addItem (3, "AUTO needs a MATCH without TP LIMIT", false);
+        menu.addItem (3, "AUTO is off after a MATCH that reached the TP limit", false);
     else if (processorRef.liveCompareStatus().matchOff)
         menu.addItem (3, "AUTO needs MATCH on", false);
     else

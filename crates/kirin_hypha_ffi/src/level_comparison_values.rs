@@ -12,6 +12,7 @@ pub(crate) type LevelValues = ([Option<f64>; 6], Option<f64>);
 pub(crate) struct PairedBoundary {
     /// End of the comparison lifetime, counted from the boundary's original completion.
     pub(crate) until: Instant,
+    pub(crate) reference_window_pending: bool,
     pub(crate) own: LevelValues,
     pub(crate) difference: LevelValues,
 }
@@ -46,6 +47,47 @@ pub(crate) fn paired_boundary_values(
     )
 }
 
+/// Retains the two actual values from the proven pair, not a reconstructed PRE.
+pub(super) fn watch_time_pair(
+    engine: &KirinHyphaEngine,
+    snapshot: &MeterSessionSnapshot,
+) -> Option<kirin_measure::watch_link::TimePairInput> {
+    acquire_comparison(
+        engine,
+        snapshot,
+        PAIRED_BOUNDARY_TAIL,
+        true,
+        |view, span, tail| {
+            let now = Instant::now();
+            let difference = values_for_current(view, span, tail.last(), now)?.0;
+            let point = view.point.as_ref()?;
+            let (clock, endpoint) = point.wire.exact_key()?;
+            let pre = view.paired_pre?;
+            let post = tail.iter().rev().find(|local| {
+                local.wire.observed == point.wire.observed
+                    && local.wire.span == span
+                    && local.wire.run == point.wire.run
+                    && local.wire.exact_key() == Some((clock, endpoint))
+            })?;
+            if pre.exact_key() != Some((clock, endpoint)) {
+                return None;
+            }
+            Some(kirin_measure::watch_link::TimePairInput {
+                until: now + point.comparison_remaining(now),
+                endpoint,
+                clock,
+                rate: span.sample_rate,
+                channels: span.channels,
+                pre: std::array::from_fn(|i| pre.values[i]),
+                post: std::array::from_fn(|i| post.wire.values[i]),
+                delta: std::array::from_fn(|i| difference[i]),
+            })
+        },
+    )
+    .ok()
+    .flatten()
+}
+
 fn acquire_comparison<T>(
     engine: &KirinHyphaEngine,
     snapshot: &MeterSessionSnapshot,
@@ -59,6 +101,9 @@ fn acquire_comparison<T>(
     let before = authority(engine).ok_or(LevelBusy)?;
     if before.signal != KIRIN_SIGNAL_STATE_ACTIVE {
         return Err(LevelBusy); // A stop raced an active acquisition; retry the local projection.
+    }
+    if crate::observatory_progress::stalled_meter(engine, snapshot, before.signal) {
+        return Ok(None); // A known stopped measurement clock is not contention.
     }
     if post_meter_only && (before.role != Some(PluginDataRole::Post) || before.audition_active) {
         return Ok(None);
@@ -100,22 +145,26 @@ fn acquire_comparison<T>(
             session.time_raw_tail(tail_capacity),
         )
     };
-    let after = authority(engine).ok_or(LevelBusy)?;
-    if after != before {
+    let result = if let Some(point) = view.point.as_ref() {
+        if point.wire.observed > snapshot.observed_frames
+            || tail
+                .last()
+                .is_some_and(|latest| latest.wire.observed > snapshot.observed_frames)
+        {
+            // The pair or local proof advanced after this snapshot was read:
+            // contention, not a missing pair or permission to use a later point.
+            return Err(LevelBusy);
+        }
+        finish(&view, local_span, &tail)
+    } else {
+        None
+    };
+    // A projection over cloned rows still takes time. Validate the same pair
+    // and span at the return edge, not just before constructing its output.
+    if authority(engine).ok_or(LevelBusy)? != before {
         return Err(LevelBusy);
     }
-    let Some(point) = view.point.as_ref() else {
-        return Ok(None);
-    };
-    if point.wire.observed > snapshot.observed_frames {
-        // The pair was published after this snapshot was read: not a missing pair.
-        return if post_meter_only {
-            Err(LevelBusy)
-        } else {
-            Ok(None)
-        };
-    }
-    Ok(finish(&view, local_span, &tail))
+    Ok(result)
 }
 
 pub(super) fn values_for_current(
@@ -155,6 +204,16 @@ pub(super) fn paired_boundary_for_current(
     }
     Some(PairedBoundary {
         until: now + point.comparison_remaining(now),
+        // One ordinary 100 ms POST publication can lead the newest shared boundary.
+        // Retain the proven warm-up message on that same live axis, not a PSR value.
+        // A seek/source change was already rejected by values_for_current above.
+        reference_window_pending: view.reference_window_pending
+            && tail.last().is_some_and(|latest| {
+                latest.wire.crest.is_some()
+                    && latest.wire.observed.saturating_sub(point.wire.observed)
+                        <= (u64::from(span.sample_rate) + 5) / 10
+            })
+            && !own.remaining(now).is_zero(),
         own: (own.wire.values, own.wire.crest),
         difference,
     })

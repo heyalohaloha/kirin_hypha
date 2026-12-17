@@ -1,6 +1,6 @@
 //! Shared POST observation inputs with one identity snapshot per ordered cycle.
 
-use std::sync::atomic::{AtomicBool, AtomicU8};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
 
 use crate::delta::DeltaResult;
@@ -20,9 +20,10 @@ pub(in crate::io_thread_post) struct PostObservationRuntime {
     /// この POST が測っている配置。PRE と同じ map で測ったときだけ Δ を出す（B-976）。
     pub(in crate::io_thread_post) post_layout: crate::plugin_data::MeasurementLayout,
     pub(in crate::io_thread_post) delta_result: Arc<Mutex<DeltaResult>>,
-    pub(in crate::io_thread_post) signal_state: Arc<AtomicU8>,
+    pub(in crate::io_thread_post) signal_state: Arc<crate::SignalStateWord>,
     pub(in crate::io_thread_post) is_playing: Arc<AtomicBool>,
     pub(in crate::io_thread_post) comparison_audition_active: Arc<AtomicBool>,
+    pub(in crate::io_thread_post) watch_display: Option<Arc<crate::watch_link::LocalWatchDisplay>>,
 }
 
 pub(super) struct PostObservationIdentity {

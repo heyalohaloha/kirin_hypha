@@ -55,8 +55,16 @@ inline void verifyTargetBalanceSizes()
                     state.overlay.all = all;
                     state.overlay.lines = { { state.targets.collection.items[0].id, 0 } };
                     panel.setState (state);
-                    if (width < 900)
+                    if (width < 450)
                         reference_text_repairs::requireWhole (a_direction::drawnTexts (panel), all ? "BALANCE / ALL" : "BALANCE / ONE");
+                    else
+                    {
+                        reference_text_repairs::requireWhole (a_direction::drawnTexts (panel), "BALANCE");
+                        const auto& one = switchHalf (panel, "reference-overlay-one");
+                        const auto& every = switchHalf (panel, "reference-overlay-all");
+                        require (one.getToggleState() == ! all && every.getToggleState() == all,
+                                 "the chart-first B target plot shows the active ONE or ALL control");
+                    }
                     const auto before = panel.createComponentSnapshot (panel.getLocalBounds());
                     for (auto& level : state.targets.collection.items[0].spectrum.medianDb) level -= 20.0f;
                     panel.setState (state);

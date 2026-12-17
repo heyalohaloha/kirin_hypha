@@ -1,6 +1,7 @@
 # Direct setEnabled calls kept in juce_shell/src: file, count, and why the screen already explains it or
 # why the call is not a control the user presses (scripts/check_unavailable_reasons.mjs).
 juce_shell/src/HyphaLocalBlindPresentation.cpp	5	the local Blind screen's step bar and instruction line say what each step waits for
+juce_shell/src/HyphaReferenceAppEntry.h	3	current side and input dots, match ring, TRACK lock and refusal icon are explained by per-control tooltips
 juce_shell/src/HyphaReferenceAWindowControl.h	1	the label beside SET names the allowed range (SECONDS 3-600 S)
 juce_shell/src/HyphaSpaceLiveDisplay.h	3	not a control: the SPACE live animation source
 juce_shell/src/HyphaSpectrumComponent.h	1	not a control: the spectrum animation frames

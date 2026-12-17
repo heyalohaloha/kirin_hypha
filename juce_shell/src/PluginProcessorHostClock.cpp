@@ -9,9 +9,14 @@ static_assert (std::atomic<bool>::is_always_lock_free
 hypha::HostProcessClock KirinHyphaProcessorBase::readHostProcessClock() const
 {
     // The chain timing ends where POST's callback begins, so this is the callback's first reading.
+   #if defined (KIRIN_HYPHA_U07Q)
+    const auto callbackNanos = hypha::u07q::callbackStartNanos();
+    bool playing = false;
+   #else
     const std::uint64_t callbackNanos = role == Role::Post ? hypha::live_compare::callbackWallNanos() : 0;
     bool playing = false;
-    bool recording = false;
+   #endif
+    bool recording = false, transportReported = false;
     bool hasPosition = false;
     uint8_t clockSource = KIRIN_HYPHA_CLOCK_UNKNOWN;
     int64_t positionSamples = 0;
@@ -25,10 +30,17 @@ hypha::HostProcessClock KirinHyphaProcessorBase::readHostProcessClock() const
     uint32_t outputPresentationSamples = 0;
     bool looping = false;
     hypha::HostAuxiliaryClock auxiliary;
+    hypha::Vst3RawBlockTiming vst3BlockTiming;
     hypha::live_compare::LoopContext loop;
     if (auto* ph = getPlayHead())
         if (const auto pos = ph->getPosition())
         {
+            transportReported = true;
+           #if KIRIN_HYPHA_AU_CLOCK_PROVENANCE
+            // AU supplies a render timestamp even when the transport callback fails.
+            if (wrapperType == juce::AudioProcessor::wrapperType_AudioUnit)
+                transportReported = pos->getKirinPlayingReported();
+           #endif
             playing = pos->getIsPlaying();
             recording = pos->getIsRecording();
             looping = pos->getIsLooping();
@@ -60,6 +72,17 @@ hypha::HostProcessClock KirinHyphaProcessorBase::readHostProcessClock() const
                #endif
             }
            #if KIRIN_HYPHA_PRESENTATION_CLOCK
+           #if JUCE_WINDOWS
+            if (wrapperType == juce::AudioProcessor::wrapperType_VST3)
+            {
+                vst3BlockTiming.processMode = pos->getKirinVst3ProcessMode();
+                if (const auto systemTime = pos->getHostTimeNs())
+                {
+                    vst3BlockTiming.systemTimeNs = *systemTime;
+                    vst3BlockTiming.systemTimeValid = true;
+                }
+            }
+           #endif
             const auto auxiliarySource = pos->getKirinAuxiliaryClockSource();
             if (auxiliarySource >= 1 && auxiliarySource <= 3)
             {
@@ -89,6 +112,9 @@ hypha::HostProcessClock KirinHyphaProcessorBase::readHostProcessClock() const
                                      outputPresentationValid, outputPresentationSamples);
            #endif
         }
+    static_assert (std::atomic<HostTransportReport>::is_always_lock_free);
+    lastHostTransport.store (!transportReported ? HostTransportReport::absent
+        : playing ? HostTransportReport::playing : HostTransportReport::stopped, std::memory_order_release);
     lastHostRecording.store (recording, std::memory_order_release);
     hostProcessHeartbeat.fetch_add (1u, std::memory_order_release);
     // JUCE exposes loop points in PPQ, not the exact exported WAV sample range. Do not
@@ -97,7 +123,7 @@ hypha::HostProcessClock KirinHyphaProcessorBase::readHostProcessClock() const
     const hypha::HostProcessClock clock { playing, hasPosition, clockSource, positionSamples, hasClockEnd,
              clockStartSamples, clockEndSamples, presentationSource,
              inputPresentationValid, inputPresentationSamples,
-             outputPresentationValid, outputPresentationSamples, loop, auxiliary, callbackNanos };
+             outputPresentationValid, outputPresentationSamples, loop, auxiliary, callbackNanos, vst3BlockTiming };
     // Release PRE never issues a capture request. Keep its Audio Thread free of an otherwise
     // unused snapshot write while retaining both-role clock diagnostics in Debug validation.
    #if JUCE_DEBUG

@@ -2,6 +2,7 @@
 #include "CandidateProductHost.h"
 #include "../src/HyphaLiveBlindComponent.h"
 #include "../src/HyphaLiveCompareRecoveryText.h"
+#include "../src/HyphaTheme.h"
 
 namespace hypha::tests
 {
@@ -251,6 +252,57 @@ template<class Require> void verifyCandidateContentConfirmation (Require require
                 - host.delayA - host.delayB, ch)) < 3.0e-6f, "unconfirmed A is A at its clock position");
     }
     require (post.candidateAlignUnconfirmed(), "the footer says what the listener hears");
+    // The same unconfirmed estimate survives a switch. Check the actual editor
+    // against both independent audio oracles, not just the last button request.
+    const auto checkSide = [&] (bool a)
+    {
+        const auto state = post.liveCompareStatus();
+        require (post.candidateAlignUnconfirmed() && state.preAudible == a && state.preSelected == a
+            && state.verdict == Verdict::accepted, "candidate monitor side is observed");
+        for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+        {
+            const i18n::ScopedLanguage scoped (language);
+            auto editor = std::unique_ptr<juce::AudioProcessorEditor> (post.createEditorIfNeeded());
+            editor->setVisible (true); candidateTick (*editor);
+            const auto warning = dynamic_cast<KirinHyphaEditor&> (*editor).*candidateEditorTick (CandidateEditorWarning {});
+            const auto* pre = dynamic_cast<juce::Button*> (candidateControl (*editor, "observatory-live-pre"));
+            const auto* other = dynamic_cast<juce::Button*> (candidateControl (*editor, "observatory-live-post"));
+            require (pre && other && pre->getToggleState() == a && other->getToggleState() != a,
+                     "the lit A/B button follows the output");
+            const auto shown = text_style::shownText (warning);
+            const bool ja = language == i18n::Language::japanese;
+            const auto expected = ja ? juce::String::fromUTF8 (a ? u8"位置を確かめられません（今はA）" : u8"位置を確かめられません（今はB）")
+                                     : juce::String (a ? "Position unconfirmed; A plays" : "Position unconfirmed; B plays");
+            require (shown == expected, "A/B position notice matches the rendered side in both languages");
+            const auto unknown = live_compare_ui::candidatePosition (state, false);
+            require (unknown.lightA == a && text_style::shownText (unknown.text) == (ja
+                ? juce::String::fromUTF8 (u8"位置を確かめられません") : juce::String ("Position unconfirmed")),
+                "without output evidence, keep the selection but do not name a source");
+            post.editorBeingDeleted (editor.get());
+        }
+    };
+    const auto font = nativeTextFontLike (monoFont (presentation::forEditor (300, 200), typography::TextRole::status));
+    const auto neutral = i18n::translate (live_compare_ui::positionUnknown, i18n::Language::japanese);
+    require (font.getStringWidthFloat (neutral) <= 270.0f, "the neutral Japanese A/B notice fits one status line at 100%");
+    checkSide (true);
+    post.selectLiveComparePre (false);
+    host.render (48, true, false);
+    for (int ch = 0; ch < host.channels; ++ch) for (int i = 0; i < host.block; ++i)
+    {
+        const auto at = host.cursor - host.block + i - host.delayB;
+        require (candidateIdentical (host.audio.getSample (ch, i),
+            candidateB (host.history (ch, at), host.history (ch, at - 997))), "B is the actual processor output");
+    }
+    checkSide (false);
+    auto switching = post.liveCompareStatus();
+    switching.preSelected = true;
+    const auto uncertain = live_compare_ui::candidatePosition (switching, true);
+    require (uncertain.lightA && juce::String (uncertain.text) == "Position unconfirmed",
+             "an unsettled switch must not announce A");
+    switching.preWaiting = true;
+    const auto fallback = live_compare_ui::candidatePosition (switching, true);
+    require (!fallback.lightA && juce::String (fallback.text) == "Position unconfirmed; B plays",
+             "a confirmed wait on the B path lights B despite the A request");
     post.finishLiveCompare(); host.render (10, true, false, false);
     require (!post.candidateAlignUnconfirmed(), "the notice ends with the comparison");
 }

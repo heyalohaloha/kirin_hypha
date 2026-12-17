@@ -36,7 +36,8 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     addMouseListener (&unavailableClicks, true);
     analysisOwnerToken = processorRef.beginAnalysisUiSession();
    #if ! KIRIN_HYPHA_PRE_DISPLAY
-    const bool openAttackAtLaunch = isPost
+    seenLegacyTimeRestore = processorRef.legacyTimeRestoreSerial();
+    const bool openAttackAtLaunch = hypha::analysis_navigation::drumEntryInRelease && isPost
         && juce::SystemStats::getEnvironmentVariable (
             hypha::attack_ui::activationEnvironmentVariable, {})
                .trim() == hypha::attack_ui::activationValue;
@@ -69,8 +70,8 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     addAndMakeVisible (resizeGrip);
     addMouseListener (this, true); // the help line follows the pointer over every child
     updateResizeLimits();
-    const auto storedEditorSize = hypha::observatory::unpackEditorSize (
-        processorRef.observatoryEditorSizePreference());
+    const auto storedSizeStamp = processorRef.observatoryEditorSizePreference();
+    const auto storedEditorSize = hypha::observatory::unpackEditorSize (storedSizeStamp);
     auto initialWidth = storedEditorSize.width;
     auto initialHeight = storedEditorSize.height;
     if (! hypha::observatory::validEditorSize (initialWidth, initialHeight))
@@ -79,20 +80,17 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
         initialWidth = fallback.width;
         initialHeight = fallback.height;
     }
-    // A saved size opens as this display allows it: a magnified one on its nearest step.
     const auto allowedInitial = sizeConstrainer.allowedSize ({ initialWidth, initialHeight });
     initialWidth = allowedInitial.width;
     initialHeight = allowedInitial.height;
+    // Clamping the presentation on open must not replace the host's saved size.
+    applyObservedEditorSize (storedSizeStamp, { initialWidth, initialHeight });
     editorSizePersistenceReady = true;
-    setSize (initialWidth, initialHeight);
     observatoryView.onBodyLayoutChanged = [this] { layoutBodyAndFeedback(); };
     observatoryView.setHybridVuOnRecordEnabled (processorRef.hybridVuOnRecordPreference());
     observatoryView.setManualHybridVuVisible (processorRef.manualHybridVuSelection());
     configureNavigationActions();
-    observatoryView.onTimeRangeChange = [this] (hypha::observatory::TimeRange range)
-    {
-        processorRef.setObservatoryTimeRangePreference (hypha::observatory::stateValue (range));
-    };
+    observatoryView.onTimeRangeChange = [this] (auto range) { chooseWatchTimeRange (range); };
     observatoryView.onSizeChange = [this] (hypha::observatory::SizePreset preset)
     {
         // A size this display cannot hold wraps to 100%.
@@ -118,7 +116,7 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     };
    #endif
     scaleRoot.addAndMakeVisible (observatoryView);
-
+    configureMeasureSavedNotice();
     scaleRoot.addAndMakeVisible (led);
     observatoryView.onLoudnessChange = [this] (bool shortTerm)
     {
@@ -165,7 +163,8 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
         spectrumToggle.onClick = [this]
         {
             setAnalysisPage (analysisPage == AnalysisPage::meters
-                               ? AnalysisPage::attack : AnalysisPage::meters);
+                               ? hypha::analysis_navigation::publicPage (AnalysisPage::attack)
+                               : AnalysisPage::meters);
         };
         scaleRoot.addAndMakeVisible (spectrumToggle);
         timePageNavigation.onPageChange = [this] (AnalysisPage page) { requestTimePage (page); };
@@ -235,7 +234,6 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     }
    #endif
 }
-
 juce::String KirinHyphaEditor::instanceId8() const
 {
     return processorRef.instanceId().substring (0, 8);
@@ -275,6 +273,8 @@ void KirinHyphaEditor::resized()
     {
         editorSizeWritten = { getWidth(), getHeight() };
         processorRef.setSpectrumSizePreference ((uint8_t) nearestPreset);
+        if (hypha::observatory::validEditorSize (getWidth(), getHeight()))
+            editorSizeStoredStamp = hypha::observatory::packEditorSize (editorSizeWritten);
         if (processorRef.setObservatoryEditorSizePreference (getWidth(), getHeight()))
         {
             editorSizeStateDirty = true;
@@ -435,9 +435,9 @@ void KirinHyphaEditor::layoutBodyAndFeedback()
     {
         const auto body = observatoryView.analysisBodyBounds();
         timePageNavigation.setBounds (observatoryView.timeNavigationBounds());
-        for (auto* pane : std::array<juce::Component*, 6> { &spectrumView, &perceptualView,
-                                                         &absoluteView, &attackView, &referenceView, &referenceAccessView })
+        for (auto* pane : std::array<juce::Component*, 4> { &spectrumView, &perceptualView, &absoluteView, &attackView })
             if (pane->getBounds() != body) pane->setBounds (body);
+        layoutReferenceBody (body);
     }
    #endif
     bool shown = (observatoryView.statusStripFolded() || (automaticPairNotice && nowSecs() < toastUntil)) && feedbackStrip.text().isNotEmpty();
@@ -445,9 +445,7 @@ void KirinHyphaEditor::layoutBodyAndFeedback()
     shown = shown && ! localBlindOpen && ! liveBlindOpen;
    #endif
     const auto stripBounds = observatoryView.statusStripBounds();
-    feedbackStrip.setBounds ((automaticPairNotice && nowSecs() < toastUntil) ? stripBounds.withTop (juce::jmin (stripBounds.getY(), stripBounds.getBottom() - 20)) : stripBounds);
-   #if ! KIRIN_HYPHA_PRE_DISPLAY
-   #endif
+    feedbackStrip.setBounds ((automaticPairNotice && nowSecs() < toastUntil) ? stripBounds.withTop (juce::jmin (stripBounds.getY(), stripBounds.getBottom() - 20)) : feedbackStrip.boundsFor (stripBounds));
     feedbackStrip.setVisible (shown);
     // Raise the strip only when a visible body has overtaken it.
     if (shown)
@@ -461,6 +459,7 @@ void KirinHyphaEditor::layoutBodyAndFeedback()
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     placeReferenceStatus();
    #endif
+    layoutMeasureSavedNotice();
 }
 
 #if ! KIRIN_HYPHA_PRE_DISPLAY
@@ -475,7 +474,7 @@ void KirinHyphaEditor::placeReferenceStatus()
     auto& strip = referenceView.footerStatusStrip();
     const auto footer = observatoryView.statusStripBounds();
     const bool feedbackShown = observatoryView.feedback().isNotEmpty();
-    const bool footerMode = ! observatoryView.statusStripFolded() && ! footer.isEmpty()
+    const bool footerMode = ! observatoryView.statusStripFolded() && ! footer.isEmpty() && ! referenceView.wantsReferenceStatusInPanel()
                          && ! (referenceView.state().separateComparisons && (referenceView.state().comparisonSlot == 1
                                                                         || referenceView.state().comparisonSlot == 2))
                          && ! (feedbackShown && referenceView.statusRowHasControls());

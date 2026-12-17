@@ -17,12 +17,54 @@ impl MeterDeltaHistoryExchange {
         self.time_post_span.load(Ordering::Acquire)
     }
 
-    /// The PRE meter progress (observed frames) of the latest PRE publication this POST read.
-    /// None while the comparison is busy or no PRE is bound; never blocks the UI thread.
-    pub fn comparison_pre_observed(&self) -> Option<u64> {
+    /// PRE span, run and observed frames from the latest valid publication this POST read.
+    /// None while busy, unbound, or awaiting the newly selected pair; never blocks the UI.
+    pub fn comparison_pre_progress(
+        &self,
+    ) -> Option<(crate::meter_session::TimeSourceSpan, u64, u64)> {
         let delta = self.delta.try_lock().ok()?;
-        delta.pair_key()?.post_binding.as_ref()?;
-        delta.time.pre_observed()
+        let binding = delta.pair_key()?.post_binding.as_ref()?;
+        if binding.generation != self.time_authority_revision() {
+            return None;
+        }
+        // Even the wait hint must describe the live POST span. A reset can
+        // precede the next IO update while leaving the old PRE progress cached.
+        let post_token = self.time_post_span_token();
+        let progress = delta.time.pre_progress(post_token)?;
+        (binding.generation == self.time_authority_revision()
+            && post_token == self.time_post_span_token())
+        .then_some(progress)
+    }
+
+    /// Non-RT read of paired momentary loudness, or no frame while the shared cache is busy.
+    pub fn paired_sound_window(
+        &self,
+        expected: &TimeComparisonView,
+        cutoff: u64,
+    ) -> Option<Vec<SoundPairPoint>> {
+        let delta = self.delta.try_lock().ok()?;
+        let pair = delta.pair_key()?;
+        let binding = pair.post_binding.as_ref()?;
+        let project = pair.instance_dir.parent()?.file_name()?.to_str()?;
+        if binding.generation != expected.binding_revision
+            || binding.generation != self.time_authority_revision()
+            || pair.instance_id != expected.pre_instance_id
+            || project != expected.project_hash.as_str()
+            || binding.pair_owner_id != expected.owner_id
+            || binding.post_instance_id != expected.post_instance_id
+            || binding.claimed_at_bits != expected.claimed_at_bits
+        {
+            return None;
+        }
+        // The POST session can retire its span before the IO writer gets
+        // this cache lock. The cached pair still carries the old token.
+        if expected.post_span.token != self.time_post_span_token() {
+            return None;
+        }
+        let view = delta.time.sound_window(expected, cutoff)?;
+        (expected.post_span.token == self.time_post_span_token()
+            && binding.generation == self.time_authority_revision())
+        .then_some(view)
     }
 
     pub fn time_comparison(
@@ -43,14 +85,28 @@ impl MeterDeltaHistoryExchange {
         if binding.generation != self.time_authority_revision() {
             return Some(Ok(None));
         }
-        Some(delta.time.view(
+        let post_span = self.time_post_span_token();
+        let view = delta.time.view(
             pair,
             delta.time_history.as_deref(),
             resolution,
             lower,
             cutoff,
             capacity,
-        ))
+        );
+        if binding.generation != self.time_authority_revision()
+            || post_span != self.time_post_span_token()
+            // A reset before this read can leave an older span cached until IO catches up.
+            // The surrounding live checks alone would then agree on the new token.
+            || view
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .is_some_and(|view| view.post_span.token != 0 && view.post_span.token != post_span)
+        {
+            return Some(Ok(None));
+        }
+        Some(view)
     }
 }
 

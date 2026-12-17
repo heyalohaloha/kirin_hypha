@@ -135,6 +135,13 @@ inline void verifySpectrumContinuityProduct (Fixture& fixture)
             fixture.until ([&] { return poll() && source.latest.presentation_end_samples - endpoint > 16000; },
                            "GUI acquisition omits more than eight publications");
             require ((absolute ? post : delta) == identity, "only the GUI skipped frames");
+            if (fixture.postClock.audioUnit)
+            {
+                const auto stamp = processor.watchViewEngineGeneration();
+                processor.prepareToPlay (fixture.rate, fixture.frames * 2);
+                require (stamp != 0 && processor.watchViewEngineGeneration() != stamp,
+                         "AU reprepare still retires the previous Watch request");
+            }
             refresh();
             hypha::spectrum_display::Bins bins;
             const auto* raw = absolute ? source.latest.post_dbfs : source.latest.display_db;

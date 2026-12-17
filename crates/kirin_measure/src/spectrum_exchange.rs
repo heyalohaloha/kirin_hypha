@@ -4,12 +4,10 @@
 #[cfg(test)]
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
 use uuid::Uuid;
-
 #[path = "attack_exchange_codec.rs"]
 mod attack_codec;
 #[path = "attack_exchange_join.rs"]
@@ -36,7 +34,6 @@ mod post_tick;
 mod pre_tick;
 #[path = "spectrum_exchange_view.rs"]
 mod view_state;
-
 use crate::absolute_timeline::AbsoluteTimeline;
 #[cfg(test)]
 use crate::analysis_exchange_protocol::JSON_MAX_BYTES as REQUEST_MAX_BYTES;
@@ -56,7 +53,9 @@ use crate::spectrum::{AnalysisViewMode, SpectrumChannelMode, SpectrumDifference,
 use crate::spectrum_exchange_worker::SpectrumExchangeWorker;
 #[cfg(test)]
 use crate::spectrum_runtime::SpectrumClockKind;
-use crate::spectrum_runtime::{SpectrumHistory, SpectrumRuntime};
+use crate::spectrum_runtime::{
+    SnapshotIdentity, SpectrumHistory, SpectrumLapOrigin, SpectrumRuntime,
+};
 use crate::{AttackHistory, AttackPairEvent, AttackRuntime};
 use attack_codec::{
     encode_attack_observation_snapshot, read_attack_snapshot, remove_attack_snapshot,
@@ -66,22 +65,21 @@ use attack_joining::store_joined_attack;
 #[cfg(test)]
 use codec::{decode_snapshot, SNAPSHOT_MAX_BYTES};
 use codec::{encode_snapshot, read_snapshot, remove_snapshot, write_snapshot};
+use joining::store_joined_perceptual;
 #[cfg(test)]
 use joining::{
     exact_perceptual_differences, newest_exact_difference, newest_exact_perceptual_difference,
+    store_joined_spectrum,
 };
-use joining::{store_joined_perceptual, store_joined_spectrum};
 #[cfg(test)]
 use perceptual_codec::encode_perceptual_snapshot;
 use perceptual_codec::{
     encode_perceptual_snapshot_with_clock, read_perceptual_snapshot, write_perceptual_snapshot,
 };
-
 const REQUEST_RENEW_INTERVAL: Duration = Duration::from_millis(500);
 pub(crate) const REQUEST_LEASE_MS: i64 = 1_500;
 const WARMUP_LIMIT: Duration = Duration::from_secs(2);
 const PRESENTATION_HOLD: Duration = Duration::from_millis(REQUEST_LEASE_MS as u64);
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SpectrumTarget {
     pub pre_instance_id: String,
@@ -127,6 +125,7 @@ pub struct SpectrumViewSnapshot {
     pub perceptual_timeline: PerceptualDifferenceTimeline,
     pub absolute_timeline: AbsoluteTimeline,
     pub analysis_owner_names: [String; crate::ANALYSIS_SLOT_COUNT],
+    pub analysis_occupied_slots: u8,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -146,6 +145,19 @@ pub struct AttackPairViewSnapshot {
     pub pre_band_results: Option<Arc<AttackBandResults>>,
 }
 
+#[derive(Clone, Copy)]
+struct PostSpectrumReceipt {
+    read_started_at: Instant,
+    window: Option<PostSpectrumWindow>,
+}
+#[derive(Clone, Copy)]
+struct PostSpectrumWindow {
+    identity: SnapshotIdentity,
+    clock_revision: u64,
+    end_samples: i64,
+    written_at: Instant,
+    valid: bool,
+}
 #[derive(Clone)]
 struct PostSession {
     request_id: Uuid,
@@ -157,12 +169,13 @@ struct PostSession {
     started_at: Option<Instant>,
     last_presented_at: Option<Instant>,
     last_presented_end_samples: Option<i64>,
+    post_spectrum_receipt: Option<PostSpectrumReceipt>,
+    spectrum_wrap: Option<joining::SidesSincePresented>,
     analysis_mode: AnalysisViewMode,
     channel_mode: SpectrumChannelMode,
     spectrum_scope: SpectrumScope,
     state_epoch_samples: Option<i64>,
 }
-
 #[derive(Clone)]
 struct PreSession {
     request_id: Uuid,
@@ -182,7 +195,8 @@ pub struct SpectrumCoordinator {
     sample_rate: u32,
     runtime: Arc<SpectrumRuntime>,
     attack_runtime: Option<Arc<AttackRuntime>>,
-    post_visible: AtomicBool,
+    // Odd generations are visible. Each open/close invalidates old control work.
+    post_visibility: AtomicU64,
     /// The DRUM band POST shows, 0 for none, and the band the request last carried to PRE: a
     /// difference renews the request at once.
     post_attack_band: AtomicU8,
@@ -192,7 +206,7 @@ pub struct SpectrumCoordinator {
     post_session: Mutex<Option<PostSession>>,
     pre_session: Mutex<Option<PreSession>>,
     pre_request_read_revision: AtomicU64,
-    pre_spectrum_clock_revision: AtomicU64,
+    pre_spectrum_publication: Mutex<Option<((u64, u64), SpectrumLapOrigin)>>,
     post_spectrum_clock_revision: AtomicU64,
     post_stateful_clock_revision: AtomicU64,
     post_stateful_stream_generation: AtomicU64,
@@ -268,14 +282,14 @@ impl SpectrumCoordinator {
             sample_rate,
             runtime,
             attack_runtime,
-            post_visible: AtomicBool::new(false),
+            post_visibility: AtomicU64::new(0),
             post_attack_band: AtomicU8::new(0),
             sent_attack_band: AtomicU8::new(0),
             attack_band_sent_at: Mutex::new(None),
             post_session: Mutex::new(None),
             pre_session: Mutex::new(None),
             pre_request_read_revision: AtomicU64::new(0),
-            pre_spectrum_clock_revision: AtomicU64::new(0),
+            pre_spectrum_publication: Mutex::new(None),
             post_spectrum_clock_revision: AtomicU64::new(0),
             post_stateful_clock_revision: AtomicU64::new(0),
             post_stateful_stream_generation: AtomicU64::new(0),
@@ -306,7 +320,21 @@ impl SpectrumCoordinator {
     }
 
     pub fn post_visible(&self) -> bool {
-        self.post_visible.load(Ordering::Acquire)
+        self.visible_post_generation().is_some()
+    }
+
+    fn visible_post_generation(&self) -> Option<u64> {
+        let generation = self.post_visibility.load(Ordering::Acquire);
+        (generation & 1 != 0).then_some(generation)
+    }
+
+    // Caller holds post_session. The generation and visibility are one publication.
+    fn update_post_visibility(&self, visible: bool) -> bool {
+        let previous = self.post_visible();
+        if previous != visible {
+            self.post_visibility.fetch_add(1, Ordering::AcqRel);
+        }
+        previous
     }
 
     pub(crate) fn has_valid_pre_request(&self, pre_instance_id: &str, instance_dir: &Path) -> bool {
@@ -319,6 +347,7 @@ impl SpectrumCoordinator {
         .is_some()
     }
 
+    #[cfg(test)]
     fn ensure_analysis_lease(&self, owner_name: &str) -> std::io::Result<bool> {
         match self.analysis_lease.lock() {
             Ok(mut lease) => lease.try_acquire_for(owner_name),
@@ -326,11 +355,38 @@ impl SpectrumCoordinator {
         }
     }
 
-    fn observed_analysis_owner_names(&self) -> [String; crate::ANALYSIS_SLOT_COUNT] {
-        match self.analysis_lease.lock() {
-            Ok(lease) => lease.observed_owner_names(),
-            Err(poisoned) => poisoned.into_inner().observed_owner_names(),
+    // The worker never takes post_session while it owns the lease lock. Close
+    // owns post_session until it has disabled the runtime and released the lease.
+    // A late acquisition can therefore release only its own retired generation.
+    fn admit_visible_analysis_lease(
+        &self,
+        generation: u64,
+        owner_name: &str,
+    ) -> std::io::Result<Option<bool>> {
+        let mut lease = self
+            .analysis_lease
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if self.visible_post_generation() != Some(generation) {
+            return Ok(None);
         }
+        let result = lease.try_acquire_for(owner_name);
+        if self.visible_post_generation() != Some(generation) {
+            lease.release();
+            return Ok(None);
+        }
+        result.map(Some)
+    }
+
+    fn observed_analysis_slots(&self) -> ([String; crate::ANALYSIS_SLOT_COUNT], u8) {
+        let lease = self
+            .analysis_lease
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        (
+            lease.observed_owner_names(),
+            lease.observed_occupied_slots(),
+        )
     }
 
     fn release_analysis_lease(&self) {
@@ -401,6 +457,9 @@ mod aax_clock_tests;
 #[cfg(test)]
 #[path = "attack_exchange_integration_tests.rs"]
 mod attack_integration_tests;
+#[cfg(all(test, target_os = "macos"))]
+#[path = "spectrum_exchange_capacity_bench.rs"]
+mod capacity_bench;
 #[cfg(test)]
 #[path = "spectrum_exchange_integration_tests.rs"]
 mod integration_tests;
@@ -425,6 +484,9 @@ mod tests;
 #[cfg(test)]
 #[path = "spectrum_exchange_view_tests.rs"]
 mod view_tests;
+#[cfg(test)]
+#[path = "spectrum_exchange_watch_capacity_tests.rs"]
+mod watch_capacity_tests;
 
 #[cfg(test)]
 #[path = "spectrum_exchange_scope_tests.rs"]

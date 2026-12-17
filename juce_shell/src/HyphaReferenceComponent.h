@@ -8,8 +8,9 @@
 #include <memory>
 #include <vector>
 #include <juce_gui_basics/juce_gui_basics.h>
-
 #include "HyphaReferenceAction.h"
+#include "HyphaReferenceRoleState.h"
+#include "HyphaReferenceCheckChange.h"
 #include "HyphaReferenceAWindowControl.h"
 #include "HyphaReferenceTargetBar.h"
 #include "HyphaReferenceGainText.h"
@@ -35,47 +36,6 @@
 
 namespace hypha::reference_ui
 {
-enum class Readiness
-{
-    disconnected,
-    waiting,
-    verifying,
-    ready,
-    rejected,
-};
-
-enum class BlindPhase
-{
-    unavailable,
-    available,
-    starting,
-    active,
-    revealed,
-    invalidated,
-};
-
-inline bool isBlindSession (BlindPhase phase) noexcept
-{
-    return phase == BlindPhase::starting || phase == BlindPhase::active
-        || phase == BlindPhase::revealed || phase == BlindPhase::invalidated;
-}
-
-inline bool isBlindAudition (BlindPhase phase) noexcept
-{
-    return phase == BlindPhase::active || phase == BlindPhase::revealed;
-}
-
-inline double unavailableValue() noexcept
-{
-    return std::numeric_limits<double>::quiet_NaN();
-}
-
-// A／B／C／V の役の文字。slot 1 = V（Version）、2 = C（Check）、3 = B（REF、B セットの曲）。
-inline const char* roleLetter (int slot) noexcept
-{
-    return slot == 1 ? "V" : slot == 2 ? "C" : slot == 3 ? "B" : "A";
-}
-
 struct SelectionOption
 {
     juce::String id;
@@ -96,9 +56,9 @@ struct SongFact
     reference_audition::RuntimeSongPreparation preparation; // Kirin OS がこの曲を準備している状態
     std::vector<double> centersHz;
     std::vector<float> medianDb;
-    // 既定の Cue が曲のどの部分か（凡例「Bサビ 1:02-1:24」。Kirin OS は Cue を決めていない曲にサビ候補を渡す）。
-    reference_audition::CuePart part = reference_audition::CuePart::unknown;
+    reference_audition::CuePart part = reference_audition::CuePart::unknown; // 既定Cueの部位（凡例「Bサビ 1:02-1:24」）。Cue未指定ならKirin OSのサビ候補。
     double partStartSeconds = std::numeric_limits<double>::quiet_NaN(), partEndSeconds = std::numeric_limits<double>::quiet_NaN();
+    bool sourceMissing = false; // published B set reports a missing source, independently of its title
 };
 
 // C の Cue の値がまだ無いとき：曲全体の値で比べている（wholeSong）／曲全体のスペクトルの定義が A と違うので出さない
@@ -109,15 +69,16 @@ struct State
 {
     std::shared_ptr<const reference_audition::ChangeNotes> changeNotes;
     bool targetsEnabled = false, targetSelected = false, checkDetailsOpen = false;
+    int checkChartIndex = 0; // local visual selection; no audition or persisted state
     reference_audition::TargetSnapshot targets;
     bool osOnline = false, libraryReceived = false, blindLargeScreen = true;
     bool separateComparisons = false, versionReady = false, checkReady = false;
-    // Where B and C each stand, whichever of them the page shows (the guide names both).
+    PlaybackWait playbackWait = PlaybackWait::unknown;
     SourceStep versionStep = SourceStep::waitingForKirinOs, checkStep = SourceStep::waitingForKirinOs;
     // 断られた役の理由のコード（案内に残す。2026-10-18）。断られていなければ空。
     juce::String versionRejectionCode, checkRejectionCode, referenceRejectionCode;
     int comparisonSlot = 2, audibleComparisonSlot = 0;
-    bool transportPlaying = false, versionArmable = false, checkArmable = false;
+    bool transportPlaying = false, versionArmable = false, checkArmable = false, versionBlindArmed = false;
     int switchingSlot = 0;  // 新しい選択が鳴るのを待っている役（ボタンは待ちの色、A は点けない）
     bool matchProvisional = false;  // C は今ある A で合わせて鳴っている（窓がたまったら合わせ直す）
     reference_audition::PendingAuditionView pendingAudition;
@@ -126,7 +87,7 @@ struct State
     juce::String versionPlaying, versionPositioning;  // V keeps one Version while the next is positioned (names; else empty)
     Readiness readiness = Readiness::disconnected;
     juce::String title;
-    juce::String sourceLabel;
+    juce::String sourceLabel, meterReferenceSong;
     juce::String status;
     bool kirinOsRequest = false;  // status は Kirin OS へ頼んだことの途中の文（段階の文より先に言う。HyphaReferenceRuntimeStatus.h）
     juce::String alignmentLabel;
@@ -148,7 +109,7 @@ struct State
     int activeBlindStimulus = 0;
     int pendingBlindStimulus = 0, answeredBlindStimulus = 0;
     bool blindStimulusOneHeard = false, blindStimulusTwoHeard = false;
-    bool blindPaused = false, blindOutsideSong = false;
+    bool blindPaused = false, blindOutsideSong = false, versionMediaWaiting = false;
     bool blindLowerAApprovalRequired = false;
     double blindRequiredAAttenuationDb = 0.0;
     juce::String blindReveal;
@@ -246,9 +207,19 @@ inline bool canSelectB (const State& state) noexcept
 inline bool canStartBlind (const State& state) noexcept
 {
     return state.blindPhase == BlindPhase::available
+        && state.playbackWait != PlaybackWait::postBypassed
         && ! state.blindLowerAApprovalRequired
         && (state.separateComparisons ? state.osAccess != os_access::State::unowned
-            && state.libraryReceived && state.aAvailable && state.versionReady : canSelectB (state));
+            && state.libraryReceived && state.aAvailable && state.transportPlaying : canSelectB (state));
+}
+
+inline bool canArmVersionBlind (const State& state) noexcept
+{
+    return state.separateComparisons && state.comparisonSlot == 1
+        && state.playbackWait != PlaybackWait::postBypassed
+        && state.libraryReceived && state.osAccess != os_access::State::unowned
+        && state.versionId.isNotEmpty() && state.versionArmable
+        && !state.blindLowerAApprovalRequired && !isBlindSession (state.blindPhase);
 }
 
 // B and C as their buttons deliver them: Kirin OS has sent the library, the DAW plays A, and the
@@ -293,6 +264,7 @@ public:
 
     std::function<void()> onSelectA;
     std::function<void()> onSelectB;
+    std::function<void(juce::PopupMenu, const juce::PopupMenu::Options&, std::function<void(int)>)> presentCompactChartMenu;
     std::function<void()> onSelectC;
     std::function<void()> onSelectRef;                                    // B（REF）
     std::function<void(const juce::String&)> onSelectSong, onSelectSongSet; // B の曲と B SET
@@ -302,7 +274,6 @@ public:
     std::function<void(const juce::String&)> onSelectCandidate;
     std::function<void(const juce::String&)> onSelectCue;
     std::function<void(int)> onSelectVisualSlot;
-    std::function<void(int)> onOpenLarge; // 300% 未満の C を押したとき（広げるだけ、音は変えない）
     std::function<bool(int)> pageCurrent; // 描いている画面がまだ今の画面か（古い画面のタブの押しは捨てる）
     // A の窓のリストの回答（見せ方だけ）。開いたときの役と世代を一緒に渡す。
     std::function<void(reference_audition::AWindowTarget, reference_audition::AWindowChoice, int)> onSelectAWindow;
@@ -319,7 +290,7 @@ public:
     bool isInterestedInFileDrag (const juce::StringArray&) override
     { return current.targetsEnabled && current.comparisonSlot == 3 && ! isBlindSession (current.blindPhase); }
     void filesDropped (const juce::StringArray& files, int, int) override
-    { dragActive = false; repaint(); if (isInterestedInFileDrag (files) && onTargetRequest) onTargetRequest ({ reference_audition::TargetRequest::Action::importFiles, files, {} }); }
+    { dragActive = false; repaint(); if (isInterestedInFileDrag (files) && onTargetRequest) onTargetRequest ({ reference_audition::TargetRequest::Action::importFiles, files, {}, current.targets.restoreEpoch }); }
     void fileDragEnter (const juce::StringArray&, int, int) override { dragActive = true; repaint(); }
     void fileDragExit (const juce::StringArray&) override { dragActive = false; repaint(); }
     // What a button and its key ask for (HyphaReferenceNavigation.cpp). Each answers with why it did
@@ -332,16 +303,17 @@ public:
     juce::String stepTab (int direction);
     juce::String stepCue (int direction);
     juce::String stepSet (int direction);
-
     void setState (State);
     // 状態の行は、足元の段があるとき（150% 以上）はどの画面でも足元の左に出す（エディターが決めて置く。
     // 2026-10-04）。足元の段が無い 100%・125% は REF の一番下（同じ左下）。
     bool statusInFooter() const noexcept { return statusFooterMode; }
+    bool wantsReferenceStatusInPanel() const noexcept;
     // 状態の行に押せるボタン（承認・VERSION BLIND）があるか。知らせと重なるときは行を REF の中へ戻す。
     bool statusRowHasControls() const noexcept;
     // Blind の開始・比較中・中断のあいだは状態の行を出さない（Blind の画面が自分の段に出す。状態の文や gain は
     // どちらが鳴っているかの手がかりになる）。REVEAL の後は出す。
     bool statusRowConcealed() const noexcept;
+    std::function<double()> checkChangeClock = juce::Time::getMillisecondCounterHiRes; // monotonic milliseconds
     void setStatusInFooter (bool value) { if (statusFooterMode != value) { statusFooterMode = value; resized(); repaint(); } }
     StatusStrip& footerStatusStrip() noexcept { return statusStrip; }
     // 状態の文の出し方（区切りごとに入るところまで）。足元で切れているときに文を指すと、全文を足元の段に出す。
@@ -352,21 +324,43 @@ public:
         juce::String text, gain;  // text：出す文（訳した後、区切りごとに入るところまで）
         bool cut = false;
     };
+    juce::StringArray checkNowCandidates() const;
     StatusTextLayout statusTextLayout (juce::Rectangle<int> statusArea) const;
     juce::String statusLineHelp (juce::Point<int> stripPoint) const;
     juce::String statusLineWhole() const;  // 状態の文が切れているときの全文（切れていなければ空）
     const State& state() const noexcept { return current; }
     bool detailedLayout() const noexcept;
-    int comparisonButtonWidth() const noexcept { return detailedLayout() ? 80 : current.separateComparisons ? 36 : 48; }
+    int comparisonButtonWidth() const noexcept { return (presentationContext.referenceCheck || versionSharedRail()) && presentationContext.density == observatory::Density::observatory ? 44 : detailedLayout() ? 80 : current.separateComparisons ? 36 : 48; }
     // Whether the last paint showed the guide whole (HyphaReferenceGuide.h); checked by the tests.
     const GuideFit& guideFit() const noexcept { return lastGuideFit; }
-    // The one framed observation, whether a child view or the configured chart group paints it.
     juce::Rectangle<int> observationWindowBounds() const noexcept;
+    juce::Rectangle<int> cueTimelineBounds() const noexcept;
+    bool chartFirstB() const noexcept { return presentationContext.logicalWidth >= 450 && current.separateComparisons && current.comparisonSlot == 3 && ! guideShown && ! isBlindSession (current.blindPhase); }
     bool shortPanel() const noexcept { return getHeight()<150 && !isBlindSession(current.blindPhase); }
-    int panelHeaderHeight() const noexcept { return shortPanel() ? 20 : detailedLayout() ? 42 : 34; }
+    bool versionSharedRail() const noexcept { return versionPage() && detailedLayout(); }
+    uint8_t watchVersionGroup() const
+    {
+        if (! versionDetailsOpen || versionTab == "whole") return 6; // WHOLE then its detail.
+        if (versionTab == "v-stereo" || versionTab == "v-correlation") return 5;
+        if (versionTab == "v-dynamics" || versionTab == "v-movement" || versionTab == "v-attack" || versionTab == "v-onset") return 4;
+        return 1; // TONE, including the same native LOW END bands.
+    }
+    reference_audition::VisualViewChoice watchVersionSelection() const
+    {
+        const auto range = comparisonView.selectedRange();
+        return comparisonView.isVisible() && current.visualTimeline && current.visualTimeline->binding.source
+            ? reference_audition::VisualViewChoice { current.visualTimeline->binding.source->sourceFileSha256,
+                range.getStart(), range.getEnd(), comparisonView.selectionFollowsPlayback(), false } : reference_audition::VisualViewChoice {};
+    }
+    bool standardCheckChart() const noexcept { return checkPage() && presentationContext.density == observatory::Density::standard; }
+    bool denseStatusCChart() const noexcept
+    {
+        return standardCheckChart() && (statusRowHeight() > 24 || (! guideShown && checkFooterHeight() > 0));
+    }
+    int panelHeaderHeight() const noexcept { return shortPanel() ? 20 : standardCheckChart() ? (denseStatusCChart() ? 24 : 26) : (presentationContext.referenceCheck || versionSharedRail()) && detailedLayout() ? (presentationContext.density == observatory::Density::observatory ? 26 : 28) : detailedLayout() ? 42 : 34; }
     int panelPickerHeight() const noexcept { return shortPanel() ? 18 : 24; }
-    int panelGap() const noexcept { return shortPanel() ? 2 : 4; }
-    juce::Rectangle<int> panelArea() const noexcept { return getLocalBounds().reduced(6,shortPanel() ? 3 : 6).withTrimmedBottom (targetBar.isVisible() ? targetBar.rowHeight() + 3 : 0); }
+    int panelGap() const noexcept { return shortPanel() ? 2 : denseStatusCChart() ? 0 : versionSharedRail() ? 3 : 4; }
+    juce::Rectangle<int> panelArea() const noexcept { return getLocalBounds().reduced(6,chartFirstB() && presentationContext.logicalWidth < 600 ? 2 : shortPanel() || standardCheckChart() || versionSharedRail() ? 3 : presentationContext.referenceCheck && presentationContext.density == observatory::Density::observatory ? 3 : presentationContext.referenceCheck && presentationContext.density == observatory::Density::inspection ? 5 : 6).withTrimmedBottom (targetBar.isVisible() && ! chartFirstB() ? targetBar.rowHeight() + 3 : 0); }
 
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;
@@ -429,24 +423,31 @@ private:
     SideButton bButton { "V" };   // V（Version）。ID は既存の契約のため "reference-b" のまま
     SideButton cButton { "C" };
     SideButton refButton { "B" }; // B（REF、B セットの曲）
-    juce::ComboBox songSetBox, songBox;
+    SelectionControl songSetBox, songBox;  // bind an open menu to the advertised keys, not mutable indexes
     SongList songList; // B の画面の左の曲の一覧
     OverlaySwitch overlaySwitch; // B の Balance の ONE／ALL（HyphaReferenceRoles.cpp・HyphaReferenceOverlay.h）
     CheckTabs checkTabs; // C の画面の Check のタブ（CHECK セットの順）
     SelectionControl checkSongBox, checkChooser;
+    bool compactChartMenuActive = false;
+    juce::Component::SafePointer<juce::TextButton> chartOffsetValue;
+    std::uint64_t chartMenuEpoch = 0;
+    bool compactChartOffset() const;
+    static juce::String compactChartName (const juce::String&);
+    void openCompactChartMenu();
     SideButton matchButton { "MATCH" }, detailsButton { "DETAILS" };
     SongSwitch songSwitch; // C の比べる値 CUE／SONG（Cue の段の右。HyphaReferenceCheckPage.cpp）
     SideButton blindButton { "VERSION BLIND" };
-    std::array<SideButton, 5> playbackButtons { SideButton ("LOOP"), SideButton ("FOLLOW A"), SideButton ("-"), SideButton ("0.00 S"), SideButton ("+") };
+    std::array<SideButton, 5> playbackButtons { SideButton ("LOOP"), SideButton ("FOLLOW A"), SideButton ("-"), SideButton ("0.00 s"), SideButton ("+") };
     void configurePlayback(); void syncPlayback (bool blindSession); void layoutPlayback (juce::Rectangle<int> row);  // HyphaReferenceRoles.cpp
     SideButton actionButton { "OPEN KIRIN OS" };
     std::array<AWindowControl, 3> aWindowControls; // 図の凡例の A の場所（図ごとに 1 つ）。B の Balance は 1 番目
     juce::Rectangle<int> balanceBounds;            // B の画面の Balance
     StatusStrip statusStrip;  // 状態の行と、VERSION BLIND・アクションのボタン（HyphaReferenceStatusRow.cpp）
     std::vector<help::Region> helpRegions;  // 最後に描いた図に添えた説明の場所
-    bool statusFooterMode = false; juce::String checkChangeNotice, checkChangeTarget;
+    bool statusFooterMode = false; CheckChangeNotice checkChangeNotice;
     int statusRowHeight() const noexcept;
-    bool showCheckPurpose() const noexcept; bool keepPanelStatus (juce::Rectangle<int>) const;
+    bool showCheckPurpose (juce::Rectangle<int>) const noexcept; bool keepPanelStatus (juce::Rectangle<int>) const;
+    int observationTopGap() const noexcept;
     bool statusLineShown() const noexcept;
     void layoutStatusRow (juce::Rectangle<int>);
     void configureAWindowControls();
@@ -465,8 +466,8 @@ private:
     static constexpr int checkPageRows = 28; // タブ（右に A の読みと MATCH）。入りきらなければ 2 段（checkTabsHeight）
     static constexpr int checkFooterRow = 24; // 4 帯域の 1 段・CUE と時間軸の 1 段
     bool rolePage() const noexcept;  // 300% の B・C・V（Blind の外）
-    juce::Rectangle<int> cueRowBounds() const noexcept;
     int checkFooterHeight() const noexcept;
+    int checkFooterHeightFor (juce::Rectangle<int> area) const noexcept;
     void configureCheckPage();
     void chooseTab (const juce::String& checkId);
     void syncCheckPage (bool blindSession);
@@ -487,7 +488,6 @@ private:
     // the guide in the comparison's place when neither can (HyphaReferenceGuide.cpp).
     void syncSourceButtons();
     bool explainUnavailable (bool version);
-    bool openLarge (int slot);
     void paintSourceHints (juce::Graphics&) const;
     void layoutSelectionReadouts();
     void syncSelectionControl (juce::ComboBox&, const std::vector<SelectionOption>&,

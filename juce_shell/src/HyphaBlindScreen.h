@@ -24,6 +24,7 @@ struct Screen
     bool sourcesShown = false, sourceOneEnabled = false, sourceTwoEnabled = false;
     int audible = 0;  // 1・2：鳴っているソース（そのボタンを点ける）
     juce::String sourceOne { "SOURCE 1" }, sourceTwo { "SOURCE 2" };
+    juce::String revealReason; // optional override for a temporarily unavailable REVEAL
     juce::String sourceReason;  // why a SOURCE cannot be chosen now (a click on it says so)
     bool revealShown = false, revealEnabled = false;
     bool alignOffShown = false;

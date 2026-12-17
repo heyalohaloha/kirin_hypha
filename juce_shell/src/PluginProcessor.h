@@ -1,5 +1,6 @@
 #pragma once
 #include "PreparedFormat.h"
+#include "HyphaWatchWindows.h"
 #include "HyphaMetricNeedle.h"
 #include "HyphaMetricSharedZero.h"
 #include "HyphaMetricChainDemand.h"
@@ -11,6 +12,11 @@
 #include "AutomaticPairState.h"
 #include "HyphaCaptureStateNotification.h"
 #include "HostProcessClock.h"
+#if defined (KIRIN_HYPHA_U07Q)
+ #include "u07q/Controller.h"
+#endif
+#include "signal/ProductEndpoint.h"
+#include "HyphaPlaybackIngressOwner.h"
 #include "local_blind/LocalBlindCaptureService.h"
 #include "local_blind/LocalBlindProductSession.h"
 #include "local_blind/LocalBlindAdmission.h"
@@ -24,6 +30,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <optional>
 #include <vector>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "HyphaSignalStateContract.h"
@@ -42,7 +49,15 @@
 #include "reference_audition/ReferenceComparisonController.h"
 #include "reference_audition/ReferenceLiveALevel.h"
 #include "update/UpdateServiceOwner.h"
+#include "app_compare/PostHelperRefControl.h"
+#if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY
+ #include "app_compare/AppCompareRefOutput.h"
+ #if (defined (__APPLE__) || defined (_WIN32))
+  #include "app_compare/PostAppOutputWitness.h"
+ #endif
+#endif
 namespace hypha::snapshots { class Source; }
+namespace hypha::reference_ui { struct State; }
 class LiveTimingFixtureAccess; // non-shipping synthetic-host / atomic-receipt fixture only
 // Role-parameterized base for both the Kirin Hypha PRE and POST JUCE shells (B-070).
 // All FFI wiring (create / set_license / push_samples / poll_result), the identity state
@@ -85,11 +100,10 @@ public:
     hypha::update::ServiceOwner& updateServicesForEditor() noexcept { return updateServiceOwner; }
     juce::AudioProcessorParameter* getBypassParameter() const override;
     // Editor (message thread) reads the latest RT result. Null handle / lock contention -> false.
-    bool pollMeasureResult (KirinMeasureResult& out) const;
-    bool pollWatchDisplay (KirinWatchDisplay& out) const;
+    bool pollMeasureResult (KirinMeasureResult& out) const; bool pollWatchDisplay (KirinWatchDisplay& out) const;
     bool pollRecordDisplay (KirinRecordDisplay& out) const; bool pollMeterSession (KirinMeterSession& out) const;
     bool pollRecordWavBindingWaiting (bool& waiting) const;
-    bool pollObservatoryFrame (KirinObservatoryFrame& out) const;
+    #include "WatchStageProcessorApi.h"
     bool pollLevelSnapshot (KirinLevelSnapshot& out,
                             std::vector<KirinMeterHistoryEntry>& history,
                             std::array<KirinChainPoint, KIRIN_CHAIN_CAPACITY>& chain,
@@ -127,6 +141,12 @@ public:
     #include "ReferenceTargetProcessorApi.h"
     // --- B-072: POST pairing surface (used by the editor only when isPostRole()) ----------
     bool isPostRole() const { return role == Role::Post; }
+    std::uint8_t measureViewState() const noexcept;
+    std::uint64_t measureAbResponseToken() noexcept;
+    bool pinMeasureAbResponse (std::uint64_t token, std::uint8_t slot) noexcept;
+    std::uint8_t readMeasureAbResponse (KirinMeasureAbView&) const noexcept;
+    #include "MeasureProcessorFileExports.h"
+    std::uint8_t pollMeasureSound (KirinMeasureSoundView&, bool finish, bool& accepted) noexcept;
     int  licenseCode() const { return cachedLicenseCode.load (std::memory_order_acquire); } // 0=Os 1=Sense 2=Unknown
     void refreshLicenseForUserAction();                 // editor open / Keep / pair menu only; no periodic disk polling
     bool isRecording() const;                          // FFI kirin_hypha_is_recording (Watch/Record toggle)
@@ -137,6 +157,7 @@ public:
     void clearPairCandidate();
     int pairStatus() const;                            // 0=Unpaired 1=Waiting 2=Paired
     juce::String pairedPreInstanceId() const;
+    juce::String livePairHeadingName() const;
     struct PairWaitSnapshot { juce::String key; std::uint64_t ticket = 0; bool paired = false, stable = false; };
     PairWaitSnapshot pairWaitSnapshot() const;
     bool pairedPreLocator (juce::String& projectHash, juce::String& instanceId) const;
@@ -200,6 +221,7 @@ public:
     bool hasLiveInput() const noexcept { return liveInputPresent.load (std::memory_order_relaxed); }
     bool pollDelta (KirinDelta& out) const;            // FFI kirin_hypha_poll_delta (mode + Δ values)
     std::uint64_t beginAnalysisUiSession() noexcept;
+    std::uint64_t analysisDisplayGeneration() const;
     bool setAnalysisDemand (std::uint64_t owner, hypha::analysis::Demand demand);
     void releaseAnalysisDemand (std::uint64_t owner);
     void endAnalysisUiSession (std::uint64_t owner);
@@ -218,13 +240,15 @@ public:
     uint8_t spectrumSingleChannelMode() const noexcept
     { return preferredSpectrumChannelMode.load (std::memory_order_acquire); }
     bool pollSpectrum (KirinSpectrumView& out) const;   // signed POST-PRE display snapshot
-    bool pollSpectrumBatch (KirinSpectrumBatch& out, uint64_t* postContinuity = nullptr, uint64_t* deltaContinuity = nullptr) const;
-    bool pollMidSideSpectrum (KirinMidSideSpectrumView& out, uint64_t* continuity = nullptr) const;
+    bool pollSpectrumBatch (KirinSpectrumBatch& out, uint64_t* postContinuity = nullptr, uint64_t* deltaContinuity = nullptr, uint64_t watchWindow = 0, bool canShare = false) const;
+    bool pollMidSideSpectrum (KirinMidSideSpectrumView& out, uint64_t* continuity = nullptr, uint64_t watchWindow = 0) const;
     bool pollPerceptual (KirinPerceptualView& out) const;
     bool pollPerceptualBatch (KirinPerceptualBatch& out) const;
     bool pollAbsoluteBatch (KirinAbsoluteBatch& out) const;
     bool pollPsb (KirinPsbView& out) const;
-    bool pollAnalysisOwnerNames (juce::String& out) const;
+    void stageWatchPsb (uint64_t window, const KirinPsbView* shown, bool busyWhileShown,
+                        uint64_t authority, uint64_t format) const;
+    bool pollAnalysisSlotLabel (juce::String& out) const;
     bool spectrumStats (KirinSpectrumStats& out) const; // read-only validation counters
     bool pollAttackBatch (KirinAttackBatch& out) const;
     bool pollAttackEvents (KirinAttackEventBatch& out) const;
@@ -245,27 +269,8 @@ public:
         const uint8_t bounded = index < 5u ? index : uint8_t { 0 };
         preferredSpectrumSize.store (bounded, std::memory_order_release);
     }
-    uint32_t observatoryEditorSizePreference() const
-    {
-        return preferredEditorSize.load (std::memory_order_acquire);
-    }
-    bool setObservatoryEditorSizePreference (int width, int height);
-    void notifyObservatoryEditorSizeChanged();
-    uint8_t observatoryDomainPreference() const
-    {
-        return preferredObservatoryDomain.load (std::memory_order_acquire);
-    }
-    uint8_t observatoryTargetPreference() const
-    {
-        return preferredObservatoryTarget.load (std::memory_order_acquire);
-    }
-    uint8_t observatoryTimeRangePreference() const
-    {
-        return preferredObservatoryTimeRange.load (std::memory_order_acquire);
-    }
-    void setObservatoryDomainPreference (uint8_t value);
-    void setObservatoryTargetPreference (uint8_t value);
-    void setObservatoryTimeRangePreference (uint8_t value);
+    std::uint32_t legacyTimeRestoreSerial() const noexcept { return restoredTimeSerial.load (std::memory_order_acquire); }
+    #include "ObservatoryPreferenceProcessorApi.h"
     hypha::meter_context::MeterContext meterContextPreference() const
     {
         return hypha::meter_context::contextFromState (
@@ -288,30 +293,37 @@ public:
     uint8_t luChoicePreference() const noexcept { return preferredLuChoice.load (std::memory_order_acquire); }
     hypha::metric_needle::Face metricFacePreference() const noexcept;
     void setMetricFacePreference (hypha::metric_needle::Face);
-    bool pollReferenceLiveMetrics (KirinReferenceLiveMetricFrame&) const;
+    hypha::metric_needle::ReadStatus pollReferenceLiveMetrics (KirinReferenceLiveMetricFrame&, std::uint64_t&) const;
     void setReferenceMetricObservationEnabled (bool); void serviceReferenceMetrics();
     void setLuChoicePreference (uint8_t packed); // the VU's LU face and its window, saved with the project
-    void setPreSharpObservationEnabled (bool);
-    bool pollPreSharp (KirinPreSharpFrame&) const;
-    void shareMetricZero (const juce::String& scope, const hypha::metric_needle::SharedReferenceZero&);
+    void setPreSharpObservationEnabled (bool); bool pollPreSharp (KirinPreSharpFrame&) const;
+    void shareMetricZero (const juce::String& scope, const hypha::metric_needle::SharedReferenceZero&, bool retiring = false);
     hypha::metric_needle::SharedReferenceZero sharedMetricZero (hypha::metric_needle::Face, bool readable);
     void shareLuZero (const hypha::lu_needle::Facts&); hypha::lu_needle::Facts sharedLuZero(); // POST to its PRE; message thread
+    #include "HyphaReferenceWatchMembers.inc"
     bool isPlaying() const { return lastPlaying.load (std::memory_order_acquire); } // transport (POST pair lock)
-    bool isHostRecording() const noexcept
-    {
-        return lastHostRecording.load (std::memory_order_acquire);
-    }
+    enum class HostTransportReport : uint8_t { absent, stopped, playing };
+    HostTransportReport hostTransportReport() const noexcept { return lastHostTransport.load (std::memory_order_acquire); }
+    bool isHostRecording() const noexcept { return lastHostRecording.load (std::memory_order_acquire); }
+    // PRE and POST are compiled with different class layouts. The matched
+    // product pair must use a fixed native channel, not each other's objects.
+    bool signalUserCanStart() noexcept;
+    hypha::signal_measure::NativeCallback::PreReadout signalPreReadout() noexcept;
+    void stopSignalFromPre (std::uint64_t generation) noexcept;
+    std::uint64_t signalUserGeneration() noexcept { return signalMeasureCallback.currentUserGeneration(); }
+    bool handleSignalUserAction (hypha::signal_measure::NativeCallback::UserAction, std::uint64_t) noexcept;
+
     std::uint64_t hostProcessHeartbeatValue() const noexcept
     {
         return hostProcessHeartbeat.load (std::memory_order_acquire);
     }
-
-    // --- B-054: PRE live name + LED pollers (egui parity) --------------------------------
     juce::String preName() const   { return persistName; }       // PRE self name (= identity.name)
     juce::String hostTrackName() const { return hostTrackDisplayName; }
+    void setWatchWindow (std::uint64_t&, bool, hypha::watch::ViewCodes, hypha::watch::Cause, bool);
+    void touchWatchWindow (std::uint64_t id); // message thread only
     juce::String instanceId() const { return persistInstanceId; } // for the empty-name 8-char fallback
     void setPreName (const juce::String& name);                   // persist + kirin_hypha_set_pre_name (live, sanitized in FFI)
-    // (isRecording() is declared in the B-072 block above; record_sm reflects PRE autonomous record too.)
+    #include "WatchRequestProcessorApi.h"
     bool measureAlive() const;      // FFI kirin_hypha_measure_alive (LED Error state)
     bool heartbeatLive() const;     // B-115: FFI kirin_hypha_heartbeat_live (processBlock liveness / POST pair lock)
     bool recordAcknowledged() const;// FFI kirin_hypha_record_acknowledged (PRE Keeping banner / RecordActive LED)
@@ -319,27 +331,7 @@ public:
     bool addMark (const juce::String& tag); // FFI kirin_hypha_add_mark (POST Mark → Good/Fix/Hold)
     bool addNote (const juce::String& memo); // sample-exact POST NOTE during Record
 
-    // --- B-102: POST broadcast (All Keep / All Stop) + candidate enumeration (new↔new) -----
-    struct PreCandidate { juce::String instanceId; juce::String name; bool hasName = false; juce::String hostName; int chainPosition = -1; };
-    struct PostPairClaim
-    {
-        juce::String instanceId;
-        juce::String pairPreName;
-        bool hasPairPreName = false;
-        juce::String pairedPreInstanceId;
-        bool hasPairedPreInstanceId = false;
-    };
-    bool keepAll (std::optional<std::uint64_t> ticket = {}, bool resume = false); // a stale ticket starts nothing
-    bool allKeepTailPending() const;
-    void stopAll();                                       // FFI kirin_hypha_stop_all (broadcast + self stop)
-    hypha::pair_preview::Ticket createPairPreview() const;
-    bool pairPreviewMatches (const KirinPairPreview*) const;
-    bool automaticPairNeedsService() const;
-    bool tryAutomaticPair (const KirinPairPreview*, const KirinPairPreviewValue&);
-    juce::Array<PreCandidate> enumeratePreCandidates() const; juce::Array<PreCandidate> enumeratePreCandidatesForMenu() const;
-    juce::Array<PostPairClaim> enumeratePostPairClaims() const; // FFI kirin_hypha_enumerate_post_pair_claims
-    int keepReadyCount() const;                               // FFI kirin_hypha_count_keep_ready (egui n_ready)
-
+    #include "PluginProcessorPairApiMembers.h"
     const juce::String getName() const override;
     bool acceptsMidi() const override;
     bool producesMidi() const override;
@@ -364,16 +356,12 @@ private:
     static bool bufferIsSilent (const juce::AudioBuffer<float>& buffer); // B-107: peak < -140 dBFS (parity)
     std::atomic<bool> liveInputPresent { false }; // Display only; follows Watch's musical rests.
 
-    // B-070/B-126 + Logic stopped-state fix: enable plugin_data writes exactly once, on the message thread, after
-    // prepareToPlay (create + set_license). processBlock only sets lock-free flags; it no longer
-    // short-circuits the state-restore grace window, because enable_*_writes snapshots the path
-    // identity into the io_thread. Hosts such as Logic may not call processBlock while stopped, so
-    // the Timer publishes Inactive PRE/POST presence after either setStateInformation arrives or the
-    // restore grace expires. enable_*_writes spawns an io_thread (not RT-safe), hence the deferral.
+    // B-070/B-126: message-thread one-shot after restore or its grace deadline, even without
+    // processBlock. Identity and existing Watch IO are bound together while stopped too.
     void requestServiceTimer();
     void handleAsyncUpdate() override;
     void timerCallback() override;        // B-126: one-shot non-RT enable barrier
-    bool applyPairCandidate (const juce::String&, const juce::String&);
+    KirinPairCandidateResult applyPairCandidate (const juce::String&, const juce::String&, bool automatic);
     void serviceReferencePendingAudition();
     bool referencePendingAuditionNeedsService() const;
     void serviceReferenceTracking();            // B・V の追従（1 秒ごと）
@@ -383,7 +371,8 @@ private:
     hypha::reference_audition::LiveALevel referenceLiveALevel (bool windowOnly = false, int windowBlocks = 100, int minimumBlocks = 0) const;
     bool requestReferenceAudition (int slot);
     void applyHeldFormatIfRecordReleased(); // B-961: re-prepare held during Record, applied after
-    void enableWritesNow();               // B-070 enable body (set_identity -> enable_*_writes -> readback)
+    void enableWritesNow();               // B-070 set_identity -> enable_*_writes -> readback
+    void publishWatchTrackUnderHandleLock(); void publishWatchWindowUnderHandleLock();
     void restorePersistedPairUnderHandleLock();
     bool serviceRequestedAnalysisUnderHandleLock();
     void normalizeSpectrumSelectionForInputChannels (int channels) noexcept;
@@ -401,10 +390,16 @@ private:
     void prepareLiveCompareForPreparedFormat();
     void stopLiveCompareForFormatChange();
     void processLiveCompare (juce::AudioBuffer<float>&, const hypha::HostProcessClock&,
-                             bool bypassed, bool nonRealtimeMode, bool outputTaken) noexcept;
+                             bool bypassed, bool nonRealtimeMode, bool outputTaken,
+                             bool* ordinaryPostUnchanged = nullptr) noexcept;
     void processComparisonPaths (juce::AudioBuffer<float>&, const hypha::HostProcessClock&,
                                  bool timelineActive,
                                  bool bypassed, bool nonRealtimeMode);
+    hypha::output_owner::States outputStatesRealtime (bool appCallback) noexcept;
+   #if defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    hypha::output_owner::States appOutputStatesRealtime() noexcept { return outputStatesRealtime (true); }
+   #endif
+    #include "SignalProcessorMembers.h"
     const Role role;                                   // Pre or Post (selects enable + display name)
     hypha::local_blind::VST3HostContext nativeHostContext;
     mutable hypha::local_blind::HostClockProbe hostClockProbe;
@@ -418,13 +413,16 @@ private:
     std::atomic<int> localBlindPdcValidationIssue { 0 };
 #endif
 
+    void prepareEngineForHost (double sampleRate, int samplesPerBlock);
+    hypha::PlaybackIngressOwner playbackIngress; // host-quiescent lifecycle; no Watch publication
+    #include "ProcessorPostAppMembers.h"
     juce::AudioParameterBool* bypassParam = nullptr;   // owned by AudioProcessor (addParameter)
     std::vector<float> interleaveScratch;              // pre-allocated in prepareToPlay (RT-safe; no alloc in processBlock)
     size_t scratchCapacitySamples = 0;                 // B-125: cached interleaveScratch capacity (prealloc-max); processBlock's oversized guard
-
+    #include "MeasureProcessorMembers.h"
     juce::CriticalSection handleLock;                  // guards hyphaHandle vs editor poll / create / destroy
     KirinHypha* hyphaHandle = nullptr;                 // owned; reused across same-format prepareToPlay; destroyed on incompatible reprepare/dtor
-    bool hostComponentActive = true;                   // guarded by handleLock; retains VST3 setActive before engine creation
+    hypha::signal_state_contract::HostComponentActivation hostComponentActivation; // guarded by handleLock; spans prepares
     kirin::PreparedFormat preparedFormat;              // rate + channel roles bound to hyphaHandle
     std::atomic<uint8_t> preparedProductMode {
         static_cast<uint8_t> (kirin::PreparedProductMode::none) };
@@ -437,19 +435,19 @@ private:
     bool recordStartWindowLatched = false;             // audio-thread Record start gate; reset outside Record
     bool recordNativeRangeLatched = false;              // first host native-range callback per Record
     hypha::signal_state_contract::WatchSilenceGate watchSilenceGate; // Watch-only; sample-counted, RT-safe
-
     // Persisted identity (4 keys) + POST pair target, round-tripped via get/setState as a
     // JUCE-native XML chunk. Source of truth for the chunk; synced from the FFI at enable
     // (B-070/B-072 enableWritesNow). Empty until restored or generated.
     juce::String persistInstanceId, persistProjectUuid, persistDawSessionUuid, persistName;
     juce::String persistPairName;                      // POST pair target (B-072)
-    // Message-thread-only host display metadata. Never persisted and never replaced by IDs.
-    juce::String hostTrackDisplayName;
+    juce::String hostTrackDisplayName;                 // message-thread only; never persisted
+    hypha::watch::Windows watchWindows;
     juce::String persistPairInstanceId;                // exact PRE target; survives DAW restart
     juce::String persistPairProjectHash;               // exact PRE shelf; no cross-format guess
     std::atomic<bool> persistShortTermLoudness { false }; // display-only M/S choice; legacy default M
     std::atomic<int>  cachedLicenseCode { 2 };         // live non-RT entitlement cache (0=Os)
     std::atomic<bool> lastPlaying { false };           // B-054: transport playing (POST pair lock during playback)
+    mutable std::atomic<HostTransportReport> lastHostTransport { HostTransportReport::absent };
     mutable std::atomic<bool> lastHostRecording { false }; // DAW record flag; display-only
     mutable std::atomic<std::uint64_t> hostProcessHeartbeat { 0 }; // rejects stale flags
     std::atomic<bool> lastMeasurementTimelineActive { false }; // Watch MAX pass clock (AU render fallback)
@@ -463,7 +461,9 @@ private:
     std::atomic<uint8_t> preferredSpectrumSize { 3 };      // new/no-size state opens at 200%
     // Packed into one atomic so a concurrent host state read can never persist mismatched axes.
     std::atomic<uint32_t> preferredEditorSize { (600u << 16u) | 400u }; // DisplayState v3
+    std::atomic<uint8_t> preferredMeasureMode { 0 }; // MEASURE display only; AUTO page, never a run
     std::atomic<uint8_t> preferredObservatoryDomain { 0 }; // DisplayState v2; LEVEL
+    std::atomic<std::uint32_t> restoredTimeSerial { 0 }; // valid TIME state without a child page
     std::atomic<uint8_t> preferredObservatoryTarget { 0 }; // DisplayState v2; absolute
     std::atomic<uint8_t> preferredObservatoryTimeRange { 0 }; // DisplayState v2; 30 s
     std::atomic<uint8_t> preferredMeterContext {

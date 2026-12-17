@@ -60,7 +60,7 @@ inline double relativeLu (double lufs, double zeroLufs) noexcept
 
 struct Band
 {
-    double lowLufs = nan, highLufs = nan;
+    double lowLufs = nan, highLufs = nan, medianLufs = nan;
     bool valid() const noexcept { return std::isfinite (lowLufs) && std::isfinite (highLufs); }
     bool operator== (const Band& other) const noexcept
     {
@@ -81,7 +81,9 @@ inline Band percentileBand (std::vector<double> values)
         const auto index = static_cast<std::size_t> (std::ceil (fraction * static_cast<double> (values.size())));
         return values[std::clamp<std::size_t> (index, 1, values.size()) - 1];
     };
-    return { rank (0.10), rank (0.90) };
+    const auto lower = (values.size() - 1) / 2;
+    const auto upper = values.size() / 2;
+    return { rank (0.10), rank (0.90), values[lower] * 0.5 + values[upper] * 0.5 };
 }
 
 enum class Zero : std::uint8_t

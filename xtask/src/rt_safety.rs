@@ -334,10 +334,7 @@ mod tests {
 
     #[test]
     fn ffi_push_samples_core_avoids_io_allocation_and_blocking_locks() {
-        let body = function_body(
-            FFI_AUDIO_PUSH_RS,
-            "fn push_samples_transaction(&self, interleaved: &[f32], num_channels: u32)",
-        );
+        let body = function_body(FFI_AUDIO_PUSH_RS, "fn push_audio_with_watch(");
 
         for forbidden in [
             "StoragePaths",
@@ -366,7 +363,7 @@ mod tests {
         assert!(body.contains("producer_handoff.swap_pending_from_audio"));
         assert!(body.contains("record_ingress.adopt_from_audio"));
         assert!(body.contains(".with_producer_from_audio("));
-        assert!(body.contains(".with_active_producer_from_audio("));
+        assert!(body.contains(".with_watch_and_w5_from_audio("));
         assert!(body.contains("producer.push"));
     }
 

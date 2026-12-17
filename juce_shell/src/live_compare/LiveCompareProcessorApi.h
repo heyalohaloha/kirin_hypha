@@ -53,7 +53,9 @@ hypha::live_compare::OffsetMonitor::Step liveContentTimingObservation() const no
 bool noticeLiveCompareContentTiming (const hypha::live_compare::OffsetEstimate&) noexcept;
 void kirinHostTimelineReset (bool transportKnown, bool playing) override;
 std::uint32_t liveComparePlaybackRun() const noexcept;
+#ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
 hypha::live_compare::LivePinResult pinLiveCompareForBlind (hypha::meter_context::MeterContext);
+#endif
 hypha::live_compare::Status liveCompareStatus() const noexcept;
 bool analysisPairingLoopBlocked() const noexcept;
 hypha::live_compare::LoopPairingBlock analysisPairingLoopBlock() const noexcept;
@@ -107,4 +109,4 @@ void processCandidateReceiver (hypha::live_compare::Ring&, const hypha::live_com
 // The scope belongs to this ended LIVE trial, not an unrelated capture or comparison.
 std::uint64_t liveCompareReturningScope() const noexcept
 { return candidateReturning() ? liveCompare.candidate.scope
-    : !liveCompare.sessionActive.load() ? liveCompare.blindScope : 0; }
+    : !liveCompare.sessionActive.load() ? liveCompare.blindScope.load (std::memory_order_acquire) : 0; }

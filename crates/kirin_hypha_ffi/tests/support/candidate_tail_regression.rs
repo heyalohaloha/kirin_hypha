@@ -1,6 +1,6 @@
 use kirin_hypha_ffi::KirinHyphaEngine;
 
-pub fn wait_and_resume(origin_post: &KirinHyphaEngine, tail_post: &KirinHyphaEngine) {
+pub fn wait_and_resume(origin_post: &KirinHyphaEngine, tail_post: &KirinHyphaEngine) -> bool {
     unsafe extern "C" {
         fn kirin_hypha_keep_all_resume(handle: *mut std::ffi::c_void) -> bool;
         fn kirin_hypha_keep_all_stage(handle: *mut std::ffi::c_void) -> bool;
@@ -46,8 +46,5 @@ pub fn wait_and_resume(origin_post: &KirinHyphaEngine, tail_post: &KirinHyphaEng
     assert!(unsafe { kirin_hypha_all_keep_tail_pending(origin) });
     tail.unlock().unwrap();
     assert!(!unsafe { kirin_hypha_all_keep_tail_pending(origin) });
-    assert!(
-        unsafe { kirin_hypha_keep_all_resume(origin) },
-        "the same All Keep resumes for the exact roster"
-    );
+    unsafe { kirin_hypha_keep_all_resume(origin) }
 }

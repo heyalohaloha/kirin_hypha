@@ -5,6 +5,7 @@ use crate::perceptual::{PerceptualFrame, SharpnessContinuousAnalyzer};
 use crate::spectrum::{
     SpectrumAnalyzer, SpectrumChannelMode, SpectrumFrame, SPECTRUM_PRESENTATION_HZ,
 };
+use crate::spectrum_runtime::SpectrumLapOrigin;
 use crate::MidSideSpectrumFrame;
 
 pub(super) struct SpectrumAssembler {
@@ -21,27 +22,53 @@ pub(super) struct SpectrumAssembler {
     next_position: Option<i64>,
     generation: u64,
     continuity: u64,
+    transport_lap: u64,
+    lap_origin: uuid::Uuid,
+    lap_origin_epoch: u64,
 }
 
 impl SpectrumAssembler {
     pub(super) fn new(analyzer: SpectrumAnalyzer, channels: usize) -> Self {
         let cadence_samples = i64::from(analyzer.sample_rate() / SPECTRUM_PRESENTATION_HZ);
         let window_size = analyzer.aperture_samples();
+        let right_window_size = if channels == 2 { window_size } else { 0 };
         Self {
             analyzer,
             channels,
             cadence_samples,
             window_size,
             left: vec![0.0; window_size],
-            right: vec![0.0; window_size],
+            right: vec![0.0; right_window_size],
             ordered_left: vec![0.0; window_size],
-            ordered_right: vec![0.0; window_size],
+            ordered_right: vec![0.0; right_window_size],
             write_index: 0,
             filled: 0,
             next_position: None,
             generation: 0,
             continuity: crate::spectrum_mid_side::next_mid_side_continuity(),
+            transport_lap: 0,
+            lap_origin: uuid::Uuid::new_v4(),
+            lap_origin_epoch: crate::spectrum_mid_side::next_mid_side_continuity(),
         }
+    }
+
+    pub(super) fn segment(&self) -> u64 {
+        self.continuity
+    }
+
+    pub(super) fn transport_lap(&self) -> u64 {
+        self.transport_lap
+    }
+
+    pub(super) fn lap_origin(&self) -> SpectrumLapOrigin {
+        SpectrumLapOrigin {
+            origin: self.lap_origin,
+            lap: self.transport_lap,
+        }
+    }
+
+    pub(super) fn lap_origin_epoch(&self) -> u64 {
+        self.lap_origin_epoch
     }
 
     pub(super) fn window_is_short(&self) -> bool {
@@ -53,8 +80,16 @@ impl SpectrumAssembler {
             self.reset();
             return false;
         }
-        if self.generation != generation || self.next_position.is_some_and(|next| next != start) {
+        if self.generation != generation {
             self.reset();
+            self.generation = generation;
+        } else if let Some(previous) = self.next_position.filter(|&next| next != start) {
+            if start < previous {
+                self.reset_window();
+                self.transport_lap = self.transport_lap.saturating_add(1);
+            } else {
+                self.reset();
+            }
             self.generation = generation;
         }
         self.next_position = Some(start);
@@ -68,16 +103,7 @@ impl SpectrumAssembler {
         channel_mode: SpectrumChannelMode,
     ) -> Option<SpectrumFrame> {
         let end = self.push_sample(left, right)?;
-        let right = (self.channels == 2).then_some(self.ordered_right.as_slice());
-        self.analyzer
-            .analyze_mode(
-                &self.ordered_left,
-                right,
-                channel_mode,
-                end,
-                self.generation,
-            )
-            .ok()
+        self.analyze_spectrum(end, channel_mode)
     }
 
     pub(super) fn push_mid_side_frame(
@@ -89,41 +115,38 @@ impl SpectrumAssembler {
         if self.channels != 2 {
             return None;
         }
-        let mid = self
-            .analyzer
-            .analyze_mode(
-                &self.ordered_left,
-                Some(&self.ordered_right),
-                SpectrumChannelMode::Mid,
-                end,
-                self.generation,
-            )
-            .ok()?;
-        let side = self
-            .analyzer
-            .analyze_mode(
-                &self.ordered_left,
-                Some(&self.ordered_right),
-                SpectrumChannelMode::Side,
-                end,
-                self.generation,
-            )
-            .ok()?;
+        let mid = self.analyze_spectrum(end, SpectrumChannelMode::Mid)?;
+        let side = self.analyze_spectrum(end, SpectrumChannelMode::Side)?;
         let mut frame = MidSideSpectrumFrame::from_frames(mid, side)?;
         frame.continuity = self.continuity;
         Some(frame)
     }
 
+    fn analyze_spectrum(&mut self, end: i64, mode: SpectrumChannelMode) -> Option<SpectrumFrame> {
+        let right = (self.channels == 2).then_some(self.ordered_right.as_slice());
+        self.analyzer
+            .analyze_mode(&self.ordered_left, right, mode, end, self.generation)
+            .ok()
+    }
+
     fn push_sample(&mut self, left: f32, right: Option<f32>) -> Option<i64> {
-        if !left.is_finite() || right.is_some_and(|value| !value.is_finite()) {
+        let position = self.next_position?;
+        let end = position.checked_add(1);
+        if end.is_none()
+            || !left.is_finite()
+            || (self.channels == 2 && right.is_none())
+            || right.is_some_and(|value| !value.is_finite())
+        {
             self.reset();
             return None;
         }
+        let end = end?;
         self.left[self.write_index] = left;
-        self.right[self.write_index] = right.unwrap_or(0.0);
+        if let Some(right) = right.filter(|_| self.channels == 2) {
+            self.right[self.write_index] = right;
+        }
         self.write_index = (self.write_index + 1) % self.window_size;
         self.filled = self.filled.saturating_add(1).min(self.window_size);
-        let end = self.next_position?.checked_add(1)?;
         self.next_position = Some(end);
         if self.filled != self.window_size || end.rem_euclid(self.cadence_samples) != 0 {
             return None;
@@ -136,6 +159,13 @@ impl SpectrumAssembler {
     }
 
     pub(super) fn reset(&mut self) {
+        self.reset_window();
+        self.transport_lap = 0;
+        self.lap_origin = uuid::Uuid::new_v4();
+        self.lap_origin_epoch = self.continuity;
+    }
+
+    fn reset_window(&mut self) {
         self.continuity = crate::spectrum_mid_side::next_mid_side_continuity();
         self.write_index = 0;
         self.filled = 0;
@@ -266,9 +296,17 @@ impl AbsoluteAssembler {
         }
         self.collecting = false;
         self.aligned_start = Some(end);
-        self.analyzer
+        if self
+            .analyzer
             .analyze_aperture(&self.samples, end, self.generation)
-            .ok()
+            .is_err()
+        {
+            // LUFS/TP and SHARP can have advanced different parts of the
+            // failed observation. Require a fresh common aperture epoch.
+            self.reset();
+            return None;
+        }
+        Some(self.analyzer.output_frames())
     }
 
     pub(super) fn reset(&mut self) {
@@ -407,91 +445,4 @@ impl PerceptualAssembler {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn mid_side_continuity_survives_skipped_polls_but_not_aperture_resets() {
-        fn aperture(assembler: &mut SpectrumAssembler, start: i64) -> MidSideSpectrumFrame {
-            assert!(assembler.begin_block(start, 11));
-            (0..4_800)
-                .filter_map(|_| assembler.push_mid_side_frame(0.25, Some(0.125)))
-                .last()
-                .unwrap()
-        }
-        let mut assembler = SpectrumAssembler::new(SpectrumAnalyzer::new(48_000).unwrap(), 2);
-        let first = aperture(&mut assembler, 0);
-        let _skipped = aperture(&mut assembler, 4_800);
-        let latest = aperture(&mut assembler, 9_600);
-        assert_ne!(first.continuity, 0);
-        assert_eq!(first.continuity, latest.continuity);
-        assert_eq!(
-            latest.presentation_end_samples() - first.presentation_end_samples(),
-            9_600
-        );
-        let gap = aperture(&mut assembler, 19_200);
-        assert_ne!(gap.continuity, latest.continuity);
-        let seek = aperture(&mut assembler, 0);
-        assert_ne!(seek.continuity, gap.continuity);
-        assert!(assembler.push_mid_side_frame(f32::NAN, Some(0.0)).is_none());
-        let resumed = aperture(&mut assembler, 4_800);
-        assert_ne!(resumed.continuity, seek.continuity);
-        assembler.reset();
-        assert_ne!(
-            aperture(&mut assembler, 9_600).continuity,
-            resumed.continuity
-        );
-    }
-
-    #[test]
-    fn analyzer_error_clears_state_and_requires_a_new_epoch() {
-        let mut assembler = PerceptualAssembler::new(48_000, 2).unwrap();
-        assert!(assembler.begin_block(0, 1, Some(0)));
-        for _ in 0..4_800 {
-            let _ = assembler.push_frame(0.1, Some(0.1), SpectrumChannelMode::Lr);
-        }
-        assert!(assembler.begin_block(4_800, 1, Some(0)));
-        for _ in 0..4_800 {
-            assert!(assembler
-                .push_frame(0.1, Some(0.1), SpectrumChannelMode::Mid)
-                .is_none());
-        }
-        assert!(assembler.take_rearm_required());
-    }
-
-    #[test]
-    fn mid_side_uses_one_window_and_matches_the_single_channel_definitions() {
-        let mut assembler = SpectrumAssembler::new(SpectrumAnalyzer::new(48_000).unwrap(), 2);
-        assert!(assembler.begin_block(0, 11));
-        let mut output = None;
-        let mut left = Vec::with_capacity(4_800);
-        let mut right = Vec::with_capacity(4_800);
-        for index in 0..4_800 {
-            let phase = index as f32 * 0.021;
-            let l = phase.sin() * 0.5;
-            let r = (phase * 1.7).cos() * 0.25;
-            left.push(l);
-            right.push(r);
-            output = assembler.push_mid_side_frame(l, Some(r)).or(output);
-        }
-        let output = output.expect("one cadence-aligned Mid/Side frame");
-        let left = &left[704..];
-        let right = &right[704..];
-        let mut expected = SpectrumAnalyzer::new(48_000).unwrap();
-        let mid = expected
-            .analyze_mode(left, Some(right), SpectrumChannelMode::Mid, 4_800, 11)
-            .unwrap();
-        let side = expected
-            .analyze_mode(left, Some(right), SpectrumChannelMode::Side, 4_800, 11)
-            .unwrap();
-        assert_eq!(
-            output.mid.dbfs.map(f32::to_bits),
-            mid.dbfs.map(f32::to_bits)
-        );
-        assert_eq!(
-            output.side.dbfs.map(f32::to_bits),
-            side.dbfs.map(f32::to_bits)
-        );
-        assert_eq!(output.presentation_end_samples(), 4_800);
-    }
-}
+mod tests;

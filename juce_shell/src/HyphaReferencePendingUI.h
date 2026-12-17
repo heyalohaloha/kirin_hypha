@@ -38,13 +38,18 @@ inline bool canQueueReference (const State& state)
 inline juce::String pendingAuditionReason (const State& state)
 {
     using Stage = reference_audition::PendingAuditionView::Stage;
+    if (state.pendingAudition.reasonCode == "reference_resume_outside_version")
+        return "PLAYHEAD OUTSIDE VERSION";
+    if (state.pendingAudition.reasonCode == "reference_resume_realign_version")
+        return stepText (SourceStep::aligning);
     if (state.pendingAudition.reasonCode == "reference_page_wait_slow")
         return "CHECKING";
     if (state.pendingAudition.reasonCode == "reference_audio_read_failed")
         return "AUDIO READ FAILED / CHECK THE FILE IN KIRIN OS";
     switch (state.pendingAudition.stage)
     {
-        case Stage::play: return "PLAY DAW";
+        case Stage::play:
+            return state.playbackWait == PlaybackWait::unknown ? "PLAY DAW" : playbackWaitText (state.playbackWait);
         case Stage::checking:
         {
             const auto step = state.pendingAudition.slot == 1 ? state.versionStep
@@ -54,7 +59,7 @@ inline juce::String pendingAuditionReason (const State& state)
         case Stage::level: return "MEASURING A LEVEL";
         case Stage::sourceChanged: return "SOURCE CHANGED";
         case Stage::safetyChanged: return "PLAYBACK CHANGED";
-        case Stage::startFailed: return "SAFE SWITCH UNAVAILABLE";
+        case Stage::startFailed: return "COULD NOT SWITCH";
         case Stage::sourceLevelUnavailable: return "PREPARE SOURCE LEVEL IN KIRIN OS";
         case Stage::none: break;
     }
@@ -71,13 +76,14 @@ inline juce::String versionStoppedText (const State& state)
 {
     using Stage = reference_audition::PendingAuditionView::Stage;
     const auto& code = state.pendingAudition.reasonCode.isNotEmpty() ? state.pendingAudition.reasonCode : state.versionRejectionCode;
+    const auto stage = state.pendingAudition.stage;
+    if ((stage == Stage::sourceChanged || stage == Stage::startFailed) && code == "reference_audio_read_failed")
+        return "V STOPPED / AUDIO READ FAILED / CHECK THE FILE IN KIRIN OS";
     juce::String reason, action = "PLAY A, THEN PRESS V";
-    switch (state.pendingAudition.stage)
+    switch (stage)
     {
         case Stage::sourceChanged:
-            if (code == "reference_audio_read_failed")
-            { reason = "AUDIO READ FAILED"; action = "CHECK THE FILE IN KIRIN OS"; }
-            else if (code == "source_changed" || code == "reference_source_changed")
+            if (code == "source_changed" || code == "reference_source_changed")
             { reason = "REFERENCE FILE CHANGED"; action = "PREPARE V AGAIN IN KIRIN OS"; }
             else if (code == "reference_selection_unavailable" || code == "reference_version_unselected"
                 || code == "reference_candidates_empty" || code == "reference_checks_empty")
@@ -107,7 +113,7 @@ inline juce::String versionStoppedText (const State& state)
         case Stage::startFailed:
             if (code == "reference_position_outside_source")
             { reason = "PLAYHEAD OUTSIDE VERSION"; action = "MOVE INSIDE VERSION, THEN PRESS V"; }
-            else reason = "CANNOT START SAFELY";
+            else reason = "CANNOT START NOW";
             break;
         case Stage::none: case Stage::play: case Stage::checking: case Stage::level: return {};
     }
@@ -123,8 +129,8 @@ inline juce::String pendingAuditionText (const State& state)
         const bool end = state.pendingAudition.reasonCode.endsWith ("end");
         const auto role = juce::String (roleLetter (state.pendingAudition.slot));
         if (state.pendingAudition.waiting())
-            return end ? "A is past the song's end; " + role + " starts when A is in the song"
-                       : "A is before the song's start; " + role + " starts when A reaches it";
+            return end ? "Playhead past the end of " + role + "'s song; move it back to play"
+                       : "Playhead before the start of " + role + "'s song; keep playing";
         return stageLine (end ? SourceStep::pastSongEnd : SourceStep::beforeSongStart, state.pendingAudition.slot);
     }
     if (state.pendingAudition.slot == 1 && !state.pendingAudition.waiting()) return versionStoppedText (state);

@@ -7,6 +7,22 @@
 
 namespace hypha::tests::reference_overlay
 {
+// At 150% the chart is titled BALANCE and ONE / ALL are actual controls, not part of the title.
+inline bool chartFirstBalanceModeVisible (reference_ui::Component& panel, bool all)
+{
+    auto* mode = panel.findChildWithID ("reference-overlay");
+    auto* one = mode == nullptr ? nullptr : dynamic_cast<juce::Button*> (mode->findChildWithID ("reference-overlay-one"));
+    auto* every = mode == nullptr ? nullptr : dynamic_cast<juce::Button*> (mode->findChildWithID ("reference-overlay-all"));
+    if (mode == nullptr || one == nullptr || every == nullptr
+        || ! mode->isVisible() || ! one->isVisible() || ! every->isVisible()
+        || one->getToggleState() != ! all || every->getToggleState() != all) return false;
+    const auto oneBounds = panel.getLocalArea (one, one->getLocalBounds());
+    const auto allBounds = panel.getLocalArea (every, every->getLocalBounds());
+    const auto frame = panel.observationWindowBounds();
+    return ! frame.isEmpty() && ! oneBounds.isEmpty() && ! allBounds.isEmpty()
+         && frame.getY() >= juce::jmax (oneBounds.getBottom(), allBounds.getBottom());
+}
+
 // Produce an actually wrapped, local-only notification in either language and at either width.
 inline juce::String twoLineNotice (presentation::Context context, int width)
 {
@@ -57,10 +73,15 @@ inline void verifyWrappedBalanceNotice()
         panel.setBounds (shell.analysisBodyBounds());
         juce::Image image (juce::Image::ARGB, width, width * 2 / 3, true);
         juce::Graphics g (image); text_style::ShownTextLog log; shell.paintEntireComponent (g, true);
-        const auto caption = log.texts().indexOf (text_style::shownText (all ? "BALANCE / ALL" : "BALANCE / ONE"));
+        const bool chartFirst = width == 450;
+        const auto caption = log.texts().indexOf (text_style::shownText (chartFirst ? "BALANCE" : all ? "BALANCE / ALL" : "BALANCE / ONE"));
         const auto tag = juce::String (width) + "-wrapped-" + juce::String (count) + (all ? "-all" : "-one")
                        + (language == i18n::Language::japanese ? "-ja" : "-en");
         require (caption >= 0, "two-line notice keeps the B chart: " + tag);
+        if (chartFirst)
+            require (chartFirstBalanceModeVisible (panel, all) && panel.observationWindowBounds().getHeight() >= 96,
+                     "150% with two notice lines keeps the real ONE/ALL choice and the 96px B frame: " + tag
+                     + " (" + juce::String (panel.observationWindowBounds().getHeight()) + " px)");
         const auto title = log.areas()[static_cast<size_t> (caption)];
         const auto bottom = panel.footerStatusStrip().isVisible() ? panel.footerStatusStrip().getY() : panel.panelArea().getBottom();
         require (bottom - title.getBottom() >= 16.0f, "two-line notice keeps the B plot height: " + tag);
@@ -350,8 +371,11 @@ inline void verifyCompactBalanceFit()
                                          + " detail " + (details ? panel.getLocalArea (details, details->getLocalBounds()).toString() : "missing"));
                             }
                             const auto closeText = text_style::shownText (width == 300 ? "CLOSE DETAILS FOR CHART" : "CLOSE DETAILS TO SEE BALANCE");
-                            const auto caption = text_style::shownText (all ? "BALANCE / ALL" : "BALANCE / ONE");
+                            const bool chartFirst = width == 450;
+                            const auto caption = text_style::shownText (chartFirst ? "BALANCE" : all ? "BALANCE / ALL" : "BALANCE / ONE");
                             const int captionIndex = log.texts().indexOf (caption);
+                            if (chartFirst && (! chartFirstBalanceModeVisible (panel, all) || captionIndex < 0))
+                                failures.add (tag + (opened ? " open" : " closed") + " missing B chart or active ONE/ALL");
                             if (! opened)
                             {
                                 if (captionIndex < 0 || log.texts().contains (closeText)) failures.add (tag + " missing closed chart");
@@ -362,6 +386,9 @@ inline void verifyCompactBalanceFit()
                                     const auto bottom = panel.footerStatusStrip().isVisible() ? status.getY() : panel.panelArea().getBottom();
                                     if (title.isEmpty() || bottom - title.getBottom() < 16.0f)
                                         failures.add (tag + " chart plot below minimum");
+                                    if (chartFirst && panel.observationWindowBounds().getHeight() < 96)
+                                        failures.add (tag + " B frame below 96 px: "
+                                                      + juce::String (panel.observationWindowBounds().getHeight()));
                                 }
                             }
                             else if (log.texts().contains (closeText) && captionIndex >= 0)

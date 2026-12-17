@@ -4,6 +4,10 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+pub(crate) const MAX_ENTRIES: usize = 16_384;
+pub(crate) const MAX_JSON_FILES: usize = 2_048;
+pub(crate) const MAX_TOTAL_BYTES: usize = 16 * 1024 * 1024;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
     Limit,
@@ -75,8 +79,8 @@ impl<'a> Budget<'a> {
             return Err(Stop::Cancelled);
         }
         let elapsed = self.elapsed_since(self.started);
-        if elapsed >= Duration::from_millis(250)
-            || elapsed.saturating_sub(self.yielded) >= Duration::from_millis(30)
+        if elapsed >= Duration::from_millis(2_000)
+            || elapsed.saturating_sub(self.yielded) >= Duration::from_millis(400)
         {
             return Err(Stop::Limit);
         }
@@ -111,7 +115,7 @@ impl<'a> Budget<'a> {
         result
     }
     pub fn entry(&mut self) -> Result<(), Stop> {
-        if self.stats.entries >= 512 {
+        if self.stats.entries >= MAX_ENTRIES {
             return Err(Stop::Limit);
         }
         self.boundary(0)?;
@@ -121,20 +125,19 @@ impl<'a> Budget<'a> {
         Ok(())
     }
     pub fn json(&mut self, path: &Path) -> Result<Option<Vec<u8>>, Stop> {
-        if self.stats.json_files >= 64 {
+        if self.stats.json_files >= MAX_JSON_FILES {
             return Err(Stop::Limit);
         }
         // Count attempted JSON files too; repeated missing files cannot evade the work bound.
         self.stats.json_files += 1;
-        let Some(mut file) = self.open_existing(path, false)? else {
+        let Some((mut file, metadata)) = self.open_regular(path, false)? else {
             return Ok(None);
         };
-        let metadata = self.operation(|| file.metadata())?;
-        if !metadata.is_file() || metadata.len() > 65536 {
+        if metadata.len() > 65536 {
             return Err(Stop::Limit);
         }
         let length = metadata.len() as usize;
-        if self.stats.bytes + length > 1048576 {
+        if self.stats.bytes + length > MAX_TOTAL_BYTES {
             return Err(Stop::Limit);
         }
         let mut bytes = vec![0; length];
@@ -157,6 +160,14 @@ impl<'a> Budget<'a> {
         Ok(Some(bytes))
     }
     pub fn open_existing(&mut self, path: &Path, writable: bool) -> Result<Option<File>, Stop> {
+        self.open_regular(path, writable)
+            .map(|opened| opened.map(|(file, _)| file))
+    }
+    fn open_regular(
+        &mut self,
+        path: &Path,
+        writable: bool,
+    ) -> Result<Option<(File, fs::Metadata)>, Stop> {
         let before = self.operation(|| match fs::symlink_metadata(path) {
             Ok(value) => Ok(Some(value)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -168,7 +179,7 @@ impl<'a> Budget<'a> {
         if !before.is_file() {
             return Err(Stop::Uncertain);
         }
-        self.operation(|| {
+        let file = self.operation(|| {
             let mut options = OpenOptions::new();
             options.read(true).write(writable);
             #[cfg(unix)]
@@ -176,8 +187,29 @@ impl<'a> Budget<'a> {
                 use std::os::unix::fs::OpenOptionsExt;
                 options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
             }
-            options.open(path).map(Some)
-        })
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+                options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+            }
+            options.open(path)
+        })?;
+        // The menu and sole-candidate decision depend on the opened object,
+        // not just a prior check of its pathname. Charge this metadata read.
+        let metadata = self.operation(|| file.metadata())?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(Stop::Uncertain);
+            }
+        }
+        if !metadata.is_file() {
+            return Err(Stop::Uncertain);
+        }
+        Ok(Some((file, metadata)))
     }
     pub fn locked(&mut self, path: &Path) -> Result<bool, Stop> {
         let Some(file) = self.open_existing(path, true)? else {
@@ -214,15 +246,15 @@ mod clock_tests {
         let elapsed = Cell::new(Duration::ZERO);
         let clock = || start + elapsed.get();
         let mut budget = Budget::with_clock(&|| false, &clock);
-        elapsed.set(Duration::from_millis(29));
+        elapsed.set(Duration::from_millis(399));
         assert_eq!(budget.check(), Ok(()));
-        elapsed.set(Duration::from_millis(30));
+        elapsed.set(Duration::from_millis(400));
         assert_eq!(budget.check(), Err(Stop::Limit));
         // Model time already yielded; the independent wall limit still applies.
-        budget.yielded = Duration::from_millis(240);
-        elapsed.set(Duration::from_millis(249));
+        budget.yielded = Duration::from_millis(1_950);
+        elapsed.set(Duration::from_millis(1_999));
         assert_eq!(budget.check(), Ok(()));
-        elapsed.set(Duration::from_millis(250));
+        elapsed.set(Duration::from_millis(2_000));
         assert_eq!(budget.check(), Err(Stop::Limit));
     }
 }

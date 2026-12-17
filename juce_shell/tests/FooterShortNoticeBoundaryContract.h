@@ -10,6 +10,25 @@ inline void verifyFooterShortNoticeBoundary()
         if (!ok) throw std::runtime_error ("short footer must retain its complete text and bounds");
     };
     require (footer_notice::verifyCompletePaintOracle());
+    {
+        const i18n::ScopedLanguage scoped (i18n::Language::japanese);
+        const juce::String notice ("Could not confirm whether this PRE is in use. Select it again.");
+        const auto exact = juce::String::fromUTF8 (u8"このPREが使用中か確かめられませんでした。もう一度選んでください。");
+        observatory::View view (observatory::Role::post);
+        view.setVisible (true);
+        view.setSize (300, 200);
+        FeedbackStrip strip;
+        strip.setPresentationContext (view.presentationContext());
+        strip.setFeedback (notice);
+        const auto initial = view.statusStripBounds();
+        strip.setBounds (strip.boundsFor (initial));
+        require (strip.getBounds().getBottom() == initial.getBottom());
+        const auto room = strip.getLocalBounds().reduced (6, 0);
+        text_style::ShownTextLog actual;
+        const auto image = strip.createComponentSnapshot (strip.getLocalBounds());
+        require (image.isValid() && actual.texts().size() == 2
+                 && footer_notice::completePaint (actual, exact, room));
+    }
     for (const auto language : { i18n::Language::english, i18n::Language::japanese })
     {
         const i18n::ScopedLanguage scoped (language);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "HyphaCaptureHistoryPainter.h"
+#include "HyphaSessionPresentation.h"
 #include "kirin_hypha_navigation_snapshot_ffi.h"
 #include <cmath>
 #include <functional>
@@ -160,8 +161,10 @@ private:
     {
         haveSessionCoverage = packetFrameAvailable && coverage != nullptr
             && coverage->version == 2 && coverage->struct_size == sizeof (*coverage)
-            && coverage->session.generation == generation
-            && coverage->session.measurement_epoch == epoch;
+            && coverage->summary_status <= KIRIN_SESSION_SUMMARY_PENDING_TAIL
+            && session_presentation::covers (*coverage, packetFrame.meter);
+        // Pin what covers this frame now, including an admitted 10 ms tail.
+        // No later publication can fill a gap in the pinned evidence.
         sessionCoverage = haveSessionCoverage ? *coverage : KirinMeterSessionV2 {};
     }
     void retainFrame (const KirinObservatoryFrame* frame, std::uint64_t historyCutoff)

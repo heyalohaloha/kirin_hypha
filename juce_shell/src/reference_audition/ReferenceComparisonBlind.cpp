@@ -44,11 +44,11 @@ bool ReferenceComparisonController::beginBlindGuard()
 // VERSION BLIND の終わり（END でも、ほかの終わり方でも）。試験は終わりなので A はすぐ観測へ戻す（V の画面・B と C の
 // A の値・AUTO）。ほかの Blind との排他は、V がまだ出力を持っていれば（A へ戻す途中）返し終えたとき（admit）に解く：
 // その前に解くと、V が鳴っているあいだにほかの Blind が始まる。何度呼んでも同じ。
-void ReferenceComparisonController::finishVersionBlindSession()
+void ReferenceComparisonController::finishVersionBlindSession (bool failedStartWithNormalV)
 {
     const juce::ScopedLock lock (gateLock);
     aInputPaused = false;
-    if ((gateOwners & 2) == 0) releaseVersionBlindGuard();
+    if ((gateOwners & 2) == 0 || failedStartWithNormalV) releaseVersionBlindGuard();
     blindSessionOpen.store (blindGuardOwned, std::memory_order_release);
     refreshObservation();
 }

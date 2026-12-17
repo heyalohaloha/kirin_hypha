@@ -2,6 +2,7 @@
 
 #include <array>
 #include <complex>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -9,6 +10,9 @@
 
 namespace hypha::reference_audition
 {
+// C's balance comparison already treats the display floor as unavailable.
+inline bool hasCheckBalanceLevel (double db) noexcept { return std::isfinite (db) && db > -200.0; }
+
 // A（ライブの入力）を、Kirin OS が参照曲の Cue に残す値（kirin_hypha_reference_ranges の
 // spectrum と balance_millidbfs）と同じ定義で測る。定義が違うまま重ねると見かけの差になる（白色雑音で
 // 高域が 4〜5 dB ずれる）ので、Kirin OS のコードは使わず、公開されている式だけを揃えて独立に計算する。
@@ -46,6 +50,7 @@ public:
     // interleaved の frames × channels（configure と同じ ch 数）。100 ms がたまるたびに 1 フレームを足す。
     void push (const float* interleaved, int frames) noexcept;
     int framesHeld() const noexcept { return held; }
+    int pendingSamples() const noexcept { return pendingCount; }
     // 直近 wantedFrames フレーム（足りなければあるだけ）の要約。1 フレームも無ければ空。
     std::shared_ptr<const KirinSpectrumWindow> window (int wantedFrames) const;
     // 試験用：最後に足したフレームの 64 帯域（dBFS）と 4 帯域 Balance（dBFS）。

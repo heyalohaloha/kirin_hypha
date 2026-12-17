@@ -4,6 +4,8 @@
 #include "FooterNoticeContractChecks.h"
 #include "../src/HyphaComparisonNotices.h"
 #include "../src/HyphaFooterNoticeFont.h"
+#include "../src/HyphaCheckMenuChoice.h"
+#include "RefBadgeWidthContract.h"
 
 namespace hypha::tests::readability_fixes
 {
@@ -19,6 +21,21 @@ inline void save (const juce::Image& image, const juce::String& name)
 }
 inline void verify()
 {
+    verifyRefBadgeWidth (visual_readability::require);
+    using Choice = reference_ui::CheckMenuChoice;
+    reference_audition::Snapshot listed;
+    listed.presetId = "set-a"; listed.checkId = "check-a"; listed.candidateId = "song-a";
+    listed.selectionGeneration = 9; listed.manifestRevision = 4;
+    listed.candidates.push_back ({ "song-a", "Synthetic track" });
+    const Choice opened (listed);
+    auto current = listed;
+    visual_readability::require (opened.inspect (&current) == Choice::Result::current, "listed Check remains selectable");
+    current.candidates = {{ "song-b", "Other synthetic track" }};
+    visual_readability::require (opened.inspect (&current) == Choice::Result::missing, "removed Check is not accepted");
+    current = listed; ++current.manifestRevision;
+    visual_readability::require (opened.inspect (&current) == Choice::Result::changed, "a refreshed list does not retarget an open menu");
+    current = listed; ++current.selectionGeneration;
+    visual_readability::require (opened.inspect (&current) == Choice::Result::changed, "a refreshed selection cannot reuse an old click");
     int images = 0, failures = 0;
     // Only the explicitly requested pre-change capture skips new wording. CI checks it by default.
     const bool candidate = juce::SystemStats::getEnvironmentVariable ("KIRIN_HYPHA_READABILITY_FIXES_BASELINE", {}) != "1";

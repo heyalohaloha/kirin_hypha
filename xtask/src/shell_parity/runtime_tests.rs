@@ -135,7 +135,12 @@
         );
         let clock = cpp_body(PLUGIN_PROCESSOR_CLOCK_CPP,
                              "KirinHyphaProcessorBase::readHostProcessClock");
-        assert!(body.contains("= readHostProcessClock();"));
+        // B-11157: the f32 callback reuses the clock the f64 product callback already read for the
+        // same block, otherwise it reads the host clock itself.
+        assert!(
+            body.contains("= readHostProcessClock();")
+                || body.contains("? *signalDoubleClock : readHostProcessClock();")
+        );
         assert!(clock.contains(
             "wrapperType == juce::AudioProcessor::wrapperType_AudioUnit\n                    && hypha::clock_source_contract::audioUnitV2UsesRenderTimeline ("
         ));
@@ -167,23 +172,28 @@
 
     #[test]
     fn juce_prealloc_absorbs_large_offline_blocks_without_audio_thread_realloc() {
+        let geometry = include_str!("../../../juce_shell/src/HyphaHostBlockGeometry.h");
         assert!(
-            PLUGIN_PROCESSOR_CPP.contains("constexpr int kOversizeHeadroomFrames = 262144;"),
+            geometry.contains("constexpr int kOversizeHeadroomFrames = 262144;")
+                && geometry.contains(
+                    "return declaredFrames > kOversizeHeadroomFrames ? declaredFrames : kOversizeHeadroomFrames;"
+                ),
             "JUCE shell should absorb large offline-render blocks before falling back to oversized_drop"
         );
 
         let prepare = cpp_body(PLUGIN_PROCESSOR_CPP, "void KirinHyphaProcessorBase::prepareToPlay");
+        assert!(prepare.contains("prepareEngineForHost (sampleRate, samplesPerBlock);"));
+        let engine = cpp_body(PLUGIN_PROCESSOR_CPP, "void KirinHyphaProcessorBase::prepareEngineForHost");
         assert!(
-            prepare.contains("interleaveScratch.assign")
-                && prepare.contains("kOversizeHeadroomFrames")
-                && prepare.contains("scratchCapacitySamples = interleaveScratch.size();"),
+            engine.contains("maxFrames = hypha::preparedHostBlockFrames (samplesPerBlock);")
+                && engine.contains("interleaveScratch.assign ((size_t) maxFrames")
+                && engine.contains("scratchCapacitySamples = interleaveScratch.size();"),
             "offline block scratch must be allocated once in prepareToPlay, not on the audio thread"
         );
 
-        let process = between(
-            PLUGIN_PROCESSOR_CPP,
+        let process = cpp_body(
+            include_str!("../../../juce_shell/src/ProcessorAudioCallback.h"),
             "void KirinHyphaProcessorBase::processBlock",
-            "juce::AudioProcessorEditor* KirinHyphaProcessorBase::createEditor",
         );
         assert!(process.contains("feedMeasurementInput (buffer,"));
         let process = process.to_string()
@@ -330,10 +340,15 @@
         let watch = watch.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
             watch.contains("Top-level **FREQ** shows signed POST − PRE spectrum")
-                && watch.contains("Under **TIME**, DRUM, SHARP and LIVE")
+                && watch.contains("Under **TIME**, TRACK and 2MIX each offer **HISTORY / RUN / SHARP / LIVE**")
+                && !watch.contains("**TIME**, DRUM")
                 && watch.contains("Only the visible optional analyzer runs")
-                && watch.contains("two POST instances may own slots")
-                && watch.contains("a third identifies the owners and waits"),
+                // ANALYSIS_SLOT_COUNT (crates/kirin_measure/src/analysis_lease.rs) is 8.
+                && watch.contains("up to eight can run at once")
+                && watch.contains("When all eight slots are busy, the next view shows ANALYSIS IN USE")
+                && watch.contains("starts by itself once a slot frees")
+                && !watch.contains("a third identifies the owners")
+                && !watch.contains("two POST instances may own slots"),
             "manual Watch mode must connect its grid description to the current FREQ/TIME analysis routes"
         );
     }
@@ -391,4 +406,23 @@
                 "manual Perceptual Delta contract missing {required_fact}"
             );
         }
+    }
+
+    #[test]
+    fn juce_release_resources_keeps_engine_alive_without_stop_authority() {
+        let body = between(
+            PLUGIN_PROCESSOR_CPP,
+            "void KirinHyphaProcessorBase::releaseResources()",
+            "bool KirinHyphaProcessorBase::isBusesLayoutSupported",
+        );
+
+        assert!(
+            !body.contains("kirin_hypha_destroy"),
+            "releaseResources can be called around offline bounce and must not destroy the engine"
+        );
+        assert!(
+            !body.contains("stopPair()") && !body.contains("kirin_hypha_stop"),
+            "releaseResources is host lifecycle, not Record Stop authority"
+        );
+        assert!(body.contains("offline bounce/freeze"));
     }

@@ -1,5 +1,7 @@
 #include "ReferenceControllerTestAccess.h"
 #include "../src/reference_audition/ReferenceTestCommitObserver.h"
+#include <array>
+#include <memory>
 #include <mutex>
 #include "../src/reference_audition/ReferenceComparisonController.h"
 #include "reference_whole_song_fixture.h"
@@ -58,11 +60,28 @@ void testReferenceVisual (const juce::File& sandbox)
         });
     };
     require (wait ([] (const auto& state) { return !state.observing; }), "hidden view starts without an analysis owner");
-    auto* owner1 = kirin_reference_visual_admission_create(); auto* owner2 = kirin_reference_visual_admission_create();
-    require (kirin_reference_visual_admission_set (owner1, true) && kirin_reference_visual_admission_set (owner2, true), "two analysis owners available");
+    // The native product contract is eight physical analysis owners. Positively fill all
+    // eight and reject a ninth instead of discovering capacity by failed allocation.
+    constexpr std::size_t expectedAnalysisSlots = 8;
+    struct DropVisualOwner
+    {
+        void operator() (KirinReferenceVisualAdmission* owner) const noexcept
+        { kirin_reference_visual_admission_drop (owner); }
+    };
+    using VisualOwner = std::unique_ptr<KirinReferenceVisualAdmission, DropVisualOwner>;
+    std::array<VisualOwner, expectedAnalysisSlots> externalOwners;
+    for (auto& owner : externalOwners)
+    {
+        owner.reset (kirin_reference_visual_admission_create());
+        require (owner && kirin_reference_visual_admission_set (owner.get(), true),
+                 "every contracted physical analysis slot is available");
+    }
+    auto* releasedOwner = externalOwners.back().get();
     observation.setPresented (true); juce::Thread::sleep (150);
-    require (observation.snapshot() && !observation.snapshot()->observing, "third observation may not create a hidden analysis slot");
-    kirin_reference_visual_admission_set (owner2, false);
+    require (observation.snapshot() && !observation.snapshot()->observing,
+             "a ninth observation may not create a hidden analysis slot");
+    require (kirin_reference_visual_admission_set (releasedOwner, false),
+             "return exactly one physical owner for the observation");
     require (wait ([] (const auto& state) { return state.observing; }), "view uses the released analysis slot");
     const auto previousPass = observation.snapshot()->pass;
     observation.pauseAdmission();
@@ -71,9 +90,9 @@ void testReferenceVisual (const juce::File& sandbox)
     require(bool(audition),"audition shares the same concrete engine owner");
     observation.resumeObservation();
     require (wait ([&] (const auto& state) { return state.observing && state.pass > previousPass; }), "observation can share admitted audition work");
-    auto* excess = kirin_reference_visual_admission_create();
-    require (!kirin_reference_visual_admission_set (excess, true), "borrowed observation still permits only two total owners");
-    kirin_reference_visual_admission_drop (excess);
+    const VisualOwner excess (kirin_reference_visual_admission_create());
+    require (excess && !kirin_reference_visual_admission_set (excess.get(), true),
+             "borrowed observation and audition occupy one slot and a ninth owner is still refused");
     juce::AudioBuffer<float> input (2, 4800);
     const auto feed = [&] (int bin) {
         for (int c = 0; c < 2; ++c) input.copyFrom (c, 0, fixture.audio, c, bin * 4800, 4800);
@@ -191,12 +210,12 @@ void testReferenceVisual (const juce::File& sandbox)
     audition.reset();
     const auto before = juce::Time::getMillisecondCounterHiRes(); observation.pauseAdmission();
     require (juce::Time::getMillisecondCounterHiRes()-before < 100, "admission release never waits behind blocked source work");
-    require(!kirin_reference_visual_admission_set(owner2,true),"retiring source job still owns its physical slot after demand cancellation");
+    require(!kirin_reference_visual_admission_set(releasedOwner,true),"retiring source job still owns its physical slot after demand cancellation");
     observation.resumeObservation(); observation.setPresented (false); blockBinding = false;
-    bool retired=false; hypha::tests::reference_control::await ([&] { retired=kirin_reference_visual_admission_set(owner2,true); return retired; });
+    bool retired=false; hypha::tests::reference_control::await ([&] { retired=kirin_reference_visual_admission_set(releasedOwner,true); return retired; });
     require(retired,"physical slot becomes available only after the delayed job returns");
     audition.reset();
-    kirin_reference_visual_admission_drop (owner1); kirin_reference_visual_admission_drop (owner2);
+    for (auto& owner : externalOwners) owner.reset();
     // The display converter is the very same implementation used by audible pages.
     juce::AudioFormatManager formats; formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));

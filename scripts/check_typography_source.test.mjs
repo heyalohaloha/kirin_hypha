@@ -16,6 +16,15 @@ test('typed multiline font calls and non-compressing labels pass', () => {
   assert.deepEqual(findTypographyViolations(source), []);
 });
 
+test('minimum size and exact glyph use the contracted font factories', () => {
+  assert.deepEqual(findTypographyViolations(`
+    g.setFont (minimumLabelFont (context, typography::TextRole::axis, typography::Composition::visualization));
+    g.setFont (minimumLabelFont (monoFont (context, typography::TextRole::axis, typography::Composition::visualization), 12.0f));
+    g.setFont (symbolFontLike (numberFont, boundCodepoint));
+  `), []);
+  assert.match(findTypographyViolations('g.setFont (minimumLabelFont (context));')[0]?.reason ?? '', /requires presentation context/);
+});
+
 test('comments and strings do not create false positives', () => {
   const source = `
     // monoFont (8.0f)

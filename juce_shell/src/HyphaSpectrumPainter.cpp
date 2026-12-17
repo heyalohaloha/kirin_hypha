@@ -346,11 +346,14 @@ void paintAbsoluteHistory (juce::Graphics& g,
 {
     KIRIN_FREQ_SCOPE(profileHistory, history_total);
     if (plot.isEmpty()) return;
+    bool useFlatHistory = false;
     if (cache != nullptr && cache->enabled && history.size() >= 2 && plot.getWidth() >= spectrum_terrain::minimumPlotWidth)
     {
-        cache->paintRaster (g, plot, history.revision(), settings, [&] (juce::Image& image, float dpi)
-        { KIRIN_FREQ_SCOPE(profileRaster, history_raster_render_callback); spectrum_terrain::renderLevelLandscape (image, dpi, plot, history, settings, minimumHz, maximumHz); });
-        return;
+        if (cache->paintRaster (g, plot, history.revision(), settings, [&] (juce::Image& image, float dpi)
+            { KIRIN_FREQ_SCOPE(profileRaster, history_raster_render_callback); return spectrum_terrain::renderLevelLandscape (image, dpi, plot, history, settings, minimumHz, maximumHz); }))
+            return;
+        cache = nullptr;
+        useFlatHistory = true; // Don't attempt the same raster size again in this paint.
     }
     if (cache != nullptr)
     {
@@ -359,7 +362,8 @@ void paintAbsoluteHistory (juce::Graphics& g,
         return;
     }
     const auto brightness = settings.brightness();
-    if (! history.empty() && ! spectrum_terrain::paintLevelLandscape (g, plot, history, settings, minimumHz, maximumHz))
+    if (! history.empty() && (useFlatHistory
+        || ! spectrum_terrain::paintLevelLandscape (g, plot, history, settings, minimumHz, maximumHz)))
     {
         // One blit at the measured resolution: a column per band, a row per 1/180 of the six
         // seconds. The 64 x 40 cell grid this replaced kept one frame per row, so 140 of 180

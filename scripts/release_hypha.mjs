@@ -58,7 +58,7 @@ Release, EN/JA HP links, standard staged Vercel deployment, public download read
   --reconcile-retained FILE  Map changed failure evidence to its retained original (plan only)
   --reconcile-apply FILE --plan-sha256 SHA  Explicitly apply a matching reverified plan
   --hp-root DIR             Existing HP main checkout (must be clean/current before publish)
-  --ls-state FILE           Existing private LS product-target state
+  --ls-state FILE           Existing private LS product-target state (omit when LS is not used)
   --notes FILE              Reviewed public release notes
   --publication-input FILE  Reviewed bilingual public notice JSON
   --bind-publication FILE   Bind corrected wording before publication starts

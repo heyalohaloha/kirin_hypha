@@ -29,7 +29,7 @@ use nih_plug_egui::{
     egui::{self, Grid, Key, Label, RichText, Sense, Stroke, TextEdit, TextStyle, Vec2},
     EguiState,
 };
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::Duration;
 
@@ -67,7 +67,7 @@ fn name_edit_active(ui: &egui::Ui) -> bool {
 pub struct PreEditorState {
     pub measure: Arc<Mutex<MeasureResult>>,
     pub measure_alive: Arc<AtomicBool>,
-    pub signal_state: Arc<AtomicU8>,
+    pub signal_state: Arc<kirin_measure::SignalStateWord>,
     /// Record モード中か（サブ2 でボタン操作から設定）
     pub recording: Arc<AtomicBool>,
     /// Record 信号が ACK 済か（PRE は常に true と見なしてよい）
@@ -118,7 +118,7 @@ impl PreEditorState {
     fn new(
         measure: Arc<Mutex<MeasureResult>>,
         measure_alive: Arc<AtomicBool>,
-        signal_state: Arc<AtomicU8>,
+        signal_state: Arc<kirin_measure::SignalStateWord>,
         recording: Arc<AtomicBool>,
         record_acknowledged: Arc<AtomicBool>,
         preset_available: Arc<AtomicBool>,
@@ -160,7 +160,7 @@ pub fn create_pre_editor(
     egui_state: Arc<EguiState>,
     measure: Arc<Mutex<MeasureResult>>,
     measure_alive: Arc<AtomicBool>,
-    signal_state: Arc<AtomicU8>,
+    signal_state: Arc<kirin_measure::SignalStateWord>,
     recording: Arc<AtomicBool>,
     record_acknowledged: Arc<AtomicBool>,
     preset_available: Arc<AtomicBool>,

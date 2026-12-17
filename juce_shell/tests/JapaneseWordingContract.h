@@ -12,11 +12,32 @@ namespace hypha::tests
 inline void verifyJapaneseWording()
 {
     const char* const cases[][2] {
+        { "A SPAN", u8"Aの区間" },
+        { "RESET A SPAN", u8"Aの区間リセット" },
+        { "A span: 10 s", u8"Aの区間：10 s" },
+        { "Loaded v1.2.3", u8"読み込んだバージョン：v1.2.3" },
+        { "AUTO at TP ceiling: A 2.0 dB quieter", u8"TPの上限まで合わせました：Aの音量がまだ2.0 dB小さい" },
+        { "AUTO at 24 dB: A 2.0 dB quieter", u8"AUTOの上限（24 dB）：Aの音量がまだ2.0 dB小さい" },
+        { "AUTO at 24 dB: A 2.0 dB louder", u8"AUTOの上限（24 dB）：Aの音量がまだ2.0 dB大きい" },
+        { "AUTO 6 dB from MATCH: A 2.0 dB quieter", u8"AUTOの上限（MATCHから6 dB）：Aの音量がまだ2.0 dB小さい" },
+        { "AUTO 6 dB from MATCH: A 2.0 dB louder", u8"AUTOの上限（MATCHから6 dB）：Aの音量がまだ2.0 dB大きい" },
+        { "AUTO at TP ceiling: PRE 2.0 dB quieter", u8"TP上限まで調整：PRE音量はまだ2.0 dB小さい" },
+        { "AUTO at 24 dB: PRE 2.0 dB quieter", u8"AUTO上限24 dB：PRE音量はまだ2.0 dB小さい" },
+        { "AUTO at 24 dB: PRE 2.0 dB louder", u8"AUTO上限24 dB：PRE音量はまだ2.0 dB大きい" },
+        { "AUTO 6 dB from MATCH: PRE 2.0 dB quieter", u8"MATCH比6 dB上限：PRE音量はまだ2.0 dB小さい" },
+        { "AUTO 6 dB from MATCH: PRE 2.0 dB louder", u8"MATCH比6 dB上限：PRE音量はまだ2.0 dB大きい" },
         { "B: Reference song / C: Check source / V: another Version of this song",
           u8"B：Referenceの曲 ／ C：Checkの音源 ／ V：この曲の別Version" },
+        { "CHOOSE ANOTHER VERSION", u8"別のVersionを選ぶ" },
+        { "CHECK THE VERSION, THEN PRESS V", u8"Versionを確認してVを押す" },
+        { "PLAY A, THEN PRESS V", u8"Aを再生してVを押す" },
+        { "MOVE INSIDE VERSION, THEN PRESS V", u8"Versionの中へ移してVを押してください" },
+        { "PRESS V", u8"Vを押す" }, // Compact one-line status, not the full recovery instruction.
+        { "A STAYS AT -4.2 dB", u8"Aは-4.2 dBのままです" },
+        { "C LIMIT +3.3 dB / 5.8 dB BELOW A", u8"C上限+3.3 dB ／ Aより5.8 dB小さい" },
+        { "LOWER A 4.3 dB TO LISTEN", u8"Aを4.3 dB下げて聴く" },
         { "A stays live until ready. Press A to cancel.",
           u8"準備が整うまで音はAのままです。Aを押すと取り消せます。" },
-        { "V opened at 300%. Press V to listen.", u8"Vを300%で開きました。Vを押すと試聴します。" },
         { "A was not lowered. Press the role again.",
           u8"Aは下げていません。もう一度同じボタンを押してください。" },
         { "KIRIN OS CANNOT FIND THE FILE / RETRY IN KIRIN OS",
@@ -32,32 +53,32 @@ inline void verifyJapaneseWording()
         { "Checks of this CHECK SET from Kirin OS. Choosing one keeps the song.",
           u8"Kirin OSから届いたCHECK セットのCheckの一覧。曲はそのままCheckを替えます。" },
         { "Balance: A over the chosen window, the chosen song or target, and the set's range, at B's level.",
-          u8"Balance：選んだ窓のA、選んだ曲か目標、セットの範囲。Bは鳴らす音量で並べます。" },
+          u8"Balance：選んだ区間のA、選んだ曲か目標、セットの範囲。Bは鳴らす音量で並べます。" },
         { "MEASURING", u8"計測中" },
-        { "FORMAT HELD / STOP KEEP", u8"構成変更を保留 ／ Keepを停止" },
+        { "FORMAT HELD / STOP KEEP", u8"Keepを止めて音声形式を変更" },
         { "SLOWER 2 ms", u8"2 ms遅い" },
         { "ATTACK 2 ms FASTER", u8"立ち上がりが2 ms速い" },
         { "Next hit", u8"次の打音" },
         { "Waiting for publication", u8"結果の反映待ち" },
-        { "Within RES", u8"RES内" },
+        { "Within RES", u8"測れる細かさの範囲内" },
         { "Mean in dB; identical participants for PRE and POST. Set changes break lines and fill.",
           u8"dBで平均。PREとPOSTは同じ打音の組。組が変わる所で線と塗りを切ります。" },
-        { "First 30 ms RMS minus body RMS.", u8"First 30 ms RMS minus body RMS." },
-        { "POST arrival minus PRE arrival in this band.", u8"POST arrival minus PRE arrival in this band." },
+        { "First 30 ms RMS minus body RMS.", u8"最初の30 msのRMS − その後のRMS。" },
+        { "POST arrival minus PRE arrival in this band.", u8"この帯域でPOSTが届いた時刻 − PREが届いた時刻。" },
         { "Work cannot preserve this observation; save the local PNG instead",
-          u8"この計測値はWorkに保存できません。ローカルPNGを保存してください" },
+          u8"この計測値はKirin OSのWorkに保存できません。PNGで保存してください" },
         { "PRE timing is not confirmed", u8"PREとPOSTのタイミングを確かめられません" },
         { "The PRE loop occurrence is not verified", u8"PREがループの何周目か確かめられていません" },
         { "Checking loop timing; POST plays", u8"ループのタイミングを確認中（今はPOST）" },
         { "Sources revealed; keep comparing", u8"答えを表示しました。そのまま比較できます" },
         { "Reveal the sources without an answer", u8"回答せずに答えを表示します" },
         { "The previous capture is still releasing its resources.",
-          u8"前の取り込みの終了処理が終わっていません。" },
+          u8"前の取り込みを終えている途中です。少しお待ちください。" },
         { "The comparison ownership changed.", u8"出力が別の試聴に移りました。" },
         { "Keep setup failed. Select PRE again.",
           u8"Keepの準備失敗。PREを選び直してください。" },
         { "Capture attached to Work", u8"画像をWorkに添付しました" },
-        { "PRE is multi-mono: insert it as stereo", u8"PREがMulti-monoです。Stereoで挿してください" },
+        { "PRE is multi-mono: insert it as stereo", u8"PREはマルチモノです。ステレオで挿してください" },
         { "Hypha v1.2.3 available; open PRE / POST for downloads",
           u8"Hypha v1.2.3があります。PRE／POSTメニューで入手できます" },
         { "HELD", u8"HOLD中" },
@@ -75,6 +96,27 @@ inline void verifyJapaneseWording()
             valid = false;
         }
     }
+    // Scan every rendered Japanese catalog entry, not comments or persisted keys.
+    // Playback-view tracking still follows the playhead; it is not level matching.
+    for (const auto& section : i18n::catalog::sections())
+        for (std::size_t index = 0; index < section.count; ++index)
+        {
+            const auto& entry = section.entries[index];
+            const auto english = juce::String::fromUTF8 (entry.english);
+            const auto japanese = juce::String::fromUTF8 (entry.japanese);
+            const bool oldName = japanese.containsIgnoreCase ("preset")
+                || japanese.contains (juce::String::fromUTF8 (u8"参照"))
+                || japanese.contains (juce::String::fromUTF8 (u8"Aの窓"));
+            const bool oldLevel = japanese.contains (juce::String::fromUTF8 (u8"追従"))
+                && ! english.containsIgnoreCase ("Home follows");
+            const bool oldFollow = english.containsIgnoreCase ("FOLLOW A")
+                && japanese.contains (juce::String::fromUTF8 (u8"同期"));
+            if (oldName || oldLevel || oldFollow)
+            {
+                std::cerr << "Superseded Japanese wording: " << english << " -> " << japanese << '\n';
+                valid = false;
+            }
+        }
     // All fixed toasts keep their full UTF-8 text in the engine's 128-byte buffer.
     const auto notices = i18n::catalog::noticeSection();
     for (std::size_t index = 0; index < notices.count; ++index)

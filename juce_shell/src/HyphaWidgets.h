@@ -86,6 +86,7 @@ namespace hypha
         void setFallback (const juce::String& f)       { fallback = f; if (! editing) repaint(); }
         bool setSelectionPreview (const juce::String&, std::uint64_t generation);
         std::uint64_t paintedSelectionGeneration() const noexcept { return paintedPreview; }
+        void setDisplayName (const juce::String& observed); // Heading only; never edits the raw value.
         void setModelName (const juce::String& raw);   // edited value; repaints when not editing
                                                         // (named to avoid hiding juce::Component::setName)
         void setEditingEnabled (bool enabled);         // false -> click only calls onLocked (locked)
@@ -102,6 +103,7 @@ namespace hypha
             refreshTooltip();
         }
         bool isEditing() const                         { return editing; }
+        bool showsSelectionPreview (const juce::String& t) const { return selectionPreview == t; }
 
         void paint (juce::Graphics&) override;
         void mouseDown (const juce::MouseEvent&) override;
@@ -123,7 +125,7 @@ namespace hypha
         void commitEditing();
         void cancelEditing();
 
-        juce::String rawName, prefix, fallback, enabledTooltip, lockedTooltip, selectionPreview;
+        juce::String rawName, displayName, prefix, fallback, enabledTooltip, lockedTooltip, selectionPreview;
         std::uint64_t previewGeneration = 0, paintedPreview = 0;
         bool editing = false;
         bool editingEnabled = true;

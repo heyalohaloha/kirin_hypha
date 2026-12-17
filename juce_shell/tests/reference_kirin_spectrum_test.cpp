@@ -97,13 +97,13 @@ void testBalanceOverlay()
     check (ref::BalanceOverlay::read (unmarked).used, "an overlay saved without the mark counts as used");
 }
 
-// 図の窓（3 S・10 S・30 S・CUE・ALL）：新しいフレームから数え、足りなければあるだけで集計する。
+// 図の窓（3 s・10 s・30 s・CUE・ALL）：新しいフレームから数え、足りなければあるだけで集計する。
 void testDisplayWindows()
 {
     namespace ref = hypha::reference_audition;
-    check (ref::displayWindowBlocks (ref::AWindowChoice::seconds3, 450) == 30, "3 S is 30 frames");
-    check (ref::displayWindowBlocks (ref::AWindowChoice::seconds10, 450) == 100, "10 S is 100 frames");
-    check (ref::displayWindowBlocks (ref::AWindowChoice::seconds30, 450) == 300, "30 S is 300 frames");
+    check (ref::displayWindowBlocks (ref::AWindowChoice::seconds3, 450) == 30, "3 s is 30 frames");
+    check (ref::displayWindowBlocks (ref::AWindowChoice::seconds10, 450) == 100, "10 s is 100 frames");
+    check (ref::displayWindowBlocks (ref::AWindowChoice::seconds30, 450) == 300, "30 s is 300 frames");
     check (ref::displayWindowBlocks (ref::AWindowChoice::cue, 450) == 450, "CUE is the role's Cue length");
     // CUE は Cue の長さのまま。MATCH の窓の下限 10 秒は図に掛けない。上限はどちらも 10 分。
     check (ref::cueLengthBlocks (0, 48'000 * 5, 48'000) == 50 && ref::cueWindowBlocks (0, 48'000 * 5, 48'000) == 100,
@@ -153,7 +153,7 @@ void testDisplayWindows()
     feed (30, 0.05);  // 小さい 3 秒
     const auto band = static_cast<size_t> (std::lower_bound (meter.centersHz().begin(), meter.centersHz().end(), 1'000.0) - meter.centersHz().begin());
     const auto last3 = meter.window (30), last8 = meter.window (ref::aWindowMaximumBlocks);
-    check (last3 != nullptr && last3->frames == 30 && last3->wantedFrames == 30, "3 S sums the last 30 frames");
+    check (last3 != nullptr && last3->frames == 30 && last3->wantedFrames == 30, "3 s sums the last 30 frames");
     check (last8 != nullptr && last8->frames == 80, "a longer window sums what is held");
     check (std::abs (last8->medianDb[band] - last3->medianDb[band] - 20.0f) < 1.0f, "the short window leaves the loud part out");
     check (std::abs (last8->p10Db[band] - last3->medianDb[band]) < 1.0f, "the long window spans both parts");

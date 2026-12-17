@@ -5,6 +5,8 @@
 #include "../src/reference_audition/ReferenceVisualObservation.h"
 #include "../src/HyphaReferenceComparisonView.h"
 #include "../src/HyphaReferenceVersionPage.h"
+#include "../src/HyphaTextStyle.h"
+#include "../src/HyphaLanguage.h"
 #include <condition_variable>
 #include <mutex>
 #include <stdexcept>
@@ -124,6 +126,19 @@ try
         reference_ui::paintVersionSameSection (g, result.getBounds(), &timeline, "Tone", gain, {"spectrum_full"}, false, context);
         return result;
     };
+    for (const auto lang : { i18n::Language::english, i18n::Language::japanese })
+    {
+        const i18n::ScopedLanguage scoped (lang);
+        juce::Image result (juce::Image::ARGB, 900, 345, true); juce::Graphics g (result);
+        text_style::ShownTextLog labels;
+        reference_ui::paintVersionSameSection (g, result.getBounds(), &equivalent, "Tone", 0, {"spectrum_full"},
+                                              false, context, {}, false, "Mix 2");
+        const auto ja = lang == i18n::Language::japanese;
+        const auto band = hypha::i18n::tr ("Band level difference  A - V (dB)");
+        const auto plays = ja ? juce::String::fromUTF8 (u8"Vで鳴らす：Mix 2をAに合わせて") : juce::String ("V plays Mix 2 aligned to A");
+        check (labels.texts().contains (band) && labels.texts().contains (plays),
+               "V renders complete signed band identity and aligned playback summary in both locales");
+    }
     const auto actual = image (*measured, binding.gainDb), expected = image (equivalent, 0), unshifted = image (*measured, 0);
     int mismatch = 0, positive = 0;
     for (int y = 60; y < 230; ++y) for (int x = 20; x < 580; ++x)

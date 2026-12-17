@@ -214,7 +214,7 @@ pub fn discover_active_pre_dirs(kirin_root: &Path) -> Vec<PathBuf> {
     let now = SystemTime::now();
     let stale_threshold = Duration::from_secs(DISCOVERY_STALE_SECS);
 
-    let project_entries = match fs::read_dir(kirin_root) {
+    let project_entries = match crate::pair_commit_budget::read_dir(kirin_root) {
         Ok(e) => e,
         Err(_) => return Vec::new(),
     };
@@ -227,7 +227,7 @@ pub fn discover_active_pre_dirs(kirin_root: &Path) -> Vec<PathBuf> {
             continue;
         }
 
-        let instance_entries = match fs::read_dir(&project_dir) {
+        let instance_entries = match crate::pair_commit_budget::read_dir(&project_dir) {
             Ok(e) => e,
             Err(_) => continue,
         };

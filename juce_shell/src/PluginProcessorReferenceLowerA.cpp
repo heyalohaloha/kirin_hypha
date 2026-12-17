@@ -37,3 +37,12 @@ double KirinHyphaProcessorBase::referenceHeldAttenuationDb() const noexcept
     return 0.0;
    #endif
 }
+
+void KirinHyphaProcessorBase::cancelReferenceMediaReattach (const void* editor) noexcept
+{
+   #if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (referenceAuditionController) referenceAuditionController->cancelVersionMediaReattach (editor);
+   #else
+    juce::ignoreUnused (editor);
+   #endif
+}

@@ -155,6 +155,7 @@ test('README opens with current analysis, exact pairing, and supported Windows f
 
   assert.ok(designIndex > 0, 'README must keep the technical Design contract after the entrance');
   assert.doesNotMatch(entrance, /^#{1,3}\s+New in\s+\d+\.\d+/im);
+  assert.doesNotMatch(entrance, /\bDRUM\b/, 'the 1.1.60 entrance does not advertise the retired page');
   for (const name of ['vu.jpg', 'tour.gif', 'level.jpg', 'blind.jpg', 'ref_c.jpg', 'listen.jpg', 'freq.jpg']) {
     assert.match(entrance, new RegExp(`docs/media/readme/${name.replace('.', '\\.')}`));
   }
@@ -183,11 +184,11 @@ test('README states the product facts first and links every manual page', () => 
   for (const row of [
     /\| Price \| Free \|/,
     /\| License \| GPLv3 /,
-    /\| Latest version \| \d+\.\d+\.\d+ /,
+    /\| Latest release \| \[See the version and its release notes\]\(https:\/\/github\.com\/heyalohaloha\/kirin_hypha\/releases\/latest\) \|/,
     /\| macOS \| macOS 12 or later, Universal \(Apple Silicon and Intel\): AU, VST3 and AAX Native/,
     /\| Windows \| Windows 10 or 11, x64: VST3 and AAX Native/,
     /\| DAWs \| /,
-    /\| Kirin OS \| Not required\./,
+    /\| Kirin OS \| Not required for Watch or local comparison\. Reference needs a Kirin OS license /,
   ]) assert.match(facts, row);
   assert.match(facts, /PRE Kirin Hypha {2}→ {2}your processors {2}→ {2}POST Kirin Hypha/);
 
@@ -228,18 +229,23 @@ test('README and docs/manual links and anchors resolve', () => {
   ]);
 });
 
-test('README names one release version wherever it states the current release', () => {
+test('README points to published Latest without asserting a pending source version is available', () => {
   const readme = fs.readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
-  const found = [
-    /Download (\d+\.\d+\.\d+)<\/b>/g,
-    /\| Latest version \| (\d+\.\d+\.\d+) /g,
-    /Hypha (\d+\.\d+\.\d+) is available/g,
-    /releases\/(?:download|tag)\/v(\d+\.\d+\.\d+)/g,
-    /Kirin-Hypha-(\d+\.\d+\.\d+)-(?:macOS|Windows)/g,
-    /Update information in (\d+\.\d+\.\d+)/g,
-  ].map((pattern) => [...readme.matchAll(pattern)].map((match) => match[1]));
-  for (const versions of found) assert.ok(versions.length > 0, 'each release statement is present');
-  assert.equal(new Set(found.flat()).size, 1, `one version: ${[...new Set(found.flat())].join(', ')}`);
+  const publicSections = ['Download', 'Update information', '更新情報'].map(name => {
+    const heading = '## ' + name + '\n';
+    const start = readme.indexOf(heading);
+    assert.ok(start >= 0, 'missing heading: ' + name);
+    const rest = readme.slice(start + heading.length);
+    return rest.split(/\n## /, 1)[0];
+  });
+  for (const section of publicSections) {
+    assert.match(section, /\]\(https:\/\/github\.com\/heyalohaloha\/kirin_hypha\/releases\/latest\)/);
+    assert.doesNotMatch(section, /releases\/(?:download\/v|tag\/v|latest\/download\/)/);
+    assert.doesNotMatch(section, /Kirin-Hypha-\d+\.\d+\.\d+-(?:macOS|Windows)/);
+  }
+  assert.doesNotMatch(readme, /(?:Download|Update information in|Hypha) \d+\.\d+\.\d+(?:<\/b>| is available|\r?$)/m);
+  assert.match(publicSections[0], /included INSTALL\.txt identifies its version/);
+  assert.match(publicSections[0], /companion manifest and checksums to verify the ZIP and source commit/);
 });
 
 test('published release commit rewrites retain verifiable immutable provenance', () => {

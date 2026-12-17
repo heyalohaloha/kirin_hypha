@@ -1,14 +1,34 @@
 #include "ReferenceRuntimeV2Controller.h"
 #include "ReferenceRuntimeV2PlaybackIdentity.h"
 #include "ReferenceContentAlignment.h"
+#include "ReferencePendingAudition.h"
 #include "ReferenceCopyCorrespondence.h"
 #include <chrono>
 #include <cmath>
+#include <limits>
 namespace hypha::reference_audition
 {
     namespace {
         std::int64_t outputSample (std::int64_t sample, std::int64_t from, std::int64_t to)
         { return static_cast<std::int64_t> (std::llround (static_cast<long double> (sample) * to / from)); }
+
+        std::optional<std::int64_t> predictSourceStart (std::int64_t hostPosition,
+                                                        std::int64_t aStart, std::int64_t bStart,
+                                                        std::int64_t hostRate, std::int64_t sourceRate,
+                                                        std::int64_t sourceFrames) noexcept
+        {
+            if (hostRate <= 0 || sourceRate <= 0 || sourceFrames <= 0
+                || bStart < 0 || bStart >= sourceFrames
+                || (aStart > 0 && hostPosition < std::numeric_limits<std::int64_t>::min() + aStart)
+                || (aStart < 0 && hostPosition > std::numeric_limits<std::int64_t>::max() + aStart))
+                return {};
+            const auto delta = hostPosition - aStart;
+            const auto sourceDelta = std::round (static_cast<long double> (delta) * sourceRate / hostRate);
+            const auto begin = static_cast<long double> (-bStart);
+            const auto end = static_cast<long double> (sourceFrames - bStart);
+            if (sourceDelta < begin || sourceDelta >= end) return {};
+            return bStart + static_cast<std::int64_t> (sourceDelta);
+        }
     }
     void RuntimeV2Controller::retirePositionSearch()
     {
@@ -26,7 +46,7 @@ namespace hypha::reference_audition
         if (running.search.valid() && running.expected != expected) retirePositionSearch();  // 探している間に写像が替わった
         if (!running.search.valid())
         {
-            running.search = searchAlignment (capture, source, measurement, expected);
+            running.search = searchAlignment (capture, source, measurement, expected, chain_trace::VersionSearch::first);
             if (!running.search.valid()) return false;  // thread を作れない。次の周期にやり直す
             running.capture = capture; running.expected = expected; running.announced = false;
         }
@@ -81,11 +101,14 @@ namespace hypha::reference_audition
         if (nextBlindContextKey != blindContextKey)
         {
             retirePositionSearch();
-            if (blind.ongoing())
-                invalidateBlind();
-            blind.clear();
+            const bool reattaching = verifiedBlindReattach (candidate, *selectedSource, next.manifestRevision);
+            if (!reattaching)
+            {
+                if (blind.ongoing()) invalidateBlind();
+                blind.clear();
+                calibrationObservation.clear();
+            }
             blindPreparationKey.clear();
-            calibrationObservation.clear();
             blindContextKey = nextBlindContextKey;
         }
         // 探している途中の窓は結果が出るまで見続ける。シークの前の窓の結果は使わない。
@@ -103,7 +126,12 @@ namespace hypha::reference_audition
             blind.clear();
             blindPreparationKey.clear();
         }
-        if (blindIdentityMatches && capturedA != nullptr
+        // A verified source revision without full-source True Peak cannot be
+        // calibrated by waiting for another position-search window.
+        const bool missingVersionLevel = libraryVersion && (!selectedSource->measurementSummary
+            || !selectedSource->measurementSummary->maximumTruePeakDbtp
+            || !std::isfinite (*selectedSource->measurementSummary->maximumTruePeakDbtp));
+        if (!missingVersionLevel && blindIdentityMatches && capturedA != nullptr
             && nextBlindKey != blindPreparationKey)
         {
             bool searchWholeSong = false;
@@ -113,25 +141,46 @@ namespace hypha::reference_audition
                 if (libraryVersion && next.detailedMeasurement)
                 {
                     const auto previous = blind.snapshot();
-                    const auto predicted = previous.bStartSample + outputSample (
-                        capturedA->startSample - previous.aStartSample, hostRate, previous.bSampleRateHz);
+                    const auto predicted = previous.eligible
+                        ? predictSourceStart (capturedA->startSample, previous.aStartSample, previous.bStartSample,
+                                              hostRate, previous.bSampleRateHz, selectedSource->audio.totalSampleFrames)
+                        : std::nullopt;
+                    // Seeking outside the known B mapping cannot reuse it for
+                    // a following block. Withdraw it before a fresh whole-song search.
+                    if (previous.eligible && !predicted)
+                    {
+                        retirePositionSearch();
+                        if (blind.ongoing()) { invalidateBlind(); break; }
+                        failClosedToAFromAudioThread(); blind.clear(); calibrationObservation.clear();
+                        searchWholeSong = true; continue;
+                    }
                     RuntimeContentAlignment matched;
                     if (stagedPosition && !previous.eligible) matched = *staged->match;
                     else if (!finishPositionSearch (capturedA, selectedSource, next.detailedMeasurement,
-                                                    previous.eligible ? std::optional<std::int64_t> { predicted } : std::nullopt, matched))
+                                                    predicted, matched))
                     {
                         if (!previous.eligible) next.rejectionCode = positionSearch.reason;
                         break;
                     }
-                    if (sourceRepository.verifySourceRevision (*selectedSource).isNotEmpty()) break;
+                    const auto revisionFailure = sourceRepository.verifySourceRevision (*selectedSource);
+                    if (revisionFailure.isNotEmpty())
+                    {
+                        next.rejectionCode = revisionFailure;
+                        break;
+                    }
                     const bool mappingChanged = previous.eligible
                         && ((capturedA->cuePcmSha256 == previous.aCuePcmSha256 && capturedA->startSample != previous.aStartSample)
-                            || (matched.established && referenceAlignmentMoved (matched.sourceStartSample, predicted, previous.bSampleRateHz, hostRate))
+                            || (matched.established && predicted && referenceAlignmentMoved (matched.sourceStartSample, *predicted, previous.bSampleRateHz, hostRate))
                             || matched.reason == "reference_alignment_content_changed"
                             || matched.reason == "reference_alignment_timing_changed");
                     const bool calibrationChanged = previous.eligible && matched.established
                         && calibrationObservation.changed (*capturedA, matched.sourceStartSample, selectedSource->audio.sampleRateHz);
                     bool prepared = false;
+                    bool attemptedPreparation = false;
+                    const auto prepare = [&] {
+                        attemptedPreparation = true;
+                        return blind.prepareWholeSong (*capturedA, *selectedSource, matched);
+                    };
                     if (mappingChanged || calibrationChanged)
                     {
                         if (blind.ongoing()) invalidateBlind();
@@ -140,11 +189,11 @@ namespace hypha::reference_audition
                             failClosedToAFromAudioThread(); blind.clear(); calibrationObservation.clear();
                             // 違うと分かった写像では鳴らさない。曲の全体はすぐ裏で探す
                             if (mappingChanged) { searchWholeSong = true; continue; }
-                            if (matched.established) prepared = blind.prepareWholeSong (*capturedA, *selectedSource, matched);
+                            if (matched.established) prepared = prepare();
                         }
                     }
                     else if (matched.established && !previous.eligible && !blind.ongoing())
-                        prepared = blind.prepareWholeSong (*capturedA, *selectedSource, matched);
+                        prepared = prepare();
                     if (prepared || (matched.established && previous.eligible && !mappingChanged && !calibrationChanged))
                     {
                         calibrationObservation.remember (capturedA, matched.sourceStartSample, selectedSource->audio.sampleRateHz);
@@ -160,6 +209,12 @@ namespace hypha::reference_audition
                         blindPreparationKey = nextBlindKey;
                     positionSearch.reason = !previous.eligible && !matched.established ? matched.reason : juce::String {};
                     if (positionSearch.reason.isNotEmpty()) next.rejectionCode = positionSearch.reason;
+                    if (attemptedPreparation && !prepared)
+                    {
+                        next.rejectionCode = blind.snapshot().rejectionCode;
+                        if (next.rejectionCode.isEmpty())
+                            next.rejectionCode = "reference_version_preparing";
+                    }
                 }
                 else if (!libraryVersion)
                 {
@@ -209,6 +264,8 @@ namespace hypha::reference_audition
         }
         if (confirmedContinuity)
         {
+            if (verifiedBlindReattach (candidate, *selectedSource, next.manifestRevision))
+                blindReattachAlignment = *confirmedContinuity;
             const juce::ScopedLock mappingLock (mappingWriteLock);
             // These stamps confirm the existing anchors; they do not replace the
             // map or discard its plotted history. Anchor changes above own the seqlock.
@@ -220,8 +277,15 @@ namespace hypha::reference_audition
         const bool currentMap = !copyCorrespondence.load (std::memory_order_acquire)
             || contentMappingContinuity.load (std::memory_order_acquire) == aCapture.continuity();
         next.state = libraryVersion && !blindState.eligible && !blind.ongoing() ? RuntimeState::waiting : RuntimeState::ready;
-        if (next.state == RuntimeState::waiting && next.rejectionCode.isEmpty())
-            next.rejectionCode = "reference_alignment_waiting_for_content";
+        if (next.state == RuntimeState::waiting && missingVersionLevel)
+            next.rejectionCode = versionLevelUnavailable;
+        else if (next.state == RuntimeState::waiting && next.rejectionCode.isEmpty())
+        {
+            const auto& lastReason = blindState.rejectionCode;
+            next.rejectionCode = lastReason == "reference_blind_gain_unavailable"
+                || lastReason == "reference_blind_calibration_unavailable"
+                ? lastReason : juce::String ("reference_alignment_waiting_for_content");
+        }
         next.blindEligible = blindState.eligible && (blind.ongoing() || currentMap);
         next.blindLowerAApprovalRequired = blindState.lowerAApprovalRequired;
         next.blindRequiredAAttenuationDb = blindState.requiredAAttenuationDb;

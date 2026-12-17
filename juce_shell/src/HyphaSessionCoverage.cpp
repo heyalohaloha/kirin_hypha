@@ -5,13 +5,7 @@ namespace hypha::observatory
 {
 namespace
 {
-bool covers (const KirinMeterSessionV2& coverage, const KirinMeterSession& meter) noexcept
-{
-    const auto& session = coverage.session;
-    return session.generation == meter.generation
-        && session.measurement_epoch == meter.measurement_epoch
-        && session.active_frames >= meter.active_frames;
-}
+using session_presentation::covers;
 
 auto displayedSummary (const KirinMeterSession& meter) noexcept
 {
@@ -78,11 +72,12 @@ bool View::sessionSummaryPending() const noexcept
 juce::String View::sessionMaximumBoundText (const KirinMeterSession* displayed) const
 {
     const auto value = (displayed != nullptr ? *displayed : cumulativeMeterForDisplay()).max_true_peak;
-    if (! sessionSummaryPending() || ! std::isfinite (value)) return {};
-    auto lower = std::floor (value * 10.0) / 10.0;
+    if (! sessionSummaryPending() || ! std::isfinite (value) || value < -400.0 || value > 400.0) return {};
+    const auto tenths = std::floor (value * 10.0);
+    auto lower = tenths / 10.0;
+    if (lower > value) lower = (tenths - 1.0) / 10.0;  // FP rounding must not raise a lower bound
     if (std::fpclassify (lower) == FP_ZERO) lower = 0.0;
-    return juce::String::fromUTF8 (u8"≥ ")
-        + juce::String (lower, 1).replace ("-", juce::String::fromUTF8 (u8"−"));
+    return juce::String (lower, 1).replace ("-", juce::String::fromUTF8 (u8"−"));
 }
 juce::String View::sessionSummaryScope() const
 {
@@ -97,12 +92,16 @@ capture::PresentationStamp View::capturePresentationStamp() const noexcept
         return { timePresentation.available() ? timePresentation.packet().revision : 0,
                  timePresentation.revision(), analysisPage == analysis_navigation::Page::meters
                      || analysisPage == analysis_navigation::Page::attack };
-    if (selectedDomain == Domain::level && levelInspection.held()
-        && levelInspection.packetFrameAvailable)
+    if (selectedDomain == Domain::level && levelInspection.held())
+    {
+        if (! levelInspection.packetFrameAvailable)
+            return { levelInspection.snapshot.empty() ? 0 : levelInspection.snapshot.back().last_observed_frames,
+                     levelInspection.generation, false };
         return { levelInspection.packetFrame.meter.observed_frames,
                  levelInspection.packetFrame.meter.generation,
                  pendingSummary (levelInspection.packetFrame.meter,
                      levelInspection.haveSessionCoverage ? &levelInspection.sessionCoverage : nullptr) };
+    }
     return { frameAvailable ? observatoryFrame.meter.observed_frames : 0,
              frameAvailable ? observatoryFrame.meter.generation : 0,
              ! recordBodyActive() && sessionSummaryPending() };

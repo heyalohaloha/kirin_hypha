@@ -52,15 +52,11 @@ mod tests {
                 "void KirinHyphaProcessorBase::selectReferenceA",
             ),
             (
-                "bool KirinHyphaProcessorBase::startReferenceBlind",
-                "bool KirinHyphaProcessorBase::selectReferenceBlindStimulus",
+                "std::uint64_t KirinHyphaProcessorBase::requestReferenceBlind",
+                "KirinHyphaProcessorBase::referenceStartView",
             ),
             (
                 "bool KirinHyphaProcessorBase::selectReferenceBlindStimulus",
-                "bool KirinHyphaProcessorBase::approveReferenceBlindLowerA",
-            ),
-            (
-                "bool KirinHyphaProcessorBase::approveReferenceBlindLowerA",
                 "bool KirinHyphaProcessorBase::answerReferenceBlind",
             ),
             (
@@ -77,6 +73,14 @@ mod tests {
             assert!(action.contains("if (! licenseIsOs())"));
             assert!(action.contains("suspendAudition();"));
         }
+        let request = body(
+            REFERENCE,
+            "std::uint64_t KirinHyphaProcessorBase::requestReferenceBlind",
+            "KirinHyphaProcessorBase::referenceStartView",
+        );
+        let blind_rejection = body(request, "if (! licenseIsOs()) {", "}");
+        assert!(blind_rejection.contains("referenceAuditionController->suspendAudition();"));
+        assert!(blind_rejection.contains("return 0;"));
         assert!(EDITOR_OBSERVATORY.contains("observatoryView.setReferenceOwned (referenceOwned)"));
         assert!(!EDITOR_OBSERVATORY.contains("Domain::reference && ! processorRef.licenseIsOs()"));
         let reference = include_str!("../../juce_shell/src/PluginEditorReference.cpp");
@@ -128,6 +132,32 @@ mod tests {
         assert!(EDITOR_CAPTURE.contains("Attach to Work - Kirin OS required"));
         assert!(EDITOR_CAPTURE.contains("osOwned && guideAvailable"));
         assert!(EDITOR_CAPTURE.contains("chooseObservatoryCapture"));
+    }
+    #[test]
+    fn trial_entry_is_only_a_user_action_at_each_unowned_menu_item() {
+        let operations = include_str!("../../juce_shell/src/PluginEditorOperations.cpp");
+        let information = include_str!("../../juce_shell/src/PluginEditorInformation.cpp");
+        let contract = include_str!("../../juce_shell/src/HyphaUpdateContract.h");
+        assert_eq!(
+            operations
+                .matches("addOsTrialMenuItem (menu, osOwned,")
+                .count(),
+            3
+        );
+        assert_eq!(
+            EDITOR_CAPTURE
+                .matches("addOsTrialMenuItem (menu, osOwned,")
+                .count(),
+            2
+        );
+        assert!(operations.contains("if (handleOsTrialMenu (result)) return;"));
+        assert!(EDITOR_CAPTURE.contains("if (safeThis->handleOsTrialMenu (result)) return;"));
+        assert!(information.contains("osTrialMenuAvailable (osOwned, informationBlockedByBlind())"));
+        assert!(information.contains(
+            "osTrialMenuAvailable (processorRef.licenseIsOs(), informationBlockedByBlind())"
+        ));
+        assert!(contract.contains("https://kirinmastering.com/os?ref=hypha-plugin"));
+        assert!(contract.contains("https://kirinmastering.com/ja/os?ref=hypha-plugin"));
     }
     // Cover the path-owning production modules, independent of how a test includes or loads
     // processors (headers and dynamic plug-in modules must be isolated too).

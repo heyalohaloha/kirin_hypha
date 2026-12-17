@@ -375,17 +375,20 @@ void paint (juce::Graphics& g,
             && state.pairingLoopBlock == live_compare::LoopPairingBlock::auCycle)
             spectrum_painter::paintPostCurve (g, plot, scale, post, range, brightness, state.paths);
         // Stopped: the six seconds already measured stay, dimmed, under the status.
+        const bool held = ! state.signalActive || state.waitingForResume;
         if (state.channelMode != KIRIN_SPECTRUM_CHANNEL_LR
-            && state.absoluteObservation && ! state.midSideObservation && ! state.signalActive
+            && state.absoluteObservation && ! state.midSideObservation && held
             && state.absoluteHistory != nullptr && ! state.absoluteHistory->empty())
             stopped_history::paintDimmed (g, [&] {
                 spectrum_painter::paintAbsoluteHistory (g, plot, *state.absoluteHistory, state.backdrop, state.settings, minimumHz, maximumHz); });
         // Stopped with PEAK SLOW: the held line stays in the picture (its clock stands still).
-        if (state.absoluteObservation && ! state.midSideObservation && ! state.signalActive && state.haveSnapshot && state.settings.slowPeak())
+        if (state.absoluteObservation && ! state.midSideObservation && held && state.haveSnapshot && state.settings.slowPeak())
             spectrum_painter::post_body::stoppedPeak (g, plot, hold, range, scale, brightness, state.paths);
         const auto status = ! state.absoluteObservation && state.comparisonStatus.isNotEmpty()
                             ? state.comparisonStatus
                             : ! state.signalActive ? juce::String ("INACTIVE")
+                            : state.waitingForResume && state.snapshot.status == KIRIN_SPECTRUM_ACTIVE
+                                ? juce::String ("PREPARING ANALYSIS")
                             : ! state.absoluteObservation && ! state.haveSnapshot
                                 && state.pairingLoopBlock == live_compare::LoopPairingBlock::auCycle
                                 ? juce::String (pairing_loop_text::status (state.pairingLoopBlock)) : state.haveSnapshot

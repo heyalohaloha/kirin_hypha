@@ -14,6 +14,7 @@
 #include "../src/HyphaReferenceStages.h"
 #include "../src/HyphaTextStyle.h"
 #include "../src/HyphaTheme.h"
+#include <cmath>
 
 namespace hypha::tests
 {
@@ -46,10 +47,10 @@ inline void verifyReferenceStatusFits()
     {
         auto offer = base;
         offer.comparisonSlot = 3;
-        offer.bSelected = true; offer.audibleComparisonSlot = 3; offer.tracking = Tracking::following;
+        offer.bSelected = offer.audibleHeard = true; offer.audibleComparisonSlot = 3; offer.tracking = Tracking::following;
         offer.peakShortfallDb = 0.8;
         offer.action = { reference_ui::ActionKind::lowerAAndPlay, { 3, -0.8, "b-song", 1, 1 } };
-        offer.actionText = "LOWER A 0.8 DB";
+        offer.actionText = "LOWER A 0.8 dB";
         cases.push_back ({ "B approval", offer });
         offer.rangeShortfallDb = 4.0;
         cases.push_back ({ "B range limit with approval", offer });
@@ -58,7 +59,7 @@ inline void verifyReferenceStatusFits()
     {
         auto playing = base;
         playing.comparisonSlot = playing.audibleComparisonSlot = 3;
-        playing.bSelected = true;
+        playing.bSelected = playing.audibleHeard = true;
         playing.tracking = Tracking::following;
         playing.appliedGainDb = 0.0;
         playing.heldAttenuationDb = -0.8;  // 足元の RETURN +0.8 dB が言う
@@ -68,13 +69,13 @@ inline void verifyReferenceStatusFits()
     {
         auto version = base;
         version.comparisonSlot = version.audibleComparisonSlot = 1;
-        version.bSelected = true;
+        version.bSelected = version.audibleHeard = true;
         version.tracking = Tracking::following;
         version.appliedGainDb = 0.6;
         version.status = "BLIND NEEDS HEADROOM / A RETURNS +0.6 dB ON END";
         version.actionText = "LOWER A 0.6 dB & START";
         cases.push_back ({ "V following, Blind needs headroom", version });
-        version.bSelected = false;
+        version.bSelected = version.audibleHeard = false;
         cases.push_back ({ "V Blind needs headroom", version });
     }
     {
@@ -94,6 +95,7 @@ inline void verifyReferenceStatusFits()
         for (const int audible : { 0, 1 })
         {
             runtime.audibleComparisonSlot = version.audibleComparisonSlot = audible;
+            version.audibleHeard = audible == 1;
             reference_ui::runtime_view::setSourceSteps (version, runtime);
             require ((reference_ui::referenceStatusLine (version).text == "V plays Mix 3; positioning Mix 4") == (audible == 1),
                      "while V is heard, the line names the Version that plays and the one being positioned");
@@ -107,18 +109,20 @@ inline void verifyReferenceStatusFits()
         limited.rangeShortfallDb = 4.0;
         limited.status = "LOW DISK SPACE / REFERENCE AVAILABLE";
         const auto both = reference_ui::referenceStatusLine (limited).text;
-        require (both.startsWith ("V 4.0 DB UNDER A (FOLLOW LIMIT)  /  LOW DISK SPACE") && both.endsWith ("positioning Mix 4"),
+        require (both.startsWith ("V 4.0 dB UNDER A (LEVEL MATCH LIMIT)  /  LOW DISK SPACE") && both.endsWith ("positioning Mix 4"),
                  "a follow limit and a storage notice stay ahead of the Version switch line: " + both);
         cases.push_back ({ "V switch with follow limit and storage", limited });
         limited.rangeShortfallDb = 0.0; limited.peakShortfallDb = 0.8; limited.status = {};
-        require (reference_ui::referenceStatusLine (limited).text.startsWith ("0.8 DB UNDER A (PEAK LIMIT)  /  V plays"),
+        require (reference_ui::referenceStatusLine (limited).text.startsWith ("0.8 dB UNDER A (PEAK LIMIT)  /  V plays"),
                  "a peak limit stays ahead of the Version switch line");
         // V が選ばれていても、ページが足りず A が鳴っている間は「V が鳴る」と言わない（読み込みの案内のまま）。
         playing->auditionBuffered = false;
+        version.audibleHeard = false;
         reference_ui::runtime_view::setSourceSteps (version, runtime);
         require (version.versionPlaying.isEmpty() && ! reference_ui::referenceStatusLine (version).text.contains ("V plays"),
                  "while V's pages starve and A plays, the line does not say V plays");
         playing->auditionBuffered = true;
+        version.audibleHeard = true;
         runtime.selectedVersionId = "p/c/old";
         reference_ui::runtime_view::setSourceSteps (version, runtime);
         require (version.versionPlaying.isEmpty() && ! reference_ui::referenceStatusLine (version).text.contains ("positioning"),
@@ -129,7 +133,7 @@ inline void verifyReferenceStatusFits()
         {
             auto limited = base;
             limited.comparisonSlot = limited.audibleComparisonSlot = slot;
-            limited.bSelected = true; limited.tracking = Tracking::following;
+            limited.bSelected = limited.audibleHeard = true; limited.tracking = Tracking::following;
             limited.rangeShortfallDb = residual;
             cases.push_back ({ "following at range limit", limited });
         }
@@ -137,7 +141,7 @@ inline void verifyReferenceStatusFits()
         // 2026-11-11：B・C は鳴らしている区間とループを先に言う（最初の区切りが 300% の足元に入る）。
         auto section = base;
         section.comparisonSlot = section.audibleComparisonSlot = 2;
-        section.bSelected = true; section.tracking = Tracking::following;
+        section.bSelected = section.audibleHeard = true; section.tracking = Tracking::following;
         section.cuePart = reference_audition::CuePart::loudest; section.cueLoops = true;
         section.cueStartSeconds = 593.0; section.cueEndSeconds = 623.0;
         cases.push_back ({ "C plays its looped section", section });
@@ -154,7 +158,7 @@ inline void verifyReferenceStatusFits()
                                              : "C chorus loop while its level is matched", matching });
         }
         section.comparisonSlot = section.audibleComparisonSlot = 3;
-        section.songs = { { "s", "Song" } }; section.songId = "s"; section.referenceWraps = true;
+        section.songs = { { "s", "Song" } }; section.songId = section.audibleSongId = "s"; section.referenceWraps = true;
         section.songFacts.resize (1); section.songFacts[0].part = reference_audition::CuePart::chorus;
         section.songFacts[0].partStartSeconds = 173.0; section.songFacts[0].partEndSeconds = 187.0;
         section.rangeShortfallDb = 4.0;
@@ -217,6 +221,25 @@ inline void verifyReferenceStatusFits()
     }
     const auto readout = labelFont (context, typography::TextRole::readout, typography::Composition::information);
     const auto action = labelFont (context, typography::TextRole::action, typography::Composition::information);
+    {
+        const i18n::ScopedLanguage scoped (i18n::Language::japanese);
+        auto state = base;
+        state.comparisonSlot = 2;
+        state.checkStep = reference_ui::SourceStep::ready;
+        state.bSelected = false;
+        panel.setState (state);
+        const auto raw = reference_ui::referenceStatusLine (state).text;
+        const auto compact = text_style::shownText (raw);
+        const auto polite = juce::String::fromUTF8 (u8"Cを押してください");
+        require (raw.endsWith (" / PRESS C") && compact.endsWith (juce::String::fromUTF8 (u8"Cを押す")),
+                 "the synthetic C footer exercises the existing ready instruction");
+        const auto wide = panel.statusTextLayout (strip);
+        const auto tightWidth = juce::roundToInt (std::ceil (text_style::shownWidth (readout, compact)))
+                              + strip.getWidth() - wide.textArea.getWidth();
+        const auto tight = panel.statusTextLayout (strip.withWidth (tightWidth));
+        require (!wide.cut && wide.text.endsWith (polite) && !tight.cut && tight.text == compact,
+                 "C uses the polite instruction only if every status fact still fits");
+    }
     for (const auto language : { i18n::Language::english, i18n::Language::japanese })
     {
         const i18n::ScopedLanguage scoped (language);
@@ -233,15 +256,21 @@ inline void verifyReferenceStatusFits()
             require (first.isNotEmpty() && layout.text.startsWith (first)
                          && text_style::shownWidth (readout, first) <= static_cast<float> (layout.textArea.getWidth()),
                      "the footer status shows at least its first part whole at 300% (" + juce::String (item.name) + ", "
-                         + tag + "): " + shown);
+                         + tag + "): " + shown + " (first phrase width "
+                         + juce::String (text_style::shownWidth (readout, first), 1) + ", room "
+                         + juce::String (layout.textArea.getWidth()) + ")");
             require (text_style::shownWidth (readout, layout.text) <= static_cast<float> (layout.textArea.getWidth()),
                      "complete English and Japanese status segments fit the footer before painting (" + tag + "): " + layout.text);
             const auto count = [&] (const char* marks) { return layout.text.length() - layout.text.removeCharacters (juce::String::fromUTF8 (marks)).length(); };
             require (count (u8"(（") == count (u8")）"),
                      "the footer status is never cut inside brackets (" + juce::String (item.name) + ", " + tag + "): " + layout.text);
+            if (language == i18n::Language::japanese && juce::String (item.name) == "V following, Blind needs headroom")
+                require (layout.text.startsWith (juce::String::fromUTF8 (u8"V音量をAに合わせ中"))
+                             && shown.startsWith (juce::String::fromUTF8 (u8"V音量をAに合わせ中 ／ 直近10秒")),
+                         "the untruncated first fact and the full 10-second basis survive beside the BLIND controls");
             if (juce::String (item.name).endsWith ("level is matched"))
                 require (layout.text.contains (language == i18n::Language::japanese ? juce::String::fromUTF8 (u8"音量をAに合わせ中（18/25秒）")
-                                                                                       : juce::String ("LEVEL MATCHING A 18 OF 25 S")),
+                                                                                       : juce::String ("LEVEL MATCHING A 18 OF 25 s")),
                          "the level match's progress is said whole at 300% (" + juce::String (item.name) + ", " + tag + "): " + layout.text);
             require (! layout.line.text.contains ("A LOWERED"),
                      "the held attenuation is said by RETURN in the footer, not twice (" + juce::String (item.name) + ")");

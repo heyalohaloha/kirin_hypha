@@ -1,5 +1,6 @@
 #include "HyphaLiveBlindComponent.h"
 #include "HyphaBlindPreferenceText.h"
+#include "HyphaLanguage.h"
 #include <cmath>
 #include <limits>
 namespace hypha::live_blind_ui
@@ -10,8 +11,10 @@ void Component::resetPreference()
     const auto answer = memory->answer;
     const auto answerGeneration = memory->answerGeneration;
     const auto answerEpoch = memory->answerEpoch;
+    const auto answerPosition = memory->answerPosition;
     *memory = {};
     memory->answer = answer; memory->answerGeneration = answerGeneration; memory->answerEpoch = answerEpoch;
+    memory->answerPosition = answerPosition;
 }
 bool Component::canChangePreferenceRounds() const noexcept
 {
@@ -61,6 +64,7 @@ void Component::retainPreferenceNotes()
     memory->preferenceFallback |= current.trial.usedPostFallback;
     memory->preferenceTimingFallback |= current.trial.fallbackForTiming;
     memory->preferenceCeilingFallback |= current.trial.fallbackForCeiling;
+    memory->preferenceTimingNotRelistened |= current.trial.timingNotRelistened;
     // An estimate first measured after the round's own answer belongs to no answer (INV-LC19).
     if (current.contentNoticeMs != 0 && ! (current.trial.revealed && currentRoundAnswered()))
         memory->preferenceContentNoticeMs = current.contentNoticeMs;
@@ -77,7 +81,8 @@ double Component::shownContentNoticeMs() const noexcept
 }
 void Component::choosePreference (int source)
 {
-    if (preferenceBusy || !memory->preference.canAnswer() || (source != 1 && source != 2) || !onPreferenceAnswer) return;
+    if (preferenceBusy || !memory->preference.canAnswer() || !current.trial.creditCoherent
+        || current.trial.needsRelisten || (source != 1 && source != 2) || !onPreferenceAnswer) return;
     const auto generation = current.generation;
     const auto epoch = current.trial.epoch;
     preferenceBusy = true;
@@ -93,6 +98,7 @@ void Component::choosePreference (int source)
             current.trial.usedPostFallback = now.trial.usedPostFallback;
             current.trial.fallbackForTiming = now.trial.fallbackForTiming;
             current.trial.fallbackForCeiling = now.trial.fallbackForCeiling;
+            current.trial.timingNotRelistened = now.trial.timingNotRelistened;
         }
     retainPreferenceNotes();
     preferenceBusy = false;
@@ -187,17 +193,19 @@ void Component::decoratePreference (blind_ui::Screen& screen) const
     }
     if (singleListen) return; // Preserve the ordinary listen/reveal surface.
     screen.votingComplete = memory->preference.phase() == blind_preference::Phase::awaitingReveal;
-    screen.revealEnabled = memory->preference.canReveal();
+    screen.revealEnabled = memory->preference.canReveal() && current.trial.creditCoherent && !current.trial.needsRelisten;
     screen.revealTitle = "Reveal the results after at least one answer";
     if (screen.revealEnabled) screen.alignOffShown = false;
     if (screen.votingComplete)
     {
         screen.roundsShown = false;
-        screen.instruction = "All rounds answered; reveal when ready";
+        if (screen.revealEnabled && !screen.guidanceShown)
+            screen.instruction = "All rounds answered; reveal when ready";
         return;
     }
-    screen.guessShown = true; screen.guessOpen = memory->preference.canAnswer(); screen.guessAnswer = 0;
-    screen.guessQuestion = "Which do you prefer?";
+    screen.guessShown = true; screen.guessAnswer = 0;
+    screen.guessOpen = memory->preference.canAnswer() && current.trial.creditCoherent && !current.trial.needsRelisten;
+    screen.guessQuestion = i18n::tr ("Which do you prefer?"); // localized screen only; keep fixed action labels
     screen.guessQuestionFixed = true;
     screen.guessOutcome = blind_preference::roundProgress(memory->preference.roundNumber(),memory->preference.planned());
 }

@@ -1,3 +1,6 @@
+#[path = "w5_watch.rs"]
+pub mod w5;
+
 use std::hint::spin_loop;
 use std::sync::atomic::{AtomicU64, Ordering};
 

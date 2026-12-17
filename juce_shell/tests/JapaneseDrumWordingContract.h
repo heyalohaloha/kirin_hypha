@@ -22,6 +22,16 @@ inline bool verifyJapaneseDrumWording()
     for (const auto language : { i18n::Language::english, i18n::Language::japanese })
     {
         const i18n::ScopedLanguage scoped (language);
+        const bool ja = language == i18n::Language::japanese;
+        if (evidenceClassCounts ({ 2, 0, 1, 3, 0 }) != juce::String::fromUTF8 (
+                ja ? u8"確定 2打・不明 1打・計測中 3打" : "Measured 2, Unknown 1, Measuring 3")
+            || evidenceClassCounts ({ 0, 0, 0, 0, 0 }).isNotEmpty()
+            || finishText (KIRIN_FINISH_ACQUIRING) != juce::String::fromUTF8 (ja ? u8"計測中" : "Acquiring")
+            || finishText (KIRIN_FINISH_NOT_KEPT) != juce::String::fromUTF8 (ja ? u8"音を保持していません" : "Not retained"))
+        {
+            std::cerr << "DRUM evidence wording: counts or finish\n";
+            return false;
+        }
         for (const auto& reason : reasons)
             if (reasonText (reason.code, true) != juce::String::fromUTF8 (
                     language == i18n::Language::japanese ? reason.japanese : reason.english))
@@ -31,12 +41,11 @@ inline bool verifyJapaneseDrumWording()
             }
     }
     const i18n::ScopedLanguage scoped (i18n::Language::japanese);
-    if (finishText (KIRIN_FINISH_NOT_KEPT) != juce::String::fromUTF8 ("Not retained")) return false;
     Lane lane;
     lane.unbounded = true;
-    if (laneReason (lane) != juce::String::fromUTF8 (u8"Unbounded")) return false;
+    if (laneReason (lane) != juce::String::fromUTF8 (u8"範囲なし")) return false;
     lane.unbounded = false; lane.number.valid = true; lane.scope = Scope::wholeInterval;
     lane.withinResolution = true;
-    return laneReason (lane) == juce::String::fromUTF8 (u8"RES内");
+    return laneReason (lane) == juce::String::fromUTF8 (u8"測れる細かさの範囲内");
 }
 }

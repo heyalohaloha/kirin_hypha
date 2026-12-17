@@ -37,6 +37,7 @@ inline void verifyReferenceStatusPaint (const char* lang)
         panel.setSize (width, width * 2 / 3);
         reference_ui::State state;
         state.separateComparisons = state.bSelected = state.transportPlaying = true;
+        state.audibleHeard = true;
         state.osAccess = os_access::State::ready;
         state.readiness = reference_ui::Readiness::ready;
         state.libraryReceived = state.auditionBuffered = true;
