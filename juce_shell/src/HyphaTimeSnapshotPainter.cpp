@@ -239,6 +239,10 @@ juce::String helpAt (juce::Rectangle<int> area, const Presentation& presentation
         return "PSR history stops at its verified cutoff. Gaps and different runs are not connected.";
     if (layout.mainFacts.contains (point))
         return "PLR/CORR follow main. TIME PLR: processed Session prefix at that completed 100 ms point; LEVEL: latest Session. PSR is independent.";
+    if ((layout.mainReadout.contains (point) || layout.mainPlot.contains (point.toFloat()))
+        && presentation.main().facts.current.target == KIRIN_TIME_DELTA
+        && presentation.main().facts.reason == KIRIN_TIME_REASON_INCOMPATIBLE)
+        return "Check matching PRE and POST formats and play one continuous passage without Cycle";
     if (layout.mainReadout.contains (point) || layout.mainPlot.contains (point.toFloat()))
         return "M, S and TP share one observation. The common time axis follows the local cutoff; "
                "a delayed PSR comparison does not stop POST history.";

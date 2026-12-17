@@ -48,6 +48,25 @@ inline juce::String statusText (uint8_t state, uint8_t reason, bool meterStalled
     }
 }
 
+inline juce::String levelCondition (uint8_t state, uint8_t reason, bool stalled, bool available)
+{
+    if (stalled || reason == KIRIN_COMPARISON_REASON_STALE)
+    {
+        if (state == KIRIN_COMPARISON_STATE_HOLDING) return "Held comparison: waiting for new matched audio";
+        return statusText (state, reason, stalled);
+    }
+    if (available && state == KIRIN_COMPARISON_STATE_ACTIVE && reason == KIRIN_COMPARISON_REASON_NONE)
+        return "Live comparison: matching passage";
+    if (reason == KIRIN_COMPARISON_REASON_JOIN_STALLED)
+        return "No common time: play one passage once through both";
+    if (reason == KIRIN_COMPARISON_REASON_AWAITING_MEASUREMENT)
+        return "Waiting for a passage measured by both";
+    if (reason == KIRIN_COMPARISON_REASON_NO_PAIR)
+        return "No PRE: put PRE before POST and select it";
+    return reason == KIRIN_COMPARISON_REASON_NONE ? juce::String ("No current matched data")
+                                                   : statusText (state, reason);
+}
+
 // Spectrum owns its own current-data freshness. LEVEL freshness must not hide its
 // matched delta legend or MARK; only a pair-level rejection overrides the spectrum.
 inline juce::String spectrumStatusText (uint8_t state, uint8_t reason)

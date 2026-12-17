@@ -39,6 +39,7 @@ public:
     explicit Observation (bool messageThread);
     bool enabled() const noexcept { return scope.has_value() && log && *log != juce::File {}; }
     const char* firstRejection() const noexcept { return scope ? scope->first : nullptr; }
+    void auHost (Word report, bool isPost, std::uint32_t pid, Word& seen);
     void pre (ProductEndpoint&, const EndpointIdentity&, const RunSpec&);
     void post (ProductEndpoint&, const EndpointIdentity&, const RunSpec&,
                const Status&, bool statusKnown, bool valid, bool present,

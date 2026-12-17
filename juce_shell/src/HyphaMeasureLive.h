@@ -16,7 +16,7 @@ struct Live
 
 inline Live live (const KirinObservatoryFrame* frame, bool isolated, int pairStatus,
                   unsigned soundState, const KirinMeasureSoundView& sound, bool playing = false,
-                  bool localFresh = true)
+                  bool localFresh = true, bool unverifiedAuCycle = false)
 {
     if (isolated) return { false, false, "End A/B and play the song" };
     if (frame == nullptr || frame->version != KIRIN_OBSERVATORY_FRAME_VERSION)
@@ -49,6 +49,8 @@ inline Live live (const KirinObservatoryFrame* frame, bool isolated, int pairSta
             && std::isfinite (point.delta_lu))
             return { local, true, "" };
     }
+    if (unverifiedAuCycle && soundState == KIRIN_MEASURE_SOUND_NO_ALIGNED_LOUDNESS)
+        return { local, false, "Turn Cycle off and play the passage once" };
     if (frame->comparison_reason == KIRIN_COMPARISON_REASON_JOIN_STALLED)
         return { local, false, "Check that PRE and POST are on the same path" };
     if (soundState == KIRIN_MEASURE_SOUND_UNAVAILABLE)

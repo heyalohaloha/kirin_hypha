@@ -69,8 +69,10 @@ void KirinHyphaEditor::refreshMeasureSound (const KirinObservatoryFrame* frame, 
     const bool localFresh = frame == nullptr || frame->version != KIRIN_OBSERVATORY_FRAME_VERSION
         || frame->signal_state != KIRIN_SIGNAL_STATE_ACTIVE || frame->meter.state != KIRIN_METER_SESSION_ACTIVE
         || frame->meter.reserved[0] != 0;
+    const auto auCycle = playing && processorRef.analysisPairingLoopBlock()
+        == hypha::live_compare::LoopPairingBlock::auCycle;
     const auto reading = hypha::measure_face::live (frame, isolated, pairStatus, state, sound, playing,
-                                                    localFresh);
+                                                    localFresh, auCycle);
     const auto token = processorRef.measureFilePresentation();
     if (isolated || pairStatus != KIRIN_PAIR_STATUS_PAIRED || token == 0
         || (frame && (frame->signal_state == KIRIN_SIGNAL_STATE_BYPASSED

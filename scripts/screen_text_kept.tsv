@@ -202,3 +202,5 @@ BLOCKED BUFFER SOURCE	AUTO reason code; MeasureLayout.h maps it to Japanese-cata
 U07Q | Interrupted	U07Q status prefix compared with startsWith; the shown sentence is the full Controller.cpp message
 U07Q | Publication failed	U07Q status prefix compared with startsWith; the shown sentence is the full Controller.cpp message
 U07Q | Prepared	U07Q status prefix compared with startsWith; the shown sentence is the full Controller.cpp message
+BLOCKED AU SEPARATE PROCESS	Internal AUTO/SIGNAL blocker; translated via MeasureLayout
+\tAU_HOST_PROPERTY\t	Diagnostic log row key written by ProductAdmissionDiag to a local file, never screen text

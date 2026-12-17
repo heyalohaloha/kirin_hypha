@@ -9,6 +9,30 @@ use kirin_measure::{
     SPECTRUM_DIFFERENCE_TIMELINE_CAPACITY,
 };
 
+/// UI-only; reports floor damping separately from a missing SHAPE value.
+#[no_mangle]
+pub extern "C" fn kirin_hypha_spectrum_band_trust(
+    pre_dbfs: f32,
+    post_dbfs: f32,
+    shape: bool,
+    shape_valid: bool,
+) -> u8 {
+    use kirin_measure::spectrum::SPECTRUM_DISPLAY_FLOOR_END_DBFS;
+    if !pre_dbfs.is_finite() || !post_dbfs.is_finite() || (shape && !shape_valid) {
+        return 0;
+    }
+    let level = if shape {
+        pre_dbfs.min(post_dbfs)
+    } else {
+        pre_dbfs.max(post_dbfs)
+    };
+    if level < SPECTRUM_DISPLAY_FLOOR_END_DBFS {
+        1
+    } else {
+        2
+    }
+}
+
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct KirinSpectrumView {

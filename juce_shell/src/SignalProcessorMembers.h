@@ -1,4 +1,20 @@
 // Class members, included once from PluginProcessor.h.
+#if JUCE_MAC
+public:
+    void kirinAuHostIdentifier (juce::uint32 kind, juce::uint32 rawVersion) noexcept override
+    {
+        static_assert (std::atomic<juce::uint64>::is_always_lock_free);
+        constexpr auto changed = juce::uint64 { 1 } << 63;
+        const auto next = (static_cast<juce::uint64> (kind) << 32) | rawVersion;
+        juce::uint64 first = 0;
+        if (! auHostReport.compare_exchange_strong (first, next, std::memory_order_acq_rel)
+            && (first & ~changed) != next)
+            auHostReport.fetch_or (changed, std::memory_order_release);
+    }
+private:
+    std::atomic<juce::uint64> auHostReport { 0 };
+    juce::uint64 loggedAuHostReport = ~juce::uint64 (0);
+#endif
    #if defined (KIRIN_HYPHA_U07Q)
 public:
     hypha::u07q::Controller qualification;

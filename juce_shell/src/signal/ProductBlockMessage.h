@@ -9,6 +9,12 @@ inline bool logicAuName (const juce::String& name) noexcept
     return name == "Logic Pro" || name == "Logic Pro X";
 }
 
+inline bool auHelperName (const juce::String& name) noexcept
+{
+    return name == "AUHostingServiceXPC_arrow" || name == "AUHostingServiceXPC"
+        || name == "AUHostingService" || name == "AUHostingCompatibilityService";
+}
+
 inline const char* nativePreparationBlock (const char* why, bool logicAu) noexcept
 {
     if (logicAu && why)

@@ -51,6 +51,7 @@ MatchPlan planMatch (const MatchResult& result, double heldPostDb) noexcept
         plan.failure = MatchFailure::invalidPlan;
         return plan;
     }
+    plan.measuredSeconds = std::isfinite (result.seconds) && result.seconds > 0.0 ? result.seconds : 0.0;
     plan.prePeakDbtp = result.prePeakDbtp;
     plan.generation = result.generation;
     plan.generationBound = result.generationBound;

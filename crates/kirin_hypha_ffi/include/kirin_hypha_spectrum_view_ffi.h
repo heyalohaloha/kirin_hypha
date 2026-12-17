@@ -26,6 +26,15 @@ typedef struct {
   uint8_t shape_valid[KIRIN_SPECTRUM_BAND_COUNT];
 } KirinSpectrumView;
 
+/* View-only trust for a band in a current paired snapshot. */
+enum {
+  KIRIN_SPECTRUM_BAND_MISSING = 0,
+  KIRIN_SPECTRUM_BAND_DAMPED = 1,
+  KIRIN_SPECTRUM_BAND_SUFFICIENT = 2
+};
+uint8_t kirin_hypha_spectrum_band_trust(float pre_dbfs, float post_dbfs,
+                                        bool shape, bool shape_valid);
+
 #define KIRIN_SPECTRUM_BATCH_CAPACITY 8
 
 typedef struct {

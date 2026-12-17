@@ -81,6 +81,7 @@ struct MatchPlan
     bool wholeOwnerBound = false;
     std::uint64_t compensationProof = 0;
     bool compensationProofBound = false;
+    double measuredSeconds = 0.0; // proven paired audio, not wall time while MATCH waits
 };
 
 MatchPlan planMatch (const MatchResult&, double heldPostDb) noexcept;

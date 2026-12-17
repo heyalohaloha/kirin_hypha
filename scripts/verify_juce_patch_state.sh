@@ -46,6 +46,7 @@ PATCHES=(
   "0014-au-reset-transport-evidence.patch::--ignore-whitespace"
   "0015-vst3-host-offered-escape.patch::--ignore-whitespace"
   "0016-au-transport-report-presence.patch::--ignore-whitespace"
+  "0017-au-host-identifier-observation.patch::--unidiff-zero --ignore-whitespace"
 )
 
 die() {

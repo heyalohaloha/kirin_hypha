@@ -90,7 +90,9 @@ RuntimeStatus runtimeStatus (const reference_audition::Snapshot& runtime, const 
     else if (runtime.rejectionCode == "reference_source_cache_full" || runtime.rejectionCode == "reference_source_copy_failed")
         result.status = runtime_view::rejectedStatus (runtime.rejectionCode);
     else if (runtime.state == Runtime::waiting)
-        result.status = runtime.rejectionCode == "reference_version_unselected" ? "CHOOSE VERSION V"
+        result.status = runtime.initialSourceDeferred
+            ? stageLine (SourceStep::openHyphaReference, runtime.comparisonSlot)
+            : runtime.rejectionCode == "reference_version_unselected" ? "CHOOSE VERSION V"
             : runtime.rejectionCode == "reference_alignment_waiting_for_content" ? "PLAY A / ALIGNING VERSION V"
             : runtime.rejectionCode == "reference_alignment_no_match" ? "NO VERIFIED MATCH / CHECK VERSION V"
             : runtime.rejectionCode == "reference_alignment_ambiguous" ? "PLAY ANOTHER PASSAGE TO ALIGN V"

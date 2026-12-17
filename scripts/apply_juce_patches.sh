@@ -138,3 +138,4 @@ apply_patch_idempotent \
   --ignore-whitespace
 
 apply_patch_idempotent "0016" "0016-au-transport-report-presence.patch" --ignore-whitespace
+apply_patch_idempotent "0017" "0017-au-host-identifier-observation.patch" --unidiff-zero --ignore-whitespace

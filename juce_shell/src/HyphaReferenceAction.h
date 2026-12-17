@@ -52,6 +52,7 @@ inline bool opensKirinOsPreset (const reference_audition::Snapshot& runtime)
 {
     return runtime.libraryReceived && runtime.comparisonSlot == 2 && runtime.presetId.isNotEmpty()
         && runtime.rejectionCode != "reference_selection_unavailable"
+        && !runtime.initialSourceDeferred
         && (runtime.state == reference_audition::RuntimeState::rejected || runtime.state == reference_audition::RuntimeState::waiting);
 }
 }

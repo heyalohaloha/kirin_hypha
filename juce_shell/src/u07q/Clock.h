@@ -37,6 +37,20 @@ inline bool nativeClock (const HostProcessClock& clock, const Format& f) noexcep
         && clock.auxiliary.samples <= std::numeric_limits<std::int64_t>::max() - f.frames;
 }
 
+enum class PassiveIssue { none, noCallback, changing, format, stale };
+
+inline const char* passiveIssueText (PassiveIssue issue) noexcept
+{
+    switch (issue)
+    {
+        case PassiveIssue::noCallback: return "no stopped callback observed";
+        case PassiveIssue::changing: return "callback snapshot changing";
+        case PassiveIssue::format: return "invalid callback format";
+        case PassiveIssue::stale: return "stopped callback is not current";
+        default: return "";
+    }
+}
+
 // Single callback writer. No spin or retry on either thread. A torn read
 // simply cannot be used for the non-RT preparation.
 struct Passive
@@ -53,7 +67,7 @@ struct Passive
         sequence.fetch_add (1);
     }
 
-    bool read (Format& f, Word now, Word& render) const noexcept
+    bool read (Format& f, Word now, Word& render, PassiveIssue* reason = nullptr) const noexcept
     {
         const auto before = sequence.load(), bits = shape.load(), when = tick.load();
         render = position.load();
@@ -61,8 +75,13 @@ struct Passive
               static_cast<std::uint32_t> ((bits >> 20) & 0xffff),
               static_cast<std::uint8_t> ((bits >> 36) & 15),
               static_cast<std::uint8_t> (bits >> 40), static_cast<std::uint8_t> (bits >> 48) };
-        return before && !(before & 1) && sequence.load() == before && f.valid()
-            && when && when <= now && now - when <= 500000000;
+        const auto issue = ! before ? PassiveIssue::noCallback
+            : (before & 1) || sequence.load() != before ? PassiveIssue::changing
+            : ! f.valid() ? PassiveIssue::format
+            : ! when || when > now || now - when > 500000000 ? PassiveIssue::stale
+            : PassiveIssue::none;
+        if (reason) *reason = issue;
+        return issue == PassiveIssue::none;
     }
 };
 

@@ -53,6 +53,7 @@ enum class SourceStep
     reattachChooseSource,   // matching media requires an explicit choice before V may resume
     levelCalibrationUnavailable, // V found a location but could not calibrate it
     sourceLevelUnavailable, // V cannot use an unmeasured source
+    openHyphaReference,     // selected source metadata is ready; audio reads wait for this view
     attention,              // a reason Hypha has no message for: said with its code, never guessed
 };
 

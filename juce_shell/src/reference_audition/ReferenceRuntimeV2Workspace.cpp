@@ -328,6 +328,7 @@ void observeReferenceSwitchPages (const RuntimeV2Controller*, std::uint64_t, con
         if (! mediaAllowed)
         {
             next.state = RuntimeState::waiting;
+            next.initialSourceDeferred = true;
             publishUnavailable (std::move (next));
             return;
         }

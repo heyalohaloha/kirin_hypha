@@ -124,7 +124,7 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
                     absoluteView.clearSnapshot();
                    #endif
                     nameField.setModelName (processorRef.pairDisplayName());
-                    showToast ("Paired with PRE  " + (name.isNotEmpty() ? name : id.substring (0, 8)));
+                    showToast (name.isNotEmpty() ? "Paired with PRE  " + name : juce::String ("Paired with PRE"));
                     automaticPairNotice = true;
                     automaticPairNoticeId = id;
                     updateFeedback (nowSecs(), false, {});
@@ -151,7 +151,7 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
                 const auto refreshAfter = manualTrackChoice || waiting
                     ? exactCandidateRefreshSeconds : firstRetrySeconds;
                 const auto text = hypha::pair_labels::candidateLabel (name, id);
-                if (nameField.setSelectionPreview (text, value.generation))
+                if (name.isNotEmpty() && nameField.setSelectionPreview (text, value.generation))
                 {
                     pairPreviewShown = value;
                     pairPreviewRetrySeconds = waiting ? awaitingEligibility : firstRetrySeconds;

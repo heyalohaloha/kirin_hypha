@@ -14,6 +14,14 @@ void attachControls (juce::Component& view, juce::TextButton& a, juce::TextButto
 
 void layoutControls (juce::Rectangle<int> body, bool visible, juce::TextButton& a, juce::TextButton& s, juce::TextButton& g)
 {
+    const auto setup = i18n::tr ("For test signals: one empty audio track, PRE before POST. Check routing and keep the DAW stopped");
+    a.setTooltip (setup);
+    g.setTooltip (setup);
+    a.setDescription (setup);
+    g.setDescription (setup);
+    const auto sound = i18n::tr ("SOUND observes playback. It does not send a test signal");
+    s.setTooltip (sound);
+    s.setDescription (sound);
     auto row = body.reduced (8).removeFromTop (26);
     row = row.removeFromRight (modeControlWidth (row.getWidth()));
     const auto width = row.getWidth() / 3;

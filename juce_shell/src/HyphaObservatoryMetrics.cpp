@@ -253,8 +253,7 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
                     : 62).reduced (2);
     const auto* w5 = w5LevelVisible() ? w5Level.current (observatoryFrame, juce::Time::getMillisecondCounterHiRes()) : nullptr;
     const bool levelDeltaAvailable = w5 || deltaFactsAvailable();
-    const bool unavailableComparison = target() == ObservationTarget::delta && !levelDeltaAvailable;
-    if (unavailableComparison)
+    if (target() == ObservationTarget::delta)
     {
         const auto statusArea = area.removeFromTop (compact ? 20 : 24);
         g.setColour (COL_TEXT_SECONDARY);
@@ -262,8 +261,8 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
                               typography::Composition::facts));
         text_style::drawEllipsized (
             g,
-            comparison_presentation::statusText (observatoryFrame.comparison_state,
-                                                  observatoryFrame.comparison_reason, observatoryFrame.meter_stalled != 0),
+            comparison_presentation::levelCondition (observatoryFrame.comparison_state, observatoryFrame.comparison_reason,
+                                                      observatoryFrame.meter_stalled != 0, levelDeltaAvailable),
             statusArea.reduced (4, 1), juce::Justification::centred);
     }
     else if (compact && density != Density::compact)

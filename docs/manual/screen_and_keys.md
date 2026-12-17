@@ -29,6 +29,13 @@ even when the needle meter is not visible. The finish is shared by the open Hyph
 does not change readings, audio, the DAW project, or saved measurement images. If Hypha cannot
 save the preference, the change lasts only for this session.
 
+## Quick comparison in POST
+
+1. Put PRE before the processing and POST after it; select that PRE in POST.
+2. Use 2MIX for the full mix or TRACK for one track. Read a difference only after the comparison is established.
+3. MEASURE → SOUND listens to the music as it plays. For AUTO or SIGNAL use a separate, empty measurement track and stop DAW playback first.
+4. LISTEN and MATCH change audition levels, not the measurement. Before an export, end the comparison or use RETURN; confirm that POST is back at its normal level.
+
 ## MEASURE in POST
 
 Play the song and open **MEASURE**. **SOUND** shows the current POST loudness.

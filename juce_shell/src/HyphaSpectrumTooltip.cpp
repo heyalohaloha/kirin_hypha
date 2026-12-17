@@ -1,6 +1,9 @@
 #include "HyphaSpectrumComponent.h"
 
 #include "HyphaAnalysisUiText.h"
+#include "HyphaLanguage.h"
+#include <algorithm>
+#include <cmath>
 #include "HyphaPsbPainter.h"
 #include "HyphaSpectrumGeometry.h"
 
@@ -8,6 +11,26 @@ namespace hypha
 {
 namespace
 {
+    juce::String bandTrustText (const KirinSpectrumView& view, float normalisedX, bool shape)
+    {
+        if (view.has_data == 0 || view.status != KIRIN_SPECTRUM_ACTIVE) return {};
+        const auto position = spectrum_geometry::bandPositionForNormalisedX (
+            spectrum_geometry::clampToBandCentreRange (normalisedX));
+        const auto first = static_cast<size_t> (std::floor (position));
+        const auto second = std::min (first + 1u, static_cast<size_t> (KIRIN_SPECTRUM_BAND_COUNT - 1u));
+        const auto classify = [&] (size_t bin)
+        {
+            return kirin_hypha_spectrum_band_trust (view.pre_dbfs[bin], view.post_dbfs[bin],
+                                                     shape, view.shape_valid[bin] != 0u);
+        };
+        const auto trust = position - static_cast<float> (first) < 0.0001f
+            ? classify (first) : std::min (classify (first), classify (second));
+        const auto condition = trust == KIRIN_SPECTRUM_BAND_MISSING ? "Band signal too weak to show a difference"
+            : trust == KIRIN_SPECTRUM_BAND_DAMPED ? "Band near the analysis floor; displayed difference is reduced"
+                                                : "Band signal is above the display damping region";
+        return i18n::tr (condition) + "\n" + i18n::tr ("Band levels: dBFS; difference: dB");
+    }
+
     juce::Rectangle<float> legendBounds (
         juce::Rectangle<float> outer, float scale, int x, int width)
     {
@@ -62,8 +85,8 @@ void SpectrumComponent::mouseMove (const juce::MouseEvent& event)
         const auto selector = spectrum_geometry::deltaModeBoundsFor (outer, scale);
         if (selector.contains (position))
             tip = position.x < selector.getCentreX()
-                ? "RAW: exact POST - PRE spectral difference"
-                : "SHAPE: spectral difference after same-window energy normalization";
+                ? i18n::tr ("RAW: POST - PRE in dB; weak bands are reduced on screen")
+                : i18n::tr ("SHAPE: same-window energy is normalized; bands without enough signal are blank");
     }
 
     const auto mark = spectrum_geometry::markBoundsFor (outer, scale);
@@ -122,6 +145,11 @@ void SpectrumComponent::mouseMove (const juce::MouseEvent& event)
                 : midSideObservation ? analysis_ui::midSideSpectrumPlotTooltip()
                 : absoluteObservation ? analysis_ui::absoluteSpectrumPlotTooltip (channelMode != KIRIN_SPECTRUM_CHANNEL_LR)
                                       : analysis_ui::spectrumPlotTooltip();
+        if (! absoluteObservation && ! midSideObservation && currentSnapshotValid())
+        {
+            const auto detail = bandTrustText (snapshot, next, shapeObservation);
+            if (detail.isNotEmpty()) tip = i18n::tr (tip) + "\n" + detail;
+        }
     }
     if (tip != getTooltip())
         setTooltip (tip);

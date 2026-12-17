@@ -319,7 +319,7 @@ impl MeasureEngine {
 
     /// Record セッション終了時に呼び、ebur128 から LUFS-I / LRA / max TP を抽出（B-043）。
     ///
-    /// - LUFS-I: `loudness_global()` の結果（10s 以上の素材が必要）
+    /// - LUFS-I: `loudness_global()` の結果。最初のゲートは400 ms、以後100 ms刻み。無信号等で有効なゲートがなければ `None`。
     /// - LRA: `loudness_range()` の結果（60s 以上の素材が推奨）
     /// - max_true_peak: 全チャンネル `true_peak(ch)` の linear running max を 20·log10 dB 化
     ///   = tp_session_max（`compute()` の `MeasureResult.tp_session_max` と同一定義）

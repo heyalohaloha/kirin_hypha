@@ -57,6 +57,18 @@ Observation::Observation (bool messageThread)
     if (messageThread) scope.emplace(); // in-memory reason also feeds the product surface
 }
 
+void Observation::auHost (Word report, bool isPost, std::uint32_t pid, Word& seen)
+{
+    if (! enabled() || seen == report) return;
+    seen = report;
+    juce::String row;
+    row << juce::Time::getCurrentTime().toISO8601 (true)
+        << "\tAU_HOST_PROPERTY\t" << (isPost ? "POST" : "PRE") << "\tpid=" << static_cast<juce::int64> (pid)
+        << "\tkind=" << static_cast<int> ((report >> 32) & 3u) << "\tversion32="
+        << static_cast<juce::int64> (static_cast<std::uint32_t> (report)) << "\tchanged=" << static_cast<int> (report >> 63);
+    if (log->getSize() < 262144) log->appendText (row + "\n");
+}
+
 void Observation::pre (ProductEndpoint& endpoint, const EndpointIdentity& e, const RunSpec& request)
 {
     if (! enabled()) return; // the existing marker still gates file output

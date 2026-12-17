@@ -70,6 +70,9 @@ inline void verifyReferenceStageTable()
         }
     }
 
+    require (!reference_ui::automaticStage (SourceStep::openHyphaReference),
+             "first Reference presentation is not an automatic audio preparation wait");
+
     // 押した役の自動の待ちは、段階が入れ替わって段階ごとの上限が数え直されても、押してから 10 秒で何が鳴っていて
     // 何をすればよいかを言う（押しは捨てない）。押していない見ている役の数え直しは今までどおり。
     {

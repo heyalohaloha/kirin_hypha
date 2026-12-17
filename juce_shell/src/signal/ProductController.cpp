@@ -92,6 +92,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
        #endif
         reason = h.wrapper == 1 ? "BLOCKED AU HOST IDENTITY" : "BLOCKED IDENTITY";
         if (! productHost.complete()) productHost = hypha::host_identity::currentForMeasure (h.wrapper == 3);
+        if (h.wrapper == 1 && auHelperName (productHost.name)) { reason = "BLOCKED AU SEPARATE PROCESS"; return false; }
         if (! put (h.os, productHost.osBuild) || ! put (h.arch, productHost.processArchitecture)
             || ! put (h.executable, productHost.name) || ! put (h.version, productHost.exactVersion)
             || ! put (e.build, HYPHA_SOURCE_COMMIT ":" HYPHA_SOURCE_STATE ":" JucePlugin_VersionString)) return false;
@@ -173,6 +174,11 @@ void KirinHyphaProcessorBase::serviceProductSignal()
         if (mode == 2 && (! productPlan || ! controller_plan::describe (*productPlan, h, request))) return false;
         return true;
     };
+   #if JUCE_MAC
+    if (wrapperType == wrapperType_AudioUnit)
+        diagnostic.auHost (auHostReport.load (std::memory_order_acquire), role == Role::Post,
+                           static_cast<std::uint32_t> (getpid()), loggedAuHostReport);
+   #endif
     const bool valid = observe();
     if (! valid) signalMeasureCallback.observedHostAt (0);
     signalMeasureCallback.service (valid ? e : EndpointIdentity {}, valid && e.post && e.route != 2 ? &request : nullptr);

@@ -8,6 +8,7 @@
 #include "HyphaLocalBlindAdmissionText.h"
 #include "HyphaLiveStartAfterReturn.h"
 #include "HyphaPairLabels.h"
+#include "HyphaLanguage.h"
 #if ! KIRIN_HYPHA_PRE_DISPLAY
 #include <cmath>
 #include <cstdlib>
@@ -156,10 +157,10 @@ void KirinHyphaEditor::applyLiveCompareChoice (const MatchPlan& plan, MatchChoic
         [this, &plan, choice, &applied]
         {
             showToast (! applied ? matchFailure (applied.failure)
-                : choice == MatchChoice::lowerPost ? juce::String (processorRef.candidateCompareActive() ? "MATCH: B " : "MATCH: POST ") + signedDb (plan.lowerPostGainDb)
+                : (choice == MatchChoice::lowerPost ? juce::String (processorRef.candidateCompareActive() ? "MATCH: B " : "MATCH: POST ") + signedDb (plan.lowerPostGainDb)
                 : choice == MatchChoice::limitPre
                     ? juce::String (processorRef.candidateCompareActive() ? "TP limit: A " : "TP limit: PRE ") + signedDb (plan.limitedPreGainDb) + ", need " + signedDb (plan.neededPreGainDb)
-                    : juce::String (processorRef.candidateCompareActive() ? "MATCH: A " : "MATCH: PRE ") + signedDb (plan.preGainDb));
+                    : juce::String (processorRef.candidateCompareActive() ? "MATCH: A " : "MATCH: PRE ") + signedDb (plan.preGainDb)) + matchMeasuredDetail (plan));
         });
 }
 
@@ -214,7 +215,7 @@ bool KirinHyphaEditor::refreshLiveCompare()
             liveCompareAuto.limit = hypha::live_compare::FollowLimit::none;
             liveCompareAuto.peakDbtp = pendingPlan.prePeakDbtp;
             liveCompareAuto.matchKnown = true;
-            showToast (juce::String (processorRef.candidateCompareActive() ? "MATCH: A " : "MATCH: PRE ") + signedDb (pendingPlan.preGainDb));
+            showToast (juce::String (processorRef.candidateCompareActive() ? "MATCH: A " : "MATCH: PRE ") + signedDb (pendingPlan.preGainDb) + matchMeasuredDetail (pendingPlan));
         }
     }
     processorRef.takeLiveComparePreWait(); // diagnostic receipt; short waits have no UI state

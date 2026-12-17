@@ -8,7 +8,8 @@
 namespace
 {
     constexpr int measureSaveOverflowAction = 25, measureAbPinAAction = 26,
-                  measureAbPinBAction = 27, measureAbCompareAction = 28;
+                  measureAbPinBAction = 27, measureAbCompareAction = 28,
+                  compareQuickGuideAction = 29;
     enum class MenuRoute { ordinary, save, ab, language, signal, qualification, none };
     struct MenuRange { int first, last; MenuRoute route; };
 
@@ -79,6 +80,7 @@ void KirinHyphaEditor::showOperationsMenu()
             { 20, 24, MenuRoute::ordinary },               // reset, capture, note, blind, keys
             { measureSaveOverflowAction, measureSaveOverflowAction, MenuRoute::save },
             { measureAbPinAAction, measureAbCompareAction, MenuRoute::ab },
+            { compareQuickGuideAction, compareQuickGuideAction, MenuRoute::ordinary },
             { languageEnglishAction, languageJapaneseAction, MenuRoute::language },
             { hypha::meter_material::glassAction, hypha::meter_material::ivoryAction, MenuRoute::ordinary },
             { 40, 47, MenuRoute::ordinary },               // LISTEN
@@ -261,6 +263,8 @@ juce::PopupMenu KirinHyphaEditor::operationsMenu()
     menu.addItem (10, "Show hover help", true,
                   hypha::HoverHelpPreference::shared().isEnabled());
     menu.addItem (24, "KEYS");
+    if (isPost && stereoWorkflows && ! informationBlockedByBlind())
+        menu.addItem (compareQuickGuideAction, hypha::i18n::tr ("Quick guide: compare PRE and POST"));
     addLanguageMenu (menu);
     if (appearanceSnapshot.activationSeen)
         menu.addItem (jungleModeMenuAction, "Jungle Mode", true,
@@ -300,6 +304,19 @@ void KirinHyphaEditor::handleOperationsMenu (int result)
       spectrumView.setDisplaySettings (display);
      #endif
       return; }
+    if (result == compareQuickGuideAction)
+    {
+        if (! isPost || ! processorRef.stereoWorkflowsSupported() || informationBlockedByBlind()) return;
+        using hypha::i18n::tr;
+        const auto text = tr ("1. Put PRE before the processing and POST after it. Choose that PRE in POST.") + "\n\n"
+            + tr ("2. Use 2MIX for the full mix or TRACK for a single track. Check the comparison before reading Delta.") + "\n\n"
+            + tr ("3. MEASURE: SOUND reads the music. AUTO and SIGNAL use a dedicated empty measurement track.") + "\n\n"
+            + tr ("4. LISTEN and MATCH are for auditioning. Before export, use END or RETURN and confirm POST is back at its normal level.");
+        const auto options = juce::MessageBoxOptions::makeOptionsOk (juce::MessageBoxIconType::InfoIcon,
+            tr ("Quick guide: compare PRE and POST"), text, tr ("Close"), this);
+        juce::NativeMessageBox::showAsync (options, [] (int) {});
+        return;
+    }
     if (result == 20)
     {
         if (observatoryView.onReset) observatoryView.onReset();

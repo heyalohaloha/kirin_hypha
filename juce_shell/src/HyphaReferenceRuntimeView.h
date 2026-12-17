@@ -142,6 +142,7 @@ inline SourceStep slotStep (const reference_audition::Snapshot& slot, bool playi
         case Runtime::verifying: return SourceStep::verifyingSource;
         case Runtime::rejected: return rejectedStep (code);
         case Runtime::waiting:
+            if (slot.initialSourceDeferred) return SourceStep::openHyphaReference;
             if (code == reference_audition::versionLevelUnavailable) return SourceStep::sourceLevelUnavailable;
             if (code == "reference_source_revalidating") return SourceStep::verifyingSource;
             if (code == "reference_blind_gain_unavailable" || code == "reference_blind_calibration_unavailable")

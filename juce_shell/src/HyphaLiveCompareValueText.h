@@ -14,6 +14,14 @@ juce::String magnitudeDb (double db)
 {
     return signedDb (std::fabs (db)).trimCharactersAtStart ("+");
 }
+juce::String matchMeasuredDetail (const MatchPlan& plan)
+{
+    if (plan.measuredSeconds <= 0.0) return {};
+    const auto basis = plan.wholeOwnerBound ? "ALL PLAYED" : "Recent paired audio";
+    return " / " + hypha::i18n::tr ("%1: %2 s measured")
+        .replace ("%1", hypha::i18n::tr (basis))
+        .replace ("%2", juce::String (plan.measuredSeconds, 1));
+}
 // INV-LC7: the offset as a fact, without a judgement (R-22), in milliseconds at the rate the ring
 // counts in. The host's rate is not read here: a processor prepared without it reports none.
 juce::String offsetText (std::int64_t lag, double sampleRate, bool candidate)

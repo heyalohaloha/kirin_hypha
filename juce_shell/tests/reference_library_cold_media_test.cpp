@@ -4,6 +4,7 @@
 #include <functional>
 #include <cstring>
 #include "reference_rt_probe.h"
+#include "../src/HyphaReferenceAction.h"
 #include "../src/reference_audition/ReferenceComparisonController.h"
 #include "../src/reference_audition/ReferenceSourceFile.h"
 #include "../src/reference_audition/ReferenceInitialMediaPolicy.h"
@@ -41,12 +42,32 @@ void testReferenceColdMediaDeferral (const juce::File& root)
     };
     require (waitCold ([] (const auto& state) { return state.libraryReceived; }),
              "cold AU receives the local library with no editor");
+    const auto deferred = [] (const auto& view)
+    {
+        return view.checkSelection && view.checkSelection->initialSourceDeferred;
+    };
+    require (waitCold (deferred), "local Check identity is published without source audio");
+    const auto coldView = cold.snapshot();
+    require (coldView.libraryReceived && coldView.comparisonSlot == 2 && coldView.presetId.isNotEmpty()
+        && !hypha::reference_ui::opensKirinOsPreset (coldView), "only the actual Hypha Reference view unlocks media");
+    auto existingKirinOsWait = coldView;
+    existingKirinOsWait.initialSourceDeferred = false;
+    require (hypha::reference_ui::opensKirinOsPreset (existingKirinOsWait),
+             "an ordinary Check wait keeps its existing Kirin OS recovery");
+
+    auto saved = cold.savedSettings();
+    const auto& identity = *coldView.checkSelection;
+    saved.check = { identity.presetId, identity.checkId, identity.candidateId, identity.cueId };
+    cold.restoreSettings (saved);
+    const auto restored = cold.savedSettings().check;
+    require (restored.target() == saved.check.target() && restored.cueId == saved.check.cueId,
+             "a cold restore keeps the exact Check choice");
     int editor = 0;
     cold.setEditorPresented (true, &editor, false);
     require (!cold.snapshot().checkReady && ref::revision_detail::pathChecksForTest.load() == probes,
              "unattached editor and the restored/default Check never probe source paths");
     cold.setEditorPresented (true, &editor, true);
-    require (waitCold ([] (const auto& state) { return state.checkReady; })
+    require (waitCold ([&] (const auto& state) { return state.checkReady && !deferred (state); })
         && ref::revision_detail::pathChecksForTest.load() > probes && !cold.snapshot().bSelected,
         "actual Reference surface verifies the file without auditioning");
     cold.setEditorPresented (false, &editor);

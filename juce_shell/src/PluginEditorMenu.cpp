@@ -66,8 +66,15 @@ void KirinHyphaEditor::showCandidateMenu()
     if (cands.isEmpty())
         menu.addItem (3, "No available PRE", false, false); // explicit result of user action
     else
+    {
+        juce::PopupMenu connectionDetails;
         for (int i = 0; i < labels.size(); ++i)
+        {
             menu.addItem (100 + i, labels[i], ! pairLocked && labelEnabled[i], labelChecked[i]);
+            connectionDetails.addItem (2000 + i, labels[i] + " / ID " + cands[i].instanceId, false);
+        }
+        menu.addSubMenu ("Connection details", connectionDetails);
+    }
 
     auto* anchor = static_cast<juce::Component*> (&pairDropdown);
    #if ! KIRIN_HYPHA_PRE_DISPLAY

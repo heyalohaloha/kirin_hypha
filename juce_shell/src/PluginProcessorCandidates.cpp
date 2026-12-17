@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "kirin_hypha_identity_v2.h"
+#include <algorithm>
 
 juce::Array<KirinHyphaProcessorBase::PreCandidate> KirinHyphaProcessorBase::enumeratePreCandidates() const
 {
@@ -26,6 +27,21 @@ juce::Array<KirinHyphaProcessorBase::PreCandidate> KirinHyphaProcessorBase::enum
 {
     auto result = enumeratePreCandidates(); // release the FFI lock before host state callbacks
     hypha::live_compare::describeCandidateNames (result, nativeHostContext.reaper.candidateNames());
+    // Presentation only. Exact instance IDs still own the same immutable menu rows.
+    std::stable_sort (result.begin(), result.end(), [] (const PreCandidate& a, const PreCandidate& b) {
+        const bool aKnown = a.hostName.isNotEmpty(), bKnown = b.hostName.isNotEmpty();
+        if (aKnown != bKnown) return aKnown;
+        const auto track = a.hostName.compareIgnoreCase (b.hostName);
+        if (track != 0) return track < 0;
+        if (a.chainPosition != b.chainPosition)
+        {
+            if (a.chainPosition < 0) return false;
+            if (b.chainPosition < 0) return true;
+            return a.chainPosition < b.chainPosition;
+        }
+        const auto name = a.name.compareIgnoreCase (b.name);
+        return name != 0 ? name < 0 : a.instanceId.compare (b.instanceId) < 0;
+    });
     return result;
 }
 

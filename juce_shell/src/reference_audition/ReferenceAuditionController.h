@@ -233,6 +233,7 @@ namespace hypha::reference_audition
         bool libraryReceived = false;
         bool osOnline = false;
         std::int64_t manifestRevision = 0;
+        bool initialSourceDeferred = false; // Presentation-only; not a source or Kirin OS error.
     };
 
     class Controller final : private juce::Thread

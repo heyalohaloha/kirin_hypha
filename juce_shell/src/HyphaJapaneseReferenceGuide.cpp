@@ -10,6 +10,9 @@ namespace
 const Entry entries[] = {
     // The next step.
     { "Open Kirin OS", u8"Kirin OSを開いてください" },
+    { "SOURCE READ DEFERRED / OPEN REFERENCE IN HYPHA", u8"音源の読込みを保留中／HyphaのREFERENCEを開く" },
+    { "Open REFERENCE in Hypha", u8"HyphaのREFERENCEを開いてください" },
+    { "The selection is kept. Open this view to prepare the source.", u8"選択は保持しています。この画面を開くと音源を準備します。" },
     { "Receiving from Kirin OS", u8"Kirin OSから受け取っています" },
     { "Play the song in your DAW", u8"DAWで曲を再生してください" },
     { "Register a Version of this song in Kirin OS",

@@ -306,10 +306,15 @@ template<class Require> void verifyCandidateSurfaces (Require require)
         struct Choice { juce::String name, instanceId; bool hasName; juce::String hostName; int chainPosition = -1; };
         const std::array<Choice, 3> choices {{ { "Tone", "12345678-rest", true, {}, -1 },
             { "Tone", "87654321-rest", true, {}, -1 }, { {}, "abcdefgh-rest", false, {}, -1 } }};
-        require (hypha::pair_labels::menuLabel (choices, choices[0]) == "Tone / 12345678"
-            && hypha::pair_labels::menuLabel (choices, choices[1]) == "Tone / 87654321"
-            && hypha::pair_labels::menuLabel (choices, choices[2]) == "PRE abcdefgh",
-                 "duplicate and unnamed PREs retain their short identities");
+        require (hypha::pair_labels::menuLabel (choices, choices[0]) == "Tone (#1)"
+            && hypha::pair_labels::menuLabel (choices, choices[1]) == "Tone (#2)"
+            && hypha::pair_labels::menuLabel (choices, choices[2]) == "Unnamed candidate",
+                 "duplicate and unnamed PREs use display names and menu ordinals, not identities");
+        const std::array<Choice, 2> described {{ { "Tone", "12345678-rest", true, "Stereo Out", 2 },
+            { "Tone", "87654321-rest", true, "Stereo Out", 4 } }};
+        require (hypha::pair_labels::menuLabel (described, described[0]) == "Stereo Out / FX 3 / Tone"
+            && hypha::pair_labels::menuLabel (described, described[1]) == "Stereo Out / FX 5 / Tone",
+                 "known host tracks and actual insert position precede the PRE display name");
         live_compare::LiveBlindStatus progress;
         progress.candidate = true; progress.stage = live_compare::BlindStage::preparing;
         progress.matchSecondsRemaining = 5;

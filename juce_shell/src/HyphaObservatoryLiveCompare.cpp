@@ -194,8 +194,9 @@ bool View::layoutLiveCompareFooter (juce::Rectangle<int> actions)
         : state.matchLimited
         ? "MATCH stopped at the true-peak ceiling: PRE is still quieter than POST. Press to turn MATCH off; MATCH again is in MENU"
         : state.matched ? "MATCH is on. Press to turn it off; MATCH again and AUTO are in MENU"
+        : state.matchOff && postLowered ? "MATCH is off; POST is still lowered. Use RETURN to restore POST"
         : state.matchOff ? "MATCH is off: PRE and POST play at their own levels. Press to turn the same MATCH on"
-                         : "Match PRE to POST loudness over the latest four seconds";
+                         : "Match PRE and POST using the selected portion of paired audio";
     liveMatchButton.setButtonText (state.following ? "AUTO" : state.matchLimited ? "TP LIMIT" : "MATCH");
     const juce::String candidateMatchHelp = state.following
         ? "AUTO: A follows B loudness within 0.5 dB, up to 6 dB from your MATCH, lower if the TP ceiling needs it. Press AUTO to turn MATCH off; MATCH again and AUTO are in MENU"
@@ -205,7 +206,7 @@ bool View::layoutLiveCompareFooter (juce::Rectangle<int> actions)
         : state.matchOff ? "MATCH is off: A and B play at their own levels. Press MATCH to turn the same MATCH on"
                          : "Match A to B loudness over the latest four seconds";
     liveMatchButton.setTitle (state.candidate ? liveMatchButton.getButtonText() : "MATCH");
-    liveMatchButton.setDescription (state.candidate ? candidateMatchHelp : matchHelp);
+    liveMatchButton.setDescription (state.candidate ? candidateMatchHelp : i18n::tr (matchHelp));
     liveMatchButton.setTooltip (liveMatchButton.getDescription());
     liveMatchButton.setToggleState (state.matched, juce::dontSendNotification);
     operationsButton.setVisible (chosen->contains (&operationsButton));

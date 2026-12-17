@@ -121,6 +121,8 @@ const std::array<Stage, stageCount> stages { {
       "Play another passage", "Play another passage" },
     { K::unable, W::none, "Source measurements are missing. / Prepare this source again in Kirin OS.", "", "Prepare the source again in Kirin OS",
       "Prepare the source again in Kirin OS", "Source measurements are missing. Prepare this source again in Kirin OS." },
+    { K::unable, W::none, "SOURCE READ DEFERRED / OPEN REFERENCE IN HYPHA", "", "Open REFERENCE in Hypha",
+      "Open REFERENCE in Hypha", "The selection is kept. Open this view to prepare the source." },
     // attention：Hypha に文の無い理由。直し方を推測せず、案内に理由のコードを残す（2026-10-18）
     { K::unable, W::none, "SOURCE NOT USABLE IN HYPHA / SEE THE REASON CODE", "", "Not usable in Hypha",
       "%1's source is not usable in Hypha", "The reason is not available. A stays live." },

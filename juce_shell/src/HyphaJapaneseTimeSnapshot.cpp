@@ -12,6 +12,8 @@ Section timeSnapshotSection() noexcept
         { "Waiting for corresponding PRE observation", u8"同じ時刻のPREの計測値を待っています" },
         { "PRE observation stopped; history held", u8"PREの計測が止まっています・履歴は残しています" },
         { "PRE and POST observations are incompatible", u8"PREとPOSTの計測値は比較できません" },
+        { "Check matching PRE and POST formats and play one continuous passage without Cycle",
+          u8"PREとPOSTの形式が同じか確認し、サイクルなしで一続きの区間を再生してください" },
         { "PRE observation unavailable", u8"PREの計測値を取得できません" },
         { "Waiting for corresponding observation", u8"同じ時刻の計測値を待っています" },
         { "Stopped; history held", u8"停止中・履歴は残しています" },

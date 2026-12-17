@@ -1,0 +1,41 @@
+--- a/modules/juce_audio_processors/processors/juce_AudioProcessor.h
++++ b/modules/juce_audio_processors/processors/juce_AudioProcessor.h
+@@ -1323,0 +1324,7 @@
++
++   #if JUCE_MAC
++    /** AU host-supplied observation, never a process witness. kind: 1 = Logic ID,
++        2 = Logic display name, 3 = other or missing name. Raw version is opaque. */
++    virtual void kirinAuHostIdentifier (uint32 kind, uint32 rawVersion) noexcept
++    { ignoreUnused (kind, rawVersion); }
++   #endif
+--- a/modules/juce_audio_plugin_client/juce_audio_plugin_client_AU_1.mm
++++ b/modules/juce_audio_plugin_client/juce_audio_plugin_client_AU_1.mm
+@@ -390,0 +391,8 @@
++               #if JUCE_MAC
++                case kAudioUnitProperty_AUHostIdentifier:
++                    if (inElement != 0) return kAudioUnitErr_InvalidElement;
++                    outDataSize = sizeof (AUHostVersionIdentifier);
++                    outWritable = true;
++                    return noErr;
++               #endif
++
+@@ -794 +802 @@
+-                    if (inDataSize < sizeof (AUHostVersionIdentifier))
++                    if (inData == nullptr || inDataSize < sizeof (AUHostVersionIdentifier))
+@@ -798,2 +806,14 @@
+-                    PluginHostType::hostIdReportedByWrapper = String::fromCFString (identifier->hostName);
+-
++                    if (identifier->hostName != nullptr && CFGetTypeID (identifier->hostName) != CFStringGetTypeID())
++                        return kAudioUnitErr_InvalidPropertyValue;
++                    const auto name = identifier->hostName != nullptr
++                        ? String::fromCFString (identifier->hostName) : String {};
++                    PluginHostType::hostIdReportedByWrapper = name; // existing JUCE UI hint only
++
++                   #if JUCE_MAC
++                    if (inElement == 0 && juceFilter != nullptr)
++                    {
++                        const uint32 kind = name == "com.apple.logic.pro" ? 1u
++                            : name == "Logic Pro" || name == "Logic Pro X" ? 2u : 3u;
++                        juceFilter->kirinAuHostIdentifier (kind, identifier->hostVersion);
++                    }
++                   #endif

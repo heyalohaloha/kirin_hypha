@@ -19,18 +19,32 @@ inline juce::String candidateTooltip (const juce::String& name, const juce::Stri
 { return (name.isNotEmpty() ? name + " / " : juce::String()) + id + "\n" + juce::String::fromUTF8 (candidateHelp); }
 inline juce::String shortTooltip (const juce::String& name, const juce::String& id)
 { return (name.isNotEmpty() ? name + " / " : juce::String()) + id + "\n" + choose; }
+template<class Candidate>
+juce::String displayName (const Candidate& candidate)
+{
+    auto label = candidate.hostName;
+    if (candidate.chainPosition >= 0)
+        label += (label.isNotEmpty() ? " / " : "")
+            + juce::String ("FX ") + juce::String (candidate.chainPosition + 1);
+    if (candidate.hasName && candidate.name.isNotEmpty() && candidate.name != candidate.hostName)
+        label += (label.isNotEmpty() ? " / " : "") + candidate.name;
+    return label;
+}
 template<class Candidates, class Candidate>
 juce::String menuLabel (const Candidates& candidates, const Candidate& candidate)
 {
-
-    int duplicates = 0;
+    auto label = displayName (candidate);
+    int equal = 0, shownNumber = 0;
     for (const auto& other : candidates)
-        if (other.hasName && other.name == candidate.name) ++duplicates;
-    auto label = candidate.hasName && candidate.name.isNotEmpty()
-        ? candidate.name + (duplicates > 1 ? " / " + candidate.instanceId.substring (0, 8) : juce::String())
-        : "PRE " + candidate.instanceId.substring (0, 8);
-    if (candidate.hostName.isNotEmpty() && candidate.hostName != candidate.name) label += " / " + candidate.hostName;
-    return candidate.chainPosition >= 0 ? "FX " + juce::String (candidate.chainPosition + 1) + ": " + label : label;
+        if (displayName (other) == label)
+        {
+            ++equal;
+            if (other.instanceId == candidate.instanceId) shownNumber = equal;
+        }
+    if (label.isEmpty()) label = "Unnamed candidate";
+    // A list number only; it is not the DAW insert position.
+    if (equal > 1 && shownNumber > 0) label += " (#" + juce::String (shownNumber) + ")";
+    return label;
 }
 // Another POST's saved pair names this PRE, by identity or, for an older record, by its name.
 template<class Candidate, class Claims>

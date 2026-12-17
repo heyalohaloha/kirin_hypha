@@ -38,7 +38,7 @@ struct MeasureLayout
     {
         if (code == "BLOCKED HOST") return "The measurement path is not ready. Check the track's audio processing";
         if (code == "BLOCKED BUFFER") return "Cannot read the I/O buffer. Check the DAW audio device";
-        if (code == "BLOCKED BUFFER SOURCE") return "Cannot read the DAW buffer size";
+        if (code == "BLOCKED BUFFER SOURCE") return "Cannot read the DAW buffer size. Check the active audio device";
         if (code == "BLOCKED OS") return "AUTO and SIGNAL need macOS 14.2 or later";
         if (code == "BLOCKED IDENTITY") return "Cannot verify the measurement pair. Check that PRE and POST use the same version";
         if (code == "BLOCKED PAIR") return "In POST, select the PRE just before it on the same track";
@@ -59,8 +59,10 @@ struct MeasureLayout
         if (code == "BLOCKED PLAYING") return "Stop DAW playback first";
         if (code == "BLOCKED AU LOGIC PLAYING") return "Stop playback. On Stereo Out, use PRE then POST on an empty audio track instead";
         if (code == "BLOCKED AU HOST IDENTITY") return "Cannot identify the DAW. Check the AU instance in this project";
+        if (code == "BLOCKED AU SEPARATE PROCESS")
+            return "AUTO and SIGNAL are not yet available in this separate AU process";
         if (code == "BLOCKED LOGIC ROUTE") return "For this measurement, put PRE then POST on one empty audio track";
-        if (code == "BLOCKED LOGIC PRE") return "Check the PRE on this track and end any other measurement";
+        if (code == "BLOCKED LOGIC PRE") return "Select the PRE on this track and end any other measurement";
         if (code == "BLOCKED CONTROL") return "Check the test signal path";
         if (code == "BLOCKED PENDING") return "Wait for the current measurement";
         return "Check the test signal path";
