@@ -30,13 +30,17 @@ inline void verifyBlindCommitRaces (ref::ReferenceComparisonController& controll
         if (before) { controller.observeTransport (position, true, false); stopped = true; }
     });
     feed (true, true);
-    controller.servicePendingAudition (-14, -2, true);
+    control::await ([&] { controller.servicePendingAudition (-14, -2, true); return stopped; },
+                    "F6: commit reaches the stop hook");
     controller.setAtBlindCommitForTest ({});
     const auto wait = controller.startView();
     require (stopped && wait.id == restart && wait.phase == SI::Phase::waiting && wait.reason == SI::Reason::stopped
         && !wait.trial.valid(), "F6: stop detected by START keeps the same request without a trial");
     feed (true, true);
-    controller.servicePendingAudition (-14, -2, true);
+    control::await ([&] {
+        controller.servicePendingAudition (-14, -2, true);
+        return controller.startView().phase == SI::Phase::running;
+    }, "F6: the original request resumes");
     const auto resumed = controller.startView();
     require (resumed.id == restart && resumed.phase == SI::Phase::running && resumed.trial.valid(),
         "F6: the original press starts on the next in-song play");
@@ -48,7 +52,8 @@ inline void verifyBlindCommitRaces (ref::ReferenceComparisonController& controll
     bool bypassed = false;
     controller.setBeforeBlindOutputForTest ([&] { feed (true, false); bypassed = true; });
     feed (true, true);
-    controller.servicePendingAudition (-14, -2, true);
+    control::await ([&] { controller.servicePendingAudition (-14, -2, true); return bypassed; },
+                    "F4: commit reaches the bypass hook");
     controller.setBeforeBlindOutputForTest ({});
     if (!bypassed)
     {
