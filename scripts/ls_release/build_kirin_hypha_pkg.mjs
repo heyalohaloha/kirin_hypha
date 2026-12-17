@@ -13,6 +13,7 @@ import {
   verifyMacAaxNotarizationReceipt,
 } from './aax_notarization_receipt.mjs';
 import { loadMacAaxBundleManifest } from './kirin_hypha_aax_bundles.mjs';
+import { writePinnedComponentPlist } from './pkg_component_plist.mjs';
 import { loadMacShipBundleManifest } from './kirin_hypha_ship_bundles.mjs';
 import { normalizeContainerDirectories, verifyContainerDirectories } from './pkg_payload_modes.mjs';
 import { APP_HELPER, stageAppHelper, verifyExpandedAppHelper, verifySignedAppHelper } from './pkg_app_helper.mjs';
@@ -409,8 +410,10 @@ function buildPackage() {
   ]);
 
   const componentPkg = path.join(workDir, 'KirinHyphaPlugins.pkg');
+  const componentPlist = writePinnedComponentPlist(run, payloadRoot, path.join(workDir, 'KirinHyphaPlugins.plist'));
   run('pkgbuild', [
     '--root', payloadRoot,
+    '--component-plist', componentPlist,
     '--scripts', scriptsDir,
     '--identifier', COMPONENT_ID,
     '--version', VERSION,

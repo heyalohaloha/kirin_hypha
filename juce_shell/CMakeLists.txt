@@ -1008,8 +1008,13 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
         ${KIRIN_SOURCE_ENCODING_ARGS})
     target_include_directories(KirinGuideFrequencyOverlayContractTests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../crates/kirin_hypha_ffi/include)
+    # HyphaSpectrumTooltip asks the Rust band-trust rule (FREQTRUST, HN 207).
+    if(TARGET KirinHyphaRustFFI)
+        add_dependencies(KirinGuideFrequencyOverlayContractTests KirinHyphaRustFFI)
+    endif()
     target_link_libraries(KirinGuideFrequencyOverlayContractTests PRIVATE
         KirinHyphaData
+        ${KIRIN_FFI_LIB} ${KIRIN_RUST_NATIVE_LIBS}
         juce::juce_gui_basics
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
