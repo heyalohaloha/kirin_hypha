@@ -38,6 +38,7 @@ struct MeasureLayout
     {
         if (code == "BLOCKED HOST") return "The measurement path is not ready. Check the track's audio processing";
         if (code == "BLOCKED BUFFER") return "Cannot read the I/O buffer. Check the DAW audio device";
+        if (code == "BLOCKED BUFFER SOURCE") return "Cannot read the DAW buffer size";
         if (code == "BLOCKED OS") return "AUTO and SIGNAL need macOS 14.2 or later";
         if (code == "BLOCKED IDENTITY") return "Cannot verify the measurement pair. Check that PRE and POST use the same version";
         if (code == "BLOCKED PAIR") return "In POST, select the PRE just before it on the same track";

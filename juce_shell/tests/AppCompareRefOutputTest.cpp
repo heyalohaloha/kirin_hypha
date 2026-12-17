@@ -1,4 +1,5 @@
 #include "AppCompareRefFixture.h"
+#include "AppRematchEpochTest.h"
 #include "../src/app_compare/PostHelperRefCommands.h"
 #include "../src/app_compare/PostHelperProcessorPort.h"
 #include "../src/app_compare/PostHelperAudioIngress.h"
@@ -487,6 +488,7 @@ int main()
     if (! reblock()) return 6;
     if (! productIngress()) return 7;
     if (! productFraming()) return 8;
+    if (! fixture::replacementMatchCannotUseRetiredFacts()) { std::cerr << "APP rematch epoch and headroom\n"; return 34; }
     if (! peakLoss()) { std::cerr << "display-only APP true-peak shortfall\n"; return 33; }
     std::cout << "REF APP: E positive, bit-identical A fallback, bounded split/merge/underflow/expiry\n";
 }

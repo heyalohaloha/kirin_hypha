@@ -198,3 +198,4 @@ BLOCKED AU FORMAT	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloge
 BLOCKED AU RECORDING OR BYPASS	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
 BLOCKED AU CLOCK PENDING	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
 BLOCKED AU INITIALISING	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
+BLOCKED BUFFER SOURCE	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text

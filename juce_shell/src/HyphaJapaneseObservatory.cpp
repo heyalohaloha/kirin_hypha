@@ -129,6 +129,7 @@ const Entry entries[] = {
     { "Play through PRE and POST together", u8"同じ区間をPREとPOSTに通して再生してください" },
     { "The measurement path is not ready. Check the track's audio processing", u8"測定できる状態ではありません。トラックの音声処理を確認してください" },
     { "Cannot read the I/O buffer. Check the DAW audio device", u8"I/Oバッファを読み取れません。DAWのオーディオ出力を確認してください" },
+    { "Cannot read the DAW buffer size", u8"DAWのバッファを読み取れません" },
     { "AUTO and SIGNAL need macOS 14.2 or later", u8"AUTO・SIGNALはmacOS 14.2以降" },
     { "Cannot verify the measurement pair. Check that PRE and POST use the same version", u8"測定の組を確認できません。PREとPOSTの版を揃えてください" },
     { "In POST, select the PRE just before it on the same track", u8"POSTで、同じトラックの直前にあるPREを選んでください" },

@@ -1,5 +1,51 @@
 #pragma once
 
+// Native AU sources must separately prove stopped transport, fixed project position and render time.
+void verifyStoppedAuBlockedClockStates()
+{
+    using namespace hypha::signal_product;
+    using State = PassiveObservation::ReadState;
+    const Word at = 1000000000;
+    NativeBlockFacts valid {};
+    valid.tick = at; valid.prepare = 19; valid.wrapper = 1; valid.rate = 48000;
+    valid.channels = 2; valid.frames = 480; valid.precision = 32;
+    valid.positionValid = 1; valid.position = 103040; valid.source = 2; valid.render = 4096;
+    valid.transport = 1; valid.recording = 1;
+    HostEvidence got {};
+    State reason {};
+    PassiveObservation ready;
+    auto check = [&] (const auto& seen, Word tick, bool allowed, State wanted) {
+        require (seen.read (got, tick, &reason) == allowed && reason == wanted, "exact stopped-AU readiness reason");
+    };
+    check (ready, at, false, State::noRecentCallback);
+    ready.observeNativeBlock (valid);
+    check (ready, at, false, State::gathering);
+    auto second = valid;
+    second.tick += 10000000; second.render += second.frames;
+    ready.observeNativeBlock (second);
+    check (ready, second.tick, true, State::fresh);
+    check (ready, second.tick + 100000000, false, State::noRecentCallback);
+    auto rejects = [&] (auto mutate, State expected) {
+        PassiveObservation negative;
+        auto block = valid; mutate (block);
+        negative.observeNativeBlock (block);
+        check (negative, block.tick, false, expected);
+    };
+    rejects ([] (auto& f) { f.transport = 2; }, State::playing);
+    rejects ([] (auto& f) { f.transport = 0; }, State::transport);
+    rejects ([] (auto& f) { f.positionValid = 0; }, State::projectPosition);
+    rejects ([] (auto& f) { f.source = 0; }, State::renderClock);
+    rejects ([] (auto& f) { f.render = -1; }, State::renderClock);
+    rejects ([] (auto& f) { f.bypass = 1; }, State::recordingOrBypass);
+    rejects ([] (auto& f) { f.offline = 1; }, State::recordingOrBypass);
+    rejects ([] (auto& f) { f.busy = 1; }, State::output);
+    rejects ([] (auto& f) { f.channels = 6; }, State::format);
+    ++second.position;
+    second.tick += 10000000; second.render += second.frames;
+    ready.observeNativeBlock (second);
+    check (ready, second.tick, false, State::gathering);
+}
+
 // Included in unnamed namespace / processor_wall_clock_test.cpp.
 // A stopped observer has no common timeline with the pair. An actual
 // hit must still stop the ladder, including in between two service polls.

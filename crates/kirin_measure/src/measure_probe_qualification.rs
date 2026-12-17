@@ -125,7 +125,17 @@ fn host_family(executable: &str) -> Option<HostFamily> {
 // 12-15: Logic Pro AU passed U07 (B71, 12-14). Owner decision (P136): open AUTO and SIGNAL
 // by the DAW family and wrapper that passed U07, not by exact OS, version or rate.
 // Neither a successful probe nor an observed host adds a row.
-const APPROVED_FAMILIES: &[(HostFamily, Wrapper)] = &[(HostFamily::LogicPro, Wrapper::Au)];
+const APPROVED_FAMILIES: &[(HostFamily, Wrapper)] = &[
+    (HostFamily::LogicPro, Wrapper::Au),
+    // (HostFamily::Reaper, Wrapper::Vst3),
+    // (HostFamily::Cubase, Wrapper::Vst3),
+    // (HostFamily::ProTools, Wrapper::Aax),
+    // (HostFamily::StudioPro, Wrapper::Vst3),
+    // (HostFamily::StudioPro, Wrapper::Au),
+    // (HostFamily::Cakewalk, Wrapper::Vst3),
+    // (HostFamily::AbletonLive, Wrapper::Vst3),
+    // (HostFamily::AbletonLive, Wrapper::Au),
+];
 
 /// Non-RT only. A prior call, a same-name host, or one matching side is not evidence.
 pub fn approved_probe_pair(

@@ -2,6 +2,7 @@
 #include "HostBuffer.h"
 #include "ProductAdmissionDiag.h"
 #include "ProductBlockMessage.h"
+#include "ProductAuClockReason.h"
 #include "ProductLevelSeries.h"
 #include "ProductFile.h"
 #include <set>
@@ -32,22 +33,7 @@ bool messageThread() noexcept
     auto* manager = juce::MessageManager::getInstanceWithoutCreating();
     return manager && manager->isThisTheMessageThread();
 }
-const char* blockedAuClock (hypha::signal_product::PassiveObservation::ReadState state) noexcept
-{
-    using State = hypha::signal_product::PassiveObservation::ReadState;
-    switch (state)
-    {
-        case State::noRecentCallback: return "BLOCKED AU NO CALLBACK";
-        case State::playing: return "BLOCKED PLAYING";
-        case State::transport: return "BLOCKED AU TRANSPORT";
-        case State::projectPosition: return "BLOCKED AU POSITION";
-        case State::renderClock: return "BLOCKED AU RENDER CLOCK";
-        case State::format: return "BLOCKED AU FORMAT";
-        case State::recordingOrBypass: return "BLOCKED AU RECORDING OR BYPASS";
-        case State::output: return "BLOCKED OUTPUT";
-        default: return "BLOCKED AU CLOCK PENDING";
-    }
-}
+using hypha::signal_product::reason::blockedAuClock;
 using Selection = hypha::measure_face::SignalSelection;
 bool isNoiseResult (const Selection& p) { return p.recipeCode == 30 || p.family == "THD+N"; }
 bool sameSelection (const hypha::measure_face::SignalSelection& a, const hypha::measure_face::SignalSelection& b)
@@ -138,7 +124,11 @@ void KirinHyphaProcessorBase::serviceProductSignal()
         }
        #endif
         const auto buffer = readHostBuffer (h, nativeHostContext.reaper);
-        if (! buffer.valid || ! buffer.frames || buffer.generation != h.prepare) return false;
+        if (! buffer.valid || ! buffer.frames || buffer.generation != h.prepare)
+        {
+            if (isWindowsVst3WithoutDeviceBufferReadback (h)) reason = "BLOCKED BUFFER SOURCE";
+            return false;
+        }
         signalMeasureCallback.observedHostAt (buffer.observedAtNs);
         h.buffer = buffer.frames;
         h.deviceIdentity = buffer.deviceIdentity;

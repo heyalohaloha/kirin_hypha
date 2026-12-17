@@ -2,8 +2,14 @@
 use super::*;
 
 #[test]
-fn studio_pro_and_cakewalk_aliases_do_not_grant_product_admission() {
-    let f = callback(FORMAT, 7);
+fn studio_pro_and_cakewalk_aliases_do_not_grant_aax_admission() {
+    let f = callback(
+        QualifiedProbeFormat {
+            wrapper: Wrapper::Aax,
+            ..FORMAT
+        },
+        7,
+    );
     for (name, family) in [
         ("Studio Pro", HostFamily::StudioPro),
         ("Studio One", HostFamily::StudioPro),
@@ -56,11 +62,15 @@ fn studio_pro_and_cakewalk_vst3_qualification_retains_an_exact_pin() {
             version: "different version",
             ..host
         };
+        let shipped = approved_probe_pair(ROUTE, host, f, host, f).is_some();
         let qualify = |h, format, pre, post| qualification_pair((h, format), ROUTE, pre, post);
         assert!(qualify(host, FORMAT, (host, f), (host, f)).is_some());
         assert!(qualify(other_version, FORMAT, (host, f), (host, f)).is_none());
         assert!(qualify(host, FORMAT, (host, f), (other_version, f)).is_none());
-        assert!(approved_probe_pair(ROUTE, host, f, host, f).is_none());
+        assert_eq!(
+            approved_probe_pair(ROUTE, host, f, host, f).is_some(),
+            shipped
+        );
         for wrapper in [Wrapper::Au, Wrapper::Aax] {
             let format = QualifiedProbeFormat { wrapper, ..FORMAT };
             let wrong = callback(format, 7);
@@ -90,7 +100,7 @@ fn studio_pro_and_cakewalk_vst3_qualification_retains_an_exact_pin() {
 
 #[cfg(feature = "u07q")]
 #[test]
-fn mac_studio_pro_au_and_live_au_vst3_are_diagnostic_only() {
+fn mac_studio_pro_au_and_live_au_vst3_qualification_never_changes_product_admission() {
     assert_eq!(host_family("Live"), Some(HostFamily::AbletonLive));
     for unknown in [
         "Ableton Live",
@@ -115,6 +125,7 @@ fn mac_studio_pro_au_and_live_au_vst3_are_diagnostic_only() {
         };
         let format = QualifiedProbeFormat { wrapper, ..FORMAT };
         let f = callback(format, 7);
+        let shipped = approved_probe_pair(ROUTE, host, f, host, f).is_some();
         let qualifies = |pinned_host, pre_host, post_host| {
             qualification_pair((pinned_host, format), ROUTE, (pre_host, f), (post_host, f))
                 .is_some()
@@ -144,7 +155,10 @@ fn mac_studio_pro_au_and_live_au_vst3_are_diagnostic_only() {
                 ..host
             }
         ));
-        assert!(approved_probe_pair(ROUTE, host, f, host, f).is_none());
+        assert_eq!(
+            approved_probe_pair(ROUTE, host, f, host, f).is_some(),
+            shipped
+        );
 
         let win = ExactHost {
             os_build: "Windows 10.0.26100.1234",
@@ -173,5 +187,41 @@ fn mac_studio_pro_au_and_live_au_vst3_are_diagnostic_only() {
         };
         let f = callback(format, 7);
         assert!(qualification_pair((host, format), ROUTE, (host, f), (host, f)).is_none());
+    }
+}
+
+#[test]
+fn released_host_wrappers_match_the_independent_u07_receipts() {
+    let cases = [
+        ("Logic Pro", Wrapper::Au, true),
+        ("REAPER", Wrapper::Vst3, false),
+        ("Cubase 16", Wrapper::Vst3, false),
+        ("Pro Tools", Wrapper::Aax, false),
+        ("Studio Pro", Wrapper::Vst3, false),
+        ("Studio Pro", Wrapper::Au, false),
+        ("Sonar", Wrapper::Vst3, false),
+        ("Live", Wrapper::Vst3, false),
+        ("Live", Wrapper::Au, false),
+    ];
+    for (name, wrapper, approved) in cases {
+        let host = ExactHost {
+            executable: name,
+            ..HOST
+        };
+        let f = callback(QualifiedProbeFormat { wrapper, ..FORMAT }, 7);
+        assert_eq!(
+            approved_probe_pair(ROUTE, host, f, host, f).is_some(),
+            approved
+        );
+        let wrong_version = ExactHost {
+            version: "other fixture version",
+            ..host
+        };
+        assert!(approved_probe_pair(ROUTE, host, f, wrong_version, f).is_none());
+        let unknown = ExactHost {
+            executable: "Unrelated plug-in scanner",
+            ..host
+        };
+        assert!(approved_probe_pair(ROUTE, unknown, f, unknown, f).is_none());
     }
 }

@@ -124,6 +124,7 @@ pub(super) struct Sidecar {
 }
 
 impl Sidecar {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn maintain(
         &mut self,
         watch: &std::path::Path,

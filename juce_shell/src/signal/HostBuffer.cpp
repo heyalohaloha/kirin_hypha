@@ -51,6 +51,40 @@ BufferEvidence coreAudioDevice (const HostEvidence& h, BufferSource source)
 }
 #endif
 
+MacDeviceBufferCandidate readMacDeviceBufferCandidate (const HostEvidence& host)
+{
+   #if JUCE_MAC && defined (__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 140200
+    if ((host.wrapper == 1 || host.wrapper == 2) && host.prepare && complete (host.executable))
+    {
+        const auto name = juce::String::fromUTF8 (host.executable);
+        if (name == "Studio Pro" || name == "Live")
+        {
+            if (__builtin_available (macOS 14.2, *))
+            {
+                const auto observed = coreAudioDevice (host, BufferSource::unknown);
+                if (observed.valid && observed.frames <= 4096)
+                    return { observed.frames, observed.deviceIdentity, observed.generation, observed.observedAtNs };
+            }
+        }
+    }
+   #else
+    juce::ignoreUnused (host);
+   #endif
+    return {};
+}
+
+bool isWindowsVst3WithoutDeviceBufferReadback (const HostEvidence& host) noexcept
+{
+   #if JUCE_WINDOWS
+    if (host.wrapper != 2 || ! complete (host.executable)) return false;
+    const auto name = juce::String::fromUTF8 (host.executable);
+    return name == "Studio Pro" || name == "Studio One" || name == "Sonar" || name == "Cakewalk";
+   #else
+    juce::ignoreUnused (host);
+    return false;
+   #endif
+}
+
 bool isCubaseStoppedRenderHost (const HostEvidence& host) noexcept
 {
    #if JUCE_WINDOWS

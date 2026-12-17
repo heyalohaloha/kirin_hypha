@@ -1,6 +1,7 @@
 #pragma once
 #include <initializer_list>
 #include "TestPathBudget.h"
+#include "Owner1700RegressionUi.h"
 #include "TestTemporaryDirectory.h"
 #include "../src/HyphaMeasureOpen.h"
 #include "../src/HyphaFeedbackStrip.h"
@@ -355,6 +356,9 @@ inline void verifyAutoInventorySizes()
 
 inline void verifyMeasurePanel()
 {
+    verifyAppRematchRailAndIndependentShortfalls();
+    verifyLogicAutoSignalBlockCopy();
+    verifyMeasureSaveSheetOneClickInSandbox();
     using ::require;
     verifyAutoCardSources();
     verifyAutoInventorySizes();
