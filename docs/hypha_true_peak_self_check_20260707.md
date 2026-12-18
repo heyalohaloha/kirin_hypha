@@ -1,5 +1,7 @@
 # Hypha True Peak Self-Check — 2026-07-07
 
+> **Superseded.** This July 2026 note used five Kirin-made signals. Hypha's measurement core is now checked against the official EBU Loudness Test Set v05 and cross-checked with FFmpeg; see the [measurement audit](hypha_bs1770_5_r128_v5_audit_20260831.en.md). This note is kept for the record.
+
 ## Purpose
 
 Kirin Hypha is free and open source. This note records a reproducible self-check for the True Peak measurement path that Hypha uses internally:

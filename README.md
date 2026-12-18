@@ -77,6 +77,8 @@ GPLv3. Every metric is backed by a known-signal test you can read and run.</td>
 </tr>
 </table>
 
+**Checked against the official test set.** Hypha's measurement core passes all 68 mono and stereo files of the [EBU Loudness Test Set v05](https://tech.ebu.ch/publications/ebu_loudness_test_set) within the official tolerances. On the 22 items that FFmpeg's separate `ebur128` filter also reports, both pass. With the official files downloaded, one command reruns the whole check — see the [measurement audit](docs/hypha_bs1770_5_r128_v5_audit_20260831.en.md).
+
 <details>
 <summary>Contributor guides</summary>
 
