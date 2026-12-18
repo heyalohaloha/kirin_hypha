@@ -334,6 +334,12 @@ if(KIRIN_HYPHA_BUILD_LOCAL_BLIND_TESTS OR KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
         "$<TARGET_PROPERTY:KirinHyphaPOST,INCLUDE_DIRECTORIES>")
     target_link_libraries(KirinEditorSurfaceProductTests PRIVATE KirinHyphaPOST
         juce::juce_recommended_warning_flags)
+    if(MSVC)
+        # Same reason as KirinUiRenderContractTests: the product checks keep processor and editor
+        # fixtures as automatic objects, while DAW editors are heap-owned. Windows CI overflowed the
+        # default 1 MiB main stack right after "Editor reach: PASS" (0xc00000fd, 12-17 and 12-18).
+        target_link_options(KirinEditorSurfaceProductTests PRIVATE "/STACK:8388608")
+    endif()
     add_test(NAME kirin_editor_surface_product COMMAND KirinEditorSurfaceProductTests)
     add_test(NAME kirin_watch_transient_editor COMMAND KirinEditorSurfaceProductTests --watch-transient-only)
     add_test(NAME kirin_editor_keep_tail_timeout_product COMMAND KirinEditorSurfaceProductTests --keep-tail-timeout-only)

@@ -1192,6 +1192,11 @@ if(KIRIN_HYPHA_BUILD_REFERENCE_AUDITION_TESTS)
         ${KIRIN_RUST_NATIVE_LIBS}
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
+    if(MSVC)
+        # The reference audition fixtures are automatic objects too; give the test the same reserve
+        # as KirinUiRenderContractTests so a Windows-only overflow cannot hide a contract result.
+        target_link_options(KirinReferenceAuditionRuntimeTests PRIVATE "/STACK:8388608")
+    endif()
     if(APPLE)
         # Exercise the production status row with the actual two-cycle V resume fixture.
         target_sources(KirinReferenceAuditionRuntimeTests PRIVATE
