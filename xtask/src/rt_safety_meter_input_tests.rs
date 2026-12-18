@@ -346,16 +346,24 @@ fn candidate_comparison_isolates_normal_input_and_has_bounded_rt_receipts() {
     assert!(needs_service.contains("if (! ownership.isLocked()) return true;"));
 }
 
-// INV-LC6 (2026-09-28): the live compare never keeps the host awake. PRE and POST report no tail
-// and AAX never asks for AlwaysProcess; after a host sleep the correspondence rules return PRE.
+// INV-LC6 (2026-09-28, 2026-12-18 B-11502): AU and AAX report no tail and AAX never asks for
+// AlwaysProcess. Only VST3 reports an infinite tail, so a host that suspends a silent, stopped
+// plug-in (Cubase by default) keeps calling it for stopped AUTO / SIGNAL; after a host sleep the
+// correspondence rules still return PRE.
 #[test]
 fn live_compare_never_reports_an_infinite_tail() {
     let processor = concat!(
         include_str!("../../juce_shell/src/ProcessorAudioCallback.h"),
         include_str!("../../juce_shell/src/PluginProcessor.cpp")
     );
-    assert!(processor
-        .contains("double KirinHyphaProcessorBase::getTailLengthSeconds() const { return 0.0; }"));
+    let tail = function_body(
+        processor,
+        "double KirinHyphaProcessorBase::getTailLengthSeconds() const",
+    );
+    assert!(tail.contains(
+        "return wrapperType == wrapperType_VST3 ? std::numeric_limits<double>::infinity() : 0.0;"
+    ));
+    assert_eq!(tail.matches("return ").count(), 1, "AU and AAX keep a zero tail");
     let cmake = include_str!("../../juce_shell/CMakeLists.txt");
     assert!(!cmake.contains("JucePlugin_AAXDisableDynamicProcessing=1"));
     assert!(!cmake.contains("AAX_eProperty_Constraint_AlwaysProcess"));
