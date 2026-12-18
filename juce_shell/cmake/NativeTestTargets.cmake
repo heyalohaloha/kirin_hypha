@@ -9,6 +9,13 @@ foreach(target IN LISTS kirin_native_targets)
        (type STREQUAL "EXECUTABLE" OR type STREQUAL "OBJECT_LIBRARY"))
         add_dependencies(KirinNativeTests ${target})
         string(APPEND kirin_native_build_inventory "${target}\n")
+        if(WIN32 AND type STREQUAL "EXECUTABLE" AND NOT target MATCHES "_Standalone$")
+            # Windows otherwise ends an uncaught exception or a fault with only an exit code.
+            target_sources(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests/WindowsTestCrashReason.cpp")
+            # Symbols for that stack: tests only, the shipped plug-ins are not executables.
+            target_compile_options(${target} PRIVATE /Z7)
+            target_link_options(${target} PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+        endif()
     endif()
 endforeach()
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native-build-targets-$<CONFIG>.txt"

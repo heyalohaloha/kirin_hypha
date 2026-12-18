@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "HostExecutableIdentity.h"
 #include "HyphaMeasureLocalFile.h"
 #include "signal/ProductFile.h"
 #include "reference_audition/ReferenceTrackingGain.h"
@@ -48,7 +49,14 @@ std::uint8_t KirinHyphaProcessorBase::pollMeasureSound (
         const auto format = liveCompare.formatGeneration.load (std::memory_order_acquire);
         const bool sound = finish && measureModePreference() == 1u && ! candidateMeasurementIsolated()
             && ! liveCompare.authority.restoring() && ! measurementFormatHeld() && ! isNonRealtime();
-        static const juce::PluginHostType host;
+        // JUCE does not know newer hosts (Studio Pro 8 saved "Unknown", 12-18): name the main executable then.
+        static const juce::String hostName = []
+        {
+            const juce::String described = juce::PluginHostType().getHostDescription();
+            if (described != "Unknown") return described;
+            const auto executable = hypha::host_identity::current().name;
+            return executable.isNotEmpty() ? executable : described;
+        }();
         const auto wrapper = wrapperType == wrapperType_AudioUnit ? 1u
             : wrapperType == wrapperType_VST3 ? 2u : wrapperType == wrapperType_AAX ? 3u : 0u;
         const juce::ScopedTryLock lock (handleLock);
@@ -57,7 +65,7 @@ std::uint8_t KirinHyphaProcessorBase::pollMeasureSound (
             return kirin_hypha_poll_measure_sound (hyphaHandle, sizeof (out), &out);
 
         const auto rate = preparedFormat.sampleRate;
-        KirinMeasureSoundHost info { JucePlugin_VersionString, host.getHostDescription(), wrapper,
+        KirinMeasureSoundHost info { JucePlugin_VersionString, hostName.toRawUTF8(), wrapper,
             static_cast<std::uint32_t> (juce::jmax (0, getBlockSize())),
             rate >= 8000 && rate <= 384000 ? static_cast<std::uint32_t> (rate) : 0u, 0u };
         const auto state = kirin_hypha_poll_measure_sound_result (
