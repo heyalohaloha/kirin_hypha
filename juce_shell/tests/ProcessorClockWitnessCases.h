@@ -62,6 +62,48 @@ void verifyStoppedAuBlockedClockStates()
     }
 }
 
+// 12-18 Studio Pro 8 (macOS VST3) stopped: continuous time flagged valid but held at the project
+// position (TSV of 2846 blocks, render == position every block). From the second such block the
+// stopped VST3 has no auxiliary clock, i.e. the relative path. Every other clock stays.
+void verifyHeldVst3ContinuousClock()
+{
+    struct Head final : juce::AudioPlayHead
+    {
+        juce::Optional<PositionInfo> getPosition() const override
+        {
+            PositionInfo p; p.setIsPlaying (playing); p.setTimeInSamples (position);
+            p.setKirinAuxiliaryClockSource (source); p.setKirinAuxiliaryClockSamples (continuous);
+            return p;
+        }
+        bool playing = false; std::int64_t position = 330000, continuous = 330000; int source = 1;
+    } head;
+    for (const auto wrapper : { juce::AudioProcessor::wrapperType_VST3, juce::AudioProcessor::wrapperType_AudioUnit })
+    {
+        juce::AudioProcessor::setTypeOfNextNewPlugin (wrapper);
+        auto owner = std::make_unique<Processor> (Processor::Role::Pre); auto& processor = *owner;
+        processor.setPlayHead (&head);
+        const bool vst3 = wrapper == juce::AudioProcessor::wrapperType_VST3;
+        const auto read = [&] { return LiveTimingFixtureAccess::hostProcessClock (processor).auxiliary; };
+        head.source = vst3 ? 1 : 2; head.playing = false; head.position = head.continuous = 330000;
+        require (read().valid, "the first stopped block cannot tell a held clock yet");
+        for (int n = 0; n < 3; ++n)
+        {
+            const auto a = read();
+            require (a.valid == ! vst3 && (! vst3 || (a.source == hypha::AuxiliaryClockSource::vst3Continuous && a.samples == 0)),
+                     "a VST3 continuous time repeating the stopped position is not a render clock");
+        }
+        // Cubase: an advancing stopped clock. A flush call: a repeat away from the position. Playing.
+        for (int n = 0; n < 3; ++n) { head.continuous = 1000000 + n * 2048; require (read().valid, "advancing stopped clock kept"); }
+        for (int n = 0; n < 3; ++n) { head.continuous = 7000000; require (read().valid, "a repeat away from the position is kept"); }
+        head.playing = true; head.continuous = head.position;
+        for (int n = 0; n < 3; ++n) require (read().valid, "playing keeps the host clock");
+        head.playing = false;
+        require (read().valid, "after playing, one stopped block before a held clock is known");
+        require (read().valid == ! vst3, "the held stopped clock is noticed again on the second block");
+        processor.setPlayHead (nullptr);
+    }
+}
+
 // Included in unnamed namespace / processor_wall_clock_test.cpp.
 // A stopped observer has no common timeline with the pair. An actual
 // hit must still stop the ladder, including in between two service polls.

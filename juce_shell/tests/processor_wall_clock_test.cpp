@@ -353,6 +353,7 @@ try
     { verifySpaceAuRenderClock<float> (role); verifySpaceAuRenderClock<double> (role); }
     verifyPairRelativeClock();
     verifyStoppedAuBlockedClockStates();
+    verifyHeldVst3ContinuousClock();
     verifyPositiveOnlyWitness();
     std::cout << "SPACE AU render-only clock: PRE/POST float/double, seek and continuous-clock Reset PASS\n";
     for (auto role : { Processor::Role::Pre, Processor::Role::Post })

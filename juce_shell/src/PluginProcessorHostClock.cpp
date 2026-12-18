@@ -111,6 +111,19 @@ hypha::HostProcessClock KirinHyphaProcessorBase::readHostProcessClock() const
             readPresentationLatency (pos->getKirinOutputPresentationLatencySamples(),
                                      outputPresentationValid, outputPresentationSamples);
            #endif
+            // 12-18 Studio Pro 8 (macOS VST3) flags continuous time valid while stopped, but every
+            // stopped block repeats the project position there: a timeline, not a render clock, so
+            // no block ever follows the last. On the second such block the stopped VST3 takes the
+            // relative path of a host without continuous time. An advancing clock is never touched.
+            if (wrapperType == juce::AudioProcessor::wrapperType_VST3
+                && auxiliary.source == hypha::AuxiliaryClockSource::vst3Continuous)
+            {
+                const bool mirrors = auxiliary.valid && ! playing && hasPosition
+                    && auxiliary.samples == positionSamples;
+                const bool held = mirrors && auxiliary.samples == stoppedVst3MirrorSamples;
+                stoppedVst3MirrorSamples = mirrors ? auxiliary.samples : -1;
+                if (held) auxiliary = { 0, hypha::AuxiliaryClockSource::vst3Continuous, false };
+            }
         }
     static_assert (std::atomic<HostTransportReport>::is_always_lock_free);
     lastHostTransport.store (!transportReported ? HostTransportReport::absent

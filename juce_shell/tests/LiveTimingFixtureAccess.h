@@ -119,6 +119,8 @@ public:
             && kirin_hypha_spectrum_stats (processor.hyphaHandle, &stats);
     }
 
+    static hypha::HostProcessClock hostProcessClock (const KirinHyphaProcessorBase& processor)
+    { return processor.readHostProcessClock(); }
     // Drive the production input/timing/analysis transaction while another audition owns output.
     static void processAaxAnalysisWithOtherOutputOwner (KirinHyphaProcessorBase& processor,
                                                        juce::AudioBuffer<float>& buffer)
