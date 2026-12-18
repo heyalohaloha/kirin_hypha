@@ -107,7 +107,7 @@ fn pre_psr_and_crest_stay_through_publication_delay_and_share_one_moment() {
     let display = {
         let finished = Arc::clone(&finished);
         std::thread::spawn(move || {
-            // One second of display polls. A loaded machine delays the measurement and IO threads,
+            // Thirty display polls (one second when on time). A loaded machine delays the measurement and IO threads,
             // so any one second may count, and not every poll has to; a reading that only appears
             // when a poll happens to meet the exact boundary stays far below.
             const WINDOW: usize = 30;
@@ -119,6 +119,7 @@ fn pre_psr_and_crest_stay_through_publication_delay_and_share_one_moment() {
             let mut mixed = None;
             let mut worst_poll_lateness = Duration::ZERO;
             let mut late_polls = 0;
+            let mut taken: u32 = 0;
             while polls.best() < SHOWN && mixed.is_none() {
                 let refresh = epoch + REFRESH * next_tick;
                 sleep(refresh.saturating_duration_since(Instant::now()));
@@ -147,7 +148,11 @@ fn pre_psr_and_crest_stay_through_publication_delay_and_share_one_moment() {
                 {
                     mixed = Some(frame.observed_frames);
                 }
-                polls.observe(tick, shown);
+                // Count the polls this thread actually made. A tick it missed because the test
+                // thread itself was late is not a refresh where PRE was absent (a late display
+                // timer does not refresh either), so it must not count against the product.
+                taken += 1;
+                polls.observe(taken, shown);
             }
             finished.store(true, Ordering::Release);
             (polls.best(), mixed, worst_poll_lateness, late_polls)
