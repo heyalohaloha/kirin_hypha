@@ -52,8 +52,8 @@ struct MeasureLayout
         if (code == "BLOCKED AU LOGIC BUFFER") return "Cannot verify the Logic output buffer. Check the audio output of the measurement project";
         if (code == "BLOCKED AU TRANSPORT") return "Cannot confirm stop. Stop playback and select the measurement track";
         if (code == "BLOCKED AU POSITION") return "No stopped position. Select the measurement track again";
-        if (code == "BLOCKED AU RENDER CLOCK") return "No AU render clock. Select the measurement track again";
-        if (code == "BLOCKED AU FORMAT") return "Check the AU channel and sample format";
+        if (code == "BLOCKED AU RENDER CLOCK") return "No DAW render clock. Select the measurement track again";
+        if (code == "BLOCKED AU FORMAT") return "Check the plug-in channel and sample format";
         if (code == "BLOCKED AU RECORDING OR BYPASS") return "Stop recording or bounce and turn off bypass";
         if (code == "BLOCKED AU CLOCK PENDING") return "Waiting for continuous audio processing. Keep the DAW stopped";
         if (code == "BLOCKED AU INITIALISING") return "Preparing AU measurement. Wait until Start is available";
