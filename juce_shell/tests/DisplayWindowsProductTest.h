@@ -9,7 +9,7 @@ inline void verifyDisplayWindowsProduct()
     namespace ref = hypha::reference_audition;
     for (const auto role : { Processor::Role::Pre, Processor::Role::Post })
     {
-        Processor processor (role);
+        auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
         const auto save = [&]
         {
             juce::MemoryBlock bytes; processor.getStateInformation (bytes);

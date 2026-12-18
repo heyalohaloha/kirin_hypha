@@ -50,7 +50,7 @@ void verifySpaceAaxChunkClock (Processor::Role role)
         bool available = true;
     } host;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_AAX);
-    Processor processor (role);
+    auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
     auto layout = processor.getBusesLayout();
     layout.inputBuses.set (0, juce::AudioChannelSet::stereo());
     layout.outputBuses.set (0, juce::AudioChannelSet::stereo());
@@ -134,7 +134,7 @@ void verifySpaceAuRenderClock (Processor::Role role)
         std::int64_t position = 0;
     } host;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_AudioUnit);
-    Processor processor (role);
+    auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
     auto layout = processor.getBusesLayout();
     layout.inputBuses.set (0, juce::AudioChannelSet::stereo());
     layout.outputBuses.set (0, juce::AudioChannelSet::stereo());
@@ -209,7 +209,7 @@ void verifySpaceBurstExpiry (Processor::Role role, juce::AudioProcessor::Wrapper
     hypha::tests::ProductTestClock clock;
     Host host;
     juce::AudioProcessor::setTypeOfNextNewPlugin (wrapper);
-    Processor processor (role);
+    auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
     auto layout = processor.getBusesLayout();
     layout.inputBuses.set (0, juce::AudioChannelSet::stereo());
     layout.outputBuses.set (0, juce::AudioChannelSet::stereo());
@@ -268,7 +268,7 @@ void verify (Processor::Role role, int channels, int delayMs, bool realControl)
     hypha::tests::ProductTestClock clock;
     Host host;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-    Processor processor (role);
+    auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
     auto layout = processor.getBusesLayout();
     const auto set = channels == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo();
     layout.inputBuses.set (0, set); layout.outputBuses.set (0, set);

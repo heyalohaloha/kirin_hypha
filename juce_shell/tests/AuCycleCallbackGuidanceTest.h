@@ -32,7 +32,7 @@ inline void verifyAuCycleCallbackGuidance()
     for (const auto role : { Processor::Role::Pre, Processor::Role::Post })
     {
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_AudioUnit);
-        Processor processor (role);
+        auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
         processor.setPlayHead (&clock);
         hypha::tests::prepareFixtureProcessor (processor, 48000, 256);
         for (bool cycle : { true, false })

@@ -107,7 +107,7 @@ inline void verifyWatchTransientLinked (const juce::File& sandbox, LinkedCase wh
    #endif
     StageDiagnostics stage (snapshotName, caseLabel (which));
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
-    Processor processor (role);
+    auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
     require (processor.wrapperType == juce::AudioProcessor::wrapperType_Undefined,
         "native test wrapper must not create an updater or network client");
     // Untitled/default state intentionally has no exact DAW session; it is not an eligible target.

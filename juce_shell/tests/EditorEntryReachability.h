@@ -108,7 +108,7 @@ inline void verifyEveryControlReachable()
     for (const auto role : { Processor::Role::Post, Processor::Role::Pre })
     {
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-        Processor processor (role);
+        auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
         hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
         std::unique_ptr<KirinHyphaEditor> editor (dynamic_cast<KirinHyphaEditor*> (processor.createEditorIfNeeded()));
         require (editor != nullptr, "shipping editor opens");

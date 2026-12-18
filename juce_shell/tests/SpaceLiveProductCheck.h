@@ -319,7 +319,7 @@ inline void verifySpaceLiveProduct()
                 for (const bool precise : { false, true })
                 {
                     juce::AudioProcessor::setTypeOfNextNewPlugin (wrapper);
-                    Processor processor (role);
+                    auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
                     juce::AudioProcessor::BusesLayout layout;
                     const auto set = channels == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo();
                     layout.inputBuses.add (set); layout.outputBuses.add (set);

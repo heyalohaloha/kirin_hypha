@@ -28,7 +28,7 @@ static void verifyAaxReset()
             for (int mode = 0; mode < 3; ++mode)
             {
                 juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_AAX);
-                Processor processor (role);
+                auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
                 auto layout = processor.getBusesLayout();
                 const auto channelSet = channels == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo();
                 layout.inputBuses.set (0, channelSet); layout.outputBuses.set (0, channelSet);

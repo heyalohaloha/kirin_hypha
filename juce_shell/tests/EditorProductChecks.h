@@ -110,7 +110,7 @@ inline void verifyHeaderSelectorsProduct()
     for (const auto role : { Processor::Role::Pre, Processor::Role::Post })
     {
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-        Processor processor (role);
+        auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
         processor.setObservatoryDomainPreference (observatory::stateValue (Domain::reference));
         hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
         std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditorIfNeeded());
@@ -259,7 +259,7 @@ inline void verifyFoldedFeedbackStrip()
                 const i18n::ScopedLanguage shown (language);
                 const auto reviewPrefix = language == i18n::Language::japanese ? "ja_" : "";
                 juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-                Processor processor (role);
+                auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
                 processor.setObservatoryDomainPreference (observatory::stateValue (
                     role == Processor::Role::Post ? observatory::Domain::frequency : observatory::Domain::level));
                 hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
@@ -332,7 +332,7 @@ inline void verifyChainTimingFooterSwitch()
         for (const auto role : { Processor::Role::Post, Processor::Role::Pre })
         {
             juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-            Processor processor (role);
+            auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
             hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
             std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditorIfNeeded());
             auto* shipping = dynamic_cast<KirinHyphaEditor*> (editor.get());
