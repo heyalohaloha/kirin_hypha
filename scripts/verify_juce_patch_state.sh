@@ -26,6 +26,7 @@ EXPECTED_FILES=(
   "modules/juce_audio_processors/processors/juce_AudioProcessor.h"
   "modules/juce_audio_processors/processors/juce_AudioProcessorEditor.h"
   "modules/juce_gui_basics/native/juce_Windowing_mac.mm"
+  "modules/juce_gui_basics/native/juce_Windowing_windows.cpp"
   "modules/juce_gui_extra/juce_gui_extra.h"
 )
 
@@ -47,6 +48,7 @@ PATCHES=(
   "0015-vst3-host-offered-escape.patch::--ignore-whitespace"
   "0016-au-transport-report-presence.patch::--ignore-whitespace"
   "0017-au-host-identifier-observation.patch::--unidiff-zero --ignore-whitespace"
+  "0018-windows-dxgi-enumeration-failure.patch::--ignore-whitespace"
 )
 
 die() {

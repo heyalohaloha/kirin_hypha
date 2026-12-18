@@ -14,7 +14,7 @@ foreach(target IN LISTS kirin_native_targets)
             target_sources(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests/WindowsTestCrashReason.cpp")
             # Symbols for that stack: tests only, the shipped plug-ins are not executables.
             target_compile_options(${target} PRIVATE /Z7)
-            target_link_options(${target} PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+            target_link_options(${target} PRIVATE /DEBUG /OPT:REF /OPT:NOICF) # NOICF keeps frame names true
         endif()
     endif()
 endforeach()
