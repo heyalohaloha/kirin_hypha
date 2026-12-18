@@ -261,7 +261,7 @@ public:
             line (g, detail, lines, label, matching() ? COL_FLORA_BR : grey, centre);
         }
         else line (g, title, area, juce::jmin (heading, float (area.getHeight() - 1)), tint, centre);
-        const auto step = [&] (const juce::String& caption, const juce::String& value,
+        const auto step = [&, handedOff = handedOff, deficit = deficit, peak = peak] (const juce::String& caption, const juce::String& value,
                                bool done, bool focus, bool caution, bool progressing = false) {
             auto row = steps.removeFromTop (rowH);
             const auto accent = caution ? COL_COPPER : COL_SPECTRUM_DELTA;
