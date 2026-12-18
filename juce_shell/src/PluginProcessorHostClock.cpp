@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "HyphaClockSourceContract.h"
 #include <limits>
+#include <utility>
 
 static_assert (std::atomic<bool>::is_always_lock_free
                && std::atomic<std::uint64_t>::is_always_lock_free,
@@ -32,6 +33,8 @@ hypha::HostProcessClock KirinHyphaProcessorBase::readHostProcessClock() const
     hypha::HostAuxiliaryClock auxiliary;
     hypha::Vst3RawBlockTiming vst3BlockTiming;
     hypha::live_compare::LoopContext loop;
+    // Only the immediately preceding block may vouch for a held VST3 clock (see below).
+    const auto previousMirror = std::exchange (stoppedVst3Mirror, {});
     if (auto* ph = getPlayHead())
         if (const auto pos = ph->getPosition())
         {
@@ -120,8 +123,8 @@ hypha::HostProcessClock KirinHyphaProcessorBase::readHostProcessClock() const
             {
                 const bool mirrors = auxiliary.valid && ! playing && hasPosition
                     && auxiliary.samples == positionSamples;
-                const bool held = mirrors && auxiliary.samples == stoppedVst3MirrorSamples;
-                stoppedVst3MirrorSamples = mirrors ? auxiliary.samples : -1;
+                const bool held = mirrors && previousMirror.valid && previousMirror.samples == auxiliary.samples;
+                if (mirrors) stoppedVst3Mirror = auxiliary;
                 if (held) auxiliary = { 0, hypha::AuxiliaryClockSource::vst3Continuous, false };
             }
         }

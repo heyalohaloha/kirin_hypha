@@ -352,7 +352,7 @@ private:
     hypha::update::ServiceOwner updateServiceOwner;
     friend class hypha::snapshots::Source;
     friend class LiveTimingFixtureAccess; // no runtime method or product policy override
-    hypha::HostProcessClock readHostProcessClock() const; mutable std::int64_t stoppedVst3MirrorSamples { -1 }; // audio thread, once per block
+    hypha::HostProcessClock readHostProcessClock() const; mutable hypha::HostAuxiliaryClock stoppedVst3Mirror; // audio thread, once per block
     static bool bufferIsSilent (const juce::AudioBuffer<float>& buffer); // B-107: peak < -140 dBFS (parity)
     std::atomic<bool> liveInputPresent { false }; // Display only; follows Watch's musical rests.
 

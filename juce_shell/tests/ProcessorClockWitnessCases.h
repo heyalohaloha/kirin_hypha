@@ -100,6 +100,14 @@ void verifyHeldVst3ContinuousClock()
         head.playing = false;
         require (read().valid, "after playing, one stopped block before a held clock is known");
         require (read().valid == ! vst3, "the held stopped clock is noticed again on the second block");
+        // A legitimate first position of -1 (pre-roll) is not a previous block.
+        head.position = head.continuous = -1; head.playing = true; read(); head.playing = false;
+        require (read().valid, "a first stopped position of -1 is not taken as already held");
+        require (read().valid == ! vst3, "a held -1 is noticed on the second block");
+        // A block without a host position in between: only the immediately preceding block vouches.
+        processor.setPlayHead (nullptr); read(); processor.setPlayHead (&head);
+        require (read().valid, "after a block without position, the held clock is not carried over");
+        require (read().valid == ! vst3, "and is noticed again on the next block");
         processor.setPlayHead (nullptr);
     }
 }
