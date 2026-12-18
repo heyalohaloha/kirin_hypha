@@ -358,7 +358,13 @@ const juce::String KirinHyphaProcessorBase::getName() const
 bool KirinHyphaProcessorBase::acceptsMidi() const        { return false; }
 bool KirinHyphaProcessorBase::producesMidi() const       { return false; }
 bool KirinHyphaProcessorBase::isMidiEffect() const       { return false; }
-double KirinHyphaProcessorBase::getTailLengthSeconds() const { return 0.0; }
+// A VST3 host may stop calling a silent, stopped plug-in that reports no tail (Cubase does by
+// default). Stopped AUTO / SIGNAL need those calls, so VST3 asks to keep them; the A path is unchanged.
+// AU keeps 0: Logic does not honour it for effects, and its bounce may wait for a reported tail.
+double KirinHyphaProcessorBase::getTailLengthSeconds() const
+{
+    return wrapperType == wrapperType_VST3 ? std::numeric_limits<double>::infinity() : 0.0;
+}
 
 int KirinHyphaProcessorBase::getNumPrograms()            { return 1; }
 int KirinHyphaProcessorBase::getCurrentProgram()         { return 0; }

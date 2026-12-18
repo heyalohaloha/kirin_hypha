@@ -161,6 +161,8 @@ inline void verifyInterruptedMatch()
     using Status = Match::Result;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
     auto pending = std::make_unique<KirinHyphaProcessorBase> (KirinHyphaProcessorBase::Role::Post);
+    // Stopped AUTO / SIGNAL need a VST3 host to keep calling a silent plug-in.
+    if (! std::isinf (pending->getTailLengthSeconds())) throw std::runtime_error ("VST3 tail keeps stopped calls");
     auto* endpoint = pending->appRefTrialEndpoint();
     if (! endpoint) throw std::runtime_error ("APP missing processor route");
     auto& route = *endpoint;

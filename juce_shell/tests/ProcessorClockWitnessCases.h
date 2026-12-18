@@ -44,6 +44,22 @@ void verifyStoppedAuBlockedClockStates()
     second.tick += 10000000; second.render += second.frames;
     ready.observeNativeBlock (second);
     check (ready, second.tick, false, State::gathering);
+    // 12-18 Studio Pro 8 VST3 stopped showed only "not ready": VST3 and AAX now name the same first obstruction.
+    auto vst3 = valid; vst3.wrapper = 2; vst3.source = 0; vst3.render = -1; // a relative stopped clock is not a render fault
+    PassiveObservation relative; relative.observeNativeBlock (vst3);
+    check (relative, vst3.tick, false, State::gathering);
+    for (auto [mutate, expected] : { std::pair<void (*) (NativeBlockFacts&), State> { [] (NativeBlockFacts& f) { f.transport = 2; }, State::playing },
+                                     { [] (NativeBlockFacts& f) { f.positionValid = 0; }, State::projectPosition },
+                                     { [] (NativeBlockFacts& f) { f.bypass = 1; }, State::recordingOrBypass } })
+    {
+        for (const std::uint8_t wrapper : { std::uint8_t (2), std::uint8_t (3) })
+        {
+            PassiveObservation negative;
+            auto block = wrapper == 2 ? vst3 : valid; block.wrapper = wrapper; block.source = wrapper == 2 ? 0 : 3;
+            mutate (block); negative.observeNativeBlock (block);
+            check (negative, block.tick, false, expected);
+        }
+    }
 }
 
 // Included in unnamed namespace / processor_wall_clock_test.cpp.

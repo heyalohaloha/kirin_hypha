@@ -79,15 +79,15 @@ public:
         else { stoppedRenderBlocks = 0; cubaseSystemTimeValid.store (0); }
         cubaseRunBlocks.store (stoppedRenderBlocks);
        #endif
-        if (f.wrapper == 1)
         {
-            // Never infer stop or project position from the render timestamp.
+            // Never infer stop or project position from the render timestamp. Every format names its
+            // first obstruction, so a host that withholds stopped processing is not reported as only "not ready".
             const auto why = stable ? ReadState::fresh
                 : f.offline || f.bypass || f.recording == 2 ? ReadState::recordingOrBypass
                 : f.transport == 2 ? ReadState::playing
                 : f.transport != 1 || f.recording != 1 ? ReadState::transport
                 : f.positionValid != 1 ? ReadState::projectPosition
-                : f.source != required || f.render < 0 || f.render > INT64_MAX - f.frames ? ReadState::renderClock
+                : ! relative && (f.source != required || f.render < 0 || f.render > INT64_MAX - f.frames) ? ReadState::renderClock
                 : f.busy ? ReadState::output
                 : ! f.prepare || ! f.frames || f.frames > 4096 || f.rate < 8000 || f.rate > 384000
                   || ! f.channels || f.channels > 2 || (f.precision != 32 && f.precision != 64) ? ReadState::format
@@ -121,7 +121,7 @@ public:
         if (why)
             *why = ready ? ReadState::fresh : ! start ? ReadState::noRecentCallback
                 : ! consistent ? ReadState::changing
-                : h.wrapper != 1 || ! recent (last) ? ReadState::noRecentCallback
+                : ! recent (last) ? ReadState::noRecentCallback
                 : static_cast<ReadState> (blocked);
         return ready;
     }

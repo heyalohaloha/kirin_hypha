@@ -82,7 +82,7 @@ void KirinHyphaProcessorBase::serviceProductSignal()
             }
             if (! writesEnabled.load()) { reason = "BLOCKED AU INITIALISING"; return false; }
         }
-        else if (! writesEnabled.load() || ! signalMeasureCallback.passiveBlocks.read (h, now)) return false;
+        else if (PassiveObservation::ReadState why {}; ! writesEnabled.load() || ! signalMeasureCallback.passiveBlocks.read (h, now, &why)) { if (writesEnabled.load()) reason = blockedAuClock (why); return false; }
         e.post = role == Role::Post;
        #if JUCE_WINDOWS
         e.process = static_cast<std::uint32_t> (_getpid());
