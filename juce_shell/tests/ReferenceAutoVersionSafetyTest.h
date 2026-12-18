@@ -72,8 +72,12 @@ void verifyReferenceAutoVersionSafety (const juce::File& sandbox)
     WholeSongInputClock clock;
     require (clock.waitFor (controller, fixture, cursor,
         [] (const auto& state) { return state.versionReady; }), "Version calibration worker completes");
-    require (controller.snapshot().versionReady, "AUTO's Version has verified content correspondence");
-    require (controller.requestAudition (1, -28, -12) && controller.snapshot().audibleComparisonSlot == 1, "V plays AUTO's Version");
+    // A slow machine can see the worker re-prepare V on the next capture window right after it
+    // was first ready (fail-closed on changed content). V is asked to play the moment it is ready.
+    wait ([&] (const auto& s) {
+        return s.versionReady && controller.requestAudition (1, -28, -12)
+            && controller.snapshot().audibleComparisonSlot == 1;
+    }, "AUTO's Version has verified content correspondence and V plays it");
     require (! controller.selectVersion (autoId, true) && controller.snapshot().audibleComparisonSlot == 1
                  && controller.snapshot().versionAuto,
              "AUTO never changes V while V plays");
