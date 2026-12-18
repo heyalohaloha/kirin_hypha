@@ -211,7 +211,8 @@ inline void verifyLiveInputThroughMusicalRests()
         std::int64_t position = 0;
     } transport;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-    Processor processor (Processor::Role::Post);
+    auto processorOwner = std::make_unique<Processor> (Processor::Role::Post);
+    auto& processor = *processorOwner;
     constexpr int block = 480;
     hypha::tests::prepareFixtureProcessor (processor, 48'000, block);
     processor.setPlayHead (&transport);
@@ -377,7 +378,8 @@ inline void verifyLanguageSwitch()
                                             std::pair { observatory::Domain::reference, "ref" } })
         {
             juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-            Processor processor (Processor::Role::Post);
+            auto processorOwner = std::make_unique<Processor> (Processor::Role::Post);
+            auto& processor = *processorOwner;
             processor.setObservatoryDomainPreference (observatory::stateValue (domain));
             hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
             std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditorIfNeeded());
@@ -412,7 +414,8 @@ inline void verifyLanguageSwitch()
 inline void verifyMagnifiedEditor()
 {
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-    Processor processor (Processor::Role::Post);
+    auto processorOwner = std::make_unique<Processor> (Processor::Role::Post);
+    auto& processor = *processorOwner;
     hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
     std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditorIfNeeded());
     auto* rule = dynamic_cast<EditorSizeConstrainer*> (editor->getConstrainer());

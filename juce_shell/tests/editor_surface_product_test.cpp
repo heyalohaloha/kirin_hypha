@@ -114,7 +114,8 @@ void verifySavedReferenceChoices()
     settings.write (xml);
     juce::MemoryBlock bytes;
     juce::AudioProcessor::copyXmlToBinary (xml, bytes);
-    Processor restored (Processor::Role::Post);
+    auto restoredOwner = std::make_unique<Processor> (Processor::Role::Post);
+    auto& restored = *restoredOwner;
     restored.setStateInformation (bytes.getData(), static_cast<int> (bytes.getSize()));
     juce::MemoryBlock saved;
     restored.getStateInformation (saved);
@@ -131,7 +132,8 @@ void verifySavedReferenceChoices()
 void verifyPairHeaderAtEverySize (const juce::File& previews)
 {
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-    Processor processor (Processor::Role::Post);
+    auto processorOwner = std::make_unique<Processor> (Processor::Role::Post);
+    auto& processor = *processorOwner;
     hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
     auto editor = std::unique_ptr<KirinHyphaEditor> (
         dynamic_cast<KirinHyphaEditor*> (processor.createEditorIfNeeded()));
@@ -388,7 +390,8 @@ private:
 void verifyTimeTabGeometry()
 {
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-    Processor processor (Processor::Role::Post);
+    auto processorOwner = std::make_unique<Processor> (Processor::Role::Post);
+    auto& processor = *processorOwner;
     processor.setObservatoryDomainPreference (hypha::observatory::stateValue (Domain::time));
     hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
     auto editor = std::unique_ptr<KirinHyphaEditor> (
@@ -485,10 +488,18 @@ int main (int argc, char** argv)
     hypha::tests::editor_product::verifyLiveInputThroughMusicalRests();
     hypha::tests::editor_product::verifyFoldedFeedbackStrip();
     hypha::tests::editor_product::verifyEveryControlReachable();
+    const auto report = [] (const char* stage) {
+        std::cout << "Editor surface checkpoint: " << stage << std::endl;
+    };
+    report ("reach returned; chain footer begin");
     hypha::tests::editor_product::verifyChainTimingFooterSwitch();
+    report ("chain footer returned; magnified editor begin");
     hypha::tests::editor_product::verifyMagnifiedEditor();
+    report ("magnified editor returned; resize grip begin");
     hypha::tests::editor_product::verifyResizeGrip();
+    report ("resize grip returned; language check begin");
     hypha::tests::editor_product::verifyLanguageSwitch();
+    report ("language check returned");
     verifySavedReferenceChoices(); verifyDisplayWindowsProduct(); hypha::tests::editor_product::verifyLuProcessorEditor (sandbox.directory());
     verifyEditorShellRepairs(); verifyTimeTabGeometry(); hypha::tests::editor_product::verifyHeaderSelectorsProduct(); hypha::tests::editor_product::verifyHeaderReferenceExitProduct (sandbox.directory());
     const auto previews = juce::File (argc > 1 ? juce::String (argv[1]) : juce::SystemStats::getEnvironmentVariable ("KIRIN_HYPHA_UI_REFINEMENT_DIR", {}));

@@ -149,7 +149,8 @@ inline void verifyEveryControlReachable()
     {
         const i18n::ScopedLanguage shown (language);
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-        Processor restored (Processor::Role::Post);
+        auto restoredOwner = std::make_unique<Processor> (Processor::Role::Post);
+        auto& restored = *restoredOwner;
         restored.setStateInformation (bytes.getData(), static_cast<int> (bytes.getSize()));
         hypha::tests::prepareFixtureProcessor (restored, 48'000, 960);
         std::unique_ptr<KirinHyphaEditor> editor (dynamic_cast<KirinHyphaEditor*> (restored.createEditorIfNeeded()));
@@ -171,7 +172,8 @@ inline void verifyEveryControlReachable()
     {
         const i18n::ScopedLanguage shown (language);
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-        Processor processor (Processor::Role::Post);
+        auto processorOwner = std::make_unique<Processor> (Processor::Role::Post);
+        auto& processor = *processorOwner;
         hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
         std::unique_ptr<KirinHyphaEditor> editor (dynamic_cast<KirinHyphaEditor*> (processor.createEditorIfNeeded()));
         require (editor != nullptr, "shipping editor opens");

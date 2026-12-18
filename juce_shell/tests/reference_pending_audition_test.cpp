@@ -83,7 +83,9 @@ static void testRepeatedVersionWait (const juce::File& sandbox)
     {
         const auto state = controller.snapshot();
         std::cerr << "repeated V: cursor=" << cursor << " pending=" << int (state.pendingAudition.stage)
-                  << " reason=" << state.versionSelection->rejectionCode << " ready=" << state.versionReady << '\n';
+                  << " reason=" << (state.versionSelection ? state.versionSelection->rejectionCode
+                                                            : juce::String ("selection not present"))
+                  << " ready=" << state.versionReady << '\n';
     }
     require (aligned, "a distinct passage establishes Version alignment");
     std::cout << "repeated V: distinct passage aligned" << std::endl;
@@ -117,12 +119,14 @@ static void testRepeatedVersionWait (const juce::File& sandbox)
         "queued V plays after the matching position is verified");
     std::cout << "repeated V: PASS after alignment" << std::endl;
     const auto noStop = controller.snapshot();
-    require (noStop.pendingAudition.intentId == 0 && noStop.versionSelection->selectionGeneration != 0,
+    require (noStop.pendingAudition.intentId == 0 && noStop.versionSelection
+                 && noStop.versionSelection->selectionGeneration != 0,
         "a live V has an output generation but no pending intent");
     using SI = ref::ReferenceStartIntent;
     auto invalid = blindPress (noStop); ++invalid.identity.sourceSelection;
     require (!controller.requestBlind (invalid) && controller.snapshot().audibleComparisonSlot == 1,
         "request captured before another selection cannot seize the output");
+    std::cout << "repeated V checkpoint: selection present; blind adopt begin" << std::endl;
     const auto first = controller.requestBlind (blindPress (noStop));
     require (first != 0, "the owner adopts the same last-audible V without a stop callback");
     controller.servicePendingAudition (-14, -2, false);
@@ -133,6 +137,7 @@ static void testRepeatedVersionWait (const juce::File& sandbox)
     require (second != 0 && second != first && !controller.endBlindRequest (first)
         && controller.startView().id == second && controller.endBlindRequest (second),
         "stale END cannot cancel re-arm without another host block");
+    std::cout << "repeated V checkpoint: waiting ended; resume check begin" << std::endl;
     const int restartAt = juce::jmin (position + 256, fixture.audio.getNumSamples() - 256);
     block.clear();
     for (int c = 0; c < 2; ++c) for (int i = 0; i < 256; ++i) block.setSample (c, i, 0.125f);
@@ -191,7 +196,9 @@ static void testRepeatedVersionWait (const juce::File& sandbox)
         && controller.startView().trial.outputGateToken == started.trial.outputGateToken
         && !controller.endBlindRequest (first) && controller.endBlindRequest (id),
         "duplicate readiness cannot create another trial; END is scoped to that trial");
+    std::cout << "repeated V checkpoint: one commit confirmed; race checks begin" << std::endl;
     verifyBlindCommitRaces (controller, fixture, cursor);
+    std::cout << "repeated V checkpoint: races passed; fixture scope exit follows" << std::endl;
 }
 bool runReferencePendingTests (int argc, char** argv, const juce::File&);
 bool runReferencePendingTests (int argc, char** argv, const juce::File& sandbox)
@@ -205,6 +212,7 @@ void testReferencePendingAudition (const juce::File& sandbox)
 {
     testMissingWholeSongVersionLevel (sandbox);
     testRepeatedVersionWait (sandbox);
+    std::cout << "repeated V checkpoint: fixture destructed; selection safety begins" << std::endl;
     verifyReferenceSelectionSafety (sandbox);
     verifyReferenceAutoVersionSafety (sandbox);
     using Stage = ref::PendingAuditionView::Stage;
