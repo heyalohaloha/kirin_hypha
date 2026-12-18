@@ -351,6 +351,8 @@ impl ResultPoint {
             return None;
         }
         self.kind = kind;
+        // 3 本の測りの同じ列 i を縦に読むので、index の loop のまま（clippy 1.99 の needless_range_loop を抑える）。
+        #[allow(clippy::needless_range_loop)]
         for i in 0..4 {
             let mut values = [times[0][i], times[1][i], times[2][i]];
             values.sort_by(f64::total_cmp);
