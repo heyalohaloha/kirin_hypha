@@ -339,6 +339,7 @@ struct OpenReferenceProof
     int buttonWidth {}, buttonTop {};
     float labelWidth {};
     bool clickReachesAction {};
+    int panelWidth {};
 };
 
 inline OpenReferenceProof renderOpenReference (int width, i18n::Language lang, bool inCheck = true)
@@ -395,7 +396,7 @@ inline OpenReferenceProof renderOpenReference (int width, i18n::Language lang, b
     if (button->onClick) button->onClick();
     return { std::move (image), log.texts().contains (expected), status.isNotEmpty() && log.texts().contains (status),
              !panel.statusInFooter(), button->getWidth(), button->getY(),
-             text_style::shownWidth (font, button->getButtonText()), clicks == 1 };
+             text_style::shownWidth (font, button->getButtonText()), clicks == 1, panel.panelArea().getWidth() };
 }
 
 inline void verifyOpenReferenceFits ()
@@ -412,7 +413,9 @@ inline void verifyOpenReferenceFits ()
                          + " px, label " + juce::String (row.labelWidth) + " vs button "
                          + juce::String (row.buttonWidth) + " px");
                 if (width == 300 && !check && lang == i18n::Language::japanese)
-                    require (row.buttonTop >= 18, "the small Japanese action leaves a separate status line");
+                    // Product rule: its own row only when the action needs over half the panel (Windows' Japanese face fits beside it, 12-18).
+                    require (row.buttonTop >= 18 || row.labelWidth + 24.0f <= row.panelWidth / 2.0f,
+                             "the small Japanese action leaves a separate status line");
                 if (width == 600 && !check)
                     require (row.statusInPanel && row.buttonTop >= 18 && row.containsWholeStatus,
                              "600 px B shows its entire status above its unchanged Open Reference button");

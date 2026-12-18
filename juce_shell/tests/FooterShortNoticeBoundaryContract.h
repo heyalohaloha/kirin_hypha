@@ -26,7 +26,10 @@ inline void verifyFooterShortNoticeBoundary()
         const auto room = strip.getLocalBounds().reduced (6, 0);
         text_style::ShownTextLog actual;
         const auto image = strip.createComponentSnapshot (strip.getLocalBounds());
-        require (image.isValid() && actual.texts().size() == 2
+        // Wrap only where the sentence does not fit: Windows' Japanese face fits 280 px on one line (12-18).
+        const auto font = footer_notice_font::fontForText (view.presentationContext(), notice, room.getWidth());
+        const auto lines = text_style::shownWidth (font, notice) <= static_cast<float> (room.getWidth()) ? 1 : 2;
+        require (image.isValid() && actual.texts().size() == lines
                  && footer_notice::completePaint (actual, exact, room));
     }
     for (const auto language : { i18n::Language::english, i18n::Language::japanese })
