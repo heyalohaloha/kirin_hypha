@@ -79,7 +79,7 @@ test('N1649 membership and N1661 pin both stay true, unique, and platform-correc
     assert.equal(common.names.filter(n=>n===name).length,1,name);
     assert.equal(mac.names.filter(n=>n===name).length,1,name);
  }
- assert.equal(mac.names.length-common.names.length,46);
+ assert.equal(mac.names.length-common.names.length,49);
  assert.equal(common.expected,common.names.length);
  assert.equal(mac.expected,mac.names.length);
  console.log('Release: common '+common.expected+'/'+common.names.length+' Darwin '+mac.expected+'/'+mac.names.length);

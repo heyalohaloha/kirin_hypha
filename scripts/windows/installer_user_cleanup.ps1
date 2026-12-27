@@ -24,6 +24,12 @@ try {
     if (-not (Safe-Directory $hold)) { return $false }
     return (@(Get-ChildItem -LiteralPath $hold -Force | Where-Object { $roles -cnotcontains $_.Name }).Count -eq 0)
   }
+  # One rename, or nothing: Move-Item falls back to copying file by file when a DAW holds one of
+  # them, which would leave the older copy split between the two folders.
+  function Move-Whole([string]$From, [string]$To) {
+    if (Test-Path -LiteralPath $From -PathType Container) { [System.IO.Directory]::Move($From, $To) }
+    else { [System.IO.File]::Move($From, $To) }
+  }
   function Restore-Old {
     if (-not (Hold-IsKnown)) { return $false }
     foreach ($name in $roles) {
@@ -33,7 +39,7 @@ try {
     }
     foreach ($name in $roles) {
       $stage = Join-Path $hold $name
-      if (Test-Path -LiteralPath $stage) { Move-Item -LiteralPath $stage -Destination (Join-Path $root $name) }
+      if (Test-Path -LiteralPath $stage) { Move-Whole $stage (Join-Path $root $name) }
     }
     Remove-Item -LiteralPath $hold # empty only; keep unfamiliar content
     return $true
@@ -90,7 +96,7 @@ try {
   New-Item -ItemType Directory -Path $hold | Out-Null
   try {
     foreach ($name in $found) {
-      Move-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $hold $name)
+      Move-Whole (Join-Path $root $name) (Join-Path $hold $name)
     }
     exit 11
   } catch {

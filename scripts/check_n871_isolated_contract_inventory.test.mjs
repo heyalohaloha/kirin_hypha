@@ -34,8 +34,8 @@ test('all four portable contracts are selected on Windows/macOS, not counted as 
   assert.match(win, /\$resolved\.Count -ne 1/);
   assert.match(win, /DISABLED/);
   assert.match(win, /--no-tests=error[\s\S]+?\$LASTEXITCODE/);
-  assert.match(release, /JUCE_TEST_COUNT=580/);
-  assert.match(release, /JUCE_TEST_COUNT=626/);
+  assert.match(release, /JUCE_TEST_COUNT=703/);
+  assert.match(release, /JUCE_TEST_COUNT=752/);
 });
 
 test('additional ordinary native contracts each have a specific build and both runner routes', () => {

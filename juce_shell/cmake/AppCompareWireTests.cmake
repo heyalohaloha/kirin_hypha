@@ -12,26 +12,30 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     target_compile_features(KirinAppCompareRefOutputTests PRIVATE cxx_std_17)
     find_package(Threads REQUIRED)
     target_link_libraries(KirinAppCompareFactsTests PRIVATE Threads::Threads)
-    target_sources(KirinAppCompareRefOutputTests PRIVATE src/reference_audition/ReferenceLiveWindowLoudness.cpp)
+    # This file is read after NativeTestLibraries.cmake has pooled the product sources, so the one
+    # product source these tests need is compiled once here instead of once per executable.
+    add_library(KirinNativeSources_app_compare STATIC src/reference_audition/ReferenceLiveWindowLoudness.cpp)
+    target_compile_features(KirinNativeSources_app_compare PRIVATE cxx_std_17)
+    target_include_directories(KirinNativeSources_app_compare PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../crates/kirin_hypha_ffi/include)
     target_include_directories(KirinAppCompareRefOutputTests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../crates/kirin_hypha_ffi/include)
     if(TARGET KirinHyphaRustFFI)
         add_dependencies(KirinAppCompareRefOutputTests KirinHyphaRustFFI)
     endif()
-    target_link_libraries(KirinAppCompareRefOutputTests PRIVATE Threads::Threads ${KIRIN_FFI_LIB} ${KIRIN_RUST_NATIVE_LIBS})
+    target_link_libraries(KirinAppCompareRefOutputTests PRIVATE KirinNativeSources_app_compare Threads::Threads ${KIRIN_FFI_LIB} ${KIRIN_RUST_NATIVE_LIBS})
     if(APPLE)
         target_link_libraries(KirinAppCompareRefOutputTests PRIVATE "-framework CoreFoundation")
     endif()
     add_test(NAME kirin_app_compare_ref_output COMMAND KirinAppCompareRefOutputTests)
-    add_executable(KirinAppSourceReplacementTests tests/AppSourceReplacementTest.cpp
-        src/reference_audition/ReferenceLiveWindowLoudness.cpp)
+    add_executable(KirinAppSourceReplacementTests tests/AppSourceReplacementTest.cpp)
     target_compile_features(KirinAppSourceReplacementTests PRIVATE cxx_std_17)
     target_include_directories(KirinAppSourceReplacementTests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../crates/kirin_hypha_ffi/include)
     if(TARGET KirinHyphaRustFFI)
         add_dependencies(KirinAppSourceReplacementTests KirinHyphaRustFFI)
     endif()
-    target_link_libraries(KirinAppSourceReplacementTests PRIVATE Threads::Threads ${KIRIN_FFI_LIB} ${KIRIN_RUST_NATIVE_LIBS})
+    target_link_libraries(KirinAppSourceReplacementTests PRIVATE KirinNativeSources_app_compare Threads::Threads ${KIRIN_FFI_LIB} ${KIRIN_RUST_NATIVE_LIBS})
     if(APPLE)
         target_link_libraries(KirinAppSourceReplacementTests PRIVATE "-framework CoreFoundation")
     endif()
@@ -40,15 +44,14 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     target_compile_features(KirinAppWaitResumeTests PRIVATE cxx_std_17)
     add_test(NAME kirin_app_wait_resume COMMAND KirinAppWaitResumeTests)
     if(APPLE)
-        add_executable(KirinAppWaitPumpTests tests/AppWaitPumpTest.cpp
-            src/reference_audition/ReferenceLiveWindowLoudness.cpp)
+        add_executable(KirinAppWaitPumpTests tests/AppWaitPumpTest.cpp)
         target_compile_features(KirinAppWaitPumpTests PRIVATE cxx_std_17)
         target_include_directories(KirinAppWaitPumpTests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/../crates/kirin_hypha_ffi/include)
         if(TARGET KirinHyphaRustFFI)
             add_dependencies(KirinAppWaitPumpTests KirinHyphaRustFFI)
         endif()
-        target_link_libraries(KirinAppWaitPumpTests PRIVATE Threads::Threads ${KIRIN_FFI_LIB} ${KIRIN_RUST_NATIVE_LIBS}
+        target_link_libraries(KirinAppWaitPumpTests PRIVATE KirinNativeSources_app_compare Threads::Threads ${KIRIN_FFI_LIB} ${KIRIN_RUST_NATIVE_LIBS}
             "-framework CoreFoundation")
         add_test(NAME kirin_app_wait_pump COMMAND KirinAppWaitPumpTests)
     endif()

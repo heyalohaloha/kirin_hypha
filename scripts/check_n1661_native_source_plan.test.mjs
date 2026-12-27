@@ -62,6 +62,7 @@ function sourceSelections(sh) {
 const release = text('./test_release_source.sh');
 const ci = text('../.github/workflows/ci.yml');
 const cmake = text('../juce_shell/CMakeLists.txt');
+const isolatedCmake = text('../juce_shell/cmake/IsolatedContracts.cmake');
 const workerTest = 'kirin_isolated_paired_clock_worker_handoff';
 const miniCmake = /\bkirin_add_isolated_assert_contract\((kirin_isolated_[a-z0-9_]+)\s+(\w+)\s+\w+\)/g;
 const directCmake = /\badd_test\(NAME (kirin_isolated_[a-z0-9_]+)\s+COMMAND\s+([^)]*)\)/g;
@@ -70,21 +71,27 @@ test('release count pins equal finite, unique common and Apple-only selections',
   const [common, mac] = sourceSelections(release);
   assert.equal(common.expected, common.names.length, 'common source count pin');
   assert.equal(mac.expected, mac.names.length, 'Mac source count pin');
-  assert.equal(mac.names.length - common.names.length, 46, 'only the current Apple tail');
+  assert.equal(mac.names.length - common.names.length, 49, 'only the current Apple tail');
   assert.ok(common.names.includes(workerTest), 'common paired clock test');
   assert.ok(mac.names.includes('kirin_mac_app_picker_accessibility'));
   assert.ok(!common.names.includes('kirin_mac_app_picker_accessibility'));
 });
 
 test('isolated CI selectors, Windows exact names and fixed CMake registrations agree', () => {
-  const [common] = sourceSelections(release);
+  const [common, mac] = sourceSelections(release);
   const selectors = [...ci.matchAll(/['"]\^(kirin_isolated_\([a-z0-9_|-]+\))\$['"]/g)]
     .map(m => names(m[1]).sort());
   assert.equal(selectors.length, 2, 'one selector per platform');
   const windowsExact = ci.split('\n').find(line => line.includes('foreach ($name in @(') && line.includes(workerTest));
   assert.ok(windowsExact);
   const exactNames = [...windowsExact.matchAll(/'(kirin_isolated_[a-z0-9_]+)'/g)].map(m => m[1]).sort();
-  const expected = common.names.filter(n => n.startsWith('kirin_isolated_')).sort();
+  // Contracts registered by file name live in IsolatedContracts.cmake, not in these selectors.
+  const byFile = mac.names.filter(n => n.startsWith('kirin_isolated_file_')).sort();
+  const lists = [...isolatedCmake.matchAll(/foreach\(source IN ITEMS\s+([\w\s]+?)\)/g)].flatMap(m => m[1].split(/\s+/));
+  const single = [...isolatedCmake.matchAll(/^\s*kirin_add_isolated_by_name\((\w+)\)/gm)].map(m => m[1]);
+  const listed = [...lists, ...single].map(name => `kirin_isolated_file_${name.toLowerCase()}`);
+  assert.deepEqual(byFile, listed.sort(), 'one release name per file contract');
+  const expected = common.names.filter(n => n.startsWith('kirin_isolated_') && !byFile.includes(n)).sort();
   assert.deepEqual(selectors[0], expected);
   assert.deepEqual(selectors[1], expected);
   assert.deepEqual(exactNames, expected);

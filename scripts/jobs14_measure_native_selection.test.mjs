@@ -29,8 +29,8 @@ test('five ordinary exacts each have one CMake record and a selected Mac/Windows
  }
 });
 test('the selected native release inventory adds five, not a permissive regex or a silent expected count',()=>{
- assert.match(release,/^JUCE_TEST_COUNT=580$/m);
- assert.match(release,/^\s+JUCE_TEST_COUNT=626$/m);
+ assert.match(release,/^JUCE_TEST_COUNT=703$/m);
+ assert.match(release,/^\s+JUCE_TEST_COUNT=752$/m);
  assert.ok(win.filter(x=>x.includes('kirin_measure_recovery_worker_contract'))[0].includes('--no-tests=error'));
  assert.ok(win.filter(x=>x.includes('kirin_auto_readonly_top_five'))[0].includes('--no-tests=error'));
  assert.match(config,/-DRECOVERY_TEST_CASE=independence/);

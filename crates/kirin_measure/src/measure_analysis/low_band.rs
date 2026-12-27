@@ -111,7 +111,7 @@ pub fn stereo_in_band(left: &[f32], right: &[f32]) -> Option<LowBandStereo> {
     let power = mid + side;
     Some(LowBandStereo {
         centered_correlation: Some((lr / (ll * rr).sqrt()).clamp(-1.0, 1.0)),
-        side_power_fraction: (power > 0.0).then(|| side / power),
+        side_power_fraction: (power > 0.0).then_some(side / power),
         mono_fold: if power == 0.0 {
             MonoFold::Missing
         } else if mid == 0.0 {

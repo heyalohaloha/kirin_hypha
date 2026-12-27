@@ -404,7 +404,7 @@ test('Inno stages the starting user\'s exact older copy, restores failed Setup, 
   assert.match(code, /procedure DeinitializeSetup\(\);[\s\S]*HyphaStagePending[\s\S]*HyphaUserRecoverCommand/);
   assert.match(cleanup, /Kirin Hypha Setup Recovery/);
   assert.doesNotMatch(cleanup.slice(cleanup.indexOf("if ($Mode -ne 'stage')")), /Remove-HyphaUserTree|Remove-Item -LiteralPath \$key/);
-  assert.match(cleanup, /Restore-Old[\s\S]*Test-Path -LiteralPath \$old[\s\S]*Move-Item/);
+  assert.match(cleanup, /Restore-Old[\s\S]*Test-Path -LiteralPath \$old[\s\S]*Move-Whole/);
   const cleanupCodes = [...fs.readFileSync(cleanupScriptPath, 'utf8').matchAll(/\bexit (\d+)/g)].map((m) => Number(m[1]));
   assert.deepEqual([...new Set(cleanupCodes)].sort((a, b) => a - b), [0, 10, 11, 20, 21, 22, 23, 30, 31]);
   for (const name of ['HyphaMigrationReadyMemo', 'HyphaMigrationInUse', 'HyphaMigrationFailed', 'HyphaMigrationUnchecked', 'HyphaKeepRecovery', 'HyphaAllUsersPresent']) {
@@ -435,7 +435,7 @@ test('retry first restores only a known previous per-user migration with no all-
   const worker = fs.readFileSync(path.join(scriptDir, 'installer_user_cleanup.ps1'), 'utf8');
   const restore = worker.split('function Restore-Old')[1].split('function Remove-HyphaUserTree')[0];
   assert.match(restore, /if \(-not \(Hold-IsKnown\)\) \{ return \$false \}/);
-  assert.match(restore, /Test-Path -LiteralPath \$old\)[\s\S]*return \$false[\s\S]*Move-Item/);
+  assert.match(restore, /Test-Path -LiteralPath \$old\)[\s\S]*return \$false[\s\S]*Move-Whole/);
 });
 
 test('Inno reads the recipe as UTF-8: valid UTF-8 without a BOM and a compiler from 6.3.0 on', () => {
@@ -478,7 +478,10 @@ test('per-user migration only stages exact bundles outside the scan root, then r
   assert.match(script, /ReparsePoint/);
   const start = script.indexOf("if ($Mode -ne 'stage')");
   const stage = script.slice(start);
-  assert.match(stage, /Move-Item -LiteralPath \(Join-Path \$root \$name\) -Destination \(Join-Path \$hold \$name\)/);
+  assert.match(stage, /Move-Whole \(Join-Path \$root \$name\) \(Join-Path \$hold \$name\)/);
+  // Move-Item copies file by file when a DAW holds one of them and splits the older copy.
+  assert.doesNotMatch(script, /^[^#\n]*Move-Item/m);
+  assert.match(script, /\[System\.IO\.Directory\]::Move\(\$From, \$To\)/);
   assert.doesNotMatch(stage, /Remove-Item|Remove-HyphaUserTree/);
   assert.match(stage, /catch \{\s*try \{ if \(Restore-Old\) \{ exit 20 \}/);
   assert.match(script, /if \(\$Mode -eq 'finalize'\)[\s\S]*Remove-Item -LiteralPath \$key/);

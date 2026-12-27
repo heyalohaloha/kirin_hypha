@@ -25,5 +25,5 @@ test('the fixed candidate and explicit JOBS14 merge are different release invent
   const pins = [...source.matchAll(/^\s*JUCE_TEST_COUNT=(\d+)$/gm)].map(m => Number(m[1]));
   const integrated = source.includes('|kirin_measure_recovery_worker_contract|')
     && source.includes('|kirin_auto_readonly_top_five|');
-  assert.deepEqual(pins, integrated ? [580,626] : [563,609]);
+  assert.deepEqual(pins, integrated ? [703,752] : [563,609]);
 });

@@ -6,8 +6,13 @@
 #include "kirin_hypha_level_snapshot.h"
 #include "kirin_hypha_w5.h"
 #include "kirin_hypha_navigation_snapshot_ffi.h"
+#include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
 #include <optional>
 #include <functional>
 #include <vector>

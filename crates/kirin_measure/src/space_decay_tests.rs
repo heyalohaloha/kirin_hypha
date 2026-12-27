@@ -119,7 +119,7 @@ fn strict_d20_policy_keeps_each_rejection_reason_distinct() {
     let reject = |mut fit: SpaceDecayFit, expected| {
         fit.d20_seconds = (fit.slope_db_per_second < 0.0
             && fit.observed_fall_db >= SPACE_D20_OBSERVED_FALL_DB)
-            .then(|| SPACE_D20_OBSERVED_FALL_DB / -fit.slope_db_per_second);
+            .then_some(SPACE_D20_OBSERVED_FALL_DB / -fit.slope_db_per_second);
         assert_eq!(qualify_space_d20(&fit, policy), Err(expected));
     };
     let mut fit = accepted;
