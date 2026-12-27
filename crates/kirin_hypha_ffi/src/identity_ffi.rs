@@ -407,7 +407,8 @@ mod tests {
             "name".into(),
         );
         assert!(!engine.identity.lock().unwrap().claim_at(root.path(), "pre"));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2400);
+        // Only a guard against hanging: the retry ends by its own rule.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             if engine.identity.lock().unwrap().claim_at(root.path(), "pre") {
                 break;

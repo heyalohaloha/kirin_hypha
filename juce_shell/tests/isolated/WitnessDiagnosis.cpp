@@ -16,7 +16,7 @@ int main()
     unsigned bad = 0, checks = 0;
     const auto ck = [&] (bool ok, int line) { ++checks; if (! ok) { ++bad; std::cout << "fail line " << line << "\n"; } };
 #define CK(x) ck ((x), __LINE__)
-    constexpr Word base = 1000000000000ULL, serial = 7;
+    static constexpr Word base = 1000000000000ULL, serial = 7;
     const auto block = [] (std::int64_t index)
     {
         NativeBlockFacts f {};

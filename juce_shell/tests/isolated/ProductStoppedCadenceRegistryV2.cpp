@@ -29,7 +29,7 @@ struct CadenceDiscoveryV2 {
 using namespace hypha::signal_product;
 int main()
 {
-    constexpr CadenceWordV2 at=1000000000;
+    static constexpr CadenceWordV2 at=1000000000;
     const auto endpoint=[](bool post){
         CadenceDiscoveryV2 x{};
         std::strcpy(x.address.project,post?"post-project":"pre-project");

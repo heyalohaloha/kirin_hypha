@@ -988,7 +988,7 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
         JUCE_USE_CURL=0
         JUCE_DISPLAY_SPLASH_SCREEN=0)
     target_compile_options(KirinUiRenderContractTests PRIVATE
-        ${KIRIN_SOURCE_ENCODING_ARGS})
+        ${KIRIN_SOURCE_ENCODING_ARGS} $<$<CXX_COMPILER_ID:MSVC>:/bigobj>)
     target_include_directories(KirinUiRenderContractTests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../crates/kirin_hypha_ffi/include)
     target_link_libraries(KirinUiRenderContractTests PRIVATE

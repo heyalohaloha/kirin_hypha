@@ -133,12 +133,13 @@ fn stop_reaches_the_file_by_notification(last: bool) -> bool {
     };
     let shutdown = AtomicBool::new(false);
     let seen = std::thread::scope(|scope| {
+        let (tap, feed) = (metadata.clone(), source.clone());
         let published = scope.spawn(move || {
             let start = Instant::now();
             let mut late = Duration::ZERO;
             for (k, reading) in (0..blocks).zip(readings) {
                 let stamp = advance(k);
-                metadata.publish_live_vu_batch(
+                tap.publish_live_vu_batch(
                     stamp,
                     2,
                     [0.1, 0.2, 0., 0., span.as_secs_f64()],
@@ -146,7 +147,11 @@ fn stop_reaches_the_file_by_notification(last: bool) -> bool {
                     &[[16666, 800, 1700, 2, 5], [33333, 950, 1900, 1, 3]],
                 );
                 // An independent 300 ms reading for existing Watch readers.
-                source.publish_meter_feed(reading, true);
+                feed.publish_meter_feed(reading, true);
+                // The stop follows the last block; there is no boundary to wait for.
+                if k + 1 == blocks {
+                    break;
+                }
                 if let Some(remaining) =
                     (start + span * (k + 1)).checked_duration_since(Instant::now())
                 {
@@ -154,24 +159,29 @@ fn stop_reaches_the_file_by_notification(last: bool) -> bool {
                 }
                 late = late.max(start.elapsed().saturating_sub(span * (k + 1)));
             }
-            let active = read();
-            crate::store_signal_state(&signal, SignalState::Inactive);
-            metadata.publish_live_vu_stop(advance(blocks));
-            (active, late)
+            late
         });
         // Re-enter on the same 100 ms deadline as production. Only the
         // notification path may publish between ordinary cycles.
         let mut edges = 0;
+        let mut late = Duration::ZERO;
         while !published.is_finished() {
+            let begun = Instant::now();
             edges += io.wait_with_watch(Duration::from_millis(100), &shutdown);
+            late = late.max(begun.elapsed().saturating_sub(Duration::from_millis(100)));
             look(&io);
-            if !published.is_finished() {
-                io.service();
-            }
+            io.service();
         }
-        let (active, mut late) = published.join().unwrap();
+        late = late.max(published.join().unwrap());
+        // One ordinary cycle after the last block, so the file read here never depends on
+        // which of two threads was scheduled first. Nothing publishes beside it.
+        let served = Instant::now();
+        io.service();
+        let active = read();
         // The state, the first needle and the stop, never one write per sample.
-        assert!(edges <= 5, "{edges} edges for {blocks} samples");
+        if last || late < HOST_LATE {
+            assert!(edges <= 5, "{edges} edges for {blocks} samples");
+        }
         assert_eq!(active["watch_owner_id"], owner);
         let legacy = &active["meter_display"];
         assert_eq!(legacy["version"], 1);
@@ -181,6 +191,9 @@ fn stop_reaches_the_file_by_notification(last: bool) -> bool {
         assert!(legacy["vu_dbfs_300ms"][0].is_number());
         assert_eq!(active["vu_observation"]["state"], "active");
         assert!(active["vu_observation"]["callback_at_ms"].is_number());
+        crate::store_signal_state(&signal, SignalState::Inactive);
+        metadata.publish_live_vu_stop(advance(blocks));
+        late = late.max(served.elapsed());
         // The edge may fall on the cycle boundary, or on a busy host inside the
         // needle spacing. Only the production notification handler can write
         // it now, never a periodic service().

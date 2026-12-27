@@ -15,8 +15,16 @@ fn feed_with_delay(
     delay_ms: u64,
 ) {
     let mut position = 0_i64;
+    let mut unread = 0;
     while position < frames as i64 {
         let count = block.min(frames - position as usize);
+        // The ring holds two apertures. Let the worker read before half of one is waiting: an
+        // unoptimized worker on a busy host starts later than any fixed sleep allows for.
+        if unread + count > 2_048 {
+            assert!(runtime.wait_for_input_for_test(Duration::from_secs(10)));
+            unread = 0;
+        }
+        unread += count;
         let mut samples = Vec::with_capacity(count * 2);
         for index in 0..count {
             let phase = std::f32::consts::TAU * 1_000.0 * (position as usize + index) as f32

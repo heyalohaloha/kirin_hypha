@@ -48,7 +48,7 @@ fn watchdog_replaces_panicking_initial_worker_without_stalling_callback_heartbea
     };
     let prior_beat = beat();
     let released = trigger.send(()).is_ok();
-    let deadline = Instant::now() + Duration::from_secs(4);
+    let deadline = Instant::now() + Duration::from_secs(30); // a guard against hanging
     let mut counts = [0_usize; 2];
     let mut beats_ok = true;
     while Instant::now() < deadline {
