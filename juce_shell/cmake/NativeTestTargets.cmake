@@ -15,6 +15,8 @@ foreach(target IN LISTS kirin_native_targets)
             # Symbols for that stack: tests only, the shipped plug-ins are not executables.
             target_compile_options(${target} PRIVATE /Z7)
             target_link_options(${target} PRIVATE /DEBUG /OPT:REF /OPT:NOICF) # NOICF keeps frame names true
+            # Fixtures hold whole processors on the main stack: Windows gives 1 MB, macOS 8 MB.
+            target_link_options(${target} PRIVATE /STACK:8388608)
         endif()
     endif()
 endforeach()
